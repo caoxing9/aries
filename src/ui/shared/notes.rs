@@ -266,7 +266,6 @@ pub(crate) fn sent_notes(notes: Vec<Note>) -> View {
         }))
 }
 
-const PILL_W: f32 = 80.0;
 const PILL_H: f32 = 28.0;
 const CARD_W: f32 = 440.0;
 /// The card as tall as it is with three lines quoted, where it goes over
@@ -299,15 +298,18 @@ pub(crate) fn selection_layer(chosen: Signal<Chosen>, open: Signal<Chosen>) -> i
                 return None;
             }
             Some(untracked(move || {
-                nsh_base::button()
+                // A mark on the words where the hand let go, and the pill
+                // in an overlay over it: above the reply's top when the
+                // words are its first line (the row over it lies on top of
+                // what the reply draws there), under only where the window
+                // has no room, following the list as it scrolls.
+                let mark = element_ref();
+                let pill = nsh_base::button()
                     .on_press(move || {
                         open.set(Some((at, words.clone())));
                         chosen.set(None);
                     })
                     .accessibility_label(t("Note"))
-                    .absolute()
-                    .left(px(left_in(at.center, PILL_W)))
-                    .top(px(at.top_for(PILL_H)))
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
@@ -320,7 +322,16 @@ pub(crate) fn selection_layer(chosen: Signal<Chosen>, open: Signal<Chosen>) -> i
                     // Solid, so the chosen words under it don't show through.
                     .hover(|s| s.bg(SURFACE3()).border_color(BORDER_STRONG()))
                     .child(icon(Icon::MessageSquare, 13.0).text_color(FG()))
-                    .child(text(t("Note")).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(FG()))
+                    .child(text(t("Note")).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(FG()));
+                view()
+                    .absolute()
+                    .left(px(at.center.max(0.0)))
+                    .top(px(at.top))
+                    .w(px(1.0))
+                    .h(px((at.bottom - at.top).max(1.0)))
+                    .pointer_events(nsh_core::PointerEvents::BoxNone)
+                    .element_ref(&mark)
+                    .child(overlay().anchor(&mark).placement(Placement::Top).offset(px(GAP)).child(pill))
                     .into_element()
             }))
         }))
