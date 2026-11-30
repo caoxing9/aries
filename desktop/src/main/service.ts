@@ -1,0 +1,153 @@
+// Finding and starting `sophon-service`, and reading where it listens.
+//
+// The service is the same one the NSH app runs: `daemon start` spawns it
+// in the background (once per home) and returns when it is up; it then
+// writes `sophon.pid` (its address) and `local-credential` (the token a
+// client says hello with) into its home.
+
+import { execFile, spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import { app } from 'electron'
+import type { EndpointResult } from '../shared/bridge'
+
+const run = promisify(execFile)
+
+/** The service's home: `SOPHON_SERVICE_HOME`, else `~/.sophon/service`. */
+export function serviceHome(): string {
+  return process.env.SOPHON_SERVICE_HOME || join(homedir(), '.sophon', 'service')
+}
+
+/**
+ * The service program: `SOPHON_SERVICE_BIN`; inside a packaged app, the one
+ * it carries; in development, the workspace's `target/` build; else the
+ * first on `PATH`.
+ */
+export function serviceProgram(): string | null {
+  const candidates = [
+    process.env.SOPHON_SERVICE_BIN,
+    process.env.SOPHON_SERVICE_DIR && join(process.env.SOPHON_SERVICE_DIR, 'sophon-service'),
+    app.isPackaged ? join(process.resourcesPath, 'sophon-service') : undefined,
+    // `desktop/` sits in the Cargo workspace.
+    join(app.getAppPath(), '..', 'target', 'debug', 'sophon-service'),
+    join(app.getAppPath(), '..', 'target', 'release', 'sophon-service'),
+    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, 'sophon-service')),
+  ]
+  return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
+}
+
+/**
+ * The `PATH` the service runs with. An app opened from the Finder has only
+ * the system's, and the service looks for `claude`, `codex` and `node` on
+ * what it is given: so the program's own folder, the login shell's `PATH`,
+ * this process's, and the usual install folders.
+ */
+let shellPath: string[] | undefined
+function servicePath(program: string): string {
+  if (shellPath === undefined) {
+    shellPath = []
+    if (process.platform !== 'win32') {
+      const shell = process.env.SHELL || '/bin/zsh'
+      const out = spawnSync(shell, ['-ilc', 'printf "__PATH__%s__PATH__" "$PATH"'], {
+        encoding: 'utf8',
+        timeout: 4000,
+        env: { ...process.env, TERM: 'dumb' },
+      })
+      const found = /__PATH__(.*)__PATH__/.exec(out.stdout ?? '')
+      if (found) shellPath = found[1].split(delimiter).filter(Boolean)
+    }
+  }
+  const home = homedir()
+  const dirs = [
+    dirname(program),
+    dirname(realpathSafe(program)),
+    ...shellPath,
+    ...(process.env.PATH ?? '').split(delimiter),
+    join(home, '.local', 'bin'),
+    join(home, '.claude', 'local'),
+    join(home, '.cargo', 'bin'),
+    join(home, '.bun', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+  ]
+  return [...new Set(dirs.filter(Boolean))].join(delimiter)
+}
+
+function realpathSafe(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * The environment the service starts with: without what a parent agent
+ * session leaves behind (its gateway and token would become every new
+ * agent's), as the NSH app does.
+ */
+function serviceEnv(program: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_AGENT_|CODEX_)/.test(key) && key !== 'CODEX_HOME') continue
+    if (['CLAUDECODE', 'CLAUDE_EFFORT', 'CLAUDE_PID', 'ELECTRON_RUN_AS_NODE'].includes(key)) continue
+    env[key] = value
+  }
+  env.PATH = servicePath(program)
+  return env
+}
+
+function readEndpoint(home: string): { url: string; token: string } | null {
+  try {
+    const pid = JSON.parse(readFileSync(join(home, 'sophon.pid'), 'utf8')) as { listen?: string }
+    const token = readFileSync(join(home, 'local-credential'), 'utf8').trim()
+    if (!pid.listen || !token) return null
+    return { url: `ws://${pid.listen}/ws`, token }
+  } catch {
+    return null
+  }
+}
+
+let starting: Promise<void> | null = null
+
+/** `daemon start` for the home: a no-op when its service already runs. */
+async function start(home: string): Promise<void> {
+  const program = serviceProgram()
+  if (!program) throw new Error('sophon-service was not found. Build it with `cargo build -p sophon-service`.')
+  try {
+    await run(program, ['daemon', 'start', '--home', home], { env: serviceEnv(program), timeout: 20_000 })
+  } catch (error) {
+    const err = error as { stderr?: string; stdout?: string; message: string }
+    const said = `${err.stderr ?? ''}\n${err.stdout ?? ''}`
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .pop()
+    throw new Error(said || err.message)
+  }
+}
+
+/**
+ * Where the service listens, starting it first. Asked again on every
+ * reconnect: a restarted service has a new port and a new token.
+ */
+export async function endpoint(): Promise<EndpointResult> {
+  const home = serviceHome()
+  try {
+    starting ??= start(home).finally(() => {
+      starting = null
+    })
+    await starting
+    const found = readEndpoint(home)
+    if (!found) return { ok: false, error: `The service did not say where it listens (${home})` }
+    return { ok: true, endpoint: { ...found, home } }
+  } catch (error) {
+    return { ok: false, error: (error as Error).message }
+  }
+}

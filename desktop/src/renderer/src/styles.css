@@ -1,0 +1,181 @@
+@import 'tailwindcss';
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+/* Sophon Ivory & Clay: the same colours as the NSH app's `theme.json`. */
+:root {
+  --radius: 8px;
+  --background: #faf9f5;
+  --foreground: #1f1e1d;
+  --card: #fdfcf9;
+  --card-foreground: var(--foreground);
+  --popover: #fdfcf9;
+  --popover-foreground: var(--foreground);
+  --primary: #c96442;
+  --primary-foreground: #ffffff;
+  --secondary: #f0eee6;
+  --secondary-foreground: var(--foreground);
+  --muted: #f0eee6;
+  --muted-foreground: #6b6960;
+  --accent: #e8e6dc;
+  --accent-foreground: var(--foreground);
+  --destructive: #b53333;
+  --border: #e6e3d9;
+  --input: #e6e3d9;
+  --ring: #c96442;
+  --sidebar: #f3f1ea;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: #c96442;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e8e5da;
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: #e6e3d9;
+  --sidebar-ring: #c96442;
+  --success: #3f8a5a;
+  --warning: #b7791f;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #262624;
+    --foreground: #f5f4ee;
+    --card: #2a2a27;
+    --card-foreground: var(--foreground);
+    --popover: #2f2f2c;
+    --popover-foreground: var(--foreground);
+    --primary: #d97757;
+    --primary-foreground: #ffffff;
+    --secondary: #30302e;
+    --secondary-foreground: var(--foreground);
+    --muted: #30302e;
+    --muted-foreground: #a6a39a;
+    --accent: #3a3a37;
+    --accent-foreground: var(--foreground);
+    --destructive: #e5675a;
+    --border: #3a3936;
+    --input: #4a4844;
+    --ring: #d97757;
+    --sidebar: #1f1e1d;
+    --sidebar-foreground: var(--foreground);
+    --sidebar-primary: #d97757;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #33322f;
+    --sidebar-accent-foreground: var(--foreground);
+    --sidebar-border: #33322f;
+    --sidebar-ring: #d97757;
+    --success: #6fbf8a;
+    --warning: #e0a84a;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --font-serif: ui-serif, 'New York', Georgia, 'Songti SC', serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 14px;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  /* What one reads can be selected; the chrome around it cannot. */
+  .selectable,
+  .selectable * {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  button {
+    cursor: default;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 28%, transparent);
+  }
+}
+
+/* The window's title bar: dragged by its empty parts. */
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent;
+}
+
+/* Shiki's two themes, picked by the system's appearance. */
+.shiki,
+.shiki span {
+  background-color: transparent !important;
+}
+@media (prefers-color-scheme: dark) {
+  .shiki,
+  .shiki span {
+    color: var(--shiki-dark) !important;
+  }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.pulse-dot {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.shimmer-text {
+  background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--foreground) 50%, var(--muted-foreground) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.4s linear infinite;
+}

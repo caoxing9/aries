@@ -25,6 +25,26 @@ env:
 # (Android is checked to compile, in `check`; its package is the Android
 # workflow's, started by hand.)
 jobs:
+  desktop:
+    name: Desktop (Electron) checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   nsh:
     name: nsh CLI
     runs-on: macos-26
