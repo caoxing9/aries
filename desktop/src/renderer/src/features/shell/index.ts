@@ -2,6 +2,7 @@
 // the Dock's badge, the appearance, `sophon://` links, and the translucent
 // sidebar. The main process's half is in `src/main/`.
 
+import './serviceUpgrade'
 import { alertsBetween, notificationText, waitingCount } from '@/lib/attention'
 import { registerCommands, useRegistry } from '@/lib/registry'
 import {

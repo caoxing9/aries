@@ -1,12 +1,13 @@
-# Packaging the desktop app (electron-builder): `npm run dist`.
+# Packaging the desktop app (electron-builder): `npm run dist`; a release
+# is `.github/workflows/release.yml`.
 #
-# While the NSH app is still released, this one is a separate app: its own
-# bundle id (`dev.sophon.desktop`, the NSH app is `dev.sophon.app`), its own
-# data folder (`~/Library/Application Support/dev.sophon.desktop`) and its
-# own release channel (the `desktop-latest` release on GitHub, apart from the
-# NSH app's `v*` ones). Its name is "Sophon" all the same: installing it
-# next to the NSH app in /Applications replaces that one's Sophon.app.
-appId: dev.sophon.desktop
+# This is Sophon for the Mac. It has the NSH app's bundle id
+# (`dev.sophon.app`) and executable (`Contents/MacOS/Sophon`): an installed
+# NSH app takes it as its next version from the release's `latest.json`,
+# and from then on it updates itself with electron-updater. Its own data
+# folder is `~/Library/Application Support/dev.sophon.desktop` (the NSH
+# app's `…/Sophon` is left alone); what both share is `~/.sophon`.
+appId: dev.sophon.app
 productName: Sophon
 copyright: Copyright © 2026 Sophon contributors
 
@@ -26,6 +27,9 @@ asar: true
 extraResources:
   - from: build/service
     to: service
+  # The NSH app's updater reads the id here (see stage-service.sh).
+  - from: build/nsh
+    to: nsh
 
 protocols:
   - name: Sophon
@@ -60,9 +64,9 @@ dmg:
   title: Sophon ${version}
 
 # Where a packaged app looks for its updates (written into its
-# `app-update.yml`). The release workflow uploads `latest-mac.yml` and the
-# zips to the `desktop-latest` release each time (.github/workflows/desktop-release.yml).
+# `app-update.yml`): the newest release, where the release workflow puts
+# `latest-mac.yml` and the zip beside the NSH app's `latest.json`.
 publish:
   provider: generic
-  url: https://github.com/caoxing9/sophon/releases/download/desktop-latest
+  url: https://github.com/caoxing9/sophon/releases/latest/download
   channel: latest

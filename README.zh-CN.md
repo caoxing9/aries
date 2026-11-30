@@ -18,7 +18,7 @@
 
 Sophon 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
-Sophon 用 Rust 和 [NSH](https://github.com/longbridge/nsh) 编写，在每个平台上都是真正的原生应用，不是网页套壳。
+服务用 Rust 编写；Mac 应用是 Electron 应用（[`desktop/`](desktop/README.md)），手机应用用 Rust 和 [NSH](https://github.com/longbridge/nsh) 编写。
 
 > **名字的由来。** 在《三体》里，智子是一个被展开成超级计算机的质子：一粒无处不在的智慧，跨越任何距离实时同步。
 > Sophon 为一个人做同样的事：同一批智能体、同一份上下文，出现在你的每一台设备上。
@@ -101,6 +101,8 @@ SOPHON_DEVICE="<目标 iPhone 的 UDID>" scripts/ios-device.sh
 同一局域网可以直连。要从其他网络访问，请先在对应 Mac 应用的设置里填入自托管 `sophon-relay` 地址，再扫码，让配对链接带上中继信息。已有的 v2 中继可以继续使用。
 
 ## 从源码构建
+
+Mac 应用见 [`desktop/README.md`](desktop/README.md)（先 `cargo build -p sophon-service`，再在 `desktop/` 里 `npm install`、`npm run dev`）。下面构建的是 NSH 应用，也就是手机端。
 
 需要：装有 Xcode 的 macOS、[Rust](https://rustup.rs)（stable）和 Git。
 

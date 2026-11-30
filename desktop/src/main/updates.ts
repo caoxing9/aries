@@ -1,8 +1,7 @@
 // The app's own updates, with electron-updater. A packaged app reads its
 // feed from `app-update.yml` (written by electron-builder from the
-// `publish` entry in `electron-builder.yml`): the `desktop-latest` release
-// on GitHub, apart from the NSH app's `v*` releases, so neither app takes
-// the other's update. An update downloads quietly; the sidebar then offers
+// `publish` entry in `electron-builder.yml`): the newest `v*` release on
+// GitHub, its `latest-mac.yml` and zip. An update downloads quietly; the sidebar then offers
 // to restart into it (`window.sophon.updates`), and quitting installs it.
 
 import { execFile } from 'node:child_process'

@@ -27,7 +27,9 @@ npm install
 npm run dev                          # Electron with hot reload
 ```
 
-`npm run typecheck`, `npm test` (Vitest) and `npm run build` are what CI runs.
+`npm run typecheck`, `npm test` (Vitest) and `npm run build` run in CI on
+every pull request, and so do the e2e suites and the interop tests (the
+Desktop e2e job, on macOS).
 `npm run e2e` and `npm run e2e:shell` run the built app on a throwaway home
 (`e2e/harness.mjs`), with screenshots in `e2e/shots/`.
 
@@ -128,30 +130,37 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --publish n
 node e2e/packaged.mjs      # opens it on a throwaway home: it must run the service it carries
 ```
 
-While the NSH app is still released, this one has its own bundle id
-(`dev.sophon.desktop`), data folder (`~/Library/Application
-Support/dev.sophon.desktop`) and update channel, but the same name: its
-`Sophon.app` takes the NSH app's place in /Applications.
+It is Sophon for the Mac: the NSH app's bundle id (`dev.sophon.app`) and
+executable (`Contents/MacOS/Sophon`), so an installed NSH app takes it as an
+update. Its own data folder is `~/Library/Application Support/dev.sophon.desktop`
+(the NSH app's `…/Sophon` is left alone); both share `~/.sophon`.
 
 ## Release
 
-Actions → **Desktop release** → Run workflow, with a version
-(`.github/workflows/desktop-release.yml`). It builds the release service,
-packages, signs and notarizes when the secrets are set (`MACOS_CERT_P12`,
-`MACOS_CERT_PASSWORD`, `ASC_KEY_P8`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, as the NSH
-release), and publishes:
+As before: every merge to main is a release (`auto-release.yml` bumps the
+version and starts `release.yml`). Its macOS job builds the release service
+and this app, signs and notarizes it when the secrets are set
+(`MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `ASC_KEY_P8`, `ASC_KEY_ID`,
+`ASC_ISSUER_ID`), and the release carries:
 
-- `desktop-v<version>`: the release to keep, with the .dmg and .zip;
-- `desktop-latest`: the same files and `latest-mac.yml`, replaced each time.
-  It is where installed apps look for updates (`publish` in
-  `electron-builder.yml`).
+| File | Who reads it |
+|---|---|
+| `Sophon-<v>-macos-aarch64.dmg` | People installing by hand |
+| `Sophon-<v>-macos-aarch64.tar.gz` | `install.sh`, and NSH apps updating themselves (`latest.json`) |
+| `Sophon-macos-aarch64.tar.gz` | The Homebrew cask |
+| `Sophon-<v>-mac-arm64.zip`, `latest-mac.yml` | This app updating itself (electron-updater) |
+| `latest.json` | NSH apps not yet moved over: it points them at the tar.gz, which holds this app |
 
-Both are pre-releases and never "latest", and their tags are not `v*`, so the
-NSH app's updater, its release workflow and the Homebrew cask do not see
-them. An app updates itself only when it is signed with a Developer ID
-(Squirrel checks the new app's signature against its own); an ad hoc build
-says so in its update state. `SOPHON_UPDATE_URL=<folder URL>` points an app
-at another feed (a `dist/` served locally) to try an update.
+The iOS job is the NSH app's, as it was. An app updates itself only when it
+is signed with a Developer ID (Squirrel checks the new app's signature
+against its own); an ad hoc build says so in its update state.
+`SOPHON_UPDATE_URL=<folder URL>` points an app at another feed (a `dist/`
+served locally) to try an update.
+
+After an update the service it carries may be newer than the one still
+running: once no agent runs and nothing has changed for 30 seconds, the app
+stops the old one and its reconnect starts the carried one
+(`features/shell/serviceUpgrade.ts`, `e2e/upgrade.mjs`).
 
 ## What is here
 

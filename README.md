@@ -18,8 +18,8 @@
 
 Sophon runs your coding agents (Claude Code and Codex) through its own Rust service on
 your computer, and Sophon is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
-Mac or from your phone, all talking to the same daemon. It is written in Rust with
-[NSH](https://github.com/longbridge/nsh), so it is a real native app on each platform, not a web view.
+Mac or from your phone, all talking to the same daemon. The service is Rust; the Mac app is an Electron app
+([`desktop/`](desktop/README.md)), and the phone app is written in Rust with [NSH](https://github.com/longbridge/nsh).
 
 > **The name.** In *The Three-Body Problem*, a sophon (智子) is a proton unfolded into a supercomputer: a speck of
 > intelligence that is everywhere at once, kept in sync across any distance. Sophon does that for one person: the same
@@ -113,6 +113,9 @@ Apple ID on the iPhone (*Settings → General → VPN & Device Management*). Fre
 On the same LAN, the phone can connect directly. For access from another network, enter your self-hosted `sophon-relay` address in the Mac app's settings before scanning its QR code so the pairing link includes the relay. An existing v2 relay works with the Rust host.
 
 ## Build from source
+
+The Mac app: see [`desktop/README.md`](desktop/README.md) (`cargo build -p sophon-service`, then `npm install` and
+`npm run dev` in `desktop/`). What follows builds the NSH app, which is the phone's.
 
 Requirements: macOS with Xcode, [Rust](https://rustup.rs) (stable) and Git.
 

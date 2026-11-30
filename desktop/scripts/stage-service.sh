@@ -44,5 +44,17 @@ done
 find "$DEST/plugins" -name '__pycache__' -prune -exec rm -rf {} +
 find "$DEST/plugins" -name 'test_*' -delete
 
+# What the NSH app's updater reads to take this app as its next version
+# (Contents/Resources/nsh/app.json, as `nsh package` writes it): the same
+# id, so an installed NSH app moves itself over to this one.
+NSH_DIR="$(dirname "$DEST")/nsh"
+mkdir -p "$NSH_DIR"
+python3 - "$ROOT/nsh.json" "$NSH_DIR/app.json" <<'PY2'
+import json, sys
+nsh = json.load(open(sys.argv[1]))
+info = {"name": nsh["name"], "id": nsh["id"], "version": nsh["version"], "schemes": nsh.get("schemes", [])}
+open(sys.argv[2], "w").write(json.dumps(info, separators=(",", ":")))
+PY2
+
 "$DEST/sophon-service" --version >/dev/null
 echo "staged $("$DEST/sophon-service" --version) ($(lipo -archs "$DEST/sophon-service" 2>/dev/null || uname -m)) and $(ls "$DEST/plugins" | wc -l | tr -d ' ') plugins in $DEST"

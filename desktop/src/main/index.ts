@@ -9,6 +9,7 @@ import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
 import { registerReview } from './review'
+import { registerUpgrade } from './upgrade'
 import { hostEndpoint, startHosts } from './bridge'
 import { setUpUpdates } from './updates'
 import { createMainWindow, mainWindow, showMainWindow, windowState } from './window'
@@ -60,6 +61,7 @@ function start(): void {
   })
   registerFiles()
   registerReview()
+  registerUpgrade()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {
     if (value !== 'system' && value !== 'light' && value !== 'dark') return

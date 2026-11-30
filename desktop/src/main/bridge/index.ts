@@ -9,7 +9,7 @@ import { app, BrowserWindow, ipcMain, Notification } from 'electron'
 import QRCode from 'qrcode'
 import type { EndpointResult } from '../../shared/bridge'
 import type { DevicesState, HostsEvent, HostsState, HostView, NearbyComputer, PairingProgress, PairRequest } from '../../shared/hosts'
-import { daemon, endpoint, endpointIn } from '../service'
+import { daemon, endpoint, endpointIn, serviceHome } from '../service'
 import { browse } from './bonjour'
 import { Bridge, type BridgeEvent } from './bridge'
 import { b64, unb64 } from './channel'
@@ -102,6 +102,13 @@ export async function hostEndpoint(): Promise<EndpointResult> {
   } catch (error) {
     return { ok: false, error: (error as Error).message }
   }
+}
+
+/** The service home the page is connected to when it is this Mac's (the first space's or another); `null`: another computer. */
+export function currentLocalHome(): string | null {
+  const h = currentHost()
+  if (!h) return serviceHome()
+  return spaceHomeOf(h.url)
 }
 
 function switchTo(id: string | null): void {

@@ -89,6 +89,8 @@ const bridge: SophonBridge = {
     check: () => ipcRenderer.invoke('updates:check'),
     install: () => ipcRenderer.send('updates:install'),
   },
+  carriedServiceVersion: () => ipcRenderer.invoke('service:carriedVersion'),
+  stopServiceForUpgrade: () => ipcRenderer.invoke('service:stopForUpgrade'),
   saveDownload: (name, data) => ipcRenderer.invoke('files:saveDownload', name, data),
   review: {
     commitFiles: (cwd, sha) => ipcRenderer.invoke('review:commitFiles', cwd, sha),

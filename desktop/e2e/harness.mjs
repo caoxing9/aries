@@ -30,6 +30,8 @@ export async function launch({
   env: extraEnv = {},
   /** Files to put in the throwaway HOME before the app starts, by path in it (a `.zshrc`). */
   files = {},
+  /** The service program the app starts, in place of the workspace's build (a wrapper around it). */
+  serviceBin,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'sophon-e2e-'))
   const home = join(root, 'home')
@@ -58,7 +60,8 @@ export async function launch({
     }),
   )
 
-  const service = join(desktop, '..', 'target', 'debug', 'sophon-service')
+  const built = join(desktop, '..', 'target', 'debug', 'sophon-service')
+  const service = serviceBin ?? built
   const env = { ...process.env, ...extraEnv, HOME: home, SOPHON_SERVICE_HOME: serviceHome, SOPHON_SERVICE_BIN: service, SOPHON_E2E: '1' }
   delete env.ELECTRON_RUN_AS_NODE
 

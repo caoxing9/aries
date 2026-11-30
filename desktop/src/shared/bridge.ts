@@ -98,6 +98,10 @@ export interface SophonBridge {
   }
   /** Asks where to save a downloaded file and writes it there; its path, or `null` when cancelled. */
   saveDownload(name: string, data: Uint8Array): Promise<string | null>
+  /** The version of the service this app carries (`sophon-service --version`). */
+  carriedServiceVersion(): Promise<string | null>
+  /** Stops this Mac's service the page is connected to, for the carried one to start. */
+  stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
   /** Code review: what the service does not answer. */
   review: ReviewBridge
   /** Claude Code sessions running in the background on this Mac (`claude agents --json`). */
