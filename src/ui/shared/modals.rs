@@ -2131,21 +2131,22 @@ fn update_dialog() -> View {
     if changes.is_empty() {
         changes.push((version.clone(), st.notes.clone().unwrap_or_default()));
     }
-    let mut list = view().px(sp(S6)).py(sp(S4)).gap(sp(S4));
-    for (i, (v, notes)) in changes.into_iter().enumerate() {
-        if i > 0 {
-            list = list.child(view().h(px(1.0)).bg(BORDER()));
-        }
-        let notes = if notes.trim().is_empty() { t("No notes for this release").to_owned() } else { notes };
+    // Each release: its version small and muted, then its changes as a
+    // list (GitHub's generated notes tidied, `update::readable`); no rules
+    // between them, the space parts them.
+    let mut list = view().px(sp(S6)).pt(sp(S4)).pb(sp(S6)).gap(sp(S6));
+    for (v, notes) in changes {
+        let notes = update::readable(&notes);
+        let notes = if notes.is_empty() { t("No notes for this release").to_owned() } else { notes };
         list = list.child(
             view()
-                .gap(sp(S2))
-                .child(text(format!("v{v}")).text_size(tx(TEXT_LG)).font_weight(FontWeight(600)))
+                .gap(sp(S1))
+                .child(text(format!("v{v}")).text_size(tx(TEXT_SM)).font_weight(FontWeight(600)).font_family(mono_font).text_color(FG_MUTED()))
                 .child(
                     nsh_base::text_view()
                         // A link opens in the browser (or the app it belongs to).
                         .links(nsh_base::TextViewLinks::Open)
-.markdown(move || Some(SharedString::from(notes.clone())))
+                        .markdown(move || Some(SharedString::from(notes.clone())))
                         .selectable(true)
                         .gap_2()
                         .text_size(tx(TEXT_BASE))
