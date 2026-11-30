@@ -85,7 +85,8 @@ struct Claude {
     background: HashSet<String>,
     /// Whether the work it last said goes on in the background (commands,
     /// not agents) is any: that work goes with the process, which says
-    /// nothing more of it, so the list is emptied as the process goes.
+    /// nothing more of it, so the process is not let go for being idle
+    /// while it lasts, and the list is emptied as the process goes.
     working: bool,
     /// A rewind of files asked of Claude Code and not answered: the
     /// request, the message, and whether the conversation goes back too.
@@ -173,7 +174,11 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
                     claude.fail(error.to_string());
                 }
             }
-            _ = tokio::time::sleep(IDLE), if claude.process.is_some() && !claude.busy && claude.recheck.is_none() => claude.close(),
+            // Not while work it started goes on in the background (a
+            // command, an agent): that work goes with the process, and
+            // the agent would not hear how it ended.
+            _ = tokio::time::sleep(IDLE), if claude.process.is_some() && !claude.busy && claude.recheck.is_none()
+                && !claude.working && claude.background.is_empty() => claude.close(),
         }
     }
 }
