@@ -9,3 +9,4 @@ import './conversation'
 export {}
 import './review'
 import './hosts'
+import './github'

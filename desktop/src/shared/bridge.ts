@@ -106,12 +106,36 @@ export interface SophonBridge {
   stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
   /** Code review: what the service does not answer. */
   review: ReviewBridge
+  /** Pull requests through this Mac's `gh`. */
+  github: GithubBridge
   /** Claude Code sessions running in the background on this Mac (`claude agents --json`). */
   claudeBackgroundSessions(): Promise<string[]>
   /** Stops one there (`claude stop`); its conversation is kept. */
   claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** Phones paired with this Mac, other computers, and spaces. */
   hosts: HostsBridge
+}
+
+/** What is asked of GitHub (`src/main/github.ts`, the NSH app's `src/github.rs`). */
+export type GithubOp =
+  /** The pull requests that involve the user in `state`; `roots`: the projects' folders, matched to their repositories. */
+  | { op: 'inbox'; roots: string[]; state: 'open' | 'merged' | 'closed'; limit: number }
+  | { op: 'view' | 'diff' | 'checks'; repo: string; number: number }
+  | { op: 'act'; repo: string; number: number; action: 'merge' | 'squash' | 'rebase' | 'draft' | 'ready' | 'close' | 'reopen' }
+  | { op: 'comment'; repo: string; number: number; body: string }
+  /** The pull requests of the GitHub repository of folder `cwd`, all states. */
+  | { op: 'repo_prs'; cwd: string }
+
+export type GithubResult = { ok: true; value: Record<string, unknown> } | { ok: false; error: string }
+
+/** Pull requests through this Mac's `gh`. */
+export interface GithubBridge {
+  run(op: GithubOp): Promise<GithubResult>
+  /** The inbox's last answers, by `inbox:<state>` (`~/.sophon/github-inbox.json`). */
+  cachedInbox(): Promise<Record<string, unknown>>
+  /** The pull requests seen: `repo#number` → its `updatedAt` then (`~/.sophon/github-seen.json`). */
+  seen(): Promise<Record<string, string>>
+  setSeen(seen: Record<string, string>): Promise<void>
 }
 
 export interface ReviewBridge {

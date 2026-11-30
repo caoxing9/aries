@@ -10,6 +10,7 @@ import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
 import { registerReview } from './review'
+import { registerGithub } from './github'
 import { registerUpgrade } from './upgrade'
 import { hostEndpoint, startHosts } from './bridge'
 import { setUpUpdates } from './updates'
@@ -67,6 +68,7 @@ function start(): void {
   })
   registerFiles()
   registerReview()
+  registerGithub()
   registerUpgrade()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {

@@ -93,6 +93,12 @@ const bridge: SophonBridge = {
   carriedServiceVersion: () => ipcRenderer.invoke('service:carriedVersion'),
   stopServiceForUpgrade: () => ipcRenderer.invoke('service:stopForUpgrade'),
   saveDownload: (name, data) => ipcRenderer.invoke('files:saveDownload', name, data),
+  github: {
+    run: call('github:run'),
+    cachedInbox: call('github:cachedInbox'),
+    seen: call('github:seen'),
+    setSeen: call('github:setSeen'),
+  } as SophonBridge['github'],
   review: {
     commitFiles: (cwd, sha) => ipcRenderer.invoke('review:commitFiles', cwd, sha),
   },
