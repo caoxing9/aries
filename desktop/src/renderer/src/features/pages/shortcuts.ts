@@ -1,8 +1,11 @@
-// The app's keyboard shortcuts, as the NSH app has them: ⌘K the palette,
-// ⌘N a new workspace, ⌘T a new conversation here, ⌘B the sidebar, ⌘, the
-// settings, ⌘1–9 the sidebar's first to ninth workspace. Any other command
-// registered with a shortcut (⇧⌘T, ⌘S, ⌘E from the feature that owns it) is
-// run by its keys too, unless that feature bound them itself.
+// The app's keyboard shortcuts, as the NSH app has them
+// (`src/ui/desktop/shortcuts.rs`): ⌘K the palette, ⌘N a new workspace, ⌘T a
+// new conversation here, ⌘B the sidebar, ⌘, the settings, ⌘1–9 the
+// sidebar's first to ninth workspace, ⌘L the composer; ⇧⌘T a terminal, ⌘E
+// the explorer, ⇧⌘F the files, ⇧⌘B the browser and ⌘P a changed file, by
+// the command of the feature that has them. Any other command registered
+// with a shortcut is run by its keys too, unless that feature bound them
+// itself.
 
 import { useEffect } from 'react'
 import { type CommandDef, registerCommands, useRegistry } from '@/lib/registry'
@@ -29,6 +32,24 @@ export function openNth(n: number): void {
 // The ids the menu bar sends (src/main/menu.ts) where they are these keys' too.
 const CORE = new Set(['palette.open', 'workspace.new', 'conversation.new', 'sidebar.toggle', 'settings.open'])
 
+/**
+ * The NSH app's other keys, each run by the first of these commands that a
+ * feature registered and offers now (`[shift, key]`).
+ */
+const NSH_KEYS: [boolean, string, string[]][] = [
+  [true, 't', ['terminal.new']],
+  [false, 'e', ['explorer.toggle', 'files.toggle']],
+  [true, 'f', ['files.show', 'files.toggle']],
+  [true, 'b', ['browser.open']],
+  [false, 'p', ['review.changed-files', 'changes.find']],
+]
+
+/** ⌘L, a browser's address bar: to the composer on screen, to type. */
+function focusComposer(): void {
+  const all = document.querySelectorAll<HTMLElement>('main textarea, main [contenteditable="true"]')
+  all[all.length - 1]?.focus()
+}
+
 registerCommands([
   { id: 'palette.open', label: 'Command palette', group: 'Actions', shortcut: '⌘K', keywords: ['commands'], run: () => openPalette(true) },
   { id: 'workspace.new', label: 'New workspace', group: 'Actions', shortcut: '⌘N', keywords: ['create', 'start'], run: () => showNewWorkspace() },
@@ -42,7 +63,7 @@ registerCommands([
     when: () => useApp.getState().view.kind === 'workspace',
   },
   { id: 'sidebar.toggle', label: 'Toggle sidebar', group: 'Actions', shortcut: '⌘B', keywords: ['hide', 'show'], run: toggleSidebar },
-  { id: 'app.home', label: 'Home', group: 'Go to', keywords: ['start'], run: () => showNewWorkspace() },
+  { id: 'composer.focus', label: 'Focus the composer', group: 'Actions', shortcut: '⌘L', keywords: ['type', 'message'], run: focusComposer },
 ])
 
 function runCommand(c: CommandDef): void {
@@ -78,6 +99,23 @@ export function useShortcuts(): void {
         e.preventDefault()
         toggleSidebar()
         return
+      }
+      if (plain && key === 'l') {
+        e.preventDefault()
+        openPalette(false)
+        focusComposer()
+        return
+      }
+      if (e.metaKey && !e.ctrlKey && !e.altKey) {
+        const bound = NSH_KEYS.find(([shift, k]) => shift === e.shiftKey && k === key)
+        const commands = useRegistry.getState().commands
+        const command = bound?.[2].map((id) => commands.find((c) => c.id === id)).find((c) => !!c && (!c.when || c.when()))
+        if (command) {
+          setTimeout(() => {
+            if (!e.defaultPrevented) runCommand(command)
+          })
+          return
+        }
       }
       if (plain && e.code === 'Comma') {
         e.preventDefault()

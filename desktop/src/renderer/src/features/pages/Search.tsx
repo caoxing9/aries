@@ -4,6 +4,7 @@
 import { GitBranch, MessageSquare, Search as SearchIcon, SquareStack } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { type Agent, folderName, type Workspace } from '@/lib/model'
+import { t, tf } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn } from '@/lib/utils'
 import { openAgent, openWorkspace, showPage, useApp } from '@/store/app'
@@ -137,7 +138,7 @@ function SearchPage() {
     )
 
   return (
-    <Page title="Search">
+    <Page title={t('Search')}>
       <SearchField
         large
         autoFocus
@@ -147,26 +148,25 @@ function SearchPage() {
           setActive(0)
         }}
         onKeyDown={onKeyDown}
-        placeholder="Search workspaces and conversations by title, project or branch"
+        placeholder={t('Search workspaces and conversations by title, project or branch')}
         className="mb-5"
       />
-      <div ref={listRef} role="listbox" aria-label="Results">
+      <div ref={listRef} role="listbox" aria-label={t('Results')}>
         {all.length === 0 ? (
-          <Empty icon={<SearchIcon />} title="Nothing to search yet">
-            Workspaces and their conversations show here once you start one.
+          <Empty icon={<SearchIcon />} title={t('Nothing to search yet')}>
+            {t('Workspaces and their conversations show here once you start one.')}
           </Empty>
         ) : found.length === 0 ? (
-          <Empty icon={<SearchIcon />} title={`No results for “${query.trim()}”`}>
-            Archived conversations are in{' '}
+          <Empty icon={<SearchIcon />} title={tf('No results for “{}”', query.trim())}>
+            {t('Archived conversations are in')}{' '}
             <button type="button" className="text-foreground underline underline-offset-2" onClick={() => showPage('history')}>
-              History
+              {t('History')}
             </button>
-            .
           </Empty>
         ) : (
           <>
-            {group('Workspaces', workspaces)}
-            {group('Conversations', conversations)}
+            {group(t('Workspaces'), workspaces)}
+            {group(t('Conversations'), conversations)}
           </>
         )}
       </div>

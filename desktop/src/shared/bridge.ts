@@ -3,6 +3,7 @@
 // process only finds it, starts it and does what needs the system.
 
 import type { HostsBridge } from './hosts'
+import type { GithubAnswer, GithubOp } from './github'
 
 export interface ServiceEndpoint {
   /** `ws://127.0.0.1:<port>/ws` */
@@ -34,7 +35,7 @@ export type UpdateState =
   | { status: 'idle'; checkedAt?: string }
   | { status: 'checking' }
   | { status: 'downloading'; version: string; percent: number }
-  | { status: 'ready'; version: string }
+  | { status: 'ready'; version: string; /** Its release notes (Markdown), when the feed has them. */ notes?: string }
   | { status: 'error'; message: string }
 
 /** A notification in the system's Notification Center. */
@@ -106,6 +107,8 @@ export interface SophonBridge {
   stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
   /** Code review: what the service does not answer. */
   review: ReviewBridge
+  /** Pull requests, through this computer's `gh` (`src/main/github.ts`). */
+  github(op: GithubOp): Promise<GithubAnswer>
   /** Claude Code sessions running in the background on this Mac (`claude agents --json`). */
   claudeBackgroundSessions(): Promise<string[]>
   /** Stops one there (`claude stop`); its conversation is kept. */

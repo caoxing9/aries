@@ -9,6 +9,7 @@ import { setUpMenu } from './menu'
 import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
+import { registerGithub } from './github'
 import { registerReview } from './review'
 import { registerUpgrade } from './upgrade'
 import { hostEndpoint, startHosts } from './bridge'
@@ -68,6 +69,7 @@ function start(): void {
   })
   registerFiles()
   registerReview()
+  registerGithub()
   registerUpgrade()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {
