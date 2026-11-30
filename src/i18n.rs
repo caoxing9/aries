@@ -274,6 +274,7 @@ const ZH_HANS: &[(&str, &str)] = &[
     ("Attach to message", "附加到输入框"),
     ("A file being there does not mean it was checked", "文件存在不代表检查通过"),
     ("That file is on the other computer", "这个文件在另一台电脑上"),
+    ("That file is not there", "找不到这个文件"),
     ("Yesterday", "昨天"),
     ("Edit message", "编辑消息"),
     ("Use the suggestion", "使用建议"),

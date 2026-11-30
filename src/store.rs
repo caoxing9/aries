@@ -1328,6 +1328,9 @@ pub(crate) fn load_artifacts() {
 pub(crate) fn reveal_path(path: &str) {
     #[cfg(target_os = "macos")]
     if on_this_mac() {
+        if missing(path) {
+            return notify(t("That file is not there").into());
+        }
         let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
         return;
     }
@@ -1339,11 +1342,21 @@ pub(crate) fn reveal_path(path: &str) {
 pub(crate) fn open_artifact(path: &str) {
     #[cfg(target_os = "macos")]
     if on_this_mac() {
+        if missing(path) {
+            return notify(t("That file is not there").into());
+        }
         let _ = std::process::Command::new("open").arg(path).spawn();
         return;
     }
     let _ = path;
     notify(t("That file is on the other computer").into());
+}
+
+/// A file of this Mac's that is not there (moved, deleted, or never
+/// written): `open` would fail without a word. An address is the web's.
+#[cfg(target_os = "macos")]
+fn missing(path: &str) -> bool {
+    path.starts_with('/') && !std::path::Path::new(path).exists()
 }
 
 #[derive(Clone, Default)]
