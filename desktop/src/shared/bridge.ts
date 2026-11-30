@@ -23,4 +23,8 @@ export interface SophonBridge {
   revealPath(path: string): Promise<void>
   /** Asks for a folder; `null` when the dialog was cancelled. */
   pickFolder(): Promise<string | null>
+  /** Claude Code sessions running in the background on this Mac (`claude agents --json`). */
+  claudeBackgroundSessions(): Promise<string[]>
+  /** Stops one there (`claude stop`); its conversation is kept. */
+  claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
 }

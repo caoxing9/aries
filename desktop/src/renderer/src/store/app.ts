@@ -53,6 +53,12 @@ export interface NewAgentChoice {
 
 export interface NewAgent extends NewAgentChoice {
   prompt: string
+  /** Pictures sent with the first message (`{data, mimeType, name}`). */
+  images?: Json[]
+  /** Files on the service (`file.upload.response`'s `file`), a fork's context among them. */
+  attachments?: Json[]
+  /** The first message's id, to know it again in the conversation. */
+  messageId?: string
 }
 
 interface State {
@@ -467,13 +473,26 @@ export function draftAgent(workspaceId: string): void {
 // ---------------------------------------------------------------------------
 // Agents
 
-export async function sendMessage(agentId: string, text: string): Promise<boolean> {
-  const messageId = crypto.randomUUID()
+/** What else a message may carry: pictures, files, how it joins a turn under way. */
+export interface SendExtra {
+  images?: Json[]
+  attachments?: Json[]
+  /** `steer` (into the turn) or `interrupt` (stops it first); none while idle. */
+  activeTurnBehavior?: string
+  messageId?: string
+}
+
+export async function sendMessage(agentId: string, text: string, extra: SendExtra = {}): Promise<boolean> {
+  const messageId = extra.messageId ?? crypto.randomUUID()
   patchTimeline(agentId, (t) => ({
     items: applyLive(t.items, { kind: 'user', text, messageId, at: new Date().toISOString() }),
   }))
   try {
-    const payload = await client.request('send_agent_message_request', { agentId, text, messageId })
+    const body: Json = { agentId, text, messageId }
+    if (extra.activeTurnBehavior) body.activeTurnBehavior = extra.activeTurnBehavior
+    if (extra.images?.length) body.images = extra.images
+    if (extra.attachments?.length) body.attachments = extra.attachments
+    const payload = await client.request('send_agent_message_request', body)
     const agent = agentOf(payload.agent)
     if (agent) upsertAgent(agent)
     return true
@@ -544,9 +563,11 @@ function agentInput(input: NewAgent, cwd: string): Json {
   if (input.modeId) config.modeId = input.modeId
   if (input.thinkingId) config.thinkingOptionId = input.thinkingId
   const agent: Json = { config, labels: {} }
+  if (input.images?.length) agent.images = input.images
+  if (input.attachments?.length) agent.attachments = input.attachments
   if (input.prompt.trim()) {
     agent.initialPrompt = input.prompt
-    agent.clientMessageId = crypto.randomUUID()
+    agent.clientMessageId = input.messageId ?? crypto.randomUUID()
   }
   return agent
 }

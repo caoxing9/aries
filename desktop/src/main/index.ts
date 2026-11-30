@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { endpoint } from './service'
+import './claude'
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({

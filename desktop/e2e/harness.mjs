@@ -50,7 +50,9 @@ export async function launch({ shots = join(desktop, 'e2e', 'shots'), width = 12
   const env = { ...process.env, HOME: home, SOPHON_SERVICE_HOME: serviceHome, SOPHON_SERVICE_BIN: service, SOPHON_E2E: '1' }
   delete env.ELECTRON_RUN_AS_NODE
 
-  const app = await _electron.launch({ executablePath: electronPath, args: [desktop], cwd: desktop, env })
+  // A profile of its own too (localStorage: settings, drafts' choices), not the one in ~/Library.
+  const profile = join(root, 'profile')
+  const app = await _electron.launch({ executablePath: electronPath, args: [desktop, `--user-data-dir=${profile}`], cwd: desktop, env })
   const page = await app.firstWindow()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))

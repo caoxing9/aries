@@ -1,0 +1,9 @@
+/* Find in the conversation: every match, and the one gone to. */
+::highlight(sophon-find) {
+  background-color: color-mix(in oklab, var(--warning) 30%, transparent);
+  color: inherit;
+}
+::highlight(sophon-find-current) {
+  background-color: color-mix(in oklab, var(--primary) 55%, transparent);
+  color: var(--foreground);
+}
