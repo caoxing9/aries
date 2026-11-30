@@ -171,9 +171,28 @@ at another feed (a `dist/` served locally) to try an update.
   alone), Esc or the button stops, Tab takes the suggested next message; while
   the agent works a message joins the turn
 - Live model, thinking and mode pickers
+- Devices & hosts (`src/main/bridge`, `features/hosts`): the NSH app's LAN
+  bridge, its place at the relay and push to paired phones, ported and kept
+  in its files (`~/.sophon/bridge.json`, `push.json`, `hosts.json`), so
+  phones paired with the NSH app stay paired; the pairing QR code, a phone's
+  request to pair, the devices connected and paired (a folder, remove,
+  unpair all), the relay; spaces; other computers (nearby on the LAN, a
+  pairing link, an address), the page's client reaching them through a
+  loopback proxy that holds their keys
 
 Not yet, against [the client checklist](../docs/parity.md): diff review and
 Explorer, terminals, files and the editor, git and pull requests, image
 attachments, slash commands and `@` mentions, sub-agents and background work,
 rewind and fork, history and import, schedules and plugins, settings, usage,
-the command palette, and pairing a phone.
+and the command palette. Of the bridge: peer to peer (iroh) for phones away
+from home (they come through the relay), a space's monthly cap, and the
+usage and GitHub a phone asks this Mac for.
+
+### Phones and hosts, tested against the NSH app
+
+`npm run interop` builds `e2e/interop` (the NSH app's own `relay.rs` and
+`sophon-push`, compiled as they are) and `../relay`, then runs them against
+this app's bridge and client with a service and a relay of their own: a phone
+pairing, listing projects over the LAN and through the relay, registering for
+push; this app reaching a Mac of the NSH app; links and sealed values read the
+same both ways. `node e2e/hosts.mjs` (after it) drives the page.
