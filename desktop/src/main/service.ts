@@ -117,14 +117,20 @@ function readEndpoint(home: string): { url: string; token: string } | null {
   }
 }
 
-let starting: Promise<void> | null = null
+/** The start under way, by home. */
+const starting = new Map<string, Promise<void>>()
 
 /** `daemon start` for the home: a no-op when its service already runs. */
 async function start(home: string): Promise<void> {
+  return daemon('start', home)
+}
+
+/** `daemon start` or `daemon stop` for the service of `home`. */
+export async function daemon(command: 'start' | 'stop', home: string): Promise<void> {
   const program = serviceProgram()
   if (!program) throw new Error('sophon-service was not found. Build it with `cargo build -p sophon-service`.')
   try {
-    await run(program, ['daemon', 'start', '--home', home], { env: serviceEnv(program), timeout: 20_000 })
+    await run(program, ['daemon', command, '--home', home], { env: serviceEnv(program), timeout: 20_000 })
   } catch (error) {
     const err = error as { stderr?: string; stdout?: string; message: string }
     const said = `${err.stderr ?? ''}\n${err.stdout ?? ''}`
@@ -141,12 +147,18 @@ async function start(home: string): Promise<void> {
  * reconnect: a restarted service has a new port and a new token.
  */
 export async function endpoint(): Promise<EndpointResult> {
-  const home = serviceHome()
+  return endpointIn(serviceHome())
+}
+
+/** Where the service of `home` (a space's) listens, starting it first. */
+export async function endpointIn(home: string): Promise<EndpointResult> {
   try {
-    starting ??= start(home).finally(() => {
-      starting = null
-    })
-    await starting
+    let pending = starting.get(home)
+    if (!pending) {
+      pending = start(home).finally(() => starting.delete(home))
+      starting.set(home, pending)
+    }
+    await pending
     const found = readEndpoint(home)
     if (!found) return { ok: false, error: `The service did not say where it listens (${home})` }
     return { ok: true, endpoint: { ...found, home } }

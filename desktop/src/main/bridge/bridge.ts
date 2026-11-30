@@ -1,0 +1,752 @@
+// Sophon's LAN bridge, as the NSH app runs it (`src/daemon/bridge.rs`):
+// phones on the same network reach this Mac's service directly, and phones
+// away from it through the relay, without exposing the service.
+//
+// The service keeps listening on loopback only. The bridge listens on the
+// LAN, runs the end-to-end handshake (Noise NK, with the bridge's own
+// static key from the pairing QR), then requires a pairing token as the
+// first sealed frame. Only then does it open a socket to the space's
+// service, adding this machine's local credential to the phone's hello,
+// and forwards frames both ways.
+//
+// Two ways to a token: the pairing QR's (whoever sees this Mac's screen),
+// or one of a device's own, which a phone that found the bridge on the LAN
+// asks for and gets only once someone at this Mac allows it, both showing
+// the session's code. Its keys, tokens and devices are kept in
+// `bridge.json`, the NSH app's file, so phones paired before stay paired.
+
+import { EventEmitter } from 'node:events'
+import { createServer, type Server } from 'node:http'
+import { WebSocketServer } from 'ws'
+import { advertise, stopAdvertising } from './bonjour'
+import { b64, type Frame, generateKey, type Receiver, respond, type Sender, unb64 } from './channel'
+import { discoverIn, relayTarget } from './config'
+import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
+import * as folderScope from './folderScope'
+import { formatPairingLink, formatRelayOffer } from './links'
+import { deviceName, lanIp, tailscaleIp } from './net'
+import * as pictures from './pictures'
+import { eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
+import { Socket, TimeoutError } from './socket'
+
+/** A device paired through the LAN, with a token of its own. */
+export interface Device {
+  id: string
+  name: string
+  token: string
+  /** The space on this Mac it reaches (its service's home); `null`: the first. */
+  space: string | null
+  /** The one folder of this Mac it may use; `null`: all. */
+  folder: string | null
+}
+
+/** A device connected now. */
+export interface Connection {
+  conn: number
+  device: string
+  /** Its paired device's id; `null` for a QR's token. */
+  deviceId: string | null
+  space: string | null
+  /** It came through the relay (else over the LAN). */
+  relayed: boolean
+  p2p: boolean
+}
+
+/** What a pairing QR carries about the bridge. */
+export interface BridgeInfo {
+  /** `ip:port` on the LAN, then on Tailscale: comma separated, tried in order. */
+  addr: string
+  key: Uint8Array
+  token: string
+}
+
+/** Someone at this Mac allowed a pairing: the relay link to hand the phone, the space it joins. */
+export interface PairAnswer {
+  relay: string | null
+  space: string | null
+  /** What the phone calls this computer (a space's name with it). */
+  name: string | null
+}
+
+export type BridgeEvent =
+  | { type: 'pairRequest'; id: number; device: string; code: string }
+  | { type: 'pairEnded'; id: number }
+  | { type: 'connected'; conn: number; device: string }
+  | { type: 'disconnected'; conn: number }
+  /** A device forgot this computer (on the phone): its own pairing went. */
+  | { type: 'forgotten'; device: string }
+  | { type: 'changed' }
+
+export interface BridgeOptions {
+  /** Where it listens; `0.0.0.0` (the LAN) unless told otherwise. */
+  host?: string
+  /** Advertised with Bonjour on the LAN. */
+  bonjour?: boolean
+  /** How often each space's service is told who wants notifications (ms). */
+  pushEvery?: number
+  /** How long a connected device may stay silent (it pings every 10 s). */
+  silenceMs?: number
+}
+
+/** The bridge's own file, as the NSH app writes it. */
+interface State {
+  privateKey: Uint8Array
+  publicKey: Uint8Array
+  token: string
+  spaceTokens: [string, string][]
+  relayId: string
+  port: number
+  devices: Device[]
+  /** What else the file holds (the peer to peer key), kept as it is. */
+  rest: Record<string, unknown>
+}
+
+const statePath = (): string => dataPath('bridge.json')
+const newRelayId = (): string => `srv_sophon_${simpleUuid()}`
+
+function key32(v: unknown): Uint8Array | null {
+  if (typeof v !== 'string') return null
+  const k = unb64(v)
+  return k.length === 32 ? k : null
+}
+
+function loadState(): State {
+  const fresh = (): State => {
+    const [privateKey, publicKey] = generateKey()
+    return { privateKey, publicKey, token: simpleUuid(), spaceTokens: [], relayId: newRelayId(), port: 0, devices: [], rest: {} }
+  }
+  const v = readJson(statePath())
+  if (!isObject(v)) return fresh()
+  const privateKey = key32(v.private)
+  const publicKey = key32(v.public)
+  const token = str(v.token)
+  if (!privateKey || !publicKey || token === undefined) return fresh()
+  const devices = (Array.isArray(v.devices) ? v.devices : []).flatMap((d): Device[] => {
+    if (!isObject(d)) return []
+    const id = str(d.id)
+    const name = str(d.name)
+    const tok = str(d.token)
+    if (id === undefined || name === undefined || tok === undefined) return []
+    const folder = str(d.folder)
+    return [{ id, name, token: tok, space: str(d.space) ?? null, folder: folder?.startsWith('/') ? folder : null }]
+  })
+  const spaceTokens = isObject(v.spaceTokens)
+    ? Object.entries(v.spaceTokens).flatMap(([space, t]): [string, string][] => (typeof t === 'string' ? [[space, t]] : []))
+    : []
+  const { private: _p, public: _q, token: _t, port, devices: _d, spaceTokens: _s, relayId, ...rest } = v
+  return {
+    privateKey,
+    publicKey,
+    token,
+    spaceTokens,
+    relayId: str(relayId) ?? newRelayId(),
+    port: typeof port === 'number' && Number.isInteger(port) && port >= 0 && port < 65536 ? port : 0,
+    devices,
+    rest,
+  }
+}
+
+function saveState(s: State): void {
+  writePrivate(statePath(), {
+    ...s.rest,
+    private: b64(s.privateKey),
+    public: b64(s.publicKey),
+    token: s.token,
+    port: s.port,
+    devices: s.devices.map((d) => ({ id: d.id, name: d.name, token: d.token, space: d.space, folder: d.folder })),
+    spaceTokens: Object.fromEntries(s.spaceTokens),
+    relayId: s.relayId,
+  })
+}
+
+/** The answer to a request a device may not make: as the service's own errors come. */
+function deniedText(type: string, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({ type, ...extra })
+}
+
+export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
+  private state: State
+  private server: Server | null = null
+  private wss: WebSocketServer | null = null
+  private readonly conns = new Map<number, { info: Connection; cut: () => void }>()
+  private next = 1
+  private asking = false
+  private readonly answers = new Map<number, (answer: PairAnswer | null) => void>()
+  private readonly sockets = new Set<Socket>()
+  private stopped = false
+  private relayControl: Socket | null = null
+  private relayWake: (() => void) | null = null
+  private pushTimer: ReturnType<typeof setInterval> | null = null
+  private readonly pushWritten = new Set<string>()
+  private readonly silenceMs: number
+
+  constructor(private readonly options: BridgeOptions = {}) {
+    super()
+    this.state = loadState()
+    this.silenceMs = options.silenceMs ?? 35_000
+  }
+
+  /** Starts listening (the saved port, else any), advertised on the LAN. */
+  async start(): Promise<void> {
+    const host = this.options.host ?? '0.0.0.0'
+    const listen = (port: number) =>
+      new Promise<Server>((resolve, reject) => {
+        const server = createServer((_req, res) => {
+          res.writeHead(426).end()
+        })
+        server.once('error', reject)
+        server.listen(port, host, () => resolve(server))
+      })
+    this.server = await listen(this.state.port).catch(() => listen(0))
+    const address = this.server.address()
+    this.state.port = typeof address === 'object' && address ? address.port : 0
+    saveState(this.state)
+    this.wss = new WebSocketServer({ server: this.server, perMessageDeflate: false })
+    this.wss.on('connection', (ws) => {
+      const socket = this.track(new Socket(ws))
+      void this.serve(socket, false).catch(() => socket.close())
+    })
+    if (this.options.bonjour !== false) advertise(deviceName(), this.state.port, b64(this.state.publicKey))
+    void this.relayLoop()
+    this.syncPushes()
+    this.pushTimer = setInterval(() => this.syncPushes(), this.options.pushEvery ?? 10_000)
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true
+    if (this.pushTimer) clearInterval(this.pushTimer)
+    stopAdvertising()
+    this.relayControl?.close()
+    this.relayWake?.()
+    for (const s of this.sockets) s.close()
+    this.wss?.close()
+    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()))
+  }
+
+  get port(): number {
+    return this.state.port
+  }
+
+  get publicKey(): Uint8Array {
+    return this.state.publicKey
+  }
+
+  private track(socket: Socket): Socket {
+    this.sockets.add(socket)
+    void socket.closed.then(() => this.sockets.delete(socket))
+    return socket
+  }
+
+  private emitEvent(e: BridgeEvent): void {
+    this.emit('event', e)
+  }
+
+  // ----------------------------------------------------------- what it is
+
+  /** The bridge's addresses now: the LAN's, then Tailscale's. */
+  async addrs(): Promise<string | null> {
+    // Kept to this machine (tests): its loopback address is the one it has.
+    const host = this.options.host ?? '0.0.0.0'
+    if (host.startsWith('127.')) return `${host}:${this.state.port}`
+    const lan = await lanIp()
+    if (!lan) return null
+    const list = [`${lan}:${this.state.port}`]
+    const ts = tailscaleIp()
+    if (ts) list.push(`${ts}:${this.state.port}`)
+    return list.join(',')
+  }
+
+  /**
+   * What the pairing QR of `space` (a service home; `null`: the first)
+   * carries now: a token of that space's, made the first time.
+   */
+  async info(space: string | null = null): Promise<BridgeInfo | null> {
+    let token = this.state.token
+    if (space !== null) {
+      const found = this.state.spaceTokens.find(([k]) => k === space)
+      if (found) token = found[1]
+      else {
+        token = simpleUuid()
+        this.state.spaceTokens.push([space, token])
+        saveState(this.state)
+      }
+    }
+    const addr = await this.addrs()
+    return addr ? { addr, key: this.state.publicKey, token } : null
+  }
+
+  /**
+   * The relay half of a pairing link: the bridge (its relay id and key) at
+   * the relay it registers with. A device reaching it there authenticates
+   * to the bridge as on the LAN. `null` without a relay set.
+   */
+  relayOffer(): string | null {
+    const target = relayTarget()
+    return target ? formatRelayOffer(this.state.relayId, this.state.publicKey, target.endpoint, target.tls) : null
+  }
+
+  /** The link a phone pairs with: the LAN bridge and its place at the relay. */
+  async pairingLink(space: string | null = null, name: string | null = null): Promise<string | null> {
+    const info = await this.info(space)
+    const relay = this.relayOffer()
+    if (!info && !relay) return null
+    return formatPairingLink(info ? { addrs: info.addr, key: info.key, token: info.token } : null, relay, name)
+  }
+
+  devices(): Device[] {
+    return this.state.devices.map((d) => ({ ...d }))
+  }
+
+  connections(): Connection[] {
+    return [...this.conns.values()].map((c) => ({ ...c.info })).sort((a, b) => a.conn - b.conn)
+  }
+
+  // ------------------------------------------------------- what it is told
+
+  /** Cuts a connection off; the device may connect again. */
+  disconnect(conn: number): void {
+    this.conns.get(conn)?.cut()
+  }
+
+  /** Forgets a device: its token stops working, its connections end. */
+  revoke(deviceId: string): void {
+    this.state.devices = this.state.devices.filter((d) => d.id !== deviceId)
+    saveState(this.state)
+    for (const c of [...this.conns.values()]) if (c.info.deviceId === deviceId) c.cut()
+    this.forgetPushesOfRevoked()
+    this.emitEvent({ type: 'changed' })
+  }
+
+  /** Keeps device `deviceId` to `folder` (`null`: all of this Mac). It is cut off, and connects again under it. */
+  setFolder(deviceId: string, folder: string | null): void {
+    const d = this.state.devices.find((x) => x.id === deviceId)
+    if (d) {
+      const f = folder?.startsWith('/') ? folder : null
+      d.folder = f && f.length > 1 ? f.replace(/\/+$/, '') : f
+    }
+    saveState(this.state)
+    for (const c of [...this.conns.values()]) if (c.info.deviceId === deviceId) c.cut()
+    this.emitEvent({ type: 'changed' })
+  }
+
+  /** Forgets every device and changes the QR's token: everything paired before must pair again. */
+  revokeAll(): void {
+    this.state.devices = []
+    this.state.token = simpleUuid()
+    this.state.spaceTokens = []
+    saveState(this.state)
+    for (const c of [...this.conns.values()]) c.cut()
+    this.forgetPushesOfRevoked()
+    this.emitEvent({ type: 'changed' })
+  }
+
+  /** Answers pairing request `id`: `null` refuses it. */
+  answerPairing(id: number, answer: PairAnswer | null): void {
+    this.answers.get(id)?.(answer)
+  }
+
+  /** The relay set changed: its place there is taken anew. */
+  relayChanged(): void {
+    this.relayControl?.close()
+    this.relayWake?.()
+  }
+
+  // ------------------------------------------------------ who may come in
+
+  /** Who a token belongs to: a QR's (named as the phone says) or a paired device's. */
+  private authorize(token: string, said: string): { name: string; deviceId: string | null; space: string | null } | null {
+    const s = this.state
+    if (token === s.token) return { name: said, deviceId: null, space: null }
+    const space = s.spaceTokens.find(([, t]) => t === token)
+    if (space) return { name: said, deviceId: null, space: space[0] }
+    const d = s.devices.find((x) => x.token === token)
+    return d ? { name: d.name, deviceId: d.id, space: d.space } : null
+  }
+
+  /** Every pairing token good now: the QR's, the spaces' and the devices'. */
+  private goodTokens(): string[] {
+    return [this.state.token, ...this.state.spaceTokens.map(([, t]) => t), ...this.state.devices.map((d) => d.token)]
+  }
+
+  // ------------------------------------------------------------ push
+
+  private homeOf = (space: string | null): string => space ?? firstSpaceHome()
+
+  private gateway(): { endpoint: string; tls: boolean } | null {
+    const target = relayTarget()
+    return target && gatewayUrl(target.endpoint, target.tls, '') ? target : null
+  }
+
+  /**
+   * Tells each space's service who wants notifications and what checks an
+   * action now; a device a service saw forget this computer loses its own
+   * pairing.
+   */
+  syncPushes(): void {
+    const gone = syncServices(this.state.privateKey, this.goodTokens(), this.gateway(), this.homeOf, this.pushWritten)
+    for (const [device, token] of gone) {
+      updateRecord((r) => r.forget(device, token))
+      const own = this.state.devices.find((d) => d.token === token)
+      if (own) this.revoke(own.id)
+      this.emitEvent({ type: 'forgotten', device })
+    }
+  }
+
+  private forgetPushesOfRevoked(): void {
+    const good = this.goodTokens()
+    updateRecord((r) => r.keepOnly(good))
+    this.syncPushes()
+  }
+
+  /** A device's `sophon_push_register`: on, or off, the list; the answer names the gateway. */
+  private pushRegister(v: Record<string, unknown>, pairing: string, space: string | null): string {
+    const s = (k: string) => str(v[k]) ?? ''
+    const device = s('device')
+    const wants: Wants = {
+      token: s('token'),
+      env: s('env') === 'development' ? 'development' : 'production',
+      lang: s('lang'),
+      hide: v.hide === true,
+      pairing,
+      space,
+      events: eventsFrom(v.events),
+    }
+    const good = this.goodTokens()
+    if (device) {
+      const changed = updateRecord((r) => {
+        const registered = r.register(device, wants)
+        // Devices forgotten since go, too.
+        return r.keepOnly(good) || registered
+      })
+      if (changed) this.syncPushes()
+    }
+    const gateway = this.gateway()
+    return JSON.stringify({ type: 'sophon_push_info', gateway: gateway?.endpoint ?? '', tls: gateway?.tls ?? false, id: PushRecord.load().spaceId(space) })
+  }
+
+  // ------------------------------------------------------------- relay
+
+  /**
+   * Holds the bridge's place at the relay: a control socket the relay tells
+   * of each device that comes for the bridge, and a data socket per device,
+   * served as a LAN device is. Reconnects, waiting longer each time.
+   */
+  private async relayLoop(): Promise<void> {
+    let wait = 1000
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(done, ms)
+        function done() {
+          clearTimeout(timer)
+          resolve()
+        }
+        this.relayWake = () => {
+          wait = 1000
+          done()
+        }
+      })
+    while (!this.stopped) {
+      const target = relayTarget()
+      if (!target) {
+        await sleep(5000)
+        continue
+      }
+      const base = `${target.tls ? 'wss' : 'ws'}://${target.endpoint}/ws?serverId=${this.state.relayId}&role=server&v=2`
+      try {
+        const control = this.track(await Socket.connect(base, 10_000))
+        wait = 1000
+        this.relayControl = control
+        await this.relayControlLoop(control, base)
+      } catch {}
+      this.relayControl = null
+      if (this.stopped) return
+      await sleep(wait)
+      wait = Math.min(wait * 2, 30_000)
+    }
+  }
+
+  /** The relay's control socket, until it closes or goes silent. */
+  private async relayControlLoop(control: Socket, base: string): Promise<void> {
+    const open = new Set<string>()
+    let heard = Date.now()
+    control.ws.on('pong', () => (heard = Date.now()))
+    const ping = setInterval(() => {
+      if (Date.now() - heard > 30_000) control.close()
+      else control.ws.ping()
+    }, 10_000)
+    try {
+      for (;;) {
+        const frame = await control.recv()
+        if (frame === null) return
+        heard = Date.now()
+        if (typeof frame !== 'string') continue
+        let v: Record<string, unknown>
+        try {
+          v = JSON.parse(frame) as Record<string, unknown>
+        } catch {
+          continue
+        }
+        let ids: string[] = []
+        if (v.type === 'ping') {
+          control.send(JSON.stringify({ type: 'pong' }))
+          continue
+        } else if (v.type === 'connected' && typeof v.connectionId === 'string') ids = [v.connectionId]
+        else if (v.type === 'sync' && Array.isArray(v.connectionIds)) ids = v.connectionIds.filter((x): x is string => typeof x === 'string')
+        for (const conn of ids) {
+          if (!conn || open.has(conn)) continue
+          open.add(conn)
+          void (async () => {
+            try {
+              const data = this.track(await Socket.connect(`${base}&connectionId=${conn}`, 10_000))
+              await this.serve(data, true).catch(() => data.close())
+            } catch {}
+            open.delete(conn)
+          })()
+        }
+      }
+    } finally {
+      clearInterval(ping)
+    }
+  }
+
+  // --------------------------------------------------------- a device
+
+  /**
+   * A device's socket, from the LAN or the relay (`relayed`): the
+   * handshake, its token or a request to pair, then its space's service.
+   */
+  async serve(phone: Socket, relayed: boolean): Promise<void> {
+    try {
+      await this.serveInner(phone, relayed)
+    } finally {
+      phone.close()
+    }
+  }
+
+  private async serveInner(phone: Socket, relayed: boolean): Promise<void> {
+    // 1. The handshake: the phone's hello, our ready (the phone resends its
+    //    hello until it sees the ready; repeats are answered alike).
+    let channel: ReturnType<typeof respond> | null = null
+    while (!channel) {
+      const frame = await phone.recv(10_000)
+      if (frame === null) return
+      if (typeof frame !== 'string') continue
+      try {
+        channel = respond(this.state.privateKey, frame)
+      } catch {}
+    }
+    const { ready, sender, receiver } = channel
+    phone.send(ready)
+
+    // 2. The pairing token, sealed, before anything reaches the service; or
+    //    a request to pair.
+    let first: Record<string, unknown> | null = null
+    while (!first) {
+      const frame = await phone.recv(10_000)
+      if (frame === null) return
+      const plain = receiver.open(frame)
+      if (plain === null) phone.send(ready)
+      else if (typeof plain === 'string') {
+        try {
+          const v = JSON.parse(plain) as unknown
+          first = isObject(v) ? v : {}
+        } catch {
+          first = {}
+        }
+      } else throw new Error('unexpected frame')
+    }
+    const saidName = str(first.device)
+    const said = saidName && saidName.trim() ? saidName : 'Unknown device'
+    const pairing = str(first.token) ?? ''
+    if (first.type === 'sophon_pair_request') {
+      const reply = await this.pair(said, sender, phone)
+      phone.send(sender.seal(reply))
+      return
+    }
+    if (first.type !== 'sophon_bridge_auth' && first.type !== 'victor_bridge_auth') throw new Error('no pairing token')
+    const who = this.authorize(pairing, said)
+    if (!who) throw new Error('wrong pairing token')
+    // A device asking how it reaches the bridge peer to peer is told
+    // nothing: this bridge has no peer to peer endpoint (yet); it keeps the
+    // LAN and the relay.
+
+    // A device kept to a folder: as it is now (a change cuts it off).
+    const folder = who.deviceId ? (this.state.devices.find((d) => d.id === who.deviceId)?.folder ?? null) : null
+    const conn = this.next++
+    let cut: () => void = () => {}
+    const cutting = new Promise<void>((resolve) => (cut = resolve))
+    this.conns.set(conn, { info: { conn, device: who.name, deviceId: who.deviceId, space: who.space, relayed, p2p: false }, cut })
+    this.emitEvent({ type: 'connected', conn, device: who.name })
+    try {
+      await this.forward(phone, sender, receiver, cutting, who.space, pairing, folder)
+    } finally {
+      this.conns.delete(conn)
+      this.emitEvent({ type: 'disconnected', conn })
+    }
+  }
+
+  /** Asks the app whether `device` may pair, and answers the phone: a link with a token of its own, or a refusal. */
+  private async pair(device: string, sender: Sender, phone: Socket): Promise<string> {
+    const refused = deniedText('sophon_pair_denied')
+    const code = sender.pairingCode()
+    if (!code) return refused
+    if (this.asking) return deniedText('sophon_pair_denied', { busy: true })
+    this.asking = true
+    const id = this.next++
+    let answer: PairAnswer | null = null
+    try {
+      // The answer, unless the phone leaves or no one answers in time.
+      answer = await new Promise<PairAnswer | null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), 180_000)
+        this.answers.set(id, (a) => {
+          clearTimeout(timer)
+          resolve(a)
+        })
+        // Anything the phone sends meanwhile is read and dropped; its end ends the wait.
+        phone.onFrame(() => {})
+        void phone.closed.then(() => {
+          clearTimeout(timer)
+          resolve(null)
+        })
+        this.emitEvent({ type: 'pairRequest', id, device, code })
+      })
+    } finally {
+      this.answers.delete(id)
+      this.asking = false
+    }
+    if (!answer) {
+      this.emitEvent({ type: 'pairEnded', id })
+      return refused
+    }
+    const d: Device = { id: simpleUuid(), name: device, token: simpleUuid(), space: answer.space, folder: null }
+    this.state.devices.push(d)
+    saveState(this.state)
+    this.emitEvent({ type: 'changed' })
+    const lan = await this.addrs()
+    if (!lan) return refused
+    const link = formatPairingLink({ addrs: lan, key: this.state.publicKey, token: d.token }, answer.relay, answer.name)
+    return JSON.stringify({ type: 'sophon_pair_ok', link })
+  }
+
+  /** Frames both ways between the phone and its space's service, until either side closes or it is cut off. */
+  private async forward(
+    phone: Socket,
+    sender: Sender,
+    receiver: Receiver,
+    cutting: Promise<void>,
+    space: string | null,
+    pairing: string,
+    folder: string | null,
+  ): Promise<void> {
+    // 3. The space's service, and frames both ways.
+    const endpoint = discoverIn(this.homeOf(space))
+    const service = this.track(await Socket.connect(endpoint.url, 10_000))
+    const toPhone = (frame: Frame) => phone.send(sender.seal(frame))
+    let heard = Date.now()
+    let end: () => void = () => {}
+    const ended = new Promise<void>((resolve) => (end = resolve))
+    // A device pings every 10 s while connected: one silent far longer is gone.
+    const check = setInterval(() => {
+      if (Date.now() - heard > this.silenceMs) end()
+    }, Math.min(5000, this.silenceMs / 2))
+
+    service.onFrame((frame) => {
+      // … and is told of nothing outside its folder.
+      if (folder && typeof frame === 'string') {
+        const kept = folderScope.scope(frame, folder)
+        if (kept === null) return
+        frame = kept
+      }
+      try {
+        toPhone(frame)
+      } catch {
+        end()
+      }
+    })
+    phone.onFrame((frame) => {
+      heard = Date.now()
+      let plain: Frame | null
+      try {
+        plain = receiver.open(frame)
+      } catch {
+        end()
+        return
+      }
+      if (plain === null) return
+      if (typeof plain === 'string') {
+        const own = this.ownAnswer(plain, toPhone, pairing, space, folder)
+        if (own === 'answered') return
+        // The phone's hello gets this machine's credential, which a service with a password requires.
+        if (endpoint.credential && plain.includes('"hello"')) {
+          try {
+            const v = JSON.parse(plain) as unknown
+            if (isObject(v) && v.type === 'hello') {
+              v.auth = { kind: 'localCredential', token: endpoint.credential }
+              plain = JSON.stringify(v)
+            }
+          } catch {}
+        }
+      }
+      service.send(plain)
+    })
+    try {
+      await Promise.race([cutting, ended, phone.closed, service.closed])
+    } finally {
+      clearInterval(check)
+      service.close()
+    }
+  }
+
+  /**
+   * What the bridge answers itself rather than the service: a folder's
+   * refusal, push registration, pictures, and what this app does not do yet.
+   * `answered`: not for the service.
+   */
+  private ownAnswer(text: string, toPhone: (f: Frame) => void, pairing: string, space: string | null, folder: string | null): 'answered' | 'pass' {
+    // A device kept to a folder asks for nothing outside it.
+    if (folder) {
+      const refusal = folderScope.refuse(text, folder)
+      if (refusal) {
+        toPhone(refusal)
+        return 'answered'
+      }
+    }
+    const marked = ['"images"', 'sophon_pictures_request', 'sophon_usage_request', 'sophon_push_register', 'sophon_github_request'].some((m) =>
+      text.includes(m),
+    )
+    if (!marked) return 'pass'
+    let v: unknown
+    try {
+      v = JSON.parse(text)
+    } catch {
+      return 'pass'
+    }
+    if (!isObject(v)) return 'pass'
+    const field = (k: string) => str(v[k]) ?? ''
+    switch (v.type) {
+      case 'sophon_usage_request':
+        // This computer's session-log statistics: not read by this app yet.
+        toPhone(JSON.stringify({ type: 'sophon_usage' }))
+        return 'answered'
+      case 'sophon_github_request':
+        toPhone(JSON.stringify({ type: 'sophon_github', key: field('key'), ok: false, error: 'GitHub through this computer is not available in this version of Sophon' }))
+        return 'answered'
+      case 'sophon_push_register':
+        toPhone(this.pushRegister(v, pairing, space))
+        return 'answered'
+      case 'sophon_pictures_request': {
+        const [messageId, words, cwd] = [field('messageId'), field('text'), field('cwd')]
+        const answer = (list: string[]) => JSON.stringify({ type: 'sophon_pictures', messageId, text: words, pictures: list })
+        const kept = pictures.of(messageId, words)
+        if (kept.length) toPhone(answer(kept))
+        else void pictures.findInRecords(cwd, messageId, words).then((found) => toPhone(answer(found)), () => toPhone(answer([])))
+        return 'answered'
+      }
+      default:
+        pictures.keepFrom(v)
+        return 'pass'
+    }
+  }
+}
+
+export { TimeoutError }
