@@ -189,8 +189,14 @@ export class ServiceClient {
     }
     const requestId = typeof payload.requestId === 'string' ? payload.requestId : undefined
     const pending = requestId ? this.pending.get(requestId) : undefined
-    // `create_agent_request` is answered with a `status` (`agent_created`).
-    const answers = type === 'rpc_error' || type === 'status' || type.endsWith('_response') || type.endsWith('.response')
+    // `create_agent_request` is answered with a `status` (`agent_created`);
+    // `schedule/list` with `schedule/list/response`.
+    const answers =
+      type === 'rpc_error' ||
+      type === 'status' ||
+      type.endsWith('_response') ||
+      type.endsWith('.response') ||
+      type.endsWith('/response')
     if (pending && requestId && answers) {
       this.pending.delete(requestId)
       clearTimeout(pending.timer)

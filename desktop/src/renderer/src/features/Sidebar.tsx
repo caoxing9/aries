@@ -1,4 +1,4 @@
-import { Archive, ChevronRight, FolderPlus, GitBranch, MoreHorizontal, Pencil, Pin, PinOff, Plus, SquarePen } from 'lucide-react'
+import { Archive, ChevronRight, FolderPlus, GitBranch, MoreHorizontal, Pencil, Pin, PinOff, Plus, Settings, SquarePen } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { PromptDialog } from '@/components/ui/dialog'
@@ -7,7 +7,6 @@ import type { Project, Workspace } from '@/lib/model'
 import { useRegistry } from '@/lib/registry'
 import { ago, cn } from '@/lib/utils'
 import {
-  addProject,
   archiveWorkspace,
   openWorkspace,
   pinWorkspace,
@@ -16,6 +15,7 @@ import {
   showPage,
   useApp,
 } from '@/store/app'
+import { openAddProject, ProjectMenu } from './pages'
 import { StatusDot } from './StatusDot'
 
 function workspaceTitle(w: Workspace): string {
@@ -80,7 +80,7 @@ export function Sidebar() {
 
         <div className="flex h-7 items-center justify-between px-2 pt-1">
           <span className="text-[11.5px] font-medium text-muted-foreground">Projects</span>
-          <Button size="icon-sm" className="text-muted-foreground" title="Add project" onClick={() => void addProject()}>
+          <Button size="icon-sm" className="text-muted-foreground" title="Add project" onClick={() => openAddProject()}>
             <FolderPlus className="size-3.5" />
           </Button>
         </div>
@@ -148,6 +148,7 @@ function ProjectGroup({ project, workspaces, selected }: { project: Project; wor
           <ChevronRight className={cn('size-3.5 text-muted-foreground transition-transform', open && 'rotate-90')} />
           <span className="truncate">{project.name}</span>
         </button>
+        <ProjectMenu project={project} />
         <Button
           size="icon-sm"
           className="text-muted-foreground opacity-0 group-hover:opacity-100"
@@ -239,13 +240,16 @@ function ConnectionFooter() {
           conn.status === 'open' ? 'bg-success' : conn.status === 'connecting' ? 'bg-warning pulse-dot' : 'bg-destructive',
         )}
       />
-      <span className="truncate">
+      <span className="min-w-0 truncate">
         {conn.status === 'open'
           ? `${conn.hostname}${conn.version ? ` · service ${conn.version}` : ''}`
           : conn.status === 'connecting'
             ? 'Connecting…'
             : 'Disconnected'}
       </span>
+      <Button size="icon-sm" className="ml-auto text-muted-foreground" title="Settings (⌘,)" onClick={() => showPage('settings')}>
+        <Settings className="size-3.5" />
+      </Button>
     </div>
   )
 }

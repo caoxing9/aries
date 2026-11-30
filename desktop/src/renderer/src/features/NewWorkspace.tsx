@@ -6,6 +6,7 @@ import { cn, tildify } from '@/lib/utils'
 import { addProject, createWorkspace, type NewAgentChoice, rememberChoice, setDraft, useApp } from '@/store/app'
 import { Composer } from './agent/Composer'
 import { DraftPickers, initialChoice } from './agent/pickers'
+import { ImportLink } from './pages'
 
 /** A workspace and its first conversation, in one go. */
 export function NewWorkspace({ projectId }: { projectId?: string }) {
@@ -85,6 +86,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
                   <FolderPlus />
                   Add project
                 </Button>
+                <ImportLink />
               </div>
               <Composer
                 value={draft}

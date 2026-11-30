@@ -1,0 +1,229 @@
+// The app's pages, each driven in the real app against a service of its
+// own: Search, the palette and shortcuts, projects (new folder, settings,
+// rename), automations, plugins, settings, usage, history and import.
+//   npm run build && node e2e/pages.mjs
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { launch } from './harness.mjs'
+
+const t = await launch()
+const { page } = t
+const aside = page.locator('aside')
+const main = page.locator('main')
+const step = (name) => console.log(`pages: ${name}`)
+const nav = (name) => aside.getByRole('button', { name, exact: true }).click()
+
+try {
+  await t.request('project.add.request', { cwd: t.project })
+  await aside.getByText('proj-a').first().waitFor()
+
+  step('a conversation to find later')
+  const box = page.getByPlaceholder('Describe the task…')
+  await box.fill('List the files here, please')
+  await box.press('Enter')
+  await page.getByText('What is here').waitFor({ timeout: 60_000 })
+  await page.waitForTimeout(500)
+  await t.shot('pages-01-home')
+
+  step('search')
+  await nav('Search')
+  await main.getByPlaceholder(/Search workspaces and conversations/).waitFor()
+  await t.shot('pages-02-search-recent')
+  await page.keyboard.type('list files')
+  await main.getByRole('listbox').getByText('List the files here', { exact: false }).first().waitFor()
+  await t.shot('pages-03-search-found')
+  await page.keyboard.type(' zzzz')
+  await main.getByText(/No results for/).waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.type('proj')
+  await page.keyboard.press('Enter')
+  await main.getByPlaceholder(/Search workspaces/).waitFor({ state: 'detached' })
+
+  step('palette')
+  await page.keyboard.press('Meta+k')
+  const palette = page.getByRole('dialog')
+  await palette.getByPlaceholder(/Search workspaces, conversations and actions/).waitFor()
+  await t.shot('pages-04-palette')
+  await page.keyboard.type('autom')
+  await t.shot('pages-05-palette-query')
+  await page.keyboard.press('Enter')
+  await palette.waitFor({ state: 'detached' })
+
+  step('automations')
+  await main.getByText('New automation').first().waitFor()
+  await t.shot('pages-06-automations-gallery')
+  await main.getByRole('button', { name: /Find bugs in recent commits/ }).click()
+  await main.getByPlaceholder('Tell the agent what to do each time this runs…').waitFor()
+  await t.shot('pages-07-automation-new')
+  await main.getByRole('radio', { name: 'Every week' }).click()
+  await main.getByText('Runs: Weekdays at 9:00').waitFor()
+  await main.getByRole('button', { name: 'Fri', exact: true }).click()
+  await main.getByText('Runs: Mon, Tue, Wed, Thu at 9:00').waitFor()
+  await main.getByRole('button', { name: 'Create', exact: true }).click()
+  await main.getByRole('switch', { name: 'Active' }).waitFor()
+  const list = await t.request('schedule/list')
+  if (list.schedules?.length !== 1) throw new Error(`expected one schedule, got ${JSON.stringify(list)}`)
+  if (list.schedules[0].cadence?.expression !== '0 9 * * 1,2,3,4') throw new Error(`cadence: ${JSON.stringify(list.schedules[0].cadence)}`)
+  await t.shot('pages-08-automation-created')
+  await main.getByRole('switch', { name: 'Active' }).click()
+  await main.getByText('Paused', { exact: true }).waitFor()
+  await main.getByRole('button', { name: 'Run history' }).click()
+  await main.getByText('This automation has not run yet').waitFor()
+  await t.shot('pages-09-automation-runs')
+
+  step('plugins')
+  await nav('Plugins')
+  await main.getByRole('heading', { name: 'Plugins' }).waitFor()
+  await main.getByText(/Add a plugin/).waitFor({ timeout: 30_000 })
+  await t.shot('pages-10-plugins')
+  await main.getByRole('radio', { name: 'Integrations' }).click()
+  await main.getByText(/Add an integration/).waitFor()
+  await t.shot('pages-11-integrations')
+  // An integration of its own, in a folder, added by its path.
+  const acme = join(t.home, 'acme')
+  mkdirSync(join(acme, '.sophon-plugin'), { recursive: true })
+  writeFileSync(
+    join(acme, '.sophon-plugin', 'integration.json'),
+    JSON.stringify({
+      id: 'acme',
+      name: 'Acme Tracker',
+      description: 'Issues from the Acme tracker, and replies to them.',
+      version: '1.2.0',
+      interface: { brandColor: '#3b74d9' },
+      params: [
+        { name: 'token', label: 'API token', secret: true },
+        { name: 'team', label: 'Team', hint: 'Whose issues it watches' },
+        { name: 'mentions', label: 'Only mentions', type: 'switch', value: false },
+      ],
+      triggers: [{ id: 'issue', label: 'New issue', probe: 'true', everyMs: 300000 }],
+    }),
+  )
+  await main.getByPlaceholder(/Settings someone sent you/).fill(acme)
+  await main.getByRole('button', { name: 'Add', exact: true }).click()
+  await main.getByText('Acme Tracker', { exact: true }).waitFor()
+  await main.getByText('Needs settings').waitFor()
+  await t.shot('pages-11b-integration-added')
+  await main.getByPlaceholder('Not filled in yet').first().fill('sk-test')
+  await main.getByPlaceholder('Not filled in yet').last().fill('core')
+  await main.getByRole('button', { name: 'Save settings' }).click()
+  await main.getByText('Connected', { exact: true }).waitFor()
+  const acmeNow = (await t.request('plugin/list')).plugins.find((p) => p.id === 'acme')
+  if (acmeNow.params.find((p) => p.name === 'team').value !== 'core') throw new Error(`plugin params: ${JSON.stringify(acmeNow.params)}`)
+  await main.getByRole('switch', { name: 'Acme Tracker on' }).click()
+  await main.getByText('Turned off').waitFor()
+  await page.waitForFunction(() => document.querySelector('[aria-label="Acme Tracker on"]')?.getAttribute('aria-checked') === 'false')
+  await page.waitForTimeout(300)
+  await t.shot('pages-11c-integration-off')
+
+  step('settings')
+  await page.keyboard.press('Meta+,')
+  await main.getByText('While an agent is running').waitFor()
+  await t.shot('pages-12-settings-general')
+  await main.getByRole('radio', { name: 'Queue' }).click()
+  const sendBehavior = await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.settings') ?? '{}').sendBehavior)
+  if (sendBehavior !== 'queue') throw new Error(`sendBehavior: ${sendBehavior}`)
+  await main.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Appearance' }).click()
+  // The window's own colours, not Playwright's stand-in for them.
+  await page.emulateMedia({ colorScheme: null })
+  await main.getByRole('button', { name: /Dark/ }).click()
+  await page.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches)
+  await page.waitForTimeout(300)
+  await t.shot('pages-13-settings-appearance-dark')
+  await main.getByRole('button', { name: /Light/ }).click()
+  await page.waitForFunction(() => !matchMedia('(prefers-color-scheme: dark)').matches)
+  await main.getByRole('button', { name: /System/ }).click()
+  await main.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Agents' }).click()
+  await main.getByRole('heading', { name: 'Coding agents' }).waitFor()
+  await main.getByRole('button', { name: /Claude/ }).first().click()
+  await main.getByText('Account', { exact: true }).waitFor()
+  await page.waitForTimeout(1500)
+  await t.shot('pages-14-settings-agents')
+  await main.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Service' }).click()
+  await main.getByText('Extra system prompt').waitFor()
+  await main.getByPlaceholder(/Answer in Chinese/).fill('Run the tests before you finish.')
+  await main.getByRole('button', { name: 'Save prompt' }).click()
+  await page.getByText('Saved', { exact: true }).first().waitFor()
+  const config = await t.request('get_daemon_config_request')
+  if (config.config?.appendSystemPrompt !== 'Run the tests before you finish.') throw new Error(`config: ${JSON.stringify(config.config)}`)
+  if (!config.config?.providers?.claude?.env?.ANTHROPIC_BASE_URL) throw new Error('the patch lost the providers')
+  await t.shot('pages-15-settings-service')
+
+  step('usage')
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('usage')
+  await page.keyboard.press('Enter')
+  await main.getByRole('heading', { name: 'Usage' }).waitFor()
+  await main.getByText(/No usage reported|Read at|Could not read usage/).first().waitFor({ timeout: 90_000 })
+  await t.shot('pages-16-usage')
+
+  step('history')
+  const agents = await t.request('fetch_agents_request', { page: { limit: 50 } })
+  const agentId = agents.entries.map((e) => e.agent ?? e).find((a) => a.title)?.id
+  await t.request('archive_agent_request', { agentId })
+  await nav('History')
+  await main.getByText('Archived', { exact: true }).last().waitFor()
+  await t.shot('pages-17-history')
+  await main.getByRole('option').first().click()
+  await main.getByPlaceholder(/Search conversations, workspaces/).waitFor({ state: 'detached' })
+  const restored = await t.request('fetch_agent_request', { agentId })
+  if (restored.agent.archivedAt) throw new Error('the conversation was not restored')
+
+  step('import')
+  await nav('History')
+  await main.getByRole('button', { name: 'Import sessions' }).click()
+  await main.getByText(/Nothing to import|Import/).first().waitFor()
+  await page.waitForTimeout(1500)
+  await t.shot('pages-18-import-sessions')
+  await main.getByRole('radio', { name: 'Projects' }).click()
+  await main.getByText(/Nothing to import|folders ·|Could not look/).first().waitFor({ timeout: 60_000 })
+  await t.shot('pages-19-import-projects')
+
+  step('projects')
+  await aside.getByRole('button', { name: 'Add project' }).click()
+  await page.getByRole('dialog').getByRole('radio', { name: 'New folder' }).click()
+  await page.getByRole('dialog').getByPlaceholder('my-project').fill('notes-app')
+  await t.shot('pages-20-add-project')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click()
+  await aside.getByText('notes-app').first().waitFor()
+  const row = aside.getByText('proj-a', { exact: true }).first().locator('xpath=ancestor::div[contains(@class,"group")][1]')
+  await row.hover()
+  await row.getByRole('button', { name: 'Project actions' }).click()
+  await t.shot('pages-21-project-menu')
+  await page.getByRole('menuitem', { name: 'Project settings' }).click()
+  const settings = page.getByRole('dialog')
+  await settings.locator('textarea').waitFor()
+  await settings.locator('textarea').fill('{ "scripts": ')
+  await settings.getByText(/Not valid JSON/).waitFor()
+  await settings.locator('textarea').fill('{\n  "setup": ["npm install"]\n}')
+  await t.shot('pages-22-project-settings')
+  await settings.getByRole('button', { name: 'Save' }).click()
+  await settings.waitFor({ state: 'detached' })
+  const root = (await t.request('project.list.request')).projects.find((p) => p.projectRootPath.endsWith('/proj-a')).projectRootPath
+  const read = await t.request('read_project_config_request', { repoRoot: root })
+  if (read.config?.setup?.[0] !== 'npm install') throw new Error(`project config: ${JSON.stringify(read)}`)
+  await row.hover()
+  await row.getByRole('button', { name: 'Project actions' }).click()
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  await page.getByRole('dialog').locator('input').fill('Project A')
+  await page.keyboard.press('Enter')
+  await aside.getByText('Project A').first().waitFor()
+
+  step('shortcuts')
+  await page.keyboard.press('Meta+b')
+  await aside.waitFor({ state: 'detached' })
+  await page.keyboard.press('Meta+b')
+  await aside.waitFor()
+  await page.keyboard.press('Meta+n')
+  await page.getByPlaceholder('Describe the task…').waitFor()
+  await page.keyboard.press('Meta+1')
+  await page.getByPlaceholder('Describe the task…').waitFor({ state: 'detached' })
+  await t.shot('pages-23-meta-1')
+
+  if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
+  console.log('pages: ok')
+} catch (error) {
+  await t.shot('pages-failed').catch(() => {})
+  throw error
+} finally {
+  await t.close()
+}

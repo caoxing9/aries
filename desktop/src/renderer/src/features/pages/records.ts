@@ -1,0 +1,547 @@
+// The service's records these pages show (schedules, plugins, usage,
+// sessions to import, provider diagnostics), read leniently from the JSON
+// as `lib/model.ts` reads the rest. Ported from `src/daemon/connection.rs`
+// and `src/daemon/agents.rs`.
+
+import { folderName, type Project, type Workspace } from '@/lib/model'
+import { describe as cadenceWords, intervalWords } from './cadence'
+
+type Json = Record<string, unknown>
+
+const o = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {})
+const s = (v: unknown, key: string): string | undefined => {
+  const x = o(v)[key]
+  return typeof x === 'string' ? x : undefined
+}
+const n = (v: unknown, key: string): number | undefined => {
+  const x = o(v)[key]
+  return typeof x === 'number' && Number.isFinite(x) ? x : undefined
+}
+const list = (v: unknown, key: string): unknown[] => {
+  const x = o(v)[key]
+  return Array.isArray(x) ? x : []
+}
+const filled = (x: string | undefined): string | undefined => (x && x.trim() ? x : undefined)
+const present = <T>(x: T | null | undefined): x is T => x !== null && x !== undefined
+
+// ---------------------------------------------------------------------------
+// Schedules
+
+export interface Schedule {
+  id: string
+  /** Its name, or "Untitled automation". */
+  name: string
+  /** The name as given; empty when it has none. */
+  givenName: string
+  prompt: string
+  /** `active` | `paused` | `completed` */
+  status: string
+  nextRun?: string
+  lastRun?: string
+  /** A cron expression, or `every:<ms>`, as the form takes it. */
+  expression: string
+  /** When it runs, in words. */
+  when: string
+  /** Whether it runs at times of its own (else only when told or triggered). */
+  timed: boolean
+  /** Where a new agent of it starts, and whether in a worktree of its own. */
+  cwd: string
+  worktree: boolean
+  provider: string
+  model: string
+  mode: string
+  /** What it runs as, in words. */
+  target: string
+  dailyLimit?: number
+  runsToday: number
+  command: string
+  /** The integration whose trigger starts it; empty without. */
+  integration: string
+  probeError?: string
+}
+
+export function scheduleOf(v: unknown): Schedule | null {
+  const id = s(v, 'id')
+  if (!id) return null
+  const cadence = o(o(v).cadence)
+  const config = o(o(o(v).target).config)
+  const expression =
+    s(cadence, 'type') === 'every' ? `every:${n(cadence, 'everyMs') ?? 0}` : (s(cadence, 'expression') ?? '')
+  const timed = Object.keys(cadence).length > 0
+  const cwd = s(config, 'cwd') ?? ''
+  const provider = s(config, 'provider') ?? ''
+  const command = s(v, 'command') ?? ''
+  const isAgent = s(o(v).target, 'type') === 'new-agent'
+  return {
+    id,
+    name: filled(s(v, 'name')) ?? 'Untitled automation',
+    givenName: s(v, 'name') ?? '',
+    prompt: s(v, 'prompt') ?? '',
+    status: s(v, 'status') ?? '',
+    nextRun: filled(s(v, 'nextRunAt')),
+    lastRun: filled(s(v, 'lastRunAt')),
+    expression,
+    when: !timed
+      ? s(v, 'integration')
+        ? `When ${s(v, 'integration')} says so`
+        : 'When told'
+      : s(cadence, 'type') === 'every'
+        ? intervalWords(n(cadence, 'everyMs') ?? 0)
+        : cadenceWords(expression),
+    timed,
+    cwd,
+    worktree: s(config, 'isolation') === 'worktree',
+    provider,
+    model: s(config, 'model') ?? '',
+    mode: s(config, 'modeId') ?? '',
+    target: !isAgent
+      ? 'An existing agent'
+      : command.trim()
+        ? `Command in ${folderName(cwd)}`
+        : `New ${provider || 'agent'} agent in ${folderName(cwd)}`,
+    dailyLimit: (n(v, 'dailyLimit') ?? 0) > 0 ? n(v, 'dailyLimit') : undefined,
+    runsToday: n(v, 'runsToday') ?? 0,
+    command,
+    integration: s(v, 'integration') ?? '',
+    probeError: filled(s(v, 'probeError')),
+  }
+}
+
+export interface ScheduleRun {
+  id: string
+  started: string
+  ended?: string
+  /** `running` | `succeeded` | `failed` | `canceled` */
+  status: string
+  agentId?: string
+  workspaceId?: string
+  /** What the agent answered last, when the run ended with an answer. */
+  output?: string
+  error?: string
+}
+
+export function runOf(v: unknown): ScheduleRun | null {
+  const id = filled(s(v, 'id'))
+  if (!id) return null
+  return {
+    id,
+    started: filled(s(v, 'startedAt')) ?? s(v, 'scheduledFor') ?? '',
+    ended: filled(s(v, 'endedAt')),
+    status: s(v, 'status') ?? '',
+    agentId: filled(s(v, 'agentId')),
+    workspaceId: filled(s(v, 'workspaceId')),
+    output: filled(s(v, 'output')?.trim()),
+    error: filled(s(v, 'error')),
+  }
+}
+
+/** How long a run took: `42s`, `3m 5s`, `1h 2m`. */
+export function took(run: ScheduleRun): string | undefined {
+  if (!run.ended) return undefined
+  const ms = Date.parse(run.ended) - Date.parse(run.started)
+  if (!Number.isFinite(ms) || ms < 0) return undefined
+  const sec = Math.round(ms / 1000)
+  if (sec < 60) return `${sec}s`
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`
+  return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`
+}
+
+// ---------------------------------------------------------------------------
+// Plugins and integrations
+
+export interface PluginChoice {
+  value: string
+  label: string
+  hint: string
+}
+
+export interface PluginParam {
+  name: string
+  label: string
+  /** Never sent here: only whether it has a value (`filled`). */
+  secret: boolean
+  optional: boolean
+  value: string
+  filled: boolean
+  /** `text`, `switch` (`yes`/`no`) or `multi` (some of its choices, commas between). */
+  kind: string
+  hint: string
+  options: PluginChoice[]
+}
+
+export interface Plugin {
+  id: string
+  kind: 'plugin' | 'integration'
+  name: string
+  description: string
+  version: string
+  /** Installed from a git address, so it can be updated from there. */
+  git: boolean
+  /** It comes with Sophon: there without being installed. */
+  builtin: boolean
+  /** An integration a plugin brought: that plugin's id. */
+  from: string
+  enabled: boolean
+  error?: string
+  /** It has a setup to run once (a sign-in), and what it calls that. */
+  setup: boolean
+  setupLabel: string
+  /** Whose it is set up as; none while it is not. */
+  account?: string
+  uses: number
+  active: number
+  params: PluginParam[]
+  requires: { id: string; name: string; installed: boolean; ready: boolean }[]
+  automations: { id: string; name: string; description: string }[]
+  triggers: { id: string; label: string; description: string }[]
+  skills: { name: string; description: string }[]
+  mcp: string[]
+  /** `#rrggbb`, empty without. */
+  color: string
+  /** A `data:` address, empty without. */
+  icon: string
+}
+
+function paramOf(v: unknown): PluginParam {
+  return {
+    name: s(v, 'name') ?? '',
+    label: filled(s(v, 'label')) ?? s(v, 'name') ?? '',
+    secret: o(v).secret === true,
+    optional: o(v).optional === true,
+    value: s(v, 'value') ?? '',
+    filled: o(v).filled === true,
+    kind: s(v, 'type') ?? 'text',
+    hint: s(v, 'hint') ?? '',
+    options: list(v, 'options')
+      .map((c) => ({ value: s(c, 'value') ?? '', label: s(c, 'label') ?? s(c, 'value') ?? '', hint: s(c, 'hint') ?? '' }))
+      .filter((c) => c.value),
+  }
+}
+
+export function pluginOf(v: unknown): Plugin | null {
+  const id = s(v, 'id')
+  if (!id) return null
+  return {
+    id,
+    kind: s(v, 'kind') === 'plugin' ? 'plugin' : 'integration',
+    name: filled(s(v, 'name')) ?? id,
+    description: s(v, 'description') ?? '',
+    version: s(v, 'version') ?? '',
+    git: s(v, 'source') === 'git',
+    builtin: s(v, 'source') === 'builtin',
+    from: s(v, 'from') ?? '',
+    enabled: o(v).enabled !== false,
+    error: filled(s(v, 'error')),
+    setup: typeof o(v).setup === 'string',
+    setupLabel: s(v, 'setupLabel') ?? '',
+    account: filled(s(v, 'account')),
+    uses: n(v, 'uses') ?? 0,
+    active: n(v, 'active') ?? 0,
+    params: list(v, 'params').map(paramOf),
+    requires: list(v, 'requires').map((r) => ({
+      id: s(r, 'id') ?? '',
+      name: filled(s(r, 'name')) ?? s(r, 'id') ?? '',
+      installed: o(r).installed === true,
+      ready: o(r).ready === true,
+    })),
+    automations: list(v, 'automations').map((a) => ({
+      id: s(a, 'id') ?? '',
+      name: s(a, 'name') ?? '',
+      description: s(a, 'description') ?? '',
+    })),
+    triggers: list(v, 'triggers').map((t) => ({
+      id: s(t, 'id') ?? '',
+      label: filled(s(t, 'label')) ?? s(t, 'id') ?? '',
+      description: s(t, 'description') ?? '',
+    })),
+    skills: list(v, 'skills').map((k) => ({ name: s(k, 'name') ?? '', description: s(k, 'description') ?? '' })),
+    mcp: list(v, 'mcp').filter((x): x is string => typeof x === 'string'),
+    color: s(v, 'color') ?? '',
+    icon: s(v, 'icon') ?? '',
+  }
+}
+
+/** The ones that come with Sophon and were put away: they can come back. */
+export function awayOf(payload: unknown): { id: string; name: string; kind: Plugin['kind'] }[] {
+  return list(payload, 'away')
+    .map((a) => {
+      const id = s(a, 'id')
+      return id ? { id, name: filled(s(a, 'name')) ?? id, kind: s(a, 'kind') === 'plugin' ? ('plugin' as const) : ('integration' as const) } : null
+    })
+    .filter(present)
+}
+
+/** Its parameters nobody has filled in, by their labels. */
+export const pluginNeeds = (p: Plugin): string[] => p.params.filter((x) => !x.filled && !x.optional).map((x) => x.label)
+
+/** How it stands, as its card says first, and in which tone. */
+export function pluginStanding(p: Plugin): { label: string; tone: 'muted' | 'danger' | 'warning' | 'success' } {
+  if (!p.enabled) return { label: 'Turned off', tone: 'muted' }
+  if (p.error) return { label: 'Cannot be read', tone: 'danger' }
+  if (pluginNeeds(p).length) return { label: 'Needs settings', tone: 'warning' }
+  if (p.setup && !p.account) return { label: 'Needs setting up', tone: 'warning' }
+  if (p.kind === 'plugin') {
+    return p.requires.every((r) => r.ready) ? { label: 'Ready', tone: 'success' } : { label: 'Needs an integration', tone: 'warning' }
+  }
+  return { label: 'Connected', tone: 'success' }
+}
+
+// ---------------------------------------------------------------------------
+// Usage
+
+export interface UsageWindow {
+  id: string
+  label: string
+  /** Used, in percent; none when not reported. */
+  used?: number
+  resetsAt?: string
+}
+
+export interface ProviderUsage {
+  id: string
+  name: string
+  plan?: string
+  error?: string
+  windows: UsageWindow[]
+}
+
+export function usageOf(payload: unknown): ProviderUsage[] {
+  return list(payload, 'providers')
+    .map((p): ProviderUsage | null => {
+      const name = filled(s(p, 'displayName')) ?? s(p, 'providerId')
+      if (!name) return null
+      return {
+        id: s(p, 'providerId') ?? name,
+        name,
+        plan: filled(s(p, 'planLabel')),
+        error: filled(s(p, 'error')),
+        windows: list(p, 'windows')
+          .map((w): UsageWindow | null => {
+            const label = s(w, 'label')
+            if (!label) return null
+            const used = n(w, 'usedPct') ?? (n(w, 'remainingPct') !== undefined ? 100 - n(w, 'remainingPct')! : undefined)
+            return { id: s(w, 'id') ?? label, label, used, resetsAt: filled(s(w, 'resetsAt')) }
+          })
+          .filter(present),
+      }
+    })
+    .filter(present)
+}
+
+/** "Resets in 3h 20m", "Resets Mon 9:00", or nothing when unknown or past. */
+export function resetsIn(at: string | undefined, now = Date.now()): string | undefined {
+  if (!at) return undefined
+  const when = Date.parse(at)
+  if (!Number.isFinite(when)) return undefined
+  const mins = Math.round((when - now) / 60_000)
+  if (mins <= 0) return 'Resets now'
+  if (mins < 60) return `Resets in ${mins}m`
+  if (mins < 24 * 60) return `Resets in ${Math.floor(mins / 60)}h ${mins % 60}m`
+  const date = new Date(when)
+  return `Resets ${date.toLocaleDateString(undefined, { weekday: 'short' })} ${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+// ---------------------------------------------------------------------------
+// Sessions to import
+
+export interface RecentSession {
+  provider: string
+  providerLabel: string
+  handle: string
+  cwd: string
+  title: string
+  lastActivity: string
+}
+
+export function sessionOf(v: unknown): RecentSession | null {
+  const provider = s(v, 'providerId')
+  const handle = s(v, 'providerHandleId')
+  if (!provider || !handle) return null
+  return {
+    provider,
+    providerLabel: s(v, 'providerLabel') ?? provider,
+    handle,
+    cwd: s(v, 'cwd') ?? '',
+    title: filled(s(v, 'title')) ?? filled(s(v, 'lastPromptPreview')) ?? filled(s(v, 'firstPromptPreview')) ?? 'Untitled session',
+    lastActivity: s(v, 'lastActivityAt') ?? '',
+  }
+}
+
+export interface ImportProject {
+  path: string
+  title: string
+  git: boolean
+  repository?: string
+  remoteKey?: string
+  lastActivity: string
+  sources: string[]
+  sessions: RecentSession[]
+}
+
+export function importProjectsOf(payload: unknown): ImportProject[] {
+  return list(payload, 'projects')
+    .map((p): ImportProject | null => {
+      const path = s(p, 'path')
+      if (!path) return null
+      return {
+        path,
+        title: filled(s(p, 'title')) ?? folderName(path),
+        git: o(p).git === true,
+        repository: filled(s(p, 'repository')),
+        remoteKey: filled(s(p, 'remoteKey')),
+        lastActivity: s(p, 'lastActivityAt') ?? '',
+        sources: list(p, 'sources').filter((x): x is string => typeof x === 'string'),
+        sessions: list(p, 'sessions').map(sessionOf).filter(present),
+      }
+    })
+    .filter(present)
+}
+
+/**
+ * What is picked to begin with: the folders not yet in Sophon used in the
+ * last two weeks; else all those not in Sophon; else all.
+ */
+export function importDefaults(projects: ImportProject[], known: string[], now = Date.now()): Set<string> {
+  const fresh = projects.filter((p) => !known.includes(p.path))
+  const recent = fresh.filter((p) => {
+    const at = Date.parse(p.lastActivity)
+    return Number.isFinite(at) && now - at < 14 * 86_400_000
+  })
+  return new Set((recent.length ? recent : fresh.length ? fresh : projects).map((p) => p.path))
+}
+
+// ---------------------------------------------------------------------------
+// Provider diagnostics
+
+/** The account a provider is signed in with. */
+export interface Login {
+  signedIn: boolean
+  /** `authenticated`, `unauthenticated` or `unknown`, when reported. */
+  status?: string
+  method?: string
+  email?: string
+  /** Readable already: `Max 20x`. */
+  plan?: string
+}
+
+/** What `provider_diagnostic_request` tells about a provider. */
+export interface Diagnostic {
+  version?: string
+  /** The program the service runs. */
+  path?: string
+  /** The folder the CLI keeps its files in. */
+  files?: string
+  endpoint?: string
+  login?: Login
+  error?: string
+  /** The whole text, for the details. */
+  text: string
+}
+
+/** Reads a diagnostic: a title line, then `  Label: value` rows whose value may run over more lines. */
+export function parseDiagnostic(text: string): Diagnostic {
+  const rows: [string, string][] = []
+  const lines = text.split('\n')
+  for (const line of lines.slice(1)) {
+    const m = /^ {2}([A-Z][A-Za-z0-9 -]*):\s?(.*)$/.exec(line)
+    if (m) rows.push([m[1], m[2]])
+    else if (rows.length) rows[rows.length - 1][1] += `\n${line}`
+  }
+  const get = (label: string) => rows.find(([l]) => l === label)?.[1]
+  const firstLine = (v: string | undefined) => v?.split('\n')[0].trim() ?? ''
+  const pathLike = (p: string) => (p.startsWith('/') || p.includes(':\\') ? p : undefined)
+  const version = firstLine(get('Version'))
+  // A row-less text says why on its second line: "Not installed on this host".
+  const plain = rows.length === 0 ? lines.slice(1).join(' ').trim() : ''
+  return {
+    version: version && version !== 'unknown' && version !== 'did not answer' ? cleanVersion(version) : undefined,
+    path: pathLike(firstLine(get('Resolved path') ?? get('Binary'))),
+    files: pathLike(firstLine(get('Files'))),
+    endpoint: filled(firstLine(get('Endpoint'))),
+    login: parseLogin(get('Auth')),
+    error: filled(get('Error')?.trim()) ?? filled(plain),
+    text,
+  }
+}
+
+/** The number out of `2.1.321 (Claude Code)`, `codex-cli 0.163.0`, `opencode v2.0.25`. */
+function cleanVersion(v: string): string {
+  return (
+    v
+      .split(/\s+/)
+      .map((w) => w.replace(/^v/, ''))
+      .find((w) => /^\d/.test(w) && w.includes('.')) ?? v
+  )
+}
+
+function parseLogin(value: string | undefined): Login | undefined {
+  if (!value) return undefined
+  let json: unknown
+  try {
+    json = JSON.parse(value.trim())
+  } catch {
+    return undefined
+  }
+  const signedIn = o(json).loggedIn
+  if (typeof signedIn !== 'boolean') return undefined
+  const t = (k: string) => filled(s(json, k)?.trim())
+  const plan = t('planTier') ?? t('subscriptionType')
+  const words = plan?.replace(/[_-]/g, ' ')
+  return {
+    signedIn,
+    status: t('authStatus'),
+    method: t('authMethod'),
+    email: t('email')?.includes('@') ? t('email') : undefined,
+    plan: words ? words.charAt(0).toUpperCase() + words.slice(1) : undefined,
+  }
+}
+
+export function methodLabel(method: string | undefined): string | undefined {
+  switch (method) {
+    case 'claude.ai':
+      return 'Claude account'
+    case 'chatgpt':
+      return 'ChatGPT account'
+    case 'api_key':
+    case 'apiKey':
+      return 'API key'
+    case 'oauth-personal':
+      return 'Google account'
+    case 'gemini-api-key':
+      return 'Gemini API key'
+    default:
+      return method
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The sidebar's order, for ⌘1–9 and the palette
+
+const newestFirst = (a: Workspace, b: Workspace) => b.activityAt.localeCompare(a.activityAt)
+
+/** The workspaces as the sidebar lists them: pinned, then each project's (the busiest project first), newest first. */
+export function sidebarWorkspaces(projects: Record<string, Project>, workspaces: Record<string, Workspace>): Workspace[] {
+  const live = Object.values(workspaces).filter((w) => !w.archiving)
+  const pinned = live.filter((w) => w.pinned).sort(newestFirst)
+  const groups = Object.values(projects)
+    .map((project) => live.filter((w) => w.projectId === project.id && !w.pinned).sort(newestFirst))
+    .sort((a, b) => (b[0]?.activityAt ?? '').localeCompare(a[0]?.activityAt ?? ''))
+  return [...pinned, ...groups.flat()]
+}
+
+export function workspaceTitle(w: Workspace): string {
+  return w.name || w.branch || w.projectName || 'Workspace'
+}
+
+/** Which stretch of time a date falls in, as a list groups by: Today, Yesterday, …, a month. */
+export function dateGroup(iso: string, now = new Date()): string {
+  const at = new Date(iso)
+  if (!Number.isFinite(at.getTime())) return 'Older'
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((day(now) - day(at)) / 86_400_000)
+  if (days <= 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  if (days < 7) return 'Previous 7 days'
+  if (days < 30) return 'Previous 30 days'
+  return at.toLocaleDateString('en-US', { month: 'long', year: at.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
+}

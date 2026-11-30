@@ -23,4 +23,6 @@ export interface SophonBridge {
   revealPath(path: string): Promise<void>
   /** Asks for a folder; `null` when the dialog was cancelled. */
   pickFolder(): Promise<string | null>
+  /** Light, dark, or as macOS is: the window's colours follow. */
+  setAppearance(mode: 'system' | 'light' | 'dark'): Promise<void>
 }

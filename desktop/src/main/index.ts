@@ -57,6 +57,10 @@ ipcMain.handle('dialog:pickFolder', async (event) => {
   return result.canceled ? null : (result.filePaths[0] ?? null)
 })
 
+ipcMain.handle('theme:set', (_event, mode: string) => {
+  if (mode === 'system' || mode === 'light' || mode === 'dark') nativeTheme.themeSource = mode
+})
+
 app.whenReady().then(() => {
   createWindow()
   app.on('activate', () => {

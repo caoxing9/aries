@@ -1,0 +1,341 @@
+// Import: the Claude Code and Codex sessions on this host that Sophon does
+// not have yet, one at a time or by project, each as a conversation in its
+// folder's project.
+
+import { Check, Download, FolderGit2, Folder, MessageSquare } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { create } from 'zustand'
+import { Button } from '@/components/ui/button'
+import { agentOf, folderName } from '@/lib/model'
+import { registerCommands, registerPage } from '@/lib/registry'
+import { ago, cn, tildify } from '@/lib/utils'
+import { client, failed, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
+import { type ImportProject, importDefaults, importProjectsOf, type RecentSession, sessionOf } from './records'
+import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from './ui'
+
+// ---------------------------------------------------------------------------
+// Importing, one session after another: each loads a conversation on the
+// host, and all at once would start them all at once.
+
+interface ImportState {
+  /** Handles being imported now or waiting their turn. */
+  busy: Set<string>
+  /** Handles imported while this page was open. */
+  done: Set<string>
+  progress?: { done: number; total: number }
+}
+
+const useImporting = create<ImportState>(() => ({ busy: new Set(), done: new Set() }))
+
+async function importOne(s: RecentSession): Promise<string | null> {
+  useImporting.setState((st) => ({ busy: new Set(st.busy).add(s.handle) }))
+  try {
+    const payload = await client.request(
+      'import_agent_request',
+      { providerId: s.provider, providerHandleId: s.handle, cwd: s.cwd },
+      120_000,
+    )
+    const agent = agentOf(payload.agent)
+    if (agent) upsertAgent(agent)
+    useImporting.setState((st) => ({ done: new Set(st.done).add(s.handle) }))
+    return agent?.id ?? null
+  } finally {
+    useImporting.setState((st) => {
+      const busy = new Set(st.busy)
+      busy.delete(s.handle)
+      return { busy }
+    })
+  }
+}
+
+/** One session, opened once it is in. */
+export async function importSession(s: RecentSession): Promise<void> {
+  try {
+    const id = await importOne(s)
+    if (id) openAgent(id)
+  } catch (error) {
+    failed('Could not import the session')(error)
+  }
+}
+
+export async function importSessions(sessions: RecentSession[]): Promise<void> {
+  if (!sessions.length || useImporting.getState().progress) return
+  let failures = 0
+  useImporting.setState({ progress: { done: 0, total: sessions.length } })
+  for (const [i, s] of sessions.entries()) {
+    try {
+      await importOne(s)
+    } catch {
+      failures += 1
+    }
+    useImporting.setState({ progress: { done: i + 1, total: sessions.length } })
+  }
+  useImporting.setState({ progress: undefined })
+  const imported = sessions.length - failures
+  notify(
+    failures
+      ? `Imported ${imported} of ${sessions.length} sessions; ${failures} could not be read`
+      : `Imported ${imported} ${imported === 1 ? 'session' : 'sessions'}`,
+    failures ? 'error' : 'info',
+  )
+}
+
+// ---------------------------------------------------------------------------
+
+function ProviderMark({ provider }: { provider: string }) {
+  return (
+    <span
+      className={cn(
+        'flex size-6 shrink-0 items-center justify-center rounded-md text-[10.5px] font-semibold',
+        provider === 'codex' ? 'bg-foreground/85 text-background' : 'bg-primary/12 text-primary',
+      )}
+    >
+      {provider === 'codex' ? 'Cx' : provider === 'claude' ? 'C' : provider.charAt(0).toUpperCase()}
+    </span>
+  )
+}
+
+function SessionsTab() {
+  const [query, setQuery] = useState('')
+  const [sessions, setSessions] = useState<RecentSession[] | null>(null)
+  const [error, setError] = useState<string>()
+  const [attempt, setAttempt] = useState(0)
+  const busy = useImporting((s) => s.busy)
+  const done = useImporting((s) => s.done)
+  const asked = useRef(0)
+
+  useEffect(() => {
+    const seq = ++asked.current
+    const timer = setTimeout(
+      () => {
+        client
+          .request('fetch_recent_provider_sessions_request', { limit: 200, ...(query.trim() ? { query: query.trim() } : {}) }, 60_000)
+          .then((p) => {
+            if (seq !== asked.current) return
+            const list = Array.isArray(p.entries) ? p.entries : []
+            setSessions(list.map(sessionOf).filter((x): x is RecentSession => !!x))
+            setError(undefined)
+          })
+          .catch((e: Error) => seq === asked.current && setError(e.message))
+      },
+      query ? 250 : 0,
+    )
+    return () => clearTimeout(timer)
+  }, [query, attempt])
+
+  const shown = sessions?.filter((s) => !done.has(s.handle)) ?? null
+
+  return (
+    <>
+      <SearchField autoFocus value={query} onChange={setQuery} placeholder="Search sessions by what was said" className="mb-4" />
+      {error && <ErrorLine message={`Could not read the sessions: ${error}`} onRetry={() => setAttempt((n) => n + 1)} className="mb-3" />}
+      {!shown && !error && <Loading rows={6} />}
+      {shown && shown.length === 0 && (
+        <Empty icon={<MessageSquare />} title={query.trim() ? `No session mentions “${query.trim()}”` : 'Nothing to import'}>
+          {query.trim() ? null : 'Every Claude Code and Codex session on this computer is in Sophon already.'}
+        </Empty>
+      )}
+      {shown && shown.length > 0 && (
+        <div className="flex flex-col gap-px">
+          {shown.map((s) => (
+            <div key={s.handle} className="group flex h-12 items-center gap-3 rounded-lg px-3 hover:bg-accent/60">
+              <ProviderMark provider={s.provider} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px]">{s.title}</div>
+                <div className="truncate text-[11.5px] text-muted-foreground">
+                  {s.providerLabel} · {tildify(s.cwd) || 'No folder'}
+                </div>
+              </div>
+              <span className="shrink-0 text-[11.5px] text-muted-foreground group-hover:hidden">{ago(s.lastActivity)}</span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="hidden group-hover:inline-flex focus-visible:inline-flex"
+                disabled={busy.has(s.handle) || !s.cwd}
+                onClick={() => void importSession(s)}
+              >
+                {busy.has(s.handle) ? <Spinner className="size-3.5" /> : <Download />}
+                Import
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** By repository (every clone and worktree of one origin together), then the folders that are none. */
+function groupsOf(projects: ImportProject[]): { label: string; git: boolean; items: ImportProject[] }[] {
+  const groups = new Map<string, { label: string; git: boolean; items: ImportProject[] }>()
+  for (const p of projects) {
+    const key = p.git ? (p.remoteKey ?? `path:${p.path}`) : `plain:${p.path}`
+    const group = groups.get(key) ?? { label: p.git ? (p.repository ?? p.title) : p.title, git: p.git, items: [] }
+    group.items.push(p)
+    groups.set(key, group)
+  }
+  return [...groups.values()].sort((a, b) => Number(b.git) - Number(a.git))
+}
+
+function ProjectsTab() {
+  const known = useApp((s) => s.projects)
+  const [found, setFound] = useState<ImportProject[] | null>(null)
+  const [error, setError] = useState<string>()
+  const [picked, setPicked] = useState<Set<string> | null>(null)
+  const progress = useImporting((s) => s.progress)
+
+  const scan = () => {
+    setFound(null)
+    setError(undefined)
+    client
+      .request('import.projects.request', {}, 120_000)
+      .then((p) => setFound(importProjectsOf(p)))
+      .catch((e: Error) => setError(e.message))
+  }
+  useEffect(scan, [])
+
+  const knownPaths = useMemo(() => Object.values(known).map((p) => p.rootPath), [known])
+  const selected = useMemo(() => picked ?? (found ? importDefaults(found, knownPaths) : new Set<string>()), [picked, found, knownPaths])
+  const chosen = found?.filter((p) => selected.has(p.path)) ?? []
+  const sessions = chosen.flatMap((p) => p.sessions)
+  const toggle = (paths: string[], on: boolean) => {
+    const next = new Set(selected)
+    for (const path of paths) {
+      if (on) next.add(path)
+      else next.delete(path)
+    }
+    setPicked(next)
+  }
+
+  if (error) return <ErrorLine message={`Could not look for projects: ${error}`} onRetry={scan} />
+  if (!found)
+    return (
+      <div>
+        <div className="mb-3 flex items-center gap-2 text-[12.5px] text-muted-foreground">
+          <Spinner className="size-3.5" />
+          Looking for projects in your Claude Code and Codex history…
+        </div>
+        <Loading rows={4} />
+      </div>
+    )
+  if (found.length === 0)
+    return (
+      <Empty icon={<FolderGit2 />} title="Nothing to import">
+        Every conversation of Claude Code and Codex here is in Sophon.
+      </Empty>
+    )
+
+  const allOn = found.every((p) => selected.has(p.path))
+  return (
+    <>
+      <div className="mb-2 flex items-center gap-3 px-1">
+        <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+          <Tick on={allOn} onChange={(on) => toggle(found.map((p) => p.path), on)} />
+          {found.length} folders · {found.reduce((n, p) => n + p.sessions.length, 0)} sessions
+        </label>
+        <div className="flex-1" />
+        <Button variant="primary" size="sm" disabled={!sessions.length || !!progress} onClick={() => void importSessions(sessions)}>
+          {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
+          {progress
+            ? `Importing ${progress.done} of ${progress.total}…`
+            : chosen.length
+              ? `Import ${chosen.length} ${chosen.length === 1 ? 'project' : 'projects'}`
+              : 'Import'}
+        </Button>
+      </div>
+      <div className="overflow-hidden rounded-xl border bg-card">
+        {groupsOf(found).map((g) => (
+          <div key={g.label + g.items[0].path} className="border-t first:border-t-0">
+            <div className="flex h-9 items-center gap-2 bg-muted/40 px-3 text-[12px] font-medium text-muted-foreground">
+              {g.git ? <FolderGit2 className="size-3.5" /> : <Folder className="size-3.5" />}
+              <span className="truncate">{g.label}</span>
+            </div>
+            {g.items.map((p) => (
+              <label key={p.path} className="flex min-h-11 cursor-default items-center gap-3 border-t px-3 py-2 hover:bg-accent/40">
+                <Tick on={selected.has(p.path)} onChange={(on) => toggle([p.path], on)} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-[13px]">
+                    <span className="truncate">{p.title || folderName(p.path)}</span>
+                    {knownPaths.includes(p.path) && <Badge>In Sophon</Badge>}
+                  </div>
+                  <div className="truncate text-[11.5px] text-muted-foreground">
+                    {tildify(p.path)} · {p.sessions.length} {p.sessions.length === 1 ? 'session' : 'sessions'}
+                    {p.sources.length ? ` · ${p.sources.join(', ')}` : ''}
+                  </div>
+                </div>
+                <span className="shrink-0 text-[11.5px] text-muted-foreground">{ago(p.lastActivity)}</span>
+              </label>
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
+
+function Tick({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      onClick={(e) => {
+        e.preventDefault()
+        onChange(!on)
+      }}
+      className={cn(
+        'flex size-4 shrink-0 items-center justify-center rounded-[4px] border outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        on ? 'border-primary bg-primary text-primary-foreground' : 'bg-background',
+      )}
+    >
+      {on && <Check className="size-3" strokeWidth={3} />}
+    </button>
+  )
+}
+
+function ImportPage({ params }: { params?: Record<string, string> }) {
+  const [tab, setTab] = useState<'sessions' | 'projects'>(params?.tab === 'projects' ? 'projects' : 'sessions')
+  useEffect(() => {
+    if (params?.tab === 'projects' || params?.tab === 'sessions') setTab(params.tab)
+  }, [params?.tab])
+  return (
+    <Page
+      title="Import"
+      about="Claude Code and Codex sessions on this computer that are not in Sophon yet. Each comes in as a conversation, in its folder's project."
+      actions={
+        <Segmented
+          value={tab}
+          onChange={setTab}
+          options={[
+            { id: 'sessions', label: 'Sessions' },
+            { id: 'projects', label: 'Projects' },
+          ]}
+        />
+      }
+    >
+      {tab === 'sessions' ? <SessionsTab /> : <ProjectsTab />}
+    </Page>
+  )
+}
+
+/** The way here from the New workspace page. */
+export function ImportLink() {
+  return (
+    <Button size="sm" className="text-muted-foreground" onClick={() => showPage('import')}>
+      <Download />
+      Import session
+    </Button>
+  )
+}
+
+registerPage({ id: 'import', label: 'Import', icon: <Download />, component: ImportPage })
+registerCommands([
+  { id: 'page.import', label: 'Import sessions', group: 'Go to', keywords: ['claude', 'codex', 'resume'], run: () => showPage('import') },
+  {
+    id: 'page.import-projects',
+    label: 'Import projects',
+    group: 'Go to',
+    keywords: ['claude', 'codex', 'folders'],
+    run: () => showPage('import', { tab: 'projects' }),
+  },
+])
