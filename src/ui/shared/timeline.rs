@@ -148,8 +148,6 @@ pub(crate) fn timeline() -> impl IntoElement {
                 // its keeping the end in place (`store::set_group_open`).
                 .event_throttle(100.0)
                 .on_scroll(|e: &ScrollEvent| store::set_timeline_scroll(e.offset.y.0, e.content_size.height.0, e.size.height.0))
-                // A drag is the user's, whatever the content does meanwhile.
-                .on_scroll_drag_start(|_: &nsh_core::Point<nsh_core::Points>| store::timeline_scrolled_by_user())
                 .content_padding_top(sp(S4))
                 // The phone's composer floats over the end (with what is
                 // queued, the pet and the capsule over it): room for all of
@@ -1555,67 +1553,42 @@ fn user_actions(item: Memo<Option<Item>>) -> View {
     }))
 }
 
-/// A run of tool calls as one row: what they did ("Ran 3 commands,
-/// edited 2 files"), failures and progress, and a chevron. Pressed, its
-/// calls show under it, or fold away again.
-/// To the start and to the end of the conversation: small glass discs
-/// at the list's right, there while it is being scrolled (and under the
-/// pointer), each only while the list is more than a screen from that end,
-/// fading in and out; still, the conversation is left clear. The end's sits just above the
-/// composer (on the phone, above its floating card).
+/// To the end of the conversation, as Claude's: one disc, centred just
+/// above the composer (on the phone, above its floating card), there
+/// whenever the list is more than a screen from its end. The start is a
+/// scroll away; a second disc for it only crowded the text.
 fn jump_buttons() -> impl IntoElement {
     let ends = computed(store::timeline_ends);
-    // Under the pointer the disc stays, so it can be reached once the
-    // scrolling has stopped.
-    let held = signal(false);
-    let disc = move |glyph: Icon, label: &'static str, go: fn(), shown: Memo<bool>| {
-        nsh_base::button()
-            .on_press(go)
-            .accessibility_label(label)
-            .w(px(30.0))
-            .h(px(30.0))
-            .rounded(px(R_FULL))
-            .items_center()
-            .justify_center()
-            .bg(glass_fill_strong())
-            .backdrop_blur(px(GLASS_BLUR))
-            .backdrop_saturate(1.7)
-            .border_1()
-            .border_color(glass_edge())
-            .group()
-            .active(|s| s.opacity(0.75))
-            .opacity(move || if shown.get() { 1.0_f32 } else { 0.0 })
-            .transition_opacity()
-            .pointer_events(move || if shown.get() { PointerEvents::Auto } else { PointerEvents::None })
-            .child(icon(glyph, 15.0).text_color(FG_MUTED()).group_hover(|s| s.text_color(FG())))
-    };
-    let live = move || store::timeline_scrolling() || held.get();
-    let to_start = computed(move || live() && ends.with(|e| e.away_from_start));
-    let to_end = computed(move || live() && ends.with(|e| e.away_from_end));
-    // At the right, past the text's lines (centred they lay over the text).
-    // The row is as wide as the list: it takes no pointer of its own, or
-    // a strip across the conversation's first and last lines could not be
-    // pressed or selected from.
-    let row = || view().absolute().left(px(0.0)).right(px(0.0)).items_end().pr(sp(S6)).pointer_events(PointerEvents::BoxNone);
+    let shown = computed(move || ends.with(|e| e.away_from_end));
+    let disc = nsh_base::button()
+        .on_press(store::jump_timeline_end)
+        .accessibility_label(t("Go to the end"))
+        .w(px(36.0))
+        .h(px(36.0))
+        .rounded(px(R_FULL))
+        .items_center()
+        .justify_center()
+        .bg(SURFACE0())
+        .border_1()
+        .border_color(BORDER())
+        .shadow_md()
+        .group()
+        .hover(|s| s.bg(SURFACE1()))
+        .active(|s| s.opacity(0.75))
+        .opacity(move || if shown.get() { 1.0_f32 } else { 0.0 })
+        .pointer_events(move || if shown.get() { PointerEvents::Auto } else { PointerEvents::None })
+        .child(icon(Icon::ArrowDown, 16.0).text_color(FG_MUTED()).group_hover(|s| s.text_color(FG())));
+    // The row is as wide as the list: it takes no pointer of its own, or a
+    // strip across the conversation's last lines could not be pressed or
+    // selected from.
     view()
         .absolute()
-        .top(px(0.0))
-        .bottom(px(0.0))
         .left(px(0.0))
         .right(px(0.0))
+        .bottom(move || px(if MOBILE { store::floating_foot() - 4.0 } else { S3 }))
+        .items_center()
         .pointer_events(PointerEvents::BoxNone)
-        .child(row().top(sp(S3)).child(hover_keeps(held, to_start, disc(Icon::ArrowUp, t("Go to the start"), store::jump_timeline_start, to_start))))
-        .child(row().bottom(move || px(if MOBILE { store::floating_foot() - 4.0 } else { S3 })).child(hover_keeps(held, to_end, disc(Icon::ArrowDown, t("Go to the end"), store::jump_timeline_end, to_end))))
-}
-
-/// `el`, `held` while the pointer is over it. Hidden, it is not there to
-/// the pointer either: the text under it is pressed and selected through.
-fn hover_keeps(held: Signal<bool>, shown: Memo<bool>, el: impl IntoElement) -> View {
-    view()
-        .pointer_events(move || if shown.get() { PointerEvents::Auto } else { PointerEvents::None })
-        .on_mouse_enter(move |_: &MouseEvent| held.set(true))
-        .on_mouse_leave(move |_: &MouseEvent| held.set(false))
-        .child(el)
+        .child(disc)
 }
 
 /// Within this of its end, the conversation's list keeps its end in place.
@@ -1783,18 +1756,27 @@ fn work_line(work: Memo<Option<Group>>) -> impl IntoElement {
 /// How tall a made file's preview is on its card.
 const PREVIEW_H: f32 = 200.0;
 
-/// The files a turn made, each on a card of its own (Claude Code's): the
-/// file shown large (a picture, a web page; another kind its icon), under
-/// it its name, kind and folder, Open and "⋯". The first few, then "All N
+/// The files a turn made, as Claude's: one that shows itself (a picture,
+/// a web page, on this Mac) on a card of its own, the file large over its
+/// name, kind and folder, Open and "⋯"; any other a small card in a
+/// wrapping row, its kind, name and size. The first few cards, then "All N
 /// files".
 fn made_previews(list: Vec<String>, shown_all: bool, all: Signal<bool>) -> View {
     let here = store::on_this_mac();
+    let (large, small): (Vec<String>, Vec<String>) = list.into_iter().partition(|p| here && p.starts_with('/') && shows_itself(p));
     let mut column = view().gap(sp(S2)).my(px(4.0));
-    let count = if shown_all { list.len() } else { MADE_SHOWN };
-    for path in list.iter().take(count) {
+    if !small.is_empty() {
+        let mut row = view().flex_row().flex_wrap().gap(sp(S2));
+        for path in small {
+            row = row.child(file_card(path, here));
+        }
+        column = column.child(row);
+    }
+    let count = if shown_all { large.len() } else { MADE_SHOWN };
+    for path in large.iter().take(count) {
         column = column.child(made_preview(path.clone(), here));
     }
-    if list.len() > count {
+    if large.len() > count {
         column = column.child(
             nsh_base::button().hover(|s| s.opacity(0.72))
                 .on_press(move || all.set(true))
@@ -1803,11 +1785,89 @@ fn made_previews(list: Vec<String>, shown_all: bool, all: Signal<bool>) -> View 
                 .gap(px(4.0))
                 .h(px(28.0))
                 .self_start()
-                .child(text(tf("All {} files", &[&list.len().to_string()])).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(ACCENT()))
+                .child(text(tf("All {} files", &[&large.len().to_string()])).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(ACCENT()))
                 .child(icon(Icon::ChevronDown, 13.0).text_color(ACCENT())),
         );
     }
     column
+}
+
+/// A file a preview can show: a picture, a web page.
+fn shows_itself(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    file_kind(name).0 == Icon::Image || matches!(ext.as_str(), "html" | "htm")
+}
+
+/// A long name cut in its middle, its start and its end (the extension)
+/// kept: "4_stem_c…_mount.stl".
+fn middle_cut(name: &str, max: usize) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= max {
+        return name.to_owned();
+    }
+    let tail = (max - 1) / 2;
+    let head = max - 1 - tail;
+    format!("{}…{}", chars[..head].iter().collect::<String>(), chars[chars.len() - tail..].iter().collect::<String>())
+}
+
+/// A size as Finder says it: 1.5 kB, 480.1 kB, 2.3 MB.
+fn file_size(bytes: u64) -> String {
+    match bytes {
+        b if b < 1000 => format!("{b} B"),
+        b if b < 1_000_000 => format!("{:.1} kB", b as f64 / 1000.0),
+        b if b < 1_000_000_000 => format!("{:.1} MB", b as f64 / 1_000_000.0),
+        b => format!("{:.1} GB", b as f64 / 1_000_000_000.0),
+    }
+}
+
+/// A made file as a small card (Claude's): its kind in a badge ("STL"),
+/// its name, its size where it is on this Mac. A press opens it; "⋯" in
+/// its menu, on a right click.
+fn file_card(path: String, here: bool) -> impl IntoElement {
+    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    let ext = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map(|(_, e)| e.to_ascii_uppercase()).unwrap_or_default();
+    let size = (here && path.starts_with('/')).then(|| std::fs::metadata(&path).ok()).flatten().filter(|m| m.is_file()).map(|m| file_size(m.len()));
+    let badge: View = if ext.is_empty() || ext.chars().count() > 4 {
+        let (glyph, tone, _) = file_kind(&name);
+        view().w(px(32.0)).h(px(22.0)).items_center().justify_center().child(icon(glyph, 14.0).text_color(tone))
+    } else {
+        view()
+            .h(px(22.0))
+            .min_w(px(32.0))
+            .px(px(5.0))
+            .rounded(px(R_SM))
+            .border_1()
+            .border_color(BORDER())
+            .items_center()
+            .justify_center()
+            .child(text(ext).text_size(tx(TEXT_XS)).font_weight(FontWeight(500)).text_color(FG_MUTED()))
+    };
+    let opened = path.clone();
+    nsh_base::context_menu()
+        .popup_style(|s| s.bg(POPOVER()).rounded(px(R_XL)).border_1().border_color(BORDER()).p(sp(S1)).min_w(px(200.0)))
+        .trigger(
+            nsh_base::button()
+                .on_press(move || super::file_links::open_path(&opened))
+                .accessibility_label(name.clone())
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .h(px(40.0))
+                .pl(px(6.0))
+                .pr(sp(S3))
+                .max_w(px(320.0))
+                .rounded(px(R_LG))
+                .border_1()
+                .border_color(BORDER())
+                .bg(SURFACE0())
+                .shadow_sm()
+                .hover(|s| s.bg(highlight()))
+                .child(badge)
+                .child(text(middle_cut(&name, 24)).text_size(tx(TEXT_SM)).text_color(FG()).number_of_lines(1).flex_shrink(1.0))
+                .child(size.map(|s| text(s).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).flex_shrink_0())),
+        )
+        .child(file_menu_items(path))
 }
 
 /// One made file's card ([`made_previews`]).
@@ -2040,7 +2100,13 @@ fn file_menu(path: String) -> impl IntoElement {
         .accessible(true)
         .label(t("More"))
         .child(icon(Icon::Ellipsis, 15.0).text_color(FG_MUTED()));
-    let mut menu = dropdown(trigger).align(nsh_core::overlay::Align::End);
+    dropdown(trigger).align(nsh_core::overlay::Align::End).child(file_menu_items(path))
+}
+
+/// What a made file's menu offers: preview it here, open it, show it in
+/// the Finder, copy its path.
+fn file_menu_items(path: String) -> View {
+    let mut menu = view();
     if !MOBILE {
         // In a tab of the workspace, as its own folder's files open: by the
         // path under the conversation's folder where it is under it.
@@ -2781,6 +2847,52 @@ fn plan_card(p: Permission, plan: String) -> View {
         .child(action_buttons(&p))
 }
 
+/// One answer to a question, a row as wide as the card: its label, and its
+/// description under it on as many lines as it takes (a chip cut both off
+/// at the card's edge); a round mark for one of several, a square for any.
+fn question_option(label: String, detail: String, multi: bool, on: Memo<bool>, press: impl Fn() + 'static) -> impl IntoElement {
+    let mark = view()
+        .w(px(16.0))
+        .h(px(16.0))
+        .mt(px(2.0))
+        .flex_shrink_0()
+        .rounded(px(if multi { 4.0 } else { R_FULL }))
+        .border_1()
+        .items_center()
+        .justify_center()
+        .border_color(move || if on.get() { ACCENT() } else { BORDER_STRONG() })
+        .bg(move || if on.get() { ACCENT() } else { tint(ACCENT(), 0.0) })
+        .child(when(move || on.get(), move || {
+            if multi {
+                icon(Icon::Check, 11.0).text_color(ACCENT_FG()).into_element()
+            } else {
+                view().w(px(6.0)).h(px(6.0)).rounded(px(R_FULL)).bg(ACCENT_FG()).into_element()
+            }
+        }));
+    nsh_base::button()
+        .on_press(move || press())
+        .accessibility_label(label.clone())
+        .flex_row()
+        .items_start()
+        .gap(sp(S3))
+        .px(sp(S3))
+        .py(px(10.0))
+        .rounded(px(R_LG))
+        .border_1()
+        .border_color(move || if on.get() { tint(ACCENT(), 0.6) } else { BORDER() })
+        .bg(move || if on.get() { tint(ACCENT(), 0.08) } else { tint(ACCENT(), 0.0) })
+        .hover(|s| s.bg(highlight()))
+        .child(mark)
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(2.0))
+                .child(text(label).text_size(tx(TEXT_BASE)).line_height(px(20.0)).font_weight(FontWeight(500)).text_color(FG()))
+                .child((!detail.is_empty()).then(|| text(detail).text_size(tx(TEXT_SM)).line_height(px(19.0)).text_color(FG_MUTED()))),
+        )
+}
+
 /// A form for an agent's questions: options as choices (one or several),
 /// an "Other" answer, and Submit / Dismiss.
 fn question_card(p: Permission, questions: Vec<Question>) -> View {
@@ -2795,12 +2907,11 @@ fn question_card(p: Permission, questions: Vec<Question>) -> View {
 
     let mut body = view().gap(sp(S4));
     for (i, q) in questions.iter().enumerate() {
-        let mut options = view().flex_row().flex_wrap().gap(sp(S2));
+        let mut options = view().gap(px(6.0));
         for (label, detail) in q.options.clone() {
             let multi = q.multi;
             let (l1, l2) = (label.clone(), label.clone());
-            let shown = if detail.is_empty() { label.clone() } else { format!("{label} — {detail}") };
-            options = options.child(chip(shown, None, move || chosen.with(|c| c[i].contains(&l1)), move || {
+            options = options.child(question_option(label, detail, multi, computed(move || chosen.with(|c| c[i].contains(&l1))), move || {
                 chosen.update(|c| {
                     if multi {
                         if let Some(pos) = c[i].iter().position(|x| *x == l2) {
@@ -2840,7 +2951,7 @@ fn question_card(p: Permission, questions: Vec<Question>) -> View {
         .p(sp(S4))
         .gap(sp(S4))
         .child(card_title(Icon::CircleDot, ACCENT(), p.title.clone()))
-        .child(scroll().max_h(px(380.0)).child(body))
+        .child(scroll().max_h(px(480.0)).child(body))
         .child(
             view()
                 .flex_row()
@@ -3422,5 +3533,25 @@ mod copy_tests {
     fn a_copied_message_leaves_another_conversation_s_words_out() {
         assert_eq!(message_words("fix the tab bar"), "fix the tab bar");
         assert_eq!(message_words(&format!("look at this{CONTEXT_MARK}other\" said …")), "look at this");
+    }
+}
+
+#[cfg(test)]
+mod file_card_tests {
+    use super::{file_size, middle_cut};
+
+    #[test]
+    fn a_long_name_keeps_its_start_and_its_extension() {
+        assert_eq!(middle_cut("summary.pdf", 24), "summary.pdf");
+        assert_eq!(middle_cut("4_stem_cap_mount_for_the_bike.stl", 24), "4_stem_cap_m…he_bike.stl");
+        assert_eq!(middle_cut("4_stem_cap_mount_for_the_bike.stl", 24).chars().count(), 24);
+    }
+
+    #[test]
+    fn a_size_reads_as_finder_says_it() {
+        assert_eq!(file_size(15), "15 B");
+        assert_eq!(file_size(1_500), "1.5 kB");
+        assert_eq!(file_size(480_100), "480.1 kB");
+        assert_eq!(file_size(2_300_000), "2.3 MB");
     }
 }

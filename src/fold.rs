@@ -385,12 +385,14 @@ pub(crate) fn changes(run: &[Item]) -> Vec<FileChange> {
 
 /// The kinds of file made for the user to open, by extension (as DSH
 /// Go's): pictures, documents, sheets, slides, archives, sound, video, web
-/// pages and calendar or contact cards. Code and notes are the work's own:
+/// pages, calendar or contact cards, 3D models (to print, to render),
+/// design files, fonts and installers. Code and notes are the work's own:
 /// the changes card has them.
 const MADE_KINDS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "pdf", "doc", "docx", "rtf", "pages", "xls", "xlsx", "csv", "numbers", "ppt", "pptx",
-    "key", "zip", "tar", "gz", "tgz", "7z", "dmg", "mp3", "wav", "m4a", "aac", "flac", "mp4", "mov", "webm", "html", "htm", "ics", "vcf",
-    "epub",
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "tiff", "bmp", "pdf", "doc", "docx", "rtf", "pages", "odt", "xls", "xlsx", "csv",
+    "numbers", "ods", "ppt", "pptx", "key", "odp", "zip", "tar", "gz", "tgz", "7z", "dmg", "pkg", "apk", "ipa", "msi", "mp3", "wav", "m4a",
+    "aac", "flac", "ogg", "mp4", "mov", "webm", "mkv", "html", "htm", "ics", "vcf", "epub", "stl", "3mf", "obj", "step", "stp", "glb", "gltf",
+    "usdz", "fbx", "psd", "ai", "sketch", "fig", "ttf", "otf", "woff2",
 ];
 
 /// Whether `name` is a file of a kind made for the user.

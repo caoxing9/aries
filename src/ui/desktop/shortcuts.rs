@@ -288,6 +288,9 @@ fn items() -> Vec<CommandItem> {
         items.push(CommandItem::new("new-agent", t("New agent")).group(t("Actions")).shortcut("mod+t"));
         items.push(CommandItem::new("new-terminal", t("New terminal")).group(t("Actions")).shortcut("shift+ctrl+`"));
         items.push(CommandItem::new("toggle-terminal", t("Toggle terminal")).group(t("Actions")).shortcut("ctrl+`"));
+        if store::selected_agent().is_some() {
+            items.push(CommandItem::new("to-start", t("Go to the start")).group(t("Actions")).keywords(["top", "first", "scroll"]));
+        }
         items.push(CommandItem::new("toggle-explorer", t("Toggle explorer")).group(t("Actions")).shortcut("mod+e"));
         items.push(CommandItem::new("changes", t("Show changes")).group(t("Actions")).keywords(["diff", "git"]).shortcut("shift+mod+d"));
         items.push(CommandItem::new("changed-files", t("Find a changed file")).group(t("Actions")).keywords(["diff", "git"]).shortcut("mod+p"));
@@ -347,6 +350,7 @@ fn run(id: &str) {
         "changed-files" => store::open_modal(Modal::ChangedFiles),
         "files" => store::set_explorer_tab(ExplorerTab::Files),
         "browser" => store::set_explorer_tab(ExplorerTab::Browser),
+        "to-start" => store::jump_timeline_start(),
         "commit" => store::open_modal(Modal::Commit),
         "git-push" => store::git_action(GitAction::Push),
         "git-pull" => store::git_action(GitAction::Pull),
