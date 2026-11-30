@@ -1989,21 +1989,30 @@ fn turn_trace(reply: usize) -> View {
     }
     let mut list = view().gap(px(1.0));
     let n = steps.len();
+    // The column of when each step came, only where some step says it: a
+    // column of nothing indented the list.
+    let timed = steps.iter().any(|s| !s.3.is_empty());
+    let inset = if timed { 40.0 + S2 } else { 0.0 };
     for (kind, verb, what, when, _) in steps.into_iter().take(TRACE_SHOWN) {
+        // A command or a path in the code's font; a search, a thought or
+        // words in the text's (CJK in a monospace font reads spaced out).
+        let code = matches!(kind.as_str(), "shell" | "read" | "edit" | "write");
+        let mut what = text(what).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).number_of_lines(1).flex_1();
+        if code {
+            what = what.font_family(mono_font);
+        }
+        let mut row = view().flex_row().items_center().gap(sp(S2)).h(px(24.0));
+        if timed {
+            row = row.child(text(when).text_size(tx(TEXT_XS)).font_family(mono_font).tabular_nums().text_color(FG_FAINT()).w(px(40.0)));
+        }
         list = list.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(sp(S2))
-                .h(px(24.0))
-                .child(text(when).text_size(tx(TEXT_XS)).font_family(mono_font).tabular_nums().text_color(FG_FAINT()).w(px(40.0)))
-                .child(tool_glyph(&kind, "", 16.0))
+            row.child(tool_glyph(&kind, "", 16.0))
                 .child(text(verb).text_size(tx(TEXT_XS)).text_color(FG_MUTED()).flex_shrink_0())
-                .child(text(what).text_size(tx(TEXT_XS)).font_family(mono_font).text_color(FG_FAINT()).number_of_lines(1).flex_1()),
+                .child(what),
         );
     }
     if n > TRACE_SHOWN {
-        list = list.child(text(tf("{} more", &[&(n - TRACE_SHOWN).to_string()])).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).pl(px(40.0 + S2)));
+        list = list.child(text(tf("{} more", &[&(n - TRACE_SHOWN).to_string()])).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).pl(px(inset)));
     }
     card.child(menu_divider()).child(scroll().max_h(px(320.0)).child(list))
 }
