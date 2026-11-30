@@ -14,6 +14,7 @@ import {
 import { memo, useState } from 'react'
 import type { Item } from '@/lib/timeline'
 import { cn, tildify } from '@/lib/utils'
+import { openPathFromConversation } from '@/features/terminal/files'
 import { CodeBlock } from './Markdown'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -122,7 +123,22 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
         )}
         <span className={cn('shrink-0 font-medium', running && 'shimmer-text')}>{verb(tool)}</span>
         <span className={cn('min-w-0 truncate', tool.detailType === 'shell' && 'font-mono text-[12px]')}>
-          <span className="text-foreground/80">{name}</span>
+          {isPath && tool.summary ? (
+            // The file opens in the Files panel; the rest of the row still opens the detail.
+            <span
+              role="link"
+              title={`Open ${tool.summary}`}
+              className="text-foreground/80 underline-offset-2 hover:text-foreground hover:underline"
+              onClick={(e) => {
+                e.stopPropagation()
+                openPathFromConversation(tool.summary)
+              }}
+            >
+              {name}
+            </span>
+          ) : (
+            <span className="text-foreground/80">{name}</span>
+          )}
           {dir && <span className="ml-1.5 text-muted-foreground/70">{dir}</span>}
         </span>
         <ChevronRight className={cn('ml-auto size-3.5 shrink-0 opacity-0 transition group-hover:opacity-60', open && 'rotate-90 opacity-60')} />

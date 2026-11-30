@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { registerFiles } from './files'
 import { endpoint } from './service'
 
 function createWindow(): BrowserWindow {
@@ -56,6 +57,8 @@ ipcMain.handle('dialog:pickFolder', async (event) => {
   const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
   return result.canceled ? null : (result.filePaths[0] ?? null)
 })
+
+registerFiles()
 
 app.whenReady().then(() => {
   createWindow()

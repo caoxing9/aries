@@ -23,4 +23,6 @@ export interface SophonBridge {
   revealPath(path: string): Promise<void>
   /** Asks for a folder; `null` when the dialog was cancelled. */
   pickFolder(): Promise<string | null>
+  /** Asks where to save a downloaded file and writes it there; its path, or `null` when cancelled. */
+  saveDownload(name: string, data: Uint8Array): Promise<string | null>
 }
