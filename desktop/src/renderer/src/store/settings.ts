@@ -1,0 +1,44 @@
+// What the user sets for this app (not the service's own config): kept in
+// localStorage. Feature modules read and add to it.
+
+import { create } from 'zustand'
+
+export type SendBehavior = 'steer' | 'interrupt' | 'queue'
+
+export interface Settings {
+  /** What a message sent while the agent works does: joins the turn, stops it, or waits for it. */
+  sendBehavior: SendBehavior
+  /** System notifications when an agent finishes or needs you. */
+  notifyOnFinish: boolean
+  notifyOnAttention: boolean
+  /** `system` follows macOS. */
+  appearance: 'system' | 'light' | 'dark'
+  /** Diffs side by side or in one column. */
+  diffLayout: 'split' | 'unified'
+}
+
+const KEY = 'sophon.settings'
+
+export const defaultSettings: Settings = {
+  sendBehavior: 'steer',
+  notifyOnFinish: true,
+  notifyOnAttention: true,
+  appearance: 'system',
+  diffLayout: 'unified',
+}
+
+function load(): Settings {
+  try {
+    return { ...defaultSettings, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>) }
+  } catch {
+    return defaultSettings
+  }
+}
+
+export const useSettings = create<Settings>(load)
+
+useSettings.subscribe((settings) => localStorage.setItem(KEY, JSON.stringify(settings)))
+
+export function updateSettings(patch: Partial<Settings>): void {
+  useSettings.setState(patch)
+}
