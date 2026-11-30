@@ -55,7 +55,7 @@ fn zooming_picture(uri: String) -> AnyElement {
 /// mouse) zooms it, a drag moves it, and the bar under it zooms by steps,
 /// turns it a quarter, mirrors it and puts it back as it was. A press
 /// puts it away.
-fn desktop_picture(uri: String) -> AnyElement {
+pub(crate) fn desktop_picture(uri: String) -> AnyElement {
     use nsh_core::element::{GestureEvent, Interactive, Spring};
     const STEP: f32 = 1.25;
     const LIMITS: (f32, f32) = (0.25, 8.0);
@@ -172,7 +172,7 @@ fn desktop_picture(uri: String) -> AnyElement {
 /// Whether `m` is one of the modals that are no dialog: a picture over the
 /// whole window, the palettes, a tool's details on the phone.
 fn own_layer(m: &Modal) -> bool {
-    matches!(m, Modal::Picture { .. } | Modal::Palette | Modal::ChangedFiles) || (MOBILE && matches!(m, Modal::ToolDetail { .. } | Modal::FileSheet { .. }))
+    matches!(m, Modal::Picture { .. } | Modal::Artifacts { .. } | Modal::Palette | Modal::ChangedFiles) || (MOBILE && matches!(m, Modal::ToolDetail { .. } | Modal::FileSheet { .. }))
 }
 
 pub(crate) fn modal_layer() -> impl IntoElement {
@@ -251,6 +251,8 @@ pub(crate) fn modal_layer() -> impl IntoElement {
                                                 .hover(|s| s.bg(AdaptiveColor::rgb(0x000000, 0x000000).opacity(0.7)))
                                                 .child(icon(Icon::X, 16.0).text_color(AdaptiveColor::rgb(0xffffff, 0xffffff))),
                                         )
+                                } else if let Modal::Artifacts { list, at } = &m {
+                                    view().flex_1().self_stretch().child(crate::ui::desktop::artifacts::viewer(list.clone(), *at))
                                 } else if m == Modal::Palette {
                                     view().self_stretch().items_center().pt(relative(0.12)).flex_1().child(crate::ui::desktop::shortcuts::palette())
                                 } else if m == Modal::ChangedFiles {
@@ -302,7 +304,7 @@ fn body(m: Modal) -> View {
             store::rename_host(&id, v);
         }),
         // Drawn by the layer itself, over the whole window.
-        Modal::Picture { .. } => view(),
+        Modal::Picture { .. } | Modal::Artifacts { .. } => view(),
         Modal::RenameMySpace { name } => rename(t("Rename space"), name, store::rename_my_space),
         Modal::RemoveSpace { id, name, folder } => sheet(t("Remove space"))
             .child(

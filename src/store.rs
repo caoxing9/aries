@@ -1309,6 +1309,29 @@ pub(crate) fn pick_artifact(path: Option<String>) {
     global::<Artifacts>().update(|a| a.picked = path);
 }
 
+/// Shows `list`'s files large, from the one at `path`.
+pub(crate) fn view_artifacts(list: Vec<crate::daemon::connection::Artifact>, path: &str) {
+    let Some(at) = list.iter().position(|a| a.path == path).or((!list.is_empty()).then_some(0)) else { return };
+    pick_artifact(Some(list[at].path.clone()));
+    open_modal(Modal::Artifacts { list, at });
+}
+
+/// The next file shown large (`by` 1) or the one before (-1), the page's
+/// pick following; at either end, nothing.
+pub(crate) fn step_artifact(by: isize) {
+    let next = global::<ModalState>().with_untracked(|m| match &m.0 {
+        Some(Modal::Artifacts { list, at }) => {
+            let to = *at as isize + by;
+            (to >= 0 && (to as usize) < list.len()).then(|| (list.clone(), to as usize))
+        }
+        _ => None,
+    });
+    if let Some((list, at)) = next {
+        pick_artifact(Some(list[at].path.clone()));
+        open_modal(Modal::Artifacts { list, at });
+    }
+}
+
 pub(crate) fn set_artifacts_scope(project: bool) {
     global::<Artifacts>().update(|a| a.project = project);
     load_artifacts();
@@ -1450,6 +1473,10 @@ pub(crate) enum Modal {
     RenameHost { id: String, name: String },
     /// A picture of a sent message, large.
     Picture { name: String, uri: String },
+    /// The files a conversation made, large, one at a time (the
+    /// explorer's Artifacts): `list` as the page lists them, `at` the one
+    /// shown; the arrows step through them.
+    Artifacts { list: Vec<crate::daemon::connection::Artifact>, at: usize },
     /// Renames the first space on this Mac.
     RenameMySpace { name: String },
     /// Removes a space on this Mac (its service stops; its folder stays).

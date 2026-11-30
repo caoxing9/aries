@@ -3,7 +3,7 @@
 //! at a time. What only the desktop has (tabs, the explorer, git, terminals,
 //! new workspaces, history, schedules, shortcuts) lives here.
 
-mod artifacts;
+pub(crate) mod artifacts;
 mod explorer;
 mod file_pane;
 mod history;
