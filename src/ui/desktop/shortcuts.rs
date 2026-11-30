@@ -171,6 +171,8 @@ fn keys(with_menu: bool) -> Vec<(String, std::rc::Rc<dyn Fn()>)> {
         }),
         key("mod+b", store::toggle_sidebar),
         key("mod+e", store::toggle_explorer),
+        // A browser's address bar: to the composer, to type.
+        key("mod+l", crate::ui::shared::composer::focus_shown),
     ];
     for n in 1..=9usize {
         out.push(key(&format!("mod+{n}"), move || {
@@ -182,8 +184,15 @@ fn keys(with_menu: bool) -> Vec<(String, std::rc::Rc<dyn Fn()>)> {
             if store::number_shortcuts_untracked() {
                 use crate::ui::shared::projects::{Entry, sidebar_entries};
                 match untracked(sidebar_entries).into_iter().nth(n - 1) {
-                    Some(Entry::Conversation(a)) => store::open_session(&a),
-                    Some(Entry::Workspace(id)) => store::open_workspace(&id),
+                    // Opened ready to type in.
+                    Some(Entry::Conversation(a)) => {
+                        store::open_session(&a);
+                        crate::ui::shared::composer::focus_shown();
+                    }
+                    Some(Entry::Workspace(id)) => {
+                        store::open_workspace(&id);
+                        crate::ui::shared::composer::focus_shown();
+                    }
                     None => {}
                 }
             } else if let Some(tab) = store::tab_list().get(n - 1).cloned() {

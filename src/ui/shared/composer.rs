@@ -1821,17 +1821,33 @@ pub(crate) fn dropped(uris: &[String]) {
     dropped_files(uris, &[]);
 }
 
+/// The key of the composer on screen: the conversation's, or the new
+/// one's form.
+fn shown_key() -> Option<String> {
+    untracked(|| match (store::screen(), store::tab()) {
+        (store::Screen::Workspace(_), store::Tab::Agent(id)) => Some(format!("agent:{id}")),
+        (store::Screen::Workspace(_), store::Tab::Draft) | (store::Screen::NewWorkspace, _) => Some("form".to_owned()),
+        _ => None,
+    })
+}
+
+/// The keyboard to the composer on screen (⌘L, and a conversation opened
+/// by ⌘1–9), once it is there: a conversation just opened lays its
+/// composer out a moment later.
+pub(crate) fn focus_shown() {
+    set_timeout(std::time::Duration::from_millis(80), || {
+        if let Some(session) = shown_key().and_then(|k| composer_doc::existing(&k)) {
+            session.focus();
+        }
+    });
+}
+
 /// A drop's files: by their addresses (`uris`, Finder's), or as their
 /// contents (`files`: what a drag only carries, a picture out of a chat
 /// app or a browser, or a file it promised and wrote once dropped).
 pub(crate) fn dropped_files(uris: &[String], files: &[nsh_core::picker::PickedFile]) {
     dragging_over(false);
-    let key = match (store::screen(), store::tab()) {
-        (store::Screen::Workspace(_), store::Tab::Agent(id)) => Some(format!("agent:{id}")),
-        (store::Screen::Workspace(_), store::Tab::Draft) | (store::Screen::NewWorkspace, _) => Some("form".to_owned()),
-        _ => None,
-    };
-    let Some(key) = key.filter(|k| composer_doc::existing(k).is_some()) else {
+    let Some(key) = shown_key().filter(|k| composer_doc::existing(k).is_some()) else {
         store::notify(t("Open a conversation to attach files to").to_owned());
         return;
     };
