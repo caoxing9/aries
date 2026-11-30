@@ -31,29 +31,78 @@ whom() {
 
 on() { case "$1" in yes | true | 1 | on) return 0 ;; *) return 1 ;; esac; }
 
-# 开始 review 时：告诉请求我 review 的人，我在看了。是谁请求的，从 PR 的时间线里找
-# 最近一次请求我的那条；找不到，或是我自己加的，就告诉作者。不知道对方在飞书里是谁
-# 时不打扰（等 AI 说结论时会先配对）。
+# 记下一个 GitHub 账号在飞书里是谁（和 AI 配对时用的同一处）。
+remember() {
+    login=$(lower "$1")
+    kept=$(pairs | while IFS= read -r pair; do
+        [ "$(lower "${pair%%=*}")" = "$login" ] || printf '%s,' "$pair"
+    done)
+    plugin=$(basename "${SOPHON_PLUGIN_DATA:-github-pr-watch}")
+    sophon plugin set "$plugin" "people=${kept}${login}=$2${3:+:$3}" >/dev/null 2>&1 || true
+}
+
+# 一个 GitHub 账号在飞书里是谁，输出「--open-id ID」或「--email 邮箱」；找不到就什么也不输出。
+# 先看记下的；没有就看这个 PR 里他提交用的邮箱；再没有，用他的 GitHub 账号名和昵称在
+# 飞书里找，只找到一个人才认（和 AI 配对时的规则一样），认了就记下。
+feishu_of() {
+    login=$1
+    to=$(whom "$(lower "$login")")
+    to=${to%%:*}
+    case "$to" in
+    ou_*) echo "--open-id $to"; return ;;
+    *@*) echo "--email $to"; return ;;
+    esac
+    email=$("$gh" api "repos/${SOPHON_VAR_REPO}/pulls/${SOPHON_VAR_NUMBER}/commits" \
+        --jq '[.[] | select(.author.login == "'"$login"'") | .commit.author.email | select(test("noreply") | not)] | last // empty' 2>/dev/null || true)
+    name=$("$gh" api "users/$login" --jq '.name // empty' 2>/dev/null || true)
+    for words in "$name" "$login"; do
+        [ -n "$words" ] || continue
+        found=$(sophon use feishu find "$words" 2>/dev/null || true)
+        [ "$(printf '%s\n' "$found" | grep -c open_id)" = 1 ] || continue
+        id=$(printf '%s' "$found" | sed -n 's/.*"open_id": *"\(ou_[A-Za-z0-9_]*\)".*/\1/p')
+        who=$(printf '%s' "$found" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' | tr -d ',=:')
+        [ -n "$id" ] || continue
+        remember "$login" "$id" "$who"
+        echo "--open-id $id"
+        return
+    done
+    # 不认得也不算失败：什么也不输出。
+    if [ -n "$email" ]; then echo "--email $email"; fi
+}
+
+# 开始时：在飞书告诉请求我 review 的人我在看了（第一次，或对方又请求了一次）；有人
+# 在 PR 里 @我时只告诉我自己。也告诉我自己 AI 开始替我看哪个 PR 了。找不到对方是谁
+# 不打扰对方（AI 说结论前会先配对）。
 started() {
+    kind=${SOPHON_VAR_KIND:-review}
+    title=$("$gh" pr view "${SOPHON_VAR_URL}" --json title --jq .title 2>/dev/null || true)
+    if on "${SOPHON_PARAM_NOTIFY_ME:-yes}"; then
+        case "$kind:${SOPHON_FOLLOW_UP:-}" in
+        mention:*) mine="🤖 @${SOPHON_VAR_WHO:-有人} 在 PR #${SOPHON_VAR_NUMBER}${title:+「$title」}里 @了你，AI 助手在看" ;;
+        *:1) mine="🤖 PR #${SOPHON_VAR_NUMBER}${title:+「$title」}又请求你 review 了，AI 助手接着上次的对话在看" ;;
+        *) mine="🤖 AI 助手开始替你 review PR #${SOPHON_VAR_NUMBER}${title:+「$title」}（@${SOPHON_VAR_AUTHOR:-}）" ;;
+        esac
+        sophon use feishu send --me --text "$mine
+${SOPHON_VAR_URL}" >/dev/null 2>&1 || echo "没能在飞书告诉你自己开始了" >&2
+    fi
+    [ "$kind" = review ] || exit 0
     on "${SOPHON_PARAM_NOTIFY_START:-yes}" || exit 0
     me=$("$gh" api user --jq .login 2>/dev/null || true)
-    who=""
-    [ -n "$me" ] && who=$("$gh" api --paginate "repos/${SOPHON_VAR_REPO}/issues/${SOPHON_VAR_NUMBER}/timeline" \
+    who=${SOPHON_VAR_WHO:-}
+    [ -n "$who" ] || who=$("$gh" api --paginate "repos/${SOPHON_VAR_REPO}/issues/${SOPHON_VAR_NUMBER}/timeline" \
         --jq '.[] | select(.event == "review_requested" and .requested_reviewer.login == "'"$me"'") | .actor.login' 2>/dev/null | tail -1 || true)
     [ -n "$who" ] && [ "$(lower "$who")" != "$(lower "$me")" ] || who=${SOPHON_VAR_AUTHOR:-}
     [ -n "$who" ] || exit 0
-    to=$(whom "$(lower "$who")")
-    to=${to%%:*}
-    case "$to" in
-    ou_*) kind=--open-id ;;
-    *@*) kind=--email ;;
-    *)
-        echo "不知道 @$who 在飞书里是谁，没有告诉对方我在 review" >&2
-        exit 0
-        ;;
-    esac
-    sophon use feishu send "$kind" "$to" --text "👀 我在 review 你的 PR #${SOPHON_VAR_NUMBER} 了（AI 助手在帮我看），有结论会告诉你
-${SOPHON_VAR_URL}"
+    target=$(feishu_of "$who")
+    [ -n "$target" ] || { echo "不知道 @$who 在飞书里是谁，没有告诉对方我在 review" >&2; exit 0; }
+    if [ "${SOPHON_FOLLOW_UP:-}" = 1 ]; then
+        words="👀 收到，我在重新看你的 PR #${SOPHON_VAR_NUMBER} 了（AI 助手在帮我看），有结论会告诉你"
+    else
+        words="👀 我在 review 你的 PR #${SOPHON_VAR_NUMBER} 了（AI 助手在帮我看），有结论会告诉你"
+    fi
+    # shellcheck disable=SC2086 # 「--open-id ID」是两个参数
+    sophon use feishu send $target --text "$words
+${SOPHON_VAR_URL}" >/dev/null 2>&1 || echo "没能在飞书告诉 @$who 我在 review" >&2
 }
 
 case "${1:-}" in
@@ -66,6 +115,8 @@ reply)
     [ "${SOPHON_ACTION:-}" = reply ] || exit 0
     on "${SOPHON_PARAM_NOTIFY:-yes}" || exit 0
     author=${SOPHON_VAR_AUTHOR:-}
+    # 有人在 PR 里 @我：结论告诉 @我的那个人。
+    [ "${SOPHON_VAR_KIND:-review}" = mention ] && [ -n "${SOPHON_VAR_WHO:-}" ] && author=$SOPHON_VAR_WHO
     [ -n "$author" ] || { echo "不知道这个 PR 的作者是谁，没有通知" >&2; exit 1; }
     # 作者在飞书里是谁：先看记下的对应关系（你写的，或 AI 配对后记的），
     # 没有就试 PR 提交记录里的邮箱。
@@ -91,7 +142,11 @@ reply)
         exit 1
         ;;
     esac
-    said=$(sophon use feishu send "$kind" "$to" --text "🤖 我的 AI 助手 review 了你的 PR #${SOPHON_VAR_NUMBER}：${SOPHON_TEXT}
+    case "${SOPHON_VAR_KIND:-review}" in
+    mention) head="🤖 关于你在 PR #${SOPHON_VAR_NUMBER} 里 @我的：" ;;
+    *) head="🤖 我的 AI 助手 review 了你的 PR #${SOPHON_VAR_NUMBER}：" ;;
+    esac
+    said=$(sophon use feishu send "$kind" "$to" --text "${head}${SOPHON_TEXT}
 ${SOPHON_VAR_URL}" 2>&1) || {
         # 飞书不认这个人：提交代码用的邮箱多半不是飞书账号的邮箱（企业邮箱也不行）。
         case "$said" in

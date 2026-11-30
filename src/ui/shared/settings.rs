@@ -76,7 +76,7 @@ pub(crate) fn appearance_sections() -> View {
                         .gap(px(6.0))
                         .child(icon_btn(Icon::Minus, Sz::Sm, t("Smaller"), || store::set_font_size(store::look().0 - 1.0)))
                         .child(
-                            nsh_base::button()
+                            nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                                 .on_press(|| store::set_font_size(store::DEFAULT_FONT_SIZE))
                                 .accessibility_label(t("Back to the default size"))
                                 .w(px(40.0))
@@ -131,7 +131,7 @@ const ACCENTS: &[u32] = &[0xc96442, 0x339cff, 0x7c5cff, 0x10a37f, 0xe5484d, 0xf5
 
 /// A round colour well; ringed when it is the one in use.
 fn swatch(color: u32, selected: bool, label: SharedString, on_press: impl Fn() + 'static) -> impl IntoElement {
-    nsh_base::button()
+    nsh_base::button().hover(|s| s.opacity(0.72))
         .on_press(on_press)
         .accessibility_label(label)
         .w(px(26.0))
@@ -220,7 +220,7 @@ fn color_control(choices: &'static [u32], current: fn() -> Option<u32>, set: fn(
     }
     // Its own: a ring of hues round its colour (or a plus, none yet).
     wells = wells.child(
-        nsh_base::button()
+        nsh_base::button().hover(|s| s.opacity(0.72))
             .on_press(move || editing.update(|e| *e = !*e))
             .accessibility_label(t("Custom color"))
             .w(px(26.0))
@@ -314,12 +314,14 @@ pub(crate) fn sending_card() -> View {
         ),
         true,
     ))
-    .child(row(
-        t("Pet"),
-        t("A little one over the composer that works, waits and sleeps with the agent"),
-        switch(store::show_pet, store::set_show_pet),
-        false,
-    ))
+    .when(MOBILE, |card| {
+        card.child(row(
+            t("Pet"),
+            t("A little one over the composer that works, waits and sleeps with the agent"),
+            switch(store::show_pet, store::set_show_pet),
+            false,
+        ))
+    })
     .child(row_wide(
         t("While an agent is running"),
         t("What Return does with your message"),
@@ -433,7 +435,7 @@ pub(crate) fn notifications_card() -> View {
 pub(crate) fn dictation_card() -> View {
     let recording = computed(store::recording_dictation_key);
     let key = computed(store::dictation_key);
-    let field = nsh_base::button()
+    let field = nsh_base::button().hover(|s| s.bg(highlight()))
         .on_press(move || store::record_dictation_key(!recording.get_untracked()))
         .accessibility_label(t("Dictation key"))
         .min_w(px(120.0))
@@ -469,6 +471,22 @@ pub(crate) fn dictation_card() -> View {
             .to_owned()
         },
         view().flex_row().items_center().gap(sp(S2)).child(reset).child(field),
+        true,
+    ))
+}
+
+/// Where a reply's web links open: beside the conversation or in the
+/// default browser; unchosen, the first one asks.
+pub(crate) fn links_card() -> View {
+    use store::LinkOpen;
+    card().child(row(
+        t("Open links"),
+        t("Where links in replies open. ⌘-click always uses your default browser"),
+        segmented(
+            vec![(None, t("Ask").into()), (Some(LinkOpen::Sophon), t("In Sophon").into()), (Some(LinkOpen::System), t("Default browser").into())],
+            store::link_open,
+            store::set_link_open,
+        ),
         true,
     ))
 }

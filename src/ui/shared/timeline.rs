@@ -39,6 +39,8 @@ enum RowKind {
     Error,
     Notice,
     Retry,
+    /// The desktop's line of what the agent is at, at the end.
+    Live,
 }
 
 impl RowKind {
@@ -146,8 +148,6 @@ pub(crate) fn timeline() -> impl IntoElement {
                 // its keeping the end in place (`store::set_group_open`).
                 .event_throttle(100.0)
                 .on_scroll(|e: &ScrollEvent| store::set_timeline_scroll(e.offset.y.0, e.content_size.height.0, e.size.height.0))
-                // A drag is the user's, whatever the content does meanwhile.
-                .on_scroll_drag_start(|_: &nsh_core::Point<nsh_core::Points>| store::timeline_scrolled_by_user())
                 .content_padding_top(sp(S4))
                 // The phone's composer floats over the end (with what is
                 // queued, the pet and the capsule over it): room for all of
@@ -235,7 +235,7 @@ fn turn_rail() -> impl IntoElement {
                                             .h(px(2.0))
                                             .w(px(width))
                                             .rounded(px(1.0))
-                                            .bg(move || if over.get() == Some(row) { FG() } else { tint(FG(), 0.22) })
+                                            .bg(move || if over.get() == Some(row) { FG() } else { tint(FG(), 0.12) })
                                             .transition_colors(),
                                     ),
                             )
@@ -272,7 +272,11 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
         _ => None,
     });
     let item = computed(move || index.get().and_then(store::item_at));
+    let is_live = computed(move || matches!(shown.get(), Some(Row::Live)));
     let kind = computed(move || {
+        if is_live.get() {
+            return Some(RowKind::Live);
+        }
         if group.with(Option::is_some) {
             return Some(RowKind::Group);
         }
@@ -389,7 +393,7 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                     let selecting = index.get().is_some() && selecting_text() == index.get();
                     Some(untracked(move || {
                         let reply = text_view()
-                            .links(nsh_base::TextViewLinks::Open)
+                            .links(nsh_base::TextViewLinks::Report)
                             // A file's (Codex links the files it names): opened here.
                             .on_link_press(super::file_links::press_link)
                             .code_block_actions(vec![nsh_base::TextViewCodeAction::new("copy").with_label(crate::i18n::t("Copy"))])
@@ -493,7 +497,7 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                     let piece = move |markdown: Box<dyn Fn() -> String>| {
                         text_view()
                             // A link opens in the browser (or the app it belongs to).
-                            .links(nsh_base::TextViewLinks::Open)
+                            .links(nsh_base::TextViewLinks::Report)
                             // A file's (Codex links the files it names): opened here.
                             .on_link_press(super::file_links::press_link)
                             // A copy button on each code block (under the pointer on the
@@ -654,7 +658,7 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                                             .text_size(tx(TEXT_SM))
                                             .text_color(FG_MUTED())
                                             .flex_shrink_0();
-                                        if on { shimmer(word, 64.0).into_element() } else { word.into_element() }
+                                        if on && MOBILE { shimmer(word, 64.0).into_element() } else { word.into_element() }
                                     }))
                                 }))
                                 .child(view().w(px(3.0)).h(px(3.0)).rounded(px(R_FULL)).bg(FG_FAINT()).flex_shrink_0())
@@ -687,7 +691,8 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                 RowKind::Work => view().select_none().child(work_row(work)).into_element(),
                 RowKind::Changes => view().select_none().child(changes_card(changed)).into_element(),
                 RowKind::Made => view().select_none().child(made_card(made)).into_element(),
-                RowKind::Todo => todo_card(item).into_element(),
+                RowKind::Todo => todo_card(item, running).into_element(),
+                RowKind::Live => view().select_none().child(live_row()).into_element(),
                 // A line where the reply would be, not a red block: the mark
                 // says it failed, the words say why, quietly.
                 RowKind::Error => view()
@@ -1234,6 +1239,17 @@ fn tool_tone(kind: &str) -> (AdaptiveColor, AdaptiveColor) {
 
 /// A call's glyph on its tile, as its row and the live line show it.
 pub(crate) fn tool_glyph(kind: &str, name: &str, size: f32) -> View {
+    // The desktop's steps are plain line icons, as Claude's: a tinted tile
+    // on every step made the conversation loud. The phone keeps its tiles.
+    if !MOBILE {
+        return view()
+            .w(px(size))
+            .h(px(size))
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .child(icon(tool_icon(kind, name), size * 0.68).text_color(FG_MUTED()));
+    }
     let (tile, ink) = tool_tone(kind);
     view()
         .w(px(size))
@@ -1537,67 +1553,42 @@ fn user_actions(item: Memo<Option<Item>>) -> View {
     }))
 }
 
-/// A run of tool calls as one row: what they did ("Ran 3 commands,
-/// edited 2 files"), failures and progress, and a chevron. Pressed, its
-/// calls show under it, or fold away again.
-/// To the start and to the end of the conversation: small glass discs
-/// at the list's right, there while it is being scrolled (and under the
-/// pointer), each only while the list is more than a screen from that end,
-/// fading in and out; still, the conversation is left clear. The end's sits just above the
-/// composer (on the phone, above its floating card).
+/// To the end of the conversation, as Claude's: one disc, centred just
+/// above the composer (on the phone, above its floating card), there
+/// whenever the list is more than a screen from its end. The start is a
+/// scroll away; a second disc for it only crowded the text.
 fn jump_buttons() -> impl IntoElement {
     let ends = computed(store::timeline_ends);
-    // Under the pointer the disc stays, so it can be reached once the
-    // scrolling has stopped.
-    let held = signal(false);
-    let disc = move |glyph: Icon, label: &'static str, go: fn(), shown: Memo<bool>| {
-        nsh_base::button()
-            .on_press(go)
-            .accessibility_label(label)
-            .w(px(30.0))
-            .h(px(30.0))
-            .rounded(px(R_FULL))
-            .items_center()
-            .justify_center()
-            .bg(glass_fill_strong())
-            .backdrop_blur(px(GLASS_BLUR))
-            .backdrop_saturate(1.7)
-            .border_1()
-            .border_color(glass_edge())
-            .group()
-            .active(|s| s.opacity(0.75))
-            .opacity(move || if shown.get() { 1.0_f32 } else { 0.0 })
-            .transition_opacity()
-            .pointer_events(move || if shown.get() { PointerEvents::Auto } else { PointerEvents::None })
-            .child(icon(glyph, 15.0).text_color(FG_MUTED()).group_hover(|s| s.text_color(FG())))
-    };
-    let live = move || store::timeline_scrolling() || held.get();
-    let to_start = computed(move || live() && ends.with(|e| e.away_from_start));
-    let to_end = computed(move || live() && ends.with(|e| e.away_from_end));
-    // At the right, past the text's lines (centred they lay over the text).
-    // The row is as wide as the list: it takes no pointer of its own, or
-    // a strip across the conversation's first and last lines could not be
-    // pressed or selected from.
-    let row = || view().absolute().left(px(0.0)).right(px(0.0)).items_end().pr(sp(S6)).pointer_events(PointerEvents::BoxNone);
+    let shown = computed(move || ends.with(|e| e.away_from_end));
+    let disc = nsh_base::button()
+        .on_press(store::jump_timeline_end)
+        .accessibility_label(t("Go to the end"))
+        .w(px(36.0))
+        .h(px(36.0))
+        .rounded(px(R_FULL))
+        .items_center()
+        .justify_center()
+        .bg(SURFACE0())
+        .border_1()
+        .border_color(BORDER())
+        .shadow_md()
+        .group()
+        .hover(|s| s.bg(SURFACE1()))
+        .active(|s| s.opacity(0.75))
+        .opacity(move || if shown.get() { 1.0_f32 } else { 0.0 })
+        .pointer_events(move || if shown.get() { PointerEvents::Auto } else { PointerEvents::None })
+        .child(icon(Icon::ArrowDown, 16.0).text_color(FG_MUTED()).group_hover(|s| s.text_color(FG())));
+    // The row is as wide as the list: it takes no pointer of its own, or a
+    // strip across the conversation's last lines could not be pressed or
+    // selected from.
     view()
         .absolute()
-        .top(px(0.0))
-        .bottom(px(0.0))
         .left(px(0.0))
         .right(px(0.0))
+        .bottom(move || px(if MOBILE { store::floating_foot() - 4.0 } else { S3 }))
+        .items_center()
         .pointer_events(PointerEvents::BoxNone)
-        .child(row().top(sp(S3)).child(hover_keeps(held, to_start, disc(Icon::ArrowUp, t("Go to the start"), store::jump_timeline_start, to_start))))
-        .child(row().bottom(move || px(if MOBILE { store::floating_foot() - 4.0 } else { S3 })).child(hover_keeps(held, to_end, disc(Icon::ArrowDown, t("Go to the end"), store::jump_timeline_end, to_end))))
-}
-
-/// `el`, `held` while the pointer is over it. Hidden, it is not there to
-/// the pointer either: the text under it is pressed and selected through.
-fn hover_keeps(held: Signal<bool>, shown: Memo<bool>, el: impl IntoElement) -> View {
-    view()
-        .pointer_events(move || if shown.get() { PointerEvents::Auto } else { PointerEvents::None })
-        .on_mouse_enter(move |_: &MouseEvent| held.set(true))
-        .on_mouse_leave(move |_: &MouseEvent| held.set(false))
-        .child(el)
+        .child(disc)
 }
 
 /// Within this of its end, the conversation's list keeps its end in place.
@@ -1665,8 +1656,13 @@ fn work_row(work: Memo<Option<Group>>) -> impl IntoElement {
     view().child(dynamic(move || {
         let live = live.get();
         // While it goes on, what the agent does now (the capsule's line,
-        // there over the composer in the full display).
-        Some(untracked(move || if live { super::activity::doing_now().h(px(28.0)).into_element() } else { work_line(work).into_element() }))
+        // there over the composer in the full display); the desktop says
+        // it at the conversation's end instead (`live_row`).
+        Some(untracked(move || match live {
+            true if MOBILE => super::activity::doing_now().h(px(28.0)).into_element(),
+            true => view().into_element(),
+            false => work_line(work).into_element(),
+        }))
     }))
 }
 
@@ -1674,8 +1670,28 @@ fn work_row(work: Memo<Option<Group>>) -> impl IntoElement {
 /// pressed, its steps show under it.
 fn work_line(work: Memo<Option<Group>>) -> impl IntoElement {
     let tally = computed(move || work.get().map(|g| store::work_tally(g.start, g.end)).unwrap_or_default());
+    let summary = computed(move || work.get().map(|g| store::work_summary(g.start, g.end)));
     let open = computed(move || work.with(|g| g.as_ref().is_some_and(|g| g.open)));
+    // What it did, said as a sentence (Claude Code's): "Ran 3 commands,
+    // edited 2 files, 1 failed", stopped ones saying so first.
+    let said = move || {
+        let (tl, _) = tally.get();
+        let (s, ..) = summary.get()?;
+        if tl.calls == 0 {
+            return None;
+        }
+        let mut words = s.describe();
+        if tl.failed > 0 {
+            words.push_str(t(", "));
+            words.push_str(&tf("{} failed", &[&tl.failed.to_string()]));
+        }
+        Some(if tl.stopped { format!("{} · {words}", t("Stopped")) } else { words })
+    };
+    let lines = computed(move || summary.with(|s| s.as_ref().map(|(_, a, r)| (*a, *r)).unwrap_or_default()));
     let words = move || {
+        if let Some(said) = said() {
+            return said;
+        }
         tally.with(|(tl, took)| {
             let mut parts = vec![if tl.stopped { t("Stopped") } else { t("Completed") }.to_owned()];
             // A turn that only thought says no calls at all, not "0 tool calls".
@@ -1716,12 +1732,221 @@ fn work_line(work: Memo<Option<Group>>) -> impl IntoElement {
             }))
         }))
         .child(text(words).text_size(tx(TEXT_SM)).text_color(FG_MUTED()).number_of_lines(1).flex_shrink(1.0).group_hover(|s| s.text_color(FG())))
-        .child(view().flex_1())
+        // The lines its edits added and took out, after the words.
+        .child(dynamic(move || {
+            let (added, removed) = lines.get();
+            Some(untracked(move || {
+                view()
+                    .flex_row()
+                    .gap(px(4.0))
+                    .flex_shrink_0()
+                    .when(added > 0, |v| v.child(text(format!("+{added}")).text_size(tx(TEXT_SM)).text_color(SUCCESS)))
+                    .when(removed > 0, |v| v.child(text(format!("\u{2212}{removed}")).text_size(tx(TEXT_SM)).text_color(DANGER)))
+                    .into_element()
+            }))
+        }))
         .child(
-            icon(Icon::ChevronDown, 13.0)
+            icon(Icon::ChevronRight, 13.0)
                 .text_color(FG_FAINT())
-                .rotate(move || Radians(if open.get() { std::f32::consts::PI } else { 0.0 }))
+                .rotate(move || Radians(if open.get() { std::f32::consts::FRAC_PI_2 } else { 0.0 }))
                 .transition_transform(),
+        )
+}
+
+/// How tall a made file's preview is on its card.
+const PREVIEW_H: f32 = 200.0;
+
+/// The files a turn made, as Claude's: one that shows itself (a picture,
+/// a web page, on this Mac) on a card of its own, the file large over its
+/// name, kind and folder, Open and "⋯"; any other a small card in a
+/// wrapping row, its kind, name and size. The first few cards, then "All N
+/// files".
+fn made_previews(list: Vec<String>, shown_all: bool, all: Signal<bool>) -> View {
+    let here = store::on_this_mac();
+    let (large, small): (Vec<String>, Vec<String>) = list.into_iter().partition(|p| here && p.starts_with('/') && shows_itself(p));
+    let mut column = view().gap(sp(S2)).my(px(4.0));
+    if !small.is_empty() {
+        let mut row = view().flex_row().flex_wrap().gap(sp(S2));
+        for path in small {
+            row = row.child(file_card(path, here));
+        }
+        column = column.child(row);
+    }
+    let count = if shown_all { large.len() } else { MADE_SHOWN };
+    for path in large.iter().take(count) {
+        column = column.child(made_preview(path.clone(), here));
+    }
+    if large.len() > count {
+        column = column.child(
+            nsh_base::button().hover(|s| s.opacity(0.72))
+                .on_press(move || all.set(true))
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .h(px(28.0))
+                .self_start()
+                .child(text(tf("All {} files", &[&large.len().to_string()])).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(ACCENT()))
+                .child(icon(Icon::ChevronDown, 13.0).text_color(ACCENT())),
+        );
+    }
+    column
+}
+
+/// A file a preview can show: a picture, a web page.
+fn shows_itself(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    file_kind(name).0 == Icon::Image || matches!(ext.as_str(), "html" | "htm")
+}
+
+/// A long name cut in its middle, its start and its end (the extension)
+/// kept: "4_stem_c…_mount.stl".
+fn middle_cut(name: &str, max: usize) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= max {
+        return name.to_owned();
+    }
+    let tail = (max - 1) / 2;
+    let head = max - 1 - tail;
+    format!("{}…{}", chars[..head].iter().collect::<String>(), chars[chars.len() - tail..].iter().collect::<String>())
+}
+
+/// A size as Finder says it: 1.5 kB, 480.1 kB, 2.3 MB.
+fn file_size(bytes: u64) -> String {
+    match bytes {
+        b if b < 1000 => format!("{b} B"),
+        b if b < 1_000_000 => format!("{:.1} kB", b as f64 / 1000.0),
+        b if b < 1_000_000_000 => format!("{:.1} MB", b as f64 / 1_000_000.0),
+        b => format!("{:.1} GB", b as f64 / 1_000_000_000.0),
+    }
+}
+
+/// A made file as a small card (Claude's): its kind in a badge ("STL"),
+/// its name, its size where it is on this Mac. A press opens it; "⋯" in
+/// its menu, on a right click.
+fn file_card(path: String, here: bool) -> impl IntoElement {
+    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    let ext = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map(|(_, e)| e.to_ascii_uppercase()).unwrap_or_default();
+    let size = (here && path.starts_with('/')).then(|| std::fs::metadata(&path).ok()).flatten().filter(|m| m.is_file()).map(|m| file_size(m.len()));
+    let badge: View = if ext.is_empty() || ext.chars().count() > 4 {
+        let (glyph, tone, _) = file_kind(&name);
+        view().w(px(32.0)).h(px(22.0)).items_center().justify_center().child(icon(glyph, 14.0).text_color(tone))
+    } else {
+        view()
+            .h(px(22.0))
+            .min_w(px(32.0))
+            .px(px(5.0))
+            .rounded(px(R_SM))
+            .border_1()
+            .border_color(BORDER())
+            .items_center()
+            .justify_center()
+            .child(text(ext).text_size(tx(TEXT_XS)).font_weight(FontWeight(500)).text_color(FG_MUTED()))
+    };
+    let opened = path.clone();
+    nsh_base::context_menu()
+        .popup_style(|s| s.bg(POPOVER()).rounded(px(R_XL)).border_1().border_color(BORDER()).p(sp(S1)).min_w(px(200.0)))
+        .trigger(
+            nsh_base::button()
+                .on_press(move || super::file_links::open_path(&opened))
+                .accessibility_label(name.clone())
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .h(px(40.0))
+                .pl(px(6.0))
+                .pr(sp(S3))
+                .max_w(px(320.0))
+                .rounded(px(R_LG))
+                .border_1()
+                .border_color(BORDER())
+                .bg(SURFACE0())
+                .shadow_sm()
+                .hover(|s| s.bg(highlight()))
+                .child(badge)
+                .child(text(middle_cut(&name, 24)).text_size(tx(TEXT_SM)).text_color(FG()).number_of_lines(1).flex_shrink(1.0))
+                .child(size.map(|s| text(s).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).flex_shrink_0())),
+        )
+        .child(file_menu_items(path))
+}
+
+/// One made file's card ([`made_previews`]).
+fn made_preview(path: String, here: bool) -> View {
+    let (dir, name) = match path.rsplit_once('/') {
+        Some((d, n)) => (d.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"), n.to_owned()),
+        None => (String::new(), path.clone()),
+    };
+    let (glyph, tone, word) = file_kind(&name);
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let local = here && path.starts_with('/');
+    let mut preview = view().h(px(PREVIEW_H)).w_full().overflow_hidden().bg(SURFACE2()).items_center().justify_center();
+    preview = if local && glyph == Icon::Image {
+        preview.child(image(SharedString::from(format!("file://{path}"))).w_full().h_full().object_fit(nsh_core::ResizeMode::Cover))
+    } else if local && matches!(ext.as_str(), "html" | "htm") {
+        // The page itself, still: no scripts, nothing to press in it.
+        preview.child(
+            web_view(format!("file://{path}"))
+                .java_script_enabled(false)
+                .scrollable(false)
+                .incognito(true)
+                // Wider than the card by a scroll bar's width, so the bar
+                // macOS draws all the same is cut off at its edge.
+                .absolute()
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .right(px(-16.0))
+                .pointer_events(nsh_core::PointerEvents::None),
+        )
+    } else {
+        preview.child(
+            view()
+                .w(px(64.0))
+                .h(px(64.0))
+                .rounded(px(16.0))
+                .bg(SURFACE0())
+                .border_1()
+                .border_color(BORDER())
+                .items_center()
+                .justify_center()
+                .child(icon(glyph, 30.0).text_color(tone)),
+        )
+    };
+    let subtitle = if dir.is_empty() { word } else { format!("{word} · {dir}") };
+    let open = path.clone();
+    let opened = path.clone();
+    view()
+        .max_w(px(520.0))
+        .rounded(px(R_XL))
+        .border_1()
+        .border_color(BORDER())
+        .overflow_hidden()
+        .bg(SURFACE0())
+        .child(
+            nsh_base::button().hover(|s| s.opacity(0.72))
+                .on_press(move || super::file_links::open_path(&opened))
+                .accessibility_label(name.clone())
+                .child(preview),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .px(sp(S3))
+                .py(sp(S2))
+                .border_t_1()
+                .border_color(BORDER())
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .child(text(name).text_size(tx(TEXT_BASE)).font_weight(FontWeight(500)).text_color(FG()).number_of_lines(1))
+                        .child(text(subtitle).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).number_of_lines(1)),
+                )
+                .child(btn(t("Open"), Variant::Secondary, Sz::Sm, None, move || super::file_links::open_path(&open)))
+                .child(file_menu(path)),
         )
 }
 
@@ -1845,7 +2070,7 @@ fn changes_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
             }
             if !MOBILE {
                 card = card.child(
-                    nsh_base::button()
+                    nsh_base::button().hover(|s| s.opacity(0.72))
                         .on_press(store::show_changes)
                         .flex_row()
                         .items_center()
@@ -1875,7 +2100,13 @@ fn file_menu(path: String) -> impl IntoElement {
         .accessible(true)
         .label(t("More"))
         .child(icon(Icon::Ellipsis, 15.0).text_color(FG_MUTED()));
-    let mut menu = dropdown(trigger).align(nsh_core::overlay::Align::End);
+    dropdown(trigger).align(nsh_core::overlay::Align::End).child(file_menu_items(path))
+}
+
+/// What a made file's menu offers: preview it here, open it, show it in
+/// the Finder, copy its path.
+fn file_menu_items(path: String) -> View {
+    let mut menu = view();
     if !MOBILE {
         // In a tab of the workspace, as its own folder's files open: by the
         // path under the conversation's folder where it is under it.
@@ -2041,6 +2272,12 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
     let all = signal(false);
     view().mb(sp(S1)).child(dynamic(move || {
         let list = files.get();
+        // The desktop shows each as Claude Code shows an artifact: a card
+        // with the file itself, large, over its name and an Open.
+        if !MOBILE {
+            let shown_all = all.get();
+            return Some(untracked(move || made_previews(list, shown_all, all).into_element()));
+        }
         // Quietly, one line of the files' chips, not a card of rows.
         if store::tool_display() == crate::fold::ToolDisplay::Quiet {
             return Some(untracked(move || made_line(list).into_element()));
@@ -2118,7 +2355,7 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
             }
             if list.len() > MADE_SHOWN && !shown_all {
                 card = card.child(
-                    nsh_base::button()
+                    nsh_base::button().hover(|s| s.opacity(0.72))
                         .on_press(move || all.set(true))
                         .flex_row()
                         .items_center()
@@ -2317,37 +2554,189 @@ fn tool_row(item: Memo<Option<Item>>) -> impl IntoElement {
         .child(header)
 }
 
-fn todo_card(item: Memo<Option<Item>>) -> impl IntoElement {
+/// The agent's task list, as Claude Code shows it: a card of its tasks, a
+/// done one ticked in a filled circle, the one under way turning while the
+/// agent works, the rest waiting in dashed circles.
+fn todo_card(item: Memo<Option<Item>>, running: Memo<bool>) -> impl IntoElement {
     let lines = computed(move || match item.get() {
         Some(Item::Todo { lines, .. }) => lines,
         _ => vec![],
     });
-    card().p(sp(S3)).gap(px(6.0)).child(section_label(t("Tasks"))).child(dynamic(move || {
-        let lines = lines.get();
-        Some(untracked(move || {
-            let mut list = view().gap(px(6.0));
-            for crate::daemon::model::TodoLine { done, text: t, .. } in lines.clone() {
-                list = list.child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(sp(S2))
-                        .child(icon(if done { Icon::CircleCheck } else { Icon::CircleDot }, 15.0).text_color(if done {
-                            SUCCESS
-                        } else {
-                            FG_FAINT()
-                        }))
-                        .child(
-                            text(t)
-                                .text_size(tx(TEXT_BASE))
-                                .text_color(if done { FG_MUTED() } else { FG() })
-                                .flex_1(),
-                        ),
-                );
-            }
-            list
+    view()
+        .rounded(px(R_XL))
+        .border_1()
+        .border_color(BORDER())
+        .px(sp(S3))
+        .py(sp(S2))
+        .my(px(4.0))
+        .child(dynamic(move || {
+            let lines = lines.get();
+            let going = running.get();
+            Some(untracked(move || {
+                let mut list = view().gap(px(2.0));
+                for crate::daemon::model::TodoLine { done, text: words, doing } in lines.clone() {
+                    let mark = if done {
+                        view()
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .flex_shrink_0()
+                            .rounded(px(R_FULL))
+                            .bg(FG_MUTED())
+                            .items_center()
+                            .justify_center()
+                            .child(icon(Icon::Check, 10.0).text_color(SURFACE0()))
+                            .into_element()
+                    } else if doing.is_some() && going {
+                        spinner(16.0).into_element()
+                    } else if doing.is_some() {
+                        icon(Icon::CircleDot, 16.0).text_color(FG_MUTED()).into_element()
+                    } else {
+                        icon(Icon::CircleDashed, 16.0).text_color(FG_FAINT()).into_element()
+                    };
+                    let mut label = text(words).text_size(tx(TEXT_BASE)).line_height(px(22.0)).flex_1();
+                    label = if done || doing.is_some() { label.text_color(FG()) } else { label.text_color(FG_MUTED()) };
+                    list = list.child(view().flex_row().items_center().gap(sp(S2)).min_h(px(28.0)).child(mark).child(label));
+                }
+                list.into_element()
+            }))
         }))
-    }))
+}
+
+/// How long a turn has run, as the live line says it ("41s", "2m 41s").
+fn run_time(secs: u64) -> String {
+    let zh = crate::i18n::is_zh();
+    match (secs, zh) {
+        (s, true) if s < 60 => format!("{s} 秒"),
+        (s, true) if s < 3600 => format!("{} 分 {} 秒", s / 60, s % 60),
+        (s, true) => format!("{} 小时 {} 分", s / 3600, s / 60 % 60),
+        (s, false) if s < 60 => format!("{s}s"),
+        (s, false) if s < 3600 => format!("{}m {}s", s / 60, s % 60),
+        (s, false) => format!("{}h {}m", s / 3600, s / 60 % 60),
+    }
+}
+
+/// When the running turn began: its message, as the host recorded it
+/// (seconds since the epoch).
+fn turn_began() -> Option<i64> {
+    (0..store::item_count()).rev().find_map(|i| match store::item_at(i) {
+        Some(Item::User { at, .. }) => Some(at.as_deref().and_then(crate::usage::parse::rfc3339)),
+        _ => None,
+    })?
+}
+
+/// What the running turn is thinking: its last thought.
+fn turn_thought() -> String {
+    for i in (0..store::item_count()).rev() {
+        match store::item_at(i) {
+            Some(Item::User { .. }) | None => break,
+            Some(Item::Reasoning { text }) => return text,
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+/// Three dots going one after another, in the accent (Claude Code's).
+fn going_dots() -> View {
+    let mut dots = view().flex_row().items_center().gap(px(3.0)).w(px(22.0)).flex_shrink_0();
+    for i in 0..3 {
+        let glow = animated_value(0.3);
+        if !reduce_motion() {
+            let step = 160.0;
+            Animation::sequence([
+                Animation::delay(step * i as f32),
+                Animation::timing(&glow, 1.0, nsh_core::element::Timing::new(280.0, Easing::EaseOut)),
+                Animation::timing(&glow, 0.3, nsh_core::element::Timing::new(280.0, Easing::EaseIn)),
+                Animation::delay(step * (2 - i) as f32 + 200.0),
+            ])
+            .looped(None)
+            .start();
+        }
+        dots = dots.child(view().w(px(4.0)).h(px(4.0)).rounded(px(R_FULL)).bg(ACCENT()).bind_opacity(&glow));
+    }
+    dots
+}
+
+/// While the agent works, at the end of the conversation (the desktop's,
+/// as Claude Code's): dots going, what it is at ("Thinking", a step,
+/// "Waiting for approval") and how long the turn has run; pressed, what it
+/// is thinking, whole, under it.
+fn live_row() -> impl IntoElement {
+    let agent = computed(store::selected_agent);
+    let doing = computed(move || {
+        store::item_count();
+        agent.with(|a| a.as_ref().map(super::activity::now_doing).unwrap_or_default())
+    });
+    let waiting = computed(move || agent.with(|a| a.as_ref().is_some_and(|a| !a.pending.is_empty())));
+    let thought = computed(move || {
+        store::item_count();
+        turn_thought()
+    });
+    let open = signal(false);
+    // The turn's start as the host recorded it; this row's own, if not.
+    let began = untracked(turn_began);
+    let mounted = std::time::Instant::now();
+    let tick = signal(0u64);
+    spawn(async move {
+        loop {
+            nsh_core::element::timer(std::time::Duration::from_secs(1)).await;
+            tick.update(|t| *t += 1);
+        }
+    });
+    let clock = move || {
+        tick.get();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let secs = match began {
+            Some(at) if now >= at => (now - at) as u64,
+            _ => mounted.elapsed().as_secs(),
+        };
+        run_time(secs)
+    };
+    // The step and what it is about, as Claude Code says it ("Searching
+    // the web Giant Escape 1 Plus mount"): the call's target after its verb.
+    let word = move || {
+        doing.with(|(_, word, detail)| match (word.is_empty(), detail.trim().is_empty()) {
+            (true, _) => t("Working").to_owned(),
+            (false, true) => word.clone(),
+            (false, false) => format!("{word} {}", detail.trim()),
+        })
+    };
+    let tone = move || if waiting.get() { WARNING } else { FG_MUTED() };
+    let has_thought = computed(move || !thought.with(|t| t.trim().is_empty()));
+    view()
+        .pt(sp(S2))
+        .pb(sp(S1))
+        .child(
+            nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
+                .on_press(move || {
+                    if has_thought.get_untracked() {
+                        open.update(|o| *o = !*o);
+                    }
+                })
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .self_start()
+                .min_h(px(26.0))
+                .child(going_dots())
+                .child(text(word).text_size(tx(TEXT_BASE)).text_color(tone).number_of_lines(1).flex_shrink(1.0).min_w(px(0.0)))
+                .child(text(clock).text_size(tx(TEXT_SM)).tabular_nums().text_color(FG_FAINT()))
+                .child(when(has_thought, move || {
+                    icon(Icon::ChevronRight, 13.0)
+                        .text_color(FG_FAINT())
+                        .rotate(move || Radians(if open.get() { std::f32::consts::FRAC_PI_2 } else { 0.0 }))
+                        .transition_transform()
+                })),
+        )
+        .child(when(computed(move || open.get() && has_thought.get()), move || {
+            scroll().max_h(px(260.0)).ml(px(22.0 + S2)).mt(px(2.0)).child(
+                text(move || thought.get().trim().to_owned())
+                    .text_size(px(13.0))
+                    .line_height(px(19.0))
+                    .text_color(FG_MUTED())
+                    .selectable(true),
+            )
+        }))
 }
 
 /// The first pending permission, as a card above the composer: a question
@@ -2441,7 +2830,7 @@ fn plan_card(p: Permission, plan: String) -> View {
             scroll().max_h(px(320.0)).child(copy_area(
                 text_view()
                     // A link opens in the browser (or the app it belongs to).
-                    .links(nsh_base::TextViewLinks::Open)
+                    .links(nsh_base::TextViewLinks::Report)
                     // A file's (Codex links the files it names): opened here.
                     .on_link_press(super::file_links::press_link)
                     // A copy button on each code block (under the pointer on the
@@ -2458,6 +2847,52 @@ fn plan_card(p: Permission, plan: String) -> View {
         .child(action_buttons(&p))
 }
 
+/// One answer to a question, a row as wide as the card: its label, and its
+/// description under it on as many lines as it takes (a chip cut both off
+/// at the card's edge); a round mark for one of several, a square for any.
+fn question_option(label: String, detail: String, multi: bool, on: Memo<bool>, press: impl Fn() + 'static) -> impl IntoElement {
+    let mark = view()
+        .w(px(16.0))
+        .h(px(16.0))
+        .mt(px(2.0))
+        .flex_shrink_0()
+        .rounded(px(if multi { 4.0 } else { R_FULL }))
+        .border_1()
+        .items_center()
+        .justify_center()
+        .border_color(move || if on.get() { ACCENT() } else { BORDER_STRONG() })
+        .bg(move || if on.get() { ACCENT() } else { tint(ACCENT(), 0.0) })
+        .child(when(move || on.get(), move || {
+            if multi {
+                icon(Icon::Check, 11.0).text_color(ACCENT_FG()).into_element()
+            } else {
+                view().w(px(6.0)).h(px(6.0)).rounded(px(R_FULL)).bg(ACCENT_FG()).into_element()
+            }
+        }));
+    nsh_base::button()
+        .on_press(press)
+        .accessibility_label(label.clone())
+        .flex_row()
+        .items_start()
+        .gap(sp(S3))
+        .px(sp(S3))
+        .py(px(10.0))
+        .rounded(px(R_LG))
+        .border_1()
+        .border_color(move || if on.get() { tint(ACCENT(), 0.6) } else { BORDER() })
+        .bg(move || if on.get() { tint(ACCENT(), 0.08) } else { tint(ACCENT(), 0.0) })
+        .hover(|s| s.bg(highlight()))
+        .child(mark)
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(2.0))
+                .child(text(label).text_size(tx(TEXT_BASE)).line_height(px(20.0)).font_weight(FontWeight(500)).text_color(FG()))
+                .child((!detail.is_empty()).then(|| text(detail).text_size(tx(TEXT_SM)).line_height(px(19.0)).text_color(FG_MUTED()))),
+        )
+}
+
 /// A form for an agent's questions: options as choices (one or several),
 /// an "Other" answer, and Submit / Dismiss.
 fn question_card(p: Permission, questions: Vec<Question>) -> View {
@@ -2472,12 +2907,11 @@ fn question_card(p: Permission, questions: Vec<Question>) -> View {
 
     let mut body = view().gap(sp(S4));
     for (i, q) in questions.iter().enumerate() {
-        let mut options = view().flex_row().flex_wrap().gap(sp(S2));
+        let mut options = view().gap(px(6.0));
         for (label, detail) in q.options.clone() {
             let multi = q.multi;
             let (l1, l2) = (label.clone(), label.clone());
-            let shown = if detail.is_empty() { label.clone() } else { format!("{label} — {detail}") };
-            options = options.child(chip(shown, None, move || chosen.with(|c| c[i].contains(&l1)), move || {
+            options = options.child(question_option(label, detail, multi, computed(move || chosen.with(|c| c[i].contains(&l1))), move || {
                 chosen.update(|c| {
                     if multi {
                         if let Some(pos) = c[i].iter().position(|x| *x == l2) {
@@ -2517,7 +2951,7 @@ fn question_card(p: Permission, questions: Vec<Question>) -> View {
         .p(sp(S4))
         .gap(sp(S4))
         .child(card_title(Icon::CircleDot, ACCENT(), p.title.clone()))
-        .child(scroll().max_h(px(380.0)).child(body))
+        .child(scroll().max_h(px(480.0)).child(body))
         .child(
             view()
                 .flex_row()
@@ -2585,9 +3019,13 @@ pub(crate) fn tracks() -> View {
     let chosen = signal(None::<Option<Track>>);
     // The whole todo list, past the three a folded one shows.
     let all_todos = signal(false);
+    // While the agent works, the desktop's conversation shows the list
+    // itself, ticked off in place (`todo_card`, Claude Code's): here only
+    // once the turn is over and some are left.
+    let running = computed(|| store::selected_agent().is_some_and(|a| a.is_running()));
     let parts = computed(move || {
         let mut parts = Vec::new();
-        if todos.with(|t| t.as_ref().is_some_and(|l| !l.is_empty() && !l.iter().all(|l| l.done))) {
+        if (MOBILE || !running.get()) && todos.with(|t| t.as_ref().is_some_and(|l| !l.is_empty() && !l.iter().all(|l| l.done))) {
             parts.push(Track::Todo);
         }
         // Over the composer while one runs. Once all have ended they are
@@ -2898,7 +3336,7 @@ fn static_row(item: Item) -> AnyElement {
         }
         Item::Assistant { text: t, .. } => copy_area(text_view()
             // A link opens in the browser (or the app it belongs to).
-            .links(nsh_base::TextViewLinks::Open)
+            .links(nsh_base::TextViewLinks::Report)
             // A file's (Codex links the files it names): opened here.
             .on_link_press(super::file_links::press_link)
                     // A copy button on each code block (under the pointer on the
@@ -3095,5 +3533,25 @@ mod copy_tests {
     fn a_copied_message_leaves_another_conversation_s_words_out() {
         assert_eq!(message_words("fix the tab bar"), "fix the tab bar");
         assert_eq!(message_words(&format!("look at this{CONTEXT_MARK}other\" said …")), "look at this");
+    }
+}
+
+#[cfg(test)]
+mod file_card_tests {
+    use super::{file_size, middle_cut};
+
+    #[test]
+    fn a_long_name_keeps_its_start_and_its_extension() {
+        assert_eq!(middle_cut("summary.pdf", 24), "summary.pdf");
+        assert_eq!(middle_cut("4_stem_cap_mount_for_the_bike.stl", 24), "4_stem_cap_m…he_bike.stl");
+        assert_eq!(middle_cut("4_stem_cap_mount_for_the_bike.stl", 24).chars().count(), 24);
+    }
+
+    #[test]
+    fn a_size_reads_as_finder_says_it() {
+        assert_eq!(file_size(15), "15 B");
+        assert_eq!(file_size(1_500), "1.5 kB");
+        assert_eq!(file_size(480_100), "480.1 kB");
+        assert_eq!(file_size(2_300_000), "2.3 MB");
     }
 }

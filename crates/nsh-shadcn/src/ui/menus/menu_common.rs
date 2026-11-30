@@ -64,12 +64,12 @@ pub enum MenuItemVariant {
 /// The popup of every menu's content (`DropdownMenuContent`,
 /// `ContextMenuContent`), without its `p-1` (on the items' view) and with
 /// nsh-base's transition in place of the animations.
-pub(crate) const CONTENT: &str = "z-50 min-w-[8rem] rounded-md border border-border bg-popover \
-    text-popover-foreground shadow-md";
+pub(crate) const CONTENT: &str = "z-50 min-w-[8rem] rounded-xl border border-border bg-popover \
+    text-popover-foreground shadow-lg";
 
 /// `MenubarContent`'s popup: 12rem wide at least.
-pub(crate) const MENUBAR_CONTENT: &str = "z-50 min-w-[12rem] rounded-md border border-border \
-    bg-popover text-popover-foreground shadow-md";
+pub(crate) const MENUBAR_CONTENT: &str = "z-50 min-w-[12rem] rounded-xl border border-border \
+    bg-popover text-popover-foreground shadow-lg";
 
 /// The look a popup goes out to (tw-animate's `fade-out-0 zoom-out-95`),
 /// and comes in from where it does not slide.
@@ -100,9 +100,9 @@ pub(crate) fn starting(side: Option<Placement>) -> &'static str {
 }
 
 /// The view around the items: the content's `p-1`.
-pub(crate) const ITEMS: &str = "p-1";
+pub(crate) const ITEMS: &str = "p-1.5";
 
-const ITEM: &str = "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm \
+const ITEM: &str = "relative flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 text-sm \
     outline-hidden select-none focus:bg-accent focus:text-accent-foreground \
     disabled:pointer-events-none disabled:opacity-50";
 
@@ -111,7 +111,7 @@ const ITEM_DESTRUCTIVE: &str = "text-destructive focus:bg-destructive/10 focus:t
 
 const INSET: &str = "pl-8";
 
-const CHECKABLE: &str = "relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-2 \
+const CHECKABLE: &str = "relative flex cursor-default items-center gap-2 rounded-lg py-2 pr-2.5 \
     pl-8 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground \
     disabled:pointer-events-none disabled:opacity-50";
 
@@ -124,16 +124,16 @@ const MENUBAR_CHECKABLE: &str = "relative flex cursor-default items-center gap-2
 const INDICATOR: &str = "pointer-events-none absolute left-2 flex size-3.5 items-center \
     justify-center opacity-0 checked:opacity-100";
 
-const LABEL: &str = "px-2 py-1.5 text-sm font-medium";
+const LABEL: &str = "px-2.5 py-1.5 text-sm font-medium";
 const CONTEXT_LABEL: &str = "px-2 py-1.5 text-sm font-medium text-foreground";
 
-const SEPARATOR: &str = "-mx-1 my-1 h-px bg-border";
+const SEPARATOR: &str = "mx-2 my-1.5 h-px bg-border";
 
 const SHORTCUT: &str = "ml-auto text-xs tracking-widest text-muted-foreground";
 
-const SUB_TRIGGER: &str = "flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm \
+const SUB_TRIGGER: &str = "flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 text-sm \
     outline-hidden select-none focus:bg-accent focus:text-accent-foreground";
-const CONTEXT_SUB_TRIGGER: &str = "flex cursor-default items-center rounded-sm px-2 py-1.5 text-sm \
+const CONTEXT_SUB_TRIGGER: &str = "flex cursor-default items-center rounded-lg px-2.5 py-2 text-sm \
     outline-hidden select-none focus:bg-accent focus:text-accent-foreground";
 const MENUBAR_SUB_TRIGGER: &str = "flex cursor-default items-center rounded-sm px-2 py-1.5 text-sm \
     outline-none select-none focus:bg-accent focus:text-accent-foreground";

@@ -63,57 +63,302 @@ pub(crate) fn resize_handle() -> impl IntoElement {
         )
 }
 
+/// A panel's name, glyph and shortcut, as the launcher and the "+" list
+/// them.
+fn panel_label(tab: ExplorerTab) -> &'static str {
+    match tab {
+        ExplorerTab::Artifacts => t("Artifacts"),
+        ExplorerTab::Changes => t("Changes"),
+        ExplorerTab::Files => t("Files"),
+        ExplorerTab::Browser => t("Browser"),
+    }
+}
+
+fn panel_icon(tab: ExplorerTab) -> Icon {
+    match tab {
+        ExplorerTab::Artifacts => Icon::Layers,
+        ExplorerTab::Changes => Icon::FileDiff,
+        ExplorerTab::Files => Icon::Folder,
+        ExplorerTab::Browser => Icon::Globe,
+    }
+}
+
+fn panel_keys(tab: ExplorerTab) -> Option<&'static str> {
+    match tab {
+        ExplorerTab::Artifacts => None,
+        ExplorerTab::Changes => Some("⇧⌘D"),
+        ExplorerTab::Files => Some("⇧⌘F"),
+        ExplorerTab::Browser => Some("⇧⌘B"),
+    }
+}
+
 pub(crate) fn explorer() -> View {
     let tab = computed(store::explorer_tab);
+    let tabs = computed(store::explorer_tabs);
     let width = computed(store::explorer_width);
     let page = move || Length::from(px(width.get()));
-    glass(view())
+    let has = move |which: ExplorerTab| computed(move || tabs.with(|t| t.contains(&which)));
+    // Flush with the window, a hairline at its left (Claude's), not a card
+    // floating in a margin.
+    view()
         .w(page)
         .flex_shrink_0()
-        .m(px(10.0))
-        .ml(px(0.0))
-        .rounded(px(R_GLASS))
+        .bg(SURFACE0())
+        .border_l_1()
+        .border_color(BORDER())
         .overflow_hidden()
         .child(
             // In the title bar's height (the panel starts there), dragging
-            // the window; its own toggle at the end puts it away.
+            // the window: the panels opened, as tabs, a "+" for another,
+            // and its own toggle at the end.
             view()
                 .flex_row()
                 .items_center()
-                .gap(sp(S2))
-                .pl(sp(S3))
+                .gap(px(2.0))
+                .pl(sp(S2))
                 .pr(sp(S2))
                 .pt(sp(S2))
                 .pb(sp(S1))
                 .window_drag(true)
-                .child(segmented(
-                    vec![
-                        (ExplorerTab::Artifacts, t("Artifacts").into()),
-                        (ExplorerTab::Changes, t("Changes").into()),
-                        (ExplorerTab::Files, t("Files").into()),
-                    ],
-                    store::explorer_tab,
-                    store::set_explorer_tab,
-                ))
+                .child(dynamic(move || {
+                    let list = tabs.get();
+                    Some(untracked(move || {
+                        let mut row = view().flex_row().items_center().gap(px(2.0)).flex_shrink(1.0).min_w(px(0.0));
+                        for t in list {
+                            row = row.child(panel_tab(t, computed(move || tab.get() == Some(t))));
+                        }
+                        row.into_element()
+                    }))
+                }))
+                .child(add_menu(tabs))
                 .child(view().flex_1())
                 .child(icon_btn(Icon::PanelRight, Sz::Sm, t("Toggle explorer"), store::toggle_explorer)),
         )
-        // The pages stacked, only the picked one shown, switched at once as
-        // T3 Code's, Paseo's and Lody's panels are. The others stay built and
-        // laid out (each keeps its state and scroll) but invisible: their
-        // NSViews hidden, nothing of theirs is drawn or walked by AppKit.
-        // Their frames never change, so the switch's spring moves the thumb
-        // alone.
+        // The pages opened, stacked, only the picked one shown, switched at
+        // once as T3 Code's, Paseo's and Lody's panels are. The others stay
+        // built and laid out (each keeps its state and scroll) but
+        // invisible: their NSViews hidden, nothing of theirs drawn or walked
+        // by AppKit. A page not opened is not built (the browser's web view
+        // is made when it opens, and gone when it closes); none opened, the
+        // launcher.
         .child({
-            let hidden = move |which: ExplorerTab| move || tab.get() != which;
+            let hidden = move |which: ExplorerTab| move || tab.get() != Some(which);
+            let artifacts = has(ExplorerTab::Artifacts);
+            let changes = has(ExplorerTab::Changes);
+            let files = has(ExplorerTab::Files);
+            let browser = has(ExplorerTab::Browser);
             view()
                 .flex_1()
                 .relative()
                 .overflow_hidden()
-                .child(page_layer(super::artifacts::artifacts_view(computed(move || tab.get() == ExplorerTab::Artifacts)), hidden(ExplorerTab::Artifacts)))
-                .child(page_layer(changes_view(), hidden(ExplorerTab::Changes)))
-                .child(page_layer(files_view(), hidden(ExplorerTab::Files)))
+                .child(when(move || tab.get().is_none(), launcher))
+                .child(when(move || artifacts.get(), move || {
+                    page_layer(super::artifacts::artifacts_view(computed(move || tab.get() == Some(ExplorerTab::Artifacts))), hidden(ExplorerTab::Artifacts))
+                }))
+                .child(when(move || changes.get(), move || page_layer(changes_view(), hidden(ExplorerTab::Changes))))
+                .child(when(move || files.get(), move || page_layer(files_view(), hidden(ExplorerTab::Files))))
+                .child(when(move || browser.get(), move || page_layer(browser_view(), hidden(ExplorerTab::Browser))))
         })
+}
+
+/// An opened panel's tab: its name, and a × to close it shown under the
+/// pointer and on the tab shown.
+fn panel_tab(tab: ExplorerTab, on: Memo<bool>) -> impl IntoElement {
+    let hover = signal(false);
+    button()
+        .on_press(move || store::set_explorer_tab(tab))
+        .accessibility_label(panel_label(tab))
+        .on_mouse_enter(move |_: &MouseEvent| hover.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hover.set(false))
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(28.0))
+        .pl(sp(S2))
+        .pr(px(4.0))
+        .rounded(px(R_LG))
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
+        .bg(move || if on.get() { highlight() } else { tint(SURFACE1(), 0.0) })
+        .hover(|s| s.bg(highlight()))
+        .child(
+            text(panel_label(tab))
+                .text_size(tx(TEXT_SM))
+                .font_weight(FontWeight(500))
+                .number_of_lines(1)
+                .text_color(move || if on.get() { FG() } else { FG_MUTED() }),
+        )
+        .child(
+            button()
+                .on_press(move || store::close_explorer_tab(tab))
+                .accessibility_label(t("Close"))
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(R_SM))
+                .items_center()
+                .justify_center()
+                .opacity(move || if on.get() || hover.get() { 1.0_f32 } else { 0.0 })
+                .hover(|s| s.bg(highlight()))
+                .child(icon(Icon::X, 12.0).text_color(FG_MUTED())),
+        )
+}
+
+/// "+": every panel, the ones not opened to open, with their shortcuts.
+fn add_menu(tabs: Memo<Vec<ExplorerTab>>) -> impl IntoElement {
+    dropdown(icon_btn(Icon::Plus, Sz::Sm, t("Open a panel"), || {}))
+        .align(nsh_core::overlay::Align::Start)
+        .child(dynamic(move || {
+            let open = tabs.get();
+            Some(untracked(move || {
+                let mut m = view();
+                for tab in ExplorerTab::ALL {
+                    m = m.child(menu_row_keys(panel_label(tab), panel_icon(tab), panel_keys(tab), open.contains(&tab), move || store::set_explorer_tab(tab)));
+                }
+                m.child(menu_row_keys(t("Terminal"), Icon::SquareTerminal, Some("⌘J"), false, store::toggle_terminal_panel)).into_element()
+            }))
+        }))
+}
+
+/// Nothing opened: what the panel can show, each a row with its shortcut,
+/// as Claude's.
+fn launcher() -> impl IntoElement {
+    let stats = computed(|| {
+        let c = store::changes();
+        c.files.iter().fold((0u64, 0u64), |(a, d), f| (a + f.additions, d + f.deletions))
+    });
+    let row = |glyph: Icon, label: &'static str, keys: Option<&'static str>, extra: Option<View>, on: Box<dyn Fn()>| {
+        button()
+            .on_press(on)
+            .accessibility_label(label)
+            .flex_row()
+            .items_center()
+            .gap(sp(S3))
+            .h(px(36.0))
+            .px(sp(S3))
+            .rounded(px(R_LG))
+            .hover(|s| s.bg(highlight()))
+            .child(icon(glyph, 16.0).text_color(FG_MUTED()))
+            .child(text(label).text_size(tx(TEXT_BASE)).text_color(FG()))
+            .child(extra)
+            .child(view().flex_1())
+            .child(keys.map(|k| text(k).text_size(tx(TEXT_SM)).text_color(FG_FAINT())))
+    };
+    let diff = view()
+        .flex_row()
+        .gap(px(4.0))
+        .child(text(move || match stats.get() {
+            (0, 0) => String::new(),
+            (a, _) => format!("+{a}"),
+        }).text_size(tx(TEXT_SM)).font_family(mono_font).text_color(SUCCESS))
+        .child(text(move || match stats.get() {
+            (0, 0) => String::new(),
+            (_, d) => format!("\u{2212}{d}"),
+        }).text_size(tx(TEXT_SM)).font_family(mono_font).text_color(DANGER));
+    view()
+        .absolute()
+        .inset_0()
+        .justify_center()
+        .px(sp(S4))
+        .pb(px(48.0))
+        .child(
+            view()
+                .w_full()
+                .max_w(px(320.0))
+                .self_center()
+                .gap(px(2.0))
+                .child(row(panel_icon(ExplorerTab::Artifacts), panel_label(ExplorerTab::Artifacts), None, None, Box::new(|| store::set_explorer_tab(ExplorerTab::Artifacts))))
+                .child(row(panel_icon(ExplorerTab::Changes), panel_label(ExplorerTab::Changes), panel_keys(ExplorerTab::Changes), Some(diff), Box::new(|| store::set_explorer_tab(ExplorerTab::Changes))))
+                .child(row(panel_icon(ExplorerTab::Browser), panel_label(ExplorerTab::Browser), panel_keys(ExplorerTab::Browser), None, Box::new(|| store::set_explorer_tab(ExplorerTab::Browser))))
+                .child(row(panel_icon(ExplorerTab::Files), panel_label(ExplorerTab::Files), panel_keys(ExplorerTab::Files), None, Box::new(|| store::set_explorer_tab(ExplorerTab::Files))))
+                .child(row(Icon::SquareTerminal, t("Terminal"), Some("⌘J"), None, Box::new(store::toggle_terminal_panel))),
+        )
+}
+
+/// A web page beside the conversation: an address bar over it, with back,
+/// forward, reload, and the page in the default browser.
+fn browser_view() -> View {
+    let page = element_ref();
+    let source = computed(|| store::browser().source);
+    let state = computed(store::browser);
+    // The address as typed; the page's own while not being edited.
+    let typed = signal(None::<String>);
+    let go = move || {
+        if let Some(url) = typed.get_untracked().as_deref().and_then(store::address_url) {
+            store::open_in_browser(&url);
+        }
+        typed.set(None);
+    };
+    let nav = |glyph: Icon, label: &'static str, enabled: Memo<bool>, on: Box<dyn Fn()>| {
+        button()
+            .on_press(move || {
+                if enabled.get_untracked() {
+                    on()
+                }
+            })
+            .accessibility_label(label)
+            .w(px(26.0))
+            .h(px(26.0))
+            .rounded(px(R_MD))
+            .items_center()
+            .justify_center()
+            .hover(|s| s.bg(highlight()))
+            .child(icon(glyph, 15.0).text_color(move || if enabled.get() { FG_MUTED() } else { FG_FAINT() }))
+    };
+    let (p1, p2, p3) = (page, page, page);
+    let bar = view()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .h(px(40.0))
+        .px(sp(S2))
+        .border_b_1()
+        .border_color(BORDER())
+        .child(nav(Icon::ChevronLeft, t("Back"), computed(move || state.with(|b| b.can_back)), Box::new(move || p1.go_back())))
+        .child(nav(Icon::ChevronRight, t("Forward"), computed(move || state.with(|b| b.can_forward)), Box::new(move || p2.go_forward())))
+        .child(nav(Icon::RotateCw, t("Reload"), computed(move || state.with(|b| !b.source.is_empty())), Box::new(move || p3.reload())))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(28.0))
+                .mx(px(4.0))
+                .px(sp(S2))
+                .rounded(px(R_LG))
+                .bg(SURFACE1())
+                .justify_center()
+                .child(
+                    input()
+                        .text_size(tx(TEXT_SM))
+                        .text_color(FG())
+                        .caret_color(|| color(ACCENT()))
+                        .selection_color(|| color(tint(ACCENT(), 0.3)))
+                        .value(move || typed.get().unwrap_or_else(|| state.with(|b| b.url.clone())))
+                        .on_change(move |v: &str| typed.set(Some(v.to_owned())))
+                        .on_submit(move |_: &str| go())
+                        .placeholder(t("Search or type a URL")),
+                ),
+        )
+        .child(nav(Icon::ExternalLink, t("Open in default browser"), computed(move || state.with(|b| !b.url.is_empty())), Box::new(move || {
+            let url = store::browser().url;
+            if !url.is_empty() {
+                drop(open_url(url));
+            }
+        })));
+    let body = dynamic(move || {
+        let empty = source.with(String::is_empty);
+        Some(untracked(move || {
+            if empty {
+                return empty_state(Icon::Globe, t("Browser"), t("Type an address, or open a link from a reply here.")).into_element();
+            }
+            web_view(move || source.get())
+                .element_ref(&page)
+                .on_load_start(|n: &nsh_core::element::WebNavigation| store::browser_navigated(n))
+                .on_load(|n: &nsh_core::element::WebNavigation| store::browser_navigated(n))
+                .flex_1()
+                .into_element()
+        }))
+    });
+    view().flex_1().child(bar).child(view().flex_1().child(body))
 }
 
 /// One of the Explorer's pages, filling it, invisible while `hidden` holds.
@@ -446,7 +691,7 @@ pub(crate) fn diff_pane(path: Option<String>) -> impl IntoElement {
                 .annotations(move || annotations.get())
                 .render_add_annotation(move |r: &DiffLineRange| {
                     let r = *r;
-                    button()
+                    button().hover(|s| s.bg(highlight()))
                         .on_press(move || {
                             draft_text.set(String::new());
                             draft.set(Some(r));
@@ -519,7 +764,7 @@ pub(crate) fn diff_pane(path: Option<String>) -> impl IntoElement {
                 }),
         )
         .child(
-            button()
+            button().hover(|s| s.opacity(0.72))
                 .on_press(move || send2())
                 .accessibility_label(t("Send review"))
                 .w(px(36.0))

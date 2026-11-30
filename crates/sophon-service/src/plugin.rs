@@ -365,12 +365,28 @@ fn automations(
             "category":text(&automation, "category"),
             "trigger":trigger,
             "prompt":prompt.trim(),
+            // What a later event of the same thread is told, in the
+            // conversation the first one started (`followUp`, a file of
+            // its folder or the words; `followup.md` if there is one).
+            "followUp":follow_up(&folder, &automation),
             "reply":text(&automation, "reply"),
             "modeId":text(&automation, "modeId"),
             "concurrency":automation["concurrency"].as_u64().filter(|count| *count > 0),
             "params":params(&automation["params"], &file)?}));
     }
     Ok(found)
+}
+
+/// What an automation tells its conversation of a later event of the
+/// same thread: `followUp` (a file of its folder, or the words), else
+/// `followup.md` there; `None` without either.
+fn follow_up(folder: &Path, automation: &Value) -> Option<String> {
+    let said = match text(automation, "followUp") {
+        Some(name) if !name.contains('\n') && folder.join(&name).is_file() => fs::read_to_string(folder.join(&name)).ok()?,
+        Some(words) => words,
+        None => fs::read_to_string(folder.join("followup.md")).ok()?,
+    };
+    Some(said.trim().to_owned()).filter(|said| !said.is_empty())
 }
 
 /// The MCP servers a plugin brings, by name: `.mcp.json` of its folder,

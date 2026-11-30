@@ -181,6 +181,7 @@ fn plugged(home: &std::path::Path, schedule: &Value) -> Value {
                     &mut told,
                     &mut said,
                 );
+                view["followUp"] = automation["followUp"].clone();
                 // Its own way of answering goes over the trigger's.
                 if automation["reply"].is_string() {
                     view["reply"] = automation["reply"].clone();
@@ -294,7 +295,36 @@ fn event(value: &Value) -> Result<Value, String> {
         };
         vars.insert(name.clone(), json!(text));
     }
-    Ok(json!({"id":key,"vars":vars}))
+    let mut found = json!({"id":key,"vars":vars});
+    // What it belongs to (a pull request's address): a later event of the
+    // same thread goes on in the conversation the first one started.
+    if let Some(thread) = value["thread"].as_str().map(str::trim).filter(|thread| !thread.is_empty()) {
+        found["thread"] = json!(thread);
+    }
+    // Only a later event of a thread already here (a mention on a pull
+    // request it reviewed): nothing starts of it otherwise.
+    if value["follow"] == true {
+        found["follow"] = json!(true);
+    }
+    Ok(found)
+}
+
+/// The conversation a thread of `schedule_id` goes on in: the agent of its
+/// latest run, if it is still there, and whether it is at work now.
+fn thread_agent(host: &Host, schedule_id: &str, thread: &str) -> Option<(String, bool)> {
+    let agent = host
+        .state
+        .runs
+        .get(schedule_id)?
+        .iter()
+        .rev()
+        .filter(|run| run["event"]["thread"] == thread)
+        .find_map(|run| run["agentId"].as_str())?;
+    let record = host.state.agents.get(agent)?;
+    if record["archived"] == true || record["archivedAt"].is_string() {
+        return None;
+    }
+    Some((agent.to_owned(), record["status"] == "running"))
 }
 
 /// The events a probe wrote, a line each. A line that is not one is the
@@ -411,6 +441,11 @@ fn told(run: &Value) -> Vec<(String, String)> {
             },
         ),
     ];
+    // A later event of a thread, going on in the conversation its first
+    // started (a pull request asked about again).
+    if run["followUp"] == true {
+        env.push(("SOPHON_FOLLOW_UP".to_owned(), "1".to_owned()));
+    }
     for (name, value) in run["event"]["vars"].as_object().into_iter().flatten() {
         let name: String = name
             .chars()
@@ -619,12 +654,19 @@ fn run(
     let key = due
         .map(|date| format!("{schedule_id}/{date}"))
         .unwrap_or_else(id);
-    let mut prompt = fill(
-        schedule["prompt"].as_str().unwrap_or_default(),
-        event.as_ref().unwrap_or(&Value::Null),
-        &schedule["said"],
-    );
-    if set(schedule, "reply").is_some() {
+    // A later event of a thread goes on in the conversation its first
+    // started, told what came (its follow-up's words, else the prompt).
+    let follow = event
+        .as_ref()
+        .and_then(|event| event["thread"].as_str())
+        .and_then(|thread| thread_agent(&shared.borrow(), &schedule_id, thread))
+        .map(|(agent, _)| agent);
+    let template = match (&follow, schedule["followUp"].as_str()) {
+        (Some(_), Some(words)) => words,
+        _ => schedule["prompt"].as_str().unwrap_or_default(),
+    };
+    let mut prompt = fill(template, event.as_ref().unwrap_or(&Value::Null), &schedule["said"]);
+    if set(schedule, "reply").is_some() && follow.is_none() {
         prompt.push_str(ANSWERING);
     }
     // The skills its plugin brings: Claude Code is started with them
@@ -645,6 +687,11 @@ fn run(
     let mut record = json!({"id":key,"token":id(),"startedAt":now.to_rfc3339(),"scheduledFor":due,"status":"running"});
     if let Some(event) = event {
         record["event"] = event;
+    }
+    if let Some(agent) = &follow {
+        record["agentId"] = json!(agent);
+        record["workspaceId"] = shared.borrow().state.agents[agent]["workspaceId"].clone();
+        record["followUp"] = json!(true);
     }
     {
         let mut host = shared.borrow_mut();
@@ -676,6 +723,47 @@ fn run(
             .map_err(|error| error.to_string())?;
     }
     tell(schedule, &record, "ack", "");
+    if let Some(agent) = follow {
+        // Its conversation's agent answers for this run now (`sophon
+        // reply`, its end), and is told what came.
+        {
+            let mut host = shared.borrow_mut();
+            if let Some(record) = host.state.agents.get_mut(&agent) {
+                record["labels"]["sophon.run-id"] = json!(key);
+            }
+            if let Err(error) = host.state.save(&host.home) {
+                eprintln!("Saving an automation's run: {error}");
+            }
+        }
+        let (shared, started) = (shared.clone(), key.clone());
+        tokio::task::spawn_local(async move {
+            let request = json!({"type":"send_agent_message_request","agentId":agent,"text":prompt});
+            let Err(error) = crate::host::create(&shared, &request).await else {
+                return;
+            };
+            eprintln!("An automation's follow-up: {error}");
+            let mut host = shared.borrow_mut();
+            let mut closed = None;
+            if let Some(record) = host
+                .state
+                .runs
+                .get_mut(&schedule_id)
+                .and_then(|runs| runs.iter_mut().rev().find(|run| run["id"] == started.as_str()))
+            {
+                record["status"] = json!("failed");
+                record["error"] = json!(error);
+                record["endedAt"] = json!(Utc::now().to_rfc3339());
+                closed = Some(record.clone());
+            }
+            if let Some(record) = closed {
+                self::ended(&host, &schedule_id, &record);
+            }
+            if let Err(error) = host.state.save(&host.home) {
+                eprintln!("Saving an automation's run: {error}");
+            }
+        });
+        return Ok(key);
+    }
     // Its own command, and no agent: what it wrote is the run's output.
     if let Some(command) = set(schedule, "command") {
         let project = schedule["target"]["config"]["cwd"]
@@ -899,6 +987,18 @@ fn look(shared: &Shared, schedule: &Value, asked: bool) {
                                 break;
                             }
                             let id = event["id"].as_str().unwrap_or_default().to_owned();
+                            // A later event of a thread whose conversation is
+                            // at work waits for the next look (unseen); one
+                            // that follows nothing here is let go.
+                            let thread = event["thread"].as_str().map(|thread| thread_agent(&host, &schedule_id, thread));
+                            match thread {
+                                Some(Some((_, true))) => continue,
+                                Some(None) | None if event["follow"] == true => {
+                                    seen(&mut host, &schedule_id, &id);
+                                    continue;
+                                }
+                                _ => {}
+                            }
                             // Asked for by hand, those left aside start too.
                             let aside = asked && skipped.contains(&id);
                             if aside {

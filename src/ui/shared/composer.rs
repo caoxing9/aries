@@ -326,8 +326,12 @@ pub(crate) fn composer(target: Target, placeholder: &'static str) -> AnyElement 
                 session.focus();
             }
         })
-        .rounded(px(22.0))
-        .border_color(move || if over.get() { ACCENT().into() } else { glass_edge() })
+        // A rounded rectangle, solid, a hairline round it (Claude's), not
+        // a glass pill.
+        .rounded(px(16.0))
+        .bg(SURFACE0())
+        .shadow_sm()
+        .border_color(move || if over.get() { ACCENT() } else { BORDER() })
         .px(sp(S2))
         .py(sp(S2))
         // The notes on replies waiting for this message, over its text.
@@ -356,12 +360,12 @@ pub(crate) fn composer(target: Target, placeholder: &'static str) -> AnyElement 
                 .w(sp(CONTROL_SM))
                 .h(sp(CONTROL_SM))
                 .flex_shrink_0()
-                .rounded(px(R_FULL))
-                .bg(FG())
+                .rounded(px(R_LG))
                 .items_center()
                 .justify_center()
-                .hover(|s| s.opacity(0.85))
-                .child(view().w(px(9.0)).h(px(9.0)).rounded(px(2.0)).bg(SURFACE0()))
+                .hover(|s| s.bg(highlight()))
+                // A square, as Claude's stop.
+                .child(view().w(px(13.0)).h(px(13.0)).rounded(px(3.0)).bg(FG()))
         }))))
         .child(
             view()
@@ -856,7 +860,7 @@ pub(crate) fn queue_track(live: bool) -> impl IntoElement {
             } else {
                 t("Queued · sent when this turn ends").to_owned()
             };
-            let mut head = nsh_base::button()
+            let mut head = nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                 .on_press(move || {
                     if many {
                         open.update(|o| *o = !*o);
@@ -906,12 +910,12 @@ pub(crate) fn queue_track(live: bool) -> impl IntoElement {
                         }
                         composer_doc::Segment::Chip(name) => {
                             let thumb = thumbs.iter().position(|(n, _)| n.replace(['[', ']', '\n'], " ").trim() == name).map(|i| thumbs.remove(i).1).flatten();
-                            line.child(super::timeline::sent_chip(name, thumb).flex_shrink_0())
+                            line.child(super::timeline::sent_chip(name, thumb).translate_y(px(0.0)).flex_shrink_0())
                         }
                     };
                 }
                 for (name, thumb) in thumbs {
-                    line = line.child(super::timeline::sent_chip(name, thumb).flex_shrink_0());
+                    line = line.child(super::timeline::sent_chip(name, thumb).translate_y(px(0.0)).flex_shrink_0());
                 }
                 let action = |glyph: Icon, label: &'static str, press: Box<dyn Fn()>| {
                     view().tooltip(tooltip_text(label).into_element()).child(row_btn(glyph, label, move || press()))
@@ -921,7 +925,9 @@ pub(crate) fn queue_track(live: bool) -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .gap(px(2.0))
-                        .h(px(30.0))
+                        // A chip stands level in its line here (no lift to
+                        // a text's baseline), whole within the row.
+                        .min_h(px(32.0))
                         .child(line)
                         // Back into the composer, attachments and all,
                         // to be changed and sent again.
@@ -1114,6 +1120,73 @@ pub(crate) fn usage_bar(live: bool) -> impl IntoElement {
     }))
 }
 
+thread_local! {
+    /// The limit notices put away: the provider, the window and when it
+    /// starts again (a window that starts again says so anew).
+    static LIMITS_HEARD: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(Default::default());
+}
+
+/// Over the desktop's composer, as Claude Code's: once the agent's plan
+/// is near a limit (80% of its 5-hour or weekly window), which one and when
+/// it starts again, the usage page a press away; put away with ×, until
+/// the window starts again.
+pub(crate) fn limit_banner() -> impl IntoElement {
+    let heard = signal(0u64);
+    let notice = computed(move || {
+        heard.get();
+        let provider = store::controls(true).provider;
+        let p = store::usage()?.into_iter().find(|p| p.id == provider)?;
+        let (word_near, word_at, pct, resets, key) = [
+            (t("Approaching your 5-hour limit"), t("You've reached your 5-hour limit"), 5 * 3600, "5h"),
+            (t("Approaching your weekly limit"), t("You've reached your weekly limit"), 7 * 86_400, "week"),
+        ]
+        .into_iter()
+        .filter_map(|(near, at, length, key)| limit_window(&p.windows, length).map(|(pct, resets)| (near, at, pct, resets, key)))
+        .filter(|(.., pct, _, _)| *pct >= 80.0)
+        .max_by(|a, b| a.2.total_cmp(&b.2))?;
+        let id = format!("{provider}:{key}:{}", resets.unwrap_or_default());
+        if LIMITS_HEARD.with_borrow(|h| h.contains(&id)) {
+            return None;
+        }
+        let when = resets.map(|at| {
+            use chrono::TimeZone;
+            let local = chrono::Local.timestamp_opt(at, 0).single();
+            let soon = at - crate::usage::now() < 20 * 3600;
+            local.map(|l| if soon { l.format("%H:%M").to_string() } else { l.format("%m/%d %H:%M").to_string() }).unwrap_or_default()
+        });
+        Some((if pct >= 100.0 { word_at } else { word_near }, when, pct >= 100.0, id))
+    });
+    view().w_full().max_w(px(CONTENT_MAX_WIDTH())).self_center().child(dynamic(move || {
+        let (words, when, reached, id) = notice.get()?;
+        Some(untracked(move || {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .mb(sp(S2))
+                .pl(sp(S3))
+                .pr(sp(S1))
+                .h(px(40.0))
+                .rounded(px(R_XL))
+                .border_1()
+                .border_color(BORDER())
+                .bg(SURFACE0())
+                .child(icon(Icon::Clock, 15.0).text_color(if reached { DANGER } else { FG_MUTED() }))
+                .child(text(words).text_size(tx(TEXT_SM)).text_color(FG()).flex_shrink_0())
+                .when_some(when.filter(|w| !w.is_empty()), |v, w| {
+                    v.child(text(tf("Resets at {}", &[&w])).text_size(tx(TEXT_SM)).text_color(FG_MUTED()).number_of_lines(1))
+                })
+                .child(view().flex_1())
+                .child(btn(t("View usage"), Variant::Secondary, Sz::Sm, None, store::open_usage))
+                .child(icon_btn(Icon::X, Sz::Sm, t("Close"), move || {
+                    LIMITS_HEARD.with_borrow_mut(|h| h.insert(id.clone()));
+                    heard.update(|n| *n += 1);
+                }))
+                .into_element()
+        }))
+    }))
+}
+
 /// What is left of each agent's plan this week, at the top right (as T3
 /// Code's): "This week left", then each agent with a reading, its ring and
 /// what is left of its weekly limit (else of its 5-hour one). Green while
@@ -1151,7 +1224,7 @@ pub(crate) fn usage_summary() -> impl IntoElement {
         }
         Some(untracked(move || {
             let left_tone = |left: f64| if left < 10.0 { DANGER } else if left < 25.0 { WARNING } else { SUCCESS };
-            let mut shown = button()
+            let mut shown = button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                 .on_press(store::open_usage)
                 .accessibility_label(t("Usage"))
                 .flex_row()

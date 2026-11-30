@@ -612,7 +612,7 @@ fn row(live: bool, open: Signal<bool>, r: Row, selected: bool, show_agent: bool,
         .group()
         .hover(|s| s.bg(row_hover()))
         .child(
-            nsh_base::button()
+            nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                 .on_press(move || pick(live, open, &picked))
                 .flex_1()
                 .min_w(px(0.0))
@@ -846,7 +846,7 @@ fn segments(items: Vec<(String, Option<Icon>, bool, std::rc::Rc<dyn Fn()>)>) -> 
     let mut group = view().flex_row().rounded(px(R_LG)).bg(tint(FG(), 0.05)).p(px(2.0));
     for (label, glyph, on, press) in items {
         let ink = if on { FG() } else { FG_MUTED() };
-        let mut seg = nsh_base::button()
+        let mut seg = nsh_base::button().hover(|s| s.bg(highlight()))
             .on_press(move || press())
             .flex_row()
             .items_center()

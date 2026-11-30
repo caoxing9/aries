@@ -4018,3 +4018,97 @@ async fn what_was_there_when_an_automation_began_runs_when_asked_for_by_hand() {
     let list = ask(&mut socket, json!({"type":"schedule/list"})).await;
     assert_eq!(list["payload"]["schedules"][0]["skipped"], json!([]), "{list}");
 }
+
+/// A later event of a thread (a pull request asked about again) goes on in
+/// the conversation its first event started, told the automation's
+/// follow-up; its answering script hears it is one. One that only follows
+/// (a mention) and has no conversation here starts nothing.
+#[tokio::test]
+async fn a_later_event_of_a_thread_goes_on_in_its_conversation() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let work = tempfile::tempdir().unwrap();
+    let work = work.path().canonicalize().unwrap();
+    install_provider(service.0.path());
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let sophon = |args: &[&str]| {
+        let output = Command::new(service.0.path().join("bin/sophon"))
+            .args(args)
+            .env("SOPHON_SERVICE_HOME", service.0.path())
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    let author = tempfile::tempdir().unwrap();
+    let author = author.path().canonicalize().unwrap();
+    let hub = author.join("hub");
+    fs::create_dir(&hub).unwrap();
+    install(&hub, "probe", "#!/bin/sh\ncat \"$SOPHON_PROJECT_DIR/events\"\n");
+    fs::write(manifest(&hub, "integration"), r#"{"id":"hub","name":"Hub",
+        "triggers":[{"id":"asked","label":"Asked to review","probe":"./probe","everyMs":300}]}"#).unwrap();
+    assert!(sophon(&["plugin", "add", hub.to_str().unwrap()]).0);
+    let plugin = author.join("watch");
+    let review = plugin.join("automations/review");
+    fs::create_dir_all(&review).unwrap();
+    fs::write(review.join("prompt.md"), "Review {{url}}\n").unwrap();
+    fs::write(review.join("followup.md"), "Again {{url}}: {{kind}}\n").unwrap();
+    install(
+        &plugin,
+        "reply",
+        "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$SOPHON_ACTION\" \"$SOPHON_VAR_KIND\" \"${SOPHON_FOLLOW_UP:-0}\" >> \"$SOPHON_PLUGIN_DATA/said\"\n",
+    );
+    fs::write(manifest(&plugin, "plugin"), r#"{"id":"watch","name":"Watch"}"#).unwrap();
+    fs::write(review.join("automation.json"), r#"{"trigger":"hub/asked","reply":"./reply"}"#).unwrap();
+    assert!(sophon(&["plugin", "add", plugin.to_str().unwrap()]).0);
+    let listed = ask(&mut socket, json!({"type":"plugin/list"})).await;
+    assert_eq!(installed(&listed, "watch")["automations"][0]["followUp"], "Again {{url}}: {{kind}}", "{listed}");
+
+    fs::write(work.join("events"), "").unwrap();
+    let created = ask(&mut socket, json!({"type":"schedule/create","plugin":"watch",
+        "target":{"type":"new-agent","config":{"provider":"codex","cwd":work,"isolation":"local"}}})).await;
+    let id = created["payload"]["schedule"]["id"].clone();
+    for _ in 0..100 {
+        let list = ask(&mut socket, json!({"type":"schedule/list"})).await;
+        if list["payload"]["schedules"][0]["primed"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The first of the thread: a conversation of its own.
+    fs::write(
+        work.join("events"),
+        "{\"id\":\"pr7@1\",\"thread\":\"https://x/pull/7\",\"vars\":{\"url\":\"https://x/pull/7\",\"kind\":\"review\"}}\n",
+    )
+    .unwrap();
+    finished(&mut socket).await;
+    let data = service.0.path().join("plugin-data/watch");
+    file_with(&data.join("said"), "done|review|0").await;
+    // Asked again, and a mention of a pull request it never saw: the first
+    // goes on in that conversation, the second starts nothing.
+    fs::write(
+        work.join("events"),
+        "{\"id\":\"pr7@2\",\"thread\":\"https://x/pull/7\",\"vars\":{\"url\":\"https://x/pull/7\",\"kind\":\"review\"}}\n\
+         {\"id\":\"pr9@m\",\"thread\":\"https://x/pull/9\",\"follow\":true,\"vars\":{\"url\":\"https://x/pull/9\",\"kind\":\"mention\"}}\n",
+    )
+    .unwrap();
+    finished(&mut socket).await;
+    let said = file_with(&data.join("said"), "done|review|1").await;
+    assert!(said.contains("ack|review|1"), "{said}");
+    let logs = ask(&mut socket, json!({"type":"schedule/logs","scheduleId":id})).await;
+    let runs = logs["payload"]["runs"].as_array().unwrap().clone();
+    assert_eq!(runs.len(), 2, "{logs}");
+    assert_eq!(runs[0]["agentId"], runs[1]["agentId"], "{logs}");
+    let agent = runs[0]["agentId"].clone();
+    let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
+    let asked: Vec<String> = timeline["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["item"]["type"] == "user_message")
+        .filter_map(|row| row["item"]["text"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(asked.len(), 2, "{timeline}");
+    assert!(asked[0].starts_with("Review https://x/pull/7"), "{asked:?}");
+    assert_eq!(asked[1], "Again https://x/pull/7: review", "{asked:?}");
+}

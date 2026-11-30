@@ -381,14 +381,17 @@ def send(args):
     kinds = {"--email": "email", "--open-id": "open_id", "--chat": "chat_id"}
     while rest:
         flag = rest.pop(0)
-        if flag in kinds and rest:
+        if flag == "--me":
+            # Yourself: the account signed in here.
+            to = ("open_id", (load("user.json") or {}).get("open_id", ""))
+        elif flag in kinds and rest:
             to = (kinds[flag], rest.pop(0).strip())
         elif flag == "--text" and rest:
             text = rest.pop(0)
         else:
-            raise Fail("用法：send (--email 邮箱 | --open-id ID | --chat 群ID) --text 文字")
+            raise Fail("用法：send (--email 邮箱 | --open-id ID | --chat 群ID | --me) --text 文字")
     if not to or not to[1] or not (text or "").strip():
-        raise Fail("用法：send (--email 邮箱 | --open-id ID | --chat 群ID) --text 文字")
+        raise Fail("用法：send (--email 邮箱 | --open-id ID | --chat 群ID | --me) --text 文字")
     token = signed_in()["access_token"]
     body = {"receive_id": to[1], "msg_type": "text", "content": json.dumps({"text": text}, ensure_ascii=False)}
     api("POST", "/open-apis/im/v1/messages", token, body, {"receive_id_type": to[0]})

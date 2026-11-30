@@ -103,7 +103,7 @@ pub(crate) fn artifacts_view(shown: Memo<bool>) -> View {
 /// One of the scope's two words: pressed, the list is that scope's.
 fn scope_word(project: bool, label: &'static str) -> impl IntoElement {
     let on = computed(move || store::artifacts_project() == project);
-    nsh_base::button()
+    nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
         .on_press(move || store::set_artifacts_scope(project))
         .accessibility_label(label)
         .h(px(32.0))
@@ -189,7 +189,7 @@ fn preview_card(artifact: Artifact, list: Vec<Artifact>) -> impl IntoElement {
     let press_media = open_large.clone();
     card()
         .mb(sp(S2))
-        .child(nsh_base::button().on_press(move || press_media()).accessibility_label(t("Preview large")).child(media))
+        .child(nsh_base::button().hover(|s| s.opacity(0.72)).on_press(move || press_media()).accessibility_label(t("Preview large")).child(media))
         .child(
             view()
                 .p(sp(S3))

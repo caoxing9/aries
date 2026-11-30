@@ -2,13 +2,13 @@
   "id": "github",
   "name": "GitHub",
   "description": "用这台电脑上 gh 的登录。提供触发器「有人请求我 review」",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "status": "./watch status",
   "triggers": [
     {
       "id": "review-requested",
       "label": "有人请求我 review",
-      "description": "GitHub 上有人把你设为 PR 的 reviewer 时",
+      "description": "GitHub 上有人把你设为 PR 的 reviewer 时（再请求一次也算）；你 review 过的 PR 里有人 @你时，接着原来的对话",
       "probe": "./watch probe",
       "everyMs": 120000,
       "params": [

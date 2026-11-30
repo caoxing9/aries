@@ -236,7 +236,7 @@ pub(crate) fn composer_notes(live: bool) -> impl IntoElement {
                                 })),
                             );
                             items = items.child(if note.draft {
-                                nsh_base::button().on_press(move || editing.set(Some(i))).accessibility_label(t("Draft · not sent")).child(row).into_element()
+                                nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG)).on_press(move || editing.set(Some(i))).accessibility_label(t("Draft · not sent")).child(row).into_element()
                             } else {
                                 row.into_element()
                             });
@@ -304,7 +304,7 @@ pub(crate) fn selection_layer(chosen: Signal<Chosen>, open: Signal<Chosen>) -> i
                 // what the reply draws there), under only where the window
                 // has no room, following the list as it scrolls.
                 let mark = element_ref();
-                let pill = nsh_base::button()
+                let pill = nsh_base::button().hover(|s| s.opacity(0.72))
                     .on_press(move || {
                         open.set(Some((at, words.clone())));
                         chosen.set(None);

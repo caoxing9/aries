@@ -63,7 +63,7 @@ const HAPPY_FOR: u64 = 4000;
 
 /// What the agent does now, for the pill: its step's kind (for the glyph),
 /// a word for it and its detail.
-fn now_doing(agent: &crate::daemon::Agent) -> (String, String, String) {
+pub(crate) fn now_doing(agent: &crate::daemon::Agent) -> (String, String, String) {
     if let Some(p) = agent.pending.first() {
         let word = if p.kind == "question" { t("Waiting for your answer") } else { t("Waiting for approval") };
         return (String::new(), word.to_owned(), p.title.clone());

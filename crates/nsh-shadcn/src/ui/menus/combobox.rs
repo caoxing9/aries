@@ -85,9 +85,9 @@ const CONTENT: &str = "group/combobox-content relative max-h-96 overflow-hidden 
 /// The content's `duration-100`, over the popup transition's 150 ms.
 const DURATION: &str = "duration-100";
 
-const LIST: &str = "p-1";
+const LIST: &str = "p-1.5";
 
-const ITEM: &str = "group relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 \
+const ITEM: &str = "group relative flex w-full cursor-default items-center gap-2 rounded-lg py-2 \
     pr-8 pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground \
     disabled:pointer-events-none disabled:opacity-50 flex-col items-stretch";
 
