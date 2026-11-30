@@ -112,6 +112,19 @@ export interface SophonBridge {
   claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** Phones paired with this Mac, other computers, and spaces. */
   hosts: HostsBridge
+  /** This computer's session logs, and the spaces' monthly caps. */
+  usage: UsageBridge
+  /** Runs a command in a Terminal window on this Mac (a sign-in, Claude Code's `/limit-reset`). */
+  runInTerminal(command: string): Promise<void>
+}
+
+export interface UsageBridge {
+  /** The session-log report, as the NSH app's JSON (`reportFromJson` in `shared/usage.ts`). */
+  local(): Promise<Record<string, unknown>>
+  /** Each shared space's cap (USD a month) by its home, and its month so far as last measured. */
+  spaceLimits(): Promise<{ caps: Record<string, number>; spends: Record<string, { spent: number; cap: number }> }>
+  /** Caps space `home` at `cap` USD a month; `null` lifts it. Measured again at once. */
+  setSpaceCap(home: string, cap: number | null): Promise<void>
 }
 
 export interface ReviewBridge {

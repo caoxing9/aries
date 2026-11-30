@@ -98,6 +98,12 @@ const bridge: SophonBridge = {
   },
   claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
   claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
+  usage: {
+    local: () => ipcRenderer.invoke('usage:local'),
+    spaceLimits: () => ipcRenderer.invoke('usage:spaceLimits'),
+    setSpaceCap: (home, cap) => ipcRenderer.invoke('usage:setSpaceCap', home, cap),
+  },
+  runInTerminal: (command) => ipcRenderer.invoke('shell:runInTerminal', command),
   hosts,
 }
 

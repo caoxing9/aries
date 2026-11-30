@@ -1,0 +1,14 @@
+{
+  "Could not save the plugin's settings": "无法保存插件的配置",
+  "Could not take in the integration's settings": "无法导入集成的配置",
+  "Could not install the plugin": "无法安装插件",
+  "Could not read the file": "无法读取文件",
+  "Could not update the plugin": "无法更新插件",
+  "Could not turn the integration on or off": "无法开启或关闭集成",
+  "{} on": "{} 开关",
+  "Could not remove the plugin": "无法删除插件",
+  "Could not copy the integration's settings": "无法复制集成的配置",
+  "Could not install what the file holds": "无法安装文件里的内容",
+  "Could not bring the integration back": "无法恢复集成",
+  "Could not restore the conversation": "无法恢复对话"
+}
