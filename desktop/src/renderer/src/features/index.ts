@@ -8,3 +8,4 @@ import './pages'
 import './conversation'
 export {}
 import './review'
+import './hosts'

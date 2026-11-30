@@ -2,6 +2,8 @@
 // renderer talks to the service itself, over its WebSocket; the main
 // process only finds it, starts it and does what needs the system.
 
+import type { HostsBridge } from './hosts'
+
 export interface ServiceEndpoint {
   /** `ws://127.0.0.1:<port>/ws` */
   url: string
@@ -102,6 +104,8 @@ export interface SophonBridge {
   claudeBackgroundSessions(): Promise<string[]>
   /** Stops one there (`claude stop`); its conversation is kept. */
   claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Phones paired with this Mac, other computers, and spaces. */
+  hosts: HostsBridge
 }
 
 export interface ReviewBridge {

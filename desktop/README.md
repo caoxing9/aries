@@ -41,7 +41,8 @@ SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev
 
 | Variable | What it does |
 |---|---|
-| `SOPHON_SERVICE_HOME` | The service's home (default `~/.sophon/service`) |
+| `SOPHON_SERVICE_HOME` | The service's home (default `~/.sophon/service`); `<dir>/service` also keeps the bridge's keys, paired devices and hosts in `<dir>` |
+| `SOPHON_DATA_DIR` | Where the bridge's keys, paired devices and hosts are kept (default `~/.sophon`, the NSH app's) |
 | `SOPHON_SERVICE_BIN` | The `sophon-service` program to run |
 | `SOPHON_SERVICE_DIR` | A folder holding `sophon-service` |
 
@@ -171,9 +172,46 @@ at another feed (a `dist/` served locally) to try an update.
   alone), Esc or the button stops, Tab takes the suggested next message; while
   the agent works a message joins the turn
 - Live model, thinking and mode pickers
+- Devices & hosts (`src/main/bridge`, `features/hosts`): the NSH app's LAN
+  bridge, its place at the relay and push to paired phones, ported and kept
+  in its files (`~/.sophon/bridge.json`, `push.json`, `hosts.json`), so
+  phones paired with the NSH app stay paired; the pairing QR code, a phone's
+  request to pair, the devices connected and paired (a folder, remove,
+  unpair all), the relay; spaces; other computers (nearby on the LAN, a
+  pairing link, an address), the page's client reaching them through a
+  loopback proxy that holds their keys
 
-Not yet, against [the client checklist](../docs/parity.md): diff review and
-Explorer, terminals, files and the editor, git and pull requests, image
-attachments, slash commands and `@` mentions, sub-agents and background work,
-rewind and fork, history and import, schedules and plugins, settings, usage,
-the command palette, and pairing a phone.
+- Review (`features/review`): the Changes panel (⇧⌘D) with live unified or
+  split diffs, line and selection comments sent to the agent as one review,
+  commits and their diffs; the branch menu (commit, push, pull, switch,
+  stash, merge into base), pull requests with their badge and merge
+- Terminals and files (`features/terminal`): xterm.js terminals in the bottom
+  panel (⌘J, ⌃`), the file tree (⇧⌘E) with its menu, a CodeMirror editor
+  with a conflict-checked save (⌘S), image previews, downloads
+- Conversation (`features/conversation`): pictures and files attached by
+  paste, drop or picker; slash commands; `@` mentions; steer, interrupt or
+  queue while the agent works; copy, edit, rewind and fork; sub-agents and
+  background work; find (⌘F) and the outline of prompts; the bar for a
+  session open elsewhere
+- Pages (`features/pages`): Search, History (restore), Import (sessions and
+  projects), project menus and settings, Automations, Plugins and
+  integrations, Settings (⌘,), Usage, the command palette (⌘K) and the
+  shortcuts (⌘N ⌘T ⌘B ⌘1–9)
+- Shell (`src/main`, `features/shell`): see [The shell](#the-shell)
+
+Not yet: of the NSH app, the add-provider wizard, automation triggers and
+probes, plugin pack and export, Codex's credit reset, `@` mentions of other
+conversations and Esc twice to take back a message. Of the bridge: peer to
+peer (iroh) for phones away from home (they come through the relay, an old
+phone's first connection waits up to 8 s for it), a space's monthly cap, and
+the usage and GitHub a phone asks this Mac for. The NSH app and this one
+share `~/.sophon/bridge.json`: quit one before opening the other.
+
+### Phones and hosts, tested against the NSH app
+
+`npm run interop` builds `e2e/interop` (the NSH app's own `relay.rs` and
+`sophon-push`, compiled as they are) and `../relay`, then runs them against
+this app's bridge and client with a service and a relay of their own: a phone
+pairing, listing projects over the LAN and through the relay, registering for
+push; this app reaching a Mac of the NSH app; links and sealed values read the
+same both ways. `node e2e/hosts.mjs` (after it) drives the page.

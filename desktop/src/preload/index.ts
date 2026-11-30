@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { SophonBridge, UpdateState, WindowState } from '../shared/bridge'
+import type { HostsBridge, HostsEvent } from '../shared/hosts'
 
 /** A listener on a channel the main process sends to; returns the unsubscribe. */
 function on<T>(channel: string, listener: (value: T) => void): () => void {
@@ -23,6 +24,36 @@ function deliverLink(url: string): void {
 }
 ipcRenderer.on('app:open-url', (_event, url: string) => deliverLink(url))
 void ipcRenderer.invoke('app:pending-urls').then((urls: string[]) => urls.forEach(deliverLink))
+
+const call =
+  (channel: string) =>
+  (...args: unknown[]) =>
+    ipcRenderer.invoke(channel, ...args)
+
+/** Phones, other computers and spaces (`src/main/bridge`). */
+const hosts = {
+  state: call('hosts:state'),
+  switchTo: call('hosts:switch'),
+  add: call('hosts:add'),
+  rename: call('hosts:rename'),
+  remove: call('hosts:remove'),
+  renameMySpace: call('hosts:renameMySpace'),
+  createSpace: call('hosts:createSpace'),
+  devices: call('hosts:devices'),
+  pairing: call('hosts:pairing'),
+  answerPairing: call('hosts:answerPairing'),
+  pendingPairRequest: call('hosts:pendingPairRequest'),
+  disconnect: call('hosts:disconnect'),
+  revoke: call('hosts:revoke'),
+  revokeAll: call('hosts:revokeAll'),
+  setFolder: call('hosts:setFolder'),
+  relay: call('hosts:relay'),
+  setRelay: call('hosts:setRelay'),
+  nearby: call('hosts:nearby'),
+  pairNearby: call('hosts:pairNearby'),
+  cancelPairNearby: call('hosts:cancelPairNearby'),
+  onEvent: (listener: (event: HostsEvent) => void) => on<HostsEvent>('hosts:event', listener),
+} as HostsBridge
 
 const bridge: SophonBridge = {
   platform: process.platform,
@@ -64,6 +95,7 @@ const bridge: SophonBridge = {
   },
   claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
   claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
+  hosts,
 }
 
 contextBridge.exposeInMainWorld('sophon', bridge)
