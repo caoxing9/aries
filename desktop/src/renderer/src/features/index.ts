@@ -5,3 +5,4 @@ import './shell'
 import './terminal'
 export {}
 import './review'
+import './hosts'

@@ -2,6 +2,8 @@
 // renderer talks to the service itself, over its WebSocket; the main
 // process only finds it, starts it and does what needs the system.
 
+import type { HostsBridge } from './hosts'
+
 export interface ServiceEndpoint {
   /** `ws://127.0.0.1:<port>/ws` */
   url: string
@@ -98,6 +100,8 @@ export interface SophonBridge {
   saveDownload(name: string, data: Uint8Array): Promise<string | null>
   /** Code review: what the service does not answer. */
   review: ReviewBridge
+  /** Phones paired with this Mac, other computers, and spaces. */
+  hosts: HostsBridge
 }
 
 export interface ReviewBridge {

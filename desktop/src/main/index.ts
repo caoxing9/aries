@@ -9,7 +9,7 @@ import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
 import { registerReview } from './review'
-import { endpoint } from './service'
+import { hostEndpoint, startHosts } from './bridge'
 import { setUpUpdates } from './updates'
 import { createMainWindow, mainWindow, showMainWindow, windowState } from './window'
 
@@ -43,7 +43,8 @@ function start(): void {
   const appearance = readPrefs().appearance
   if (appearance) nativeTheme.themeSource = appearance
 
-  ipcMain.handle('service:endpoint', () => endpoint())
+  // This Mac's service, another space's, or another computer's (`bridge/`).
+  ipcMain.handle('service:endpoint', () => hostEndpoint())
   ipcMain.handle('shell:openExternal', (_event, url: string) => {
     if (typeof url === 'string' && /^(https?|mailto):/.test(url)) return shell.openExternal(url)
   })
@@ -73,6 +74,7 @@ function start(): void {
   setUpDiagnostics()
 
   app.whenReady().then(() => {
+    startHosts()
     setUpUpdates()
     setUpMenu()
     createMainWindow()

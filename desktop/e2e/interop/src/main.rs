@@ -226,6 +226,14 @@ async fn phone(input: &str, via: &str, device: &str) -> Result<(), String> {
     send(&mut ws, &mut seal, json!({ "type": "ping" })).await?;
     let pong = wait_for(&mut ws, &mut unseal, |v| v.get("type") == Some(&json!("pong"))).await?;
     say(json!({ "event": "pong", "frame": pong }));
+    // Staying a while (`INTEROP_STAY_MS`), pinging as a phone does: the
+    // Mac lists it as connected meanwhile.
+    let stay = std::env::var("INTEROP_STAY_MS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let until = std::time::Instant::now() + Duration::from_millis(stay);
+    while std::time::Instant::now() < until {
+        send(&mut ws, &mut seal, json!({ "type": "ping" })).await?;
+        let _ = tokio::time::timeout(Duration::from_millis(1500), ws.next()).await;
+    }
     let _ = ws.close(None).await;
     say(json!({ "event": "done" }));
     Ok(())
