@@ -399,12 +399,14 @@ pub(crate) fn made(run: &[Item]) -> Vec<String> {
     let mut said_by_calls = String::new();
     for item in run {
         let Item::Tool { kind, summary, detail, status, .. } = item else { continue };
-        if status == "failed" {
+        // A search or a fetch reads the web: a name in its address is a
+        // page's, not a file of the turn's.
+        if status == "failed" || matches!(kind.as_str(), "fetch" | "search") {
             continue;
         }
-        said_by_calls.push_str(summary);
+        said_by_calls.push_str(&without_links(summary));
         said_by_calls.push('\n');
-        said_by_calls.push_str(&detail.to_string());
+        said_by_calls.push_str(&without_links(&detail.to_string()));
         said_by_calls.push('\n');
         if kind == "write" {
             let path = detail.get("filePath").and_then(serde_json::Value::as_str).unwrap_or(summary);
@@ -421,7 +423,9 @@ pub(crate) fn made(run: &[Item]) -> Vec<String> {
     };
     for word in reply.split(|c: char| c.is_whitespace() || "`()[]<>\"'*|，。；：！？、《》「」『』（）".contains(c)) {
         let word = word.trim_end_matches(|c: char| ".,;:!?".contains(c));
-        if !made_kind(word) {
+        // A link's address (a source the reply cites) is a page on the
+        // web, not a file to open here.
+        if !made_kind(word) || word.contains("://") || word.starts_with("www.") {
             continue;
         }
         // Words run on into a name where nothing parts them ("生成了报表.xlsx"):
@@ -435,6 +439,15 @@ pub(crate) fn made(run: &[Item]) -> Vec<String> {
         }
     }
     out
+}
+
+/// `text` less the web addresses in it: a name inside one (a page a
+/// command downloads and reads) is not a file the turn wrote.
+fn without_links(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || "\"'()<>".contains(c))
+        .filter(|w| !w.is_empty() && !w.contains("://"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What a run of tool calls did, by kind.
@@ -845,6 +858,34 @@ mod tests {
         assert_eq!(keys(&rows), ["0", "w:a", "5", "c:w:a", "m:w:a"]);
         // Live, no cards yet.
         assert!(!keys(&fold(&items, true, &none())).iter().any(|k| k.starts_with("m:")));
+    }
+
+    /// The sources a reply cites are pages, not files it made, though a
+    /// fetch or a command read them.
+    #[test]
+    fn a_cited_page_is_not_made() {
+        let items = vec![
+            asked("design a bike computer"),
+            Item::Tool {
+                call_id: "a".into(),
+                name: "WebFetch".into(),
+                kind: "fetch".into(),
+                status: "completed".into(),
+                summary: "https://www.tredz.co.uk/.Giant-Escape-Disc-1_268847.htm".into(),
+                detail: serde_json::json!({ "url": "https://www.tredz.co.uk/.Giant-Escape-Disc-1_268847.htm" }),
+                error: None,
+            },
+            tool("b", "shell", "completed", "curl -sL https://e-peas.com/uk/Images/DS_AEM10941_REV1%203.pdf | pdftotext - -"),
+            said(
+                "Sources:\n- [Tredz](https://www.tredz.co.uk/.Giant-Escape-Disc-1_268847.htm)\n- [AEM10941 数据手册](https://e-peas.com/uk/Images/DS_AEM10941_REV1%203.pdf)\n- DS_AEM10941_REV1%203.pdf, .Giant-Escape-Disc-1_268847.htm",
+            ),
+        ];
+        assert!(made(&items).is_empty(), "{:?}", made(&items));
+        assert!(!keys(&fold(&items, false, &none())).iter().any(|k| k.starts_with("m:")), "no made card");
+        // One it downloaded to a file of its own is made.
+        let mut saved = items.clone();
+        saved[2] = tool("b", "shell", "completed", "curl -sLo DS_AEM10941_REV1%203.pdf https://e-peas.com/uk/Images/DS_AEM10941_REV1%203.pdf");
+        assert_eq!(made(&saved), ["DS_AEM10941_REV1%203.pdf"]);
     }
 
     #[test]

@@ -1989,21 +1989,30 @@ fn turn_trace(reply: usize) -> View {
     }
     let mut list = view().gap(px(1.0));
     let n = steps.len();
+    // The column of when each step came, only where some step says it: a
+    // column of nothing indented the list.
+    let timed = steps.iter().any(|s| !s.3.is_empty());
+    let inset = if timed { 40.0 + S2 } else { 0.0 };
     for (kind, verb, what, when, _) in steps.into_iter().take(TRACE_SHOWN) {
+        // A command or a path in the code's font; a search, a thought or
+        // words in the text's (CJK in a monospace font reads spaced out).
+        let code = matches!(kind.as_str(), "shell" | "read" | "edit" | "write");
+        let mut what = text(what).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).number_of_lines(1).flex_1();
+        if code {
+            what = what.font_family(mono_font);
+        }
+        let mut row = view().flex_row().items_center().gap(sp(S2)).h(px(24.0));
+        if timed {
+            row = row.child(text(when).text_size(tx(TEXT_XS)).font_family(mono_font).tabular_nums().text_color(FG_FAINT()).w(px(40.0)));
+        }
         list = list.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(sp(S2))
-                .h(px(24.0))
-                .child(text(when).text_size(tx(TEXT_XS)).font_family(mono_font).tabular_nums().text_color(FG_FAINT()).w(px(40.0)))
-                .child(tool_glyph(&kind, "", 16.0))
+            row.child(tool_glyph(&kind, "", 16.0))
                 .child(text(verb).text_size(tx(TEXT_XS)).text_color(FG_MUTED()).flex_shrink_0())
-                .child(text(what).text_size(tx(TEXT_XS)).font_family(mono_font).text_color(FG_FAINT()).number_of_lines(1).flex_1()),
+                .child(what),
         );
     }
     if n > TRACE_SHOWN {
-        list = list.child(text(tf("{} more", &[&(n - TRACE_SHOWN).to_string()])).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).pl(px(40.0 + S2)));
+        list = list.child(text(tf("{} more", &[&(n - TRACE_SHOWN).to_string()])).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).pl(px(inset)));
     }
     card.child(menu_divider()).child(scroll().max_h(px(320.0)).child(list))
 }
@@ -2057,7 +2066,7 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .gap(sp(S2))
-                        .h(px(30.0))
+                        .h(px(28.0))
                         .child(icon(Icon::Sparkles, 15.0).text_color(FG_MUTED()))
                         .child(text(title).text_size(tx(TEXT_SM)).font_weight(FontWeight(600)).text_color(FG())),
                 );
@@ -2069,18 +2078,17 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
                     None => (String::new(), path.clone()),
                 };
                 let (glyph, tone, word) = file_kind(&name);
+                // One line, as the changes card's: a small tile, the name,
+                // then its kind and folder.
                 let mut tile = view()
-                    .w(px(36.0))
-                    .h(px(36.0))
+                    .w(px(20.0))
+                    .h(px(20.0))
                     .flex_shrink_0()
-                    .rounded(px(10.0))
+                    .rounded(px(5.0))
                     .overflow_hidden()
-                    .border_1()
-                    .border_color(BORDER())
-                    .bg(SURFACE0())
                     .items_center()
                     .justify_center()
-                    .child(icon(glyph, 18.0).text_color(tone));
+                    .child(icon(glyph, 14.0).text_color(tone));
                 // A picture on this Mac shows itself, over its icon.
                 if here && glyph == Icon::Image && path.starts_with('/') {
                     tile = tile.child(
@@ -2088,8 +2096,8 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
                             .absolute()
                             .top(px(0.0))
                             .left(px(0.0))
-                            .w(px(36.0))
-                            .h(px(36.0))
+                            .w(px(20.0))
+                            .h(px(20.0))
                             .object_fit(nsh_core::ResizeMode::Cover),
                     );
                 }
@@ -2100,20 +2108,15 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
                     .accessibility_label(name.clone())
                     .flex_row()
                     .items_center()
-                    .gap(sp(S3))
-                    .py(px(6.0))
+                    .gap(sp(S2))
+                    .h(px(28.0))
                     .px(sp(S1))
                     .mx(px(-4.0))
-                    .rounded(px(R_LG))
+                    .rounded(px(R_MD))
                     .hover(|s| s.bg(highlight()))
                     .child(tile)
-                    .child(
-                        view()
-                            .flex_1()
-                            .gap(px(2.0))
-                            .child(text(name).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(FG()).number_of_lines(1))
-                            .child(text(subtitle).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).number_of_lines(1)),
-                    );
+                    .child(text(name).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(FG()).number_of_lines(1).flex_shrink(1.0))
+                    .child(text(subtitle).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).number_of_lines(1).flex_1());
                 // The phone: a press opens it in a sheet (`open_path`), whose
                 // foot has its actions; a chevron says so.
                 line = if MOBILE { line.child(icon(Icon::ChevronRight, 15.0).text_color(FG_FAINT())) } else { line.child(file_menu(reveal)) };

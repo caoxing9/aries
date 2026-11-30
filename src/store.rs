@@ -1328,6 +1328,9 @@ pub(crate) fn load_artifacts() {
 pub(crate) fn reveal_path(path: &str) {
     #[cfg(target_os = "macos")]
     if on_this_mac() {
+        if missing(path) {
+            return notify(t("That file is not there").into());
+        }
         let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
         return;
     }
@@ -1339,11 +1342,21 @@ pub(crate) fn reveal_path(path: &str) {
 pub(crate) fn open_artifact(path: &str) {
     #[cfg(target_os = "macos")]
     if on_this_mac() {
+        if missing(path) {
+            return notify(t("That file is not there").into());
+        }
         let _ = std::process::Command::new("open").arg(path).spawn();
         return;
     }
     let _ = path;
     notify(t("That file is on the other computer").into());
+}
+
+/// A file of this Mac's that is not there (moved, deleted, or never
+/// written): `open` would fail without a word. An address is the web's.
+#[cfg(target_os = "macos")]
+fn missing(path: &str) -> bool {
+    path.starts_with('/') && !std::path::Path::new(path).exists()
 }
 
 #[derive(Clone, Default)]
@@ -3678,6 +3691,7 @@ fn save_prefs() {
     let mut json = json;
     json["pushEvents"] = s.push_events.to_json();
     json["showPet"] = global::<ShowPet>().with_untracked(|p| p.0).into();
+    json["showPetChosen"] = global::<ShowPetChosen>().with_untracked(|c| c.0).into();
     if let Err(e) = crate::daemon::write_file("settings.json", &json.to_string()) {
         log::warn!("cannot save settings: {e}");
     }
@@ -3922,7 +3936,10 @@ pub(crate) fn load_prefs() {
     if let Some(on) = v.get("numberShortcuts").and_then(serde_json::Value::as_bool) {
         global::<NumberShortcuts>().set(NumberShortcuts(on));
     }
-    if let Some(on) = v.get("showPet").and_then(serde_json::Value::as_bool) {
+    // As the tool calls': only a choice made since `showPetChosen` holds.
+    let pet_chosen = v.get("showPetChosen").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    global::<ShowPetChosen>().set(ShowPetChosen(pet_chosen));
+    if let Some(on) = v.get("showPet").and_then(serde_json::Value::as_bool).filter(|_| pet_chosen) {
         global::<ShowPet>().set(ShowPet(on));
     }
     let color = |k: &str| v.get(k).and_then(serde_json::Value::as_str).and_then(parse_hex);
@@ -4235,15 +4252,11 @@ pub(crate) fn set_number_shortcuts(on: bool) {
     save_prefs();
 }
 
-/// Whether the pet stands over the composer (on by default). `showPet`.
-#[derive(Clone, PartialEq)]
+/// Whether the pet stands over the composer: off unless turned on in the
+/// settings. `showPet`, held only with `showPetChosen` (every save wrote
+/// the old default, on, as if chosen).
+#[derive(Clone, Default, PartialEq)]
 struct ShowPet(bool);
-
-impl Default for ShowPet {
-    fn default() -> Self {
-        Self(true)
-    }
-}
 
 pub(crate) fn show_pet() -> bool {
     global::<ShowPet>().with(|p| p.0)
@@ -4251,8 +4264,13 @@ pub(crate) fn show_pet() -> bool {
 
 pub(crate) fn set_show_pet(on: bool) {
     global::<ShowPet>().set(ShowPet(on));
+    global::<ShowPetChosen>().set(ShowPetChosen(true));
     save_prefs();
 }
+
+/// The pet was turned on or off in the settings, not left as it was.
+#[derive(Clone, Default, PartialEq)]
+struct ShowPetChosen(bool);
 
 /// ⌘ held on its own for a moment (macOS): the sidebar shows each
 /// conversation's number, the one ⌘1–⌘9 opens.
