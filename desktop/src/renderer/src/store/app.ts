@@ -34,6 +34,8 @@ export type View =
   | { kind: 'home' }
   | { kind: 'new'; projectId?: string }
   | { kind: 'workspace'; workspaceId: string; agentId?: string }
+  /** A page registered in `lib/registry.ts` (History, Settings, …). */
+  | { kind: 'page'; page: string; params?: Record<string, string> }
 
 export interface Notice {
   id: string
@@ -120,7 +122,7 @@ export function dismissNotice(id: string): void {
   set((s) => ({ notices: s.notices.filter((n) => n.id !== id) }))
 }
 
-const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
+export const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
 
 // ---------------------------------------------------------------------------
 // Records
@@ -128,7 +130,7 @@ const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error a
 const byId = <T extends { id: string }>(list: T[]): Record<string, T> =>
   Object.fromEntries(list.map((x) => [x.id, x]))
 
-function upsertAgent(agent: Agent): void {
+export function upsertAgent(agent: Agent): void {
   set((s) => ({ agents: { ...s.agents, [agent.id]: agent } }))
 }
 
@@ -159,6 +161,43 @@ export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: st
 }
 
 // ---------------------------------------------------------------------------
+// Extension points: what a feature module listens to without touching this file.
+
+type EventHandler = (payload: Json, type: string) => void
+const eventHandlers = new Map<string, Set<EventHandler>>()
+const connectedHandlers = new Set<() => void>()
+
+/**
+ * Called with every service event of `type` (`'*'` for all of them), after
+ * this store has applied it. Returns the unsubscribe.
+ */
+export function onServiceEvent(type: string, handler: EventHandler): () => void {
+  const set = eventHandlers.get(type) ?? new Set()
+  set.add(handler)
+  eventHandlers.set(type, set)
+  return () => set.delete(handler)
+}
+
+/** Called on every (re)connect, once the service is there: load what you keep. */
+export function onConnected(handler: () => void): () => void {
+  connectedHandlers.add(handler)
+  if (client.state.status === 'open') handler()
+  return () => connectedHandlers.delete(handler)
+}
+
+function emit(type: string, payload: Json): void {
+  for (const key of [type, '*']) {
+    for (const handler of eventHandlers.get(key) ?? []) {
+      try {
+        handler(payload, type)
+      } catch (error) {
+        console.error(`handler for ${type} failed`, error)
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Connection
 
 let started = false
@@ -170,12 +209,22 @@ export function startClient(): void {
     set({ conn })
     if (conn.status === 'open') void sync()
   })
-  client.onEvent(onEvent)
+  client.onEvent((type, payload) => {
+    onEvent(type, payload)
+    emit(type, payload)
+  })
   client.start()
 }
 
 /** Everything as it is now: on every (re)connect. */
 async function sync(): Promise<void> {
+  for (const handler of connectedHandlers) {
+    try {
+      handler()
+    } catch (error) {
+      console.error('connected handler failed', error)
+    }
+  }
   const agentId = openAgentId()
   if (agentId) void loadTimeline(agentId)
   client
@@ -370,6 +419,10 @@ export async function loadOlder(agentId: string): Promise<void> {
 
 export function showHome(): void {
   set({ view: { kind: 'home' }, drafting: null })
+}
+
+export function showPage(page: string, params?: Record<string, string>): void {
+  set({ view: { kind: 'page', page, params }, drafting: null })
 }
 
 export function showNewWorkspace(projectId?: string): void {

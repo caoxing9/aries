@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { PromptDialog } from '@/components/ui/dialog'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import type { Project, Workspace } from '@/lib/model'
+import { useRegistry } from '@/lib/registry'
 import { ago, cn } from '@/lib/utils'
 import {
   addProject,
@@ -12,6 +13,7 @@ import {
   pinWorkspace,
   renameWorkspace,
   showNewWorkspace,
+  showPage,
   useApp,
 } from '@/store/app'
 import { StatusDot } from './StatusDot'
@@ -66,6 +68,8 @@ export function Sidebar() {
           New workspace
         </button>
 
+        <PageLinks />
+
         {pinned.length > 0 && (
           <Section title="Pinned">
             {pinned.map((w) => (
@@ -92,6 +96,32 @@ export function Sidebar() {
 
       <ConnectionFooter />
     </aside>
+  )
+}
+
+/** The registered pages that ask to be listed (History, Schedules, …). */
+function PageLinks() {
+  const pages = useRegistry((s) => s.pages)
+  const view = useApp((s) => s.view)
+  const listed = pages.filter((p) => p.sidebarOrder !== undefined).sort((a, b) => a.sidebarOrder! - b.sidebarOrder!)
+  if (listed.length === 0) return null
+  return (
+    <div className="-mt-2 mb-3 flex flex-col gap-px">
+      {listed.map((page) => (
+        <button
+          key={page.id}
+          type="button"
+          onClick={() => showPage(page.id)}
+          className={cn(
+            'flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-foreground/90 hover:bg-sidebar-accent [&_svg]:size-4 [&_svg]:text-muted-foreground',
+            view.kind === 'page' && view.page === page.id && 'bg-sidebar-accent',
+          )}
+        >
+          {page.icon}
+          {page.label}
+        </button>
+      ))}
+    </div>
   )
 }
 

@@ -1,9 +1,12 @@
 import { Archive, FolderOpen, GitBranch, MoreHorizontal, Pencil, Plus, X } from 'lucide-react'
 import { useState } from 'react'
+import { ResizeHandle } from '@/components/ui/resize'
+import { type PanelDef, useRegistry } from '@/lib/registry'
+import { togglePanel, useLayout } from '@/store/layout'
 import { Button } from '@/components/ui/button'
 import { PromptDialog } from '@/components/ui/dialog'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
-import type { Agent } from '@/lib/model'
+import type { Agent, Workspace } from '@/lib/model'
 import { cn, tildify } from '@/lib/utils'
 import { agentsOfWorkspace, archiveAgent, draftAgent, openAgent, renameAgent, useApp } from '@/store/app'
 import { AgentView, DraftAgentView } from './agent/AgentView'
@@ -14,6 +17,19 @@ function agentStatus(agent: Agent): string {
   if (agent.status === 'running' || agent.status === 'initializing') return 'running'
   if (agent.status === 'error') return 'failed'
   return agent.requiresAttention ? 'done' : ''
+}
+
+function PanelButtons({ workspace }: { workspace: Workspace }) {
+  const panels = useRegistry((s) => s.panels)
+  const right = useLayout((l) => l.right)
+  const bottom = useLayout((l) => l.bottom)
+  return (
+    <div className="flex items-center gap-0.5">
+      {panels.map((p) => (
+        <PanelButton key={p.id} panel={p} workspace={workspace} open={p.id === (p.placement === 'right' ? right : bottom)} />
+      ))}
+    </div>
+  )
 }
 
 function Tab({ agent, active }: { agent: Agent; active: boolean }) {
@@ -58,6 +74,66 @@ function Tab({ agent, active }: { agent: Agent; active: boolean }) {
   )
 }
 
+function PanelButton({ panel, workspace, open }: { panel: PanelDef; workspace: Workspace; open: boolean }) {
+  const Badge = panel.badge
+  return (
+    <Button
+      size="sm"
+      className={cn('no-drag gap-1.5 px-2 text-muted-foreground', open && 'bg-accent text-foreground')}
+      title={panel.shortcut ? `${panel.label} (${panel.shortcut})` : panel.label}
+      onClick={() => togglePanel(panel.id, panel.placement)}
+    >
+      {panel.icon}
+      {Badge && <Badge workspace={workspace} />}
+    </Button>
+  )
+}
+
+/** The open bottom and right panels around the conversation. */
+function Panels({ workspace, children }: { workspace: Workspace; children: React.ReactNode }) {
+  const panels = useRegistry((s) => s.panels)
+  const layout = useLayout()
+  const right = panels.find((p) => p.id === layout.right && p.placement === 'right')
+  const bottom = panels.find((p) => p.id === layout.bottom && p.placement === 'bottom')
+  const Right = right?.component
+  const Bottom = bottom?.component
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
+        {children}
+        {Bottom && (
+          <div className="relative shrink-0 border-t" style={{ height: layout.bottomHeight }}>
+            <ResizeHandle
+              axis="y"
+              invert
+              size={layout.bottomHeight}
+              min={120}
+              max={Math.max(160, window.innerHeight - 220)}
+              onResize={(bottomHeight) => useLayout.setState({ bottomHeight })}
+              className="-top-0.5"
+            />
+            <Bottom workspace={workspace} />
+          </div>
+        )}
+      </div>
+      {Right && (
+        <div className="relative shrink-0 border-l bg-background" style={{ width: layout.rightWidth }}>
+          <ResizeHandle
+            axis="x"
+            invert
+            size={layout.rightWidth}
+            min={300}
+            max={Math.max(320, window.innerWidth - 640)}
+            onResize={(rightWidth) => useLayout.setState({ rightWidth })}
+            className="-left-0.5"
+          />
+          <Right workspace={workspace} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; agentId?: string }) {
   const workspace = useApp((s) => s.workspaces[workspaceId])
   const allAgents = useApp((s) => s.agents)
@@ -96,6 +172,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
             <Plus className="size-4" />
           </Button>
         </div>
+        <PanelButtons workspace={workspace} />
         <Button
           size="icon"
           className="no-drag text-muted-foreground"
@@ -105,7 +182,9 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
           <FolderOpen />
         </Button>
       </header>
-      {drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />}
+      <Panels workspace={workspace}>
+        {drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />}
+      </Panels>
     </div>
   )
 }

@@ -9,7 +9,8 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "electron-vite build && node e2e/smoke.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

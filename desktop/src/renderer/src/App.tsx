@@ -1,6 +1,9 @@
 import { CircleAlert, RefreshCw, X } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/ui/button'
+import { ResizeHandle } from '@/components/ui/resize'
+import { useLayout } from '@/store/layout'
+import { useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { NewWorkspace } from '@/features/NewWorkspace'
 import { Sidebar } from '@/features/Sidebar'
@@ -67,20 +70,41 @@ function useShortcuts() {
   }, [])
 }
 
+function Page({ id, params }: { id: string; params?: Record<string, string> }) {
+  const page = useRegistry((s) => s.pages.find((p) => p.id === id))
+  if (!page) return null
+  const Component = page.component
+  return <Component params={params} />
+}
+
 export function App() {
   const view = useApp((s) => s.view)
+  const sidebarWidth = useLayout((l) => l.sidebarWidth)
+  const sidebarHidden = useLayout((l) => l.sidebarHidden)
   useEffect(startClient, [])
   useShortcuts()
   return (
     <div className="flex h-full">
-      <div className="w-[264px] shrink-0 border-r border-sidebar-border">
-        <Sidebar />
-      </div>
+      {!sidebarHidden && (
+        <div className="relative shrink-0 border-r border-sidebar-border" style={{ width: sidebarWidth }}>
+          <Sidebar />
+          <ResizeHandle
+            axis="x"
+            size={sidebarWidth}
+            min={200}
+            max={420}
+            onResize={(width) => useLayout.setState({ sidebarWidth: width })}
+            className="-right-0.5"
+          />
+        </div>
+      )}
       <main className="flex min-w-0 flex-1 flex-col">
         <ConnectionBanner />
         <div className="min-h-0 flex-1">
           {view.kind === 'workspace' ? (
             <WorkspaceView workspaceId={view.workspaceId} agentId={view.agentId} />
+          ) : view.kind === 'page' ? (
+            <Page id={view.page} params={view.params} />
           ) : (
             <NewWorkspace projectId={view.kind === 'new' ? view.projectId : undefined} />
           )}

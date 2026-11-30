@@ -29,6 +29,7 @@ export class ServiceClient {
   private socket: WebSocket | null = null
   private pending = new Map<string, Pending>()
   private listeners = new Set<EventListener>()
+  private binaryListeners = new Set<(data: Uint8Array) => void>()
   private stateListeners = new Set<(state: ConnState) => void>()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private attempt = 0
@@ -60,6 +61,17 @@ export class ServiceClient {
   onEvent(listener: EventListener): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** Binary frames: terminal output (`[opcode][slot][bytes]`), downloads. */
+  onBinary(listener: (data: Uint8Array) => void): () => void {
+    this.binaryListeners.add(listener)
+    return () => this.binaryListeners.delete(listener)
+  }
+
+  /** Sends a binary frame (uploads). */
+  sendBinary(data: Uint8Array<ArrayBuffer>): void {
+    if (this.isOpen()) this.socket?.send(data)
   }
 
   onState(listener: (state: ConnState) => void): () => void {
@@ -128,6 +140,11 @@ export class ServiceClient {
       )
     }
     socket.onmessage = (event) => {
+      if (event.data instanceof ArrayBuffer) {
+        const data = new Uint8Array(event.data)
+        for (const listener of this.binaryListeners) listener(data)
+        return
+      }
       if (typeof event.data !== 'string') return
       let frame: Json
       try {
