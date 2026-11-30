@@ -21,6 +21,7 @@
 
 import { join } from 'node:path'
 import { app, Menu, type MenuItemConstructorOptions, shell } from 'electron'
+import { onLanguage, t, tf } from './i18n'
 import { serviceHome } from './service'
 import { checkForUpdatesFromMenu, installUpdate, onUpdateState, updateState } from './updates'
 import { sendToRenderer, showMainWindow } from './window'
@@ -31,7 +32,7 @@ const REPOSITORY = 'https://github.com/caoxing9/sophon'
 function command(id: string, label: string, accelerator?: string, extra: Partial<MenuItemConstructorOptions> = {}): MenuItemConstructorOptions {
   return {
     id,
-    label,
+    label: t(label),
     accelerator,
     click: () => {
       showMainWindow()
@@ -43,9 +44,9 @@ function command(id: string, label: string, accelerator?: string, extra: Partial
 
 function updateItem(): MenuItemConstructorOptions {
   const state = updateState()
-  if (state.status === 'ready') return { label: `Restart to Update to ${state.version}`, click: () => installUpdate() }
-  if (state.status === 'downloading') return { label: `Downloading Sophon ${state.version}…`, enabled: false }
-  return { label: 'Check for Updates…', click: () => void checkForUpdatesFromMenu() }
+  if (state.status === 'ready') return { label: tf('Restart to Update to {}', state.version ?? ''), click: () => installUpdate() }
+  if (state.status === 'downloading') return { label: tf('Downloading Sophon {}…', state.version ?? ''), enabled: false }
+  return { label: t('Check for Updates…'), click: () => void checkForUpdatesFromMenu() }
 }
 
 function template(): MenuItemConstructorOptions[] {
@@ -57,55 +58,55 @@ function template(): MenuItemConstructorOptions[] {
           {
             label: name,
             submenu: [
-              { role: 'about', label: `About ${name}` },
+              { role: 'about', label: tf('About {}', name) },
               updateItem(),
               { type: 'separator' },
               command('settings.open', 'Settings…', 'CmdOrCtrl+,'),
               { type: 'separator' },
-              { role: 'services' },
+              { role: 'services', label: t('Services') },
               { type: 'separator' },
-              { role: 'hide', label: `Hide ${name}` },
-              { role: 'hideOthers' },
-              { role: 'unhide' },
+              { role: 'hide', label: tf('Hide {}', name) },
+              { role: 'hideOthers', label: t('Hide Others') },
+              { role: 'unhide', label: t('Show All') },
               { type: 'separator' },
-              { role: 'quit', label: `Quit ${name}` },
+              { role: 'quit', label: tf('Quit {}', name) },
             ],
           } satisfies MenuItemConstructorOptions,
         ]
       : []),
     {
-      label: 'File',
+      label: t('File'),
       submenu: [
         command('workspace.new', 'New Workspace', 'CmdOrCtrl+N'),
         command('conversation.new', 'New Conversation', 'CmdOrCtrl+T'),
         { type: 'separator' },
         command('project.add', 'Add Project…', 'Shift+CmdOrCtrl+O'),
         { type: 'separator' },
-        mac ? { role: 'close' } : { role: 'quit' },
+        mac ? { role: 'close', label: t('Close Window') } : { role: 'quit', label: t('Quit') },
       ],
     },
     {
-      label: 'Edit',
+      label: t('Edit'),
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        { role: 'undo', label: t('Undo') },
+        { role: 'redo', label: t('Redo') },
         { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'pasteAndMatchStyle' },
-        { role: 'delete' },
-        { role: 'selectAll' },
+        { role: 'cut', label: t('Cut') },
+        { role: 'copy', label: t('Copy') },
+        { role: 'paste', label: t('Paste') },
+        { role: 'pasteAndMatchStyle', label: t('Paste and Match Style') },
+        { role: 'delete', label: t('Delete') },
+        { role: 'selectAll', label: t('Select All') },
         ...(mac
           ? ([
               { type: 'separator' },
-              { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] },
+              { label: t('Speech'), submenu: [{ role: 'startSpeaking', label: t('Start Speaking') }, { role: 'stopSpeaking', label: t('Stop Speaking') }] },
             ] satisfies MenuItemConstructorOptions[])
           : []),
       ],
     },
     {
-      label: 'View',
+      label: t('View'),
       submenu: [
         command('palette.open', 'Command Palette…', 'CmdOrCtrl+K'),
         command('sidebar.toggle', 'Toggle Sidebar', 'CmdOrCtrl+B'),
@@ -113,35 +114,37 @@ function template(): MenuItemConstructorOptions[] {
         command('navigate.back', 'Back', 'CmdOrCtrl+['),
         command('navigate.forward', 'Forward', 'CmdOrCtrl+]'),
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        { role: 'resetZoom', label: t('Actual Size') },
+        { role: 'zoomIn', label: t('Zoom In') },
+        { role: 'zoomOut', label: t('Zoom Out') },
         { type: 'separator' },
-        { role: 'togglefullscreen' },
+        { role: 'togglefullscreen', label: t('Toggle Full Screen') },
         // Reload and the inspector: in development, or on demand.
         ...(!app.isPackaged || process.env.SOPHON_DEVTOOLS
-          ? ([{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] satisfies MenuItemConstructorOptions[])
+          ? ([{ type: 'separator' }, { role: 'reload', label: t('Reload') }, { role: 'toggleDevTools', label: t('Toggle Developer Tools') }] satisfies MenuItemConstructorOptions[])
           : []),
       ],
     },
     {
       role: 'windowMenu',
+      label: t('Window'),
       submenu: [
-        { role: 'minimize' },
-        { role: 'zoom' },
+        { role: 'minimize', label: t('Minimize') },
+        { role: 'zoom', label: t('Zoom') },
         ...(mac
-          ? ([{ type: 'separator' }, { role: 'front' }, { type: 'separator' }, { role: 'window' }] satisfies MenuItemConstructorOptions[])
-          : [{ role: 'close' } satisfies MenuItemConstructorOptions]),
+          ? ([{ type: 'separator' }, { role: 'front', label: t('Bring All to Front') }, { type: 'separator' }, { role: 'window' }] satisfies MenuItemConstructorOptions[])
+          : [{ role: 'close', label: t('Close Window') } satisfies MenuItemConstructorOptions]),
       ],
     },
     {
       role: 'help',
+      label: t('Help'),
       submenu: [
-        { label: `${name} on GitHub`, click: () => void shell.openExternal(REPOSITORY) },
-        { label: 'Report an Issue…', click: () => void shell.openExternal(`${REPOSITORY}/issues/new`) },
+        { label: tf('{} on GitHub', name), click: () => void shell.openExternal(REPOSITORY) },
+        { label: t('Report an Issue…'), click: () => void shell.openExternal(`${REPOSITORY}/issues/new`) },
         { type: 'separator' },
         command('diagnostics.copy', 'Copy Diagnostics'),
-        { label: 'Show Service Log', click: () => shell.showItemInFolder(join(serviceHome(), 'service.log')) },
+        { label: t('Show Service Log'), click: () => shell.showItemInFolder(join(serviceHome(), 'service.log')) },
       ],
     },
   ]
@@ -150,6 +153,8 @@ function template(): MenuItemConstructorOptions[] {
 export function setUpMenu(): void {
   const build = () => Menu.setApplicationMenu(Menu.buildFromTemplate(template()))
   build()
+  // In the page's language, built again when it changes.
+  onLanguage(build)
   // "Check for Updates…" becomes "Restart to Update" and back.
   let last = updateState().status
   onUpdateState((state) => {

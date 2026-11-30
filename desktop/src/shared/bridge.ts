@@ -68,6 +68,8 @@ export interface SophonBridge {
   appInfo(): Promise<AppInfo>
   /** Light, dark or the system's: for the window, its menus and `prefers-color-scheme`. */
   setAppearance(appearance: Appearance): void
+  /** The page's language, for the menu bar: Chinese or not. */
+  setLanguage(zh: boolean): void
   windowState(): Promise<WindowState>
   onWindowState(listener: (state: WindowState) => void): () => void
   /**

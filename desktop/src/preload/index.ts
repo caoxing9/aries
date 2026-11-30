@@ -64,6 +64,7 @@ const bridge: SophonBridge = {
 
   appInfo: () => ipcRenderer.invoke('app:info'),
   setAppearance: (appearance) => ipcRenderer.send('app:appearance', appearance),
+  setLanguage: (zh) => ipcRenderer.send('app:language', zh),
   windowState: () => ipcRenderer.invoke('window:state'),
   onWindowState: (listener) => on<WindowState>('window:state', listener),
   onMenu: (listener) => on<string>('menu', listener),

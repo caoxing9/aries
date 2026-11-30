@@ -3,6 +3,8 @@
 
 import { create } from 'zustand'
 
+import type { Lang } from '@/i18n'
+
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 
 export interface Settings {
@@ -15,6 +17,8 @@ export interface Settings {
   appearance: 'system' | 'light' | 'dark'
   /** Diffs side by side or in one column. */
   diffLayout: 'split' | 'unified'
+  /** The UI's language: the system's, English or Chinese. */
+  language: Lang
 }
 
 const KEY = 'sophon.settings'
@@ -25,6 +29,7 @@ export const defaultSettings: Settings = {
   notifyOnAttention: true,
   appearance: 'system',
   diffLayout: 'unified',
+  language: 'auto',
 }
 
 function load(): Settings {

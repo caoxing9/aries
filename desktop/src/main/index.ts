@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electro
 import type { Appearance } from '../shared/bridge'
 import { setUpDiagnostics } from './diagnostics'
 import { openUrl, setUpLinks, urlsIn } from './links'
+import { registerLanguage } from './i18n'
 import { setUpMenu } from './menu'
 import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
@@ -19,6 +20,11 @@ import './claude'
 // own: `~/Library/Application Support/Sophon` is the NSH app's. Under the
 // e2e harness, in its throwaway home.
 app.setName('Sophon')
+// `SOPHON_LANG=en|zh`: the page's language whatever the system's (tests,
+// screenshots), as for the NSH app; the page reads it as the system's.
+if (process.env.SOPHON_LANG) {
+  app.commandLine.appendSwitch('lang', process.env.SOPHON_LANG.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US')
+}
 if (process.env.SOPHON_USER_DATA) {
   app.setPath('userData', process.env.SOPHON_USER_DATA)
 } else if (process.env.SOPHON_E2E) {
@@ -79,6 +85,7 @@ function start(): void {
   app.whenReady().then(() => {
     startHosts()
     setUpUpdates()
+    registerLanguage()
     setUpMenu()
     createMainWindow()
     // The Dock icon clicked with no window open: open it again.
