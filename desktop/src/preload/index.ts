@@ -7,6 +7,9 @@ const bridge: SophonBridge = {
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   revealPath: (path) => ipcRenderer.invoke('shell:revealPath', path),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  review: {
+    commitFiles: (cwd, sha) => ipcRenderer.invoke('review:commitFiles', cwd, sha),
+  },
 }
 
 contextBridge.exposeInMainWorld('sophon', bridge)

@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import { registerReview } from './review'
 import { endpoint } from './service'
 
 function createWindow(): BrowserWindow {
@@ -44,6 +45,7 @@ function createWindow(): BrowserWindow {
 }
 
 ipcMain.handle('service:endpoint', () => endpoint())
+registerReview()
 ipcMain.handle('shell:openExternal', (_event, url: string) => {
   if (typeof url === 'string' && /^(https?|mailto):/.test(url)) return shell.openExternal(url)
 })
