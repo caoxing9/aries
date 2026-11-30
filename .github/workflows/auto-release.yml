@@ -4,7 +4,8 @@
 # - Merges that land while a release is still building wait for it and go
 #   out together as the next one, so a burst of merges is not a burst of
 #   versions.
-# - Changes to documents, the cask or the workflows alone release nothing.
+# - Changes to documents, the cask, the workflows or the Electron app
+#   (`desktop/`, released by its own workflow) alone release nothing.
 # - The minor or major version (1.0.0, when it is time) goes up only by
 #   hand: Actions → Auto release → Run workflow.
 #   Run by hand it always releases, even when it finds nothing new.
@@ -20,7 +21,7 @@ name: Auto release
 on:
   push:
     branches: [main]
-    paths-ignore: ["Casks/**", "**.md", "docs/**", ".github/**", "scripts/release.sh"]
+    paths-ignore: ["Casks/**", "**.md", "docs/**", ".github/**", "scripts/release.sh", "desktop/**"]
   workflow_dispatch:
     inputs:
       bump:
