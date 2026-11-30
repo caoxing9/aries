@@ -76,8 +76,9 @@ impl Row {
 ///   calls · 1 message") over its reply, pressed open to show the steps,
 ///   then cards of the files it changed and the files it made. A turn that
 ///   was stopped or failed stays open, to show where it ended.
-/// - `Quiet`: while it works, one line of what it does now; done, as
-///   `Stream`.
+/// - `Quiet`: while it works, one line of what it does now; done, an
+///   exchange: what it said in place, and under its reply how long it took
+///   and its steps (pressed, the turn's trace), then the cards.
 ///
 /// The settings' older choices read as the nearest: "auto" and "folded" as
 /// `Stream`; "hidden", and none chosen, as `Quiet`.
@@ -164,8 +165,16 @@ fn turn(items: &[Item], start: usize, end: usize, running: bool, choice: &HashMa
         // on where they were written, as they are written (a thought one
         // line, opened whole). Opened, the steps show between the words,
         // under the line's thread.
-        let open = !live && choice.get(&id).copied().unwrap_or(false);
-        rows.push(Row::Work(Group { start: body, end: work_end, id: id.clone(), live, open }));
+        // Done with a reply, the turn reads as an exchange: the question,
+        // the words, and under the reply how long it took and its steps
+        // (the trace, pressed). A line of it over the words would say it
+        // twice; one that broke or has no reply keeps it, to show how it
+        // ended.
+        let traced = !live && !broke && reply.is_some();
+        let open = !live && !traced && choice.get(&id).copied().unwrap_or(false);
+        if !traced {
+            rows.push(Row::Work(Group { start: body, end: work_end, id: id.clone(), live, open }));
+        }
         for i in body..end {
             match &items[i] {
                 Item::Assistant { .. } | Item::Error { .. } | Item::Notice { .. } | Item::Retry { .. } => {
@@ -399,12 +408,14 @@ pub(crate) fn made(run: &[Item]) -> Vec<String> {
     let mut said_by_calls = String::new();
     for item in run {
         let Item::Tool { kind, summary, detail, status, .. } = item else { continue };
-        if status == "failed" {
+        // A search or a fetch reads the web: a name in its address is a
+        // page's, not a file of the turn's.
+        if status == "failed" || matches!(kind.as_str(), "fetch" | "search") {
             continue;
         }
-        said_by_calls.push_str(summary);
+        said_by_calls.push_str(&without_links(summary));
         said_by_calls.push('\n');
-        said_by_calls.push_str(&detail.to_string());
+        said_by_calls.push_str(&without_links(&detail.to_string()));
         said_by_calls.push('\n');
         if kind == "write" {
             let path = detail.get("filePath").and_then(serde_json::Value::as_str).unwrap_or(summary);
@@ -421,7 +432,9 @@ pub(crate) fn made(run: &[Item]) -> Vec<String> {
     };
     for word in reply.split(|c: char| c.is_whitespace() || "`()[]<>\"'*|，。；：！？、《》「」『』（）".contains(c)) {
         let word = word.trim_end_matches(|c: char| ".,;:!?".contains(c));
-        if !made_kind(word) {
+        // A link's address (a source the reply cites) is a page on the
+        // web, not a file to open here.
+        if !made_kind(word) || word.contains("://") || word.starts_with("www.") {
             continue;
         }
         // Words run on into a name where nothing parts them ("生成了报表.xlsx"):
@@ -435,6 +448,15 @@ pub(crate) fn made(run: &[Item]) -> Vec<String> {
         }
     }
     out
+}
+
+/// `text` less the web addresses in it: a name inside one (a page a
+/// command downloads and reads) is not a file the turn wrote.
+fn without_links(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || "\"'()<>".contains(c))
+        .filter(|w| !w.is_empty() && !w.contains("://"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What a run of tool calls did, by kind.
@@ -739,7 +761,7 @@ mod tests {
             edit("b", "src/a.rs", "@@\n-old\n+new\n+more"),
             said("Fixed."),
         ];
-        assert_eq!(keys(&quiet(&items, false, &none())), ["0", "w:a", "1", "3", "5", "c:w:a"], "quietly, the words said and thought on the way too");
+        assert_eq!(keys(&quiet(&items, false, &none())), ["0", "1", "3", "5", "c:w:a"], "quietly, the words said and thought on the way too");
         for rows in [fold(&items, false, &none())] {
             assert_eq!(keys(&rows), ["0", "w:a", "5", "c:w:a"]);
             assert!(matches!(&rows[1], Row::Work(g) if g.start == 1 && g.end == 5 && !g.live && !g.open));
@@ -778,17 +800,22 @@ mod tests {
         assert_eq!(keys(&quiet(&items, true, &none())), ["0", "w:#1", "1"]);
     }
 
-    /// Done, quietly: the work's line, every word said in its place, and
-    /// opened, the steps between them.
+    /// Done, quietly: an exchange, every word said in its place, no line of
+    /// the work over them (the trace under the reply has it); one opened
+    /// before stays shut.
     #[test]
     fn quietly_a_done_turn_keeps_its_words_in_place() {
         let items = vec![asked("go"), said("Looking"), tool("a", "read", "completed", "x"), said("Found it"), tool("b", "shell", "completed", ""), said("Done.")];
-        assert_eq!(keys(&quiet(&items, false, &none())), ["0", "w:a", "1", "3", "5"]);
+        assert_eq!(keys(&quiet(&items, false, &none())), ["0", "1", "3", "5"]);
         let ends: Vec<bool> = quiet(&items, false, &none()).iter().filter_map(|r| match r { Row::Item { turn_end, .. } => Some(*turn_end), _ => None }).collect();
         assert_eq!(ends, [false, false, false, true], "the reply's actions under the last words only");
         let open = HashMap::from([("w:a".to_owned(), true)]);
-        let rows = quiet(&items, false, &open);
-        assert_eq!(keys(&rows), ["0", "w:a", "1", "2", "3", "4", "5"]);
+        assert_eq!(keys(&quiet(&items, false, &open)), ["0", "1", "3", "5"]);
+        // No reply (it ended on a call): the line says it is done, and opens.
+        let cut = &items[..5];
+        assert_eq!(keys(&quiet(cut, false, &none())), ["0", "w:a", "1", "3"]);
+        let rows = quiet(cut, false, &open);
+        assert_eq!(keys(&rows), ["0", "w:a", "1", "2", "3", "4"]);
         assert!(matches!(rows[3], Row::Item { index: 2, grouped: true, .. }) && matches!(rows[4], Row::Item { index: 3, grouped: false, .. }));
     }
 
@@ -845,6 +872,34 @@ mod tests {
         assert_eq!(keys(&rows), ["0", "w:a", "5", "c:w:a", "m:w:a"]);
         // Live, no cards yet.
         assert!(!keys(&fold(&items, true, &none())).iter().any(|k| k.starts_with("m:")));
+    }
+
+    /// The sources a reply cites are pages, not files it made, though a
+    /// fetch or a command read them.
+    #[test]
+    fn a_cited_page_is_not_made() {
+        let items = vec![
+            asked("design a bike computer"),
+            Item::Tool {
+                call_id: "a".into(),
+                name: "WebFetch".into(),
+                kind: "fetch".into(),
+                status: "completed".into(),
+                summary: "https://www.tredz.co.uk/.Giant-Escape-Disc-1_268847.htm".into(),
+                detail: serde_json::json!({ "url": "https://www.tredz.co.uk/.Giant-Escape-Disc-1_268847.htm" }),
+                error: None,
+            },
+            tool("b", "shell", "completed", "curl -sL https://e-peas.com/uk/Images/DS_AEM10941_REV1%203.pdf | pdftotext - -"),
+            said(
+                "Sources:\n- [Tredz](https://www.tredz.co.uk/.Giant-Escape-Disc-1_268847.htm)\n- [AEM10941 数据手册](https://e-peas.com/uk/Images/DS_AEM10941_REV1%203.pdf)\n- DS_AEM10941_REV1%203.pdf, .Giant-Escape-Disc-1_268847.htm",
+            ),
+        ];
+        assert!(made(&items).is_empty(), "{:?}", made(&items));
+        assert!(!keys(&fold(&items, false, &none())).iter().any(|k| k.starts_with("m:")), "no made card");
+        // One it downloaded to a file of its own is made.
+        let mut saved = items.clone();
+        saved[2] = tool("b", "shell", "completed", "curl -sLo DS_AEM10941_REV1%203.pdf https://e-peas.com/uk/Images/DS_AEM10941_REV1%203.pdf");
+        assert_eq!(made(&saved), ["DS_AEM10941_REV1%203.pdf"]);
     }
 
     #[test]
