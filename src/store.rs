@@ -6573,6 +6573,11 @@ pub(crate) fn send_next_as(behavior: SendBehavior) {
     SEND_NEXT_AS.set(Some(behavior));
 }
 
+/// Drops a way chosen for the next message that it did not take.
+pub(crate) fn forget_send_next() {
+    SEND_NEXT_AS.set(None);
+}
+
 /// Sends the next message the other way from the setting (Shift+Cmd+Enter,
 /// as Lody's): queued where Return steers or interrupts, into the turn
 /// where Return queues.

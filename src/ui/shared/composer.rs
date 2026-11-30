@@ -115,7 +115,7 @@ pub(crate) fn composer(target: Target, placeholder: &'static str) -> AnyElement 
         }
         store::sync_attachments(&out.attachments);
     };
-    let submit = move || {
+    let send = move || {
         let Some(session) = doc.session() else { return };
         let mut out = composer_doc::outgoing(session.state().doc());
         // The conversations mentioned, their words after the message.
@@ -154,6 +154,13 @@ pub(crate) fn composer(target: Target, placeholder: &'static str) -> AnyElement 
                 store::submit_form();
             }
         }
+    };
+    // A way chosen for this send alone (Shift+Cmd+Enter, the "Send as"
+    // menu) is for it only: one not used (a command Sophon runs itself, a
+    // send refused) does not carry over to the next message.
+    let submit = move || {
+        send();
+        store::forget_send_next();
     };
     composer_doc::register_submit(if live { "agent" } else { "form" }, submit);
     let running = computed(move || live && store::selected_agent().is_some_and(|a| a.is_running()));
