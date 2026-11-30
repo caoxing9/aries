@@ -115,7 +115,7 @@ export function AttachButton({ attachKey }: { attachKey: string }) {
   const input = useRef<HTMLInputElement>(null)
   return (
     <>
-      <Button
+      <Button variant="ghost"
         size="icon"
         className="size-7 rounded-md text-muted-foreground hover:text-foreground"
         title="Attach files or pictures"

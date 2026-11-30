@@ -4,8 +4,14 @@ import { ResizeHandle } from '@/components/ui/resize'
 import { type PanelDef, useRegistry } from '@/lib/registry'
 import { togglePanel, useLayout } from '@/store/layout'
 import { Button } from '@/components/ui/button'
-import { PromptDialog } from '@/components/ui/dialog'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { PromptDialog } from '@/components/ui/prompt-dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import type { Agent, Workspace } from '@/lib/model'
 import { cn, tildify } from '@/lib/utils'
 import { agentsOfWorkspace, archiveAgent, draftAgent, openAgent, renameAgent, useApp } from '@/store/app'
@@ -51,24 +57,24 @@ function Tab({ agent, active }: { agent: Agent; active: boolean }) {
       <button type="button" className="min-w-0 truncate" onClick={() => openAgent(agent.id)} onDoubleClick={() => setRenaming(true)}>
         {agent.title}
       </button>
-      <Menu>
-        <MenuTrigger asChild>
-          <Button size="icon-sm" className="size-5 opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-xs" className="size-5 opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100">
             <MoreHorizontal className="size-3.5" />
           </Button>
-        </MenuTrigger>
-        <MenuContent align="start">
-          <MenuItem onSelect={() => setRenaming(true)}>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem onSelect={() => setRenaming(true)}>
             <Pencil />
             Rename
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem destructive onSelect={() => archiveAgent(agent.id)}>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => archiveAgent(agent.id)}>
             <Archive />
             Archive
-          </MenuItem>
-        </MenuContent>
-      </Menu>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <PromptDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -83,7 +89,7 @@ function Tab({ agent, active }: { agent: Agent; active: boolean }) {
 function PanelButton({ panel, workspace, open }: { panel: PanelDef; workspace: Workspace; open: boolean }) {
   const Badge = panel.badge
   return (
-    <Button
+    <Button variant="ghost"
       size="sm"
       className={cn('no-drag gap-1.5 px-2 text-muted-foreground', open && 'bg-accent text-foreground')}
       title={panel.shortcut ? `${panel.label} (${panel.shortcut})` : panel.label}
@@ -172,18 +178,18 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
           {drafting && agents.length > 0 && (
             <div className="no-drag flex h-8 items-center gap-1.5 rounded-md bg-accent pr-1 pl-2.5 text-[13px]">
               New conversation
-              <Button size="icon-sm" className="size-5" onClick={() => agents[0] && openAgent(agents[agents.length - 1].id)}>
+              <Button variant="ghost" size="icon-xs" className="size-5" onClick={() => agents[0] && openAgent(agents[agents.length - 1].id)}>
                 <X className="size-3.5" />
               </Button>
             </div>
           )}
-          <Button size="icon-sm" className="no-drag text-muted-foreground" title="New conversation (⌘T)" onClick={() => draftAgent(workspaceId)}>
+          <Button variant="ghost" size="icon-xs" className="no-drag text-muted-foreground" title="New conversation (⌘T)" onClick={() => draftAgent(workspaceId)}>
             <Plus className="size-4" />
           </Button>
         </div>
         <HeaderItems workspace={workspace} slot="actions" />
         <PanelButtons workspace={workspace} />
-        <Button
+        <Button variant="ghost"
           size="icon"
           className="no-drag text-muted-foreground"
           title={tildify(workspace.directory)}

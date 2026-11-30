@@ -175,7 +175,7 @@ function ReviewBox({ workspace }: { workspace: Workspace }) {
         />
         <Button
           size="icon"
-          variant={empty ? 'secondary' : 'primary'}
+          variant={empty ? 'secondary' : 'default'}
           className="size-7 rounded-full"
           disabled={empty || sending || !target}
           title="Send review (Enter)"
@@ -235,8 +235,8 @@ function ChangesView({ workspace }: { workspace: Workspace }) {
         </span>
         <Stat {...sum} />
         <span className="flex-1" />
-        <Button
-          size="icon-sm"
+        <Button variant="ghost"
+          size="icon-xs"
           className="text-muted-foreground"
           title={allFolded ? 'Expand all' : 'Collapse all'}
           onClick={() => setFolded(Object.fromEntries(files.map((f) => [f.path, !allFolded])))}
@@ -268,8 +268,8 @@ function WidenButton() {
   const width = useLayout((l) => l.rightWidth)
   const wide = narrow !== null && width > narrow
   return (
-    <Button
-      size="icon-sm"
+    <Button variant="ghost"
+      size="icon-xs"
       className="text-muted-foreground"
       title={wide ? 'Narrow the panel' : 'Widen the panel'}
       onClick={() => {

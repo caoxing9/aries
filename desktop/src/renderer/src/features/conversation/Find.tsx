@@ -149,13 +149,13 @@ export function FindBar({
         {query ? (ranges.length ? `${index + 1} of ${ranges.length}` : 'No results') : ''}
       </span>
       <div className="mx-0.5 h-4 w-px bg-border" />
-      <Button size="icon-sm" title="Previous (⇧↵)" aria-label="Previous match" disabled={!ranges.length} onClick={() => go(-1)}>
+      <Button variant="ghost" size="icon-xs" title="Previous (⇧↵)" aria-label="Previous match" disabled={!ranges.length} onClick={() => go(-1)}>
         <ChevronUp className="size-3.5" />
       </Button>
-      <Button size="icon-sm" title="Next (↵)" aria-label="Next match" disabled={!ranges.length} onClick={() => go(1)}>
+      <Button variant="ghost" size="icon-xs" title="Next (↵)" aria-label="Next match" disabled={!ranges.length} onClick={() => go(1)}>
         <ChevronDown className="size-3.5" />
       </Button>
-      <Button size="icon-sm" title="Close (Esc)" aria-label="Close find" onClick={onClose}>
+      <Button variant="ghost" size="icon-xs" title="Close (Esc)" aria-label="Close find" onClick={onClose}>
         <X className="size-3.5" />
       </Button>
     </div>

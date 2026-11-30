@@ -43,13 +43,13 @@ export function TitlebarControls() {
       style={{ left }}
       data-testid="titlebar-controls"
     >
-      <Button size="icon" title={hidden ? 'Show sidebar (⌘B)' : 'Hide sidebar (⌘B)'} aria-label="Toggle sidebar" onClick={toggleSidebar}>
+      <Button variant="ghost" size="icon" title={hidden ? 'Show sidebar (⌘B)' : 'Hide sidebar (⌘B)'} aria-label="Toggle sidebar" onClick={toggleSidebar}>
         <PanelLeft />
       </Button>
-      <Button size="icon" title="Back (⌘[)" aria-label="Back" disabled={!canBack} onClick={goBack}>
+      <Button variant="ghost" size="icon" title="Back (⌘[)" aria-label="Back" disabled={!canBack} onClick={goBack}>
         <ArrowLeft />
       </Button>
-      <Button size="icon" title="Forward (⌘])" aria-label="Forward" disabled={!canForward} onClick={goForward}>
+      <Button variant="ghost" size="icon" title="Forward (⌘])" aria-label="Forward" disabled={!canForward} onClick={goForward}>
         <ArrowRight />
       </Button>
     </div>

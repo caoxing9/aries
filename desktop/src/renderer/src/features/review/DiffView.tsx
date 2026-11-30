@@ -86,8 +86,8 @@ function CommentCard({ comment, onRemove }: { comment: LineComment; onRemove?: (
         <div className="selectable text-[13px] leading-[1.5] break-words whitespace-pre-wrap">{comment.text}</div>
       </div>
       {onRemove && (
-        <Button
-          size="icon-sm"
+        <Button variant="ghost"
+          size="icon-xs"
           className="text-muted-foreground opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100"
           title="Delete comment"
           onClick={onRemove}
@@ -142,7 +142,7 @@ function CommentDraft({ range, onSave, onCancel }: { range: LineRange; onSave: (
         <Button size="sm" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button size="sm" variant="primary" disabled={!text.trim()} onClick={save}>
+        <Button variant="ghost" size="sm" disabled={!text.trim()} onClick={save}>
           Comment
         </Button>
       </div>

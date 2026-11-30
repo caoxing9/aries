@@ -175,11 +175,11 @@ function FileView({ cwd, path }: { cwd: string; path: string }) {
         ) : (
           dirty && <span className="text-[12px] text-muted-foreground">Unsaved</span>
         )}
-        <Button size="icon-sm" className="text-muted-foreground" title="Download…" aria-label="Download" onClick={() => void downloadFile(cwd, path)}>
+        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="Download…" aria-label="Download" onClick={() => void downloadFile(cwd, path)}>
           <Download className="size-3.5" />
         </Button>
         {file.kind === 'text' && file.status === 'ready' && (
-          <Button size="sm" variant={dirty ? 'primary' : 'secondary'} disabled={!dirty || file.saving} title="Save (⌘S)" onClick={() => void saveFile(cwd, path)}>
+          <Button size="sm" variant={dirty ? 'default' : 'secondary'} disabled={!dirty || file.saving} title="Save (⌘S)" onClick={() => void saveFile(cwd, path)}>
             Save
           </Button>
         )}

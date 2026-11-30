@@ -30,7 +30,7 @@ function Actions({ agentId, permission }: { agentId: string; permission: Permiss
       {actions.map((action, i) => (
         <Button
           key={`${action.id}-${i}`}
-          variant={i === 0 && action.allow ? 'primary' : action.allow ? 'secondary' : 'outline'}
+          variant={i === 0 && action.allow ? 'default' : action.allow ? 'secondary' : 'outline'}
           size="sm"
           onClick={() => answerPermission(agentId, permission.id, action.allow, { actionId: action.id || undefined })}
         >
@@ -98,7 +98,7 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
         ))}
       </div>
       <div className="mt-3 flex gap-2">
-        <Button variant="primary" size="sm" disabled={!answered} onClick={submit}>
+        <Button variant="ghost" size="sm" disabled={!answered} onClick={submit}>
           Submit
         </Button>
         <Button variant="outline" size="sm" onClick={() => answerPermission(agentId, permission.id, false)}>

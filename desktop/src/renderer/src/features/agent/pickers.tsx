@@ -1,5 +1,5 @@
 import { Brain, Cpu, Shield, Sparkles } from 'lucide-react'
-import { Select } from '@/components/ui/menu'
+import { Picker } from '@/components/picker'
 import { type Agent, defaultModel, type Provider, providerAvailable } from '@/lib/model'
 import { type NewAgentChoice, setAgentMode, setAgentModel, setAgentThinking, useApp } from '@/store/app'
 
@@ -11,7 +11,7 @@ export function AgentPickers({ agent }: { agent: Agent }) {
   return (
     <>
       {provider && provider.models.length > 0 && (
-        <Select
+        <Picker
           label="Model"
           icon={<Cpu />}
           value={agent.model}
@@ -21,7 +21,7 @@ export function AgentPickers({ agent }: { agent: Agent }) {
         />
       )}
       {model && model.thinking.length > 0 && (
-        <Select
+        <Picker
           label="Thinking"
           icon={<Brain />}
           value={agent.thinkingId ?? model.defaultThinking}
@@ -30,7 +30,7 @@ export function AgentPickers({ agent }: { agent: Agent }) {
         />
       )}
       {modes.length > 0 && (
-        <Select label="Mode" icon={<Shield />} value={agent.modeId} options={modes} onChange={(id) => setAgentMode(agent.id, id)} />
+        <Picker label="Mode" icon={<Shield />} value={agent.modeId} options={modes} onChange={(id) => setAgentMode(agent.id, id)} />
       )}
     </>
   )
@@ -44,7 +44,7 @@ export function DraftPickers({ value, onChange }: { value: NewAgentChoice; onCha
   return (
     <>
       {providers.length > 1 && (
-        <Select
+        <Picker
           label="Agent"
           icon={<Sparkles />}
           value={value.provider}
@@ -53,7 +53,7 @@ export function DraftPickers({ value, onChange }: { value: NewAgentChoice; onCha
         />
       )}
       {provider && provider.models.length > 0 && (
-        <Select
+        <Picker
           label="Model"
           icon={<Cpu />}
           value={value.model}
@@ -65,7 +65,7 @@ export function DraftPickers({ value, onChange }: { value: NewAgentChoice; onCha
         />
       )}
       {model && model.thinking.length > 0 && (
-        <Select
+        <Picker
           label="Thinking"
           icon={<Brain />}
           value={value.thinkingId}
@@ -74,7 +74,7 @@ export function DraftPickers({ value, onChange }: { value: NewAgentChoice; onCha
         />
       )}
       {provider && provider.modes.length > 0 && (
-        <Select
+        <Picker
           label="Mode"
           icon={<Shield />}
           value={value.modeId}

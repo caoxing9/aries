@@ -1,7 +1,13 @@
 import { FileText, GitFork, Pencil, Quote, RotateCcw, Undo2 } from 'lucide-react'
 import { createContext, useContext, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from '@/components/ui/menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { isRunning } from '@/lib/model'
 import type { Item } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
@@ -49,8 +55,8 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
     >
       {item.at && <span className="mr-1 text-[11.5px] text-muted-foreground tabular-nums">{sentAt(item.at)}</span>}
       {canRewind && modes.includes('conversation') && (
-        <Button
-          size="icon-sm"
+        <Button variant="ghost"
+          size="icon-xs"
           className="text-muted-foreground"
           title={working ? 'Stop the agent to edit' : 'Edit: rewind to here and write it again'}
           aria-label="Edit message"
@@ -68,10 +74,10 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
         </Button>
       )}
       {canRewind && (
-        <Menu>
-          <MenuTrigger asChild>
-            <Button
-              size="icon-sm"
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost"
+              size="icon-xs"
               className="text-muted-foreground data-[state=open]:bg-accent"
               title={working ? 'Stop the agent to rewind' : 'Rewind to before this message'}
               aria-label="Rewind"
@@ -79,11 +85,11 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
             >
               <RotateCcw className="size-3.5" />
             </Button>
-          </MenuTrigger>
-          <MenuContent align="end" className="min-w-56">
-            <MenuLabel>Rewind to before this</MenuLabel>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-56">
+            <DropdownMenuLabel>Rewind to before this</DropdownMenuLabel>
             {modes.map((mode) => (
-              <MenuItem
+              <DropdownMenuItem
                 key={mode}
                 onSelect={() => {
                   if (!agent || !item.messageId) return
@@ -93,10 +99,10 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
               >
                 {MODES[mode].icon}
                 {MODES[mode].label}
-              </MenuItem>
+              </DropdownMenuItem>
             ))}
-          </MenuContent>
-        </Menu>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
       <CopyButton text={item.text} />
     </div>
@@ -112,8 +118,8 @@ export function ReplyActions({ text }: { text: string }) {
       <CopyButton text={text} />
       {ctx && !ctx.readOnly && agent && (
         <>
-          <Button
-            size="icon-sm"
+          <Button variant="ghost"
+            size="icon-xs"
             className="text-muted-foreground"
             title="Quote in your reply"
             aria-label="Quote"
@@ -129,8 +135,8 @@ export function ReplyActions({ text }: { text: string }) {
           >
             <Quote className="size-3.5" />
           </Button>
-          <Button
-            size="icon-sm"
+          <Button variant="ghost"
+            size="icon-xs"
             className="text-muted-foreground"
             title="Fork: a new conversation that starts from this one"
             aria-label="Fork"

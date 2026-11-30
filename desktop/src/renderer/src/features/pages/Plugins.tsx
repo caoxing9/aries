@@ -188,8 +188,8 @@ function PluginCard({ plugin }: { plugin: Plugin }) {
         <div className="flex shrink-0 items-center gap-1">
           {doing && <Spinner className="mr-1 size-3.5" />}
           {plugin.git && (
-            <Button
-              size="icon-sm"
+            <Button variant="ghost"
+              size="icon-xs"
               title="Update from its git address"
               className="text-muted-foreground"
               disabled={!!doing}
@@ -201,7 +201,7 @@ function PluginCard({ plugin }: { plugin: Plugin }) {
             </Button>
           )}
           {!plugin.from && (
-            <Button size="icon-sm" title={plugin.kind === 'plugin' ? 'Remove plugin' : 'Remove integration'} className="text-muted-foreground" disabled={!!doing} onClick={() => setRemoving(true)}>
+            <Button variant="ghost" size="icon-xs" title={plugin.kind === 'plugin' ? 'Remove plugin' : 'Remove integration'} className="text-muted-foreground" disabled={!!doing} onClick={() => setRemoving(true)}>
               <Trash2 className="size-3.5" />
             </Button>
           )}
@@ -243,7 +243,7 @@ function PluginCard({ plugin }: { plugin: Plugin }) {
                   </span>
                   <Button
                     size="sm"
-                    variant={plugin.account ? 'outline' : 'primary'}
+                    variant={plugin.account ? 'outline' : 'default'}
                     disabled={!!doing || needs.length > 0}
                     title={needs.length ? 'Fill in its settings first' : undefined}
                     onClick={() => void ask('plugin/setup', { pluginId: plugin.id }, plugin.id, 'setup', 'The setup did not finish', 340_000)}
@@ -330,7 +330,7 @@ function AddForm({ kind }: { kind: Kind }) {
           placeholder={kind === 'plugin' ? 'A git address, or a folder on this computer' : 'Settings someone sent you, a git address, or a folder'}
           className="font-mono text-[12.5px]"
         />
-        <Button type="submit" variant="primary" disabled={!source.trim() || !!adding}>
+        <Button variant="ghost" type="submit" disabled={!source.trim() || !!adding}>
           {adding ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
           Add
         </Button>
@@ -372,7 +372,7 @@ function PluginsPage({ params }: { params?: Record<string, string> }) {
               { id: 'integration', label: 'Integrations' },
             ]}
           />
-          <Button size="icon" title="Refresh" className="text-muted-foreground" onClick={() => void loadPlugins()}>
+          <Button variant="ghost" size="icon" title="Refresh" className="text-muted-foreground" onClick={() => void loadPlugins()}>
             <RotateCw />
           </Button>
         </>

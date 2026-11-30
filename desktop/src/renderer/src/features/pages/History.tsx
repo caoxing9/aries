@@ -134,7 +134,7 @@ function HistoryPage() {
             <Download />
             Import sessions
           </Button>
-          <Button size="icon" title="Refresh" className="text-muted-foreground" onClick={() => void loadHistory()}>
+          <Button variant="ghost" size="icon" title="Refresh" className="text-muted-foreground" onClick={() => void loadHistory()}>
             <RotateCw className={cn(loading && agents && 'animate-spin')} />
           </Button>
         </>

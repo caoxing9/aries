@@ -19,7 +19,7 @@ import {
 import { ContextMenu as CM } from 'radix-ui'
 import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { PromptDialog } from '@/components/ui/dialog'
+import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { folderName, type Workspace } from '@/lib/model'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
@@ -203,16 +203,16 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
         <span className="min-w-0 flex-1 truncate text-[11.5px] font-semibold tracking-wide text-muted-foreground uppercase" title={cwd}>
           {folderName(cwd)}
         </span>
-        <Button size="icon-sm" className="text-muted-foreground" title="New file" aria-label="New file" onClick={() => setAsking({ op: 'create-file', dir: dirFor(selectedEntry(rows, selected)) })}>
+        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="New file" aria-label="New file" onClick={() => setAsking({ op: 'create-file', dir: dirFor(selectedEntry(rows, selected)) })}>
           <FilePlus className="size-3.5" />
         </Button>
-        <Button size="icon-sm" className="text-muted-foreground" title="New folder" aria-label="New folder" onClick={() => setAsking({ op: 'create-dir', dir: dirFor(selectedEntry(rows, selected)) })}>
+        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="New folder" aria-label="New folder" onClick={() => setAsking({ op: 'create-dir', dir: dirFor(selectedEntry(rows, selected)) })}>
           <FolderPlus className="size-3.5" />
         </Button>
-        <Button size="icon-sm" className="text-muted-foreground" title="Refresh" aria-label="Refresh" onClick={() => void refreshTree(cwd)}>
+        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="Refresh" aria-label="Refresh" onClick={() => void refreshTree(cwd)}>
           <RefreshCw className={cn('size-3.5', root?.loading && 'animate-spin')} />
         </Button>
-        <Button size="icon-sm" className="text-muted-foreground" title="Collapse folders" aria-label="Collapse folders" onClick={() => collapseAll(cwd)}>
+        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="Collapse folders" aria-label="Collapse folders" onClick={() => collapseAll(cwd)}>
           <ChevronsDownUp className="size-3.5" />
         </Button>
       </div>

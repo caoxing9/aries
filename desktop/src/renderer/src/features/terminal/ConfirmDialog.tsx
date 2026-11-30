@@ -39,7 +39,7 @@ export function ConfirmDialog({
               Cancel
             </Button>
             <Button
-              variant={destructive ? 'destructive' : 'primary'}
+              variant={destructive ? 'destructive' : 'default'}
               onClick={() => {
                 onConfirm()
                 onOpenChange(false)

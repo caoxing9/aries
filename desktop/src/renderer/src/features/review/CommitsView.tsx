@@ -153,7 +153,7 @@ export function CommitsView({ workspace }: { workspace: Workspace }) {
           {commits.value.length === 60 ? 'Latest 60 commits' : `${commits.value.length} commit${commits.value.length > 1 ? 's' : ''}`}
         </span>
         <span className="flex-1" />
-        <Button size="icon-sm" className="text-muted-foreground" title="Refresh" onClick={() => loadCommits(cwd)}>
+        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="Refresh" onClick={() => loadCommits(cwd)}>
           <RefreshCw className={cn('size-3.5', commits.loading && 'animate-spin')} />
         </Button>
       </div>

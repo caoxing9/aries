@@ -68,7 +68,7 @@ function CommitDialog({ cwd }: { cwd: string }) {
           <Button variant="secondary" onClick={() => openDialog(null)}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit">
+          <Button variant="ghost" type="submit">
             Commit
           </Button>
         </div>
@@ -176,8 +176,8 @@ function ConfirmDialog({ dialog }: { dialog: Extract<Dialog, { kind: 'confirm' }
         <Button variant="secondary" onClick={() => openDialog(null)}>
           Cancel
         </Button>
-        <Button
-          variant="primary"
+        <Button variant="ghost"
+         
           autoFocus
           onClick={() => {
             openDialog(null)

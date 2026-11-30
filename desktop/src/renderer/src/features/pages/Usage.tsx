@@ -98,7 +98,7 @@ function UsagePage() {
       title="Usage"
       about="How much of each plan’s limits is used, and when they reset. Read from your providers’ own accounts."
       actions={
-        <Button size="sm" className="text-muted-foreground" disabled={loading} onClick={() => void loadUsage()}>
+        <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={loading} onClick={() => void loadUsage()}>
           <RotateCw className={cn(loading && 'animate-spin')} />
           Refresh
         </Button>

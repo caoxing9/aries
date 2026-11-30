@@ -1,7 +1,7 @@
 import { FolderGit2, FolderPlus, GitBranch, HardDrive } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Select } from '@/components/ui/menu'
+import { Picker } from '@/components/picker'
 import { cn, tildify } from '@/lib/utils'
 import { addProject, createWorkspace, type NewAgentChoice, rememberChoice, setDraft, useApp } from '@/store/app'
 import { Composer } from './agent/Composer'
@@ -59,7 +59,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           {list.length === 0 ? (
             <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed p-10 text-center">
               <p className="text-[13.5px] text-muted-foreground">Agents work inside a folder. Add one to begin.</p>
-              <Button variant="primary" onClick={() => void addProject()}>
+              <Button variant="ghost" onClick={() => void addProject()}>
                 <FolderPlus />
                 Add project
               </Button>
@@ -67,7 +67,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           ) : (
             <>
               <div className="mb-2.5 flex flex-wrap items-center gap-1">
-                <Select
+                <Picker
                   label="Project"
                   icon={<FolderGit2 />}
                   value={project}
@@ -88,7 +88,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
                     Worktree
                   </SegButton>
                 </div>
-                <Button size="sm" className="ml-auto text-muted-foreground" onClick={() => void addProject()}>
+                <Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" onClick={() => void addProject()}>
                   <FolderPlus />
                   Add project
                 </Button>

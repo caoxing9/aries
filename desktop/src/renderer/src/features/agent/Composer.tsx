@@ -169,8 +169,8 @@ export function Composer({
               <Square className="size-3.5 fill-current" />
             </Button>
           ) : (
-            <Button
-              variant="primary"
+            <Button variant="ghost"
+             
               size="icon"
               className="rounded-full"
               title={uploading ? 'Uploading…' : 'Send (Enter)'}

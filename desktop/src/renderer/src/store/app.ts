@@ -1,6 +1,7 @@
 // The app's state and everything that changes it. One connection to the
 // service; the lists come from it and stay live through its events.
 
+import { toast } from 'sonner'
 import { create } from 'zustand'
 import { type ConnState, ServiceClient } from '@/lib/client'
 import {
@@ -69,7 +70,6 @@ interface State {
   providers: Provider[]
   timelines: Record<string, Timeline>
   view: View
-  notices: Notice[]
   /** The workspace whose new-agent draft is shown in place of a conversation. */
   drafting: string | null
   /** What is typed and not sent, by agent id (or `new:<workspace>`, `new`). */
@@ -86,7 +86,6 @@ export const useApp = create<State>(() => ({
   providers: [],
   timelines: {},
   view: { kind: 'home' },
-  notices: [],
   drafting: null,
   drafts: {},
   lastChoice: loadChoice(),
@@ -119,13 +118,8 @@ export const client = new ServiceClient(() => window.sophon.endpoint())
 // Notices
 
 export function notify(message: string, tone: Notice['tone'] = 'info'): void {
-  const id = crypto.randomUUID()
-  set((s) => ({ notices: [...s.notices, { id, message, tone }] }))
-  setTimeout(() => dismissNotice(id), tone === 'error' ? 8000 : 4000)
-}
-
-export function dismissNotice(id: string): void {
-  set((s) => ({ notices: s.notices.filter((n) => n.id !== id) }))
+  if (tone === 'error') toast.error(message, { duration: 8000 })
+  else toast(message, { duration: 4000 })
 }
 
 export const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')

@@ -221,8 +221,8 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
             <Tab key={t.id} cwd={cwd} terminal={t} active={t.id === active} onClose={() => close(t.id)} />
           ))}
         </div>
-        <Button
-          size="icon-sm"
+        <Button variant="ghost"
+          size="icon-xs"
           className="text-muted-foreground"
           title="New terminal (⌃⇧`)"
           aria-label="New terminal"
@@ -232,8 +232,8 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
           {creating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
         </Button>
         <div className="flex-1" />
-        <Button
-          size="icon-sm"
+        <Button variant="ghost"
+          size="icon-xs"
           className="text-muted-foreground"
           title="Hide terminal (⌘J)"
           aria-label="Hide terminal"

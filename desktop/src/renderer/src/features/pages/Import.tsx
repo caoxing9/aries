@@ -234,7 +234,7 @@ function ProjectsTab() {
           {plural(found.length, 'folder')} · {plural(found.reduce((n, p) => n + p.sessions.length, 0), 'session')}
         </label>
         <div className="flex-1" />
-        <Button variant="primary" size="sm" disabled={!sessions.length || !!progress} onClick={() => void importSessions(sessions)}>
+        <Button variant="ghost" size="sm" disabled={!sessions.length || !!progress} onClick={() => void importSessions(sessions)}>
           {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
           {progress
             ? `Importing ${progress.done} of ${progress.total}…`
@@ -323,7 +323,7 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
 /** The way here from the New workspace page. */
 export function ImportLink() {
   return (
-    <Button size="sm" className="text-muted-foreground" onClick={() => showPage('import')}>
+    <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => showPage('import')}>
       <Download />
       Import session
     </Button>

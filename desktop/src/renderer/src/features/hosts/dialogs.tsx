@@ -117,7 +117,7 @@ export function PairingRequestDialog() {
             <Button variant="secondary" onClick={() => void answerPairing(false, null)}>
               Deny
             </Button>
-            <Button variant="primary" onClick={() => void answerPairing(true, space)}>
+            <Button variant="ghost" onClick={() => void answerPairing(true, space)}>
               <Check />
               Allow
             </Button>
@@ -222,7 +222,7 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium text-muted-foreground">On this network</span>
-            <Button size="icon-sm" title="Search again" onClick={search} disabled={searching} className="text-muted-foreground">
+            <Button variant="ghost" size="icon-xs" title="Search again" onClick={search} disabled={searching} className="text-muted-foreground">
               <RotateCw className={cn('size-3.5', searching && 'animate-spin')} />
             </Button>
           </div>
@@ -278,7 +278,7 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <Button variant="secondary" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button variant="primary" type="submit" disabled={!url.trim()}>
+            <Button variant="ghost" type="submit" disabled={!url.trim()}>
               Connect
             </Button>
           </div>

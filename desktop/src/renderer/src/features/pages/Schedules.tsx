@@ -24,7 +24,13 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
-import { Menu, MenuContent, MenuItem, MenuTrigger, Select } from '@/components/ui/menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Picker } from '@/components/picker'
 import { agentOf, folderName } from '@/lib/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn, tildify } from '@/lib/utils'
@@ -479,34 +485,34 @@ function Editor({ existing, template }: { existing?: Schedule; template?: Templa
               <Play />
               Run now
             </Button>
-            <Button size="sm" variant="primary" disabled={!changed || !!problem || saving} onClick={() => void save()}>
+            <Button variant="ghost" size="sm" disabled={!changed || !!problem || saving} onClick={() => void save()}>
               {saving && <Spinner className="size-3.5 text-primary-foreground" />}
               Save
             </Button>
-            <Menu>
-              <MenuTrigger asChild>
-                <Button size="icon" title="More" className="text-muted-foreground">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" title="More" className="text-muted-foreground">
                   <MoreHorizontal />
                 </Button>
-              </MenuTrigger>
-              <MenuContent align="end">
-                <MenuItem onSelect={() => void scheduleOp(existing.id, active ? 'pause' : 'resume')}>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void scheduleOp(existing.id, active ? 'pause' : 'resume')}>
                   {active ? <Pause /> : <Play />}
                   {active ? 'Pause' : 'Resume'}
-                </MenuItem>
-                <MenuItem destructive onSelect={() => setDeleting(true)}>
+                </DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
                   <Trash2 />
                   Delete automation
-                </MenuItem>
-              </MenuContent>
-            </Menu>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         ) : (
           <>
             <Button size="sm" variant="secondary" onClick={() => set({ pane: { kind: 'gallery' } })}>
               Cancel
             </Button>
-            <Button size="sm" variant="primary" disabled={!!problem || saving} title={problem} onClick={() => void save()}>
+            <Button variant="ghost" size="sm" disabled={!!problem || saving} title={problem} onClick={() => void save()}>
               {saving && <Spinner className="size-3.5 text-primary-foreground" />}
               Create
             </Button>
@@ -576,7 +582,7 @@ function Editor({ existing, template }: { existing?: Schedule; template?: Templa
                 <span className="w-28 shrink-0 text-[13px]">Project</span>
                 <div className="flex min-w-0 flex-1 items-center justify-end">
                   {projectList.length ? (
-                    <Select
+                    <Picker
                       label="Project"
                       icon={<FolderGit2 />}
                       value={form.projectId}
@@ -702,7 +708,7 @@ function RunRow({ run }: { run: ScheduleRun }) {
         {took(run) && <span className="text-[12px] text-muted-foreground">· {took(run)}</span>}
         <span className="flex-1" />
         {run.agentId && (
-          <Button size="sm" className="text-muted-foreground" onClick={() => void openConversation()}>
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void openConversation()}>
             Open conversation
           </Button>
         )}
@@ -761,7 +767,7 @@ function SchedulesPage() {
         <div className="drag h-12 shrink-0" />
         <div className="flex items-center gap-2 px-4 pb-3">
           <h1 className="flex-1 font-serif text-[22px] leading-tight tracking-tight text-foreground/90">Automations</h1>
-          <Button size="icon" title="New automation" className="no-drag text-muted-foreground" onClick={() => set({ pane: { kind: 'gallery' } })}>
+          <Button variant="ghost" size="icon" title="New automation" className="no-drag text-muted-foreground" onClick={() => set({ pane: { kind: 'gallery' } })}>
             <Plus />
           </Button>
         </div>

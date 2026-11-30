@@ -321,7 +321,7 @@ function Agents() {
       title="Coding agents"
       about="Turned off, an agent is not offered for new conversations."
       actions={
-        <Button size="sm" className="text-muted-foreground" onClick={() => refreshProviders(providers.map((p) => p.id))}>
+        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => refreshProviders(providers.map((p) => p.id))}>
           <RotateCw />
           Check again
         </Button>
@@ -510,7 +510,7 @@ function SignInBlock({ provider: p, diagnostic: d, config, family }: { provider:
               Open the page again
             </Button>
           )}
-          <Button size="sm" className="text-muted-foreground" onClick={() => cancelSignIn(p.id)}>
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => cancelSignIn(p.id)}>
             Cancel
           </Button>
         </div>
@@ -545,7 +545,7 @@ function SignInBlock({ provider: p, diagnostic: d, config, family }: { provider:
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-foreground/85">{[methodLabel(l.method) ?? 'Signed in', l.email, l.plan].filter(Boolean).join(' · ')}</span>
         {canSignOut && (
-          <Button size="sm" className="text-muted-foreground" onClick={() => void signOut(p.id)}>
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void signOut(p.id)}>
             <LogOut />
             Sign out
           </Button>
@@ -557,7 +557,7 @@ function SignInBlock({ provider: p, diagnostic: d, config, family }: { provider:
 
   if (family === 'codex' || family === 'antigravity')
     return (
-      <Button size="sm" variant="primary" onClick={() => void signIn(p.id)}>
+      <Button variant="ghost" size="sm" onClick={() => void signIn(p.id)}>
         {family === 'codex' ? 'Continue with ChatGPT' : 'Continue with Google'}
       </Button>
     )
@@ -571,8 +571,8 @@ function CommandBox({ command }: { command: string }) {
       <span className="text-muted-foreground">Sign in by running this in Terminal:</span>
       <div className="flex max-w-lg items-center gap-2 rounded-md border bg-background py-1 pr-1 pl-2.5">
         <code className="selectable min-w-0 flex-1 truncate font-mono text-[11.5px]">{command}</code>
-        <Button
-          size="icon-sm"
+        <Button variant="ghost"
+          size="icon-xs"
           title="Copy"
           className="text-muted-foreground"
           onClick={() => void navigator.clipboard.writeText(command).then(() => notify('Command copied'))}
@@ -698,7 +698,7 @@ function Service() {
               <div className="flex items-center justify-end gap-2">
                 {prompt !== savedPrompt && <span className="mr-auto text-[11.5px] text-muted-foreground">Not saved yet</span>}
                 {prompt !== savedPrompt && (
-                  <Button size="sm" className="text-muted-foreground" onClick={() => setPrompt(savedPrompt)}>
+                  <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setPrompt(savedPrompt)}>
                     Discard
                   </Button>
                 )}

@@ -5,8 +5,14 @@
 import { FileCog, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { PromptDialog } from '@/components/ui/dialog'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { PromptDialog } from '@/components/ui/prompt-dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { type Project, projectOf } from '@/lib/model'
 import { registerCommands } from '@/lib/registry'
 import { cn, tildify } from '@/lib/utils'
@@ -71,40 +77,40 @@ export function ProjectMenu({ project, className }: { project: Project; classNam
   const [removing, setRemoving] = useState(false)
   return (
     <>
-      <Menu>
-        <MenuTrigger asChild>
-          <Button
-            size="icon-sm"
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost"
+            size="icon-xs"
             title="Project actions"
             className={cn('text-muted-foreground opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100', className)}
           >
             <MoreHorizontal className="size-3.5" />
           </Button>
-        </MenuTrigger>
-        <MenuContent align="start">
-          <MenuItem onSelect={() => showNewWorkspace(project.id)}>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem onSelect={() => showNewWorkspace(project.id)}>
             <Plus />
             New workspace
-          </MenuItem>
-          <MenuItem onSelect={() => openProjectSettings(project)}>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => openProjectSettings(project)}>
             <FileCog />
             Project settings
-          </MenuItem>
-          <MenuItem onSelect={() => setRenaming(true)}>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setRenaming(true)}>
             <Pencil />
             Rename
-          </MenuItem>
-          <MenuItem onSelect={() => void window.sophon.revealPath(project.rootPath)}>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void window.sophon.revealPath(project.rootPath)}>
             <FolderOpen />
             Show in Finder
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem destructive onSelect={() => setRemoving(true)}>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
             <Trash2 />
             Remove from Sophon
-          </MenuItem>
-        </MenuContent>
-      </Menu>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <PromptDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -172,8 +178,8 @@ function AddProjectDialog() {
             <Button variant="secondary" onClick={close}>
               Cancel
             </Button>
-            <Button
-              variant="primary"
+            <Button variant="ghost"
+             
               onClick={() => {
                 close()
                 void addProject()
@@ -188,7 +194,7 @@ function AddProjectDialog() {
             <Button variant="secondary" onClick={close}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={!parent || !name.trim() || busy} onClick={() => void create()}>
+            <Button variant="ghost" disabled={!parent || !name.trim() || busy} onClick={() => void create()}>
               {busy ? <Spinner className="size-3.5 text-primary-foreground" /> : <FolderPlus />}
               Create
             </Button>
@@ -306,7 +312,7 @@ function ProjectSettingsDialog() {
       footer={
         <>
           {project && (
-            <Button className="mr-auto text-muted-foreground" onClick={() => void window.sophon.revealPath(`${project.rootPath}/sophon.json`)}>
+            <Button variant="ghost" className="mr-auto text-muted-foreground" onClick={() => void window.sophon.revealPath(`${project.rootPath}/sophon.json`)}>
               <FolderOpen />
               Show in Finder
             </Button>
@@ -314,7 +320,7 @@ function ProjectSettingsDialog() {
           <Button variant="secondary" onClick={close}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={text === null || !!parseError || text === saved || saving} onClick={() => void save()}>
+          <Button variant="ghost" disabled={text === null || !!parseError || text === saved || saving} onClick={() => void save()}>
             {saving && <Spinner className="size-3.5 text-primary-foreground" />}
             Save
           </Button>

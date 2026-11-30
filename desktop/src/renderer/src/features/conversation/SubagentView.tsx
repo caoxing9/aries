@@ -49,7 +49,7 @@ export function SubagentView({ parentId, id }: { parentId: string; id: string })
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="subagent-view">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
-        <Button size="sm" className="text-muted-foreground" onClick={closeSubagent} title="Back to the conversation (Esc)">
+        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={closeSubagent} title="Back to the conversation (Esc)">
           <ArrowLeft />
           Back
         </Button>
@@ -69,7 +69,7 @@ export function SubagentView({ parentId, id }: { parentId: string; id: string })
             Stop
           </Button>
         )}
-        <Button
+        <Button variant="ghost"
           size="icon"
           className="text-muted-foreground"
           title="Read it again"

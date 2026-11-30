@@ -28,7 +28,14 @@ import {
   Square,
 } from 'lucide-react'
 import { useEffect } from 'react'
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import type { Workspace } from '@/lib/model'
 import { cn } from '@/lib/utils'
 import { client, failed, onServiceEvent } from '@/store/app'
@@ -74,8 +81,8 @@ export function BranchMenu({ workspace }: { workspace: Workspace }) {
   const base = status?.baseRef?.replace(/^origin\//, '') ?? (workspace.kind === 'worktree' ? 'its base' : undefined)
   const openPr = prIsOpen(pr)
   return (
-    <Menu onOpenChange={(open) => open && refreshStatus(cwd)}>
-      <MenuTrigger asChild>
+    <DropdownMenu onOpenChange={(open) => open && refreshStatus(cwd)}>
+      <DropdownMenuTrigger asChild>
         <button type="button" className={cn(chip, 'bg-muted font-mono')} title={busy ? `${busy}…` : 'Git'}>
           {busy ? <Loader2 className="size-3 shrink-0 animate-spin" /> : <GitBranch className="size-3 shrink-0" />}
           <span className="truncate">{branch || 'detached'}</span>
@@ -94,8 +101,8 @@ export function BranchMenu({ workspace }: { workspace: Workspace }) {
           )}
           <ChevronDown className="size-3 shrink-0 opacity-60" />
         </button>
-      </MenuTrigger>
-      <MenuContent align="start" className="min-w-60">
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-60">
         <div className="px-2 pt-1.5 pb-2">
           <div className="truncate font-mono text-[12.5px] font-medium">{branch || 'Detached HEAD'}</div>
           <div className="mt-0.5 text-[11.5px] text-muted-foreground">
@@ -109,37 +116,37 @@ export function BranchMenu({ workspace }: { workspace: Workspace }) {
             {status?.dirty && ' · uncommitted changes'}
           </div>
         </div>
-        <MenuSeparator />
-        <MenuItem disabled={!!busy || !status?.dirty} onSelect={() => openDialog({ kind: 'commit', cwd })}>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={!!busy || !status?.dirty} onSelect={() => openDialog({ kind: 'commit', cwd })}>
           <GitCommitHorizontal />
           Commit all changes…
-        </MenuItem>
-        <MenuItem disabled={!!busy || !status?.hasRemote} onSelect={() => run({ kind: 'push' })}>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!!busy || !status?.hasRemote} onSelect={() => run({ kind: 'push' })}>
           <ArrowUpFromLine />
           Push
           {!!status?.ahead && <span className="ml-auto text-[11.5px] text-muted-foreground tabular-nums">{status.ahead}</span>}
-        </MenuItem>
-        <MenuItem disabled={!!busy || !status?.tracking} onSelect={() => run({ kind: 'pull' })}>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!!busy || !status?.tracking} onSelect={() => run({ kind: 'pull' })}>
           <ArrowDownToLine />
           Pull
           {!!status?.behind && <span className="ml-auto text-[11.5px] text-muted-foreground tabular-nums">{status.behind}</span>}
-        </MenuItem>
-        <MenuItem disabled={!!busy} onSelect={() => openDialog({ kind: 'branch', cwd })}>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!!busy} onSelect={() => openDialog({ kind: 'branch', cwd })}>
           <GitBranch />
           Switch branch…
-        </MenuItem>
-        <MenuSeparator />
-        <MenuItem disabled={!!busy || !status?.dirty} onSelect={() => run({ kind: 'stash' })}>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={!!busy || !status?.dirty} onSelect={() => run({ kind: 'stash' })}>
           <Archive />
           Stash changes
-        </MenuItem>
-        <MenuItem disabled={!!busy} onSelect={() => run({ kind: 'pop' })}>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!!busy} onSelect={() => run({ kind: 'pop' })}>
           <ArchiveRestore />
           Pop latest stash
-        </MenuItem>
-        <MenuSeparator />
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         {base && (
-          <MenuItem
+          <DropdownMenuItem
             disabled={!!busy}
             onSelect={() =>
               confirm(cwd, { kind: 'merge-base' }, `Merge ${branch} into ${base}?`, `The branch's commits go into ${base}. Uncommitted changes stay here.`, 'Merge')
@@ -147,26 +154,26 @@ export function BranchMenu({ workspace }: { workspace: Workspace }) {
           >
             <GitMerge />
             Merge into {base}
-          </MenuItem>
+          </DropdownMenuItem>
         )}
         {openPr ? (
-          <MenuItem disabled={!!busy} onSelect={() => window.sophon.openExternal(pr.url)}>
+          <DropdownMenuItem disabled={!!busy} onSelect={() => window.sophon.openExternal(pr.url)}>
             <GitPullRequest />
             Open pull request #{pr.number}
-          </MenuItem>
+          </DropdownMenuItem>
         ) : (
-          <MenuItem disabled={!!busy || !status?.hasRemote} onSelect={() => run({ kind: 'create-pr' })}>
+          <DropdownMenuItem disabled={!!busy || !status?.hasRemote} onSelect={() => run({ kind: 'create-pr' })}>
             <GitPullRequestArrow />
             Create pull request
-          </MenuItem>
+          </DropdownMenuItem>
         )}
-        <MenuSeparator />
-        <MenuItem onSelect={() => refreshGit(cwd, true)}>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => refreshGit(cwd, true)}>
           <RefreshCw />
           Refresh
-        </MenuItem>
-      </MenuContent>
-    </Menu>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -204,8 +211,8 @@ export function PullRequestBadge({ workspace }: { workspace: Workspace }) {
   const checks = checksSummary(pr.checks)
   const open = prIsOpen(pr)
   return (
-    <Menu>
-      <MenuTrigger asChild>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <button type="button" className={cn(chip, 'gap-1.5 border border-border/80 px-2')} title={pr.title}>
           <Icon className={cn('size-3.5 shrink-0', tone.className)} />
           <span className="font-medium text-foreground tabular-nums">#{pr.number}</span>
@@ -219,8 +226,8 @@ export function PullRequestBadge({ workspace }: { workspace: Workspace }) {
             />
           )}
         </button>
-      </MenuTrigger>
-      <MenuContent align="end" className="w-80">
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-80">
         <div className="px-2 pt-1.5 pb-2">
           <div className="flex items-start gap-2">
             <Icon className={cn('mt-0.5 size-4 shrink-0', tone.className)} />
@@ -234,11 +241,11 @@ export function PullRequestBadge({ workspace }: { workspace: Workspace }) {
         </div>
         {pr.checks.length > 0 && (
           <>
-            <MenuSeparator />
-            <MenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>
               Checks
               {checks && ` · ${checks.passed}/${pr.checks.length} passed`}
-            </MenuLabel>
+            </DropdownMenuLabel>
             <div className="scroll-thin max-h-48 overflow-y-auto">
               {pr.checks.map((c) => (
                 <div key={c.name} className="flex items-center gap-2 px-2 py-1 text-[12.5px] [&_svg]:size-3.5 [&_svg]:shrink-0">
@@ -249,14 +256,14 @@ export function PullRequestBadge({ workspace }: { workspace: Workspace }) {
             </div>
           </>
         )}
-        <MenuSeparator />
-        <MenuItem onSelect={() => window.sophon.openExternal(pr.url)}>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => window.sophon.openExternal(pr.url)}>
           <ExternalLink />
           Open on GitHub
-        </MenuItem>
+        </DropdownMenuItem>
         {open && (
           <>
-            <MenuItem
+            <DropdownMenuItem
               disabled={!!busy || pr.draft}
               onSelect={() =>
                 confirm(cwd, { kind: 'merge-pr', method: 'squash' }, `Squash and merge #${pr.number}?`, `Its commits go into ${pr.base || 'its base'} as one.`, 'Squash and merge')
@@ -264,8 +271,8 @@ export function PullRequestBadge({ workspace }: { workspace: Workspace }) {
             >
               <GitMerge />
               Squash and merge
-            </MenuItem>
-            <MenuItem
+            </DropdownMenuItem>
+            <DropdownMenuItem
               disabled={!!busy || pr.draft}
               onSelect={() =>
                 confirm(cwd, { kind: 'merge-pr', method: 'merge' }, `Merge #${pr.number}?`, `Its commits go into ${pr.base || 'its base'} with a merge commit.`, 'Merge')
@@ -273,15 +280,15 @@ export function PullRequestBadge({ workspace }: { workspace: Workspace }) {
             >
               <GitMerge />
               Merge
-            </MenuItem>
+            </DropdownMenuItem>
           </>
         )}
-        <MenuItem onSelect={() => refreshGit(cwd, true)}>
+        <DropdownMenuItem onSelect={() => refreshGit(cwd, true)}>
           <RefreshCw />
           Refresh
-        </MenuItem>
-      </MenuContent>
-    </Menu>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -297,21 +304,21 @@ export function ScriptsMenu({ workspace }: { workspace: Workspace }) {
   if (!scripts.length) return null
   const running = scripts.filter((s) => s.running).length
   return (
-    <Menu>
-      <MenuTrigger asChild>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <button type="button" className={cn(chip, 'h-7 gap-1.5 border border-border/80 px-2 text-[12px]')} title="Scripts and services">
           <Play className={cn('size-3.5', running ? 'fill-success text-success' : '')} />
           Scripts
           {running > 0 && <span className="text-muted-foreground tabular-nums">· {running}</span>}
         </button>
-      </MenuTrigger>
-      <MenuContent align="end" className="min-w-64">
-        <MenuLabel>Scripts and services</MenuLabel>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-64">
+        <DropdownMenuLabel>Scripts and services</DropdownMenuLabel>
         {scripts.map((s) => {
           const state = s.running ? (s.healthy === false ? 'Running · unhealthy' : s.healthy ? 'Running · healthy' : 'Running') : 'Stopped'
           return (
             <div key={s.name}>
-              <MenuItem onSelect={() => runScript(workspace.id, s.name, !s.running)} className="items-start">
+              <DropdownMenuItem onSelect={() => runScript(workspace.id, s.name, !s.running)} className="items-start">
                 {s.running ? <Square className="mt-0.5" /> : <Play className="mt-0.5" />}
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{s.name}</span>
@@ -325,17 +332,17 @@ export function ScriptsMenu({ workspace }: { workspace: Workspace }) {
                     {state} · {s.running ? 'stop' : 'start'}
                   </span>
                 </div>
-              </MenuItem>
+              </DropdownMenuItem>
               {s.running && s.url && (
-                <MenuItem onSelect={() => window.sophon.openExternal(s.url as string)} className="pl-8">
+                <DropdownMenuItem onSelect={() => window.sophon.openExternal(s.url as string)} className="pl-8">
                   <Globe />
                   <span className="truncate">Open {s.url}</span>
-                </MenuItem>
+                </DropdownMenuItem>
               )}
             </div>
           )
         })}
-      </MenuContent>
-    </Menu>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

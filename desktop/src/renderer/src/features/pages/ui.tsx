@@ -344,7 +344,7 @@ export function Confirm({
           </Button>
           <Button
             autoFocus
-            variant={destructive ? 'destructive' : 'primary'}
+            variant={destructive ? 'destructive' : 'default'}
             onClick={() => {
               onConfirm()
               onOpenChange(false)

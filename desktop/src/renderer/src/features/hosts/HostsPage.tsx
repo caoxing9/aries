@@ -20,8 +20,14 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { PromptDialog } from '@/components/ui/dialog'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { PromptDialog } from '@/components/ui/prompt-dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { cn, tildify } from '@/lib/utils'
 import { notify } from '@/store/app'
 import type { ConnectionView, DeviceView, HostView, PairingView } from '../../../../shared/hosts'
@@ -166,30 +172,30 @@ function Devices() {
     if (folder) await api().setFolder(d.id, folder)
   }
   const folderMenu = (d: DeviceView) => (
-    <Menu>
-      <MenuTrigger asChild>
-        <Button size="icon-sm" variant="ghost" className="text-muted-foreground" title="More">
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-xs" variant="ghost" className="text-muted-foreground" title="More">
           <MoreHorizontal />
         </Button>
-      </MenuTrigger>
-      <MenuContent align="end">
-        <MenuItem onSelect={() => void limit(d)}>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => void limit(d)}>
           <Folder />
           {d.folder ? 'Change folder…' : 'Limit to a folder…'}
-        </MenuItem>
+        </DropdownMenuItem>
         {d.folder && (
-          <MenuItem onSelect={() => void api().setFolder(d.id, null)}>
+          <DropdownMenuItem onSelect={() => void api().setFolder(d.id, null)}>
             <FolderPlus />
             Allow all of this Mac
-          </MenuItem>
+          </DropdownMenuItem>
         )}
-        <MenuSeparator />
-        <MenuItem destructive onSelect={() => void api().revoke(d.id)}>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onSelect={() => void api().revoke(d.id)}>
           <Trash2 />
           Remove
-        </MenuItem>
-      </MenuContent>
-    </Menu>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
   return (
     <>
@@ -263,28 +269,28 @@ function HostRow({ host, onRename, onRemove }: { host: HostView; onRename: () =>
           Switch
         </Button>
       )}
-      <Menu>
-        <MenuTrigger asChild>
-          <Button size="icon-sm" variant="ghost" className="text-muted-foreground" title="More">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="icon-xs" variant="ghost" className="text-muted-foreground" title="More">
             <MoreHorizontal />
           </Button>
-        </MenuTrigger>
-        <MenuContent align="end">
-          <MenuItem onSelect={onRename}>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={onRename}>
             <Pencil />
             Rename…
-          </MenuItem>
+          </DropdownMenuItem>
           {onRemove && (
             <>
-              <MenuSeparator />
-              <MenuItem destructive onSelect={onRemove}>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={onRemove}>
                 <Trash2 />
                 {host.kind === 'space' ? 'Remove space…' : 'Remove'}
-              </MenuItem>
+              </DropdownMenuItem>
             </>
           )}
-        </MenuContent>
-      </Menu>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </Row>
   )
 }

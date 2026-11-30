@@ -17,7 +17,13 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from '@/components/ui/menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { type Agent, isRunning } from '@/lib/model'
 import { cn } from '@/lib/utils'
 import { type SendBehavior, useSettings } from '@/store/settings'
@@ -60,19 +66,19 @@ export function QueueTrack({ agent }: { agent: Agent }) {
               : 'Queued · sent when this turn ends'}
         </span>
         {held ? (
-          <Button size="sm" className="h-6 px-2 text-[12px]" onClick={() => holdQueue(agent.id, false)}>
+          <Button variant="ghost" size="sm" className="h-6 px-2 text-[12px]" onClick={() => holdQueue(agent.id, false)}>
             <Play className="size-3" />
             Resume
           </Button>
         ) : (
           running && (
-            <Button size="icon-sm" title="Pause the queue" aria-label="Pause the queue" onClick={() => holdQueue(agent.id, true)}>
+            <Button variant="ghost" size="icon-xs" title="Pause the queue" aria-label="Pause the queue" onClick={() => holdQueue(agent.id, true)}>
               <Pause className="size-3" />
             </Button>
           )
         )}
         {many && (
-          <Button size="icon-sm" title={open ? 'Show less' : 'Show all'} aria-label={open ? 'Show less' : 'Show all'} onClick={() => setOpen(!open)}>
+          <Button variant="ghost" size="icon-xs" title={open ? 'Show less' : 'Show all'} aria-label={open ? 'Show less' : 'Show all'} onClick={() => setOpen(!open)}>
             {open ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
           </Button>
         )}
@@ -95,12 +101,12 @@ export function QueueTrack({ agent }: { agent: Agent }) {
           )}
           <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
             {running && (
-              <Button size="icon-sm" title="Send now, into this turn" aria-label="Send now" onClick={() => steerNow(agent.id, q.id)}>
+              <Button variant="ghost" size="icon-xs" title="Send now, into this turn" aria-label="Send now" onClick={() => steerNow(agent.id, q.id)}>
                 <CornerDownRight className="size-3.5" />
               </Button>
             )}
-            <Button
-              size="icon-sm"
+            <Button variant="ghost"
+              size="icon-xs"
               title="Edit"
               aria-label="Edit queued message"
               onClick={() => {
@@ -110,7 +116,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
             >
               <Pencil className="size-3.5" />
             </Button>
-            <Button size="icon-sm" title="Remove" aria-label="Remove queued message" onClick={() => removeFromQueue(agent.id, q.id)}>
+            <Button variant="ghost" size="icon-xs" title="Remove" aria-label="Remove queued message" onClick={() => removeFromQueue(agent.id, q.id)}>
               <X className="size-3.5" />
             </Button>
           </div>
@@ -132,8 +138,8 @@ export function SendAs({ onSend }: { onSend: () => void }) {
   const next = useConversation((s) => s.sendNextAs)
   const now = next ?? setting
   return (
-    <Menu>
-      <MenuTrigger asChild>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <button
           type="button"
           className="flex h-7 items-center gap-0.5 rounded-full pr-1.5 pl-2.5 text-[12px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
@@ -142,11 +148,11 @@ export function SendAs({ onSend }: { onSend: () => void }) {
           {WORDS[now][0]}
           <ChevronUp className="size-3 opacity-60" />
         </button>
-      </MenuTrigger>
-      <MenuContent align="end" side="top" className="min-w-60">
-        <MenuLabel>Send while working</MenuLabel>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="top" className="min-w-60">
+        <DropdownMenuLabel>Send while working</DropdownMenuLabel>
         {(Object.keys(WORDS) as SendBehavior[]).map((b) => (
-          <MenuItem
+          <DropdownMenuItem
             key={b}
             onSelect={() => {
               setSendNextAs(b)
@@ -161,10 +167,10 @@ export function SendAs({ onSend }: { onSend: () => void }) {
               </span>
               <span className="text-[11.5px] text-muted-foreground">{WORDS[b][1]}</span>
             </div>
-          </MenuItem>
+          </DropdownMenuItem>
         ))}
-      </MenuContent>
-    </Menu>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -220,8 +226,8 @@ export function WorkTracks({ agent }: { agent: Agent }) {
                 <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />
               </button>
               {s.stopToken && s.status === 'running' && (
-                <Button
-                  size="icon-sm"
+                <Button variant="ghost"
+                  size="icon-xs"
                   className="mr-1"
                   title="Stop"
                   aria-label={`Stop ${s.title}`}
