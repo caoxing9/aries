@@ -453,11 +453,6 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                                 let me = me.clone();
                                 spawn(async move {
                                     let Some(m) = me.measure().await else { return };
-                                    // The shown conversation's top: room over the reply.
-                                    let list_top = match store::timeline_list() {
-                                        Some(l) => l.measure().await.map(|l| l.page.y.0),
-                                        None => None,
-                                    };
                                     // Still what is chosen (not let go meanwhile).
                                     if chosen.with_untracked(|n| n.cleared.is_none() && n.words.trim() == words) {
                                         let mut b = b;
@@ -472,8 +467,7 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                                         let half = 12.0;
                                         let y = (py - m.page.y.0).clamp(top + half, (bottom - half).max(top + half));
                                         let x = (px - m.page.x.0).clamp(left, right.max(left));
-                                        let mut at = super::notes::Anchor { top: (y - half).max(top), bottom: (y + half).min(bottom.max(top)), center: x, above: 0.0 };
-                                        at.above = list_top.map_or(0.0, |t| (m.page.y.0 - t).max(0.0));
+                                        let at = super::notes::Anchor { top: (y - half).max(top), bottom: (y + half).min(bottom.max(top)), center: x };
                                         offer.set(Some((at, words)));
                                     }
                                 });
@@ -483,7 +477,7 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                                 // went up.
                                 let (up, down) = (pointer.get_untracked(), pressed_at.get_untracked());
                                 let (x, y) = if up.1 < down.1 { up } else { down };
-                                offer.set(Some((super::notes::Anchor { top: y - 12.0, bottom: y + 12.0, center: x, above: 0.0 }, words)));
+                                offer.set(Some((super::notes::Anchor { top: y - 12.0, bottom: y + 12.0, center: x }, words)));
                             }
                         } else {
                             // A moment later: the press on "Note" itself
