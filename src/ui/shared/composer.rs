@@ -860,7 +860,7 @@ pub(crate) fn queue_track(live: bool) -> impl IntoElement {
             } else {
                 t("Queued · sent when this turn ends").to_owned()
             };
-            let mut head = nsh_base::button()
+            let mut head = nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                 .on_press(move || {
                     if many {
                         open.update(|o| *o = !*o);
@@ -1224,7 +1224,7 @@ pub(crate) fn usage_summary() -> impl IntoElement {
         }
         Some(untracked(move || {
             let left_tone = |left: f64| if left < 10.0 { DANGER } else if left < 25.0 { WARNING } else { SUCCESS };
-            let mut shown = button()
+            let mut shown = button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                 .on_press(store::open_usage)
                 .accessibility_label(t("Usage"))
                 .flex_row()

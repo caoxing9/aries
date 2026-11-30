@@ -915,7 +915,7 @@ fn actions(repo: &str, d: &Detail, busy: Memo<bool>) -> View {
 
 /// One of the head's tabs, underlined while it is picked.
 fn tab_button(label: impl IntoReactive<SharedString>, on: impl Fn() -> bool + Copy + 'static, lead: Option<View>, on_press: impl Fn() + 'static) -> impl IntoElement {
-    nsh_base::button()
+    nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
         .on_press(on_press)
         .h(px(36.0))
         .justify_end()

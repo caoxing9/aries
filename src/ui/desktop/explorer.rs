@@ -448,7 +448,7 @@ pub(crate) fn diff_pane(path: Option<String>) -> impl IntoElement {
                 .annotations(move || annotations.get())
                 .render_add_annotation(move |r: &DiffLineRange| {
                     let r = *r;
-                    button()
+                    button().hover(|s| s.bg(highlight()))
                         .on_press(move || {
                             draft_text.set(String::new());
                             draft.set(Some(r));
@@ -521,7 +521,7 @@ pub(crate) fn diff_pane(path: Option<String>) -> impl IntoElement {
                 }),
         )
         .child(
-            button()
+            button().hover(|s| s.opacity(0.72))
                 .on_press(move || send2())
                 .accessibility_label(t("Send review"))
                 .w(px(36.0))

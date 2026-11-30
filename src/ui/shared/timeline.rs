@@ -1796,7 +1796,7 @@ fn made_previews(list: Vec<String>, shown_all: bool, all: Signal<bool>) -> View 
     }
     if list.len() > count {
         column = column.child(
-            nsh_base::button()
+            nsh_base::button().hover(|s| s.opacity(0.72))
                 .on_press(move || all.set(true))
                 .flex_row()
                 .items_center()
@@ -1829,8 +1829,13 @@ fn made_preview(path: String, here: bool) -> View {
                 .java_script_enabled(false)
                 .scrollable(false)
                 .incognito(true)
-                .w_full()
-                .h_full()
+                // Wider than the card by a scroll bar's width, so the bar
+                // macOS draws all the same is cut off at its edge.
+                .absolute()
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .right(px(-16.0))
                 .pointer_events(nsh_core::PointerEvents::None),
         )
     } else {
@@ -1858,7 +1863,7 @@ fn made_preview(path: String, here: bool) -> View {
         .overflow_hidden()
         .bg(SURFACE0())
         .child(
-            nsh_base::button()
+            nsh_base::button().hover(|s| s.opacity(0.72))
                 .on_press(move || super::file_links::open_path(&opened))
                 .accessibility_label(name.clone())
                 .child(preview),
@@ -2005,7 +2010,7 @@ fn changes_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
             }
             if !MOBILE {
                 card = card.child(
-                    nsh_base::button()
+                    nsh_base::button().hover(|s| s.opacity(0.72))
                         .on_press(store::show_changes)
                         .flex_row()
                         .items_center()
@@ -2284,7 +2289,7 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
             }
             if list.len() > MADE_SHOWN && !shown_all {
                 card = card.child(
-                    nsh_base::button()
+                    nsh_base::button().hover(|s| s.opacity(0.72))
                         .on_press(move || all.set(true))
                         .flex_row()
                         .items_center()
@@ -2636,7 +2641,7 @@ fn live_row() -> impl IntoElement {
         .pt(sp(S2))
         .pb(sp(S1))
         .child(
-            nsh_base::button()
+            nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                 .on_press(move || {
                     if has_thought.get_untracked() {
                         open.update(|o| *o = !*o);

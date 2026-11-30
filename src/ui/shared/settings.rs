@@ -76,7 +76,7 @@ pub(crate) fn appearance_sections() -> View {
                         .gap(px(6.0))
                         .child(icon_btn(Icon::Minus, Sz::Sm, t("Smaller"), || store::set_font_size(store::look().0 - 1.0)))
                         .child(
-                            nsh_base::button()
+                            nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                                 .on_press(|| store::set_font_size(store::DEFAULT_FONT_SIZE))
                                 .accessibility_label(t("Back to the default size"))
                                 .w(px(40.0))
@@ -131,7 +131,7 @@ const ACCENTS: &[u32] = &[0xc96442, 0x339cff, 0x7c5cff, 0x10a37f, 0xe5484d, 0xf5
 
 /// A round colour well; ringed when it is the one in use.
 fn swatch(color: u32, selected: bool, label: SharedString, on_press: impl Fn() + 'static) -> impl IntoElement {
-    nsh_base::button()
+    nsh_base::button().hover(|s| s.opacity(0.72))
         .on_press(on_press)
         .accessibility_label(label)
         .w(px(26.0))
@@ -220,7 +220,7 @@ fn color_control(choices: &'static [u32], current: fn() -> Option<u32>, set: fn(
     }
     // Its own: a ring of hues round its colour (or a plus, none yet).
     wells = wells.child(
-        nsh_base::button()
+        nsh_base::button().hover(|s| s.opacity(0.72))
             .on_press(move || editing.update(|e| *e = !*e))
             .accessibility_label(t("Custom color"))
             .w(px(26.0))
@@ -435,7 +435,7 @@ pub(crate) fn notifications_card() -> View {
 pub(crate) fn dictation_card() -> View {
     let recording = computed(store::recording_dictation_key);
     let key = computed(store::dictation_key);
-    let field = nsh_base::button()
+    let field = nsh_base::button().hover(|s| s.bg(highlight()))
         .on_press(move || store::record_dictation_key(!recording.get_untracked()))
         .accessibility_label(t("Dictation key"))
         .min_w(px(120.0))

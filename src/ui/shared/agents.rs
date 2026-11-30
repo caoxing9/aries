@@ -227,7 +227,7 @@ fn agent_row(
     let id = p.id.clone();
     let opened = computed(move || open.with(|o| o.as_deref() == Some(id.as_str())));
     let id = p.id.clone();
-    let summary_row = button()
+    let summary_row = button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
         .on_press(move || open.update(|o| *o = if o.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) }))
         .flex_1()
         .min_w(px(0.0))
@@ -465,7 +465,7 @@ fn accent_swatches(id: String, current: Option<u32>) -> View {
         let id = id.clone();
         let rgb = color.and_then(|c| u32::from_str_radix(&c[1..], 16).ok());
         let on = rgb == current;
-        nsh_base::button()
+        nsh_base::button().hover(|s| s.opacity(0.72))
             .on_press(move || store::patch_providers(agents::accent_patch(&id, color)))
             .accessibility_label(t(name))
             .w(px(22.0))

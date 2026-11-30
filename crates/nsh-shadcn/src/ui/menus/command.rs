@@ -62,7 +62,7 @@ const HEADING: &str = "mx-1 mt-1 px-2 py-1.5 text-xs font-medium text-muted-fore
 
 const SEPARATOR: &str = "mt-1 h-px bg-border";
 
-const ITEM: &str = "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm \
+const ITEM: &str = "relative flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 text-sm \
     outline-hidden select-none disabled:pointer-events-none disabled:opacity-50 focus:bg-accent \
     focus:text-accent-foreground mx-1 flex-col items-stretch";
 

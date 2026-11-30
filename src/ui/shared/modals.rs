@@ -1619,7 +1619,7 @@ fn import_group(
                 .hover(|st| st.bg(highlight()))
                 .child(nsh_shadcn::checkbox().checked(move || Some(all_on.get())).on_checked_change(move |on: &bool| set(toggle.clone(), *on)))
                 .child(
-                    nsh_base::button()
+                    nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
                         .on_press(move || shown.update(|s| *s = !*s))
                         .flex_1()
                         .min_w(px(0.0))
@@ -1799,7 +1799,7 @@ fn labels(workspace: String) -> View {
     let mut colors = view().flex_row().gap(px(6.0));
     for c in LABEL_COLORS {
         colors = colors.child(
-            nsh_base::button()
+            nsh_base::button().hover(|s| s.opacity(0.72))
                 .on_press(move || color.set(c.to_owned()))
                 .w(px(20.0))
                 .h(px(20.0))

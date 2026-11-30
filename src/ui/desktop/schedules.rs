@@ -1177,7 +1177,7 @@ fn glyph_tile(glyph: Icon) -> View {
 
 /// One of an automation's two pages, underlined while it is the one shown.
 fn tab_button(label: &'static str, on: impl Fn() -> bool + Copy + 'static, on_press: impl Fn() + 'static) -> impl IntoElement {
-    nsh_base::button()
+    nsh_base::button().hover(|s| s.bg(highlight())).rounded(px(R_LG))
         .on_press(on_press)
         .accessibility_label(label)
         .h(px(36.0))

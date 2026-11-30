@@ -60,14 +60,14 @@ const PLACEHOLDER: &str = "text-muted-foreground";
 const VALUE: &str = "line-clamp-1 flex items-center gap-2";
 const CHEVRON: &str = "size-4 opacity-50 text-muted-foreground";
 
-const CONTENT: &str = "relative z-50 min-w-[8rem] rounded-md border border-border bg-popover \
+const CONTENT: &str = "relative z-50 min-w-[8rem] rounded-xl border border-border bg-popover \
     text-popover-foreground shadow-md";
 
-const VIEWPORT: &str = "p-1";
+const VIEWPORT: &str = "p-1.5";
 
 const LABEL: &str = "px-2 py-1.5 text-xs text-muted-foreground";
 
-const ITEM: &str = "group relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 \
+const ITEM: &str = "group relative flex w-full cursor-default items-center gap-2 rounded-lg py-2 \
     pr-8 pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground \
     disabled:pointer-events-none disabled:opacity-50 flex-col items-stretch";
 
