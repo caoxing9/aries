@@ -27,11 +27,15 @@ pub(crate) fn bind() {
         });
         store::spawn_detached(async move {
             while let Some(heard) = rx.recv().await {
-                if !matches!(store::modal(), Some(Modal::Picture { .. })) {
+                let picture = matches!(store::modal(), Some(Modal::Picture { .. }));
+                if !picture && !matches!(store::modal(), Some(Modal::Artifacts { .. })) {
                     continue;
                 }
                 match heard {
                     Heard::Zoom(f) => store::zoom_picture(f),
+                    // Among the artifacts the arrows and the bar take the
+                    // clicks: no closing on one.
+                    Heard::Click { .. } if !picture => {}
                     Heard::Click { x, y } => {
                         let w = window();
                         // Not on the viewer's own buttons: the bar at the

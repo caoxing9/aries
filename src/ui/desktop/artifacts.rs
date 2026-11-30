@@ -84,7 +84,7 @@ pub(crate) fn artifacts_view(shown: Memo<bool>) -> View {
                 }
                 let mut page = view().px(sp(S3)).pt(sp(S1)).pb(sp(S4)).gap(sp(S1));
                 if let Some(card) = card {
-                    page = page.child(preview_card(card));
+                    page = page.child(preview_card(card, list.clone()));
                 }
                 let mut day = String::new();
                 for artifact in list {
@@ -138,9 +138,12 @@ fn kind_chips(list: &[Artifact], now: Option<String>) -> View {
 }
 
 /// The one picked: a picture shown, else its kind; its name, size and
-/// time; and what can be done with it.
-fn preview_card(artifact: Artifact) -> impl IntoElement {
+/// time; and what can be done with it. Its picture (or its expand
+/// button) shows it large among `list`, the arrows stepping through them.
+fn preview_card(artifact: Artifact, list: Vec<Artifact>) -> impl IntoElement {
     let here = store::on_this_mac();
+    let (large, large_path) = (list.clone(), artifact.path.clone());
+    let open_large = move || store::view_artifacts(large.clone(), &large_path);
     let media = if artifact.kind == "image" && here {
         view()
             .h(px(170.0))
@@ -183,9 +186,10 @@ fn preview_card(artifact: Artifact) -> impl IntoElement {
             .child(wide(t("Show in Finder"), Icon::FolderOpen, false, Box::new(move || store::reveal_path(&reveal))));
     }
     let page = artifact.kind == "page" && here;
+    let press_media = open_large.clone();
     card()
         .mb(sp(S2))
-        .child(media)
+        .child(nsh_base::button().on_press(move || press_media()).accessibility_label(t("Preview large")).child(media))
         .child(
             view()
                 .p(sp(S3))
@@ -196,7 +200,8 @@ fn preview_card(artifact: Artifact) -> impl IntoElement {
                         .items_center()
                         .gap(sp(S2))
                         .child(text(artifact.name.clone()).text_size(tx(TEXT_BASE)).font_weight(FontWeight(600)).number_of_lines(1).flex_1())
-                        .when(page, |v| v.child(icon_btn(Icon::ExternalLink, Sz::Sm, t("Open"), move || store::open_artifact(&opened)))),
+                        .when(page, |v| v.child(icon_btn(Icon::ExternalLink, Sz::Sm, t("Open"), move || store::open_artifact(&opened))))
+                        .child(icon_btn(Icon::Maximize2, Sz::Sm, t("Preview large"), open_large)),
                 )
                 .child(text(meta).text_size(tx(TEXT_XS)).text_color(FG_MUTED()))
                 .child(actions)
@@ -303,4 +308,141 @@ fn size(bytes: u64) -> String {
     } else {
         format!("{} KB", bytes.div_ceil(1024).max(1))
     }
+}
+
+/// The files a conversation made, large, over the whole window
+/// (`Modal::Artifacts`): the one at `at` of `list`, its name and place
+/// among them over it, arrows (and ← →) to the ones beside it, Escape or
+/// the cross to close. A picture zooms and turns as a message's does.
+pub(crate) fn viewer(list: Vec<Artifact>, at: usize) -> AnyElement {
+    let Some(artifact) = list.get(at).cloned() else { return view().into_element() };
+    let count = list.len();
+    on_key("left", |_| store::step_artifact(-1));
+    on_key("right", |_| store::step_artifact(1));
+    let white = AdaptiveColor::rgb(0xffffff, 0xffffff);
+    let dark = |o: f32| AdaptiveColor::rgb(0x000000, 0x000000).opacity(o);
+    let round = move |glyph: Icon, label: &'static str, enabled: bool, size: f32, press: Box<dyn Fn()>| {
+        nsh_base::button()
+            .on_press(move || {
+                if enabled {
+                    press();
+                }
+            })
+            .accessibility_label(label)
+            .w(px(size))
+            .h(px(size))
+            .rounded(px(R_FULL))
+            .items_center()
+            .justify_center()
+            .bg(dark(0.45))
+            .opacity(if enabled { 1.0_f32 } else { 0.3 })
+            .hover(move |s| s.bg(dark(0.7)))
+            .child(icon(glyph, size * 0.45).text_color(white))
+    };
+    // A side's arrow, at the middle of its edge.
+    let side = move |left: bool| {
+        let (glyph, label, by) = if left { (Icon::ChevronLeft, t("Previous"), -1) } else { (Icon::ChevronRight, t("Next file"), 1) };
+        let enabled = if left { at > 0 } else { at + 1 < count };
+        let edge = view().absolute().top(px(0.0)).bottom(px(0.0)).justify_center().pointer_events(nsh_core::PointerEvents::BoxNone);
+        let edge = if left { edge.left(sp(S4)) } else { edge.right(sp(S4)) };
+        edge.child(round(glyph, label, enabled, 40.0, Box::new(move || store::step_artifact(by))))
+    };
+    let mut actions = view().flex_row().items_center().gap(sp(S2));
+    if store::on_this_mac() {
+        let (attach, reveal) = (artifact.path.clone(), artifact.path.clone());
+        actions = actions
+            .child(round(Icon::Plus, t("Attach to message"), true, 32.0, Box::new(move || {
+                crate::ui::shared::composer::dropped(&[format!("file://{attach}")]);
+                store::close_modal();
+            })))
+            .child(round(Icon::FolderOpen, t("Show in Finder"), true, 32.0, Box::new(move || store::reveal_path(&reveal))));
+    }
+    actions = actions.child(round(Icon::X, t("Close"), true, 32.0, Box::new(store::close_modal)));
+    let bar = view()
+        .absolute()
+        .top(sp(S4))
+        .left(sp(S4))
+        .right(sp(S4))
+        .flex_row()
+        .items_center()
+        .gap(sp(S3))
+        .pointer_events(nsh_core::PointerEvents::BoxNone)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .px(sp(S3))
+                .h(px(32.0))
+                .rounded(px(R_FULL))
+                .bg(dark(0.45))
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .child(text(artifact.name.clone()).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(white).number_of_lines(1).flex_shrink(1.0))
+                .when(count > 1, |v| v.child(text(format!("{} / {count}", at + 1)).text_size(tx(TEXT_XS)).font_family(mono_font).text_color(white.opacity(0.7)))),
+        )
+        .child(view().flex_1())
+        .child(actions);
+    view()
+        .flex_1()
+        .child(shown(&artifact))
+        .child(bar)
+        .when(count > 1, |v| v.child(side(true)).child(side(false)))
+        .into_element()
+}
+
+/// `artifact` as it is: a picture to zoom; on this Mac a page, a PDF or a
+/// video drawn from its file, anything else its kind and its app; on
+/// another computer, fetched as the explorer's files are.
+fn shown(artifact: &Artifact) -> AnyElement {
+    let path = artifact.path.clone();
+    let here = store::on_this_mac();
+    if artifact.kind == "image" && here {
+        return crate::ui::shared::modals::desktop_picture(format!("file://{path}"));
+    }
+    let ext = artifact.extension.trim_start_matches('.').to_ascii_lowercase();
+    let inner: AnyElement = if !here {
+        crate::ui::shared::preview::file_preview(path).into_element()
+    } else if artifact.kind == "page" || matches!(ext.as_str(), "html" | "htm") {
+        // Its own page, scripts off as every preview's.
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                use base64::Engine as _;
+                let url = format!("data:text/html;charset=utf-8;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+                web_view(url).java_script_enabled(false).incognito(true).flex_1().into_element()
+            }
+            Err(e) => kind_only(artifact, Some(e.to_string())),
+        }
+    } else if ext == "pdf" && cfg!(any(target_os = "macos", target_os = "ios")) {
+        native(crate::platform::PDF_VIEW).prop("path", nsh_core::JsonValue::String(path)).flex_1().into_element()
+    } else if artifact.kind == "video" {
+        video(crate::ui::shared::preview::file_url(std::path::Path::new(&path))).flex_1().into_element()
+    } else {
+        kind_only(artifact, None)
+    };
+    // In a sheet of the page's colour, the arrows' room on either side.
+    view()
+        .flex_1()
+        .bg(AdaptiveColor::rgb(0x000000, 0x000000).opacity(0.55))
+        .pt(px(64.0))
+        .pb(sp(S6))
+        .px(px(72.0))
+        .child(view().flex_1().rounded(px(R_LG)).overflow_hidden().bg(SURFACE0()).child(inner))
+        .into_element()
+}
+
+/// A file this preview does not draw: its kind, its name, why, and its app.
+fn kind_only(artifact: &Artifact, why: Option<String>) -> AnyElement {
+    let opened = artifact.path.clone();
+    view()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(sp(S3))
+        .p(sp(S6))
+        .child(text(badge(artifact)).text_size(px(28.0)).font_weight(FontWeight(700)).font_family(mono_font).text_color(FG_MUTED()))
+        .child(text(artifact.name.clone()).text_size(tx(TEXT_BASE)).text_color(FG()).text_center())
+        .child(text(why.unwrap_or_else(|| t("This file can't be shown here").to_owned())).text_size(tx(TEXT_SM)).text_color(FG_MUTED()).text_center())
+        .child(btn(t("Open in its app"), Variant::Secondary, Sz::Md, None, move || store::open_artifact(&opened)))
+        .into_element()
 }

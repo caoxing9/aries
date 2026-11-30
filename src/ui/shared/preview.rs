@@ -143,7 +143,7 @@ fn temp_copy(path: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
 }
 
 /// `file://` and the path, percent-encoded (spaces, CJK names).
-fn file_url(file: &std::path::Path) -> String {
+pub(crate) fn file_url(file: &std::path::Path) -> String {
     let mut url = String::from("file://");
     for b in file.to_string_lossy().bytes() {
         match b {
