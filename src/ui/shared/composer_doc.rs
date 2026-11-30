@@ -494,6 +494,27 @@ fn new_session(key: &str, text: &str) -> EditorSession {
         // keymap runs inside the editor's key handling, so the send waits
         // for the next turn rather than editing the session under it.
         let target = target_of(key).to_owned();
+        // Shift+Cmd+Enter sends it the other way from the setting while the
+        // agent works (as Lody's): queued where Return steers.
+        let other = target.clone();
+        let agent = key.starts_with("agent:");
+        bindings.push((
+            "Mod-Shift-Enter".into(),
+            command(move |_, dispatch| {
+                if dispatch.is_some() {
+                    let target = other.clone();
+                    set_timeout(Duration::ZERO, move || {
+                        if let Some(submit) = SUBMITS.with_borrow(|m| m.get(&target).cloned()) {
+                            if agent {
+                                crate::store::send_next_inverted();
+                            }
+                            submit();
+                        }
+                    });
+                }
+                true
+            }),
+        ));
         bindings.push((
             "Enter".into(),
             command(move |_, dispatch| {

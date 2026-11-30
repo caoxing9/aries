@@ -6573,6 +6573,16 @@ pub(crate) fn send_next_as(behavior: SendBehavior) {
     SEND_NEXT_AS.set(Some(behavior));
 }
 
+/// Sends the next message the other way from the setting (Shift+Cmd+Enter,
+/// as Lody's): queued where Return steers or interrupts, into the turn
+/// where Return queues.
+pub(crate) fn send_next_inverted() {
+    send_next_as(match settings().send_behavior {
+        SendBehavior::Steer | SendBehavior::Interrupt => SendBehavior::Queue,
+        SendBehavior::Queue => SendBehavior::Steer,
+    });
+}
+
 pub(crate) fn send_message(text: &str) -> bool {
     let text = text.trim();
     let Some(agent) = selected_agent() else { return false };
@@ -7215,6 +7225,11 @@ thread_local! {
     static TIMELINE_FILLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The list's height as last seen.
     static TIMELINE_HEIGHT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The conversation's list, while one is shown.
+pub(crate) fn timeline_list() -> Option<ElementRef> {
+    TIMELINE_LIST.with_borrow(Clone::clone)
 }
 
 pub(crate) fn set_timeline_list(list: ElementRef) {

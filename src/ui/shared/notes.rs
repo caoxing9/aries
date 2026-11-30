@@ -26,18 +26,19 @@ pub(crate) struct Anchor {
     pub(crate) top: f32,
     pub(crate) bottom: f32,
     pub(crate) center: f32,
+    /// How far over the reply's top what goes over the words may reach
+    /// and still be seen (the shown part of the conversation over it).
+    pub(crate) above: f32,
 }
 
 impl Anchor {
-    pub(crate) fn of(b: Bounds<Points>) -> Self {
-        Anchor { top: b.origin.y.0, bottom: b.origin.y.0 + b.size.height.0, center: b.origin.x.0 + b.size.width.0 / 2.0 }
-    }
-
     /// The top of a box `h` tall that goes over the words, clear of them,
-    /// or under them where there is no room above.
+    /// or under them where there is no room above (words on a reply's
+    /// first line go over it while the conversation shows room there:
+    /// under them, at the conversation's end, the composer covers it).
     fn top_for(&self, h: f32) -> f32 {
         let above = self.top - h - GAP;
-        if above >= 0.0 { above } else { self.bottom + GAP }
+        if above >= -self.above { above } else { self.bottom + GAP }
     }
 }
 
@@ -285,6 +286,10 @@ pub(crate) fn selection_layer(chosen: Signal<Chosen>, open: Signal<Chosen>) -> i
     let left_in = move |center: f32, w: f32| (center - w / 2.0).min(width.get() - w).max(0.0);
     view()
         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
+        // Not the reply's words: in the list's one selectable area its
+        // words ("Quote") would come after the whole reply, and a drag
+        // passing over the pill chose all of the reply down to its end.
+        .select_none()
         .absolute()
         .top(px(0.0))
         .left(px(0.0))

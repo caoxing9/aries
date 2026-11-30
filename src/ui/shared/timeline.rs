@@ -125,10 +125,9 @@ pub(crate) fn timeline() -> impl IntoElement {
             // a selection runs from reply to reply, as on a web page (each
             // reply its own area stopped it at the reply's edge).
             view().flex_1().opacity(move || if settled.get() { 1.0_f32 } else { 0.0 }).transition_opacity().when(!MOBILE, |v| {
-                v.selectable(true)
-                    .on_text_selection_change(list_chosen)
-                    .on_mouse_move(list_pointer)
-                    .on_mouse_up(|_: &MouseEvent| global::<ListDragging>().set(ListDragging(false)))
+                // (Its pointer is watched by the whole pane, `pane_pointer`:
+                // a drag may be let go over the composer.)
+                v.selectable(true).on_text_selection_change(list_chosen)
             }).child(virtual_list(move || rows.with(Vec::len), move |at: Position| row(at, rows, running))
                 // On the phone, a drag down the conversation takes the
                 // keyboard with it, as Messages does.
@@ -421,17 +420,19 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                     // Where the press that chose them began: the pointer
                     // as it last moved with no button down.
                     let pressed_at = signal((0.0_f32, 0.0_f32));
-                    // Where this reply stands on the page (the pointer's
-                    // page position less its own): what puts a selection's
-                    // page box in the reply's coordinates.
-                    let origin = signal(None::<(f32, f32)>);
+                    // The reply itself: where it stands on the page, measured
+                    // as the pill shows, puts a selection's page box in its
+                    // coordinates (the pointer's last position here went
+                    // stale once the list scrolled or the drag left it).
+                    let me = element_ref();
                     // On the desktop the words are chosen in the list's one
-                    // area: they are this reply's while the pointer is on it
-                    // (where a selection is let go).
+                    // area: they are the reply's the press that chose them
+                    // began on, wherever the drag went and was let go.
                     if !MOBILE {
                         effect(move || {
                             let all = global::<ListChosen>().with(|c| c.0.clone());
-                            let here = hover.get_untracked() || all.words.trim().is_empty() || all.cleared.is_some();
+                            let mine = index.get_untracked().is_some() && global::<ListOwner>().get_untracked().0 == index.get_untracked();
+                            let here = mine || all.words.trim().is_empty() || all.cleared.is_some();
                             chosen.set(if here { all } else { Chosen::default() });
                         });
                     }
@@ -447,23 +448,43 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                             return;
                         }
                         if c.cleared.is_none() && !c.words.trim().is_empty() {
-                            let anchor = match (c.page, origin.get_untracked()) {
-                                (Some(b), Some((x, y))) => {
-                                    let mut b = b;
-                                    b.origin.x.0 -= x;
-                                    b.origin.y.0 -= y;
-                                    super::notes::Anchor::of(b)
-                                }
+                            let words = c.words.trim().to_owned();
+                            if let Some(b) = c.page {
+                                let me = me.clone();
+                                spawn(async move {
+                                    let Some(m) = me.measure().await else { return };
+                                    // The shown conversation's top: room over the reply.
+                                    let list_top = match store::timeline_list() {
+                                        Some(l) => l.measure().await.map(|l| l.page.y.0),
+                                        None => None,
+                                    };
+                                    // Still what is chosen (not let go meanwhile).
+                                    if chosen.with_untracked(|n| n.cleared.is_none() && n.words.trim() == words) {
+                                        let mut b = b;
+                                        b.origin.x.0 -= m.page.x.0;
+                                        b.origin.y.0 -= m.page.y.0;
+                                        // By where the pointer let go (the drag's
+                                        // end, where the hand is), on its line,
+                                        // kept within the words chosen.
+                                        let (px, py) = PANE_POINTER.get();
+                                        let (top, bottom) = (b.origin.y.0, b.origin.y.0 + b.size.height.0);
+                                        let (left, right) = (b.origin.x.0, b.origin.x.0 + b.size.width.0);
+                                        let half = 12.0;
+                                        let y = (py - m.page.y.0).clamp(top + half, (bottom - half).max(top + half));
+                                        let x = (px - m.page.x.0).clamp(left, right.max(left));
+                                        let mut at = super::notes::Anchor { top: (y - half).max(top), bottom: (y + half).min(bottom.max(top)), center: x, above: 0.0 };
+                                        at.above = list_top.map_or(0.0, |t| (m.page.y.0 - t).max(0.0));
+                                        offer.set(Some((at, words)));
+                                    }
+                                });
+                            } else {
                                 // Where the platform does not place them: the
                                 // line the drag began on, or let go on if it
                                 // went up.
-                                _ => {
-                                    let (up, down) = (pointer.get_untracked(), pressed_at.get_untracked());
-                                    let (x, y) = if up.1 < down.1 { up } else { down };
-                                    super::notes::Anchor { top: y - 12.0, bottom: y + 12.0, center: x }
-                                }
-                            };
-                            offer.set(Some((anchor, c.words.trim().to_owned())));
+                                let (up, down) = (pointer.get_untracked(), pressed_at.get_untracked());
+                                let (x, y) = if up.1 < down.1 { up } else { down };
+                                offer.set(Some((super::notes::Anchor { top: y - 12.0, bottom: y + 12.0, center: x, above: 0.0 }, words)));
+                            }
                         } else {
                             // A moment later: the press on "Note" itself
                             // lets the words go first.
@@ -508,14 +529,25 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                     // else is often one): while it is written it is one piece.
                     let pieces = computed(move || if streaming.get() { Vec::new() } else { quote_pieces(&text_of()) });
                     view()
+                        .element_ref(&me)
                         .on_mouse_enter(move |_: &MouseEvent| hover.set(true))
-                        .on_mouse_leave(move |_: &MouseEvent| hover.set(false))
+                        .on_mouse_leave(move |e: &MouseEvent| {
+                            hover.set(false);
+                            // Left with no button down: a press elsewhere is not
+                            // this reply's (left mid-drag, the drag still is).
+                            if e.pressed_button.is_none() && global::<ListOwner>().get_untracked().0 == index.get_untracked() {
+                                global::<ListOwner>().set(ListOwner(None));
+                            }
+                        })
                         .on_mouse_move(move |e: &MouseEvent| {
                             let at = (e.position.x.0, e.position.y.0);
                             pointer.set(at);
-                            origin.set(Some((e.page_position.x.0 - at.0, e.page_position.y.0 - at.1)));
                             if e.pressed_button.is_none() {
                                 pressed_at.set(at);
+                                let i = index.get_untracked();
+                                if global::<ListOwner>().get_untracked().0 != i {
+                                    global::<ListOwner>().set(ListOwner(i));
+                                }
                             }
                         })
                         .child(copy_area_choosing(chosen, dynamic(move || {
@@ -559,7 +591,10 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                                 .child(reply_actions(item, text_of, chosen, computed(move || !streaming.get() && hover.get())))
                                 .child(view().flex_1())
                                 // Pressed: the turn's trace (DSH Go's 本轮轨迹).
-                                .child(when(move || !streaming.get() && !stats.with(String::is_empty), move || {
+                                // Not quietly: there the turn is one line already,
+                                // and its trace under a later reply reads as that
+                                // reply's.
+                                .child(when(move || !streaming.get() && !stats.with(String::is_empty) && store::tool_display() != crate::fold::ToolDisplay::Quiet, move || {
                                     let trigger = view()
                                         .flex_row()
                                         .items_center()
@@ -915,12 +950,32 @@ mod quote_tests {
 #[derive(Clone, Copy, Default, PartialEq)]
 struct ListDragging(bool);
 
-/// The list's pointer: a move with a button down begins a drag, one with
-/// none (let go outside the list) ends it.
-fn list_pointer(e: &MouseEvent) {
+/// The reply under the pointer with no button down: the one a press
+/// there chooses words in, so they stay its own however far the drag goes.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct ListOwner(Option<usize>);
+
+/// The agent pane's pointer (the list, the composer, all of it): a move
+/// with a button down begins a drag, one with none or a release (over the
+/// list or not) ends it.
+pub(crate) fn pane_pointer(e: &MouseEvent) {
+    PANE_POINTER.set((e.page_position.x.0, e.page_position.y.0));
     let held = e.pressed_button.is_some();
     if global::<ListDragging>().get_untracked().0 != held {
         global::<ListDragging>().set(ListDragging(held));
+    }
+}
+
+thread_local! {
+    /// Where the pointer last was over the agent pane, on the page: where
+    /// a drag choosing words was let go, for the pill to be by it.
+    static PANE_POINTER: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+pub(crate) fn pane_let_go(e: &MouseEvent) {
+    PANE_POINTER.set((e.page_position.x.0, e.page_position.y.0));
+    if global::<ListDragging>().get_untracked().0 {
+        global::<ListDragging>().set(ListDragging(false));
     }
 }
 
@@ -1598,7 +1653,7 @@ fn group_row(group: Memo<Option<Group>>) -> impl IntoElement {
             Some(untracked(move || {
                 let mut end = view().flex_row().items_center().gap(sp(S2)).flex_shrink_0();
                 if failed > 0 {
-                    end = end.child(count_chip(Icon::X, failed, DANGER_MUTED));
+                    end = end.child(count_chip(Icon::X, failed, FG_FAINT()));
                 }
                 if running {
                     end = end.child(status_dot(|| Status::Running));
@@ -1615,7 +1670,9 @@ fn work_row(work: Memo<Option<Group>>) -> impl IntoElement {
     let live = computed(move || work.with(|w| w.as_ref().is_some_and(|w| w.live)));
     view().child(dynamic(move || {
         let live = live.get();
-        Some(untracked(move || if live { view().into_element() } else { work_line(work).into_element() }))
+        // While it goes on, what the agent does now (the capsule's line,
+        // there over the composer in the full display).
+        Some(untracked(move || if live { super::activity::doing_now().h(px(28.0)).into_element() } else { work_line(work).into_element() }))
     }))
 }
 
@@ -1661,7 +1718,7 @@ fn work_line(work: Memo<Option<Group>>) -> impl IntoElement {
         .child(dynamic(move || {
             let bad = failed.get();
             Some(untracked(move || {
-                icon(if bad { Icon::CircleAlert } else { Icon::CircleCheck }, 14.0).text_color(if bad { DANGER_MUTED } else { FG_FAINT() }).into_element()
+                icon(if bad { Icon::CircleAlert } else { Icon::CircleCheck }, 14.0).text_color(FG_FAINT()).into_element()
             }))
         }))
         .child(text(words).text_size(tx(TEXT_SM)).text_color(FG_MUTED()).number_of_lines(1).flex_shrink(1.0).group_hover(|s| s.text_color(FG())))
@@ -1676,6 +1733,53 @@ fn work_line(work: Memo<Option<Group>>) -> impl IntoElement {
 
 /// How many files a turn's card lists before "N more".
 const CHANGES_SHOWN: usize = 5;
+
+/// What a turn made, quietly: "Made 4 files" (no glyph) and a chip of each (its
+/// picture or icon, its name), wrapping; a press opens it.
+fn made_line(list: Vec<String>) -> View {
+    let title = if list.len() == 1 { t("Made 1 file").to_owned() } else { tf("Made {} files", &[&list.len().to_string()]) };
+    let here = store::on_this_mac();
+    let mut line = view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(sp(S2))
+        .child(text(title).text_size(tx(TEXT_SM)).text_color(FG_MUTED()));
+    for path in list {
+        let name = path.rsplit_once('/').map_or(path.clone(), |(_, n)| n.to_owned());
+        let (glyph, tone, _) = file_kind(&name);
+        let mut tile = view().w(px(16.0)).h(px(16.0)).rounded(px(4.0)).overflow_hidden().items_center().justify_center().child(icon(glyph, 13.0).text_color(tone));
+        if here && glyph == Icon::Image && path.starts_with('/') {
+            tile = tile.child(
+                image(SharedString::from(format!("file://{path}")))
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .object_fit(nsh_core::ResizeMode::Cover),
+            );
+        }
+        let open = path.clone();
+        line = line.child(
+            nsh_base::button()
+                .on_press(move || super::file_links::open_path(&open))
+                .accessibility_label(name.clone())
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(26.0))
+                .px(sp(S2))
+                .rounded(px(R_LG))
+                .border_1()
+                .border_color(BORDER())
+                .hover(|s| s.bg(highlight()))
+                .child(tile)
+                .child(text(name).text_size(tx(TEXT_XS)).text_color(FG()).number_of_lines(1)),
+        );
+    }
+    line
+}
 
 /// What a finished turn changed, under its reply: each file with the lines
 /// it gained and lost; on the desktop, the changes a press away.
@@ -1879,13 +1983,13 @@ fn turn_trace(reply: usize) -> View {
             );
         }
         if tally.failed > 0 {
-            chips = chips.child(text(tf("{} failed", &[&tally.failed.to_string()])).text_size(tx(TEXT_XS)).text_color(DANGER).h(px(22.0)));
+            chips = chips.child(text(tf("{} failed", &[&tally.failed.to_string()])).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).h(px(22.0)));
         }
         card = card.child(chips);
     }
     let mut list = view().gap(px(1.0));
     let n = steps.len();
-    for (kind, verb, what, when, failed) in steps.into_iter().take(TRACE_SHOWN) {
+    for (kind, verb, what, when, _) in steps.into_iter().take(TRACE_SHOWN) {
         list = list.child(
             view()
                 .flex_row()
@@ -1894,8 +1998,8 @@ fn turn_trace(reply: usize) -> View {
                 .h(px(24.0))
                 .child(text(when).text_size(tx(TEXT_XS)).font_family(mono_font).tabular_nums().text_color(FG_FAINT()).w(px(40.0)))
                 .child(tool_glyph(&kind, "", 16.0))
-                .child(text(verb).text_size(tx(TEXT_XS)).text_color(if failed { DANGER } else { FG_MUTED() }).flex_shrink_0())
-                .child(text(what).text_size(tx(TEXT_XS)).font_family(mono_font).text_color(if failed { DANGER } else { FG_FAINT() }).number_of_lines(1).flex_1()),
+                .child(text(verb).text_size(tx(TEXT_XS)).text_color(FG_MUTED()).flex_shrink_0())
+                .child(text(what).text_size(tx(TEXT_XS)).font_family(mono_font).text_color(FG_FAINT()).number_of_lines(1).flex_1()),
         );
     }
     if n > TRACE_SHOWN {
@@ -1934,6 +2038,10 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
     let all = signal(false);
     view().mb(sp(S1)).child(dynamic(move || {
         let list = files.get();
+        // Quietly, one line of the files' chips, not a card of rows.
+        if store::tool_display() == crate::fold::ToolDisplay::Quiet {
+            return Some(untracked(move || made_line(list).into_element()));
+        }
         let shown_all = all.get();
         Some(untracked(move || {
             let title = if list.len() == 1 { t("Made 1 file").to_owned() } else { tf("Made {} files", &[&list.len().to_string()]) };
@@ -2066,7 +2174,6 @@ fn tool_row(item: Memo<Option<Item>>) -> impl IntoElement {
         _ => String::new(),
     });
     let open = computed(move || !MOBILE && call.with(|c| global::<OpenTools>().with(|o| o.0.contains(c))));
-    let failed = computed(move || tool.with(|(_, _, s, _)| s == "failed"));
     // An edit's lines gained and lost, once it is done.
     let counted = computed(move || match item.get() {
         Some(it @ Item::Tool { .. }) => crate::fold::changes(std::slice::from_ref(&it)).first().map(|c| (c.added, c.removed)),
@@ -2151,7 +2258,7 @@ fn tool_row(item: Memo<Option<Item>>) -> impl IntoElement {
             text(move || tool.with(|(_, k, _, s)| crate::fold::target_shown(k, s)))
                 .text_size(tx(TEXT_CODE))
                 .font_family(mono_font)
-                .text_color(move || if failed.get() { DANGER } else { FG_FAINT() })
+                .text_color(FG_FAINT())
                 .number_of_lines(1)
                 .flex_1(),
         )
@@ -2177,7 +2284,7 @@ fn tool_row(item: Memo<Option<Item>>) -> impl IntoElement {
             let lines = counted.get();
             Some(untracked(move || match status.as_str() {
                 "running" => spinner(14.0).into_element(),
-                "failed" => icon(Icon::X, 14.0).text_color(DANGER).into_element(),
+                "failed" => icon(Icon::X, 14.0).text_color(FG_FAINT()).into_element(),
                 "canceled" => icon(Icon::CircleX, 14.0).text_color(FG_FAINT()).into_element(),
                 _ => match lines {
                     Some((added, removed)) if added + removed > 0 => view()

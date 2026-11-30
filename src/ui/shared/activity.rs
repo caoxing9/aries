@@ -113,12 +113,27 @@ pub(crate) fn bar() -> impl IntoElement {
         // The pet's room over the capsule (or the composer).
         .child(when(shown, move || view().flex_row().items_end().h(px(ROOM)).child(pet(agent, running))))
         .child(dynamic(move || {
-            if !running.get() {
+            // Quietly, what it does now is the conversation's own line
+            // (`doing_line` in its work row), not a capsule here.
+            if !running.get() || store::tool_display() == crate::fold::ToolDisplay::Quiet {
                 return None;
             }
             let id = id.get_untracked().unwrap_or_default();
-            Some(untracked(move || view().pb(px(STRIP_GAP)).child(doing_line(agent, id)).into_element()))
+            Some(untracked(move || view().pb(px(STRIP_GAP)).child(capsule(doing_line(agent, id))).into_element()))
         }))
+}
+
+/// The capsule around [`doing_line`] over the composer.
+fn capsule(line: View) -> View {
+    glass(view()).rounded(px(R_FULL)).h(px(STRIP_H)).px(px(14.0)).flex_row().items_center().child(line.flex_1())
+}
+
+/// What the selected agent does now, one line of words, for the
+/// conversation's work row while its turn goes on (quietly).
+pub(crate) fn doing_now() -> View {
+    let agent = computed(store::selected_agent);
+    let id = store::selected_id().unwrap_or_default();
+    doing_line(agent, id)
 }
 
 /// What the agent does now, one line of words.
@@ -169,10 +184,7 @@ fn doing_line(agent: Memo<Option<crate::daemon::Agent>>, id: String) -> View {
     // Waiting for the user: in the warning's color, as DSH Go's.
     let waiting = computed(move || agent.with(|a| a.as_ref().is_some_and(|a| !a.pending.is_empty())));
     let tone = move || if waiting.get() { WARNING } else { FG() };
-    glass(view())
-        .rounded(px(R_FULL))
-        .h(px(STRIP_H))
-        .px(px(14.0))
+    view()
         .flex_row()
         .items_center()
         .gap(sp(S2))
