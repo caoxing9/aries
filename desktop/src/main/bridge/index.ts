@@ -135,7 +135,7 @@ function state(): HostsState {
   }
   const spaceViews: HostView[] = file.hosts
     .filter((h) => spaceHomeOf(h.url) !== null)
-    .map((h) => ({ id: h.id, name: hostLabel(h), kind: 'space', detail: detailOf(h), current: h.id === current, running: running(spaceHomeOf(h.url)!) }))
+    .map((h) => ({ id: h.id, name: hostLabel(h), kind: 'space', detail: detailOf(h), current: h.id === current, running: running(spaceHomeOf(h.url)!), home: spaceHomeOf(h.url)! }))
   const others: HostView[] = file.hosts
     .filter((h) => spaceHomeOf(h.url) === null)
     .map((h) => ({ id: h.id, name: hostLabel(h), kind: hostKind(h) as 'paired' | 'address', detail: detailOf(h), current: h.id === current }))

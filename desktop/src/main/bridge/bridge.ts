@@ -28,6 +28,7 @@ import { deviceName, lanIp, tailscaleIp } from './net'
 import * as pictures from './pictures'
 import { eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
 import { Socket, TimeoutError } from './socket'
+import { localUsage, spaceOver, spaceSpend } from '../usageScan'
 
 /** A device paired through the LAN, with a token of its own. */
 export interface Device {
@@ -703,6 +704,13 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
    * `answered`: not for the service.
    */
   private ownAnswer(text: string, toPhone: (f: Frame) => void, pairing: string, space: string | null, folder: string | null): 'answered' | 'pass' {
+    // A shared space past its monthly cap takes no message and starts no
+    // conversation from a device (`usageScan.ts`); reading stays.
+    const capped = cappedRefusal(text, space)
+    if (capped) {
+      toPhone(capped)
+      return 'answered'
+    }
     // A device kept to a folder asks for nothing outside it.
     if (folder) {
       const refusal = folderScope.refuse(text, folder)
@@ -725,8 +733,11 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const field = (k: string) => str(v[k]) ?? ''
     switch (v.type) {
       case 'sophon_usage_request':
-        // This computer's session-log statistics: not read by this app yet.
-        toPhone(JSON.stringify({ type: 'sophon_usage' }))
+        // This computer's session-log statistics, for a phone (which has no logs).
+        void localUsage().then(
+          (report) => toPhone(JSON.stringify({ type: 'sophon_usage', report })),
+          () => toPhone(JSON.stringify({ type: 'sophon_usage' })),
+        )
         return 'answered'
       case 'sophon_github_request':
         toPhone(JSON.stringify({ type: 'sophon_github', key: field('key'), ok: false, error: 'GitHub through this computer is not available in this version of Sophon' }))
@@ -747,6 +758,29 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'pass'
     }
   }
+}
+
+/**
+ * The answer to a device's request a capped space does not take: sending a
+ * message or starting a conversation in shared space `home` past its monthly
+ * cap, as the service's own errors come (an `rpc_error` with the request's
+ * id). `null`: it passes.
+ */
+export function cappedRefusal(text: string, home: string | null): string | null {
+  if (!(text.includes('send_agent_message_request') || text.includes('create_agent_request')) || !spaceOver(home)) return null
+  let v: unknown
+  try {
+    v = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const message = isObject(v) && isObject(v.message) ? v.message : null
+  if (!message || (message.type !== 'send_agent_message_request' && message.type !== 'create_agent_request')) return null
+  const s = home ? spaceSpend(home) : undefined
+  const error = s
+    ? `This space has used its monthly limit ($${s.spent.toFixed(2)} of $${s.cap.toFixed(2)}). Ask its owner to raise it, or wait for next month.`
+    : 'This space has used its monthly limit.'
+  return JSON.stringify({ type: 'session', message: { type: 'rpc_error', payload: { requestId: message.requestId ?? null, error } } })
 }
 
 export { TimeoutError }

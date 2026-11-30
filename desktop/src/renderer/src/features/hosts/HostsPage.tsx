@@ -2,6 +2,7 @@
 // that reach it, the spaces on it, and the computers this app connects to.
 
 import {
+  Activity,
   Cable,
   Check,
   Copy,
@@ -34,6 +35,8 @@ import type { ConnectionView, DeviceView, HostView, PairingView } from '../../..
 import { AddHostDialog, ConfirmDialog, Segmented } from './dialogs'
 import { NO_SPACES, refreshDevices, refreshHosts, useHosts } from './store'
 import { Input } from '@/components/ui/input'
+import { t } from '@/i18n'
+import { capWords, SpaceCapDialog, useSpaceLimitsLive } from './spaceLimits'
 
 const api = () => window.sophon.hosts
 
@@ -255,9 +258,11 @@ function Devices() {
 
 // ------------------------------------------------------- spaces and hosts
 
-function HostRow({ host, onRename, onRemove }: { host: HostView; onRename: () => void; onRemove?: () => void }) {
+function HostRow({ host, onRename, onRemove, onCap }: { host: HostView; onRename: () => void; onRemove?: () => void; onCap?: () => void }) {
+  const limits = useSpaceLimitsLive()
   const icon = host.kind === 'mac' ? <Laptop /> : host.kind === 'space' ? <Folder /> : host.kind === 'paired' ? <Link2 /> : <Server />
-  const detail = host.kind === 'space' ? `${host.detail} · ${host.running ? 'Running' : 'Stopped'}` : host.detail
+  const detail =
+    host.kind === 'space' ? [host.detail, host.running ? 'Running' : 'Stopped', ...capWords(limits, host.home)].join(' · ') : host.detail
   return (
     <Row icon={icon} title={host.name} detail={detail}>
       {host.current ? (
@@ -281,6 +286,12 @@ function HostRow({ host, onRename, onRemove }: { host: HostView; onRename: () =>
             <Pencil />
             Rename…
           </DropdownMenuItem>
+          {onCap && (
+            <DropdownMenuItem onSelect={onCap}>
+              <Activity />
+              {t('Monthly limit')}
+            </DropdownMenuItem>
+          )}
           {onRemove && (
             <>
               <DropdownMenuSeparator />
@@ -302,6 +313,7 @@ function Hosts() {
   const [renaming, setRenaming] = useState<HostView | null>(null)
   const [removing, setRemoving] = useState<HostView | null>(null)
   const [creating, setCreating] = useState(false)
+  const [capping, setCapping] = useState<HostView | null>(null)
   if (!state) return null
   const remove = (h: HostView) => (h.kind === 'space' ? setRemoving(h) : void api().remove(h.id!))
   return (
@@ -317,7 +329,13 @@ function Hosts() {
       >
         <Card>
           {state.spaces.map((h) => (
-            <HostRow key={h.id ?? 'mac'} host={h} onRename={() => setRenaming(h)} onRemove={h.id ? () => remove(h) : undefined} />
+            <HostRow
+              key={h.id ?? 'mac'}
+              host={h}
+              onRename={() => setRenaming(h)}
+              onRemove={h.id ? () => remove(h) : undefined}
+              onCap={h.kind === 'space' && h.home ? () => setCapping(h) : undefined}
+            />
           ))}
         </Card>
         <p className="mt-2 px-1 text-[11.5px] leading-[16px] text-muted-foreground">
@@ -349,6 +367,7 @@ function Hosts() {
       </Section>
 
       <AddHostDialog open={adding} onOpenChange={setAdding} />
+      {capping?.home && <SpaceCapDialog home={capping.home} name={capping.name} onClose={() => setCapping(null)} />}
       <PromptDialog
         open={creating}
         onOpenChange={setCreating}

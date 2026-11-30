@@ -76,7 +76,10 @@ try {
   await main.getByRole('heading', { name: 'Plugins' }).waitFor()
   await main.getByText(/Add a plugin/).waitFor({ timeout: 30_000 })
   await t.shot('pages-10-plugins')
-  await main.getByRole('radio', { name: 'Integrations' }).click()
+  // Integrations, a page of its own as in the NSH app.
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('Integrations')
+  await page.keyboard.press('Enter')
   await main.getByText(/Add an integration/).waitFor()
   await t.shot('pages-11-integrations')
   // An integration of its own, in a folder, added by its path.
@@ -105,7 +108,7 @@ try {
   await t.shot('pages-11b-integration-added')
   await main.getByPlaceholder('Not filled in yet').first().fill('sk-test')
   await main.getByPlaceholder('Not filled in yet').last().fill('core')
-  await main.getByRole('button', { name: 'Save settings' }).click()
+  await main.getByRole('button', { name: 'Save', exact: true }).click()
   await main.getByText('Connected', { exact: true }).waitFor()
   const acmeNow = (await t.request('plugin/list')).plugins.find((p) => p.id === 'acme')
   if (acmeNow.params.find((p) => p.name === 'team').value !== 'core') throw new Error(`plugin params: ${JSON.stringify(acmeNow.params)}`)
@@ -153,7 +156,9 @@ try {
   await page.keyboard.type('usage')
   await page.keyboard.press('Enter')
   await main.getByRole('heading', { name: 'Usage' }).waitFor()
-  await main.getByText(/No usage reported|Read at|Could not read usage/).first().waitFor({ timeout: 90_000 })
+  await main.getByText("This computer's sessions").waitFor()
+  await main.getByText(/No session logs found|Est\. cost/).first().waitFor({ timeout: 30_000 })
+  await main.getByText('Plan limits').waitFor()
   await t.shot('pages-16-usage')
 
   step('history')
@@ -164,7 +169,7 @@ try {
   await main.getByText('Archived', { exact: true }).last().waitFor()
   await t.shot('pages-17-history')
   await main.getByRole('option').first().click()
-  await main.getByPlaceholder(/Search conversations, workspaces/).waitFor({ state: 'detached' })
+  await main.getByPlaceholder(/Search agents, workspaces/).waitFor({ state: 'detached' })
   const restored = await t.request('fetch_agent_request', { agentId })
   if (restored.agent.archivedAt) throw new Error('the conversation was not restored')
 
@@ -185,8 +190,9 @@ try {
       `${line('user', { role: 'user', content: said }, 1)}\n${line('assistant', { role: 'assistant', model: 'claude-mock', content: [{ type: 'text', text: 'On it.' }] }, 2)}\n`,
     )
   }
-  await nav('History')
-  await main.getByRole('button', { name: 'Import sessions' }).click()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('Import sessions')
+  await page.keyboard.press('Enter')
   await main.getByText('Refactor the config parser').waitFor({ timeout: 30_000 })
   await t.shot('pages-18-import-sessions')
   await main.getByRole('radio', { name: 'Projects' }).click()

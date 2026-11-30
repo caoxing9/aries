@@ -208,12 +208,16 @@ stops the old one and its reconnect starts the carried one
   shortcuts (⌘N ⌘T ⌘B ⌘1–9)
 - Shell (`src/main`, `features/shell`): see [The shell](#the-shell)
 
+Usage reads this Mac's Claude Code and Codex session logs in the main
+process (`src/main/usageScan.ts`, the NSH app's `src/usage/`), and a shared
+space's monthly cap (`~/.sophon/space-limits.json`) is measured there too:
+the bridge refuses a capped space's new messages from its devices.
+
 Not yet: of the NSH app, the add-provider wizard, automation triggers and
-probes, plugin pack and export, Codex's credit reset, `@` mentions of other
-conversations and Esc twice to take back a message. Of the bridge: peer to
-peer (iroh) for phones away from home (they come through the relay, an old
-phone's first connection waits up to 8 s for it), a space's monthly cap, and
-the usage and GitHub a phone asks this Mac for. The NSH app and this one
+probes, `@` mentions of other conversations and Esc twice to take back a
+message. Of the bridge: peer to peer (iroh) for phones away from home (they
+come through the relay, an old phone's first connection waits up to 8 s for
+it), and the GitHub a phone asks this Mac for. The NSH app and this one
 share `~/.sophon/bridge.json`: quit one before opening the other.
 
 ### Phones and hosts, tested against the NSH app

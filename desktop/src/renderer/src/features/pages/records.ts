@@ -167,6 +167,10 @@ export interface PluginParam {
   kind: string
   hint: string
   options: PluginChoice[]
+  /** Set on this computer, over what its manifest gives. */
+  changed: boolean
+  /** More choices come from the host when asked (`plugin/options`). */
+  dynamic: boolean
 }
 
 export interface Plugin {
@@ -215,6 +219,8 @@ function paramOf(v: unknown): PluginParam {
     options: list(v, 'options')
       .map((c) => ({ value: s(c, 'value') ?? '', label: s(c, 'label') ?? s(c, 'value') ?? '', hint: s(c, 'hint') ?? '' }))
       .filter((c) => c.value),
+    changed: o(v).changed === true,
+    dynamic: o(v).dynamic === true,
   }
 }
 
@@ -269,6 +275,49 @@ export function awayOf(payload: unknown): { id: string; name: string; kind: Plug
       return id ? { id, name: filled(s(a, 'name')) ?? id, kind: s(a, 'kind') === 'plugin' ? ('plugin' as const) : ('integration' as const) } : null
     })
     .filter(present)
+}
+
+/** What a file someone handed on holds (a `.sophon`), as the service read it (`plugin/unpack`). */
+export interface HandedFile {
+  /** What it is installed by, once that is asked. */
+  token: string
+  name: string
+  packages: {
+    id: string
+    kind: Plugin['kind']
+    name: string
+    description: string
+    /** Its folder is in the file: installing puts it here. */
+    included: boolean
+    /** One of its id is here already; and whether that one comes with Sophon. */
+    here: boolean
+    builtin: boolean
+  }[]
+  /** The settings it fills in: whose, which, and whether a secret. */
+  settings: { whose: string; label: string; secret: boolean }[]
+  /** The automation that comes with it, by name. */
+  automation?: string
+}
+
+export function handedFileOf(payload: unknown): HandedFile | null {
+  const about = o(payload).about
+  const token = s(payload, 'token')
+  if (!token || !about || typeof about !== 'object') return null
+  return {
+    token,
+    name: s(about, 'name') ?? '',
+    packages: list(about, 'packages').map((p) => ({
+      id: s(p, 'id') ?? '',
+      kind: s(p, 'kind') === 'plugin' ? ('plugin' as const) : ('integration' as const),
+      name: s(p, 'name') ?? '',
+      description: s(p, 'description') ?? '',
+      included: o(p).included === true,
+      here: s(p, 'here') !== 'no',
+      builtin: s(p, 'here') === 'builtin',
+    })),
+    settings: list(about, 'settings').map((v) => ({ whose: s(v, 'packageName') ?? '', label: s(v, 'label') ?? '', secret: o(v).secret === true })),
+    automation: filled(s(o(about).automation, 'name')),
+  }
 }
 
 /** Its parameters nobody has filled in, by their labels. */
