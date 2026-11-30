@@ -341,6 +341,54 @@ fn changes_since(repo: &str, current: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A release's notes as the dialog shows them: GitHub's generated notes
+/// ("## What's Changed", "* fix(x): words by @who in <pull URL>",
+/// "**Full Changelog**: …", "## New Contributors") as a plain list, each
+/// change in words with its pull request's number linked; notes written
+/// by hand are left as they are.
+pub(crate) fn readable(notes: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    let mut contributors = false;
+    for line in notes.lines() {
+        let trimmed = line.trim();
+        if let Some(heading) = trimmed.strip_prefix('#') {
+            let heading = heading.trim_start_matches('#').trim();
+            contributors = heading.eq_ignore_ascii_case("New Contributors");
+            if contributors || heading.eq_ignore_ascii_case("What's Changed") {
+                continue;
+            }
+        }
+        if contributors || trimmed.starts_with("**Full Changelog**") {
+            continue;
+        }
+        let Some(item) = trimmed.strip_prefix("* ").or_else(|| trimmed.strip_prefix("- ")) else {
+            out.push(line.to_owned());
+            continue;
+        };
+        // "<words> by @who in https://github.com/o/r/pull/N"
+        let (words, link) = match item.rsplit_once(" in https://") {
+            Some((before, url)) if url.contains("/pull/") => {
+                let words = before.rsplit_once(" by @").map_or(before, |(w, _)| w);
+                let number = url.rsplit('/').next().unwrap_or_default();
+                (words, Some(format!("[#{number}](https://{url})")))
+            }
+            _ => (item, None),
+        };
+        // "fix(timeline): the pill…" → "The pill…"
+        let words = match words.split_once(": ") {
+            Some((kind, rest)) if !kind.contains(' ') && kind.chars().next().is_some_and(|c| c.is_ascii_lowercase()) => rest,
+            _ => words,
+        };
+        let mut chars = words.chars();
+        let words = chars.next().map(|c| c.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default();
+        out.push(match link {
+            Some(link) => format!("- {words} {link}"),
+            None => format!("- {words}"),
+        });
+    }
+    out.join("\n").trim().to_owned()
+}
+
 /// Whether version `a` comes after `b`, compared part by part as numbers
 /// (`0.1.10` after `0.1.9`).
 pub(crate) fn newer(a: &str, b: &str) -> bool {
@@ -359,6 +407,10 @@ pub(crate) fn preview() {
         s.can_install = true;
         s.phase = Phase::Ready;
         s.changes = vec![
+            (
+                "0.1.3".into(),
+                "## What's Changed\n* fix(notes): the quote pill goes in an overlay over where the drag let go by @someone in https://github.com/caoxing9/sophon/pull/170\n\n\n**Full Changelog**: https://github.com/caoxing9/sophon/compare/v0.1.2...v0.1.3".into(),
+            ),
             ("0.1.2".into(), "### Fixes\n- Choose folder… opens the folder dialog again.\n- Tool details spring open under their row.".into()),
             ("0.1.1".into(), "### Features\n- Inline chips in the composer, with previews.\n- `Cmd+V` pastes images and files.".into()),
         ];
@@ -373,5 +425,18 @@ mod tests {
         assert!(super::newer("1.0.0", "0.9.9"));
         assert!(!super::newer("0.1.0", "0.1.0"));
         assert!(!super::newer("0.1.0", "0.2.0"));
+    }
+
+    /// GitHub's generated notes read as a list of changes, each with its
+    /// pull request; notes written by hand stay as they are.
+    #[test]
+    fn generated_notes_read_as_a_list() {
+        let generated = "## What's Changed\n* fix(notes): the quote pill goes in an overlay by @HynLcc in https://github.com/caoxing9/sophon/pull/170\n* fix: made files, the pet off by @caoxing9 in https://github.com/caoxing9/sophon/pull/166\n\n## New Contributors\n* @someone made their first contribution in https://github.com/caoxing9/sophon/pull/9\n\n\n**Full Changelog**: https://github.com/caoxing9/sophon/compare/v0.2.98...v0.2.99";
+        assert_eq!(
+            super::readable(generated),
+            "- The quote pill goes in an overlay [#170](https://github.com/caoxing9/sophon/pull/170)\n- Made files, the pet off [#166](https://github.com/caoxing9/sophon/pull/166)"
+        );
+        let written = "### Fixes\n- Choose folder… opens the dialog again.";
+        assert_eq!(super::readable(written), "### Fixes\n- Choose folder… opens the dialog again.");
     }
 }
