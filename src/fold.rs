@@ -147,6 +147,12 @@ fn turn(items: &[Item], start: usize, end: usize, running: bool, choice: &HashMa
     let reply = (body..end).rev().find(|&i| matches!(items[i], Item::Assistant { .. })).filter(|&r| !items[r + 1..end].iter().any(work));
     let work_end = reply.unwrap_or(end);
     let Some(first) = (body..work_end).find(|&i| work(&items[i])) else {
+        // Quietly, what the agent does now is the work's line: a turn just
+        // begun (nothing thought or called yet) has it too, or the
+        // conversation shows nothing while the agent is at it.
+        if display == ToolDisplay::Quiet && live {
+            rows.push(Row::Work(Group { start: body, end: work_end, id: format!("w:#{body}"), live, open: false }));
+        }
         return fold_range(items, body, end, running, choice, rows);
     };
     let id = match &items[first] {
@@ -781,6 +787,20 @@ mod tests {
         let rows = fold(&items, true, &none());
         assert_eq!(keys(&rows), ["0", "w:a", "5", "6", "7"]);
         assert!(matches!(&rows[1], Row::Work(g) if !g.live));
+    }
+
+    /// Quietly, a turn just begun shows what the agent does now, before it
+    /// has thought or called anything; done, a turn of words alone has no line.
+    #[test]
+    fn quietly_a_turn_just_begun_shows_it_is_working() {
+        let items = vec![asked("go")];
+        assert_eq!(keys(&quiet(&items, true, &none())), ["0", "w:#1"]);
+        assert!(matches!(&quiet(&items, true, &none())[1], Row::Work(g) if g.live));
+        let words = vec![asked("go"), said("Hello")];
+        assert_eq!(keys(&quiet(&words, true, &none())), ["0", "w:#1", "1"]);
+        assert_eq!(keys(&quiet(&words, false, &none())), ["0", "1"]);
+        // The full display has its capsule over the composer.
+        assert_eq!(keys(&fold(&items, true, &none())), ["0"]);
     }
 
     /// Quietly, what it thinks reads in the conversation as it is thought
