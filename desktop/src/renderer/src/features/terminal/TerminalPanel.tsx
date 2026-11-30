@@ -1,0 +1,266 @@
+import { FitAddon } from '@xterm/addon-fit'
+import { WebLinksAddon } from '@xterm/addon-web-links'
+import { Terminal } from '@xterm/xterm'
+import '@xterm/xterm/css/xterm.css'
+import { ChevronDown, CircleAlert, LoaderCircle, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { Button } from '@/components/ui/button'
+import type { Workspace } from '@/lib/model'
+import { cn } from '@/lib/utils'
+import { useLayout } from '@/store/layout'
+import {
+  attachScreen,
+  createTerminal,
+  killTerminal,
+  sendInput,
+  sendResize,
+  showTerminal,
+  type TerminalInfo,
+  useTerminals,
+  watchTerminals,
+} from './terminals'
+import { darkQuery, terminalTheme } from './xtermTheme'
+
+/** Typing goes somewhere else already (the message box): the terminal does not take it. */
+function typingElsewhere(host: HTMLElement): boolean {
+  const el = document.activeElement as HTMLElement | null
+  if (!el || el === document.body || host.contains(el)) return false
+  return el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable
+}
+
+/** One terminal's screen: an xterm attached to the service's terminal while shown. */
+function Screen({ id, active }: { id: string; active: boolean }) {
+  const host = useRef<HTMLDivElement>(null)
+  const term = useRef<{ term: Terminal; fit: () => void } | null>(null)
+
+  useEffect(() => {
+    const el = host.current
+    if (!el) return
+    const t = new Terminal({
+      fontFamily: '"SF Mono", ui-monospace, Menlo, Monaco, monospace',
+      fontSize: 12,
+      lineHeight: 1.25,
+      cursorBlink: true,
+      cursorStyle: 'bar',
+      cursorWidth: 2,
+      scrollback: 5000,
+      allowTransparency: false,
+      macOptionClickForcesSelection: true,
+      theme: terminalTheme(),
+    })
+    const fitAddon = new FitAddon()
+    t.loadAddon(fitAddon)
+    t.loadAddon(new WebLinksAddon((_event, uri) => void window.sophon.openExternal(uri)))
+    t.open(el)
+    // ⌘K clears the screen, as in Terminal.app.
+    t.attachCustomKeyEventHandler((e) => {
+      if (e.type === 'keydown' && e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        t.clear()
+        return false
+      }
+      return true
+    })
+    const fit = () => {
+      // Not laid out (the panel closing): nothing to measure.
+      if (!el.isConnected || el.clientWidth === 0 || el.clientHeight === 0) return
+      try {
+        fitAddon.fit()
+      } catch {}
+    }
+    term.current = { term: t, fit }
+    fit()
+    const detach = attachScreen(id, {
+      write: (data, reset) => {
+        if (reset) t.reset()
+        if (data) t.write(data)
+      },
+    })
+    sendResize(id, t.cols, t.rows)
+    const input = t.onData((data) => sendInput(id, data))
+    const resized = t.onResize(({ cols, rows }) => sendResize(id, cols, rows))
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(fit)
+    })
+    observer.observe(el)
+    const retheme = () => {
+      t.options.theme = terminalTheme()
+    }
+    darkQuery.addEventListener('change', retheme)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      darkQuery.removeEventListener('change', retheme)
+      input.dispose()
+      resized.dispose()
+      detach()
+      t.dispose()
+      term.current = null
+    }
+  }, [id])
+
+  useEffect(() => {
+    if (!active || !term.current || !host.current) return
+    term.current.fit()
+    if (!typingElsewhere(host.current)) term.current.term.focus()
+  }, [active])
+
+  return (
+    <div
+      className={cn('absolute inset-0 py-1.5 pr-1 pl-3', !active && 'pointer-events-none invisible')}
+      data-terminal={id}
+      aria-hidden={!active}
+    >
+      <div ref={host} className="h-full w-full" />
+    </div>
+  )
+}
+
+function Tab({ cwd, terminal, active, onClose }: { cwd: string; terminal: TerminalInfo; active: boolean; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [active])
+  return (
+    <div
+      ref={ref}
+      role="tab"
+      aria-selected={active}
+      tabIndex={0}
+      onClick={() => showTerminal(cwd, terminal.id)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          showTerminal(cwd, terminal.id)
+        }
+      }}
+      onAuxClick={(e) => e.button === 1 && onClose()}
+      className={cn(
+        'group flex h-7 max-w-48 min-w-0 shrink-0 items-center gap-1.5 rounded-md pr-1 pl-2 text-[12.5px] outline-none',
+        'focus-visible:ring-2 focus-visible:ring-ring/40',
+        active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+      )}
+      title={terminal.title ?? terminal.label}
+    >
+      <SquareTerminal className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{terminal.title ?? terminal.label}</span>
+      <button
+        type="button"
+        aria-label={`Close ${terminal.label}`}
+        title="Close terminal"
+        onClick={(e) => {
+          e.stopPropagation()
+          onClose()
+        }}
+        className={cn(
+          'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground',
+          active ? 'opacity-70' : 'opacity-0 group-hover:opacity-70',
+        )}
+      >
+        <X className="size-3" />
+      </button>
+    </div>
+  )
+}
+
+function Empty({ workspace, error }: { workspace: Workspace; error?: string }) {
+  const creating = useTerminals((s) => s.creating[workspace.directory])
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+        {error ? <CircleAlert className="size-5 text-destructive" /> : <SquareTerminal className="size-5" />}
+      </div>
+      <div>
+        <p className="text-[13px] font-medium">{error ? 'Could not load the terminals' : 'No terminal open'}</p>
+        <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+          {error ?? 'A shell in this workspace’s folder, kept running while you work elsewhere.'}
+        </p>
+      </div>
+      <Button size="sm" variant="outline" disabled={creating} onClick={() => void createTerminal(workspace)}>
+        {creating ? <LoaderCircle className="animate-spin" /> : error ? <RefreshCw /> : <Plus />}
+        {error ? 'Try again' : 'New terminal'}
+      </Button>
+    </div>
+  )
+}
+
+/** The bottom panel: the workspace's terminals as tabs, one screen shown. */
+export function TerminalPanel({ workspace }: { workspace: Workspace }) {
+  const cwd = workspace.directory
+  const list = useTerminals((s) => s.lists[cwd])
+  const active = useTerminals((s) => s.active[cwd])
+  const creating = useTerminals((s) => s.creating[cwd])
+  const error = useTerminals((s) => s.errors[cwd])
+  const opened = useRef(false)
+
+  useEffect(() => {
+    opened.current = false
+    return watchTerminals(workspace)
+    // The workspace's directory is what its terminals are under.
+  }, [cwd, workspace.id])
+
+  // Opening the panel on a workspace with no terminal starts one.
+  useEffect(() => {
+    if (!list || opened.current) return
+    opened.current = true
+    if (list.length === 0 && !error) void createTerminal(workspace)
+  }, [list, error, workspace])
+
+  const close = (id: string) => {
+    // The last one closed: the panel goes too.
+    if (list?.length === 1) useLayout.setState({ bottom: null })
+    killTerminal(cwd, id)
+  }
+
+  return (
+    <div className="flex h-full flex-col bg-background" data-panel="terminal">
+      <div className="flex h-9 shrink-0 items-center gap-1 px-2">
+        <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+          {list?.map((t) => (
+            <Tab key={t.id} cwd={cwd} terminal={t} active={t.id === active} onClose={() => close(t.id)} />
+          ))}
+        </div>
+        <Button
+          size="icon-sm"
+          className="text-muted-foreground"
+          title="New terminal (⌃⇧`)"
+          aria-label="New terminal"
+          disabled={creating}
+          onClick={() => void createTerminal(workspace)}
+        >
+          {creating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+        </Button>
+        <div className="flex-1" />
+        <Button
+          size="icon-sm"
+          className="text-muted-foreground"
+          title="Hide terminal (⌘J)"
+          aria-label="Hide terminal"
+          onClick={() => useLayout.setState({ bottom: null })}
+        >
+          <ChevronDown className="size-4" />
+        </Button>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {list === undefined ? (
+          <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
+            <LoaderCircle className="size-3.5 animate-spin" />
+            Loading terminals…
+          </div>
+        ) : list.length === 0 ? (
+          creating ? (
+            <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
+              <LoaderCircle className="size-3.5 animate-spin" />
+              Starting a shell…
+            </div>
+          ) : (
+            <Empty workspace={workspace} error={error} />
+          )
+        ) : (
+          list.map((t) => <Screen key={t.id} id={t.id} active={t.id === active} />)
+        )}
+      </div>
+    </div>
+  )
+}

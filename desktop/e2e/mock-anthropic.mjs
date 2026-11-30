@@ -1,6 +1,8 @@
 // A stand-in for the Anthropic Messages API, enough for Claude Code to run
 // one turn: first a Bash tool call, then (given its result) a Markdown reply.
-// A first message with "Create" asks for a command that needs permission.
+// A first message with "Create" asks for a command that needs permission;
+// one with "Read the readme" reads README.md (in the working directory the
+// system prompt names) instead of running a command.
 import { createServer } from 'node:http'
 
 const log = (...a) => {
@@ -98,13 +100,17 @@ function handle(req, res) {
     // The first user message's text: "Create …" asks for a command that needs permission.
     const first = messages.find((m) => m.role === 'user')
     const said = typeof first?.content === 'string' ? first.content : (first?.content ?? []).map((b) => b.text ?? '').join(' ')
-    const input = /Create/.test(said)
-      ? JSON.stringify({ command: 'touch notes.txt && ls -la', description: 'Create notes.txt' })
-      : JSON.stringify({ command: 'ls -la', description: 'List the files here' })
+    const cwd = /working directory: ([^\n"\\]+)/i.exec(body)?.[1]?.trim()
+    const reads = /Read the readme/i.test(said) && cwd && tools.includes('Read')
+    const input = reads
+      ? JSON.stringify({ file_path: `${cwd}/README.md` })
+      : /Create/.test(said)
+        ? JSON.stringify({ command: 'touch notes.txt && ls -la', description: 'Create notes.txt' })
+        : JSON.stringify({ command: 'ls -la', description: 'List the files here' })
     sse(res, [
       ['message_start', message(id)],
       ...textBlock(0, 'Let me look at the folder.'),
-      ['content_block_start', { index: 1, content_block: { type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input: {} } }],
+      ['content_block_start', { index: 1, content_block: { type: 'tool_use', id: `toolu_${id}`, name: reads ? 'Read' : 'Bash', input: {} } }],
       ['content_block_delta', { index: 1, delta: { type: 'input_json_delta', partial_json: input } }],
       ['content_block_stop', { index: 1 }],
       ...end('tool_use'),

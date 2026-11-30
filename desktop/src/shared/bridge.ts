@@ -94,4 +94,6 @@ export interface SophonBridge {
     /** Quits, installs the downloaded update and opens the app again. */
     install(): void
   }
+  /** Asks where to save a downloaded file and writes it there; its path, or `null` when cancelled. */
+  saveDownload(name: string, data: Uint8Array): Promise<string | null>
 }

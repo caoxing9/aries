@@ -2,4 +2,5 @@
 // commands, event handlers). One line each.
 import './shell'
 
+import './terminal'
 export {}

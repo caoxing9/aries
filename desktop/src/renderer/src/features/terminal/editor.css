@@ -1,0 +1,89 @@
+/* The editor's colours: GitHub's, as Shiki gives the conversation's code
+   blocks, with the app's clay for the cursor and the selection. */
+:root {
+  --code-keyword: #cf222e;
+  --code-string: #0a3069;
+  --code-comment: #6e7781;
+  --code-constant: #0550ae;
+  --code-function: #8250df;
+  --code-type: #953800;
+  --code-tag: #116329;
+  --code-property: #0550ae;
+  --code-gutter: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+  --code-active-line: color-mix(in oklab, var(--foreground) 3.5%, transparent);
+  --code-selection: color-mix(in oklab, var(--primary) 22%, transparent);
+  --code-match: color-mix(in oklab, var(--primary) 12%, transparent);
+  --code-search: color-mix(in oklab, #e3b341 35%, transparent);
+  --code-search-current: color-mix(in oklab, #e3b341 70%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --code-keyword: #ff7b72;
+    --code-string: #a5d6ff;
+    --code-comment: #8b949e;
+    --code-constant: #79c0ff;
+    --code-function: #d2a8ff;
+    --code-type: #ffa657;
+    --code-tag: #7ee787;
+    --code-property: #79c0ff;
+    --code-selection: color-mix(in oklab, var(--primary) 32%, transparent);
+  }
+}
+
+/* The search panel (⌘F), in the app's controls. */
+.cm-panel.cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 6px 10px !important;
+  font-size: 12px;
+}
+.cm-panel.cm-search input,
+.cm-panel.cm-search button {
+  font: inherit;
+  margin: 0 !important;
+}
+.cm-panel.cm-search .cm-textfield {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  outline: none;
+}
+.cm-panel.cm-search .cm-textfield:focus {
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 35%, transparent);
+}
+.cm-panel.cm-search .cm-button {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: var(--secondary);
+  background-image: none;
+  color: var(--foreground);
+}
+.cm-panel.cm-search .cm-button:hover {
+  background: var(--accent);
+}
+.cm-panel.cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+}
+.cm-panel.cm-search button[name='close'] {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  color: var(--muted-foreground);
+  font-size: 16px;
+  background: none;
+  border: none;
+}
+.cm-panel.cm-search br {
+  display: none;
+}
