@@ -67,6 +67,8 @@ export interface Workspace {
   activityAt: string
   pinned: boolean
   archiving: boolean
+  /** The labels it has, by name (the catalog has their colors). */
+  labels: string[]
   /** Its scripts and services (`paseo.json`), as sent: read by `features/review`. */
   scripts: unknown[]
 }
@@ -92,6 +94,7 @@ export function workspaceOf(v: unknown): Workspace | null {
     activityAt: str(v, 'activityAt') ?? '',
     pinned: isSet(v, 'pinnedAt'),
     archiving: isSet(v, 'archivingAt'),
+    labels: arr(v, 'labels').filter((x): x is string => typeof x === 'string'),
     scripts: arr(v, 'scripts'),
   }
 }

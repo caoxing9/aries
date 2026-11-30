@@ -107,7 +107,7 @@ describe('records', () => {
       deletions: 0,
       activityAt,
       pinned,
-      archiving: false, scripts: [],
+      archiving: false, labels: [], scripts: [],
     })
     const order = sidebarWorkspaces(
       { a: project('a'), b: project('b') },

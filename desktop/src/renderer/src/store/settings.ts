@@ -7,6 +7,9 @@ import type { Lang } from '@/i18n'
 
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 
+/** Where a reply's web links open: beside the conversation, or the default browser. */
+export type LinkOpen = 'sophon' | 'system'
+
 export interface Settings {
   /** What a message sent while the agent works does: joins the turn, stops it, or waits for it. */
   sendBehavior: SendBehavior
@@ -19,6 +22,8 @@ export interface Settings {
   diffLayout: 'split' | 'unified'
   /** The UI's language: the system's, English or Chinese. */
   language: Lang
+  /** Where links in replies open; `null`: asked the first time (Settings › General). */
+  linkOpen: LinkOpen | null
 }
 
 const KEY = 'sophon.settings'
@@ -30,6 +35,7 @@ export const defaultSettings: Settings = {
   appearance: 'system',
   diffLayout: 'unified',
   language: 'auto',
+  linkOpen: null,
 }
 
 function load(): Settings {

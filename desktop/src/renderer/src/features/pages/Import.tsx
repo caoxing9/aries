@@ -9,7 +9,9 @@ import { Button } from '@/components/ui/button'
 import { agentOf, folderName } from '@/lib/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn, tildify } from '@/lib/utils'
+import { plural, t, tf } from '@/i18n'
 import { client, failed, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
+import { openImportProjects } from './dialogStore'
 import { type ImportProject, importDefaults, importProjectsOf, type RecentSession, sessionOf } from './records'
 import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
 
@@ -25,7 +27,7 @@ interface ImportState {
   progress?: { done: number; total: number }
 }
 
-const useImporting = create<ImportState>(() => ({ busy: new Set(), done: new Set() }))
+export const useImporting = create<ImportState>(() => ({ busy: new Set(), done: new Set() }))
 
 async function importOne(s: RecentSession): Promise<string | null> {
   useImporting.setState((st) => ({ busy: new Set(st.busy).add(s.handle) }))
@@ -54,13 +56,14 @@ export async function importSession(s: RecentSession): Promise<void> {
     const id = await importOne(s)
     if (id) openAgent(id)
   } catch (error) {
-    failed('Could not import the session')(error)
+    failed(t('Could not import the session'))(error)
   }
 }
 
 export async function importSessions(sessions: RecentSession[]): Promise<void> {
   if (!sessions.length || useImporting.getState().progress) return
   let failures = 0
+  notify(tf('Importing {} sessions…', sessions.length))
   useImporting.setState({ progress: { done: 0, total: sessions.length } })
   for (const [i, s] of sessions.entries()) {
     try {
@@ -73,9 +76,7 @@ export async function importSessions(sessions: RecentSession[]): Promise<void> {
   useImporting.setState({ progress: undefined })
   const imported = sessions.length - failures
   notify(
-    failures
-      ? `Imported ${imported} of ${sessions.length} sessions; ${failures} could not be read`
-      : `Imported ${imported} ${imported === 1 ? 'session' : 'sessions'}`,
+    failures ? tf('Imported {} sessions; {} could not be imported', imported, failures) : tf('Imported {} sessions', imported),
     failures ? 'error' : 'info',
   )
 }
@@ -127,12 +128,12 @@ function SessionsTab() {
 
   return (
     <>
-      <SearchField autoFocus value={query} onChange={setQuery} placeholder="Search sessions by what was said" className="mb-4" />
-      {error && <ErrorLine message={`Could not read the sessions: ${error}`} onRetry={() => setAttempt((n) => n + 1)} className="mb-3" />}
+      <SearchField autoFocus value={query} onChange={setQuery} placeholder={t('Search sessions by what was said')} className="mb-4" />
+      {error && <ErrorLine message={tf('Could not read the sessions: {}', error)} onRetry={() => setAttempt((n) => n + 1)} className="mb-3" />}
       {!shown && !error && <Loading rows={6} />}
       {shown && shown.length === 0 && (
-        <Empty icon={<MessageSquare />} title={query.trim() ? `No session mentions “${query.trim()}”` : 'Nothing to import'}>
-          {query.trim() ? null : 'Every Claude Code and Codex session on this computer is in Sophon already.'}
+        <Empty icon={<MessageSquare />} title={query.trim() ? tf('No session mentions “{}”', query.trim()) : t('Nothing to import')}>
+          {query.trim() ? null : t('Every Claude Code and Codex session on this computer is in Sophon already.')}
         </Empty>
       )}
       {shown && shown.length > 0 && (
@@ -143,7 +144,7 @@ function SessionsTab() {
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13px]">{s.title}</div>
                 <div className="truncate text-[11.5px] text-muted-foreground">
-                  {s.providerLabel} · {tildify(s.cwd) || 'No folder'}
+                  {s.providerLabel} · {tildify(s.cwd) || t('No folder')}
                 </div>
               </div>
               <span className="shrink-0 text-[11.5px] text-muted-foreground group-hover:hidden">{ago(s.lastActivity)}</span>
@@ -155,7 +156,7 @@ function SessionsTab() {
                 onClick={() => void importSession(s)}
               >
                 {busy.has(s.handle) ? <Spinner className="size-3.5" /> : <Download />}
-                Import
+                {t('Import')}
               </Button>
             </div>
           ))}
@@ -207,22 +208,20 @@ function ProjectsTab() {
     setPicked(next)
   }
 
-  if (error) return <ErrorLine message={`Could not look for projects: ${error}`} onRetry={scan} />
+  if (error) return <ErrorLine message={tf('Could not look for projects: {}', error)} onRetry={scan} />
   if (!found)
     return (
       <div>
         <div className="mb-3 flex items-center gap-2 text-[12.5px] text-muted-foreground">
           <Spinner className="size-3.5" />
-          Looking for projects in your Claude Code and Codex history…
+          {t('Looking for projects in your Claude Code and Codex history…')}
         </div>
         <Loading rows={4} />
       </div>
     )
   if (found.length === 0)
     return (
-      <Empty icon={<FolderGit2 />} title="Nothing to import">
-        Every conversation of Claude Code and Codex here is in Sophon.
-      </Empty>
+      <Empty icon={<FolderGit2 />} title={t('Nothing to import: every conversation of Claude Code and Codex here is in Sophon')} />
     )
 
   const allOn = found.every((p) => selected.has(p.path))
@@ -231,16 +230,12 @@ function ProjectsTab() {
       <div className="mb-2 flex items-center gap-3 px-1">
         <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
           <Tick on={allOn} onChange={(on) => toggle(found.map((p) => p.path), on)} />
-          {plural(found.length, 'folder')} · {plural(found.reduce((n, p) => n + p.sessions.length, 0), 'session')}
+          {plural(found.length, '1 folder', '{} folders')} · {plural(found.reduce((n, p) => n + p.sessions.length, 0), '1 conversation', '{} conversations')}
         </label>
         <div className="flex-1" />
         <Button variant="ghost" size="sm" disabled={!sessions.length || !!progress} onClick={() => void importSessions(sessions)}>
           {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
-          {progress
-            ? `Importing ${progress.done} of ${progress.total}…`
-            : chosen.length
-              ? `Import ${chosen.length} ${chosen.length === 1 ? 'project' : 'projects'}`
-              : 'Import'}
+          {progress ? tf('Importing {} of {}…', progress.done, progress.total) : chosen.length ? tf('Import {} projects', chosen.length) : t('Import')}
         </Button>
       </div>
       <div className="overflow-hidden rounded-xl border bg-card">
@@ -256,10 +251,10 @@ function ProjectsTab() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 text-[13px]">
                     <span className="truncate">{p.title || folderName(p.path)}</span>
-                    {knownPaths.includes(p.path) && <Badge>In Sophon</Badge>}
+                    {knownPaths.includes(p.path) && <Badge>{t('In Sophon')}</Badge>}
                   </div>
                   <div className="truncate text-[11.5px] text-muted-foreground">
-                    {tildify(p.path)} · {plural(p.sessions.length, 'session')}
+                    {tildify(p.path)} · {plural(p.sessions.length, '1 conversation', '{} conversations')}
                     {p.sources.length ? ` · ${p.sources.join(', ')}` : ''}
                   </div>
                 </div>
@@ -272,8 +267,6 @@ function ProjectsTab() {
     </>
   )
 }
-
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function Tick({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -302,15 +295,15 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
   }, [params?.tab])
   return (
     <Page
-      title="Import"
-      about="Claude Code and Codex sessions on this computer that are not in Sophon yet. Each comes in as a conversation, in its folder's project."
+      title={t('Import')}
+      about={t("Claude Code and Codex sessions on this computer that are not in Sophon yet. Each comes in as a conversation, in its folder's project.")}
       actions={
         <Segmented
           value={tab}
           onChange={setTab}
           options={[
-            { id: 'sessions', label: 'Sessions' },
-            { id: 'projects', label: 'Projects' },
+            { id: 'sessions', label: t('Sessions') },
+            { id: 'projects', label: t('Projects') },
           ]}
         />
       }
@@ -320,12 +313,12 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
   )
 }
 
-/** The way here from the New workspace page. */
+/** The way to the projects of Claude Code's and Codex's history, from the New workspace page (the NSH app's "Import projects"). */
 export function ImportLink() {
   return (
-    <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => showPage('import')}>
+    <Button variant="ghost" size="sm" onClick={openImportProjects}>
       <Download />
-      Import session
+      {t('Import projects')}
     </Button>
   )
 }
@@ -333,11 +326,5 @@ export function ImportLink() {
 registerPage({ id: 'import', label: 'Import', icon: <Download />, component: ImportPage })
 registerCommands([
   { id: 'page.import', label: 'Import sessions', group: 'Go to', keywords: ['claude', 'codex', 'resume'], run: () => showPage('import') },
-  {
-    id: 'page.import-projects',
-    label: 'Import projects',
-    group: 'Go to',
-    keywords: ['claude', 'codex', 'folders'],
-    run: () => showPage('import', { tab: 'projects' }),
-  },
+  { id: 'page.import-projects', label: 'Import projects', group: 'Actions', keywords: ['claude', 'codex', 'resume'], run: openImportProjects },
 ])
