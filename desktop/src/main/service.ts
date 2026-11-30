@@ -29,6 +29,9 @@ export function serviceProgram(): string | null {
   const candidates = [
     process.env.SOPHON_SERVICE_BIN,
     process.env.SOPHON_SERVICE_DIR && join(process.env.SOPHON_SERVICE_DIR, 'sophon-service'),
+    // `Resources/service/`, beside the plugins that come with it, as the
+    // NSH app has it (`scripts/stage-service.sh`).
+    app.isPackaged ? join(process.resourcesPath, 'service', 'sophon-service') : undefined,
     app.isPackaged ? join(process.resourcesPath, 'sophon-service') : undefined,
     // `desktop/` sits in the Cargo workspace.
     join(app.getAppPath(), '..', 'target', 'debug', 'sophon-service'),

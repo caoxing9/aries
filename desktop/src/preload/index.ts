@@ -1,5 +1,28 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import type { SophonBridge } from '../shared/bridge'
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { SophonBridge, UpdateState, WindowState } from '../shared/bridge'
+
+/** A listener on a channel the main process sends to; returns the unsubscribe. */
+function on<T>(channel: string, listener: (value: T) => void): () => void {
+  const handler = (_event: IpcRendererEvent, value: T) => listener(value)
+  ipcRenderer.on(channel, handler)
+  return () => {
+    ipcRenderer.removeListener(channel, handler)
+  }
+}
+
+// `sophon://` links. Main holds those that come before this page loads and
+// hands them over when asked; those that come before anyone listens wait
+// here, and go to every listener that subscribes in the first seconds (the
+// features listening at start-up), then are let go.
+const linkListeners = new Set<(url: string) => void>()
+let early: string[] = []
+let earlyUntil = 0
+function deliverLink(url: string): void {
+  if (linkListeners.size) linkListeners.forEach((listener) => listener(url))
+  else early.push(url)
+}
+ipcRenderer.on('app:open-url', (_event, url: string) => deliverLink(url))
+void ipcRenderer.invoke('app:pending-urls').then((urls: string[]) => urls.forEach(deliverLink))
 
 const bridge: SophonBridge = {
   platform: process.platform,
@@ -7,6 +30,34 @@ const bridge: SophonBridge = {
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   revealPath: (path) => ipcRenderer.invoke('shell:revealPath', path),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  setAppearance: (appearance) => ipcRenderer.send('app:appearance', appearance),
+  windowState: () => ipcRenderer.invoke('window:state'),
+  onWindowState: (listener) => on<WindowState>('window:state', listener),
+  onMenu: (listener) => on<string>('menu', listener),
+  onOpenUrl: (listener) => {
+    linkListeners.add(listener)
+    if (early.length) {
+      earlyUntil ||= Date.now() + 3000
+      if (Date.now() < earlyUntil) early.forEach(listener)
+      else early = []
+    }
+    return () => {
+      linkListeners.delete(listener)
+    }
+  },
+  notify: (notification) => ipcRenderer.invoke('notify:show', notification),
+  onNotificationClick: (listener) => on<string>('notify:click', listener),
+  setBadge: (count) => ipcRenderer.send('app:badge', count),
+  diagnostics: () => ipcRenderer.invoke('diagnostics:collect'),
+  copyDiagnostics: () => ipcRenderer.invoke('diagnostics:copy'),
+  updates: {
+    state: () => ipcRenderer.invoke('updates:state'),
+    onState: (listener) => on<UpdateState>('updates:state', listener),
+    check: () => ipcRenderer.invoke('updates:check'),
+    install: () => ipcRenderer.send('updates:install'),
+  },
 }
 
 contextBridge.exposeInMainWorld('sophon', bridge)

@@ -1,69 +1,84 @@
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
+import type { Appearance } from '../shared/bridge'
+import { setUpDiagnostics } from './diagnostics'
+import { openUrl, setUpLinks, urlsIn } from './links'
+import { setUpMenu } from './menu'
+import { setUpNotifications } from './notifications'
+import { readPrefs, writePrefs } from './prefs'
 import { endpoint } from './service'
+import { setUpUpdates } from './updates'
+import { createMainWindow, mainWindow, showMainWindow, windowState } from './window'
 
-function createWindow(): BrowserWindow {
-  const window = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 760,
-    minHeight: 520,
-    show: false,
-    title: 'Sophon',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 16, y: 16 },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#262624' : '#faf9f5',
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-    },
-  })
-
-  window.once('ready-to-show', () => window.show())
-
-  // Links open in the browser, never in the app's window.
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  window.webContents.on('will-navigate', (event, url) => {
-    if (url !== window.webContents.getURL()) {
-      event.preventDefault()
-      if (/^https?:/.test(url)) void shell.openExternal(url)
-    }
-  })
-
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    void window.loadURL(process.env.ELECTRON_RENDERER_URL)
-  } else {
-    void window.loadFile(join(__dirname, '../renderer/index.html'))
-  }
-  return window
+// The app's own data (window place, the page's storage) in a folder of its
+// own: `~/Library/Application Support/Sophon` is the NSH app's. Under the
+// e2e harness, in its throwaway home.
+app.setName('Sophon')
+if (process.env.SOPHON_USER_DATA) {
+  app.setPath('userData', process.env.SOPHON_USER_DATA)
+} else if (process.env.SOPHON_E2E) {
+  app.setPath('userData', join(homedir(), 'Library', 'Application Support', 'dev.sophon.desktop'))
+} else {
+  app.setPath('userData', join(app.getPath('appData'), app.isPackaged ? 'dev.sophon.desktop' : 'dev.sophon.desktop.dev'))
 }
 
-ipcMain.handle('service:endpoint', () => endpoint())
-ipcMain.handle('shell:openExternal', (_event, url: string) => {
-  if (typeof url === 'string' && /^(https?|mailto):/.test(url)) return shell.openExternal(url)
-})
-ipcMain.handle('shell:revealPath', (_event, path: string) => {
-  if (typeof path === 'string' && path.startsWith('/')) shell.showItemInFolder(path)
-})
-ipcMain.handle('dialog:pickFolder', async (event) => {
-  const owner = BrowserWindow.fromWebContents(event.sender)
-  const options: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
-  const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
-  return result.canceled ? null : (result.filePaths[0] ?? null)
-})
-
-app.whenReady().then(() => {
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+// One Sophon at a time: a second one hands its links to the first and quits.
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', (_event, argv) => {
+    showMainWindow()
+    urlsIn(argv).forEach(openUrl)
   })
-})
+  start()
+}
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
+function start(): void {
+  setUpLinks()
+
+  // Light, dark or the system's, from before the window opens.
+  const appearance = readPrefs().appearance
+  if (appearance) nativeTheme.themeSource = appearance
+
+  ipcMain.handle('service:endpoint', () => endpoint())
+  ipcMain.handle('shell:openExternal', (_event, url: string) => {
+    if (typeof url === 'string' && /^(https?|mailto):/.test(url)) return shell.openExternal(url)
+  })
+  ipcMain.handle('shell:revealPath', (_event, path: string) => {
+    if (typeof path === 'string' && path.startsWith('/')) shell.showItemInFolder(path)
+  })
+  ipcMain.handle('dialog:pickFolder', async (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+  ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
+  ipcMain.on('app:appearance', (_event, value: Appearance) => {
+    if (value !== 'system' && value !== 'light' && value !== 'dark') return
+    nativeTheme.themeSource = value
+    if (readPrefs().appearance !== value) writePrefs({ appearance: value })
+  })
+  ipcMain.handle('window:state', (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    return window ? windowState(window) : { fullScreen: false, focused: true }
+  })
+
+  setUpNotifications()
+  setUpDiagnostics()
+
+  app.whenReady().then(() => {
+    setUpUpdates()
+    setUpMenu()
+    createMainWindow()
+    // The Dock icon clicked with no window open: open it again.
+    app.on('activate', () => {
+      if (!mainWindow()) createMainWindow()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}

@@ -16,6 +16,7 @@ import {
   showPage,
   useApp,
 } from '@/store/app'
+import { UpdateButton } from './shell/UpdateButton'
 import { StatusDot } from './StatusDot'
 
 function workspaceTitle(w: Workspace): string {
@@ -44,7 +45,8 @@ export function Sidebar() {
 
   return (
     <aside className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="drag flex h-12 shrink-0 items-center justify-end gap-1 pr-2 pl-20">
+      {/* The traffic lights and the controls beside them (`shell/TitlebarControls`) sit over its left. */}
+      <div className="drag flex h-12 shrink-0 items-center justify-end gap-1 pr-2 pl-44">
         <Button
           size="icon"
           className="no-drag text-muted-foreground"
@@ -94,6 +96,7 @@ export function Sidebar() {
         )}
       </nav>
 
+      <UpdateButton />
       <ConnectionFooter />
     </aside>
   )

@@ -10,7 +10,9 @@ sophon-service (Rust)        ← unchanged
       │
 desktop/
   src/main/        finds and starts the service (`daemon start`), reads its
-                   address and token, opens folders and links
+                   address and token, opens folders and links; the window,
+                   menu bar, notifications, `sophon://` links, diagnostics
+                   and updates
   src/preload/     `window.sophon`: what the renderer may ask of the main process
   src/renderer/    React 19 + Tailwind 4: the whole UI, connected to the
                    service directly
@@ -26,6 +28,8 @@ npm run dev                          # Electron with hot reload
 ```
 
 `npm run typecheck`, `npm test` (Vitest) and `npm run build` are what CI runs.
+`npm run e2e` and `npm run e2e:shell` run the built app on a throwaway home
+(`e2e/harness.mjs`), with screenshots in `e2e/shots/`.
 
 The app starts the service on `~/.sophon/service`, the one the installed
 Sophon uses. **Use a throwaway home while developing**: the service adopts
@@ -44,6 +48,109 @@ SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev
 Without these, the program is the one a packaged app carries, else
 `../target/debug/sophon-service`, else `../target/release/…`, else the first on
 `PATH`.
+
+## The shell
+
+What makes it a Mac app, in `src/main/` and `features/shell/`:
+
+- **Window**: `titleBarStyle: 'hidden'` with the traffic lights at
+  (18, 17), `vibrancy: 'sidebar'`. The page is transparent where the sidebar
+  is (`html.vibrant` in `styles.css`) and `<main>` is opaque. Beside the
+  traffic lights, the sidebar toggle (⌘B), Back (⌘[) and Forward (⌘])
+  (`TitlebarControls`, over the views in `useApp().view`, `store/shell.ts`).
+  With the sidebar hidden, a header at the window's top-left leaves
+  `var(--titlebar-inset)` free on its left (`pl-[calc(var(--titlebar-inset,0px)+0.75rem)]`,
+  as `WorkspaceView`'s does); in full screen the inset is smaller. The
+  window's place is kept, one instance runs at a time, and the Dock icon
+  opens the window again.
+- **Appearance**: `useSettings().appearance` sets `nativeTheme.themeSource`
+  (and so `prefers-color-scheme`); it is kept so the next window opens in it.
+- **Menu bar** (`src/main/menu.ts`): the system's items by role; the app's
+  send `menu` with a registry command id, which the renderer runs
+  (`registerCommands` in `lib/registry.ts`):
+
+  | Id | Shortcut | Where | Registered by |
+  |---|---|---|---|
+  | `settings.open` | ⌘, | Sophon › Settings… | Settings |
+  | `workspace.new` | ⌘N | File › New Workspace | shell |
+  | `conversation.new` | ⌘T | File › New Conversation | shell |
+  | `project.add` | ⇧⌘O | File › Add Project… | shell |
+  | `palette.open` | ⌘K | View › Command Palette… | the palette |
+  | `sidebar.toggle` | ⌘B | View › Toggle Sidebar | shell |
+  | `navigate.back` / `navigate.forward` | ⌘[ / ⌘] | View › Back / Forward | shell |
+  | `diagnostics.copy` | | Help › Copy Diagnostics | shell |
+
+  On macOS a key reaches the page first: a feature that binds the same key
+  itself and calls `preventDefault` keeps it, and the menu's item does not
+  run a second time.
+- **Notifications**: when an agent finishes, fails or asks for something
+  (`notifyOnFinish`, `notifyOnAttention`), unless the window is focused on
+  that agent; a click brings the window forward and opens it. The Dock's
+  badge counts the agents waiting for an answer.
+- **Links**: `sophon://` opens the app; `window.sophon.onOpenUrl` gets the
+  link (also the one that opened it). `sophon://agent/<id>` and
+  `sophon://workspace/<id>` open what they name. Only a packaged app makes
+  itself the scheme's handler.
+- **Diagnostics**: `window.sophon.diagnostics()` / `copyDiagnostics()` give
+  the versions, the service program and home, and the last 200 lines of
+  `service.log`, with the credential, keys and the home folder blanked.
+- **Updates**: `window.sophon.updates` (`state`, `onState`, `check`,
+  `install`); the sidebar shows "Update to …" once one has downloaded, and
+  Sophon › Check for Updates… looks by hand.
+
+## Package
+
+```sh
+cd desktop
+npm run dist          # release service, then dist/Sophon-<version>-mac-arm64.{dmg,zip}
+```
+
+`scripts/stage-service.sh` builds `sophon-service` in release mode and puts
+it, with the plugins in `plugins/` that come with Sophon, in
+`build/service/`; electron-builder (`electron-builder.yml`) carries that into
+`Sophon.app/Contents/Resources/service/`, where the app looks first. No Node
+is carried: the service runs the agents' CLIs, which it finds on the login
+shell's `PATH`, in the usual install folders and inside the Claude and Codex
+apps, as with the NSH app. `--universal` builds an arm64 and x86_64 service
+in one binary (needs `rustup target add x86_64-apple-darwin`), for
+`npm run package -- --arm64 --x64`.
+
+Signing uses a "Developer ID Application" identity from the keychain, or
+`CSC_LINK` (base64 .p12) and `CSC_KEY_PASSWORD`; every Mach-O file is signed
+with the hardened runtime and `build/entitlements.mac.plist`, the service in
+Resources too. Notarization runs when `APPLE_API_KEY` (path to the .p8),
+`APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set. Without an identity, sign
+ad hoc so the arm64 app opens:
+
+```sh
+CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --publish never -c.mac.identity=-
+node e2e/packaged.mjs      # opens it on a throwaway home: it must run the service it carries
+```
+
+While the NSH app is still released, this one has its own bundle id
+(`dev.sophon.desktop`), data folder (`~/Library/Application
+Support/dev.sophon.desktop`) and update channel, but the same name: its
+`Sophon.app` takes the NSH app's place in /Applications.
+
+## Release
+
+Actions → **Desktop release** → Run workflow, with a version
+(`.github/workflows/desktop-release.yml`). It builds the release service,
+packages, signs and notarizes when the secrets are set (`MACOS_CERT_P12`,
+`MACOS_CERT_PASSWORD`, `ASC_KEY_P8`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, as the NSH
+release), and publishes:
+
+- `desktop-v<version>`: the release to keep, with the .dmg and .zip;
+- `desktop-latest`: the same files and `latest-mac.yml`, replaced each time.
+  It is where installed apps look for updates (`publish` in
+  `electron-builder.yml`).
+
+Both are pre-releases and never "latest", and their tags are not `v*`, so the
+NSH app's updater, its release workflow and the Homebrew cask do not see
+them. An app updates itself only when it is signed with a Developer ID
+(Squirrel checks the new app's signature against its own); an ad hoc build
+says so in its update state. `SOPHON_UPDATE_URL=<folder URL>` points an app
+at another feed (a `dist/` served locally) to try an update.
 
 ## What is here
 
@@ -69,4 +176,4 @@ Not yet, against [the client checklist](../docs/parity.md): diff review and
 Explorer, terminals, files and the editor, git and pull requests, image
 attachments, slash commands and `@` mentions, sub-agents and background work,
 rewind and fork, history and import, schedules and plugins, settings, usage,
-the command palette, notifications, pairing a phone, and packaging.
+the command palette, and pairing a phone.

@@ -13,6 +13,44 @@ export interface ServiceEndpoint {
 
 export type EndpointResult = { ok: true; endpoint: ServiceEndpoint } | { ok: false; error: string }
 
+/** `system` follows macOS. */
+export type Appearance = 'system' | 'light' | 'dark'
+
+/** What the window chrome depends on. */
+export interface WindowState {
+  /** In full screen there are no traffic lights to leave room for. */
+  fullScreen: boolean
+  focused: boolean
+}
+
+/**
+ * The app's own update. `unsupported` in development and where the app
+ * cannot replace itself (run from the disk image, or not signed).
+ */
+export type UpdateState =
+  | { status: 'unsupported'; reason: string }
+  | { status: 'idle'; checkedAt?: string }
+  | { status: 'checking' }
+  | { status: 'downloading'; version: string; percent: number }
+  | { status: 'ready'; version: string }
+  | { status: 'error'; message: string }
+
+/** A notification in the system's Notification Center. */
+export interface SystemNotification {
+  title: string
+  body?: string
+  /** Clicking it brings the window forward and opens this agent (`onNotificationClick`). */
+  agentId?: string
+  /** A later notification with the same tag replaces this one. */
+  tag?: string
+}
+
+export interface AppInfo {
+  name: string
+  version: string
+  packaged: boolean
+}
+
 export interface SophonBridge {
   platform: string
   /** Starts the service when it is not running, then reads where it listens. */
@@ -23,4 +61,37 @@ export interface SophonBridge {
   revealPath(path: string): Promise<void>
   /** Asks for a folder; `null` when the dialog was cancelled. */
   pickFolder(): Promise<string | null>
+
+  /** The app's name and version. */
+  appInfo(): Promise<AppInfo>
+  /** Light, dark or the system's: for the window, its menus and `prefers-color-scheme`. */
+  setAppearance(appearance: Appearance): void
+  windowState(): Promise<WindowState>
+  onWindowState(listener: (state: WindowState) => void): () => void
+  /**
+   * A menu item was chosen, or its shortcut pressed: `id` is the id of a
+   * registry command (`lib/registry.ts`). The ids are listed in
+   * `src/main/menu.ts`.
+   */
+  onMenu(listener: (id: string) => void): () => void
+  /** A `sophon://` link was opened (a pairing link, …). Links that came before the first listener are given to it. */
+  onOpenUrl(listener: (url: string) => void): () => void
+  /** Shows a system notification. */
+  notify(notification: SystemNotification): Promise<void>
+  /** A notification with an agent was clicked; the window is in front by then. */
+  onNotificationClick(listener: (agentId: string) => void): () => void
+  /** The number on the Dock icon; 0 takes it away. */
+  setBadge(count: number): void
+  /** Versions, paths and the end of the service's log: text to paste into a report. */
+  diagnostics(): Promise<string>
+  /** The same, copied to the clipboard. Returns it. */
+  copyDiagnostics(): Promise<string>
+  updates: {
+    state(): Promise<UpdateState>
+    onState(listener: (state: UpdateState) => void): () => void
+    /** Looks for an update now; the state says what was found. */
+    check(): Promise<void>
+    /** Quits, installs the downloaded update and opens the app again. */
+    install(): void
+  }
 }
