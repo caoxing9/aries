@@ -9,7 +9,9 @@ import { NewWorkspace } from '@/features/NewWorkspace'
 import { Sidebar } from '@/features/Sidebar'
 import { WorkspaceView } from '@/features/WorkspaceView'
 import { SIDEBAR_MIN_WIDTH, TitlebarControls, useTitlebarInset } from '@/features/shell/TitlebarControls'
-import { client, dismissNotice, draftAgent, showNewWorkspace, startClient, useApp } from '@/store/app'
+
+import { client, dismissNotice, startClient, useApp } from '@/store/app'
+import { Overlays, useShortcuts } from '@/features/pages'
 
 function ConnectionBanner() {
   const conn = useApp((s) => s.conn)
@@ -51,24 +53,6 @@ function Notices() {
       ))}
     </div>
   )
-}
-
-function useShortcuts() {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
-      const view = useApp.getState().view
-      if (e.key === 'n' && !e.shiftKey) {
-        e.preventDefault()
-        showNewWorkspace()
-      } else if (e.key === 't' && !e.shiftKey && view.kind === 'workspace') {
-        e.preventDefault()
-        draftAgent(view.workspaceId)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
 }
 
 function Page({ id, params }: { id: string; params?: Record<string, string> }) {
@@ -117,6 +101,7 @@ export function App() {
       </main>
       <TitlebarControls />
       <Notices />
+      <Overlays />
     </div>
   )
 }

@@ -3,5 +3,7 @@
 import './shell'
 
 import './terminal'
+import './pages'
+
 export {}
 import './review'
