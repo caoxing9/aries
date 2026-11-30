@@ -53,7 +53,9 @@ function png(size = 24) {
 
 const step = (name) => console.log(`terminal e2e: ${name}`)
 
-const t = await launch()
+// zsh, whatever the machine's login shell is (bash on CI's Macs): the
+// prompt the test waits for is the one its .zshrc sets.
+const t = await launch({ env: { SHELL: '/bin/zsh' } })
 const { page, app } = t
 const proj = t.project
 try {
