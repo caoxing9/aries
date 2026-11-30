@@ -83,6 +83,10 @@ struct Claude {
     /// agent has started, and the agent says later how it ended.
     agents: HashSet<String>,
     background: HashSet<String>,
+    /// Whether the work it last said goes on in the background (commands,
+    /// not agents) is any: that work goes with the process, which says
+    /// nothing more of it, so the list is emptied as the process goes.
+    working: bool,
     /// A rewind of files asked of Claude Code and not answered: the
     /// request, the message, and whether the conversation goes back too.
     rewinding: Option<(String, String, bool)>,
@@ -132,6 +136,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         wordy: HashSet::new(),
         agents: HashSet::new(),
         background: HashSet::new(),
+        working: false,
         introduced: None,
         rewinding: None,
         streamed: HashSet::new(),
@@ -430,6 +435,9 @@ impl Claude {
         self.calls.clear();
         self.agents.clear();
         self.background.clear();
+        if std::mem::take(&mut self.working) {
+            (self.emit)(Event::Background(json!([])));
+        }
         self.wordy.clear();
         self.streamed.clear();
         self.restart = false;
@@ -863,6 +871,7 @@ impl Claude {
                         )
                     })
                     .collect();
+                self.working = !tasks.is_empty();
                 (self.emit)(Event::Background(json!(tasks)));
             }
             Some("compact_boundary") => {
