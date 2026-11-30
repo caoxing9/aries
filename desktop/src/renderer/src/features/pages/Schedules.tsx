@@ -426,9 +426,9 @@ function Editor({ existing, template }: { existing?: Schedule; template?: Templa
       provider: form.choice.provider,
       cwd: project?.rootPath ?? existing?.cwd ?? '',
       isolation: form.worktree && project?.kind === 'git' ? 'worktree' : 'local',
-      model: form.choice.model ?? null,
-      modeId: form.choice.modeId ?? null,
     }
+    if (form.choice.model) config.model = form.choice.model
+    if (form.choice.modeId) config.modeId = form.choice.modeId
     if (form.choice.thinkingId) config.thinkingOptionId = form.choice.thinkingId
     try {
       if (existing) {

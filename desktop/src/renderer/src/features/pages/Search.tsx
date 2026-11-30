@@ -49,7 +49,7 @@ export function useFindable(): Found[] {
         worktree: w.kind === 'worktree',
       }))
     const conversations: Found[] = Object.values(agents)
-      .filter((a) => !a.archived && !a.parentId && a.workspaceId)
+      .filter((a) => !a.archived && !a.parentId && a.workspaceId && workspaces[a.workspaceId])
       .map((a) => {
         const w = workspaces[a.workspaceId!]
         const project = w ? w.projectName || folderName(w.projectRoot) : folderName(a.cwd)

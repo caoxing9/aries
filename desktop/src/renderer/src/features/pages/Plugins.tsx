@@ -109,7 +109,9 @@ function ParamsForm({ plugin }: { plugin: Plugin }) {
   const initial = () => Object.fromEntries(plugin.params.map((p) => [p.name, p.secret ? '' : p.value]))
   const [values, setValues] = useState<Record<string, string>>(initial)
   const saving = usePlugins((s) => s.busy[plugin.id] === 'set')
-  useEffect(() => setValues(initial()), [plugin])
+  // What the service says now, once it says something else (not on every list it sends).
+  const said = JSON.stringify(plugin.params)
+  useEffect(() => setValues(initial()), [said])
   const changed = plugin.params.filter((p) => (p.secret ? values[p.name] !== '' : values[p.name] !== p.value))
   const save = async (e: FormEvent) => {
     e.preventDefault()

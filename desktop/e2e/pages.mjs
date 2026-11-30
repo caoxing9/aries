@@ -169,14 +169,36 @@ try {
   if (restored.agent.archivedAt) throw new Error('the conversation was not restored')
 
   step('import')
+  // Two sessions Claude Code kept in another folder, not in Sophon yet.
+  const old = join(t.home, 'old-proj')
+  const kept = join(t.home, '.claude', 'projects', '-old-proj')
+  mkdirSync(old, { recursive: true })
+  mkdirSync(kept, { recursive: true })
+  for (const [id, said] of [
+    ['11111111-1111-4111-8111-111111111111', 'Refactor the config parser'],
+    ['22222222-2222-4222-8222-222222222222', 'Why does the build fail on CI?'],
+  ]) {
+    const line = (type, message, n) =>
+      JSON.stringify({ type, sessionId: id, cwd: old, uuid: `${id.slice(0, 8)}-${n}`, timestamp: new Date().toISOString(), message })
+    writeFileSync(
+      join(kept, `${id}.jsonl`),
+      `${line('user', { role: 'user', content: said }, 1)}\n${line('assistant', { role: 'assistant', model: 'claude-mock', content: [{ type: 'text', text: 'On it.' }] }, 2)}\n`,
+    )
+  }
   await nav('History')
   await main.getByRole('button', { name: 'Import sessions' }).click()
-  await main.getByText(/Nothing to import|Import/).first().waitFor()
-  await page.waitForTimeout(1500)
+  await main.getByText('Refactor the config parser').waitFor({ timeout: 30_000 })
   await t.shot('pages-18-import-sessions')
   await main.getByRole('radio', { name: 'Projects' }).click()
-  await main.getByText(/Nothing to import|folders ·|Could not look/).first().waitFor({ timeout: 60_000 })
+  await main.getByText(/1 folder ·/).waitFor({ timeout: 60_000 })
   await t.shot('pages-19-import-projects')
+  await main.getByRole('radio', { name: 'Sessions' }).click()
+  const session = main.getByText('Refactor the config parser').locator('xpath=ancestor::div[contains(@class,"group")][1]')
+  await session.hover()
+  await session.getByRole('button', { name: 'Import' }).click()
+  await page.getByText('On it.').waitFor({ timeout: 30_000 })
+  await t.shot('pages-19b-imported')
+  await aside.getByText('old-proj').first().waitFor()
 
   step('projects')
   await aside.getByRole('button', { name: 'Add project' }).click()

@@ -231,7 +231,7 @@ function ProjectsTab() {
       <div className="mb-2 flex items-center gap-3 px-1">
         <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
           <Tick on={allOn} onChange={(on) => toggle(found.map((p) => p.path), on)} />
-          {found.length} folders · {found.reduce((n, p) => n + p.sessions.length, 0)} sessions
+          {plural(found.length, 'folder')} · {plural(found.reduce((n, p) => n + p.sessions.length, 0), 'session')}
         </label>
         <div className="flex-1" />
         <Button variant="primary" size="sm" disabled={!sessions.length || !!progress} onClick={() => void importSessions(sessions)}>
@@ -259,7 +259,7 @@ function ProjectsTab() {
                     {knownPaths.includes(p.path) && <Badge>In Sophon</Badge>}
                   </div>
                   <div className="truncate text-[11.5px] text-muted-foreground">
-                    {tildify(p.path)} · {p.sessions.length} {p.sessions.length === 1 ? 'session' : 'sessions'}
+                    {tildify(p.path)} · {plural(p.sessions.length, 'session')}
                     {p.sources.length ? ` · ${p.sources.join(', ')}` : ''}
                   </div>
                 </div>
@@ -272,6 +272,8 @@ function ProjectsTab() {
     </>
   )
 }
+
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function Tick({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (
