@@ -7232,11 +7232,6 @@ thread_local! {
     static TIMELINE_HEIGHT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
-/// The conversation's list, while one is shown.
-pub(crate) fn timeline_list() -> Option<ElementRef> {
-    TIMELINE_LIST.with_borrow(Clone::clone)
-}
-
 pub(crate) fn set_timeline_list(list: ElementRef) {
     TIMELINE_LIST.with_borrow_mut(|l| *l = Some(list));
     // Nothing known of the new list's place yet (the last one's is not it).

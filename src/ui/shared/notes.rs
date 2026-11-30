@@ -26,19 +26,16 @@ pub(crate) struct Anchor {
     pub(crate) top: f32,
     pub(crate) bottom: f32,
     pub(crate) center: f32,
-    /// How far over the reply's top what goes over the words may reach
-    /// and still be seen (the shown part of the conversation over it).
-    pub(crate) above: f32,
 }
 
 impl Anchor {
     /// The top of a box `h` tall that goes over the words, clear of them,
-    /// or under them where there is no room above (words on a reply's
-    /// first line go over it while the conversation shows room there:
-    /// under them, at the conversation's end, the composer covers it).
+    /// or under them where there is no room above. Never over the reply's
+    /// top: the row over it in the list lies on top of what reaches there,
+    /// seen through and taking its presses.
     fn top_for(&self, h: f32) -> f32 {
         let above = self.top - h - GAP;
-        if above >= -self.above { above } else { self.bottom + GAP }
+        if above >= 0.0 { above } else { self.bottom + GAP }
     }
 }
 
