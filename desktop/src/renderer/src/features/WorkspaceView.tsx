@@ -146,7 +146,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <header className="drag flex h-12 shrink-0 items-center gap-2 border-b px-3">
+      <header className="drag flex h-12 shrink-0 items-center gap-2 border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+0.75rem)]">
         <div className="flex min-w-0 shrink-0 items-center gap-2 pr-2">
           <span className="max-w-60 truncate text-[13.5px] font-semibold">{title}</span>
           {workspace.branch && (

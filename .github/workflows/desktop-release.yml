@@ -1,0 +1,165 @@
+# Builds the Electron desktop app (desktop/) with the release service
+# inside, signs and notarizes it when the secrets are there, and publishes
+# it to GitHub: a `desktop-v<version>` release to keep, and the rolling
+# `desktop-latest` release the installed apps update from
+# (desktop/electron-builder.yml, `publish`).
+#
+# Started by hand only (Actions → Desktop release → Run workflow). It is
+# apart from the NSH app's releases: its tags are not `v*` (release.yml's),
+# and its releases are pre-releases that are never "latest", so the NSH
+# app's updater and the Homebrew cask (`releases/latest`) do not see them.
+#
+# Secrets, by name (the same the NSH release uses):
+#   MACOS_CERT_P12       base64 .p12 of a "Developer ID Application" certificate
+#   MACOS_CERT_PASSWORD  its password
+#   ASC_KEY_P8           an App Store Connect API key (.p8 contents), for notarization
+#   ASC_KEY_ID           its key id
+#   ASC_ISSUER_ID        its issuer id
+# Without the certificate the app is signed ad hoc (it opens after
+# right-click → Open, and cannot update itself); without the API key it is
+# signed but not notarized.
+name: Desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (no v), e.g. 0.3.0"
+        required: true
+      intel:
+        description: "Also build for Intel Macs (x64)"
+        type: boolean
+        default: false
+      publish:
+        description: "Publish to GitHub (else the build is only kept as the run's artifact)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ inputs.version }}
+      HAS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.MACOS_CERT_P12 != '' && secrets.ASC_KEY_P8 != '' }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || { echo "not a version: $VERSION"; exit 1; }
+      - name: The newest Xcode (the newest SDKs)
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.intel && 'aarch64-apple-darwin,x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ inputs.intel && 'universal' || 'arm64' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: The app's version
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - run: npm run typecheck
+      - run: npm test
+
+      # The release service and its plugins, into build/service/ (a
+      # universal binary when Intel is built too: one Resources for both).
+      - name: The service
+        run: scripts/stage-service.sh ${{ inputs.intel && '--universal' || '' }}
+
+      - name: Notarization key
+        if: env.HAS_NOTARY == 'true'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+
+      # electron-builder signs every Mach-O file in the app (the service in
+      # Resources too) with the hardened runtime, then notarizes and staples
+      # when the APPLE_API_* variables are set.
+      - name: Package
+        env:
+          CSC_LINK: ${{ secrets.MACOS_CERT_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY: ${{ env.HAS_NOTARY == 'true' && format('{0}/AuthKey.p8', runner.temp) || '' }}
+          APPLE_API_KEY_ID: ${{ env.HAS_NOTARY == 'true' && secrets.ASC_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ env.HAS_NOTARY == 'true' && secrets.ASC_ISSUER_ID || '' }}
+        run: |
+          ARCHS="--arm64"
+          [ "${{ inputs.intel }}" = true ] && ARCHS="--arm64 --x64"
+          EXTRA=""
+          if [ "$HAS_SIGNING" != true ]; then
+            # No certificate: signed ad hoc, as an arm64 app must be.
+            unset CSC_LINK CSC_KEY_PASSWORD
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            EXTRA="-c.mac.identity=-"
+          fi
+          [ -n "$APPLE_API_KEY" ] || unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+          npx electron-vite build
+          npx electron-builder --mac $ARCHS --publish never $EXTRA
+
+      - name: Check the app
+        run: |
+          for APP in dist/mac*/Sophon.app; do
+            test -x "$APP/Contents/Resources/service/sophon-service"
+            "$APP/Contents/Resources/service/sophon-service" --version
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            if [ "$HAS_NOTARY" = true ]; then xcrun stapler validate "$APP"; fi
+          done
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.blockmap
+            desktop/dist/latest-mac.yml
+
+      - name: GitHub releases
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          FILES=$(ls *.dmg *.zip *.blockmap latest-mac.yml)
+          NOTES="Sophon desktop (Electron) $VERSION. Download the .dmg for your Mac."
+          [ "$HAS_SIGNING" = true ] || NOTES="$NOTES Not signed with a Developer ID: open it with right-click → Open the first time."
+
+          # The one to keep.
+          gh release create "desktop-v$VERSION" $FILES --title "Sophon Desktop $VERSION" --notes "$NOTES" \
+            --prerelease --latest=false --target "${{ github.sha }}" \
+            || gh release upload "desktop-v$VERSION" $FILES --clobber
+
+          # The one the apps update from: the new files first, the manifest
+          # that points at them last, then what the last version left.
+          gh release view desktop-latest >/dev/null 2>&1 \
+            || gh release create desktop-latest --title "Sophon Desktop (latest)" \
+                 --notes "Where the desktop app looks for its updates. Install from the newest desktop-v* release." \
+                 --prerelease --latest=false --target "${{ github.sha }}"
+          gh release upload desktop-latest $(ls *.dmg *.zip *.blockmap) --clobber
+          gh release upload desktop-latest latest-mac.yml --clobber
+          for OLD in $(gh release view desktop-latest --json assets -q '.assets[].name'); do
+            echo "$FILES" | grep -qx "$OLD" || gh release delete-asset desktop-latest "$OLD" --yes
+          done

@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "description": "Sophon desktop: an Electron client for sophon-service",
+  "author": "Sophon contributors",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -10,7 +11,10 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "e2e": "electron-vite build && node e2e/smoke.mjs"
+    "e2e": "electron-vite build && node e2e/smoke.mjs",
+    "package": "electron-vite build && electron-builder --mac --publish never",
+    "dist": "scripts/stage-service.sh && npm run package -- --arm64",
+    "e2e:shell": "electron-vite build && node e2e/shell.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -19,6 +23,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "playwright-core": "^1.65.1",
     "tailwindcss": "^4.3.5",
@@ -28,6 +33,7 @@
   },
   "dependencies": {
     "clsx": "^2.1.1",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^1.84.0",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",

@@ -134,6 +134,26 @@
   }
 }
 
+/* macOS: the window is translucent (`vibrancy: 'sidebar'` in
+   `src/main/window.ts`). The page is transparent, so the sidebar shows the
+   system's material through a light tint of its colour; the main area
+   paints its own background (`<main className="bg-background">`). */
+html.vibrant {
+  --sidebar: color-mix(in oklab, #f3f1ea 45%, transparent);
+  --sidebar-accent: rgb(0 0 0 / 0.065);
+  --sidebar-border: rgb(0 0 0 / 0.09);
+}
+@media (prefers-color-scheme: dark) {
+  html.vibrant {
+    --sidebar: color-mix(in oklab, #1f1e1d 40%, transparent);
+    --sidebar-accent: rgb(255 255 255 / 0.08);
+    --sidebar-border: rgb(255 255 255 / 0.08);
+  }
+}
+html.vibrant body {
+  background-color: transparent;
+}
+
 /* The window's title bar: dragged by its empty parts. */
 .drag {
   -webkit-app-region: drag;

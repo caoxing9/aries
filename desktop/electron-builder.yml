@@ -1,0 +1,68 @@
+# Packaging the desktop app (electron-builder): `npm run dist`.
+#
+# While the NSH app is still released, this one is a separate app: its own
+# bundle id (`dev.sophon.desktop`, the NSH app is `dev.sophon.app`), its own
+# data folder (`~/Library/Application Support/dev.sophon.desktop`) and its
+# own release channel (the `desktop-latest` release on GitHub, apart from the
+# NSH app's `v*` ones). Its name is "Sophon" all the same: installing it
+# next to the NSH app in /Applications replaces that one's Sophon.app.
+appId: dev.sophon.desktop
+productName: Sophon
+copyright: Copyright © 2026 Sophon contributors
+
+directories:
+  output: dist
+  buildResources: build
+
+# What electron-vite built, nothing else: the main process bundles what it
+# uses (electron-updater), and the renderer is a page of its own.
+files:
+  - out/**/*
+  - package.json
+  - "!**/node_modules/**/*"
+asar: true
+
+# The service and its plugins: `scripts/stage-service.sh` puts them here.
+extraResources:
+  - from: build/service
+    to: service
+
+protocols:
+  - name: Sophon
+    schemes: [sophon]
+
+mac:
+  target:
+    # The disk image to install from, the zip that updates download.
+    - target: dmg
+    - target: zip
+  artifactName: Sophon-${version}-mac-${arch}.${ext}
+  icon: ../assets/app-icon/AppIcon.icns
+  category: public.app-category.developer-tools
+  minimumSystemVersion: "14.0"
+  darkModeSupport: true
+  # Signing: a Developer ID Application identity from the keychain, or the
+  # certificate in CSC_LINK (base64 .p12) and CSC_KEY_PASSWORD. Without one
+  # the app is signed ad hoc. Every Mach-O file in the bundle is signed,
+  # the service in Resources too, with the hardened runtime.
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  # Notarization runs when APPLE_API_KEY (path to the .p8), APPLE_API_KEY_ID
+  # and APPLE_API_ISSUER are set, and is skipped when they are not.
+  extendInfo:
+    NSMicrophoneUsageDescription: Sophon listens to the microphone only while you dictate.
+    NSLocalNetworkUsageDescription: Sophon lets your phone find this Mac on the local network, and finds other computers running Sophon.
+    NSBonjourServices: [_sophon._tcp]
+
+dmg:
+  title: Sophon ${version}
+
+# Where a packaged app looks for its updates (written into its
+# `app-update.yml`). The release workflow uploads `latest-mac.yml` and the
+# zips to the `desktop-latest` release each time (.github/workflows/desktop-release.yml).
+publish:
+  provider: generic
+  url: https://github.com/caoxing9/sophon/releases/download/desktop-latest
+  channel: latest

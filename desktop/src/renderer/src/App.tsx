@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { NewWorkspace } from '@/features/NewWorkspace'
 import { Sidebar } from '@/features/Sidebar'
 import { WorkspaceView } from '@/features/WorkspaceView'
+import { SIDEBAR_MIN_WIDTH, TitlebarControls, useTitlebarInset } from '@/features/shell/TitlebarControls'
 import { client, dismissNotice, draftAgent, showNewWorkspace, startClient, useApp } from '@/store/app'
 
 function ConnectionBanner() {
@@ -15,7 +16,7 @@ function ConnectionBanner() {
   if (conn.status === 'open' || (conn.status === 'connecting' && conn.attempt === 0)) return null
   const error = conn.status === 'closed' ? conn.error : conn.error
   return (
-    <div className="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12.5px]">
+    <div className="flex items-center gap-2 border-b border-warning/30 bg-warning/10 py-2 pr-4 pl-[calc(var(--titlebar-inset,0px)+1rem)] text-[12.5px]">
       <CircleAlert className="size-4 shrink-0 text-warning" />
       <span className="min-w-0 flex-1 truncate">
         {conn.status === 'connecting' ? 'Connecting to the service…' : 'Not connected to the service'}
@@ -81,24 +82,28 @@ export function App() {
   const view = useApp((s) => s.view)
   const sidebarWidth = useLayout((l) => l.sidebarWidth)
   const sidebarHidden = useLayout((l) => l.sidebarHidden)
+  const titlebarInset = useTitlebarInset()
   useEffect(startClient, [])
   useShortcuts()
   return (
-    <div className="flex h-full">
+    // `--titlebar-inset`: what a header at the window's top-left leaves for
+    // the traffic lights and the controls beside them when the sidebar is hidden.
+    <div className="flex h-full" style={{ '--titlebar-inset': `${titlebarInset}px` } as React.CSSProperties}>
       {!sidebarHidden && (
         <div className="relative shrink-0 border-r border-sidebar-border" style={{ width: sidebarWidth }}>
           <Sidebar />
           <ResizeHandle
             axis="x"
             size={sidebarWidth}
-            min={200}
+            min={SIDEBAR_MIN_WIDTH}
             max={420}
             onResize={(width) => useLayout.setState({ sidebarWidth: width })}
             className="-right-0.5"
           />
         </div>
       )}
-      <main className="flex min-w-0 flex-1 flex-col">
+      {/* Opaque: the window is translucent only where the sidebar is. */}
+      <main className="flex min-w-0 flex-1 flex-col bg-background">
         <ConnectionBanner />
         <div className="min-h-0 flex-1">
           {view.kind === 'workspace' ? (
@@ -110,6 +115,7 @@ export function App() {
           )}
         </div>
       </main>
+      <TitlebarControls />
       <Notices />
     </div>
   )
