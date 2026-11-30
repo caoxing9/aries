@@ -834,15 +834,47 @@ fn elsewhere_bar(live: bool) -> impl IntoElement {
 pub(crate) fn queue_track(live: bool) -> impl IntoElement {
     let queued = computed(move || if live { store::selected_id().map(|id| store::queue(&id)).unwrap_or_default() } else { vec![] });
     let held = computed(move || live && store::selected_id().is_some_and(|id| store::queue_held(&id)));
+    // Two or more fold to the one sent next, under a line that says how
+    // many; pressed, all of them.
+    let open = signal(false);
     view().child(dynamic(move || {
         let list = queued.get();
         held.get();
+        let open_now = open.get();
         if list.is_empty() {
             return None;
         }
         Some(untracked(move || {
             // Waiting after an Escape: said, with the key that takes them back.
             let held = store::selected_id().is_some_and(|id| store::queue_held(&id));
+            let many = list.len() > 1;
+            let shown = if many && !open_now { 1 } else { list.len() };
+            let state = if held {
+                t("Queued · paused — Esc to edit, send to continue").to_owned()
+            } else if many {
+                tf("Queued · {}, sent one by one as each turn ends", &[&list.len().to_string()])
+            } else {
+                t("Queued · sent when this turn ends").to_owned()
+            };
+            let mut head = nsh_base::button()
+                .on_press(move || {
+                    if many {
+                        open.update(|o| *o = !*o);
+                    }
+                })
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(24.0))
+                .child(icon(Icon::History, 12.0).text_color(FG_FAINT()))
+                .child(text(state).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).number_of_lines(1).flex_1());
+            if many {
+                head = head.child(
+                    icon(Icon::ChevronDown, 12.0)
+                        .text_color(FG_FAINT())
+                        .rotate(Radians(if open_now { std::f32::consts::PI } else { 0.0 })),
+                );
+            }
             // One card over the composer: what becomes of them said once,
             // then a line each, its words cut to the line and, at its end,
             // what can be done (edit, steer, take back). A bubble each, with
@@ -859,21 +891,8 @@ pub(crate) fn queue_track(live: bool) -> impl IntoElement {
                 .bg(SURFACE0())
                 .border_1()
                 .border_color(BORDER())
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .h(px(24.0))
-                        .child(icon(Icon::History, 12.0).text_color(FG_FAINT()))
-                        .child(
-                            text(if held { t("Queued · paused — Esc to edit, send to continue") } else { t("Queued · sent when this turn ends") })
-                                .text_size(tx(TEXT_XS))
-                                .text_color(FG_FAINT())
-                                .number_of_lines(1),
-                        ),
-                );
-            for (i, msg) in list.clone().into_iter().enumerate() {
+                .child(head);
+            for (i, msg) in list.clone().into_iter().enumerate().take(shown) {
                 let mut thumbs: Vec<(String, Option<String>)> =
                     msg.images.iter().map(|i| (i.name.clone(), Some(format!("data:{};base64,{}", i.mime, i.data)))).collect();
                 thumbs.extend(msg.attachments.iter().map(|a| (a.get("fileName").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned(), None)));
