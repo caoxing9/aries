@@ -10,3 +10,5 @@ export {}
 import './review'
 import './hosts'
 import './github'
+import './artifacts'
+import './browser'
