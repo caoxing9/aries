@@ -62,7 +62,8 @@ export async function launch({
 
   const built = join(desktop, '..', 'target', 'debug', 'sophon-service')
   const service = serviceBin ?? built
-  const env = { ...process.env, ...extraEnv, HOME: home, SOPHON_SERVICE_HOME: serviceHome, SOPHON_SERVICE_BIN: service, SOPHON_E2E: '1' }
+  // English unless a test asks for Chinese (`env: { SOPHON_LANG: 'zh' }`): the tests find things by their English words.
+  const env = { ...process.env, SOPHON_LANG: 'en', ...extraEnv, HOME: home, SOPHON_SERVICE_HOME: serviceHome, SOPHON_SERVICE_BIN: service, SOPHON_E2E: '1' }
   delete env.ELECTRON_RUN_AS_NODE
 
   // Its own profile (localStorage: the layout, settings), not the one a dev run keeps.
