@@ -34,6 +34,9 @@ pub(crate) enum Row {
     /// The files a finished turn made for the user (`made`): a card under
     /// the changes.
     Made { start: usize, end: usize, id: String },
+    /// While the agent works, the desktop's line at the conversation's end
+    /// (Claude Code's): what it is at and how long the turn has run.
+    Live,
 }
 
 /// A run of two or more tool calls with nothing said between them.
@@ -64,6 +67,7 @@ impl Row {
             Row::Work(g) => g.id.clone(),
             Row::Changes { id, .. } => format!("c:{id}"),
             Row::Made { id, .. } => format!("m:{id}"),
+            Row::Live => "live".to_owned(),
         }
     }
 }
@@ -178,7 +182,9 @@ fn turn(items: &[Item], start: usize, end: usize, running: bool, choice: &HashMa
                     rows.push(Row::Item { index: i, grouped: false, turn_end: turn_end(items, i) });
                 }
                 _ if open && i < work_end => rows.push(Row::Item { index: i, grouped: true, turn_end: false }),
-                Item::Reasoning { .. } => rows.push(Row::Item { index: i, grouped: false, turn_end: false }),
+                // Its thinking, and its task list as it stands (Claude
+                // Code's card, ticked off in place).
+                Item::Reasoning { .. } | Item::Todo { .. } => rows.push(Row::Item { index: i, grouped: false, turn_end: false }),
                 _ => {}
             }
         }
@@ -801,6 +807,15 @@ mod tests {
         assert_eq!(keys(&quiet(&words, false, &none())), ["0", "1"]);
         // The full display has its capsule over the composer.
         assert_eq!(keys(&fold(&items, true, &none())), ["0"]);
+    }
+
+    /// Quietly, the agent's task list shows where it was written (Claude
+    /// Code's card), as its thinking does.
+    #[test]
+    fn quietly_the_task_list_is_in_the_conversation() {
+        let todo = Item::Todo { lines: vec![], live: true };
+        let items = vec![asked("go"), todo, tool("a", "shell", "running", "ls")];
+        assert_eq!(keys(&quiet(&items, true, &none())), ["0", "w:a", "1"]);
     }
 
     /// Quietly, what it thinks reads in the conversation as it is thought

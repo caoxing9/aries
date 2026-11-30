@@ -39,6 +39,8 @@ enum RowKind {
     Error,
     Notice,
     Retry,
+    /// The desktop's line of what the agent is at, at the end.
+    Live,
 }
 
 impl RowKind {
@@ -272,7 +274,11 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
         _ => None,
     });
     let item = computed(move || index.get().and_then(store::item_at));
+    let is_live = computed(move || matches!(shown.get(), Some(Row::Live)));
     let kind = computed(move || {
+        if is_live.get() {
+            return Some(RowKind::Live);
+        }
         if group.with(Option::is_some) {
             return Some(RowKind::Group);
         }
@@ -687,7 +693,8 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                 RowKind::Work => view().select_none().child(work_row(work)).into_element(),
                 RowKind::Changes => view().select_none().child(changes_card(changed)).into_element(),
                 RowKind::Made => view().select_none().child(made_card(made)).into_element(),
-                RowKind::Todo => todo_card(item).into_element(),
+                RowKind::Todo => todo_card(item, running).into_element(),
+                RowKind::Live => view().select_none().child(live_row()).into_element(),
                 // A line where the reply would be, not a red block: the mark
                 // says it failed, the words say why, quietly.
                 RowKind::Error => view()
@@ -1665,8 +1672,13 @@ fn work_row(work: Memo<Option<Group>>) -> impl IntoElement {
     view().child(dynamic(move || {
         let live = live.get();
         // While it goes on, what the agent does now (the capsule's line,
-        // there over the composer in the full display).
-        Some(untracked(move || if live { super::activity::doing_now().h(px(28.0)).into_element() } else { work_line(work).into_element() }))
+        // there over the composer in the full display); the desktop says
+        // it at the conversation's end instead (`live_row`).
+        Some(untracked(move || match live {
+            true if MOBILE => super::activity::doing_now().h(px(28.0)).into_element(),
+            true => view().into_element(),
+            false => work_line(work).into_element(),
+        }))
     }))
 }
 
@@ -2317,37 +2329,180 @@ fn tool_row(item: Memo<Option<Item>>) -> impl IntoElement {
         .child(header)
 }
 
-fn todo_card(item: Memo<Option<Item>>) -> impl IntoElement {
+/// The agent's task list, as Claude Code shows it: a card of its tasks, a
+/// done one ticked and struck through, the one under way turning while the
+/// agent works, the rest waiting in dashed circles.
+fn todo_card(item: Memo<Option<Item>>, running: Memo<bool>) -> impl IntoElement {
     let lines = computed(move || match item.get() {
         Some(Item::Todo { lines, .. }) => lines,
         _ => vec![],
     });
-    card().p(sp(S3)).gap(px(6.0)).child(section_label(t("Tasks"))).child(dynamic(move || {
-        let lines = lines.get();
-        Some(untracked(move || {
-            let mut list = view().gap(px(6.0));
-            for crate::daemon::model::TodoLine { done, text: t, .. } in lines.clone() {
-                list = list.child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(sp(S2))
-                        .child(icon(if done { Icon::CircleCheck } else { Icon::CircleDot }, 15.0).text_color(if done {
-                            SUCCESS
-                        } else {
-                            FG_FAINT()
-                        }))
-                        .child(
-                            text(t)
-                                .text_size(tx(TEXT_BASE))
-                                .text_color(if done { FG_MUTED() } else { FG() })
-                                .flex_1(),
-                        ),
-                );
-            }
-            list
+    view()
+        .rounded(px(R_XL))
+        .border_1()
+        .border_color(BORDER())
+        .px(sp(S3))
+        .py(sp(S2))
+        .my(px(4.0))
+        .child(dynamic(move || {
+            let lines = lines.get();
+            let going = running.get();
+            Some(untracked(move || {
+                let mut list = view().gap(px(2.0));
+                for crate::daemon::model::TodoLine { done, text: words, doing } in lines.clone() {
+                    let mark = if done {
+                        icon(Icon::CircleCheck, 16.0).text_color(SUCCESS).into_element()
+                    } else if doing.is_some() && going {
+                        spinner(16.0).into_element()
+                    } else if doing.is_some() {
+                        icon(Icon::CircleDot, 16.0).text_color(FG_MUTED()).into_element()
+                    } else {
+                        icon(Icon::CircleDashed, 16.0).text_color(FG_FAINT()).into_element()
+                    };
+                    let mut label = text(words).text_size(tx(TEXT_BASE)).line_height(px(22.0)).flex_1();
+                    label = if done {
+                        label.text_color(FG_FAINT()).line_through()
+                    } else if doing.is_some() {
+                        label.text_color(FG()).font_weight(FontWeight(500))
+                    } else {
+                        label.text_color(FG_MUTED())
+                    };
+                    list = list.child(view().flex_row().items_center().gap(sp(S2)).min_h(px(28.0)).child(mark).child(label));
+                }
+                list.into_element()
+            }))
         }))
-    }))
+}
+
+/// How long a turn has run, as the live line says it ("41s", "2m 41s").
+fn run_time(secs: u64) -> String {
+    let zh = crate::i18n::is_zh();
+    match (secs, zh) {
+        (s, true) if s < 60 => format!("{s} 秒"),
+        (s, true) if s < 3600 => format!("{} 分 {} 秒", s / 60, s % 60),
+        (s, true) => format!("{} 小时 {} 分", s / 3600, s / 60 % 60),
+        (s, false) if s < 60 => format!("{s}s"),
+        (s, false) if s < 3600 => format!("{}m {}s", s / 60, s % 60),
+        (s, false) => format!("{}h {}m", s / 3600, s / 60 % 60),
+    }
+}
+
+/// When the running turn began: its message, as the host recorded it
+/// (seconds since the epoch).
+fn turn_began() -> Option<i64> {
+    (0..store::item_count()).rev().find_map(|i| match store::item_at(i) {
+        Some(Item::User { at, .. }) => Some(at.as_deref().and_then(crate::usage::parse::rfc3339)),
+        _ => None,
+    })?
+}
+
+/// What the running turn is thinking: its last thought.
+fn turn_thought() -> String {
+    for i in (0..store::item_count()).rev() {
+        match store::item_at(i) {
+            Some(Item::User { .. }) | None => break,
+            Some(Item::Reasoning { text }) => return text,
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+/// Three dots going one after another, in the accent (Claude Code's).
+fn going_dots() -> View {
+    let mut dots = view().flex_row().items_center().gap(px(3.0)).w(px(22.0)).flex_shrink_0();
+    for i in 0..3 {
+        let glow = animated_value(0.3);
+        if !reduce_motion() {
+            let step = 160.0;
+            Animation::sequence([
+                Animation::delay(step * i as f32),
+                Animation::timing(&glow, 1.0, nsh_core::element::Timing::new(280.0, Easing::EaseOut)),
+                Animation::timing(&glow, 0.3, nsh_core::element::Timing::new(280.0, Easing::EaseIn)),
+                Animation::delay(step * (2 - i) as f32 + 200.0),
+            ])
+            .looped(None)
+            .start();
+        }
+        dots = dots.child(view().w(px(4.0)).h(px(4.0)).rounded(px(R_FULL)).bg(ACCENT()).bind_opacity(&glow));
+    }
+    dots
+}
+
+/// While the agent works, at the end of the conversation (the desktop's,
+/// as Claude Code's): dots going, what it is at ("Thinking", a step,
+/// "Waiting for approval") and how long the turn has run; pressed, what it
+/// is thinking, whole, under it.
+fn live_row() -> impl IntoElement {
+    let agent = computed(store::selected_agent);
+    let doing = computed(move || {
+        store::item_count();
+        agent.with(|a| a.as_ref().map(super::activity::now_doing).unwrap_or_default())
+    });
+    let waiting = computed(move || agent.with(|a| a.as_ref().is_some_and(|a| !a.pending.is_empty())));
+    let thought = computed(move || {
+        store::item_count();
+        turn_thought()
+    });
+    let open = signal(false);
+    // The turn's start as the host recorded it; this row's own, if not.
+    let began = untracked(turn_began);
+    let mounted = std::time::Instant::now();
+    let tick = signal(0u64);
+    spawn(async move {
+        loop {
+            nsh_core::element::timer(std::time::Duration::from_secs(1)).await;
+            tick.update(|t| *t += 1);
+        }
+    });
+    let clock = move || {
+        tick.get();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let secs = match began {
+            Some(at) if now >= at => (now - at) as u64,
+            _ => mounted.elapsed().as_secs(),
+        };
+        run_time(secs)
+    };
+    let word = move || {
+        doing.with(|(_, word, _)| if word.is_empty() { t("Working").to_owned() } else { word.clone() })
+    };
+    let tone = move || if waiting.get() { WARNING } else { FG_MUTED() };
+    let has_thought = computed(move || !thought.with(|t| t.trim().is_empty()));
+    view()
+        .pt(sp(S2))
+        .pb(sp(S1))
+        .child(
+            nsh_base::button()
+                .on_press(move || {
+                    if has_thought.get_untracked() {
+                        open.update(|o| *o = !*o);
+                    }
+                })
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .self_start()
+                .min_h(px(26.0))
+                .child(going_dots())
+                .child(shimmer(text(word).text_size(tx(TEXT_BASE)).text_color(tone).flex_shrink_0(), 90.0))
+                .child(text(clock).text_size(tx(TEXT_SM)).tabular_nums().text_color(FG_FAINT()))
+                .child(when(has_thought, move || {
+                    icon(Icon::ChevronRight, 13.0)
+                        .text_color(FG_FAINT())
+                        .rotate(move || Radians(if open.get() { std::f32::consts::FRAC_PI_2 } else { 0.0 }))
+                        .transition_transform()
+                })),
+        )
+        .child(when(computed(move || open.get() && has_thought.get()), move || {
+            scroll().max_h(px(260.0)).ml(px(22.0 + S2)).mt(px(2.0)).child(
+                text(move || thought.get().trim().to_owned())
+                    .text_size(px(13.0))
+                    .line_height(px(19.0))
+                    .text_color(FG_MUTED())
+                    .selectable(true),
+            )
+        }))
 }
 
 /// The first pending permission, as a card above the composer: a question
@@ -2585,9 +2740,13 @@ pub(crate) fn tracks() -> View {
     let chosen = signal(None::<Option<Track>>);
     // The whole todo list, past the three a folded one shows.
     let all_todos = signal(false);
+    // While the agent works, the desktop's conversation shows the list
+    // itself, ticked off in place (`todo_card`, Claude Code's): here only
+    // once the turn is over and some are left.
+    let running = computed(|| store::selected_agent().is_some_and(|a| a.is_running()));
     let parts = computed(move || {
         let mut parts = Vec::new();
-        if todos.with(|t| t.as_ref().is_some_and(|l| !l.is_empty() && !l.iter().all(|l| l.done))) {
+        if (MOBILE || !running.get()) && todos.with(|t| t.as_ref().is_some_and(|l| !l.is_empty() && !l.iter().all(|l| l.done))) {
             parts.push(Track::Todo);
         }
         // Over the composer while one runs. Once all have ended they are

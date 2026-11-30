@@ -2374,7 +2374,13 @@ pub(crate) fn display_rows() -> Vec<crate::fold::Row> {
             global::<Agents>().with(|a| a.0.iter().any(|x| x.id == id && x.is_running()))
         });
         let live = running || settling(t.agent_id.as_deref(), running);
-        crate::fold::fold_as(&t.items, live, &t.folds, tool_display())
+        let mut rows = crate::fold::fold_as(&t.items, live, &t.folds, tool_display());
+        // The desktop says what the agent is at in the conversation itself,
+        // at its end (Claude Code's); the phone over its composer.
+        if running && !crate::ui::kit::MOBILE {
+            rows.push(crate::fold::Row::Live);
+        }
+        rows
     })
 }
 
