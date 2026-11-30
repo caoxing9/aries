@@ -2870,7 +2870,7 @@ fn question_option(label: String, detail: String, multi: bool, on: Memo<bool>, p
             }
         }));
     nsh_base::button()
-        .on_press(move || press())
+        .on_press(press)
         .accessibility_label(label.clone())
         .flex_row()
         .items_start()
