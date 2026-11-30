@@ -237,7 +237,7 @@ fn turn_rail() -> impl IntoElement {
                                             .h(px(2.0))
                                             .w(px(width))
                                             .rounded(px(1.0))
-                                            .bg(move || if over.get() == Some(row) { FG() } else { tint(FG(), 0.22) })
+                                            .bg(move || if over.get() == Some(row) { FG() } else { tint(FG(), 0.12) })
                                             .transition_colors(),
                                     ),
                             )
@@ -660,7 +660,7 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                                             .text_size(tx(TEXT_SM))
                                             .text_color(FG_MUTED())
                                             .flex_shrink_0();
-                                        if on { shimmer(word, 64.0).into_element() } else { word.into_element() }
+                                        if on && MOBILE { shimmer(word, 64.0).into_element() } else { word.into_element() }
                                     }))
                                 }))
                                 .child(view().w(px(3.0)).h(px(3.0)).rounded(px(R_FULL)).bg(FG_FAINT()).flex_shrink_0())
@@ -1241,6 +1241,17 @@ fn tool_tone(kind: &str) -> (AdaptiveColor, AdaptiveColor) {
 
 /// A call's glyph on its tile, as its row and the live line show it.
 pub(crate) fn tool_glyph(kind: &str, name: &str, size: f32) -> View {
+    // The desktop's steps are plain line icons, as Claude's: a tinted tile
+    // on every step made the conversation loud. The phone keeps its tiles.
+    if !MOBILE {
+        return view()
+            .w(px(size))
+            .h(px(size))
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .child(icon(tool_icon(kind, name), size * 0.68).text_color(FG_MUTED()));
+    }
     let (tile, ink) = tool_tone(kind);
     view()
         .w(px(size))
@@ -2637,7 +2648,7 @@ fn live_row() -> impl IntoElement {
                 .self_start()
                 .min_h(px(26.0))
                 .child(going_dots())
-                .child(shimmer(text(word).text_size(tx(TEXT_BASE)).text_color(tone).number_of_lines(1).flex_shrink(1.0), 90.0).flex_shrink(1.0).min_w(px(0.0)))
+                .child(text(word).text_size(tx(TEXT_BASE)).text_color(tone).number_of_lines(1).flex_shrink(1.0).min_w(px(0.0)))
                 .child(text(clock).text_size(tx(TEXT_SM)).tabular_nums().text_color(FG_FAINT()))
                 .child(when(has_thought, move || {
                     icon(Icon::ChevronRight, 13.0)

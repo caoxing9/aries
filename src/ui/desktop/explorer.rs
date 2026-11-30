@@ -67,12 +67,14 @@ pub(crate) fn explorer() -> View {
     let tab = computed(store::explorer_tab);
     let width = computed(store::explorer_width);
     let page = move || Length::from(px(width.get()));
-    glass(view())
+    // Flush with the window, a hairline at its left (Claude's), not a card
+    // floating in a margin.
+    view()
         .w(page)
         .flex_shrink_0()
-        .m(px(10.0))
-        .ml(px(0.0))
-        .rounded(px(R_GLASS))
+        .bg(SURFACE0())
+        .border_l_1()
+        .border_color(BORDER())
         .overflow_hidden()
         .child(
             // In the title bar's height (the panel starts there), dragging

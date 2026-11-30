@@ -326,8 +326,12 @@ pub(crate) fn composer(target: Target, placeholder: &'static str) -> AnyElement 
                 session.focus();
             }
         })
-        .rounded(px(22.0))
-        .border_color(move || if over.get() { ACCENT().into() } else { glass_edge() })
+        // A rounded rectangle, solid, a hairline round it (Claude's), not
+        // a glass pill.
+        .rounded(px(16.0))
+        .bg(SURFACE0())
+        .shadow_sm()
+        .border_color(move || if over.get() { ACCENT() } else { BORDER() })
         .px(sp(S2))
         .py(sp(S2))
         // The notes on replies waiting for this message, over its text.
@@ -356,12 +360,12 @@ pub(crate) fn composer(target: Target, placeholder: &'static str) -> AnyElement 
                 .w(sp(CONTROL_SM))
                 .h(sp(CONTROL_SM))
                 .flex_shrink_0()
-                .rounded(px(R_FULL))
-                .bg(FG())
+                .rounded(px(R_LG))
                 .items_center()
                 .justify_center()
-                .hover(|s| s.opacity(0.85))
-                .child(view().w(px(9.0)).h(px(9.0)).rounded(px(2.0)).bg(SURFACE0()))
+                .hover(|s| s.bg(highlight()))
+                // A square, as Claude's stop.
+                .child(view().w(px(13.0)).h(px(13.0)).rounded(px(3.0)).bg(FG()))
         }))))
         .child(
             view()
@@ -906,12 +910,12 @@ pub(crate) fn queue_track(live: bool) -> impl IntoElement {
                         }
                         composer_doc::Segment::Chip(name) => {
                             let thumb = thumbs.iter().position(|(n, _)| n.replace(['[', ']', '\n'], " ").trim() == name).map(|i| thumbs.remove(i).1).flatten();
-                            line.child(super::timeline::sent_chip(name, thumb).flex_shrink_0())
+                            line.child(super::timeline::sent_chip(name, thumb).translate_y(px(0.0)).flex_shrink_0())
                         }
                     };
                 }
                 for (name, thumb) in thumbs {
-                    line = line.child(super::timeline::sent_chip(name, thumb).flex_shrink_0());
+                    line = line.child(super::timeline::sent_chip(name, thumb).translate_y(px(0.0)).flex_shrink_0());
                 }
                 let action = |glyph: Icon, label: &'static str, press: Box<dyn Fn()>| {
                     view().tooltip(tooltip_text(label).into_element()).child(row_btn(glyph, label, move || press()))
@@ -921,7 +925,9 @@ pub(crate) fn queue_track(live: bool) -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .gap(px(2.0))
-                        .h(px(30.0))
+                        // A chip stands level in its line here (no lift to
+                        // a text's baseline), whole within the row.
+                        .min_h(px(32.0))
                         .child(line)
                         // Back into the composer, attachments and all,
                         // to be changed and sent again.
