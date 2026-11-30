@@ -21,7 +21,14 @@
       "name": "notify_start",
       "type": "switch",
       "label": "开始 review 时在飞书告诉请求的人",
-      "hint": "告诉对方你在 review 了；对方在飞书里是谁要先配对过（或写在插件设置里）",
+      "hint": "告诉对方你在 review 了（又请求一次时说在重新看）；对方在飞书里是谁会先按提交邮箱和名字找，只找到一个人才认",
+      "value": true
+    },
+    {
+      "name": "notify_me",
+      "type": "switch",
+      "label": "开始时在飞书告诉我自己",
+      "hint": "AI 开始替你 review 哪个 PR、有人在 PR 里 @你时，在飞书里提醒你一声",
       "value": true
     },
     {

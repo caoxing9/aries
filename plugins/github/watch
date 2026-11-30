@@ -5,8 +5,10 @@
 #   watch probe    触发器「有人请求我 review」：现在请求你 review 的 PR，每个输出一行 JSON 事件
 #   watch repos    你和你所在组织的仓库，给触发器的「只处理这些仓库」当选项
 #
-# 事件的 id 是「PR 地址 + 当前最新提交」：处理过的不会再触发，对方改完重新请求时
-# （有了新提交）会再来一次。拿这些 PR 做什么，不归这里管：那是自动化和插件的事。
+# 事件的 id 是「PR 地址 + 最近一次请求我 review 的时间」：处理过的不会再触发，对方
+# 再请求一次（有没有新提交都算）会再来一次。PR 里有人 @我 也是一个事件（只接着已经
+# review 过的 PR，follow）。每个事件的 thread 是 PR 地址：同一个 PR 的后续事件接着
+# 原来的对话做。拿这些 PR 做什么，不归这里管：那是自动化和插件的事。
 set -eu
 
 # Sophon 的服务不一定带着你终端里的 PATH。
@@ -35,15 +37,46 @@ probe)
         *) echo "仓库范围写得不对：$pattern（要 owner/* 或 owner/repo）" >&2; exit 1 ;;
         esac
     done
-    "$gh" api graphql -f q="$search" -f query='
+    me=$("$gh" api user --jq .login)
+    # Each a request of me, by when it was made: asked again (with or without
+    # new commits) is a new event; the pull request is its thread, so the
+    # conversation that reviewed it goes on.
+    "$gh" api graphql -f q="$search" -f me="$me" -f query='
         query($q: String!) {
           search(query: $q, type: ISSUE, first: 30) {
-            nodes { ... on PullRequest { url number isDraft headRefOid repository { nameWithOwner } author { login } } }
+            nodes { ... on PullRequest { url number isDraft headRefOid repository { nameWithOwner } author { login }
+              timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 20) {
+                nodes { ... on ReviewRequestedEvent { createdAt actor { login }
+                  requestedReviewer { ... on User { login } } } } } } }
           }
         }' --jq '.data.search.nodes[] | select(.url != null and (.isDraft | not))
-            | {id: (.url + "@" + .headRefOid),
+            | ([.timelineItems.nodes[] | select(.requestedReviewer.login == "'"$me"'")] | last) as $asked
+            | {id: (.url + "@" + ($asked.createdAt // .headRefOid)),
+               thread: .url,
                vars: {url, number: (.number | tostring), repo: .repository.nameWithOwner,
-                      author: (.author.login // "")}}'
+                      author: (.author.login // ""), kind: "review",
+                      who: ($asked.actor.login // "")}}'
+    # Mentions of me on a pull request, the latest each: only a later event
+    # of a pull request already reviewed here (follow), what was said with it.
+    mentioned="is:pr is:open archived:false mentions:$me ${search#is:pr is:open archived:false review-requested:@me}"
+    [ -n "${WATCH_QUERY:-}" ] && mentioned="is:pr is:open archived:false mentions:$me"
+    "$gh" api graphql -f q="$mentioned" -f query='
+        query($q: String!) {
+          search(query: $q, type: ISSUE, first: 30) {
+            nodes { ... on PullRequest { url number repository { nameWithOwner } author { login }
+              comments(last: 30) { nodes { databaseId createdAt body author { login } } }
+              reviews(last: 20) { nodes { databaseId createdAt body author { login } } } } }
+          }
+        }' --jq '.data.search.nodes[] | select(.url != null) | . as $pr
+            | ([.comments.nodes[], .reviews.nodes[]]
+               | map(select(.author.login != "'"$me"'" and (.body | ascii_downcase | contains("@'"$(printf '%s' "$me" | tr 'A-Z' 'a-z')"'"))))
+               | sort_by(.createdAt) | last) as $said
+            | select($said != null)
+            | {id: ($pr.url + "@mention:" + ($said.databaseId | tostring)),
+               thread: $pr.url, follow: true,
+               vars: {url: $pr.url, number: ($pr.number | tostring), repo: $pr.repository.nameWithOwner,
+                      author: ($pr.author.login // ""), kind: "mention",
+                      who: ($said.author.login // ""), said: ($said.body[0:2000])}}'
     ;;
 repos)
     # 先是整个账号或组织（owner/*），再是最近有动静的 100 个仓库。
