@@ -475,6 +475,22 @@ pub(crate) fn dictation_card() -> View {
     ))
 }
 
+/// Where a reply's web links open: beside the conversation or in the
+/// default browser; unchosen, the first one asks.
+pub(crate) fn links_card() -> View {
+    use store::LinkOpen;
+    card().child(row(
+        t("Open links"),
+        t("Where links in replies open. ⌘-click always uses your default browser"),
+        segmented(
+            vec![(None, t("Ask").into()), (Some(LinkOpen::Sophon), t("In Sophon").into()), (Some(LinkOpen::System), t("Default browser").into())],
+            store::link_open,
+            store::set_link_open,
+        ),
+        true,
+    ))
+}
+
 pub(crate) fn keep_awake_card() -> View {
     use store::KeepAwake;
     card().child(row(

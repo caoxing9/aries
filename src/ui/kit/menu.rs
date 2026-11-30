@@ -72,6 +72,25 @@ pub(crate) fn menu_row(
     item
 }
 
+/// A row with its shortcut at the end (⇧⌘D), as a Mac menu's, and a check
+/// where it is already chosen.
+pub(crate) fn menu_row_keys(
+    label: impl Into<SharedString>,
+    lead: Icon,
+    keys: Option<&'static str>,
+    checked: bool,
+    on_select: impl Fn() + 'static,
+) -> DropdownMenuItemElement {
+    let label: SharedString = label.into();
+    nsh_shadcn::dropdown_menu_item("")
+        .label(None::<SharedString>)
+        .on_select(on_select)
+        .child(icon(lead, 16.0).text_color(FG_MUTED()))
+        .child(text(label).text_size(tx(TEXT_SM)).text_color(FG()).number_of_lines(1).flex_1())
+        .child(keys.map(|k| text(k).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).ml(px(16.0))))
+        .child(view().w(px(16.0)).child(checked.then(|| icon(Icon::Check, 14.0).text_color(FG()))))
+}
+
 /// A destructive row (archive, remove): laid out as every row (its icon
 /// first, the label the rows' size), in the destructive color. Built on
 /// the item's own label, the icon came after the words and the words a

@@ -1126,17 +1126,39 @@ pub(crate) enum ExplorerTab {
     /// The workspace's uncommitted changes, every file's diff in one scroll.
     Changes,
     Files,
+    /// A web page: a link a reply gave, the app being built.
+    Browser,
 }
 
+impl ExplorerTab {
+    pub(crate) const ALL: [ExplorerTab; 4] = [ExplorerTab::Artifacts, ExplorerTab::Changes, ExplorerTab::Browser, ExplorerTab::Files];
+
+    fn key(self) -> &'static str {
+        match self {
+            ExplorerTab::Artifacts => "artifacts",
+            ExplorerTab::Changes => "changes",
+            ExplorerTab::Files => "files",
+            ExplorerTab::Browser => "browser",
+        }
+    }
+
+    fn from_key(k: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == k)
+    }
+}
+
+/// The panel at the right, as Claude's: the panels opened in it, as tabs,
+/// and the one shown; none open, it lists what it can show.
 #[derive(Clone, Debug, PartialEq)]
 struct Explorer {
     open: bool,
-    tab: ExplorerTab,
+    tabs: Vec<ExplorerTab>,
+    tab: Option<ExplorerTab>,
 }
 
 impl Default for Explorer {
     fn default() -> Self {
-        Self { open: true, tab: ExplorerTab::Artifacts }
+        Self { open: true, tabs: vec![], tab: None }
     }
 }
 
@@ -1258,21 +1280,169 @@ pub(crate) fn show_changes() {
     set_explorer_tab(ExplorerTab::Changes);
 }
 
-pub(crate) fn explorer_tab() -> ExplorerTab {
+/// The panel shown at the right; none, its launcher.
+pub(crate) fn explorer_tab() -> Option<ExplorerTab> {
     global::<Explorer>().with(|e| e.tab)
 }
 
+/// The panels opened at the right, in their tabs' order.
+pub(crate) fn explorer_tabs() -> Vec<ExplorerTab> {
+    global::<Explorer>().with(|e| e.tabs.clone())
+}
+
+/// Shows `tab` at the right: opened as a tab if it was not, and the panel
+/// opened if it was put away.
 pub(crate) fn set_explorer_tab(tab: ExplorerTab) {
-    // The pages slide to it (and the switch's thumb with them), whoever
-    // asks: the switch, Browse files, the diff count over the composer.
-    animate_layout(nsh_core::LayoutAnimation {
-        create: None,
-        update: Some(nsh_core::LayoutTransition::new(nsh_core::LayoutCurve::FittedSpring { damping_ratio: 0.86 }, 320.0)),
-        delete: None,
+    if !explorer_open() {
+        toggle_explorer();
+    }
+    global::<Explorer>().update(|e| {
+        if !e.tabs.contains(&tab) {
+            e.tabs.push(tab);
+        }
+        e.tab = Some(tab);
     });
-    global::<Explorer>().update(|e| e.tab = tab);
     if tab == ExplorerTab::Artifacts {
         load_artifacts();
+    }
+    save_prefs();
+}
+
+/// Shows the tab or, already shown, closes it: ⇧⌘D, ⇧⌘B and ⇧⌘F, as
+/// Claude's.
+pub(crate) fn toggle_explorer_tab(tab: ExplorerTab) {
+    if explorer_open() && untracked(explorer_tab) == Some(tab) {
+        close_explorer_tab(tab);
+    } else {
+        set_explorer_tab(tab);
+    }
+}
+
+/// Closes a panel's tab; the one shown, its neighbour shows (none left,
+/// the launcher).
+pub(crate) fn close_explorer_tab(tab: ExplorerTab) {
+    global::<Explorer>().update(|e| {
+        let Some(at) = e.tabs.iter().position(|t| *t == tab) else { return };
+        e.tabs.remove(at);
+        if e.tab == Some(tab) {
+            e.tab = e.tabs.get(at).or_else(|| e.tabs.last()).copied();
+        }
+    });
+    save_prefs();
+}
+
+/// The browser at the right: the page asked for (a change loads it), and
+/// what the page says of itself as it goes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Browser {
+    /// The URL to load: a link pressed, the address typed.
+    pub(crate) source: String,
+    /// The page's own URL, once it navigated.
+    pub(crate) url: String,
+    pub(crate) title: String,
+    pub(crate) loading: bool,
+    pub(crate) can_back: bool,
+    pub(crate) can_forward: bool,
+}
+
+pub(crate) fn browser() -> Browser {
+    global::<Browser>().get()
+}
+
+pub(crate) fn browser_navigated(nav: &nsh_core::element::WebNavigation) {
+    global::<Browser>().update(|b| {
+        b.url = nav.url.clone();
+        b.title = nav.title.clone();
+        b.loading = nav.loading;
+        b.can_back = nav.can_go_back;
+        b.can_forward = nav.can_go_forward;
+    });
+}
+
+/// What an address typed means: a URL as it is, a host made one, words a
+/// search.
+pub(crate) fn address_url(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return None;
+    }
+    if typed.contains("://") || typed.starts_with("about:") {
+        return Some(typed.to_owned());
+    }
+    let host = typed.split(['/', '?', '#']).next().unwrap_or_default();
+    let local = host.starts_with("localhost") || host.starts_with("127.") || host.starts_with("0.0.0.0");
+    if !typed.contains(' ') && (local || host.contains('.')) {
+        let scheme = if local { "http" } else { "https" };
+        return Some(format!("{scheme}://{typed}"));
+    }
+    let q: String = typed.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+        b' ' => "+".to_owned(),
+        _ => format!("%{b:02X}"),
+    }).collect();
+    Some(format!("https://www.google.com/search?q={q}"))
+}
+
+/// Opens `url` in the browser at the right.
+pub(crate) fn open_in_browser(url: &str) {
+    global::<Browser>().update(|b| {
+        b.source = url.to_owned();
+        b.url = url.to_owned();
+        b.title.clear();
+    });
+    set_explorer_tab(ExplorerTab::Browser);
+}
+
+/// Where a reply's links open: asked the first time (Claude's dialog),
+/// then as chosen (Settings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinkOpen {
+    /// The browser at the right.
+    Sophon,
+    /// The default browser.
+    System,
+}
+
+impl LinkOpen {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            LinkOpen::Sophon => "sophon",
+            LinkOpen::System => "system",
+        }
+    }
+
+    fn from_key(k: &str) -> Option<Self> {
+        match k {
+            "sophon" => Some(LinkOpen::Sophon),
+            "system" => Some(LinkOpen::System),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct LinkOpenPref(Option<LinkOpen>);
+
+pub(crate) fn link_open() -> Option<LinkOpen> {
+    global::<LinkOpenPref>().with(|l| l.0)
+}
+
+pub(crate) fn set_link_open(to: Option<LinkOpen>) {
+    global::<LinkOpenPref>().set(LinkOpenPref(to));
+    save_prefs();
+}
+
+/// A web link pressed in a reply (`system`: ⌘-pressed, to the default
+/// browser whatever was chosen). The phone has no browser beside it.
+pub(crate) fn open_web_link(url: &str, system: bool) {
+    if crate::ui::kit::MOBILE || system {
+        drop(open_url(url.to_owned()));
+        return;
+    }
+    match untracked(link_open) {
+        Some(LinkOpen::Sophon) => open_in_browser(url),
+        Some(LinkOpen::System) => drop(open_url(url.to_owned())),
+        None => open_modal(Modal::OpenLink { url: url.to_owned() }),
     }
 }
 
@@ -1488,6 +1658,9 @@ pub(crate) enum Modal {
     /// A shared space's monthly spending cap (`space_limits`), by its home.
     SpaceCap { home: String, name: String },
     ArchiveWorkspace { id: String, name: String },
+    /// A reply's web link pressed the first time: where links open, asked
+    /// once (Claude's), then remembered (Settings › General).
+    OpenLink { url: String },
     /// Confirms spending one of a provider's rate-limit reset credits.
     UseReset { provider: String, option: crate::daemon::connection::ResetOption },
     Commit,
@@ -3735,6 +3908,9 @@ fn save_prefs() {
     json["pushEvents"] = s.push_events.to_json();
     json["showPet"] = global::<ShowPet>().with_untracked(|p| p.0).into();
     json["showPetChosen"] = global::<ShowPetChosen>().with_untracked(|c| c.0).into();
+    json["explorerTabs"] = global::<Explorer>().with_untracked(|e| e.tabs.iter().map(|t| t.key()).collect::<Vec<_>>()).into();
+    json["explorerTab"] = global::<Explorer>().with_untracked(|e| e.tab.map(ExplorerTab::key)).into();
+    json["linkOpen"] = global::<LinkOpenPref>().with_untracked(|l| l.0.map(LinkOpen::key)).into();
     if let Err(e) = crate::daemon::write_file("settings.json", &json.to_string()) {
         log::warn!("cannot save settings: {e}");
     }
@@ -3915,6 +4091,15 @@ pub(crate) fn load_prefs() {
     if let Some(o) = v.get("explorerOpen").and_then(serde_json::Value::as_bool) {
         global::<Explorer>().update(|e| e.open = o);
     }
+    if let Some(tabs) = v.get("explorerTabs").and_then(serde_json::Value::as_array) {
+        let tabs: Vec<ExplorerTab> = tabs.iter().filter_map(|t| t.as_str().and_then(ExplorerTab::from_key)).collect();
+        let tab = v.get("explorerTab").and_then(serde_json::Value::as_str).and_then(ExplorerTab::from_key).filter(|t| tabs.contains(t));
+        global::<Explorer>().update(|e| {
+            e.tab = tab.or_else(|| tabs.first().copied());
+            e.tabs = tabs;
+        });
+    }
+    global::<LinkOpenPref>().set(LinkOpenPref(v.get("linkOpen").and_then(serde_json::Value::as_str).and_then(LinkOpen::from_key)));
     let strings = |k: &str| -> Vec<String> {
         v.get(k).and_then(serde_json::Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default()
     };
@@ -8561,5 +8746,20 @@ mod import_tests {
         assert_eq!(import_defaults(&list, &known, now), HashSet::from(["/w/new-recent".to_owned()]));
         assert_eq!(import_defaults(&list[1..], &known, now), HashSet::from(["/w/new-old".to_owned()]));
         assert_eq!(import_defaults(&list[2..], &known, now), HashSet::from(["/w/known".to_owned()]));
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::address_url;
+
+    #[test]
+    fn an_address_typed_is_a_url_a_host_or_a_search() {
+        assert_eq!(address_url("  "), None);
+        assert_eq!(address_url("https://a.dev/x").as_deref(), Some("https://a.dev/x"));
+        assert_eq!(address_url("github.com/a/b").as_deref(), Some("https://github.com/a/b"));
+        assert_eq!(address_url("localhost:3000").as_deref(), Some("http://localhost:3000"));
+        assert_eq!(address_url("127.0.0.1:8080/x").as_deref(), Some("http://127.0.0.1:8080/x"));
+        assert_eq!(address_url("rust ui & web").as_deref(), Some("https://www.google.com/search?q=rust+ui+%26+web"));
     }
 }

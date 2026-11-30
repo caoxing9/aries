@@ -171,6 +171,10 @@ fn keys(with_menu: bool) -> Vec<(String, std::rc::Rc<dyn Fn()>)> {
         }),
         key("mod+b", store::toggle_sidebar),
         key("mod+e", store::toggle_explorer),
+        // Claude's: the panels at the right, each opened or put away.
+        key("shift+mod+d", || store::toggle_explorer_tab(ExplorerTab::Changes)),
+        key("shift+mod+b", || store::toggle_explorer_tab(ExplorerTab::Browser)),
+        key("shift+mod+f", || store::toggle_explorer_tab(ExplorerTab::Files)),
         // A browser's address bar: to the composer, to type.
         key("mod+l", crate::ui::shared::composer::focus_shown),
     ];
@@ -285,9 +289,10 @@ fn items() -> Vec<CommandItem> {
         items.push(CommandItem::new("new-terminal", t("New terminal")).group(t("Actions")).shortcut("shift+ctrl+`"));
         items.push(CommandItem::new("toggle-terminal", t("Toggle terminal")).group(t("Actions")).shortcut("ctrl+`"));
         items.push(CommandItem::new("toggle-explorer", t("Toggle explorer")).group(t("Actions")).shortcut("mod+e"));
-        items.push(CommandItem::new("changes", t("Show changes")).group(t("Actions")).keywords(["diff", "git"]));
+        items.push(CommandItem::new("changes", t("Show changes")).group(t("Actions")).keywords(["diff", "git"]).shortcut("shift+mod+d"));
         items.push(CommandItem::new("changed-files", t("Find a changed file")).group(t("Actions")).keywords(["diff", "git"]).shortcut("mod+p"));
-        items.push(CommandItem::new("files", t("Show files")).group(t("Actions")).keywords(["tree", "explorer"]));
+        items.push(CommandItem::new("files", t("Show files")).group(t("Actions")).keywords(["tree", "explorer"]).shortcut("shift+mod+f"));
+        items.push(CommandItem::new("browser", t("Open browser")).group(t("Actions")).keywords(["web", "preview", "url"]).shortcut("shift+mod+b"));
         items.push(CommandItem::new("commit", t("Commit all changes")).group(t("Git")).keywords(["git"]));
         for (id, label) in [
             ("git-push", t("Push")),
@@ -341,6 +346,7 @@ fn run(id: &str) {
         "changes" => store::show_changes(),
         "changed-files" => store::open_modal(Modal::ChangedFiles),
         "files" => store::set_explorer_tab(ExplorerTab::Files),
+        "browser" => store::set_explorer_tab(ExplorerTab::Browser),
         "commit" => store::open_modal(Modal::Commit),
         "git-push" => store::git_action(GitAction::Push),
         "git-pull" => store::git_action(GitAction::Pull),

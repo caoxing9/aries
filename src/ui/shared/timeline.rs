@@ -395,7 +395,7 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                     let selecting = index.get().is_some() && selecting_text() == index.get();
                     Some(untracked(move || {
                         let reply = text_view()
-                            .links(nsh_base::TextViewLinks::Open)
+                            .links(nsh_base::TextViewLinks::Report)
                             // A file's (Codex links the files it names): opened here.
                             .on_link_press(super::file_links::press_link)
                             .code_block_actions(vec![nsh_base::TextViewCodeAction::new("copy").with_label(crate::i18n::t("Copy"))])
@@ -499,7 +499,7 @@ fn row(at: Position, rows: Memo<Vec<Row>>, running: Memo<bool>) -> impl IntoElem
                     let piece = move |markdown: Box<dyn Fn() -> String>| {
                         text_view()
                             // A link opens in the browser (or the app it belongs to).
-                            .links(nsh_base::TextViewLinks::Open)
+                            .links(nsh_base::TextViewLinks::Report)
                             // A file's (Codex links the files it names): opened here.
                             .on_link_press(super::file_links::press_link)
                             // A copy button on each code block (under the pointer on the
@@ -2764,7 +2764,7 @@ fn plan_card(p: Permission, plan: String) -> View {
             scroll().max_h(px(320.0)).child(copy_area(
                 text_view()
                     // A link opens in the browser (or the app it belongs to).
-                    .links(nsh_base::TextViewLinks::Open)
+                    .links(nsh_base::TextViewLinks::Report)
                     // A file's (Codex links the files it names): opened here.
                     .on_link_press(super::file_links::press_link)
                     // A copy button on each code block (under the pointer on the
@@ -3225,7 +3225,7 @@ fn static_row(item: Item) -> AnyElement {
         }
         Item::Assistant { text: t, .. } => copy_area(text_view()
             // A link opens in the browser (or the app it belongs to).
-            .links(nsh_base::TextViewLinks::Open)
+            .links(nsh_base::TextViewLinks::Report)
             // A file's (Codex links the files it names): opened here.
             .on_link_press(super::file_links::press_link)
                     // A copy button on each code block (under the pointer on the

@@ -490,6 +490,32 @@ fn body(m: Modal) -> View {
                 store::archive_workspace(&id);
                 store::close_modal();
             }))),
+        Modal::OpenLink { url } => {
+            let (here, there) = (url.clone(), url);
+            sheet(t("Where should links open?"))
+                .child(
+                    text(t("Links in replies can open beside the conversation, or in your default browser. You can change this in Settings."))
+                        .text_size(tx(TEXT_BASE))
+                        .line_height(px(20.0))
+                        .text_color(FG_MUTED()),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_end()
+                        .gap(sp(S2))
+                        .child(btn(t("Default browser"), Variant::Secondary, Sz::Md, None, move || {
+                            store::close_modal();
+                            store::set_link_open(Some(store::LinkOpen::System));
+                            store::open_web_link(&there, false);
+                        }))
+                        .child(btn(t("In Sophon"), Variant::Primary, Sz::Md, None, move || {
+                            store::close_modal();
+                            store::set_link_open(Some(store::LinkOpen::Sophon));
+                            store::open_web_link(&here, false);
+                        })),
+                )
+        }
         // Spending a reset credit cannot be undone: said, and asked first.
         Modal::UseReset { provider, option } => {
             let name = if provider == "codex" { "Codex" } else { "Claude" };

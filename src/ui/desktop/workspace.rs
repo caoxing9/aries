@@ -383,9 +383,8 @@ pub(crate) fn scripts_menu() -> impl IntoElement {
                             move || store::run_script(&name, start),
                         ));
                         if let (true, Some(url)) = (sc.running, sc.url.clone()) {
-                            m = m.child(menu_row(tf("Open {}", &[&url]), Some(Icon::ExternalLink), None, false, move || {
-                                let _ = open_url(url.clone());
-                            }));
+                            // Beside the conversation, as Claude's preview.
+                            m = m.child(menu_row(tf("Open {}", &[&url]), Some(Icon::Globe), None, false, move || store::open_in_browser(&url)));
                         }
                     }
                     m.into_element()

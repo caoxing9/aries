@@ -123,6 +123,7 @@ fn sections(tab: Tab) -> View {
             .child(section(t("Sending"), sending_card()))
             .child(section(t("Notifications"), notifications_card()))
             .child(section(t("Keyboard"), shortcuts_card()))
+            .child(section(t("Links"), links_card()))
             .when(cfg!(target_os = "macos"), |v| v.child(section(t("Dictation"), dictation_card())))
             .child(section(t("Power"), keep_awake_card()))
             .child(when(crate::update::can_check, || section(t("Updates"), updates_card()))),

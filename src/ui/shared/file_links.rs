@@ -156,10 +156,16 @@ fn file_of_link(url: &str) -> Option<String> {
 }
 
 /// A press on a reply's link: a file's opens as its chip does (⌘: shown in
-/// the Finder); any other is the text view's to open.
+/// the Finder); a web page's where links open (⌘: the default browser);
+/// another (`mailto:`…) in its app. A heading's (`#…`) opens nothing.
 pub(crate) fn press_link(e: &nsh_base::TextViewLinkPressEvent) {
-    if let Some(path) = file_of_link(&e.url) {
+    let url = e.url.trim();
+    if let Some(path) = file_of_link(url) {
         open(&path, e.modifiers.cmd);
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        store::open_web_link(url, e.modifiers.cmd);
+    } else if !url.starts_with('#') && url.contains(':') {
+        drop(open_url(url.to_owned()));
     }
 }
 
