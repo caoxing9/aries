@@ -6,6 +6,7 @@ import './terminal'
 import './pages'
 
 import './conversation'
+import './composer'
 export {}
 import './review'
 import './hosts'

@@ -83,7 +83,7 @@ try {
   await page.getByText('proj-a').first().waitFor()
 
   step('a workspace and a conversation')
-  const box = page.getByPlaceholder('Describe the task…')
+  const box = page.getByPlaceholder('What should the agent do?')
   await box.fill('List the files here.')
   await box.press('Enter')
   const allow = page.getByRole('button', { name: /^Allow$/ }).first()

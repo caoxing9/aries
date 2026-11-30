@@ -1,0 +1,101 @@
+import { EditorState, type TransactionSpec } from '@codemirror/state'
+import { describe, expect, it } from 'vitest'
+import {
+  beforeCaret,
+  chipField,
+  chipName,
+  chipsOf,
+  insertChipsSpec,
+  insertMentionSpec,
+  isEmpty,
+  isImageName,
+  OBJECT,
+  outgoing,
+  prependPartsSpec,
+  segments,
+  triggerOf,
+} from './doc'
+
+const state = (text = '') => EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: [chipField] })
+const apply = (s: EditorState, spec: TransactionSpec) => s.update(spec).state
+
+describe('the composer document', () => {
+  it('sends its text, mentions and attachments in order', () => {
+    let s = state('Look at ')
+    s = apply(s, insertMentionSpec(8, 8, 'src/main.rs', false))
+    s = apply(s, { changes: { from: s.doc.length, insert: 'and ' }, selection: { anchor: s.doc.length + 4 } })
+    s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'img-1', type: 'image', name: 'shot.png', mime: 'image/png' }]))
+    s = apply(s, { changes: { from: s.doc.length, insert: '\nthen' } })
+    expect(outgoing(s)).toEqual({
+      text: 'Look at @src/main.rs and \nthen',
+      attachments: ['img-1'],
+      message: 'Look at @src/main.rs and [shot.png]\nthen',
+      conversations: [],
+    })
+  })
+
+  it('names another conversation in the message and lists it', () => {
+    let s = state('See ')
+    s = apply(s, insertMentionSpec(4, 4, 'conversation:a1', false))
+    const out = outgoing(s, () => 'Fix the login')
+    expect(out.message).toBe('See 《Fix the login》 ')
+    expect(out.conversations).toEqual(['a1'])
+    expect(out.text).toBe('See @conversation:a1 ')
+  })
+
+  it('keeps text typed at a chip edge outside it', () => {
+    let s = state('')
+    s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'x', type: 'file', name: 'a.pdf', mime: 'application/pdf' }]))
+    s = apply(s, { changes: { from: 1, insert: ' after' } })
+    s = apply(s, { changes: { from: 0, insert: 'before ' } })
+    expect(chipsOf(s)).toHaveLength(1)
+    expect(outgoing(s).message).toBe('before [a.pdf] after')
+  })
+
+  it('drops a chip whose character is deleted', () => {
+    let s = state('')
+    s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'x', type: 'image', name: 'a.png', mime: 'image/png' }]))
+    s = apply(s, { changes: { from: 0, to: 1 } })
+    expect(chipsOf(s)).toHaveLength(0)
+    expect(isEmpty(outgoing(s))).toBe(true)
+  })
+
+  it('puts a queued message back ahead of what is written, its chips where they stood', () => {
+    let s = state('later')
+    s = apply(
+      s,
+      prependPartsSpec(s, [{ text: 'see ' }, { chip: { kind: 'attachment', id: 'a', type: 'image', name: 'shot.png', mime: 'image/png' } }, { text: ' here' }]),
+    )
+    expect(outgoing(s).message).toBe('see [shot.png] here\nlater')
+    expect(outgoing(s).attachments).toEqual(['a'])
+  })
+
+  it('reads what the caret asks for', () => {
+    expect(triggerOf('/comp')).toEqual({ kind: 'slash', query: 'comp' })
+    expect(triggerOf('/compact now')).toBeNull()
+    expect(triggerOf('read @src/ma')).toEqual({ kind: 'mention', query: 'src/ma' })
+    expect(triggerOf(`x${OBJECT}@q`)).toEqual({ kind: 'mention', query: 'q' })
+    expect(triggerOf('mail me@x')).toBeNull()
+    let s = state('Look at ')
+    s = apply(s, insertMentionSpec(8, 8, 'a b.md', false))
+    expect(beforeCaret(s)?.before).toBe(`Look at ${OBJECT} `)
+  })
+
+  it('reads a sent message back as text and chips', () => {
+    expect(segments('Look at [shot.png] and [林晗 简历.pdf]this')).toEqual([
+      { text: 'Look at ' },
+      { chip: 'shot.png' },
+      { text: ' and ' },
+      { chip: '林晗 简历.pdf' },
+      { text: 'this' },
+    ])
+    expect(segments('a[0] = [1, 2] and [x](y.md)')).toEqual([{ text: 'a[0] = [1, 2] and [x](y.md)' }])
+    expect(segments('[Image #1] hi')).toEqual([{ chip: 'Image #1' }, { text: ' hi' }])
+    expect(isImageName('Shot.PNG') && !isImageName('a.pdf')).toBe(true)
+  })
+
+  it('shortens a long name keeping its start and extension', () => {
+    expect(chipName('image.png')).toBe('image.png')
+    expect(chipName('21D3845F-4805-4849-AF02-D5B3D4CB18AA.png')).toBe('21D3845F-4805-…B18AA.png')
+  })
+})

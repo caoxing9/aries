@@ -1,0 +1,13 @@
+{
+  "Could not create the workspace": "无法创建工作区",
+  "Could not start the agent": "无法启动 Agent",
+  "Looking for Claude Code and Codex on this Mac…": "正在这台 Mac 上查找 Claude Code 和 Codex…",
+  "Picture": "图片",
+  "The picture, full size": "原尺寸图片",
+  "Upload failed": "上传失败",
+  "Focus the message box": "聚焦消息框",
+  "Could not change the model": "无法切换模型",
+  "Could not change the thinking level": "无法切换推理强度",
+  "Could not change the mode": "无法切换模式",
+  "Could not change the setting": "无法更改设置"
+}

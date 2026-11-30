@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
 import type { SophonBridge, UpdateState, WindowState } from '../shared/bridge'
 import type { HostsBridge, HostsEvent } from '../shared/hosts'
 
@@ -98,6 +98,21 @@ const bridge: SophonBridge = {
   },
   claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
   claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
+  composer: {
+    localModels: (provider) => ipcRenderer.invoke('composer:localModels', provider),
+    codexCatalogClient: () => ipcRenderer.invoke('composer:codexCatalogClient'),
+    dictate: (stop) => ipcRenderer.invoke('composer:dictate', stop === true),
+    runInTerminal: (dir, command) => ipcRenderer.invoke('composer:runInTerminal', dir, command),
+    mcpStatus: (cwd) => ipcRenderer.invoke('composer:mcpStatus', cwd),
+    mcpSignIn: (cwd, server) => ipcRenderer.invoke('composer:mcpSignIn', cwd, server),
+  },
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  },
   hosts,
 }
 

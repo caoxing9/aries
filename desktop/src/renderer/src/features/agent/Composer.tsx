@@ -1,189 +1,282 @@
-import { ArrowUp, Square } from 'lucide-react'
-import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
-import { Button } from '@/components/ui/button'
+// The composer, as the NSH app's desktop one (`composer.rs`): one line of
+// a card, solid with a hairline round it: attach (+), the text with its
+// chips inline, dictation, and while the agent works the way a message
+// goes (or the stop square when nothing is typed). No send button: Return
+// sends. Under the card, at the right, the agent's model and access mode
+// (and in a conversation, at the left, where it works and, at the right,
+// its context). The slash-command and `@` list stands over it.
+
+import { type EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import { CircleAlert, Info, Mic, MicOff, Plus } from 'lucide-react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { t, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { AttachButton, AttachmentChips, DropOverlay, useFileDrop } from '../conversation/Attachments'
-import { addFiles, useConversation } from '../conversation/store'
-import { type ComposerContext, useSuggest } from '../conversation/Suggest'
+import { setDraft, useApp } from '@/store/app'
+import type { SendBehavior } from '@/store/settings'
+import { attachFiles, syncFromDoc, useComposerUi } from '../composer/attach'
+import { SendAs } from '../composer/bars'
+import { isEmpty, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
+import { bindView, configure, conversationLabel, session, setHandlers } from '../composer/editor'
+import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
+import { dictate } from '../composer/dictation'
 
-export type { ComposerContext }
+export type ComposerContext = SuggestContext
 
-/**
- * The message box: Enter sends, Shift+Enter breaks the line (an input
- * method's Enter, choosing a word, does neither). While the agent works the
- * send button stops it when there is nothing typed. With a `context` it
- * takes pictures and files (pasted, dropped or picked), and offers the
- * agent's slash commands on `/` and the folder's files on `@`.
- */
 export function Composer({
-  value,
-  onChange,
+  ctx,
+  placeholder,
   onSubmit,
-  onSubmitOther,
+  onSubmitAs,
   onStop,
   onEscape,
   running = false,
   busy = false,
-  placeholder,
-  autoFocus,
-  toolbar,
   suggestion,
-  context,
-  sendAs,
+  controls,
+  left,
   above,
-  textareaRef,
-  dropZone = true,
+  autoFocus,
 }: {
-  value: string
-  onChange: (value: string) => void
-  onSubmit: () => void
-  /** Shift+Cmd+Enter while the agent works: the other way from the setting (queued, or into the turn). */
-  onSubmitOther?: () => void
+  ctx: SuggestContext
+  placeholder: string
+  /** The message, as the document makes it: true when it went (the composer is cleared then). */
+  onSubmit: (out: Outgoing) => boolean | Promise<boolean>
+  /** While the agent works: this message, this way (the send-as menu, ⇧⌘Return). */
+  onSubmitAs?: (out: Outgoing, behavior: SendBehavior | 'inverted') => boolean
   onStop?: () => void
-  /** Esc with nothing else to close; true when it was taken. */
+  /** Escape with no suggestions open: true when taken. */
   onEscape?: () => boolean
   running?: boolean
   busy?: boolean
-  placeholder: string
-  autoFocus?: boolean
-  toolbar?: ReactNode
-  /** What the user will likely say next: Tab takes it. */
+  /** What the agent guesses comes next: offered in the empty composer, Tab takes it. */
   suggestion?: string
-  context?: ComposerContext
-  /** Beside Send while the agent works and something is typed: how it goes. */
-  sendAs?: ReactNode
-  /** Inside the box, over the text (a queue, a bar). */
+  /** Under the card at the right: the model and the access mode (and the context). */
+  controls?: ReactNode
+  /** Under the card at the left: where the agent works. */
+  left?: ReactNode
+  /** Over the card (the bar of a session open elsewhere). */
   above?: ReactNode
-  textareaRef?: React.RefObject<HTMLTextAreaElement | null>
-  /** Files dropped on the box attach (off where a larger area around it takes them). */
-  dropZone?: boolean
+  autoFocus?: boolean
 }) {
-  const own = useRef<HTMLTextAreaElement>(null)
-  const ref = textareaRef ?? own
-  const key = context?.key
-  const attachments = useConversation((s) => (key ? (s.attachments[key]?.length ?? 0) : 0))
-  const uploading = useConversation((s) =>
-    key ? (s.attachments[key] ?? []).some((a) => a.kind === 'file' && a.status === 'uploading') : false,
-  )
-  const suggest = useSuggest({ value, onChange, textarea: ref, context })
-  const drop = useFileDrop(dropZone ? key : undefined)
+  const key = ctx.key
+  const host = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<EditorView | null>(null)
+  const [state, setState] = useState<EditorState | null>(null)
+  const dropping = useComposerUi((s) => s.dropping)
+  const dictating = useComposerUi((s) => s.dictating)
+  const draft = useApp((s) => s.drafts[key] ?? '')
+  const file = useRef<HTMLInputElement>(null)
+  useZh()
+
+  const out = state ? outgoing(state) : null
+  const empty = !out || isEmpty(out)
+  const offered = !!suggestion && empty && !running
+  const shownPlaceholder = offered ? (suggestion ?? '') : placeholder
+
+  const suggest = useSuggestions(state, ctx, (spec) => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch(spec(view.state))
+    view.focus()
+  })
+
+  const clear = () => {
+    const view = viewRef.current
+    if (view) view.dispatch(setTextSpec(view.state, ''))
+  }
+
+  const message = (): Outgoing | null => {
+    const view = viewRef.current
+    if (!view) return null
+    syncFromDoc(key)
+    return outgoing(view.state, conversationLabel)
+  }
+
+  // What the editor's keys call, read fresh each time.
+  const latest = useRef({ submit: () => {}, submitOther: () => {}, escape: (): boolean => false, menu: suggest.menu, take: (): boolean => false })
+  latest.current = {
+    submit: () => {
+      const o = message()
+      if (!o || busy) return
+      void Promise.resolve(onSubmit(o)).then((went) => {
+        if (went) clear()
+      })
+    },
+    submitOther: () => {
+      const o = message()
+      if (!o) return
+      if (!running || !onSubmitAs) return latest.current.submit()
+      if (onSubmitAs(o, 'inverted')) clear()
+    },
+    escape: () => onEscape?.() ?? false,
+    menu: suggest.menu,
+    take: () => {
+      const view = viewRef.current
+      if (!view || !offered || !suggestion) return false
+      view.dispatch(setTextSpec(view.state, suggestion))
+      return true
+    },
+  }
+
+  // The editor, made once; each key's state swapped in.
+  useLayoutEffect(() => {
+    const view = new EditorView({ parent: host.current ?? undefined, state: session(key, () => useApp.getState().drafts[key] ?? '') })
+    viewRef.current = view
+    return () => {
+      view.destroy()
+      viewRef.current = null
+    }
+    // The key's state is set by the effect below.
+  }, [])
 
   useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.style.height = '0px'
-    el.style.height = `${Math.min(el.scrollHeight, 320)}px`
-    // A scroll bar only once it is as tall as it grows.
-    el.style.overflowY = el.scrollHeight > 320 ? 'auto' : 'hidden'
-  }, [value, ref])
+    const view = viewRef.current
+    if (!view) return
+    const next = session(key, () => useApp.getState().drafts[key] ?? '')
+    if (view.state !== next) view.setState(next)
+    setState(view.state)
+    const unbind = bindView(key, view)
+    const unhandle = setHandlers(key, {
+      submit: () => latest.current.submit(),
+      submitOther: () => latest.current.submitOther(),
+      escape: () => latest.current.escape(),
+      menu: (k) => latest.current.menu(k),
+      takeSuggestion: () => latest.current.take(),
+      paste: (files) => attachFiles(key, files),
+      openChip: (d) => {
+        if (d.kind === 'attachment') useComposerUi.setState({ preview: { key, id: d.id } })
+      },
+      changed: (s) => {
+        setState(s)
+        const text = outgoing(s).text
+        if ((useApp.getState().drafts[key] ?? '') !== text) setDraft(key, text)
+        syncFromDoc(key)
+      },
+    })
+    useComposerUi.setState({ shown: key })
+    return () => {
+      unbind()
+      unhandle()
+      if (useComposerUi.getState().shown === key) useComposerUi.setState({ shown: null })
+    }
+  }, [key])
+
+  // A change of the draft from elsewhere (the queue taken back, a message given back) replaces the text.
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || outgoing(view.state).text === draft) return
+    view.dispatch(setTextSpec(view.state, draft))
+  }, [draft])
 
   useEffect(() => {
-    if (autoFocus) ref.current?.focus()
-  }, [autoFocus, ref])
+    const view = viewRef.current
+    if (view) configure(view, shownPlaceholder, t('Message'))
+  }, [shownPlaceholder, key])
 
-  const empty = !value.trim() && attachments === 0
-  const showSuggestion = !value.trim() && attachments === 0 && !running && !!suggestion
-  const blocked = empty || busy || uploading
-
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return
-    if (suggest.onKeyDown(e)) return
-    if (e.key === 'Tab' && showSuggestion && suggestion) {
-      e.preventDefault()
-      onChange(suggestion)
-      return
-    }
-    if (e.key === 'Enter' && e.shiftKey && (e.metaKey || e.ctrlKey) && running && onSubmitOther) {
-      e.preventDefault()
-      if (!blocked) onSubmitOther()
-      return
-    }
-    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
-      e.preventDefault()
-      if (!blocked) onSubmit()
-      return
-    }
-    if (e.key === 'Escape') {
-      if (onEscape?.()) {
-        e.preventDefault()
-        return
-      }
-      if (running && onStop) {
-        e.preventDefault()
-        onStop()
-      }
-    }
-  }
-
-  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!key) return
-    const files = Array.from(e.clipboardData.files)
-    if (files.length === 0) return
-    e.preventDefault()
-    void addFiles(key, files)
-  }
+  useEffect(() => {
+    if (autoFocus) viewRef.current?.focus()
+  }, [autoFocus, key])
 
   return (
-    <div className="relative">
-      {suggest.popup}
+    <div className="w-full">
+      {above}
+      {suggest.panel}
       <div
-        className={cn(
-          'relative rounded-2xl border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.04)] transition-shadow',
-          'focus-within:border-ring/50 focus-within:shadow-[0_1px_2px_rgba(0,0,0,0.05),0_6px_24px_rgba(0,0,0,0.07)]',
-        )}
+        data-testid="composer-card"
+        className={cn('rounded-2xl border bg-card px-2 py-2 shadow-sm transition-colors', dropping ? 'border-primary' : 'border-border')}
+        // A press on the card that nothing else takes is a press on the text.
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget) {
-            e.preventDefault()
-            ref.current?.focus()
-          }
+          if ((e.target as HTMLElement).closest('button, .cm-content, input')) return
+          e.preventDefault()
+          viewRef.current?.focus()
         }}
-        {...drop.handlers}
       >
-        {above}
-        {key && <AttachmentChips attachKey={key} />}
-        <textarea
-          ref={ref}
-          rows={1}
-          value={value}
-          onChange={(e) => {
-            onChange(e.target.value)
-            suggest.setCaret(e.target.selectionStart ?? e.target.value.length)
-          }}
-          onKeyDown={onKeyDown}
-          onKeyUp={suggest.onCaret}
-          onClick={suggest.onCaret}
-          onSelect={suggest.onCaret}
-          onPaste={onPaste}
-          placeholder={showSuggestion ? `${suggestion}  ⇥` : placeholder}
-          aria-label="Message"
-          className="selectable scroll-thin block max-h-80 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14.5px] leading-[1.55] outline-none placeholder:text-muted-foreground/70"
-        />
-        <div className="flex items-center gap-1 px-2 pb-2">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
-            {key && <AttachButton attachKey={key} />}
-            {toolbar}
+        <div className="flex w-full items-end gap-1">
+          <button
+            type="button"
+            aria-label={t('Attach')}
+            title={t('Attach')}
+            onClick={() => file.current?.click()}
+            className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent/70"
+          >
+            <Plus className="size-[18px]" strokeWidth={1.8} />
+          </button>
+          <input
+            ref={file}
+            type="file"
+            multiple
+            hidden
+            data-testid="attach-input"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              attachFiles(key, files)
+            }}
+          />
+          <div className="relative mx-1 flex min-h-7 min-w-0 flex-1 flex-col justify-center">
+            <div ref={host} className={cn('composer-editor selectable text-[14px] text-foreground', offered && 'pr-11')} />
+            {offered && (
+              <button
+                type="button"
+                aria-label={t('Use the suggestion')}
+                onClick={() => latest.current.take() && viewRef.current?.focus()}
+                className="absolute top-[3px] right-0 flex h-[22px] items-center rounded-sm bg-foreground/[0.06] px-1.5 text-[11px] font-medium text-muted-foreground hover:bg-foreground/10"
+              >
+                Tab
+              </button>
+            )}
           </div>
-          {running && !empty && sendAs}
-          {running && empty && onStop ? (
-            <Button variant="secondary" size="icon" className="rounded-full" title="Stop (Esc)" aria-label="Stop" onClick={onStop}>
-              <Square className="size-3.5 fill-current" />
-            </Button>
-          ) : (
-            <Button variant="ghost"
-             
-              size="icon"
-              className="rounded-full"
-              title={uploading ? 'Uploading…' : 'Send (Enter)'}
-              aria-label="Send"
-              disabled={blocked}
-              onClick={onSubmit}
+          <button
+            type="button"
+            aria-label={t('Dictate')}
+            title={t('Dictate')}
+            onClick={() => dictate(key)}
+            className={cn(
+              'flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-accent/70',
+              dictating ? 'bg-destructive/[0.14] text-destructive' : 'text-muted-foreground',
+            )}
+          >
+            {dictating ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+          </button>
+          {running && !empty && onSubmitAs && (
+            <SendAs
+              onSend={(b) => {
+                const o = message()
+                if (o && onSubmitAs(o, b)) clear()
+              }}
+            />
+          )}
+          {running && empty && onStop && (
+            <button
+              type="button"
+              aria-label={t('Stop')}
+              title={t('Stop')}
+              onClick={onStop}
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent/70"
             >
-              <ArrowUp className="size-4" strokeWidth={2.4} />
-            </Button>
+              <span className="size-[13px] rounded-[3px] bg-foreground" />
+            </button>
           )}
         </div>
-        <DropOverlay shown={drop.over} />
       </div>
+      {(left || controls) && (
+        <div className="flex items-center justify-end gap-0.5 px-2 pt-1" data-testid="composer-controls">
+          {left}
+          {controls}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A line under a composer: an error, or where it starts. */
+export function ComposerHint({ message, error = false }: { message?: string | null; error?: boolean }) {
+  if (!message) return null
+  return (
+    <div className="flex items-center gap-1.5 px-2 pt-1" data-testid="composer-hint">
+      {error ? <CircleAlert className="size-3.5 shrink-0 text-destructive" /> : <Info className="size-3.5 shrink-0 text-muted-foreground/70" />}
+      <span className={cn('selectable min-w-0 shrink text-[13px]', error ? 'text-destructive' : 'text-muted-foreground')}>{message}</span>
     </div>
   )
 }

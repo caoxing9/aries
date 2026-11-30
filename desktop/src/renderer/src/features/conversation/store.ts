@@ -5,6 +5,7 @@
 // a message keeps its text alone).
 
 import { create } from 'zustand'
+import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
 import { applyLive, type Item, settled, itemOf } from '@/lib/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
@@ -178,7 +179,7 @@ export async function addFiles(key: string, files: File[]): Promise<void> {
           { id: crypto.randomUUID(), kind: 'image', name, mime, data: url.slice(url.indexOf(',') + 1), url },
         ])
       } catch (error) {
-        failed(`Could not read “${file.name}”`)(error)
+        notify(tf('Could not upload “{}”: {}', file.name, (error as Error).message), 'error')
       }
       continue
     }
@@ -216,12 +217,12 @@ async function upload(key: string, file: File): Promise<void> {
     patchAttachments(key, (list) => list.map((a) => (a.id === id && a.kind === 'file' ? { ...a, ...patch } : a)))
   if (file.size > UPLOAD_LIMIT) {
     removeAttachment(key, id)
-    notify(`“${name}” is larger than 64 MB`, 'error')
+    notify(tf('“{}” is too large to attach', name), 'error')
     return
   }
   if (client.state.status !== 'open') {
     mark({ status: 'failed' })
-    notify(`Could not upload “${name}”: not connected to the service`, 'error')
+    notify(tf('Could not upload “{}”: {}', name, t('Not connected')), 'error')
     return
   }
   try {
@@ -241,7 +242,7 @@ async function upload(key: string, file: File): Promise<void> {
     // Taken away meanwhile: nothing to say.
     if (!attachmentsOf(key).some((a) => a.id === id)) return
     mark({ status: 'failed' })
-    failed(`Could not upload “${name}”`)(error)
+    notify(tf('Could not upload “{}”: {}', name, (error as Error).message), 'error')
   }
 }
 
@@ -349,7 +350,7 @@ export async function firstMessage(
   const list = attachmentsOf(key)
   if (!text.trim() && list.length === 0) return null
   if (uploading(key)) {
-    notify('Wait for the files to finish uploading')
+    notify(t('Wait for the files to finish uploading'))
     return null
   }
   const { images, attachments } = payloadOf(list)
@@ -387,7 +388,7 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
   const list = attachmentsOf(key)
   if (!text.trim() && list.length === 0) return false
   if (uploading(key)) {
-    notify('Wait for the files to finish uploading')
+    notify(t('Wait for the files to finish uploading'))
     return false
   }
   if (list.length === 0 && native(agent, text)) return true
@@ -693,8 +694,8 @@ export async function closeElsewhere(session: string): Promise<void> {
   const result = await window.sophon.claudeStop(session)
   if (result.ok) {
     set((s) => ({ elsewhere: s.elsewhere.filter((x) => x !== session) }))
-    notify('Closed there: the conversation goes on here')
+    notify(t('Closed there: the conversation goes on here'))
   } else {
-    notify(`Could not close it there: ${result.error}`, 'error')
+    notify(tf('Could not close it there: {}', result.error), 'error')
   }
 }

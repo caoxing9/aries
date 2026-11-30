@@ -50,6 +50,8 @@ export interface NewAgentChoice {
   model?: string
   modeId?: string
   thinkingId?: string
+  /** Its switches and choices (`featureValues`), by feature id. */
+  features?: Record<string, unknown>
 }
 
 export interface NewAgent extends NewAgentChoice {
@@ -556,6 +558,7 @@ function agentInput(input: NewAgent, cwd: string): Json {
   if (input.model) config.model = input.model
   if (input.modeId) config.modeId = input.modeId
   if (input.thinkingId) config.thinkingOptionId = input.thinkingId
+  if (input.features && Object.keys(input.features).length) config.featureValues = input.features
   const agent: Json = { config, labels: {} }
   if (input.images?.length) agent.images = input.images
   if (input.attachments?.length) agent.attachments = input.attachments
@@ -592,13 +595,21 @@ export interface NewWorkspace extends NewAgent {
   project: Project
   worktree: boolean
   branchName?: string
+  /** The branch a worktree starts from (its default when none). */
+  baseBranch?: string
 }
 
 /** A workspace and its first agent, in one request. */
 export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
   const path = input.project.rootPath
   const source: Json = input.worktree
-    ? { kind: 'worktree', cwd: path, action: 'branch-off', ...(input.branchName?.trim() ? { branchName: input.branchName.trim() } : {}) }
+    ? {
+        kind: 'worktree',
+        cwd: path,
+        action: 'branch-off',
+        ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}),
+        ...(input.branchName?.trim() ? { branchName: input.branchName.trim() } : {}),
+      }
     : { kind: 'directory', path }
   try {
     const payload = await client.request(

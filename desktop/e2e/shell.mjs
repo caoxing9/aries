@@ -59,14 +59,14 @@ try {
   await nativeShot('shell-1-native')
 
   // A conversation that will ask for permission, then left for another view.
-  await page.locator('main').getByRole('button', { name: /Auto mode|Always Ask/ }).first().click()
+  await page.locator('main').getByRole('button', { name: 'Mode', exact: true }).first().click()
   await page.getByRole('menuitem', { name: /Always Ask/ }).click()
-  const prompt = page.getByPlaceholder('Describe the task…')
+  const prompt = page.getByPlaceholder('What should the agent do?')
   await prompt.fill('Create a notes file here, then list the files.')
   await prompt.press('Enter')
   await page.locator('main header').waitFor({ timeout: 30_000 })
   await page.getByRole('button', { name: 'New workspace', exact: true }).first().click()
-  await page.getByPlaceholder('Describe the task…').waitFor()
+  await page.getByPlaceholder('What should the agent do?').waitFor()
 
   // Not the open agent: a notification that it needs you, and the badge.
   let asked
@@ -82,13 +82,13 @@ try {
   await page.getByRole('button', { name: /^Allow$/ }).first().waitFor({ timeout: 10_000 })
   check(true, 'Back returns to the conversation')
   await page.getByRole('button', { name: 'Forward' }).click()
-  await page.getByPlaceholder('Describe the task…').waitFor()
+  await page.getByPlaceholder('What should the agent do?').waitFor()
   check(true, 'Forward goes to the new workspace view again')
   await send('menu', 'navigate.back')
   await page.getByRole('button', { name: /^Allow$/ }).first().waitFor({ timeout: 10_000 })
   check(true, 'View › Back from the menu')
   await send('menu', 'workspace.new')
-  await page.getByPlaceholder('Describe the task…').waitFor()
+  await page.getByPlaceholder('What should the agent do?').waitFor()
   check(true, 'File › New Workspace from the menu')
 
   // Clicking the notification brings the agent back.

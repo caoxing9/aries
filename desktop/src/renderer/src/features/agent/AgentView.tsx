@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { t, tf, useZh } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
-import { formatTokens } from '@/lib/utils'
 import { createAgent, type NewAgentChoice, onConnected, rememberChoice, setDraft, stopAgent, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import { DropOverlay, useFileDrop } from '../conversation/Attachments'
 import { FindBar } from '../conversation/Find'
 import { FIND_EVENT } from '../conversation/lib'
 import { TimelineActionsContext } from '../conversation/MessageActions'
@@ -19,53 +18,30 @@ import {
   useConversation,
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
-import { ElsewhereBar, JumpToEnd, QueueTrack, SendAs, WorkTracks } from '../conversation/Tracks'
+import { JumpToEnd, WorkTracks } from '../conversation/Tracks'
+import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
+import { ChipPreview, ContextBar, ContextMeter, ElsewhereBar, LimitBanner, QueueTrack } from '../composer/bars'
+import type { Outgoing } from '../composer/doc'
+import { viewOf } from '../composer/editor'
+import { takeHandoff } from '../composer/handoff'
+import { McpDialog } from '../composer/Mcp'
+import { native } from '../composer/slash'
 import { Timeline } from '../timeline/Timeline'
-import { Composer } from './Composer'
+import { Composer, ComposerHint } from './Composer'
 import { PermissionCard } from './PermissionCard'
 import { AgentPickers, DraftPickers, initialChoice } from './pickers'
-
-function ContextMeter({ agent }: { agent: Agent }) {
-  if (!agent.contextUsed || !agent.contextMax) return null
-  const share = Math.min(1, agent.contextUsed / agent.contextMax)
-  return (
-    <span
-      className="ml-auto flex items-center gap-1.5 pr-1 text-[11.5px] text-muted-foreground tabular-nums"
-      title={`${agent.contextUsed.toLocaleString()} of ${agent.contextMax.toLocaleString()} tokens${
-        agent.costUsd ? ` · $${agent.costUsd.toFixed(2)}` : ''
-      }`}
-    >
-      <svg viewBox="0 0 16 16" className="size-3.5 -rotate-90">
-        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
-        <circle
-          cx="8"
-          cy="8"
-          r="6"
-          fill="none"
-          stroke={share > 0.85 ? 'var(--destructive)' : 'currentColor'}
-          strokeWidth="2"
-          strokeDasharray={`${share * 37.7} 37.7`}
-          strokeLinecap="round"
-        />
-      </svg>
-      {formatTokens(agent.contextUsed)}
-    </span>
-  )
-}
 
 /** A conversation: its rows, what it waits on you for, and the message box. */
 export function AgentView({ agent }: { agent: Agent }) {
   const timeline = useApp((s) => s.timelines[agent.id])
-  const draft = useApp((s) => s.drafts[agent.id] ?? '')
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
   const scroller = useRef<HTMLDivElement>(null)
-  const textarea = useRef<HTMLTextAreaElement>(null)
   const [far, setFar] = useState(false)
   const [finding, setFinding] = useState(false)
-  const drop = useFileDrop(agent.id)
+  useZh()
 
   // Its sub-agents and background work, now and on every reconnect.
   useEffect(() => onConnected(() => loadAgentWork(agent.id)), [agent.id])
@@ -91,8 +67,23 @@ export function AgentView({ agent }: { agent: Agent }) {
     }
   }, [])
 
-  const submit = () => {
-    if (sendFromComposer(agent, useApp.getState().drafts[agent.id] ?? '')) setDraft(agent.id, '')
+  // One of Claude Code's interactive commands is Sophon's to do; the
+  // conversations mentioned go with their words after the message.
+  const submit = (out: Outgoing): boolean => {
+    const command = out.attachments.length ? null : native(out.message)
+    if (command) {
+      setSendNextAs(null)
+      void runNative(command, agent, cwd)
+      return true
+    }
+    let message = out.message
+    for (const id of out.conversations) {
+      const context = conversationContext(id)
+      if (context) message += `\n\n${context}`
+    }
+    const went = sendFromComposer(agent, message)
+    if (!went) setSendNextAs(null)
+    return went
   }
   // Stopped with messages queued: they wait instead of going at once.
   const stop = () => {
@@ -100,14 +91,14 @@ export function AgentView({ agent }: { agent: Agent }) {
     stopAgent(agent.id)
   }
   const actions = useMemo(
-    () => ({ agentId: agent.id, readOnly: false, focusComposer: () => textarea.current?.focus() }),
+    () => ({ agentId: agent.id, readOnly: false, focusComposer: () => viewOf(agent.id)?.focus() }),
     [agent.id],
   )
 
   if (openSub) return <SubagentView parentId={openSub.parentId} id={openSub.id} />
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col" {...drop.handlers}>
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <TimelineActionsContext.Provider value={actions}>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <Timeline agentId={agent.id} timeline={timeline} running={running} scrollRef={scroller} onFarFromEnd={setFar} />
@@ -115,7 +106,7 @@ export function AgentView({ agent }: { agent: Agent }) {
             open={finding}
             onClose={() => {
               setFinding(false)
-              textarea.current?.focus()
+              viewOf(agent.id)?.focus()
             }}
             scroller={scroller}
             version={timeline?.items}
@@ -123,7 +114,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           <Outline items={timeline?.items ?? []} scroller={scroller} />
         </div>
       </TimelineActionsContext.Provider>
-      <div className="relative mx-auto w-full max-w-[760px] px-6 pb-5">
+      <div className="relative mx-auto w-full max-w-[760px] px-6 pb-4">
         {/* The conversation fades out behind the message box. */}
         <div className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-background to-transparent" />
         <JumpToEnd
@@ -137,35 +128,34 @@ export function AgentView({ agent }: { agent: Agent }) {
             ))}
           </div>
         )}
-        <ElsewhereBar agent={agent} />
         <WorkTracks agent={agent} />
         <QueueTrack agent={agent} />
+        <LimitBanner provider={agent.provider} />
         <Composer
-          value={draft}
-          onChange={(text) => setDraft(agent.id, text)}
+          ctx={{ key: agent.id, cwd, agentId: agent.id }}
+          placeholder={running ? placeholderWhileWorking() : t('Message the agent…')}
           onSubmit={submit}
-          onSubmitOther={() => {
-            setSendNextAs(useSettings.getState().sendBehavior === 'queue' ? 'steer' : 'queue')
-            submit()
+          onSubmitAs={(out, behavior) => {
+            setSendNextAs(behavior === 'inverted' ? invertedBehavior() : behavior)
+            return submit(out)
           }}
           onStop={stop}
+          onEscape={() => escapeComposer(agent)}
           running={running}
           autoFocus
           suggestion={agent.promptSuggestion}
-          placeholder={running ? placeholderWhileWorking() : 'Reply…'}
-          context={{ key: agent.id, cwd, agentId: agent.id }}
-          sendAs={<SendAs onSend={submit} />}
-          textareaRef={textarea}
-          dropZone={false}
-          toolbar={
+          above={<ElsewhereBar agent={agent} />}
+          left={<ContextBar agent={agent} />}
+          controls={
             <>
               <AgentPickers agent={agent} />
               <ContextMeter agent={agent} />
             </>
           }
         />
+        <ChipPreview />
+        <McpDialog />
       </div>
-      <DropOverlay shown={drop.over} />
     </div>
   )
 }
@@ -173,59 +163,79 @@ export function AgentView({ agent }: { agent: Agent }) {
 function placeholderWhileWorking(): string {
   switch (useSettings.getState().sendBehavior) {
     case 'queue':
-      return 'Working · a message waits for this turn to end'
+      return t('Working · a message waits for this turn')
     case 'interrupt':
-      return 'Working · a message stops this turn'
+      return t('Working · a message stops this turn')
     default:
-      return 'Working · a message joins this turn'
+      return t('Working · a message joins this turn')
   }
 }
 
-/** A new agent in a workspace that has one already (a new tab). */
+/** A new agent in a workspace that has one already (a new tab), as the NSH app's draft. */
 export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const key = `new:${workspaceId}`
-  const draft = useApp((s) => s.drafts[key] ?? '')
   const cwd = useApp((s) => s.workspaces[workspaceId]?.directory)
   const providers = useApp((s) => s.providers)
   const lastChoice = useApp((s) => s.lastChoice)
-  const forking = useConversation((s) => (s.attachments[key] ?? []).some((a) => a.kind === 'file' && a.context))
-  const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
+  const context = useConversation((s) => (s.attachments[key] ?? []).find((a) => a.kind === 'file' && a.context))
+  const [choice, setChoice] = useState<NewAgentChoice>(() => takeHandoff(workspaceId) ?? initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useZh()
 
   useEffect(() => {
     if (!choice.provider && providers.length) setChoice(initialChoice(providers, lastChoice))
   }, [providers, lastChoice, choice.provider])
+  // A conversation continued here: the agent and model it was handed to.
+  useEffect(() => {
+    const handed = takeHandoff(workspaceId)
+    if (handed) setChoice(handed)
+  }, [workspaceId, context])
 
-  const submit = async () => {
-    if (!choice.provider) return
-    const first = await firstMessage(key, draft)
-    if (!first) return
+  const submit = async (out: Outgoing): Promise<boolean> => {
+    if (!choice.provider || busy) return false
+    const command = out.attachments.length ? null : native(out.message)
+    if (command) {
+      void runNative(command, undefined, cwd)
+      return true
+    }
+    let text = out.message
+    for (const id of out.conversations) {
+      const c = conversationContext(id)
+      if (c) text += `\n\n${c}`
+    }
+    const first = await firstMessage(key, text)
+    if (!first) return false
     setBusy(true)
+    setError(null)
     rememberChoice(choice)
     const ok = await createAgent(workspaceId, { ...choice, ...first })
     setBusy(false)
     if (ok) {
       setDraft(key, '')
       clearAttachments(key)
-    }
+    } else setError(t('Could not start the agent'))
+    return ok
   }
 
+  const hint = error ?? (busy ? t('Starting…') : context && cwd ? tf('Continues from “{}” · runs in {}', context.name, cwd) : null)
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-[12vh]">
-      <div className="w-full max-w-[680px]">
-        <h2 className="mb-6 text-center font-serif text-[26px] text-foreground/90">
-          {forking ? 'Where should this fork go?' : 'What should the agent do?'}
-        </h2>
+    <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 px-6 pb-8">
+      <div className="mx-auto w-full max-w-[760px] px-2">
+        <h2 className="text-[20px] font-semibold tracking-tight text-foreground">{t('New agent')}</h2>
+      </div>
+      <div className="mx-auto w-full max-w-[760px]">
         <Composer
-          value={draft}
-          onChange={(text) => setDraft(key, text)}
-          onSubmit={() => void submit()}
+          ctx={{ key, cwd, provider: choice.provider }}
+          placeholder={t('What should the agent do?')}
+          onSubmit={submit}
           busy={busy || !choice.provider}
           autoFocus
-          placeholder={forking ? 'What next, with the earlier conversation in mind…' : 'Describe the task…'}
-          context={{ key, cwd, provider: choice.provider }}
-          toolbar={<DraftPickers value={choice} onChange={setChoice} />}
+          controls={<DraftPickers value={choice} onChange={setChoice} cwd={cwd} />}
         />
+        <ComposerHint message={hint} error={!!error} />
+        <ChipPreview />
+        <McpDialog />
       </div>
     </div>
   )

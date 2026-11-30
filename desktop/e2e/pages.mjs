@@ -18,7 +18,7 @@ try {
   await aside.getByText('proj-a').first().waitFor()
 
   step('a conversation to find later')
-  const box = page.getByPlaceholder('Describe the task…')
+  const box = page.getByPlaceholder('What should the agent do?')
   await box.fill('List the files here, please')
   await box.press('Enter')
   await page.getByText('What is here').waitFor({ timeout: 60_000 })
@@ -119,6 +119,8 @@ try {
   await page.keyboard.press('Meta+,')
   await main.getByText('While an agent is running').waitFor()
   await t.shot('pages-12-settings-general')
+  // Queue is the default (as the NSH app's): another way first, then back.
+  await main.getByRole('radio', { name: 'Steer' }).click()
   await main.getByRole('radio', { name: 'Queue' }).click()
   const sendBehavior = await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.settings') ?? '{}').sendBehavior)
   if (sendBehavior !== 'queue') throw new Error(`sendBehavior: ${sendBehavior}`)
@@ -236,9 +238,9 @@ try {
   await page.keyboard.press('Meta+b')
   await aside.waitFor()
   await page.keyboard.press('Meta+n')
-  await page.getByPlaceholder('Describe the task…').waitFor()
+  await page.getByPlaceholder('What should the agent do?').waitFor()
   await page.keyboard.press('Meta+1')
-  await page.getByPlaceholder('Describe the task…').waitFor({ state: 'detached' })
+  await page.getByPlaceholder('What should the agent do?').waitFor({ state: 'detached' })
   await t.shot('pages-23-meta-1')
 
   if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
