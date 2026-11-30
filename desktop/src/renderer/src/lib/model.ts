@@ -261,6 +261,8 @@ export interface Agent {
   pending: Permission[]
   lastUserMessageAt: string
   promptSuggestion?: string
+  /** The provider's own session (Claude Code's), when it has one. */
+  sessionId?: string
 }
 
 export function agentOf(v: unknown): Agent | null {
@@ -296,6 +298,7 @@ export function agentOf(v: unknown): Agent | null {
       .filter((p): p is Permission => !!p),
     lastUserMessageAt: str(v, 'lastUserMessageAt') ?? '',
     promptSuggestion: str(v, 'promptSuggestion')?.trim() || undefined,
+    sessionId: str(obj(v, 'persistence'), 'sessionId'),
   }
 }
 

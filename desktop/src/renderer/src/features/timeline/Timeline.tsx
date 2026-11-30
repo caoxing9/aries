@@ -1,18 +1,54 @@
-import { ChevronRight, CircleAlert, CircleCheck, Circle, Info, LoaderCircle, RotateCw } from 'lucide-react'
+import { ChevronRight, CircleAlert, CircleCheck, Circle, Info, LoaderCircle, Paperclip, RotateCw } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Item } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
 import { loadOlder, type Timeline as TimelineState } from '@/store/app'
-import { CopyButton, Markdown } from './Markdown'
+import { ImageViewer } from '../conversation/Attachments'
+import { onlyPictureNames } from '../conversation/lib'
+import { ReplyActions, UserActions } from '../conversation/MessageActions'
+import { sentOf, useConversation } from '../conversation/store'
+import { Markdown } from './Markdown'
 import { ToolRow } from './ToolRow'
 
 function UserRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+  // What it carried, when it was sent from here (the service keeps the text alone).
+  const sent = useConversation(() => sentOf(item))
+  const [shown, setShown] = useState<string | null>(null)
+  const picturesOnly = !!sent && onlyPictureNames(item.text, sent.imageNames)
   return (
-    <div className="group my-5 flex flex-col items-end">
-      <div className="selectable max-w-[85%] rounded-2xl bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] whitespace-pre-wrap break-words">
-        {item.text}
-      </div>
-      <CopyButton text={item.text} className="mt-1 opacity-0 group-hover:opacity-100" />
+    <div className="group my-5 flex flex-col items-end" data-prompt>
+      {sent && sent.thumbs.length > 0 && (
+        <div className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5">
+          {sent.thumbs.map((url, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setShown(sent.images[i] ?? url)}
+              className="overflow-hidden rounded-xl border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              title={sent.imageNames[i]}
+            >
+              <img src={url} alt={sent.imageNames[i] ?? ''} className="max-h-40 max-w-60 object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
+      {!picturesOnly && (
+        <div className="selectable max-w-[85%] rounded-2xl bg-secondary px-4 py-2.5 text-[14.5px] leading-[1.6] whitespace-pre-wrap break-words">
+          {item.text}
+        </div>
+      )}
+      {sent && sent.files.length > 0 && (
+        <div className="mt-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5">
+          {sent.files.map((name, i) => (
+            <span key={i} className="flex h-7 items-center gap-1.5 rounded-lg border bg-card px-2 text-[12px] text-muted-foreground">
+              <Paperclip className="size-3" />
+              <span className="max-w-48 truncate">{name}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      <UserActions item={item} />
+      <ImageViewer url={shown} onClose={() => setShown(null)} />
     </div>
   )
 }
@@ -21,7 +57,7 @@ function AssistantRow({ item }: { item: Extract<Item, { kind: 'assistant' }> }) 
   return (
     <div className="group my-3">
       <Markdown text={item.text} />
-      <CopyButton text={item.text} className="mt-1 -ml-1 opacity-0 group-hover:opacity-100" />
+      <ReplyActions text={item.text} />
     </div>
   )
 }
@@ -113,13 +149,24 @@ export function Timeline({
   timeline,
   running,
   footer,
+  scrollRef,
+  onFarFromEnd,
+  readOnly = false,
 }: {
   agentId: string
   timeline: TimelineState | undefined
   running: boolean
   footer?: React.ReactNode
+  /** The scrolling element, for find and the outline. */
+  scrollRef?: React.RefObject<HTMLDivElement | null>
+  /** Told when the end goes more than a screen away, and when it comes back. */
+  onFarFromEnd?: (far: boolean) => void
+  /** A sub-agent's: older rows are not paged in. */
+  readOnly?: boolean
 }) {
-  const scroller = useRef<HTMLDivElement>(null)
+  const own = useRef<HTMLDivElement>(null)
+  const scroller = scrollRef ?? own
+  const far = useRef(false)
   const atEnd = useRef(true)
   // Kept while older rows are put above, so what is on screen stays put.
   const anchor = useRef<{ height: number; top: number } | null>(null)
@@ -141,13 +188,22 @@ export function Timeline({
   useEffect(() => {
     atEnd.current = true
     anchor.current = null
+    if (far.current) {
+      far.current = false
+      onFarFromEnd?.(false)
+    }
   }, [agentId])
 
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
-    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX
-    if (el.scrollTop < 400 && timeline?.hasOlder && !timeline.loadingOlder) {
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    atEnd.current = gap < STICK_PX
+    if (onFarFromEnd && gap > el.clientHeight !== far.current) {
+      far.current = !far.current
+      onFarFromEnd(far.current)
+    }
+    if (!readOnly && el.scrollTop < 400 && timeline?.hasOlder && !timeline.loadingOlder) {
       anchor.current = { height: el.scrollHeight, top: el.scrollTop }
       void loadOlder(agentId)
     }
@@ -157,7 +213,7 @@ export function Timeline({
   const working = running && !(last?.kind === 'assistant' || (last?.kind === 'tool' && last.status === 'running') || last?.kind === 'reasoning')
 
   return (
-    <div ref={scroller} onScroll={onScroll} className="scroll-thin relative flex-1 overflow-y-auto">
+    <div ref={scroller} onScroll={onScroll} className="scroll-thin relative flex-1 overflow-y-auto" data-testid="timeline">
       <div className="mx-auto w-full max-w-[760px] px-6 pt-6 pb-4">
         {timeline?.loadingOlder && (
           <div className="flex justify-center py-2">
@@ -172,8 +228,13 @@ export function Timeline({
         {timeline?.error && items.length === 0 && (
           <p className="py-16 text-center text-[13px] text-destructive">{timeline.error}</p>
         )}
+        {timeline && !timeline.loading && !timeline.error && !running && items.length === 0 && (
+          <p className="py-16 text-center text-[13px] text-muted-foreground">Nothing here yet.</p>
+        )}
         {items.map((item, i) => (
-          <Row key={i} item={item} last={i === items.length - 1} running={running} />
+          <div key={i} data-row={i}>
+            <Row item={item} last={i === items.length - 1} running={running} />
+          </div>
         ))}
         {working && (
           <div className="my-3 flex items-center gap-2 px-1.5 text-[13px]">

@@ -98,6 +98,10 @@ export interface SophonBridge {
   saveDownload(name: string, data: Uint8Array): Promise<string | null>
   /** Code review: what the service does not answer. */
   review: ReviewBridge
+  /** Claude Code sessions running in the background on this Mac (`claude agents --json`). */
+  claudeBackgroundSessions(): Promise<string[]>
+  /** Stops one there (`claude stop`); its conversation is kept. */
+  claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
 }
 
 export interface ReviewBridge {

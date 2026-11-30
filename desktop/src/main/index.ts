@@ -12,6 +12,7 @@ import { registerReview } from './review'
 import { endpoint } from './service'
 import { setUpUpdates } from './updates'
 import { createMainWindow, mainWindow, showMainWindow, windowState } from './window'
+import './claude'
 
 // The app's own data (window place, the page's storage) in a folder of its
 // own: `~/Library/Application Support/Sophon` is the NSH app's. Under the

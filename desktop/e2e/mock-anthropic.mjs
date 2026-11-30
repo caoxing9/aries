@@ -3,6 +3,11 @@
 // A first message with "Create" asks for a command that needs permission;
 // one with "Read the readme" reads README.md (in the working directory the
 // system prompt names) instead of running a command.
+// The latest message's words choose other turns: "Delegate a survey" starts
+// a sub-agent (a Task call; its own conversation answers "SUBTASK"
+// prompts), "Run the watcher" runs a command in the background, "List the
+// files slowly" one that takes a few seconds, and "long story" is answered
+// with a long reply.
 import { createServer } from 'node:http'
 
 const log = (...a) => {
@@ -40,6 +45,14 @@ const textBlock = (index, text) => [
   ['content_block_stop', { index }],
 ]
 
+const STORY = Array.from(
+  { length: 14 },
+  (_, i) =>
+    `### Part ${i + 1}\n\nThe lighthouse keeper counted the ships again (${i + 1}). Every night the beacon turned, and the README on the desk said nothing new. ${'The sea was calm. '.repeat(4)}`,
+).join('\n\n')
+
+const SUB_REPLY = 'Surveyed the folder: README.md is the only file, with a heading.'
+
 const REPLY = `## What is here
 
 The folder holds **one file** besides git's own:
@@ -56,6 +69,10 @@ $ cat README.md
 | --- | --- |
 | README.md | 4 B |
 `
+
+/** A message's words (its text blocks; a tool's result is not words). */
+const textOf = (m) =>
+  !m ? '' : typeof m.content === 'string' ? m.content : (m.content ?? []).map((b) => (b.type === 'text' ? b.text : '')).join(' ')
 
 /** Starts the mock on a free port; resolves to its server and port. */
 export function startMock() {
@@ -77,7 +94,8 @@ function handle(req, res) {
     const last = messages[messages.length - 1]
     const hasResult = Array.isArray(last?.content) && last.content.some((b) => b.type === 'tool_result')
     const tools = (json.tools ?? []).map((t) => t.name)
-    log(req.method, req.url, `stream=${!!json.stream}`, `tools=${tools.length}`, `result=${hasResult}`)
+    if (hasResult && process.env.MOCK_LOG) log('result:', JSON.stringify(last.content).slice(0, 600))
+    log(req.method, req.url, `stream=${!!json.stream}`, `tools=${tools.length}`, `result=${hasResult}`, JSON.stringify(textOf(messages.find((m) => m.role === 'user'))).slice(0, 80), JSON.stringify(textOf(last)).slice(0, 80))
     if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ input_tokens: 100 }))
@@ -93,24 +111,47 @@ function handle(req, res) {
       ['message_delta', { delta: { stop_reason: reason, stop_sequence: null }, usage: { output_tokens: 42 } }],
       ['message_stop', {}],
     ]
+    // A sub-agent's own conversation: it reports and is done.
+    if (/SUBTASK/.test(textOf(messages.find((m) => m.role === 'user')))) {
+      return sse(res, [['message_start', message(id)], ...textBlock(0, SUB_REPLY), ...end('end_turn')])
+    }
     if (!tools.includes('Bash') || hasResult) {
       const text = tools.includes('Bash') ? REPLY : 'Listing files'
       return sse(res, [['message_start', message(id)], ...textBlock(0, text), ...end('end_turn')])
     }
     // The first user message's text: "Create …" asks for a command that needs permission.
     const first = messages.find((m) => m.role === 'user')
-    const said = typeof first?.content === 'string' ? first.content : (first?.content ?? []).map((b) => b.text ?? '').join(' ')
-    const cwd = /working directory: ([^\n"\\]+)/i.exec(body)?.[1]?.trim()
-    const reads = /Read the readme/i.test(said) && cwd && tools.includes('Read')
-    const input = reads
-      ? JSON.stringify({ file_path: `${cwd}/README.md` })
-      : /Create/.test(said)
-        ? JSON.stringify({ command: 'touch notes.txt && ls -la', description: 'Create notes.txt' })
-        : JSON.stringify({ command: 'ls -la', description: 'List the files here' })
+    const said = textOf(first)
+    // The latest message written (not a tool's result): what this turn is about.
+    const latest = textOf([...messages].reverse().find((m) => m.role === 'user' && textOf(m).trim())) || said
+    let tool = 'Bash'
+    let input = /Create/.test(said)
+      ? JSON.stringify({ command: 'touch notes.txt && ls -la', description: 'Create notes.txt' })
+      : JSON.stringify({ command: 'ls -la', description: 'List the files here' })
+    if (/Delegate a survey/.test(latest) && (tools.includes('Task') || tools.includes('Agent'))) {
+      tool = tools.includes('Agent') ? 'Agent' : 'Task'
+      input = JSON.stringify({
+        description: 'Survey the folder',
+        prompt: 'SUBTASK: list the files in this folder and say what they are.',
+        subagent_type: 'general-purpose',
+      })
+    } else if (/Run the watcher/.test(latest)) {
+      input = JSON.stringify({ command: 'sleep 120', description: 'Watch the build', run_in_background: true })
+    } else if (/List the files slowly/i.test(latest)) {
+      input = JSON.stringify({ command: 'sleep 6 && ls -la', description: 'List the files slowly' })
+    } else if (/long story/.test(latest)) {
+      return sse(res, [['message_start', message(id)], ...textBlock(0, STORY), ...end('end_turn')])
+    } else {
+      const cwd = /working directory: ([^\n"\\]+)/i.exec(body)?.[1]?.trim()
+      if (/Read the readme/i.test(said) && cwd && tools.includes('Read')) {
+        tool = 'Read'
+        input = JSON.stringify({ file_path: `${cwd}/README.md` })
+      }
+    }
     sse(res, [
       ['message_start', message(id)],
       ...textBlock(0, 'Let me look at the folder.'),
-      ['content_block_start', { index: 1, content_block: { type: 'tool_use', id: `toolu_${id}`, name: reads ? 'Read' : 'Bash', input: {} } }],
+      ['content_block_start', { index: 1, content_block: { type: 'tool_use', id: `toolu_${id}`, name: tool, input: {} } }],
       ['content_block_delta', { index: 1, delta: { type: 'input_json_delta', partial_json: input } }],
       ['content_block_stop', { index: 1 }],
       ...end('tool_use'),

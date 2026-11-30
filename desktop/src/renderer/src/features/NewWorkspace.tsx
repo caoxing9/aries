@@ -5,6 +5,7 @@ import { Select } from '@/components/ui/menu'
 import { cn, tildify } from '@/lib/utils'
 import { addProject, createWorkspace, type NewAgentChoice, rememberChoice, setDraft, useApp } from '@/store/app'
 import { Composer } from './agent/Composer'
+import { clearAttachments, firstMessage } from './conversation/store'
 import { DraftPickers, initialChoice } from './agent/pickers'
 import { ImportLink } from './pages'
 
@@ -35,12 +36,17 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const canWorktree = chosen?.kind === 'git'
 
   const submit = async () => {
-    if (!chosen || !choice.provider || !draft.trim()) return
+    if (!chosen || !choice.provider) return
+    const first = await firstMessage('new', draft)
+    if (!first) return
     setBusy(true)
     rememberChoice(choice)
-    const ok = await createWorkspace({ ...choice, prompt: draft, project: chosen, worktree: worktree && canWorktree })
+    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: worktree && canWorktree })
     setBusy(false)
-    if (ok) setDraft('new', '')
+    if (ok) {
+      setDraft('new', '')
+      clearAttachments('new')
+    }
   }
 
   return (
@@ -95,6 +101,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
                 busy={busy || !choice.provider}
                 autoFocus
                 placeholder="Describe the task…"
+                context={{ key: 'new', cwd: chosen?.rootPath, provider: choice.provider }}
                 toolbar={<DraftPickers value={choice} onChange={setChoice} />}
               />
               {providers.length === 0 && (

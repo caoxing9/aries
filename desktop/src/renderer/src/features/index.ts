@@ -5,5 +5,6 @@ import './shell'
 import './terminal'
 import './pages'
 
+import './conversation'
 export {}
 import './review'

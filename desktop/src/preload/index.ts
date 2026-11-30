@@ -62,6 +62,8 @@ const bridge: SophonBridge = {
   review: {
     commitFiles: (cwd, sha) => ipcRenderer.invoke('review:commitFiles', cwd, sha),
   },
+  claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
+  claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
 }
 
 contextBridge.exposeInMainWorld('sophon', bridge)
