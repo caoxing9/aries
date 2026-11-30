@@ -41,7 +41,8 @@ SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev
 
 | Variable | What it does |
 |---|---|
-| `SOPHON_SERVICE_HOME` | The service's home (default `~/.sophon/service`) |
+| `SOPHON_SERVICE_HOME` | The service's home (default `~/.sophon/service`); `<dir>/service` also keeps the bridge's keys, paired devices and hosts in `<dir>` |
+| `SOPHON_DATA_DIR` | Where the bridge's keys, paired devices and hosts are kept (default `~/.sophon`, the NSH app's) |
 | `SOPHON_SERVICE_BIN` | The `sophon-service` program to run |
 | `SOPHON_SERVICE_DIR` | A folder holding `sophon-service` |
 

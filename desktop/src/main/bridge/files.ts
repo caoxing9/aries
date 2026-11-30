@@ -7,11 +7,16 @@
 
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 export function dataDir(): string {
-  return process.env.SOPHON_DATA_DIR || join(homedir(), '.sophon')
+  if (process.env.SOPHON_DATA_DIR) return process.env.SOPHON_DATA_DIR
+  // A service home of its own (a dev run's `~/.sophon-dev/service`): the
+  // folder beside it, not the installed app's keys and paired phones.
+  const service = process.env.SOPHON_SERVICE_HOME
+  if (service && basename(service) === 'service') return dirname(service)
+  return join(homedir(), '.sophon')
 }
 
 export function dataPath(name: string): string {
