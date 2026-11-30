@@ -40,13 +40,23 @@ export interface CommandDef {
   when?: () => boolean
 }
 
+/** Something in a workspace's header: git's branch menu, a pull request's badge. */
+export interface HeaderItemDef {
+  id: string
+  /** `branch`: in place of the plain branch chip beside the title; `actions`: before the panel buttons. */
+  slot: 'branch' | 'actions'
+  order: number
+  component: ComponentType<{ workspace: Workspace }>
+}
+
 interface Registry {
   pages: PageDef[]
   panels: PanelDef[]
   commands: CommandDef[]
+  headerItems: HeaderItemDef[]
 }
 
-export const useRegistry = create<Registry>(() => ({ pages: [], panels: [], commands: [] }))
+export const useRegistry = create<Registry>(() => ({ pages: [], panels: [], commands: [], headerItems: [] }))
 
 const upsert = <T extends { id: string }>(list: T[], item: T): T[] => [...list.filter((x) => x.id !== item.id), item]
 
@@ -60,4 +70,8 @@ export function registerPanel(panel: PanelDef): void {
 
 export function registerCommands(commands: CommandDef[]): void {
   useRegistry.setState((s) => ({ commands: commands.reduce(upsert, s.commands) }))
+}
+
+export function registerHeaderItem(item: HeaderItemDef): void {
+  useRegistry.setState((s) => ({ headerItems: upsert(s.headerItems, item).sort((a, b) => a.order - b.order) }))
 }

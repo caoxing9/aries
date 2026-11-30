@@ -67,6 +67,8 @@ export interface Workspace {
   activityAt: string
   pinned: boolean
   archiving: boolean
+  /** Its scripts and services (`paseo.json`), as sent: read by `features/review`. */
+  scripts: unknown[]
 }
 
 export function workspaceOf(v: unknown): Workspace | null {
@@ -90,6 +92,7 @@ export function workspaceOf(v: unknown): Workspace | null {
     activityAt: str(v, 'activityAt') ?? '',
     pinned: isSet(v, 'pinnedAt'),
     archiving: isSet(v, 'archivingAt'),
+    scripts: arr(v, 'scripts'),
   }
 }
 

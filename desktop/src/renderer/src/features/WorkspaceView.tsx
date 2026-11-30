@@ -32,6 +32,12 @@ function PanelButtons({ workspace }: { workspace: Workspace }) {
   )
 }
 
+/** What feature modules put in the header (`registerHeaderItem`). */
+function HeaderItems({ workspace, slot }: { workspace: Workspace; slot: 'branch' | 'actions' }) {
+  const items = useRegistry((s) => s.headerItems).filter((h) => h.slot === slot)
+  return items.map(({ id, component: Item }) => <Item key={id} workspace={workspace} />)
+}
+
 function Tab({ agent, active }: { agent: Agent; active: boolean }) {
   const [renaming, setRenaming] = useState(false)
   return (
@@ -140,6 +146,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
   const drafting = useApp((s) => s.drafting === workspaceId)
   const agents = agentsOfWorkspace(allAgents, workspaceId)
   const agent = agentId ? allAgents[agentId] : undefined
+  const hasBranchItem = useRegistry((s) => s.headerItems.some((h) => h.slot === 'branch'))
 
   if (!workspace) return null
   const title = workspace.name || workspace.branch || workspace.projectName
@@ -149,7 +156,9 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
       <header className="drag flex h-12 shrink-0 items-center gap-2 border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+0.75rem)]">
         <div className="flex min-w-0 shrink-0 items-center gap-2 pr-2">
           <span className="max-w-60 truncate text-[13.5px] font-semibold">{title}</span>
-          {workspace.branch && (
+          {hasBranchItem ? (
+            <HeaderItems workspace={workspace} slot="branch" />
+          ) : workspace.branch && (
             <span className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
               <GitBranch className="size-3" />
               <span className="max-w-40 truncate">{workspace.branch}</span>
@@ -172,6 +181,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
             <Plus className="size-4" />
           </Button>
         </div>
+        <HeaderItems workspace={workspace} slot="actions" />
         <PanelButtons workspace={workspace} />
         <Button
           size="icon"

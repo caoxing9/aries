@@ -22,7 +22,15 @@ const require = createRequire(join(desktop, 'package.json'))
 const { _electron } = require('playwright-core')
 const electronPath = require('electron')
 
-export async function launch({ shots = join(desktop, 'e2e', 'shots'), width = 1280, height = 820 } = {}) {
+export async function launch({
+  shots = join(desktop, 'e2e', 'shots'),
+  width = 1280,
+  height = 820,
+  /** More environment for the app and its service (a stand-in `gh` on `PATH`). */
+  env: extraEnv = {},
+  /** Files to put in the throwaway HOME before the app starts, by path in it (a `.zshrc`). */
+  files = {},
+} = {}) {
   const root = mkdtempSync(join(tmpdir(), 'sophon-e2e-'))
   const home = join(root, 'home')
   const serviceHome = join(home, '.sophon', 'service')
@@ -30,6 +38,10 @@ export async function launch({ shots = join(desktop, 'e2e', 'shots'), width = 12
   mkdirSync(project, { recursive: true })
   mkdirSync(serviceHome, { recursive: true })
   mkdirSync(shots, { recursive: true })
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(home, path)), { recursive: true })
+    writeFileSync(join(home, path), text)
+  }
   writeFileSync(join(project, 'README.md'), '# A\n')
   const git = (...args) => execFileSync('git', args, { cwd: project, stdio: 'ignore' })
   git('init', '-q', '-b', 'main')
@@ -47,10 +59,11 @@ export async function launch({ shots = join(desktop, 'e2e', 'shots'), width = 12
   )
 
   const service = join(desktop, '..', 'target', 'debug', 'sophon-service')
-  const env = { ...process.env, HOME: home, SOPHON_SERVICE_HOME: serviceHome, SOPHON_SERVICE_BIN: service, SOPHON_E2E: '1' }
+  const env = { ...process.env, ...extraEnv, HOME: home, SOPHON_SERVICE_HOME: serviceHome, SOPHON_SERVICE_BIN: service, SOPHON_E2E: '1' }
   delete env.ELECTRON_RUN_AS_NODE
 
-  const app = await _electron.launch({ executablePath: electronPath, args: [desktop], cwd: desktop, env })
+  // Its own profile (localStorage: the layout, settings), not the one a dev run keeps.
+  const app = await _electron.launch({ executablePath: electronPath, args: [desktop, `--user-data-dir=${join(root, 'user-data')}`], cwd: desktop, env })
   const page = await app.firstWindow()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))

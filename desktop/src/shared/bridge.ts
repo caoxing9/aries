@@ -96,4 +96,11 @@ export interface SophonBridge {
   }
   /** Asks where to save a downloaded file and writes it there; its path, or `null` when cancelled. */
   saveDownload(name: string, data: Uint8Array): Promise<string | null>
+  /** Code review: what the service does not answer. */
+  review: ReviewBridge
+}
+
+export interface ReviewBridge {
+  /** A commit's changed files, as `git diff-tree --numstat -z` prints them. */
+  commitFiles(cwd: string, sha: string): Promise<{ ok: true; numstat: string } | { ok: false; error: string }>
 }

@@ -59,6 +59,9 @@ const bridge: SophonBridge = {
     install: () => ipcRenderer.send('updates:install'),
   },
   saveDownload: (name, data) => ipcRenderer.invoke('files:saveDownload', name, data),
+  review: {
+    commitFiles: (cwd, sha) => ipcRenderer.invoke('review:commitFiles', cwd, sha),
+  },
 }
 
 contextBridge.exposeInMainWorld('sophon', bridge)
