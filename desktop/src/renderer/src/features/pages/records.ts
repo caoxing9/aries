@@ -57,8 +57,25 @@ export interface Schedule {
   command: string
   /** The integration whose trigger starts it; empty without. */
   integration: string
+  /** Which of that integration's triggers, and what it says for what the trigger asks. */
+  trigger: string
+  triggerOptions: [string, string][]
+  /** The plugin it was made from, and which of its automations; empty for one of the user's own. */
+  plugin: string
+  template: string
+  /** What it says for what that automation asks. */
+  options: [string, string][]
+  /** Its probe and reply scripts; empty without. */
+  probe: string
+  reply: string
+  /** What its trigger found when it began, left aside: a run asked for by hand takes them. */
+  skipped: number
   probeError?: string
 }
+
+/** A JSON object of strings as pairs (`triggerOptions`, `options`). */
+const said = (v: unknown, key: string): [string, string][] =>
+  Object.entries(o(o(v)[key])).filter((e): e is [string, string] => typeof e[1] === 'string')
 
 export function scheduleOf(v: unknown): Schedule | null {
   const id = s(v, 'id')
@@ -103,6 +120,14 @@ export function scheduleOf(v: unknown): Schedule | null {
     runsToday: n(v, 'runsToday') ?? 0,
     command,
     integration: s(v, 'integration') ?? '',
+    trigger: s(v, 'trigger') ?? '',
+    triggerOptions: said(v, 'triggerOptions'),
+    plugin: s(v, 'plugin') ?? '',
+    template: s(v, 'template') ?? '',
+    options: said(v, 'options'),
+    probe: s(v, 'probe') ?? '',
+    reply: s(v, 'reply') ?? '',
+    skipped: list(v, 'skipped').length,
     probeError: filled(s(v, 'probeError')),
   }
 }
@@ -118,6 +143,10 @@ export interface ScheduleRun {
   /** What the agent answered last, when the run ended with an answer. */
   output?: string
   error?: string
+  /** The event that caused it: the address it is about, else its id. */
+  event?: string
+  /** What its agent said to whoever caused it: `reply`/`react`, and the words. */
+  replies: [string, string][]
 }
 
 export function runOf(v: unknown): ScheduleRun | null {
@@ -132,6 +161,14 @@ export function runOf(v: unknown): ScheduleRun | null {
     workspaceId: filled(s(v, 'workspaceId')),
     output: filled(s(v, 'output')?.trim()),
     error: filled(s(v, 'error')),
+    event: filled(s(o(o(v).event).vars, 'url')) ?? filled(s(o(v).event, 'id')),
+    replies: list(v, 'replies')
+      .map((r): [string, string] | null => {
+        const action = s(r, 'action')
+        const text = s(r, 'text')
+        return action !== undefined && text !== undefined ? [action, text] : null
+      })
+      .filter(present),
   }
 }
 
@@ -167,7 +204,14 @@ export interface PluginParam {
   kind: string
   hint: string
   options: PluginChoice[]
+  /** More choices come from the host when asked (`plugin/options`). */
+  dynamic: boolean
+  /** Whose it is to say: the plugin's own, or each automation's, for a trigger or a plugin's automation (by its id). */
+  of: { kind: 'own' } | { kind: 'trigger' | 'automation'; id: string }
 }
+
+/** What a parameter is kept under while the automation editor has it: a trigger's and an automation's may be called the same. */
+export const paramKey = (p: PluginParam): string => (p.of.kind === 'own' ? p.name : `${p.of.kind}/${p.name}`)
 
 export interface Plugin {
   id: string
@@ -192,8 +236,8 @@ export interface Plugin {
   active: number
   params: PluginParam[]
   requires: { id: string; name: string; installed: boolean; ready: boolean }[]
-  automations: { id: string; name: string; description: string }[]
-  triggers: { id: string; label: string; description: string }[]
+  automations: PluginAutomation[]
+  triggers: PluginTrigger[]
   skills: { name: string; description: string }[]
   mcp: string[]
   /** `#rrggbb`, empty without. */
@@ -202,7 +246,32 @@ export interface Plugin {
   icon: string
 }
 
-function paramOf(v: unknown): PluginParam {
+/** Something an integration watches for, which an automation can start on. */
+export interface PluginTrigger {
+  id: string
+  label: string
+  description: string
+  /** How often it suggests looking (0: it does not say). */
+  everyMs: number
+  /** What each automation on it says for itself. */
+  params: PluginParam[]
+}
+
+/** An automation a plugin brings: what an automation made from it begins as. */
+export interface PluginAutomation {
+  id: string
+  name: string
+  description: string
+  /** `review`, or anything else for upkeep. */
+  category: string
+  /** The trigger that starts it: an integration's, and which; empty for one on its times alone. */
+  integration: string
+  trigger: string
+  prompt: string
+  params: PluginParam[]
+}
+
+function paramOf(v: unknown, of: PluginParam['of'] = { kind: 'own' }): PluginParam {
   return {
     name: s(v, 'name') ?? '',
     label: filled(s(v, 'label')) ?? s(v, 'name') ?? '',
@@ -215,6 +284,8 @@ function paramOf(v: unknown): PluginParam {
     options: list(v, 'options')
       .map((c) => ({ value: s(c, 'value') ?? '', label: s(c, 'label') ?? s(c, 'value') ?? '', hint: s(c, 'hint') ?? '' }))
       .filter((c) => c.value),
+    dynamic: o(v).dynamic === true,
+    of,
   }
 }
 
@@ -237,7 +308,7 @@ export function pluginOf(v: unknown): Plugin | null {
     account: filled(s(v, 'account')),
     uses: n(v, 'uses') ?? 0,
     active: n(v, 'active') ?? 0,
-    params: list(v, 'params').map(paramOf),
+    params: list(v, 'params').map((p) => paramOf(p)),
     requires: list(v, 'requires').map((r) => ({
       id: s(r, 'id') ?? '',
       name: filled(s(r, 'name')) ?? s(r, 'id') ?? '',
@@ -248,11 +319,18 @@ export function pluginOf(v: unknown): Plugin | null {
       id: s(a, 'id') ?? '',
       name: s(a, 'name') ?? '',
       description: s(a, 'description') ?? '',
+      category: s(a, 'category') ?? '',
+      integration: s(o(a).trigger, 'integration') ?? '',
+      trigger: s(o(a).trigger, 'id') ?? '',
+      prompt: s(a, 'prompt') ?? '',
+      params: list(a, 'params').map((p) => paramOf(p, { kind: 'automation', id: s(a, 'id') ?? '' })),
     })),
     triggers: list(v, 'triggers').map((t) => ({
       id: s(t, 'id') ?? '',
       label: filled(s(t, 'label')) ?? s(t, 'id') ?? '',
       description: s(t, 'description') ?? '',
+      everyMs: n(t, 'everyMs') ?? 0,
+      params: list(t, 'params').map((p) => paramOf(p, { kind: 'trigger', id: s(t, 'id') ?? '' })),
     })),
     skills: list(v, 'skills').map((k) => ({ name: s(k, 'name') ?? '', description: s(k, 'description') ?? '' })),
     mcp: list(v, 'mcp').filter((x): x is string => typeof x === 'string'),

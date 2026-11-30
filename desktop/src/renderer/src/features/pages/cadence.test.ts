@@ -62,3 +62,17 @@ group('cadence', () => {
     expect(valid('every:1000')).toBe(false)
   })
 })
+
+group('cadence in Chinese', () => {
+  it('reads back as the NSH app says it', () => {
+    expect(describe(every(45), true)).toBe('每 45 分钟')
+    expect(describe(every(1440), true)).toBe('每天')
+    expect(describe('0 * * * *', true)).toBe('每小时')
+    expect(describe('0 */6 * * *', true)).toBe('每 6 小时')
+    expect(describe('30 9 * * *', true)).toBe('每天 9:30')
+    expect(describe('0 9 * * 1-5', true)).toBe('工作日 9:00')
+    expect(describe('0 10 * * 0,6', true)).toBe('周末 10:00')
+    expect(describe('0 18 * * 0,1,3', true)).toBe('每周一、三、日 18:00')
+    expect(describe('0 18 * * 1,3', false)).toBe('Mon, Wed at 18:00')
+  })
+})

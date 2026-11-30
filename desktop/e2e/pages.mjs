@@ -53,7 +53,7 @@ try {
   await main.getByText('New automation').first().waitFor()
   await t.shot('pages-06-automations-gallery')
   await main.getByRole('button', { name: /Find bugs in recent commits/ }).click()
-  await main.getByPlaceholder('Tell the agent what to do each time this runs…').waitFor()
+  await main.getByText('Tell the agent what to do each time this runs…').or(main.getByLabel('Instructions')).first().waitFor()
   await t.shot('pages-07-automation-new')
   await main.getByRole('radio', { name: 'Every week' }).click()
   await main.getByText('Runs: Weekdays at 9:00').waitFor()
@@ -67,7 +67,7 @@ try {
   await t.shot('pages-08-automation-created')
   await main.getByRole('switch', { name: 'Active' }).click()
   await main.getByText('Paused', { exact: true }).waitFor()
-  await main.getByRole('button', { name: 'Run history' }).click()
+  await main.getByRole('tab', { name: 'Run history' }).click()
   await main.getByText('This automation has not run yet').waitFor()
   await t.shot('pages-09-automation-runs')
 
