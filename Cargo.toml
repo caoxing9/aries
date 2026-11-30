@@ -15,10 +15,10 @@ exclude = ["crates/nsh-shadcn/examples"]
 # before them). With the next release these become its versions.
 # Git, not versions under `[patch]`: the nsh CLI takes the nsh an app builds
 # with from what its manifest declares.
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205" }
-nsh-base = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205" }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd" }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd" }
 # Dictation (`speech`), nsh's own module for it.
-nsh-extra = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205", default-features = false, features = ["speech"] }
+nsh-extra = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd", default-features = false, features = ["speech"] }
 log = "0.4"
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
@@ -39,7 +39,7 @@ nsh-shadcn = { path = "crates/nsh-shadcn" }
 # Natively the connection runs on a thread of its own with tokio; in a
 # browser on the page's WebSocket (`daemon::rt`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-nsh-updater = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205" }
+nsh-updater = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd" }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net", "fs"] }
 tokio-tungstenite = "0.28"
 # Peer to peer to a paired computer (QUIC, hole punching, relayed when it
@@ -70,7 +70,7 @@ getrandom03 = { package = "getrandom", version = "0.3" }
 uuid = { version = "1", features = ["v4", "rng-getrandom"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-nsh-platform-ios = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205", default-features = false }
+nsh-platform-ios = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd", default-features = false }
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString", "NSObject"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-quartz-core", "UIView", "UIResponder"] }
@@ -78,10 +78,10 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 block2 = "0.6.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205", default-features = false }
+nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205", default-features = false }
+nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd", default-features = false }
 # The pasteboard's image, for a copied file the app may not read (already in the tree through nsh-platform-macos).
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSData"] }
@@ -90,13 +90,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 block2 = "0.6.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205", default-features = false }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd", default-features = false }
 
 # nsh-shadcn asks for nsh as published (it is a library of its own, and
 # its tests for nsh-engine and nsh-testing); here it builds with the nsh
 # above (the same versions, from longbridge's main), so all share one core.
 [patch.crates-io]
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205" }
-nsh-base = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205" }
-nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205" }
-nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "311fb08dee34ef6a110efa5f3062475169c75205" }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd" }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd" }
+nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd" }
+nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "a8701e65e30c48d21ab8f49015af70c159969dfd" }
