@@ -2610,8 +2610,14 @@ fn live_row() -> impl IntoElement {
         };
         run_time(secs)
     };
+    // The step and what it is about, as Claude Code says it ("Searching
+    // the web Giant Escape 1 Plus mount"): the call's target after its verb.
     let word = move || {
-        doing.with(|(_, word, _)| if word.is_empty() { t("Working").to_owned() } else { word.clone() })
+        doing.with(|(_, word, detail)| match (word.is_empty(), detail.trim().is_empty()) {
+            (true, _) => t("Working").to_owned(),
+            (false, true) => word.clone(),
+            (false, false) => format!("{word} {}", detail.trim()),
+        })
     };
     let tone = move || if waiting.get() { WARNING } else { FG_MUTED() };
     let has_thought = computed(move || !thought.with(|t| t.trim().is_empty()));
@@ -2631,7 +2637,7 @@ fn live_row() -> impl IntoElement {
                 .self_start()
                 .min_h(px(26.0))
                 .child(going_dots())
-                .child(shimmer(text(word).text_size(tx(TEXT_BASE)).text_color(tone).flex_shrink_0(), 90.0))
+                .child(shimmer(text(word).text_size(tx(TEXT_BASE)).text_color(tone).number_of_lines(1).flex_shrink(1.0), 90.0).flex_shrink(1.0).min_w(px(0.0)))
                 .child(text(clock).text_size(tx(TEXT_SM)).tabular_nums().text_color(FG_FAINT()))
                 .child(when(has_thought, move || {
                     icon(Icon::ChevronRight, 13.0)
