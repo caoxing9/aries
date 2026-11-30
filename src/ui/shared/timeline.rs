@@ -1686,8 +1686,28 @@ fn work_row(work: Memo<Option<Group>>) -> impl IntoElement {
 /// pressed, its steps show under it.
 fn work_line(work: Memo<Option<Group>>) -> impl IntoElement {
     let tally = computed(move || work.get().map(|g| store::work_tally(g.start, g.end)).unwrap_or_default());
+    let summary = computed(move || work.get().map(|g| store::work_summary(g.start, g.end)));
     let open = computed(move || work.with(|g| g.as_ref().is_some_and(|g| g.open)));
+    // What it did, said as a sentence (Claude Code's): "Ran 3 commands,
+    // edited 2 files, 1 failed", stopped ones saying so first.
+    let said = move || {
+        let (tl, _) = tally.get();
+        let (s, ..) = summary.get()?;
+        if tl.calls == 0 {
+            return None;
+        }
+        let mut words = s.describe();
+        if tl.failed > 0 {
+            words.push_str(t(", "));
+            words.push_str(&tf("{} failed", &[&tl.failed.to_string()]));
+        }
+        Some(if tl.stopped { format!("{} · {words}", t("Stopped")) } else { words })
+    };
+    let lines = computed(move || summary.with(|s| s.as_ref().map(|(_, a, r)| (*a, *r)).unwrap_or_default()));
     let words = move || {
+        if let Some(said) = said() {
+            return said;
+        }
         tally.with(|(tl, took)| {
             let mut parts = vec![if tl.stopped { t("Stopped") } else { t("Completed") }.to_owned()];
             // A turn that only thought says no calls at all, not "0 tool calls".
@@ -1728,12 +1748,129 @@ fn work_line(work: Memo<Option<Group>>) -> impl IntoElement {
             }))
         }))
         .child(text(words).text_size(tx(TEXT_SM)).text_color(FG_MUTED()).number_of_lines(1).flex_shrink(1.0).group_hover(|s| s.text_color(FG())))
-        .child(view().flex_1())
+        // The lines its edits added and took out, after the words.
+        .child(dynamic(move || {
+            let (added, removed) = lines.get();
+            Some(untracked(move || {
+                view()
+                    .flex_row()
+                    .gap(px(4.0))
+                    .flex_shrink_0()
+                    .when(added > 0, |v| v.child(text(format!("+{added}")).text_size(tx(TEXT_SM)).text_color(SUCCESS)))
+                    .when(removed > 0, |v| v.child(text(format!("\u{2212}{removed}")).text_size(tx(TEXT_SM)).text_color(DANGER)))
+                    .into_element()
+            }))
+        }))
         .child(
-            icon(Icon::ChevronDown, 13.0)
+            icon(Icon::ChevronRight, 13.0)
                 .text_color(FG_FAINT())
-                .rotate(move || Radians(if open.get() { std::f32::consts::PI } else { 0.0 }))
+                .rotate(move || Radians(if open.get() { std::f32::consts::FRAC_PI_2 } else { 0.0 }))
                 .transition_transform(),
+        )
+}
+
+/// How tall a made file's preview is on its card.
+const PREVIEW_H: f32 = 200.0;
+
+/// The files a turn made, each on a card of its own (Claude Code's): the
+/// file shown large (a picture, a web page; another kind its icon), under
+/// it its name, kind and folder, Open and "⋯". The first few, then "All N
+/// files".
+fn made_previews(list: Vec<String>, shown_all: bool, all: Signal<bool>) -> View {
+    let here = store::on_this_mac();
+    let mut column = view().gap(sp(S2)).my(px(4.0));
+    let count = if shown_all { list.len() } else { MADE_SHOWN };
+    for path in list.iter().take(count) {
+        column = column.child(made_preview(path.clone(), here));
+    }
+    if list.len() > count {
+        column = column.child(
+            nsh_base::button()
+                .on_press(move || all.set(true))
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .h(px(28.0))
+                .self_start()
+                .child(text(tf("All {} files", &[&list.len().to_string()])).text_size(tx(TEXT_SM)).font_weight(FontWeight(500)).text_color(ACCENT()))
+                .child(icon(Icon::ChevronDown, 13.0).text_color(ACCENT())),
+        );
+    }
+    column
+}
+
+/// One made file's card ([`made_previews`]).
+fn made_preview(path: String, here: bool) -> View {
+    let (dir, name) = match path.rsplit_once('/') {
+        Some((d, n)) => (d.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"), n.to_owned()),
+        None => (String::new(), path.clone()),
+    };
+    let (glyph, tone, word) = file_kind(&name);
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let local = here && path.starts_with('/');
+    let mut preview = view().h(px(PREVIEW_H)).w_full().overflow_hidden().bg(SURFACE2()).items_center().justify_center();
+    preview = if local && glyph == Icon::Image {
+        preview.child(image(SharedString::from(format!("file://{path}"))).w_full().h_full().object_fit(nsh_core::ResizeMode::Cover))
+    } else if local && matches!(ext.as_str(), "html" | "htm") {
+        // The page itself, still: no scripts, nothing to press in it.
+        preview.child(
+            web_view(format!("file://{path}"))
+                .java_script_enabled(false)
+                .scrollable(false)
+                .incognito(true)
+                .w_full()
+                .h_full()
+                .pointer_events(nsh_core::PointerEvents::None),
+        )
+    } else {
+        preview.child(
+            view()
+                .w(px(64.0))
+                .h(px(64.0))
+                .rounded(px(16.0))
+                .bg(SURFACE0())
+                .border_1()
+                .border_color(BORDER())
+                .items_center()
+                .justify_center()
+                .child(icon(glyph, 30.0).text_color(tone)),
+        )
+    };
+    let subtitle = if dir.is_empty() { word } else { format!("{word} · {dir}") };
+    let open = path.clone();
+    let opened = path.clone();
+    view()
+        .max_w(px(520.0))
+        .rounded(px(R_XL))
+        .border_1()
+        .border_color(BORDER())
+        .overflow_hidden()
+        .bg(SURFACE0())
+        .child(
+            nsh_base::button()
+                .on_press(move || super::file_links::open_path(&opened))
+                .accessibility_label(name.clone())
+                .child(preview),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .px(sp(S3))
+                .py(sp(S2))
+                .border_t_1()
+                .border_color(BORDER())
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .child(text(name).text_size(tx(TEXT_BASE)).font_weight(FontWeight(500)).text_color(FG()).number_of_lines(1))
+                        .child(text(subtitle).text_size(tx(TEXT_XS)).text_color(FG_FAINT()).number_of_lines(1)),
+                )
+                .child(btn(t("Open"), Variant::Secondary, Sz::Sm, None, move || super::file_links::open_path(&open)))
+                .child(file_menu(path)),
         )
 }
 
@@ -2053,6 +2190,12 @@ fn made_card(range: Memo<Option<(usize, usize)>>) -> impl IntoElement {
     let all = signal(false);
     view().mb(sp(S1)).child(dynamic(move || {
         let list = files.get();
+        // The desktop shows each as Claude Code shows an artifact: a card
+        // with the file itself, large, over its name and an Open.
+        if !MOBILE {
+            let shown_all = all.get();
+            return Some(untracked(move || made_previews(list, shown_all, all).into_element()));
+        }
         // Quietly, one line of the files' chips, not a card of rows.
         if store::tool_display() == crate::fold::ToolDisplay::Quiet {
             return Some(untracked(move || made_line(list).into_element()));
@@ -2330,7 +2473,7 @@ fn tool_row(item: Memo<Option<Item>>) -> impl IntoElement {
 }
 
 /// The agent's task list, as Claude Code shows it: a card of its tasks, a
-/// done one ticked and struck through, the one under way turning while the
+/// done one ticked in a filled circle, the one under way turning while the
 /// agent works, the rest waiting in dashed circles.
 fn todo_card(item: Memo<Option<Item>>, running: Memo<bool>) -> impl IntoElement {
     let lines = computed(move || match item.get() {
@@ -2351,7 +2494,16 @@ fn todo_card(item: Memo<Option<Item>>, running: Memo<bool>) -> impl IntoElement 
                 let mut list = view().gap(px(2.0));
                 for crate::daemon::model::TodoLine { done, text: words, doing } in lines.clone() {
                     let mark = if done {
-                        icon(Icon::CircleCheck, 16.0).text_color(SUCCESS).into_element()
+                        view()
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .flex_shrink_0()
+                            .rounded(px(R_FULL))
+                            .bg(FG_MUTED())
+                            .items_center()
+                            .justify_center()
+                            .child(icon(Icon::Check, 10.0).text_color(SURFACE0()))
+                            .into_element()
                     } else if doing.is_some() && going {
                         spinner(16.0).into_element()
                     } else if doing.is_some() {
@@ -2360,13 +2512,7 @@ fn todo_card(item: Memo<Option<Item>>, running: Memo<bool>) -> impl IntoElement 
                         icon(Icon::CircleDashed, 16.0).text_color(FG_FAINT()).into_element()
                     };
                     let mut label = text(words).text_size(tx(TEXT_BASE)).line_height(px(22.0)).flex_1();
-                    label = if done {
-                        label.text_color(FG_FAINT()).line_through()
-                    } else if doing.is_some() {
-                        label.text_color(FG()).font_weight(FontWeight(500))
-                    } else {
-                        label.text_color(FG_MUTED())
-                    };
+                    label = if done || doing.is_some() { label.text_color(FG()) } else { label.text_color(FG_MUTED()) };
                     list = list.child(view().flex_row().items_center().gap(sp(S2)).min_h(px(28.0)).child(mark).child(label));
                 }
                 list.into_element()

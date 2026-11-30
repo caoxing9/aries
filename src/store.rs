@@ -2451,6 +2451,16 @@ pub(crate) fn work_tally(start: usize, end: usize) -> (crate::fold::Tally, Optio
     })
 }
 
+/// What a turn's work (`start..end`) did, by kind of call, and the lines
+/// its edits added and took out.
+pub(crate) fn work_summary(start: usize, end: usize) -> (crate::fold::Summary, usize, usize) {
+    global::<Timeline>().with(|t| {
+        let run = t.items.get(start..end).unwrap_or_default();
+        let (added, removed) = crate::fold::changes(run).iter().fold((0, 0), |(a, r), c| (a + c.added, r + c.removed));
+        (crate::fold::summarize(run), added, removed)
+    })
+}
+
 /// What the turn that the reply at `reply` ends took, for under it: how
 /// long ("47 秒") and how many calls ("6 步"); nothing for a reply alone.
 pub(crate) fn turn_stats(reply: usize) -> String {

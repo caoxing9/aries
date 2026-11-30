@@ -86,6 +86,8 @@ pub(crate) fn agent_pane(bar: bool) -> impl IntoElement {
                 // The phone's pet and capsule over its composer; the desktop
                 // says what the agent is at at the conversation's end.
                 .when(MOBILE, |v| v.child(super::activity::bar()))
+                // Near a plan's limit, a word over the composer (Claude Code's).
+                .when(!MOBILE, |v| v.child(composer::limit_banner()))
                 .child(composer::composer(Target::Agent, t("Message the agent…"))),
         )
 }

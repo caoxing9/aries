@@ -1114,6 +1114,73 @@ pub(crate) fn usage_bar(live: bool) -> impl IntoElement {
     }))
 }
 
+thread_local! {
+    /// The limit notices put away: the provider, the window and when it
+    /// starts again (a window that starts again says so anew).
+    static LIMITS_HEARD: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(Default::default());
+}
+
+/// Over the desktop's composer, as Claude Code's: once the agent's plan
+/// is near a limit (80% of its 5-hour or weekly window), which one and when
+/// it starts again, the usage page a press away; put away with ×, until
+/// the window starts again.
+pub(crate) fn limit_banner() -> impl IntoElement {
+    let heard = signal(0u64);
+    let notice = computed(move || {
+        heard.get();
+        let provider = store::controls(true).provider;
+        let p = store::usage()?.into_iter().find(|p| p.id == provider)?;
+        let (word_near, word_at, pct, resets, key) = [
+            (t("Approaching your 5-hour limit"), t("You've reached your 5-hour limit"), 5 * 3600, "5h"),
+            (t("Approaching your weekly limit"), t("You've reached your weekly limit"), 7 * 86_400, "week"),
+        ]
+        .into_iter()
+        .filter_map(|(near, at, length, key)| limit_window(&p.windows, length).map(|(pct, resets)| (near, at, pct, resets, key)))
+        .filter(|(.., pct, _, _)| *pct >= 80.0)
+        .max_by(|a, b| a.2.total_cmp(&b.2))?;
+        let id = format!("{provider}:{key}:{}", resets.unwrap_or_default());
+        if LIMITS_HEARD.with_borrow(|h| h.contains(&id)) {
+            return None;
+        }
+        let when = resets.map(|at| {
+            use chrono::TimeZone;
+            let local = chrono::Local.timestamp_opt(at, 0).single();
+            let soon = at - crate::usage::now() < 20 * 3600;
+            local.map(|l| if soon { l.format("%H:%M").to_string() } else { l.format("%m/%d %H:%M").to_string() }).unwrap_or_default()
+        });
+        Some((if pct >= 100.0 { word_at } else { word_near }, when, pct >= 100.0, id))
+    });
+    view().w_full().max_w(px(CONTENT_MAX_WIDTH())).self_center().child(dynamic(move || {
+        let (words, when, reached, id) = notice.get()?;
+        Some(untracked(move || {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(sp(S2))
+                .mb(sp(S2))
+                .pl(sp(S3))
+                .pr(sp(S1))
+                .h(px(40.0))
+                .rounded(px(R_XL))
+                .border_1()
+                .border_color(BORDER())
+                .bg(SURFACE0())
+                .child(icon(Icon::Clock, 15.0).text_color(if reached { DANGER } else { FG_MUTED() }))
+                .child(text(words).text_size(tx(TEXT_SM)).text_color(FG()).flex_shrink_0())
+                .when_some(when.filter(|w| !w.is_empty()), |v, w| {
+                    v.child(text(tf("Resets at {}", &[&w])).text_size(tx(TEXT_SM)).text_color(FG_MUTED()).number_of_lines(1))
+                })
+                .child(view().flex_1())
+                .child(btn(t("View usage"), Variant::Secondary, Sz::Sm, None, store::open_usage))
+                .child(icon_btn(Icon::X, Sz::Sm, t("Close"), move || {
+                    LIMITS_HEARD.with_borrow_mut(|h| h.insert(id.clone()));
+                    heard.update(|n| *n += 1);
+                }))
+                .into_element()
+        }))
+    }))
+}
+
 /// What is left of each agent's plan this week, at the top right (as T3
 /// Code's): "This week left", then each agent with a reading, its ring and
 /// what is left of its weekly limit (else of its 5-hour one). Green while
