@@ -189,7 +189,10 @@ fn keys(with_menu: bool) -> Vec<(String, std::rc::Rc<dyn Fn()>)> {
                         store::open_session(&a);
                         crate::ui::shared::composer::focus_shown();
                     }
-                    Some(Entry::Workspace(id)) => store::open_workspace(&id),
+                    Some(Entry::Workspace(id)) => {
+                        store::open_workspace(&id);
+                        crate::ui::shared::composer::focus_shown();
+                    }
                     None => {}
                 }
             } else if let Some(tab) = store::tab_list().get(n - 1).cloned() {
