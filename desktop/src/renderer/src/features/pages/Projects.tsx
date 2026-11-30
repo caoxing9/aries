@@ -18,7 +18,8 @@ import { registerCommands } from '@/lib/registry'
 import { cn, tildify } from '@/lib/utils'
 import { addProject, client, failed, notify, showNewWorkspace, useApp } from '@/store/app'
 import { openAddProject, openProjectSettings, usePages } from './store'
-import { Confirm, ErrorLine, Input, inputClass, Modal, Segmented, Spinner } from './ui'
+import { Confirm, ErrorLine, Input, inputClass, Modal, Segmented, Spinner } from '@/components/blocks'
+import { Textarea } from '@/components/ui/textarea'
 
 type Json = Record<string, unknown>
 
@@ -335,7 +336,7 @@ function ProjectSettingsDialog() {
       ) : (
         text !== null && (
           <>
-            <textarea
+            <Textarea
               value={text}
               spellCheck={false}
               onChange={(e) => setText(e.target.value)}

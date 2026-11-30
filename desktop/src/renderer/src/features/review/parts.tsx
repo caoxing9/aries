@@ -1,7 +1,9 @@
 // Small pieces the review's views share.
 
-import { Columns2, Loader2, Rows2 } from 'lucide-react'
+import { Columns2, Rows2 } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Spinner as UISpinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import { updateSettings, useSettings } from '@/store/settings'
 
@@ -16,17 +18,19 @@ export function Stat({ additions, deletions, className }: { additions: number; d
 
 export function EmptyState({ icon, title, detail, children }: { icon: ReactNode; title: string; detail?: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 pb-12 text-center">
-      <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-5">{icon}</span>
-      <div className="text-[13.5px] font-semibold">{title}</div>
-      {detail && <div className="max-w-64 text-[12.5px] leading-[1.5] text-muted-foreground">{detail}</div>}
-      {children}
-    </div>
+    <Empty className="flex-1 gap-3 border-0 px-8 pb-12">
+      <EmptyHeader className="gap-1.5">
+        <EmptyMedia variant="icon">{icon}</EmptyMedia>
+        <EmptyTitle className="text-[13.5px]">{title}</EmptyTitle>
+        {detail && <EmptyDescription className="max-w-64 text-[12.5px]">{detail}</EmptyDescription>}
+      </EmptyHeader>
+      {children && <EmptyContent>{children}</EmptyContent>}
+    </Empty>
   )
 }
 
 export function Spinner({ className }: { className?: string }) {
-  return <Loader2 className={cn('size-5 animate-spin text-muted-foreground', className)} />
+  return <UISpinner className={cn('size-5 text-muted-foreground', className)} />
 }
 
 /** Unified or split, as the settings say: a setting of the app, not of one diff. */

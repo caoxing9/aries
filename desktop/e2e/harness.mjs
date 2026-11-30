@@ -69,6 +69,8 @@ export async function launch({
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
   await page.setViewportSize({ width, height }).catch(() => {})
+  // No animations: a click never lands on a menu still sliding in.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.getByText(/service \d/).waitFor({ timeout: 30_000 })
 
   /** A request straight to the service, as another client would make it. */

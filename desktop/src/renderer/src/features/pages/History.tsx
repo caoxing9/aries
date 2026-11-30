@@ -12,7 +12,7 @@ import { client, failed, onServiceEvent, openAgent, showPage, upsertAgent, useAp
 import { StatusDot } from '../StatusDot'
 import { rank } from './match'
 import { dateGroup } from './records'
-import { Badge, Empty, ErrorLine, Keys, Loading, Page, SearchField, useListNav } from './ui'
+import { Badge, Empty, ErrorLine, Keys, Loading, Page, SearchField, useListNav } from '@/components/blocks'
 
 interface HistoryState {
   agents: Agent[] | null

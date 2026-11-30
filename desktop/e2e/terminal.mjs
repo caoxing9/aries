@@ -210,7 +210,7 @@ try {
   await item('NOTES.md').click({ button: 'right' })
   await page.getByRole('menuitem', { name: /Delete/ }).click()
   await t.shot('files-6-delete')
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
   await item('NOTES.md').waitFor({ state: 'detached' })
   if (existsSync(join(proj, 'NOTES.md'))) throw new Error('delete did not happen on disk')
   step('duplicated, renamed and deleted through the context menu')

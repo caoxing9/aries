@@ -11,7 +11,7 @@ import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn, tildify } from '@/lib/utils'
 import { client, failed, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
 import { type ImportProject, importDefaults, importProjectsOf, type RecentSession, sessionOf } from './records'
-import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from './ui'
+import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
 
 // ---------------------------------------------------------------------------
 // Importing, one session after another: each loads a conversation on the

@@ -10,7 +10,7 @@ import { openAgent, openWorkspace, showPage, useApp } from '@/store/app'
 import { StatusDot } from '../StatusDot'
 import { rank } from './match'
 import { workspaceTitle } from './records'
-import { Empty, Keys, Page, SearchField, useListNav } from './ui'
+import { Empty, Keys, Page, SearchField, useListNav } from '@/components/blocks'
 
 export interface Found {
   kind: 'workspace' | 'agent'

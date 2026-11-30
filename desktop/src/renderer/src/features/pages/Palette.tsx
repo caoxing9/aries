@@ -12,7 +12,7 @@ import { StatusDot } from '../StatusDot'
 import { rank } from './match'
 import { type Found, foundFields, openFound, useFindable } from './Search'
 import { openPalette, usePages } from './store'
-import { Keys, useListNav } from './ui'
+import { Keys, useListNav } from '@/components/blocks'
 
 interface Entry {
   key: string

@@ -10,6 +10,8 @@ import { defaultCommitMessage, totals } from './diff'
 import { branchChoices } from './git'
 import { Stat } from './parts'
 import { type Dialog, openDialog, runGit, searchBranches, useReview } from './store'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 function Shell({ title, description, children, wide }: { title: string; description?: string; children: ReactNode; wide?: boolean }) {
   return (
@@ -53,7 +55,7 @@ function CommitDialog({ cwd }: { cwd: string }) {
             <Stat {...sum} />
           </div>
         )}
-        <textarea
+        <Textarea
           autoFocus
           rows={4}
           value={message}
@@ -129,7 +131,7 @@ function BranchDialog({ cwd }: { cwd: string }) {
     <Shell title="Switch branch" description="Uncommitted changes go with you, unless they would be overwritten.">
       <div className="mt-4 flex h-9 items-center gap-2 rounded-md border bg-background px-2.5 focus-within:ring-2 focus-within:ring-ring/40">
         <Search className="size-4 shrink-0 text-muted-foreground" />
-        <input
+        <Input
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -176,8 +178,7 @@ function ConfirmDialog({ dialog }: { dialog: Extract<Dialog, { kind: 'confirm' }
         <Button variant="secondary" onClick={() => openDialog(null)}>
           Cancel
         </Button>
-        <Button variant="ghost"
-         
+        <Button
           autoFocus
           onClick={() => {
             openDialog(null)

@@ -31,6 +31,7 @@ import { EmptyState, LayoutToggle, Spinner, Stat } from './parts'
 import { type DiffFile, oneSided, splitPath, totals } from './diff'
 import { DiffView } from './DiffView'
 import { addComment, openDialog, reloadChanges, removeComment, reviewTarget, sendReview, setNote, useReview, watchChanges } from './store'
+import { Textarea } from '@/components/ui/textarea'
 
 /** A file with more diff lines than this starts folded. */
 const FOLD_LINES = 400
@@ -163,7 +164,7 @@ function ReviewBox({ workspace }: { workspace: Workspace }) {
         <span className="ml-auto truncate">{title ? `To “${title}”` : 'No conversation to send to'}</span>
       </div>
       <div className="flex items-end gap-2 rounded-xl border bg-card py-1.5 pr-1.5 pl-3 shadow-xs focus-within:border-ring/40 focus-within:ring-3 focus-within:ring-ring/10">
-        <textarea
+        <Textarea
           ref={ref}
           rows={1}
           value={note}

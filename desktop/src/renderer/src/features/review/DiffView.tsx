@@ -21,6 +21,7 @@ import {
   unifiedRows,
 } from './diff'
 import { type Token, useTokens } from './highlight'
+import { Textarea } from '@/components/ui/textarea'
 
 export interface LineRange {
   side: Side
@@ -129,7 +130,7 @@ function CommentDraft({ range, onSave, onCancel }: { range: LineRange; onSave: (
         {rangeLabel(range)}
         {range.side === 'old' && ' (old)'}
       </div>
-      <textarea
+      <Textarea
         ref={ref}
         value={text}
         onChange={(e) => setText(e.target.value)}

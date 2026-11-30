@@ -200,3 +200,16 @@ html.vibrant body {
   color: transparent;
   animation: shimmer 2.4s linear infinite;
 }
+
+/* "Reduce motion" in macOS: menus, dialogs and toasts appear at once, and
+   the shimmer and pulsing dots hold still. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

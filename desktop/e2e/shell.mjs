@@ -116,7 +116,12 @@ try {
   // The sidebar hidden from the menu: the header leaves room for the traffic lights.
   await send('menu', 'sidebar.toggle')
   await page.locator('aside').waitFor({ state: 'detached' })
-  const inset = await page.locator('main header').evaluate((h) => parseFloat(getComputedStyle(h).paddingLeft))
+  // The header takes its new inset in the render after the sidebar goes.
+  let inset = 0
+  for (let i = 0; i < 30 && inset < 170; i++) {
+    inset = await page.locator('main header').evaluate((h) => parseFloat(getComputedStyle(h).paddingLeft))
+    if (inset < 170) await page.waitForTimeout(100)
+  }
   check(inset >= 170, `with the sidebar hidden the header starts at ${inset}px`)
   await t.shot('shell-2-sidebar-hidden')
   await nativeShot('shell-2-native')

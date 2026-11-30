@@ -1,22 +1,32 @@
-// The pieces the app's pages are built of: a page with its title, cards of
-// rows, switches, fields, segmented choices, dialogs and the empty, loading
-// and error states. Calm and compact, as Claude's settings are.
+// The pieces the app's pages and panels are built of, on shadcn/ui: a page
+// with its title, cards of rows, switches, fields, segmented choices,
+// dialogs and the empty, loading and error states. Calm and compact, as
+// Claude's settings are.
 
-import { CircleAlert, Loader2, Search, X } from 'lucide-react'
-import { Dialog as D, Switch as S } from 'radix-ui'
+import { CircleAlert, Search, X } from 'lucide-react'
 import {
   type ComponentProps,
   forwardRef,
-  type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
-  type TextareaHTMLAttributes,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from 'react'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Badge as UIBadge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card as UICard } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Empty as UIEmpty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Input as UIInput } from '@/components/ui/input'
+import { Kbd } from '@/components/ui/kbd'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner as UISpinner } from '@/components/ui/spinner'
+import { Switch as UISwitch } from '@/components/ui/switch'
+import { Textarea as UITextarea } from '@/components/ui/textarea'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 
 /** A page: the window's draggable top, a serif title, and what scrolls under it. */
@@ -78,8 +88,9 @@ export function Section({ title, about, actions, children, className }: { title?
   )
 }
 
+/** A card of rows: shadcn's card, without its own padding. */
 export function Card({ className, ...props }: ComponentProps<'div'>) {
-  return <div className={cn('overflow-hidden rounded-xl border bg-card', className)} {...props} />
+  return <UICard className={cn('gap-0 overflow-hidden rounded-xl py-0 shadow-none', className)} {...props} />
 }
 
 /** A setting: its name and what it does on the left, its control on the right. */
@@ -95,23 +106,12 @@ export function Row({ title, hint, children, className }: { title: ReactNode; hi
   )
 }
 
-export function Switch({ className, ...props }: ComponentProps<typeof S.Root>) {
-  return (
-    <S.Root
-      className={cn(
-        'relative inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full bg-input transition-colors outline-none',
-        'focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-40 data-[state=checked]:bg-primary',
-        className,
-      )}
-      {...props}
-    >
-      <S.Thumb className="block size-[14px] translate-x-[2px] rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-[14px]" />
-    </S.Root>
-  )
+export function Switch(props: ComponentProps<typeof UISwitch>) {
+  return <UISwitch {...props} />
 }
 
-/** One of a few choices, side by side. */
-export function Segmented<T extends string | number | boolean>({
+/** One of a few choices, side by side: a single-choice toggle group. */
+export function Segmented<T extends string | number | boolean | null>({
   value,
   options,
   onChange,
@@ -123,39 +123,43 @@ export function Segmented<T extends string | number | boolean>({
   className?: string
 }) {
   return (
-    <div className={cn('inline-flex h-7 items-center rounded-md bg-muted p-0.5', className)} role="radiogroup">
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      value={String(value)}
+      // A press on the chosen one says nothing: one is always chosen.
+      onValueChange={(id) => {
+        const option = options.find((o) => String(o.id) === id)
+        if (option) onChange(option.id)
+      }}
+      className={cn('h-7 bg-muted p-0.5 shadow-none *:data-[slot=toggle-group-item]:h-6', className)}
+    >
       {options.map((o) => (
-        <button
+        <ToggleGroupItem
           key={String(o.id)}
-          type="button"
-          role="radio"
-          aria-checked={o.id === value}
+          value={String(o.id)}
           title={o.title}
           disabled={o.disabled}
-          onClick={() => onChange(o.id)}
-          className={cn(
-            'flex h-6 items-center gap-1 rounded-[5px] px-2.5 text-[12px] whitespace-nowrap outline-none disabled:opacity-40 [&_svg]:size-3.5',
-            'focus-visible:ring-2 focus-visible:ring-ring/50',
-            o.id === value ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
-          )}
+          className="border-0 px-2.5 text-[12px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs [&_svg]:size-3.5"
         >
           {o.label}
-        </button>
+        </ToggleGroupItem>
       ))}
-    </div>
+    </ToggleGroup>
   )
 }
 
 export const inputClass =
   'h-8 w-full rounded-md border bg-background px-2.5 text-[13px] outline-none placeholder:text-muted-foreground/70 focus:border-ring/50 focus:ring-2 focus:ring-ring/25 disabled:opacity-50'
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...props }, ref) {
-  return <input ref={ref} spellCheck={false} className={cn(inputClass, className)} {...props} />
-})
+export function Input({ className, ...props }: ComponentProps<typeof UIInput>) {
+  return <UIInput spellCheck={false} className={className} {...props} />
+}
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...props }, ref) {
-  return <textarea ref={ref} className={cn(inputClass, 'h-auto min-h-20 resize-y py-2 leading-relaxed', className)} {...props} />
-})
+export function Textarea({ className, ...props }: ComponentProps<typeof UITextarea>) {
+  return <UITextarea className={cn('min-h-20 resize-y text-[13px] leading-relaxed', className)} {...props} />
+}
 
 /** A search box: the glass, what is typed, and a cross to clear it. */
 export const SearchField = forwardRef<
@@ -165,7 +169,7 @@ export const SearchField = forwardRef<
   return (
     <div className={cn('relative', className)}>
       <Search className={cn('pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground', large ? 'size-4' : 'size-3.5')} />
-      <input
+      <UIInput
         ref={ref}
         value={value}
         autoFocus={autoFocus}
@@ -180,7 +184,7 @@ export const SearchField = forwardRef<
           onKeyDown?.(e)
         }}
         placeholder={placeholder}
-        className={cn(inputClass, large ? 'h-10 rounded-lg pr-8 pl-9 text-[14px]' : 'pr-8 pl-8')}
+        className={cn(large ? 'h-10 rounded-lg pr-8 pl-9 text-[14px]' : 'pr-8 pl-8')}
       />
       {value && (
         <button
@@ -197,7 +201,7 @@ export const SearchField = forwardRef<
 })
 
 export function Spinner({ className }: { className?: string }) {
-  return <Loader2 className={cn('size-4 animate-spin text-muted-foreground', className)} />
+  return <UISpinner className={cn('text-muted-foreground', className)} />
 }
 
 /** Rows standing in for what is loading. */
@@ -205,7 +209,7 @@ export function Loading({ rows = 3, className }: { rows?: number; className?: st
   return (
     <div className={cn('flex flex-col gap-2', className)} aria-busy="true">
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="h-11 animate-pulse rounded-lg bg-muted/70" style={{ opacity: 1 - i * 0.22 }} />
+        <Skeleton key={i} className="h-11 rounded-lg" style={{ opacity: 1 - i * 0.22 }} />
       ))}
     </div>
   )
@@ -213,11 +217,13 @@ export function Loading({ rows = 3, className }: { rows?: number; className?: st
 
 export function Empty({ icon, title, children, className }: { icon?: ReactNode; title: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <div className={cn('flex flex-col items-center gap-2 rounded-xl border border-dashed px-6 py-10 text-center', className)}>
-      {icon && <div className="mb-1 text-muted-foreground/70 [&_svg]:size-6">{icon}</div>}
-      <p className="text-[13.5px] text-foreground/80">{title}</p>
-      {children && <div className="text-[12.5px] leading-relaxed text-muted-foreground">{children}</div>}
-    </div>
+    <UIEmpty className={cn('gap-3 rounded-xl border border-dashed px-6 py-10', className)}>
+      <EmptyHeader className="gap-1.5">
+        {icon && <EmptyMedia variant="icon">{icon}</EmptyMedia>}
+        <EmptyTitle className="text-[13.5px] font-normal text-foreground/80">{title}</EmptyTitle>
+        {children && <EmptyDescription className="text-[12.5px]">{children}</EmptyDescription>}
+      </EmptyHeader>
+    </UIEmpty>
   )
 }
 
@@ -237,9 +243,10 @@ export function ErrorLine({ message, onRetry, className }: { message: string; on
 
 export function Badge({ children, tone = 'muted', className }: { children: ReactNode; tone?: 'muted' | 'success' | 'warning' | 'danger' | 'primary'; className?: string }) {
   return (
-    <span
+    <UIBadge
+      variant="secondary"
       className={cn(
-        'inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
+        'h-5 rounded-full border-transparent px-2 text-[11px]',
         tone === 'muted' && 'bg-muted text-muted-foreground',
         tone === 'success' && 'bg-success/12 text-success',
         tone === 'warning' && 'bg-warning/14 text-warning',
@@ -249,7 +256,7 @@ export function Badge({ children, tone = 'muted', className }: { children: React
       )}
     >
       {children}
-    </span>
+    </UIBadge>
   )
 }
 
@@ -290,25 +297,20 @@ export function Modal({
   className?: string
 }) {
   return (
-    <D.Root open={open} onOpenChange={onOpenChange}>
-      <D.Portal>
-        <D.Overlay className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[1px]" />
-        <D.Content
-          className={cn(
-            'fixed top-[14%] left-1/2 z-50 flex max-h-[76vh] -translate-x-1/2 flex-col rounded-xl border bg-popover shadow-2xl outline-none',
-            className,
-          )}
-          style={{ width: `min(${width}px, calc(100vw - 48px))` }}
-        >
-          <div className="px-5 pt-5">
-            <D.Title className="text-[15px] font-semibold">{title}</D.Title>
-            <D.Description className={about ? 'mt-1 text-[12.5px] leading-relaxed text-muted-foreground' : 'sr-only'}>{about ?? title}</D.Description>
-          </div>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-1">{children}</div>
-          {footer && <div className="flex items-center justify-end gap-2 px-5 pt-3 pb-5">{footer}</div>}
-        </D.Content>
-      </D.Portal>
-    </D.Root>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        showCloseButton={false}
+        className={cn('flex max-h-[76vh] flex-col gap-0 p-0 sm:max-w-none', className)}
+        style={{ width: `min(${width}px, calc(100vw - 48px))` }}
+      >
+        <DialogHeader className="px-5 pt-5">
+          <DialogTitle className="text-[15px]">{title}</DialogTitle>
+          <DialogDescription className={about ? 'text-[12.5px] leading-relaxed' : 'sr-only'}>{about ?? title}</DialogDescription>
+        </DialogHeader>
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-1">{children}</div>
+        {footer && <DialogFooter className="px-5 pt-3 pb-5">{footer}</DialogFooter>}
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -331,36 +333,21 @@ export function Confirm({
   onConfirm: () => void
 }) {
   return (
-    <Modal
+    <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
       title={title}
-      about={about}
-      width={400}
-      footer={
-        <>
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            autoFocus
-            variant={destructive ? 'destructive' : 'default'}
-            onClick={() => {
-              onConfirm()
-              onOpenChange(false)
-            }}
-          >
-            {confirm}
-          </Button>
-        </>
-      }
+      description={about}
+      confirm={confirm}
+      destructive={destructive}
+      onConfirm={onConfirm}
     />
   )
 }
 
 /** A keyboard shortcut as macOS writes it, in small caps keys. */
 export function Keys({ keys, className }: { keys: string; className?: string }) {
-  return <kbd className={cn('font-sans text-[11.5px] tracking-wider text-muted-foreground/80', className)}>{keys}</kbd>
+  return <Kbd className={cn('font-sans text-[11.5px] tracking-wider', className)}>{keys}</Kbd>
 }
 
 /**

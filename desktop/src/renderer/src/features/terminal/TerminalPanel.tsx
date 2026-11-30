@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css'
 import { ChevronDown, CircleAlert, LoaderCircle, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { Empty as UIEmpty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import type { Workspace } from '@/lib/model'
 import { cn } from '@/lib/utils'
 import { useLayout } from '@/store/layout'
@@ -167,21 +168,19 @@ function Tab({ cwd, terminal, active, onClose }: { cwd: string; terminal: Termin
 function Empty({ workspace, error }: { workspace: Workspace; error?: string }) {
   const creating = useTerminals((s) => s.creating[workspace.directory])
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-      <div className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        {error ? <CircleAlert className="size-5 text-destructive" /> : <SquareTerminal className="size-5" />}
-      </div>
-      <div>
-        <p className="text-[13px] font-medium">{error ? 'Could not load the terminals' : 'No terminal open'}</p>
-        <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+    <UIEmpty className="h-full gap-3 px-6">
+      <EmptyHeader className="gap-1.5">
+        <EmptyMedia variant="icon">{error ? <CircleAlert className="text-destructive" /> : <SquareTerminal />}</EmptyMedia>
+        <EmptyTitle className="text-[13px]">{error ? 'Could not load the terminals' : 'No terminal open'}</EmptyTitle>
+        <EmptyDescription className="text-[12.5px]">
           {error ?? 'A shell in this workspace’s folder, kept running while you work elsewhere.'}
-        </p>
-      </div>
+        </EmptyDescription>
+      </EmptyHeader>
       <Button size="sm" variant="outline" disabled={creating} onClick={() => void createTerminal(workspace)}>
         {creating ? <LoaderCircle className="animate-spin" /> : error ? <RefreshCw /> : <Plus />}
         {error ? 'Try again' : 'New terminal'}
       </Button>
-    </div>
+    </UIEmpty>
   )
 }
 

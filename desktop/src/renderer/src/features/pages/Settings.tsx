@@ -40,7 +40,7 @@ import {
   signOut,
   usePages,
 } from './store'
-import { Badge, Card, Confirm, Dot, ErrorLine, Input, Keys, Row, Section, Segmented, Spinner, Switch, Textarea } from './ui'
+import { Badge, Card, Confirm, Dot, ErrorLine, Input, Keys, Row, Section, Segmented, Spinner, Switch, Textarea } from '@/components/blocks'
 
 type Json = Record<string, unknown>
 type Tab = 'general' | 'appearance' | 'agents' | 'service'

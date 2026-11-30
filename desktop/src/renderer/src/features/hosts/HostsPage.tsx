@@ -33,6 +33,7 @@ import { notify } from '@/store/app'
 import type { ConnectionView, DeviceView, HostView, PairingView } from '../../../../shared/hosts'
 import { AddHostDialog, ConfirmDialog, Segmented } from './dialogs'
 import { NO_SPACES, refreshDevices, refreshHosts, useHosts } from './store'
+import { Input } from '@/components/ui/input'
 
 const api = () => window.sophon.hosts
 
@@ -410,7 +411,7 @@ function Relay() {
       <div className="text-[13.5px]">Relay server</div>
       <div className="mt-0.5 text-[12px] text-muted-foreground">Your relay's address, for phones away from home. Leave empty for LAN only.</div>
       <div className="mt-3 flex gap-2">
-        <input
+        <Input
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && value.trim() !== saved && save()}

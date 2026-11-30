@@ -2,6 +2,8 @@
 // the app is), adding a computer (nearby ones found on the LAN, or an
 // address or pairing link), and confirming what cannot be undone.
 
+import { Segmented as SharedSegmented } from '@/components/blocks'
+import { ConfirmDialog as SharedConfirm } from '@/components/confirm-dialog'
 import { Check, Loader2, Monitor, RotateCw, Smartphone } from 'lucide-react'
 import { Dialog as D } from 'radix-ui'
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
@@ -9,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { NearbyComputer } from '../../../../shared/hosts'
 import { answerPairing, NO_SPACES, useHosts } from './store'
+import { Input } from '@/components/ui/input'
 
 export function Sheet({
   open,
@@ -69,23 +72,7 @@ export function Segmented<T extends string | null>({
   options: { value: T; label: string }[]
   onChange: (value: T) => void
 }) {
-  return (
-    <div className="inline-flex rounded-lg bg-secondary p-0.5">
-      {options.map((o) => (
-        <button
-          key={String(o.value)}
-          type="button"
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'h-7 rounded-md px-3 text-[12.5px] text-muted-foreground transition-colors',
-            o.value === value && 'bg-background text-foreground shadow-xs',
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
+  return <SharedSegmented value={value} options={options.map((o) => ({ id: o.value, label: o.label }))} onChange={onChange} />
 }
 
 /** This Mac: a phone nearby asks to pair, into one of its spaces. */
@@ -255,15 +242,15 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
         <form onSubmit={submit} className="flex flex-col gap-2.5">
           <span className="text-[12px] font-medium text-muted-foreground">Or by address</span>
-          <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. Studio Mac" />
-          <input
+          <Input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. Studio Mac" />
+          <Input
             className={cn(field, 'font-mono text-[12.5px]')}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="Address (192.168.1.20:6767) or a pairing link"
             autoFocus
           />
-          <input
+          <Input
             className={field}
             type="password"
             value={password}
@@ -289,14 +276,7 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 }
 
 /** Asks before something that cannot be undone. */
-export function ConfirmDialog({
-  open,
-  onOpenChange,
-  title,
-  description,
-  confirm,
-  onConfirm,
-}: {
+export function ConfirmDialog(props: {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
@@ -304,24 +284,7 @@ export function ConfirmDialog({
   confirm: string
   onConfirm: () => void
 }) {
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange} title={title} description={description} width={420}>
-      <div className="flex justify-end gap-2">
-        <Button variant="secondary" onClick={() => onOpenChange(false)}>
-          Cancel
-        </Button>
-        <Button
-          variant="destructive"
-          onClick={() => {
-            onConfirm()
-            onOpenChange(false)
-          }}
-        >
-          {confirm}
-        </Button>
-      </div>
-    </Sheet>
-  )
+  return <SharedConfirm destructive {...props} />
 }
 
 export const PhoneIcon = Smartphone

@@ -5,6 +5,7 @@ import { type Permission, questionsOf } from '@/lib/model'
 import { cn } from '@/lib/utils'
 import { answerPermission } from '@/store/app'
 import { CodeBlock, Markdown } from '../timeline/Markdown'
+import { Input } from '@/components/ui/input'
 
 function Card({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
   return (
@@ -87,7 +88,7 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
                   </button>
                 )
               })}
-              <input
+              <Input
                 value={other[qi]}
                 onChange={(e) => setOther((list) => list.map((v, i) => (i === qi ? e.target.value : v)))}
                 placeholder="Something else…"

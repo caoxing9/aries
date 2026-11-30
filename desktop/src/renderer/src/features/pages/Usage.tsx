@@ -9,7 +9,7 @@ import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, onConnected, showPage, useApp } from '@/store/app'
 import { type ProviderUsage, resetsIn, type UsageWindow, usageOf } from './records'
-import { Badge, Card, Empty, ErrorLine, Loading, Page } from './ui'
+import { Badge, Card, Empty, ErrorLine, Loading, Page } from '@/components/blocks'
 
 interface UsageState {
   list: ProviderUsage[] | null

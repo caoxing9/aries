@@ -11,7 +11,7 @@ import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, onConnected, showPage } from '@/store/app'
 import { awayOf, type Plugin, type PluginParam, pluginNeeds, pluginOf, pluginStanding } from './records'
-import { Badge, Card, Confirm, Empty, ErrorLine, Input, Loading, Page, Segmented, Spinner, Switch } from './ui'
+import { Badge, Card, Confirm, Empty, ErrorLine, Input, Loading, Page, Segmented, Spinner, Switch } from '@/components/blocks'
 
 type Json = Record<string, unknown>
 type Kind = Plugin['kind']

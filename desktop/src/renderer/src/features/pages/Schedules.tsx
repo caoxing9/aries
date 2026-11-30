@@ -40,7 +40,7 @@ import { cadenceJson, DAY_NAMES, daily, describe, every, formatTime, localZone, 
 import { openFromHistory } from './History'
 import { rank } from './match'
 import { runOf, type Schedule, type ScheduleRun, scheduleOf, took } from './records'
-import { Badge, Card, Confirm, Dot, Empty, ErrorLine, Input, Loading, SearchField, Segmented, Spinner, Switch, Textarea } from './ui'
+import { Badge, Card, Confirm, Dot, Empty, ErrorLine, Input, Loading, SearchField, Segmented, Spinner, Switch, Textarea } from '@/components/blocks'
 
 type Json = Record<string, unknown>
 
@@ -472,7 +472,7 @@ function Editor({ existing, template }: { existing?: Schedule; template?: Templa
   return (
     <div className="mx-auto w-full max-w-[720px] px-8 pt-1 pb-16">
       <div className="mb-1 flex items-center gap-2">
-        <input
+        <Input
           value={form.name}
           onChange={(e) => patch({ name: e.target.value })}
           placeholder="Untitled automation"
