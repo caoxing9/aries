@@ -22,6 +22,9 @@ pub(crate) fn agent_pane(bar: bool) -> impl IntoElement {
     // conversation ends above it, so its scroll bar does too.
     view()
         .flex_1()
+        // A drag choosing the conversation's words may be let go anywhere
+        // in the pane: its end is watched here, not by the list alone.
+        .when(!MOBILE, |v| v.on_mouse_move(timeline::pane_pointer).on_mouse_up(timeline::pane_let_go))
         .when(bar, |v| v.child(agent_bar(agent)))
         .when(MOBILE, |v| v.child(timeline::find_bar()))
         // On the phone a tap on the conversation (not on something in it
