@@ -99,6 +99,11 @@ const bridge: SophonBridge = {
   claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
   claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
   hosts,
+  artifacts: {
+    read: (path) => ipcRenderer.invoke('artifacts:read', path),
+    open: (path) => ipcRenderer.invoke('artifacts:open', path),
+    reveal: (path) => ipcRenderer.invoke('artifacts:reveal', path),
+  },
 }
 
 contextBridge.exposeInMainWorld('sophon', bridge)

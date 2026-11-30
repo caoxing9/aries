@@ -112,6 +112,19 @@ export interface SophonBridge {
   claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** Phones paired with this Mac, other computers, and spaces. */
   hosts: HostsBridge
+  /** The files a conversation made, on this Mac (the Artifacts page). */
+  artifacts: ArtifactsBridge
+}
+
+export type ArtifactResult<T = unknown> = ({ ok: true } & T) | { ok: false; error: string }
+
+export interface ArtifactsBridge {
+  /** A file's bytes, to show it (64 MB at most). */
+  read(path: string): Promise<ArtifactResult<{ data: Uint8Array }>>
+  /** Opens a file in its own app. */
+  open(path: string): Promise<ArtifactResult>
+  /** Shows a file in the Finder. */
+  reveal(path: string): Promise<ArtifactResult>
 }
 
 export interface ReviewBridge {
