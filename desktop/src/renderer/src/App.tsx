@@ -135,7 +135,7 @@ export function App() {
           ) : view.kind === 'page' ? (
             <Page id={view.page} params={view.params} />
           ) : view.kind === 'new' ? (
-            <NewWorkspace projectId={view.projectId} scoped={view.scoped} />
+            <NewWorkspace projectId={view.projectId} />
           ) : (
             <Home />
           )}

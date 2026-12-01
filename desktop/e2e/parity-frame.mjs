@@ -108,8 +108,10 @@ async function pass(lang) {
     const plus = billing.getByRole('button', { name: T('New workspace in project', '在此项目中新对话') })
     await reveal(plus)
     await plus.press('Enter')
-    await page.getByTestId('project-chat').waitFor()
+    // As Claude's: the new conversation page, that project chosen.
+    await page.getByTestId('new-workspace').waitFor()
     await page.getByTestId('draft-row').waitFor()
+    check((await page.getByTestId('project-picker').innerText()).includes('billing-api'), "the project's + opens a new conversation with the project chosen")
     await shot('08-project-chat')
 
     await sidebar.getByRole('button', { name: T('New workspace', '新对话'), exact: true }).click()

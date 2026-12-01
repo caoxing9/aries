@@ -2,12 +2,13 @@
 // a card in the middle (with sessions to import), the composer at the foot
 // and, under it, where the agent works (this computer, the folder, a
 // worktree or not) beside its model and mode. One request makes the
-// workspace and starts its first agent. Scoped to a project already (its + and ⌘T), it is a blank
+// workspace and starts its first agent. A project's + and ⌘T open it with
+// that project chosen, as Claude's do. Scoped to a project already (its + and ⌘T), it is a blank
 // conversation in that project: the project named above it, the composer
 // at the foot.
 
 import { openImportProjects } from './pages/dialogStore'
-import { Check, ChevronDown, Download, Folder, FolderOpen, FolderPlus, GitBranch, Laptop, SquarePen, SquareTerminal } from 'lucide-react'
+import { Check, ChevronDown, Download, Folder, FolderOpen, FolderPlus, GitBranch, Laptop, SquareTerminal } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -19,7 +20,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { plural, t, tf } from '@/i18n'
+import { plural, t } from '@/i18n'
 import { type Project, projectOf } from '@/lib/model'
 import { groups } from '@/lib/sidebar'
 import { cn, tildify } from '@/lib/utils'
@@ -72,7 +73,7 @@ function Hint({ text, error }: { text?: string | null; error?: string | null }) 
   return <ComposerHint message={error ?? text} error={!!error} />
 }
 
-export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped?: boolean }) {
+export function NewWorkspace({ projectId }: { projectId?: string }) {
   const list = useProjectList()
   const projects = useApp((s) => s.projects)
   const providers = useApp((s) => s.providers)
@@ -98,7 +99,7 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
 
   const chosen = project ? projects[project] : undefined
   const isGit = chosen?.kind === 'git'
-  const asWorktree = worktree && isGit && !scoped
+  const asWorktree = worktree && isGit
 
   // A worktree's branches to start from.
   useEffect(() => {
@@ -152,40 +153,6 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
   }
 
   const label = chosen?.name ?? t('Choose a project')
-  const composer = (
-    <>
-      <Composer
-        ctx={{ key: 'new', cwd: chosen?.rootPath, provider: choice.provider }}
-        placeholder={t('What should the agent do?')}
-        onSubmit={submit}
-        busy={busy || !choice.provider}
-        autoFocus
-        controls={<DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />}
-      />
-      <ChipPreview />
-      <McpDialog />
-    </>
-  )
-
-  if (scoped && chosen) {
-    return (
-      <div className="flex h-full flex-col" data-testid="project-chat">
-        <div className="drag flex h-10 shrink-0 items-center gap-2 pr-4 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
-          <Folder className="size-3.5 text-muted-foreground" />
-          <span className="text-[14px] font-medium">{chosen.name}</span>
-          <span className="text-[14px] text-muted-foreground">{t('New conversation')}</span>
-        </div>
-        <div className="flex flex-1 flex-col items-center justify-center gap-2">
-          <SquarePen className="size-[22px] text-muted-foreground/70" />
-          <p className="text-[12px] text-muted-foreground">{tf('A new conversation in {}', chosen.name)}</p>
-        </div>
-        <div className="flex flex-col gap-1 px-8 pb-4">
-          {composer}
-          <Hint error={error} text={busy ? t('Creating workspace…') : null} />
-        </div>
-      </div>
-    )
-  }
 
   const projectChip = (
     <DropdownMenu>

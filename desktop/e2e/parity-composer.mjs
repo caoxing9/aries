@@ -208,7 +208,7 @@ for (const lang of langs) {
     await step('another conversation mentioned, and commands Sophon does', async () => {
       // A new conversation in the project (⌘T).
       await page.keyboard.press('Meta+t')
-      await page.getByTestId('project-chat').waitFor()
+      await page.getByTestId('new-workspace').waitFor()
       await box().click()
       await page.keyboard.type('Continue from @')
       await page.locator('[data-testid=suggest]').getByText('List the files slowly.').waitFor({ timeout: 15_000 })

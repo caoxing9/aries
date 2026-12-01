@@ -95,7 +95,7 @@ try {
     await shot('reply-with-picture')
     // A new conversation in the project (⌘T), its draft row in the sidebar.
     await page.keyboard.press('Meta+t')
-    await page.getByTestId('project-chat').waitFor()
+    await page.getByTestId('new-workspace').waitFor()
     const draft = page.getByPlaceholder('What should the agent do?')
     await draft.fill('Delegate a survey of this folder.')
     await draft.press('Enter')
