@@ -1,24 +1,17 @@
-// Phones and hosts: the Devices & hosts page, a command for each host, and
-// the pairing request a phone makes, shown wherever the app is (a root of
-// its own over the window, so no screen has to hold it).
+// Phones and hosts: a command for each host, and the pairing request a
+// phone makes, shown wherever the app is (a root of its own over the window,
+// so no screen has to hold it). Pairing, devices, spaces and other computers
+// are in Settings › Connections, as in the NSH app.
 
-import { MonitorSmartphone } from 'lucide-react'
 import { createRoot } from 'react-dom/client'
-import { registerCommands, registerPage } from '@/lib/registry'
+import { registerCommands } from '@/lib/registry'
 import { notify, showPage } from '@/store/app'
 import { PairingRequestDialog } from './dialogs'
-import { HostsPage } from './HostsPage'
 import { startHostsClient, useHosts } from './store'
 
-registerPage({
-  id: 'hosts',
-  label: 'Devices & hosts',
-  icon: <MonitorSmartphone />,
-  component: HostsPage,
-  sidebarOrder: 80,
-})
-
-registerCommands([{ id: 'hosts.pair', label: 'Pair a phone…', group: 'Devices & hosts', keywords: ['qr', 'iphone', 'pair'], run: () => showPage('hosts') }])
+registerCommands([
+  { id: 'hosts.pair', label: 'Pair a device', group: 'Settings', keywords: ['qr', 'iphone', 'phone', 'pair'], run: () => showPage('settings', { tab: 'connections' }) },
+])
 
 // Switching to each host from the palette, as the list of hosts changes.
 useHosts.subscribe((s, before) => {
@@ -28,7 +21,7 @@ useHosts.subscribe((s, before) => {
     all.map((h) => ({
       id: `hosts.switch.${h.id ?? 'mac'}`,
       label: `Switch to ${h.name}`,
-      group: 'Devices & hosts',
+      group: 'Settings',
       keywords: ['host', 'computer', 'space'],
       when: () => {
         const now = useHosts.getState().state

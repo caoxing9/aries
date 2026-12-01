@@ -1,18 +1,18 @@
-// History: every conversation, archived ones included, newest first and
-// searchable; opening an archived one restores it (with its workspace).
+// History, as the NSH app's sessions screen (`src/ui/desktop/history.rs`):
+// every conversation, archived ones included, newest first and searchable;
+// opening an archived one restores it (with its workspace).
 
-import { ArchiveRestore, Download, History as HistoryIcon, RotateCw } from 'lucide-react'
+import { History as HistoryIcon } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
-import { Button } from '@/components/ui/button'
+import { t } from '@/i18n'
 import { type Agent, agentsOf, folderName } from '@/lib/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, onServiceEvent, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
-import { StatusDot } from '../StatusDot'
 import { rank } from './match'
-import { dateGroup } from './records'
-import { Badge, Empty, ErrorLine, Keys, Loading, Page, SearchField, useListNav } from '@/components/blocks'
+import { Input, Keys, Spinner, useListNav } from '@/components/blocks'
+import { ToneBadge } from './frame'
 
 interface HistoryState {
   agents: Agent[] | null
@@ -20,7 +20,7 @@ interface HistoryState {
   loading: boolean
 }
 
-/** When it was last spoken to (else changed): what the list is ordered and grouped by. */
+/** When it was last spoken to (else changed): what the list is ordered by. */
 const lastAt = (a: Agent): string => a.lastUserMessageAt || a.updatedAt
 
 const useHistory = create<HistoryState>(() => ({ agents: null, loading: false }))
@@ -57,7 +57,7 @@ export async function openFromHistory(agent: Agent): Promise<void> {
     try {
       await client.request('refresh_agent_request', { agentId: agent.id, restore: true })
     } catch (error) {
-      failed('Could not restore the conversation')(error)
+      failed(t('Could not restore the conversation'))(error)
       return
     }
     useHistory.setState((s) => ({ agents: s.agents?.map((a) => (a.id === agent.id ? { ...a, archived: false } : a)) ?? null }))
@@ -67,165 +67,100 @@ export async function openFromHistory(agent: Agent): Promise<void> {
   openAgent(agent.id)
 }
 
-/** A time today or yesterday; a day before that. */
-function shortWhen(iso: string): string {
-  const at = new Date(iso)
-  if (!Number.isFinite(at.getTime())) return ''
-  return Date.now() - at.getTime() < 36 * 3_600_000
-    ? at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-}
-
 function providerName(id: string): string {
   const provider = useApp.getState().providers.find((p) => p.id === id)
   return provider?.label ?? (id ? id.charAt(0).toUpperCase() + id.slice(1) : 'Agent')
 }
 
-function status(a: Agent): string {
-  if (a.archived) return ''
-  if (a.pending.length) return 'needs_input'
-  if (a.status === 'running' || a.status === 'initializing') return 'running'
-  return a.status === 'error' ? 'failed' : ''
+/** The dot of how it stands: idle (archived too) grey, working, waiting on you, failed. */
+function Dot({ agent }: { agent: Agent }) {
+  const tone = agent.archived
+    ? 'bg-muted-foreground/40'
+    : agent.pending.length
+      ? 'bg-warning'
+      : agent.status === 'running' || agent.status === 'initializing'
+        ? 'bg-primary pulse-dot'
+        : agent.status === 'error'
+          ? 'bg-destructive'
+          : 'bg-muted-foreground/40'
+  return <span className={cn('size-2 shrink-0 rounded-full', tone)} />
 }
 
 function HistoryPage() {
-  const { agents, error, loading } = useHistory()
+  const { agents, error } = useHistory()
   const workspaces = useApp((s) => s.workspaces)
   const [query, setQuery] = useState('')
-  const [onlyArchived, setOnlyArchived] = useState(false)
 
   useEffect(() => {
     void loadHistory()
   }, [])
 
-  const shown = useMemo(() => {
-    const list = (agents ?? []).filter((a) => !onlyArchived || a.archived)
-    return rank(list, query, (a) => {
-      const w = a.workspaceId ? workspaces[a.workspaceId] : undefined
-      return [a.title, w?.projectName || folderName(a.cwd), w?.name, w?.branch, a.provider]
-    })
-  }, [agents, query, onlyArchived, workspaces])
+  const shown = useMemo(
+    () =>
+      rank(agents ?? [], query, (a) => {
+        const w = a.workspaceId ? workspaces[a.workspaceId] : undefined
+        return [a.title, w?.projectName || folderName(a.cwd), w?.name, w?.branch, a.provider]
+      }),
+    [agents, query, workspaces],
+  )
 
   const pick = useCallback((a: Agent) => void openFromHistory(a), [])
   const { active, setActive, onKeyDown, listRef } = useListNav(shown, pick)
 
-  // By when, while not searching (a search is ordered by how well each matches).
-  const groups = useMemo(() => {
-    if (query.trim()) return [{ title: '', items: shown }]
-    const out: { title: string; items: Agent[] }[] = []
-    for (const a of shown) {
-      const title = dateGroup(lastAt(a))
-      const last = out[out.length - 1]
-      if (last?.title === title) last.items.push(a)
-      else out.push({ title, items: [a] })
-    }
-    return out
-  }, [shown, query])
-
-  const archivedCount = agents?.filter((a) => a.archived).length ?? 0
-
   return (
-    <Page
-      title="History"
-      about="Every conversation, archived ones too. Opening an archived one brings it back."
-      actions={
-        <>
-          <Button size="sm" variant="outline" onClick={() => showPage('import')}>
-            <Download />
-            Import sessions
-          </Button>
-          <Button variant="ghost" size="icon" title="Refresh" className="text-muted-foreground" onClick={() => void loadHistory()}>
-            <RotateCw className={cn(loading && agents && 'animate-spin')} />
-          </Button>
-        </>
-      }
-    >
-      <div className="mb-4 flex items-center gap-2">
-        <SearchField
+    <div className="flex h-full flex-col">
+      <div className="drag h-10 shrink-0" />
+      <div className="mx-auto flex w-full max-w-[820px] flex-col gap-4 px-6 pt-4 pb-4">
+        <h1 className="text-[22px] leading-tight font-semibold">{t('History')}</h1>
+        <Input
           autoFocus
           value={query}
-          onChange={(q) => {
-            setQuery(q)
+          onChange={(e) => {
+            setQuery(e.target.value)
             setActive(0)
           }}
           onKeyDown={onKeyDown}
-          placeholder="Search conversations, workspaces, branches and projects"
-          className="flex-1"
+          placeholder={t('Search agents, workspaces, branches and projects')}
+          className="h-9 text-[14px]"
         />
-        <Button
-          size="sm"
-          variant={onlyArchived ? 'secondary' : 'ghost'}
-          className={cn('h-8', !onlyArchived && 'text-muted-foreground')}
-          aria-pressed={onlyArchived}
-          onClick={() => setOnlyArchived(!onlyArchived)}
-        >
-          Archived{archivedCount > 0 && <span className="text-muted-foreground tabular-nums">{archivedCount}</span>}
-        </Button>
       </div>
-
-      {error && !agents && <ErrorLine message={`Could not load the history: ${error}`} onRetry={() => void loadHistory()} />}
-      {!agents && !error && <Loading rows={5} />}
-      {agents && agents.length === 0 && (
-        <Empty icon={<HistoryIcon />} title="No conversations yet">
-          Conversations show here, archived ones too.
-          <div className="mt-3">
-            <Button size="sm" variant="outline" onClick={() => showPage('import')}>
-              <Download />
-              Import from Claude Code or Codex
-            </Button>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-8">
+        {error && !agents && <p className="p-8 text-center text-[14px] text-destructive">{error}</p>}
+        {!agents && !error && (
+          <div className="flex justify-center p-8">
+            <Spinner />
           </div>
-        </Empty>
-      )}
-      {agents && agents.length > 0 && shown.length === 0 && (
-        <Empty title={query.trim() ? `Nothing matches “${query.trim()}”` : 'No archived conversations'} />
-      )}
-
-      <div ref={listRef} role="listbox" aria-label="Conversations">
-        {groups.map((g) => (
-          <div key={g.title || 'found'} className="mb-3">
-            {g.title && <div className="px-3 pb-1 text-[11.5px] font-medium text-muted-foreground">{g.title}</div>}
-            {g.items.map((a) => {
-              const index = shown.indexOf(a)
-              const w = a.workspaceId ? workspaces[a.workspaceId] : undefined
-              return (
-                <div key={a.id} data-index={index}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={index === active}
-                    onClick={() => pick(a)}
-                    onMouseMove={() => setActive(index)}
-                    className={cn(
-                      'group flex h-12 w-full items-center gap-3 rounded-lg px-3 text-left outline-none',
-                      index === active ? 'bg-accent' : 'hover:bg-accent/60',
-                    )}
-                  >
-                    <StatusDot status={status(a)} />
-                    <span className="min-w-0 flex-1">
-                      <span className={cn('block truncate text-[13px]', a.archived ? 'text-foreground/75' : 'text-foreground')}>{a.title}</span>
-                      <span className="block truncate text-[11.5px] text-muted-foreground">
-                        {providerName(a.provider)} · {w?.projectName || folderName(a.cwd)}
-                        {w?.branch ? ` · ${w.branch}` : ''} · {shortWhen(lastAt(a))}
-                      </span>
+        )}
+        {agents && shown.length === 0 && <p className="p-8 text-center text-[14px] text-muted-foreground">{t('No sessions yet')}</p>}
+        <div ref={listRef} role="listbox" aria-label={t('History')} className="mx-auto w-full max-w-[820px] px-4">
+          {shown.map((a, index) => {
+            const date = (lastAt(a) || '').slice(0, 10)
+            return (
+              <div key={a.id} data-index={index}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={index === active}
+                  onClick={() => pick(a)}
+                  onMouseMove={() => setActive(index)}
+                  className={cn('flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left outline-none', index === active ? 'bg-accent' : 'hover:bg-accent/60')}
+                >
+                  <Dot agent={a} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate text-[14px]">{a.title}</span>
+                    <span className="truncate text-[12px] text-muted-foreground">
+                      {[providerName(a.provider), folderName(a.cwd), date].filter(Boolean).join(' · ')}
                     </span>
-                    {a.archived &&
-                      (index === active ? (
-                        <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground">
-                          <ArchiveRestore className="size-3.5" />
-                          Restore <Keys keys="↵" />
-                        </span>
-                      ) : (
-                        <Badge>Archived</Badge>
-                      ))}
-                    {!a.archived && index === active && <Keys keys="↵" className="shrink-0" />}
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-        ))}
+                  </span>
+                  {a.archived && <ToneBadge tone="muted">{t('Archived')}</ToneBadge>}
+                  {index === active && <Keys keys="↵" className="shrink-0" />}
+                </button>
+              </div>
+            )
+          })}
+        </div>
       </div>
-    </Page>
+    </div>
   )
 }
 

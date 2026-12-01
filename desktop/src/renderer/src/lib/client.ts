@@ -35,6 +35,8 @@ export class ServiceClient {
   private attempt = 0
   private stopped = false
   state: ConnState = { status: 'connecting', attempt: 0 }
+  /** The address last connected to (Settings › Connections shows it). */
+  url = ''
 
   constructor(private readonly endpoint: () => Promise<EndpointResult>) {}
 
@@ -126,6 +128,7 @@ export class ServiceClient {
     }
     let socket: WebSocket
     try {
+      this.url = found.endpoint.url
       socket = new WebSocket(found.endpoint.url)
     } catch (error) {
       this.retry((error as Error).message)

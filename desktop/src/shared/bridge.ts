@@ -3,6 +3,7 @@
 // process only finds it, starts it and does what needs the system.
 
 import type { HostsBridge } from './hosts'
+import type { GithubAnswer, GithubOp } from './github'
 import type { McpServer } from './mcp'
 import type { LocalModel } from './models'
 
@@ -49,13 +50,15 @@ export type UpdateState =
   | { status: 'idle'; checkedAt?: string }
   | { status: 'checking' }
   | { status: 'downloading'; version: string; percent: number }
-  | { status: 'ready'; version: string }
+  | { status: 'ready'; version: string; /** Its release notes (Markdown), when the feed has them. */ notes?: string }
   | { status: 'error'; message: string }
 
 /** A notification in the system's Notification Center. */
 export interface SystemNotification {
   title: string
   body?: string
+  /** Without the system's sound. */
+  silent?: boolean
   /** Clicking it brings the window forward and opens this agent (`onNotificationClick`). */
   agentId?: string
   /** A later notification with the same tag replaces this one. */
@@ -68,7 +71,38 @@ export interface AppInfo {
   packaged: boolean
 }
 
+/** How an agent's CLI was installed, by where its binary is (`src/main/settings.ts`). */
+export type CliInstall = { kind: 'claude-native' } | { kind: 'brew-cask'; name: string } | { kind: 'brew-formula'; name: string } | { kind: 'npm'; name: string }
+
+/** What Settings asks of the main process. */
+export interface SettingsBridge {
+  /** The font families installed on this Mac, and which are fixed-width. */
+  fonts(): Promise<{ name: string; fixed: boolean }[]>
+  /** `fontFamily`, `monoFontFamily`, `fontSize` and `compact` of `~/.sophon/settings.json`. */
+  file(): Promise<Record<string, unknown>>
+  /** Sets those (`null`: takes one out); its other keys stay. */
+  writeFile(patch: Record<string, unknown>): Promise<void>
+  /** Opens it in the text editor. */
+  openFile(): Promise<void>
+  /** Shows the service's log in the Finder. */
+  openLogs(): Promise<void>
+  /** This Mac's home folder. */
+  home(): Promise<string>
+  /** The pictures of sent messages kept for phones: how many, and their size. */
+  storage(): Promise<{ count: number; bytes: number }>
+  clearPictures(): Promise<void>
+  /** How the CLI at `path` was installed, the command that updates it, and its newest version that way. */
+  agentCli(path: string): Promise<{ install: CliInstall | null; command: string | null; latest: string | null }>
+  updateAgent(path: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Claude Code's or Codex's own installer. */
+  installAgent(provider: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** The config patch that points the service at a CLI it does not find (`unavailable`), or follows a desktop app's CLI; `null`: nothing to change. */
+  cliPatch(provider: string, unavailable: boolean, command: unknown): Promise<{ patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null>
+}
+
 export interface SophonBridge {
+  /** Settings' questions to the main process. */
+  settings: SettingsBridge
   platform: string
   /** Starts the service when it is not running, then reads where it listens. */
   endpoint(): Promise<EndpointResult>
@@ -127,8 +161,8 @@ export interface SophonBridge {
   carriedServiceVersion(): Promise<string | null>
   /** Stops this Mac's service the page is connected to, for the carried one to start. */
   stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
-  /** Pull requests through this Mac's `gh`. */
-  github: GithubBridge
+  /** Pull requests, through this computer's `gh` (`src/main/github.ts`). */
+  github(op: GithubOp): Promise<GithubAnswer>
   /** Claude Code sessions running in the background on this Mac (`claude agents --json`). */
   claudeBackgroundSessions(): Promise<string[]>
   /** Stops one there (`claude stop`); its conversation is kept. */
@@ -139,6 +173,10 @@ export interface SophonBridge {
   pathForFile?(file: File): string
   /** Phones paired with this Mac, other computers, and spaces. */
   hosts: HostsBridge
+  /** This computer's session logs, and the spaces' monthly caps. */
+  usage: UsageBridge
+  /** Runs a command in a Terminal window on this Mac (a sign-in, Claude Code's `/limit-reset`). */
+  runInTerminal(command: string): Promise<void>
   /** The files a conversation names, on this Mac. */
   files: {
     /** Whether each is there, a folder, and its size. */
@@ -155,27 +193,11 @@ export interface SophonBridge {
   followStamps(list: { provider: string; cwd: string; session: string }[]): Promise<({ size: number; modified: number } | null)[]>
 }
 
-
-/** What is asked of GitHub (`src/main/github.ts`, the NSH app's `src/github.rs`). */
-export type GithubOp =
-  /** The pull requests that involve the user in `state`; `roots`: the projects' folders, matched to their repositories. */
-  | { op: 'inbox'; roots: string[]; state: 'open' | 'merged' | 'closed'; limit: number }
-  | { op: 'view' | 'diff' | 'checks'; repo: string; number: number }
-  | { op: 'act'; repo: string; number: number; action: 'merge' | 'squash' | 'rebase' | 'draft' | 'ready' | 'close' | 'reopen' }
-  | { op: 'comment'; repo: string; number: number; body: string }
-  /** The pull requests of the GitHub repository of folder `cwd`, all states. */
-  | { op: 'repo_prs'; cwd: string }
-
-export type GithubResult = { ok: true; value: Record<string, unknown> } | { ok: false; error: string }
-
-/** Pull requests through this Mac's `gh`. */
-export interface GithubBridge {
-  run(op: GithubOp): Promise<GithubResult>
-  /** The inbox's last answers, by `inbox:<state>` (`~/.sophon/github-inbox.json`). */
-  cachedInbox(): Promise<Record<string, unknown>>
-  /** The pull requests seen: `repo#number` → its `updatedAt` then (`~/.sophon/github-seen.json`). */
-  seen(): Promise<Record<string, string>>
-  setSeen(seen: Record<string, string>): Promise<void>
+export interface UsageBridge {
+  /** The session-log report, as the NSH app's JSON (`reportFromJson` in `shared/usage.ts`). */
+  local(): Promise<Record<string, unknown>>
+  /** Each shared space's cap (USD a month) by its home, and its month so far as last measured. */
+  spaceLimits(): Promise<{ caps: Record<string, number>; spends: Record<string, { spent: number; cap: number }> }>
+  /** Caps space `home` at `cap` USD a month; `null` lifts it. Measured again at once. */
+  setSpaceCap(home: string, cap: number | null): Promise<void>
 }
-
-

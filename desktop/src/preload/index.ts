@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
-import type { SophonBridge, UpdateState, WindowState } from '../shared/bridge'
+import type { SettingsBridge, SophonBridge, UpdateState, WindowState } from '../shared/bridge'
 import type { HostsBridge, HostsEvent } from '../shared/hosts'
 
 /** A listener on a channel the main process sends to; returns the unsubscribe. */
@@ -52,10 +52,29 @@ const hosts = {
   nearby: call('hosts:nearby'),
   pairNearby: call('hosts:pairNearby'),
   cancelPairNearby: call('hosts:cancelPairNearby'),
+  localService: call('hosts:localService'),
+  setLocalService: call('hosts:setLocalService'),
   onEvent: (listener: (event: HostsEvent) => void) => on<HostsEvent>('hosts:event', listener),
 } as HostsBridge
 
+/** What Settings asks of the main process (`src/main/settings.ts`). */
+const settings = {
+  fonts: call('settings:fonts'),
+  file: call('settings:file'),
+  writeFile: call('settings:writeFile'),
+  openFile: call('settings:openFile'),
+  openLogs: call('settings:openLogs'),
+  home: call('settings:home'),
+  storage: call('settings:storage'),
+  clearPictures: call('settings:clearPictures'),
+  agentCli: call('settings:agentCli'),
+  updateAgent: call('settings:updateAgent'),
+  installAgent: call('settings:installAgent'),
+  cliPatch: call('settings:cliPatch'),
+} as SettingsBridge
+
 const bridge: SophonBridge = {
+  settings,
   platform: process.platform,
   endpoint: () => ipcRenderer.invoke('service:endpoint'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
@@ -97,14 +116,15 @@ const bridge: SophonBridge = {
   carriedServiceVersion: () => ipcRenderer.invoke('service:carriedVersion'),
   stopServiceForUpgrade: () => ipcRenderer.invoke('service:stopForUpgrade'),
   saveDownload: (name, data) => ipcRenderer.invoke('files:saveDownload', name, data),
-  github: {
-    run: call('github:run'),
-    cachedInbox: call('github:cachedInbox'),
-    seen: call('github:seen'),
-    setSeen: call('github:setSeen'),
-  } as SophonBridge['github'],
+  github: (op) => ipcRenderer.invoke('github:run', op),
   claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
   claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
+  usage: {
+    local: () => ipcRenderer.invoke('usage:local'),
+    spaceLimits: () => ipcRenderer.invoke('usage:spaceLimits'),
+    setSpaceCap: (home, cap) => ipcRenderer.invoke('usage:setSpaceCap', home, cap),
+  },
+  runInTerminal: (command) => ipcRenderer.invoke('shell:runInTerminal', command),
   composer: {
     localModels: (provider) => ipcRenderer.invoke('composer:localModels', provider),
     codexCatalogClient: () => ipcRenderer.invoke('composer:codexCatalogClient'),

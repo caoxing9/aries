@@ -144,7 +144,12 @@ export function setUpUpdates(): void {
   autoUpdater.on('download-progress', (progress) => {
     if (state.status === 'downloading') setState({ ...state, percent: Math.round(progress.percent) })
   })
-  autoUpdater.on('update-downloaded', (info) => setState({ status: 'ready', version: info.version }))
+  autoUpdater.on('update-downloaded', (info) => {
+    // Its notes, for the dialog that shows what changed (one string, or one per release since this one).
+    const raw = info.releaseNotes
+    const notes = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((n) => `### ${n.version}\n\n${n.note ?? ''}`).join('\n\n') : undefined
+    setState({ status: 'ready', version: info.version, notes })
+  })
   autoUpdater.on('error', (error) => {
     // A failed download goes back to looking later; what failed is said.
     setState({ status: 'error', message: error?.message ?? String(error) })

@@ -1,6 +1,0 @@
-{
-  "Not a pull request": "不是 PR",
-  "GitHub CLI (gh) is not installed on the computer: brew install gh, then gh auth login": "这台电脑没有安装 GitHub CLI（gh）：先 brew install gh，再 gh auth login",
-  "GitHub CLI on the computer is not signed in: run gh auth login": "这台电脑的 GitHub CLI 还没登录：运行 gh auth login",
-  "This folder has no GitHub remote": "这个文件夹没有 GitHub 远程仓库"
-}

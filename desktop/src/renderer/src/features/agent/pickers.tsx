@@ -4,7 +4,9 @@
 import { useMemo } from 'react'
 import { type Agent, type Provider, providerAvailable } from '@/lib/model'
 import { type NewAgentChoice, useApp } from '@/store/app'
-import { choiceFor, draftTarget, liveTarget, useDraftFeatureList } from '../composer/controls'
+import { useSettings } from '@/store/settings'
+import { choiceFor, draftTarget, liveTarget, localModels, useDraftFeatureList } from '../composer/controls'
+import { offeredModels } from '../pages/agentsLib'
 import { AccessMode, ModelPicker } from '../composer/ModelPicker'
 import { continueIn } from '../composer/handoff'
 
@@ -41,6 +43,14 @@ export function DraftPickers({ value, onChange, cwd }: { value: NewAgentChoice; 
  */
 export function initialChoice(providers: Provider[], last: NewAgentChoice | null): NewAgentChoice {
   const usable = providers.filter(providerAvailable)
+  // Settings › Agents & models › Default model, when its agent offers it now; else the one used last.
+  const d = useSettings.getState().defaultModel
+  const dp = d && usable.find((p) => p.id === d.provider)
+  const dm = dp ? offeredModels(dp, localModels(dp.id)).find((m) => m.id === d!.model) : undefined
+  if (d && dp && dm) {
+    const thinking = d.thinking && dm.levels.some(([id]) => id === d.thinking) ? d.thinking : (dm.defaultLevel ?? dm.levels[0]?.[0])
+    return { provider: dp.id, model: dm.id, thinkingId: thinking, modeId: dp.defaultMode }
+  }
   if (last && usable.some((p) => p.id === last.provider)) return last
   return choiceFor(usable.find((p) => p.id === 'claude') ?? usable[0])
 }

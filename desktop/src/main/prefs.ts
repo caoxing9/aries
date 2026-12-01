@@ -20,6 +20,8 @@ export interface WindowBounds {
 interface Prefs {
   window?: WindowBounds
   appearance?: Appearance
+  /** This Mac runs agents of its own (Settings › Connections); unset: it does. */
+  localService?: boolean
 }
 
 let prefs: Prefs | undefined

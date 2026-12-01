@@ -18,6 +18,8 @@ import { hostEndpoint, startHosts } from './bridge'
 import { setUpUpdates } from './updates'
 import { createMainWindow, mainWindow, showMainWindow, windowState } from './window'
 import './claude'
+import './usage'
+import { registerSettings } from './settings'
 
 // The app's own data (window place, the page's storage) in a folder of its
 // own: `~/Library/Application Support/Sophon` is the NSH app's. Under the
@@ -73,6 +75,7 @@ function start(): void {
   registerFiles()
   registerGithub()
   registerUpgrade()
+  registerSettings()
   registerComposer()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {

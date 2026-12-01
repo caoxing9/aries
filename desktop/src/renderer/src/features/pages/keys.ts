@@ -54,3 +54,17 @@ export function digitOf(e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctr
   const k = keyOf(e)
   return /^[1-9]$/.test(k) ? Number(k) : null
 }
+
+/**
+ * A press as a shortcut's label (`⌥Space`, `⌃⇧D`, `F5`), for one recorded in
+ * Settings (the dictation key); `null` for a modifier alone, or a plain key
+ * with no modifier that is not a function key.
+ */
+export function chordLabel(e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>): string | null {
+  if (['Meta', 'Control', 'Shift', 'Alt', 'CapsLock', 'Fn', 'FnLock'].includes(e.key)) return null
+  const k = keyOf(e)
+  const name = k === ' ' ? 'Space' : /^f\d{1,2}$/.test(k) ? k.toUpperCase() : k.length === 1 ? k.toUpperCase() : k.charAt(0).toUpperCase() + k.slice(1)
+  const mods = `${e.ctrlKey ? '⌃' : ''}${e.altKey ? '⌥' : ''}${e.shiftKey ? '⇧' : ''}${e.metaKey ? '⌘' : ''}`
+  if (!mods && !/^F\d{1,2}$/.test(name)) return null
+  return mods + name
+}

@@ -11,4 +11,3 @@ import './timeline'
 export {}
 import './review'
 import './hosts'
-import './github'

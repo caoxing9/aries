@@ -97,8 +97,11 @@ try {
   check(true, 'the notification opens its agent')
   await allow.click()
 
-  // Away again while it finishes: a second notification, and no badge.
+  // Away again while it finishes (Sophon not the app in front): a second notification, and no badge.
   await send('menu', 'workspace.new')
+  await page.evaluate(() => {
+    document.hasFocus = () => false
+  })
   let finished
   for (let i = 0; i < 120 && !finished; i++) {
     finished = (await notifications()).find((n) => /^Finished/.test(n.body ?? ''))

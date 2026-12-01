@@ -87,6 +87,7 @@ import { removeProject } from './pages/Projects'
 import { openAddProject, openPalette, openProjectSettings } from './pages/store'
 import { labelTone, openFrameDialog } from './shell/dialogs'
 import { openReportIssue } from './shell/Feedback'
+import { openUpdate } from './pages/dialogStore'
 import { StatusMark } from './shell/StatusMark'
 
 /** The pages the foot's "…" leads to, by the ids a page may be registered under. */
@@ -321,7 +322,7 @@ function HostLine() {
           )}
           <DropdownMenuSeparator />
           <MenuRow icon={<Plus />} label={t('Add host…')} onSelect={() => openFrameDialog({ kind: 'add-host' })} />
-          <MenuRow icon={<Link2 />} label={t('Pair a device…')} onSelect={() => showPage('hosts')} />
+          <MenuRow icon={<Link2 />} label={t('Pair a device…')} onSelect={() => showPage('settings', { tab: 'connections' })} />
           {current?.id && (
             <>
               <MenuRow
@@ -854,7 +855,7 @@ function UpdateButton() {
           aria-label={t('Update the app')}
           data-testid="update-button"
           title={words}
-          onClick={() => !busy && window.sophon.updates.install()}
+          onClick={() => !busy && openUpdate()}
           className="relative flex size-[30px] items-center justify-center rounded-lg hover:bg-sidebar-accent/60 active:opacity-70"
         >
           <CircleArrowUp className={cn('size-4', busy ? 'text-muted-foreground' : 'text-primary')} />
