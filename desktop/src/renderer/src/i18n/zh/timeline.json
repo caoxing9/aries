@@ -1,0 +1,13 @@
+{
+  "Asked to stop": "已请求停止",
+  "Compacting context…": "正在压缩上下文…",
+  "Context compacted": "上下文已压缩",
+  "Could not close it there": "没能在那边关掉",
+  "Could not stop it": "没能停止",
+  "Files rewound": "文件已回退",
+  "Fork failed": "分叉失败",
+  "Other…": "其他…",
+  "Rewind failed": "回退失败",
+  "Tool calls: Full": "工具调用：完整",
+  "Tool calls: Quiet": "工具调用：精简"
+}

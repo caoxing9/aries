@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { cycle, matchOffsets } from './lib'
 
@@ -107,11 +108,11 @@ export function FindBar({
   if (!open) return null
   return (
     <div
-      className="absolute top-3 right-5 z-20 flex h-9 items-center gap-1 rounded-lg border bg-popover pr-1 pl-2.5 shadow-lg"
+      className="absolute top-2 right-6 z-20 flex h-10 w-[360px] items-center gap-1 rounded-xl border bg-popover/95 pr-1 pl-3 shadow-lg backdrop-blur"
       data-testid="find"
       data-find-skip
     >
-      <Search className="size-3.5 shrink-0 text-muted-foreground" />
+      <Search className="size-[15px] shrink-0 text-muted-foreground" />
       <input
         ref={input}
         value={query}
@@ -136,26 +137,25 @@ export function FindBar({
             go(-1)
           }
         }}
-        placeholder="Find in conversation"
-        aria-label="Find in conversation"
-        className="h-full w-52 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground/70"
+        placeholder={t('Find in conversation')}
+        aria-label={t('Find in conversation')}
+        className="ml-1 h-7 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground/70"
       />
       <span
         className={cn(
-          'min-w-14 text-right text-[12px] tabular-nums',
-          query && !ranges.length ? 'text-destructive' : 'text-muted-foreground',
+          'shrink-0 text-right text-[12px] text-muted-foreground tabular-nums',
         )}
       >
-        {query ? (ranges.length ? `${index + 1} of ${ranges.length}` : 'No results') : ''}
+        {query.trim() ? (ranges.length ? `${index + 1} / ${ranges.length}` : t('No results')) : ''}
       </span>
-      <div className="mx-0.5 h-4 w-px bg-border" />
-      <Button variant="ghost" size="icon-xs" title="Previous (⇧↵)" aria-label="Previous match" disabled={!ranges.length} onClick={() => go(-1)}>
+      <div className="mx-1 h-[18px] w-px bg-border" />
+      <Button variant="ghost" size="icon-xs" title={t('Previous match')} aria-label={t('Previous match')} disabled={!ranges.length} onClick={() => go(-1)}>
         <ChevronUp className="size-3.5" />
       </Button>
-      <Button variant="ghost" size="icon-xs" title="Next (↵)" aria-label="Next match" disabled={!ranges.length} onClick={() => go(1)}>
+      <Button variant="ghost" size="icon-xs" title={t('Next match')} aria-label={t('Next match')} disabled={!ranges.length} onClick={() => go(1)}>
         <ChevronDown className="size-3.5" />
       </Button>
-      <Button variant="ghost" size="icon-xs" title="Close (Esc)" aria-label="Close find" onClick={onClose}>
+      <Button variant="ghost" size="icon-xs" title={t('Close find')} aria-label={t('Close find')} onClick={onClose}>
         <X className="size-3.5" />
       </Button>
     </div>

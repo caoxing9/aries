@@ -1,0 +1,381 @@
+// The conversation's own state, kept apart from the service's records:
+// which folded lines, calls and thoughts are open, the notes waiting for
+// the next message, what is known of the files replies name, the browser
+// beside the conversation and the artifacts page, and a message's pictures
+// found on this Mac.
+
+import { create } from 'zustand'
+import { t } from '@/i18n'
+import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
+import { openPanel } from '@/store/layout'
+import { updateSettings, useSettings } from '@/store/settings'
+import { fileOf, type Note } from './text'
+
+type Json = Record<string, unknown>
+
+export interface FileStat {
+  exists: boolean
+  dir: boolean
+  size: number
+}
+
+export interface Browser {
+  /** The URL to load: a link pressed, the address typed. */
+  source: string
+  /** The page's own URL, once it navigated. */
+  url: string
+  title: string
+  loading: boolean
+  canBack: boolean
+  canForward: boolean
+}
+
+export interface Artifact {
+  path: string
+  name: string
+  folder: string
+  extension: string
+  /** `image` | `page` | `video` | `document` */
+  kind: string
+  size: number
+  /** Unix ms. */
+  modified: number
+  width?: number
+  height?: number
+}
+
+interface TimelineUi {
+  /** What the user opened (true) or closed (false) of the folded lines, by agent and the line's id. */
+  folds: Record<string, Record<string, boolean>>
+  /** Calls opened under their rows, by call id. */
+  openTools: Record<string, boolean>
+  /** Thoughts shown whole, by how they begin. */
+  openThoughts: Record<string, boolean>
+  /** Notes on replies, by agent, for its next message. */
+  notes: Record<string, Note[]>
+  /** What is known of paths replies name, on this Mac. */
+  stats: Record<string, FileStat>
+  /** A web link waiting for where links open to be chosen. */
+  askLink: string | null
+  browser: Browser
+  /** Artifacts by `agent|scope`; the scope and kind shown; the one picked; the one shown large. */
+  artifacts: Record<string, Artifact[]>
+  artifactsProject: boolean
+  artifactsKind: string | null
+  pickedArtifact: string | null
+  viewing: { list: Artifact[]; at: number } | null
+  /** Ended sub-agents listed over the composer again, by agent (its menu's "Show sub-agents"). */
+  subagentsShown: Record<string, boolean>
+  /** A message's pictures found on this Mac, by `messageId|text`. */
+  pictures: Record<string, string[]>
+  /** The row asked to be gone to (the rail, the outline). */
+  goTo: { agentId: string; index: number; at: number } | null
+}
+
+export const useTimelineUi = create<TimelineUi>(() => ({
+  folds: {},
+  openTools: {},
+  openThoughts: {},
+  notes: {},
+  stats: {},
+  askLink: null,
+  browser: { source: '', url: '', title: '', loading: false, canBack: false, canForward: false },
+  artifacts: {},
+  artifactsProject: false,
+  artifactsKind: null,
+  pickedArtifact: null,
+  viewing: null,
+  subagentsShown: {},
+  pictures: {},
+  goTo: null,
+}))
+
+const set = useTimelineUi.setState
+const get = useTimelineUi.getState
+
+export function setFold(agentId: string, id: string, open: boolean): void {
+  set((s) => ({ folds: { ...s.folds, [agentId]: { ...s.folds[agentId], [id]: open } } }))
+}
+
+export function toggleTool(callId: string): void {
+  set((s) => ({ openTools: { ...s.openTools, [callId]: !s.openTools[callId] } }))
+}
+
+export function toggleThought(key: string): void {
+  set((s) => ({ openThoughts: { ...s.openThoughts, [key]: !s.openThoughts[key] } }))
+}
+
+export function goToRow(agentId: string, index: number): void {
+  set({ goTo: { agentId, index, at: Date.now() } })
+}
+
+// ---------------------------------------------------------------------------
+// Notes
+
+const NO_NOTES: Note[] = []
+export const notesOf = (agentId: string): Note[] => get().notes[agentId] ?? NO_NOTES
+
+export function addNote(agentId: string, note: Note): void {
+  set((s) => ({ notes: { ...s.notes, [agentId]: [...(s.notes[agentId] ?? []), note] } }))
+}
+
+export function setNote(agentId: string, index: number, note: Note): void {
+  set((s) => ({ notes: { ...s.notes, [agentId]: (s.notes[agentId] ?? []).map((n, i) => (i === index ? note : n)) } }))
+}
+
+export function removeNote(agentId: string, index: number): void {
+  set((s) => ({ notes: { ...s.notes, [agentId]: (s.notes[agentId] ?? []).filter((_, i) => i !== index) } }))
+}
+
+/** The notes going with the next message: taken out of the composer (drafts stay). */
+export function takeNotes(agentId: string): Note[] {
+  const list = notesOf(agentId)
+  const sent = list.filter((n) => !n.draft)
+  if (sent.length) set((s) => ({ notes: { ...s.notes, [agentId]: list.filter((n) => n.draft) } }))
+  return sent
+}
+
+// ---------------------------------------------------------------------------
+// Files on this Mac
+
+const asking = new Set<string>()
+
+/** Finds out whether these paths are here (once each). */
+export function statPaths(paths: string[]): void {
+  const wanted = paths.filter((p) => !(p in get().stats) && !asking.has(p))
+  if (!wanted.length || !window.sophon?.files) return
+  wanted.forEach((p) => asking.add(p))
+  void window.sophon.files.stat(wanted).then((list) => {
+    wanted.forEach((p) => asking.delete(p))
+    set((s) => ({ stats: { ...s.stats, ...Object.fromEntries(wanted.map((p, i) => [p, list[i] ?? { exists: false, dir: false, size: 0 }])) } }))
+  })
+}
+
+const expandHome = (path: string): string => {
+  if (!path.startsWith('~/')) return path
+  const cwd = Object.values(useApp.getState().workspaces)[0]?.directory ?? ''
+  const home = /^\/Users\/[^/]+/.exec(cwd)?.[0]
+  return home ? `${home}${path.slice(1)}` : path
+}
+
+/** Opens `path` (a file a reply names) in its own app; `reveal`: shows it in the Finder. */
+export function openPath(path: string, reveal = false): void {
+  const file = fileOf(path)
+  if (reveal) {
+    void window.sophon.revealPath(expandHome(file))
+    return
+  }
+  void window.sophon.files.open(file).then((error) => {
+    if (error) notify(t('That file is not there'))
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Links and the browser beside the conversation
+
+export const BROWSER_PANEL = 'browser'
+export const ARTIFACTS_PANEL = 'artifacts'
+
+/** A web link pressed in a reply (`system`: ⌘-pressed, the default browser whatever was chosen). */
+export function openWebLink(url: string, system = false): void {
+  const choice = useSettings.getState().linkOpen
+  if (system || choice === 'system') {
+    void window.sophon.openExternal(url)
+    return
+  }
+  if (choice === 'sophon') openInBrowser(url)
+  else set({ askLink: url })
+}
+
+/** The choice of where links open, made in the dialog: the link then opens there. */
+export function chooseLinkOpen(to: 'sophon' | 'system'): void {
+  const url = get().askLink
+  set({ askLink: null })
+  updateSettings({ linkOpen: to })
+  if (url) openWebLink(url)
+}
+
+export function closeLinkDialog(): void {
+  set({ askLink: null })
+}
+
+/** Opens `url` in the browser at the right. */
+export function openInBrowser(url: string): void {
+  set((s) => ({ browser: { ...s.browser, source: url, url, title: '' } }))
+  openPanel(BROWSER_PANEL, 'right')
+}
+
+export function browserNavigated(patch: Partial<Browser>): void {
+  set((s) => ({ browser: { ...s.browser, ...patch } }))
+}
+
+/** What an address typed means: a URL as it is, a host made one, words a search. */
+export function addressUrl(typed: string): string | null {
+  const s = typed.trim()
+  if (!s) return null
+  if (s.includes('://') || s.startsWith('about:')) return s
+  const host = s.split(/[/?#]/)[0] ?? ''
+  const local = host.startsWith('localhost') || host.startsWith('127.') || host.startsWith('0.0.0.0')
+  if (!s.includes(' ') && (local || host.includes('.'))) return `${local ? 'http' : 'https'}://${s}`
+  return `https://www.google.com/search?q=${encodeURIComponent(s).replace(/%20/g, '+')}`
+}
+
+// ---------------------------------------------------------------------------
+// Artifacts: what conversations made (`agent.artifacts.request`)
+
+const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
+
+export function artifactOf(v: Json): Artifact | null {
+  const path = typeof v.path === 'string' ? v.path : ''
+  if (!path) return null
+  return {
+    path,
+    name: String(v.name ?? ''),
+    folder: String(v.folder ?? ''),
+    extension: String(v.extension ?? ''),
+    kind: typeof v.kind === 'string' ? v.kind : 'document',
+    size: num(v.sizeBytes) ?? 0,
+    modified: num(v.modifiedAt) ?? 0,
+    width: num(v.width),
+    height: num(v.height),
+  }
+}
+
+export const artifactsKey = (agentId: string, project: boolean): string => `${agentId}|${project ? 'project' : 'agent'}`
+
+export function loadArtifacts(): void {
+  const agentId = openAgentId()
+  if (!agentId) return
+  const project = get().artifactsProject
+  client
+    .request('agent.artifacts.request', { agentId, scope: project ? 'project' : 'agent' })
+    .then((p) => {
+      const list = (Array.isArray(p.artifacts) ? (p.artifacts as Json[]) : []).map(artifactOf).filter((a): a is Artifact => !!a)
+      set((s) => ({ artifacts: { ...s.artifacts, [artifactsKey(agentId, project)]: list } }))
+    })
+    .catch(() => set((s) => ({ artifacts: { ...s.artifacts, [artifactsKey(agentId, project)]: s.artifacts[artifactsKey(agentId, project)] ?? [] } })))
+}
+
+export function setArtifactsScope(project: boolean): void {
+  set({ artifactsProject: project, pickedArtifact: null })
+  loadArtifacts()
+}
+
+export function setArtifactsKind(kind: string | null): void {
+  set({ artifactsKind: kind })
+}
+
+export function pickArtifact(path: string | null): void {
+  set({ pickedArtifact: path })
+}
+
+export function viewArtifacts(list: Artifact[], path: string): void {
+  const at = Math.max(0, list.findIndex((a) => a.path === path))
+  set({ viewing: { list, at } })
+}
+
+export function stepArtifact(by: number): void {
+  set((s) => (s.viewing ? { viewing: { ...s.viewing, at: Math.min(s.viewing.list.length - 1, Math.max(0, s.viewing.at + by)) } } : {}))
+}
+
+export function closeArtifacts(): void {
+  set({ viewing: null })
+}
+
+// ---------------------------------------------------------------------------
+// Sub-agents over the composer
+
+export function toggleSubagentsShown(agentId: string): void {
+  set((s) => ({ subagentsShown: { ...s.subagentsShown, [agentId]: !s.subagentsShown[agentId] } }))
+}
+
+// ---------------------------------------------------------------------------
+// A message's pictures, found on this Mac
+
+const looking = new Set<string>()
+
+export const picturesKey = (messageId: string | undefined, text: string): string => `${messageId ?? ''}|${text.trim()}`
+
+export function findPictures(cwd: string, messageId: string | undefined, text: string): void {
+  const key = picturesKey(messageId, text)
+  if (key in get().pictures || looking.has(key) || !window.sophon?.pictures) return
+  looking.add(key)
+  void window.sophon.pictures
+    .find(cwd, messageId ?? '', text)
+    .then((list) => set((s) => ({ pictures: { ...s.pictures, [key]: list } })))
+    .catch(() => set((s) => ({ pictures: { ...s.pictures, [key]: [] } })))
+    .finally(() => looking.delete(key))
+}
+
+// ---------------------------------------------------------------------------
+// Following conversations that go on outside Sophon (`follow.rs`)
+
+const EVERY = 2000
+const LATER = 5000
+const QUIET = 6000
+const BETWEEN = 30_000
+
+interface Seen {
+  stamp: string
+  waitingSince?: number
+  asked?: number
+}
+
+const seen = new Map<string, Seen>()
+
+/** Whether a record that last changed `changed` ms ago, last read again `asked` ms ago, is read again now. */
+export const due = (changed: number, asked: number | undefined): boolean => changed >= QUIET && (asked === undefined || asked >= BETWEEN)
+
+let busy = false
+
+async function follow(): Promise<void> {
+  const { conn, agents } = useApp.getState()
+  if (busy || conn.status !== 'open' || !window.sophon?.followStamps) return
+  const watched = Object.values(agents).filter((a) => !a.archived && a.status === 'idle' && a.pending.length === 0 && a.sessionId)
+  for (const id of [...seen.keys()]) if (!watched.some((w) => w.id === id)) seen.delete(id)
+  if (!watched.length) return
+  busy = true
+  try {
+    const stamps = await window.sophon.followStamps(watched.map((a) => ({ provider: a.provider, cwd: a.cwd, session: a.sessionId ?? '' })))
+    const now = Date.now()
+    watched.forEach((a, i) => {
+      const s = stamps[i]
+      if (!s) return
+      const stamp = `${s.size}:${s.modified}`
+      const before = seen.get(a.id)
+      const updated = Date.parse(a.updatedAt)
+      if (!before) {
+        // Written well after the service last heard of it: nobody watched then.
+        seen.set(a.id, { stamp, waitingSince: Number.isFinite(updated) && s.modified > updated + LATER ? now - QUIET : undefined })
+      } else if (before.stamp !== stamp) {
+        before.stamp = stamp
+        before.waitingSince = now
+      }
+      const entry = seen.get(a.id)
+      if (!entry || entry.waitingSince === undefined) return
+      if (due(now - entry.waitingSince, entry.asked === undefined ? undefined : now - entry.asked)) {
+        entry.waitingSince = undefined
+        entry.asked = now
+        client.request('refresh_agent_request', { agentId: a.id }).catch(() => {})
+      }
+    })
+  } finally {
+    busy = false
+  }
+}
+
+let following: ReturnType<typeof setInterval> | null = null
+
+export function startFollowing(): void {
+  // The test harness's records are its own: nothing goes on outside it.
+  following ??= setInterval(() => void follow(), EVERY)
+}
+
+// What a turn made shows on the artifacts page once it ends.
+onServiceEvent('agent_update', () => {
+  if (Object.keys(get().artifacts).length === 0) return
+  const id = openAgentId()
+  const agent = id ? useApp.getState().agents[id] : undefined
+  if (agent && agent.status === 'idle') loadArtifacts()
+})
+

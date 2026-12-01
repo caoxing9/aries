@@ -120,6 +120,20 @@ export interface SophonBridge {
   claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** Phones paired with this Mac, other computers, and spaces. */
   hosts: HostsBridge
+  /** The files a conversation names, on this Mac. */
+  files: {
+    /** Whether each is there, a folder, and its size. */
+    stat(paths: string[]): Promise<{ exists: boolean; dir: boolean; size: number }[]>
+    /** Opens a file in its own app (`~/` the home folder); an error's words, or empty. */
+    open(path: string): Promise<string>
+  }
+  /** A message's pictures: kept when it was sent (`~/.sophon/sent-pictures`), else in the agents' own records. */
+  pictures: {
+    find(cwd: string, messageId: string, text: string): Promise<string[]>
+    keep(messageId: string, text: string, pictures: string[]): Promise<void>
+  }
+  /** The size and time of each conversation's record in its agent's folder (`null`: not found). */
+  followStamps(list: { provider: string; cwd: string; session: string }[]): Promise<({ size: number; modified: number } | null)[]>
 }
 
 export interface ReviewBridge {
