@@ -132,6 +132,8 @@ try {
   await page.keyboard.press('Meta+,')
   await main.getByText('While an agent is running').waitFor()
   await t.shot('pages-12-settings-general')
+  // Queue is the default (as the NSH app's): another way first, then back.
+  await main.getByRole('radio', { name: 'Steer' }).click()
   await main.getByRole('radio', { name: 'Queue' }).click()
   const sendBehavior = await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.settings') ?? '{}').sendBehavior)
   if (sendBehavior !== 'queue') throw new Error(`sendBehavior: ${sendBehavior}`)

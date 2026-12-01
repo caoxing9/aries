@@ -5,10 +5,10 @@
 // a message keeps its text alone).
 
 import { create } from 'zustand'
+import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
 import { applyLive, type Item, settled, itemOf } from '@/lib/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
-import { t } from '@/i18n'
 import { notesOf, takeNotes } from '../timeline/store'
 import { withNotes } from '../timeline/text'
 import { client, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
@@ -32,6 +32,7 @@ import {
   textToSend,
   UPLOAD_LIMIT,
   uploadName,
+  uniqueBy,
   upsertSubagent,
 } from './lib'
 
@@ -181,7 +182,7 @@ export async function addFiles(key: string, files: File[]): Promise<void> {
           { id: crypto.randomUUID(), kind: 'image', name, mime, data: url.slice(url.indexOf(',') + 1), url },
         ])
       } catch (error) {
-        failed(`Could not read “${file.name}”`)(error)
+        notify(tf('Could not upload “{}”: {}', file.name, (error as Error).message), 'error')
       }
       continue
     }
@@ -219,12 +220,12 @@ async function upload(key: string, file: File): Promise<void> {
     patchAttachments(key, (list) => list.map((a) => (a.id === id && a.kind === 'file' ? { ...a, ...patch } : a)))
   if (file.size > UPLOAD_LIMIT) {
     removeAttachment(key, id)
-    notify(`“${name}” is larger than 64 MB`, 'error')
+    notify(tf('“{}” is too large to attach', name), 'error')
     return
   }
   if (client.state.status !== 'open') {
     mark({ status: 'failed' })
-    notify(`Could not upload “${name}”: not connected to the service`, 'error')
+    notify(tf('Could not upload “{}”: {}', name, t('Not connected')), 'error')
     return
   }
   try {
@@ -244,7 +245,7 @@ async function upload(key: string, file: File): Promise<void> {
     // Taken away meanwhile: nothing to say.
     if (!attachmentsOf(key).some((a) => a.id === id)) return
     mark({ status: 'failed' })
-    failed(`Could not upload “${name}”`)(error)
+    notify(tf('Could not upload “{}”: {}', name, (error as Error).message), 'error')
   }
 }
 
@@ -354,7 +355,7 @@ export async function firstMessage(
   const list = attachmentsOf(key)
   if (!text.trim() && list.length === 0) return null
   if (uploading(key)) {
-    notify('Wait for the files to finish uploading')
+    notify(t('Wait for the files to finish uploading'))
     return null
   }
   const { images, attachments } = payloadOf(list)
@@ -393,7 +394,7 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
   const noted = notesOf(agent.id).some((n) => !n.draft)
   if (!text.trim() && list.length === 0 && !noted) return false
   if (uploading(key)) {
-    notify('Wait for the files to finish uploading')
+    notify(t('Wait for the files to finish uploading'))
     return false
   }
   if (list.length === 0 && native(agent, text)) return true
@@ -478,8 +479,10 @@ function flushQueues(): void {
     if (isRunning(agent) || agent.pending.length > 0) continue
     const [next, rest] = takeNext(list)
     if (!next) continue
-    set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
+    // Marked before the queue changes: the change runs this again at once,
+    // which would send the next one too.
     flushing.add(agentId)
+    set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
     void deliver(agentId, next.text, next.images, next.attachments).finally(() => flushing.delete(agentId))
   }
 }
@@ -610,7 +613,7 @@ export function loadAgentWork(agentId: string): void {
   client
     .request('agent.provider_subagents.list.request', { parentAgentId: agentId })
     .then((p) => {
-      const list = Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : []
+      const list = uniqueBy(Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [], (s) => s.id)
       set((s) => ({ subagents: { ...s.subagents, [agentId]: list } }))
     })
     .catch(() => {})
@@ -704,6 +707,6 @@ export async function closeElsewhere(session: string): Promise<void> {
     set((s) => ({ elsewhere: s.elsewhere.filter((x) => x !== session) }))
     notify(t('Closed there: the conversation goes on here'))
   } else {
-    notify(`${t('Could not close it there')}: ${result.error}`, 'error')
+    notify(tf('Could not close it there: {}', result.error), 'error')
   }
 }

@@ -3,6 +3,21 @@
 // process only finds it, starts it and does what needs the system.
 
 import type { HostsBridge } from './hosts'
+import type { McpServer } from './mcp'
+import type { LocalModel } from './models'
+
+export interface ComposerBridge {
+  /** The models an agent keeps on this computer (Claude Code's catalog, Codex's), when it keeps a list. */
+  localModels(provider: string): Promise<LocalModel[] | null>
+  /** The Codex version that fetched the catalog Codex reads here. */
+  codexCatalogClient(): Promise<string | null>
+  /** Starts (or stops) macOS's dictation in the focused field. */
+  dictate(stop?: boolean): Promise<boolean>
+  /** A Terminal window running `claude /<command>` in `dir`. */
+  runInTerminal(dir: string, command: string): Promise<boolean>
+  mcpStatus(cwd: string): Promise<{ servers: McpServer[]; signIn: 'browser' | 'terminal' } | { error: string }>
+  mcpSignIn(cwd: string, server: string): Promise<{ done: true } | { error: string } | { terminal: true }>
+}
 
 export interface ServiceEndpoint {
   /** `ws://127.0.0.1:<port>/ws` */
@@ -118,6 +133,10 @@ export interface SophonBridge {
   claudeBackgroundSessions(): Promise<string[]>
   /** Stops one there (`claude stop`); its conversation is kept. */
   claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** The composer's asks of the system (`src/main/composer.ts`). */
+  composer?: ComposerBridge
+  /** A dropped or pasted file's path on this Mac (`webUtils.getPathForFile`). */
+  pathForFile?(file: File): string
   /** Phones paired with this Mac, other computers, and spaces. */
   hosts: HostsBridge
   /** The files a conversation names, on this Mac. */

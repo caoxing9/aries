@@ -19,6 +19,12 @@ export interface Settings {
   diffLayout: 'split' | 'unified'
   /** The UI's language: the system's, English or Chinese. */
   language: Lang
+  /** The models starred in the model picker (`provider:model`). */
+  favoriteModels: string[]
+  /** Models left out of the picker, by provider. */
+  hiddenModels: Record<string, string[]>
+  /** A provider's models in the order chosen in Settings. */
+  modelOrder: Record<string, string[]>
   /** How the conversation shows the agent's work (the NSH app's `toolCalls`): one line a turn, or each step as it happens. */
   toolCalls: 'quiet' | 'stream'
   /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
@@ -38,12 +44,16 @@ export interface Settings {
 const KEY = 'sophon.settings'
 
 export const defaultSettings: Settings = {
-  sendBehavior: 'steer',
+  // As the NSH app: a message written while the agent works waits its turn.
+  sendBehavior: 'queue',
   notifyOnFinish: true,
   notifyOnAttention: true,
   appearance: 'system',
   diffLayout: 'unified',
   language: 'auto',
+  favoriteModels: [],
+  hiddenModels: {},
+  modelOrder: {},
   toolCalls: 'quiet',
   linkOpen: 'ask',
   keepAwake: 'on',

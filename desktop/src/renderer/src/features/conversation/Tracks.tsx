@@ -3,183 +3,29 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
-  Clock,
-  CornerDownRight,
-  ImageIcon,
   ListTodo,
-  Paperclip,
-  Pause,
-  Pencil,
-  Play,
   Square,
   SquareTerminal,
   X,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
 import type { Item, TodoLine } from '@/lib/timeline'
 import { useTimelineUi } from '../timeline/store'
 import { cn } from '@/lib/utils'
-import { type SendBehavior, useSettings } from '@/store/settings'
-import { setDraft, useApp } from '@/store/app'
+import { useApp } from '@/store/app'
 import { StatusDot } from '../StatusDot'
-import { type Queued, sortSubagents } from './lib'
+import { sortSubagents } from './lib'
 import {
   closeElsewhere,
-  editQueued,
-  holdQueue,
   openSubagent,
-  removeFromQueue,
-  setSendNextAs,
-  steerNow,
   stopBackground,
   useConversation,
 } from './store'
 
-const NO_QUEUE: Queued[] = []
-
-/** The messages waiting for the turn to end: each to edit, send now, or take back. */
-export function QueueTrack({ agent }: { agent: Agent }) {
-  const queue = useConversation((s) => s.queues[agent.id] ?? NO_QUEUE)
-  const held = useConversation((s) => !!s.held[agent.id])
-  const draft = useApp((s) => s.drafts[agent.id] ?? '')
-  const [open, setOpen] = useState(false)
-  if (queue.length === 0) return null
-  const many = queue.length > 1
-  const shown = many && !open ? queue.slice(0, 1) : queue
-  const running = isRunning(agent)
-  return (
-    <div className="mb-2 rounded-xl border bg-card/80 px-1.5 py-1 shadow-xs" data-testid="queue">
-      <div className="flex h-7 items-center gap-2 px-1.5 text-[12px] text-muted-foreground">
-        <Clock className="size-3.5 text-primary" />
-        <span className="min-w-0 flex-1 truncate">
-          {held
-            ? 'Queued · paused — they wait until you send or resume'
-            : many
-              ? `Queued · ${queue.length}, sent one by one as each turn ends`
-              : 'Queued · sent when this turn ends'}
-        </span>
-        {held ? (
-          <Button variant="ghost" size="sm" className="h-6 px-2 text-[12px]" onClick={() => holdQueue(agent.id, false)}>
-            <Play className="size-3" />
-            Resume
-          </Button>
-        ) : (
-          running && (
-            <Button variant="ghost" size="icon-xs" title="Pause the queue" aria-label="Pause the queue" onClick={() => holdQueue(agent.id, true)}>
-              <Pause className="size-3" />
-            </Button>
-          )
-        )}
-        {many && (
-          <Button variant="ghost" size="icon-xs" title={open ? 'Show less' : 'Show all'} aria-label={open ? 'Show less' : 'Show all'} onClick={() => setOpen(!open)}>
-            {open ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
-          </Button>
-        )}
-      </div>
-      {shown.map((q, i) => (
-        <div key={q.id} className="group flex min-h-8 items-center gap-2 rounded-lg px-1.5 hover:bg-accent/50">
-          <span className="w-4 shrink-0 text-center text-[11px] text-muted-foreground tabular-nums">{i + 1}</span>
-          <span className="min-w-0 flex-1 truncate text-[13px]">{q.text || q.images.map((x) => x.name).join(', ')}</span>
-          {q.images.length > 0 && (
-            <span className="flex items-center gap-0.5 text-[11.5px] text-muted-foreground">
-              <ImageIcon className="size-3" />
-              {q.images.length}
-            </span>
-          )}
-          {q.attachments.length > 0 && (
-            <span className="flex items-center gap-0.5 text-[11.5px] text-muted-foreground">
-              <Paperclip className="size-3" />
-              {q.attachments.length}
-            </span>
-          )}
-          <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            {running && (
-              <Button variant="ghost" size="icon-xs" title="Send now, into this turn" aria-label="Send now" onClick={() => steerNow(agent.id, q.id)}>
-                <CornerDownRight className="size-3.5" />
-              </Button>
-            )}
-            <Button variant="ghost"
-              size="icon-xs"
-              title="Edit"
-              aria-label="Edit queued message"
-              onClick={() => {
-                const item = editQueued(agent.id, q.id)
-                if (item) setDraft(agent.id, draft.trim() ? `${draft.trimEnd()}\n\n${item.text}` : item.text)
-              }}
-            >
-              <Pencil className="size-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon-xs" title="Remove" aria-label="Remove queued message" onClick={() => removeFromQueue(agent.id, q.id)}>
-              <X className="size-3.5" />
-            </Button>
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-const WORDS: Record<SendBehavior, [string, string]> = {
-  steer: ['Steer', 'Into this turn, now'],
-  interrupt: ['Interrupt', 'Stop this turn and send'],
-  queue: ['Queue', 'After this turn ends'],
-}
-
-/** While the agent works and something is typed: how it goes, this once (the setting's way checked). */
-export function SendAs({ onSend }: { onSend: () => void }) {
-  const setting = useSettings((s) => s.sendBehavior)
-  const next = useConversation((s) => s.sendNextAs)
-  const now = next ?? setting
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className="flex h-7 items-center gap-0.5 rounded-full pr-1.5 pl-2.5 text-[12px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
-          title="How this message goes while the agent works (⇧⌘↵ sends it the other way)"
-        >
-          {WORDS[now][0]}
-          <ChevronUp className="size-3 opacity-60" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="top" className="min-w-60">
-        <DropdownMenuLabel>Send while working</DropdownMenuLabel>
-        {(Object.keys(WORDS) as SendBehavior[]).map((b) => (
-          <DropdownMenuItem
-            key={b}
-            onSelect={() => {
-              setSendNextAs(b)
-              onSend()
-            }}
-            className="items-start"
-          >
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span>
-                {WORDS[b][0]}
-                {b === setting && <span className="ml-1.5 text-[11px] text-muted-foreground">default</span>}
-              </span>
-              <span className="text-[11.5px] text-muted-foreground">{WORDS[b][1]}</span>
-            </div>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-/** The tasks a folded todo list shows, as Claude Code's: so many at most, the rest one line. */
 const TODO_SHOWN = 3
 
 type Part = 'todo' | 'subagents' | 'background'

@@ -58,7 +58,7 @@ try {
   await nativeShot('shell-1-native')
 
   // A conversation that will ask for permission, then left for another view.
-  await page.locator('main').getByRole('button', { name: /Auto mode|Always Ask/ }).first().click()
+  await page.locator('main').getByRole('button', { name: 'Mode', exact: true }).first().click()
   await page.getByRole('menuitem', { name: /Always Ask/ }).click()
   const prompt = page.getByPlaceholder('What should the agent do?')
   await prompt.fill('Create a notes file here, then list the files.')
