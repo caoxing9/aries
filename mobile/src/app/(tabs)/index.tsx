@@ -15,7 +15,7 @@ import { NewConversationButton } from '@/features/projects/NewButton'
 import { t, useZh } from '@/lib/i18n'
 
 export default function Chats() {
-  useZh()
+  const zh = useZh()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const conn = useApp((s) => s.conn)
@@ -39,7 +39,8 @@ export default function Chats() {
       ...(pinned.length ? [{ key: 'pinned', title: t('Pinned'), data: pinned }] : []),
       ...(recent.length ? [{ key: 'recent', title: t('Recent'), data: recent }] : []),
     ]
-  }, [agents, workspaces, query])
+    // The language too: the sections' titles are in it.
+  }, [agents, workspaces, query, zh])
 
   return (
     <View className="flex-1 bg-grouped">

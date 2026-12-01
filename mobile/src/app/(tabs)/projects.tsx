@@ -29,7 +29,6 @@ export default function Projects() {
               title={t('Projects')}
               trailing={
                 <View className="flex-row items-center gap-2">
-                  <HostChip />
                   <RoundButton label={t('Pull requests')} onPress={() => router.push('/inbox')}>
                     <Icon sf="arrow.triangle.pull" md="merge-type" size={17} />
                   </RoundButton>
@@ -43,6 +42,8 @@ export default function Projects() {
                       <Icon sf="plus" md="add" size={18} />
                     </View>
                   </MenuView>
+                  {/* The computer rightmost, where every tab has it. */}
+                  <HostChip />
                 </View>
               }
             />

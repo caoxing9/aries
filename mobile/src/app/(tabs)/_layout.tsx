@@ -4,13 +4,16 @@ import { Redirect } from 'expo-router'
 import { NativeTabs } from 'expo-router/native-tabs'
 import { useHosts } from '@/lib/hosts'
 import { t, useZh } from '@/lib/i18n'
+import { useColors } from '@/lib/theme'
 
 export default function TabsLayout() {
   useZh()
+  const c = useColors()
   // No computer paired: how to pair one.
   if (!useHosts((s) => s.current !== null)) return <Redirect href="/connect" />
   return (
-    <NativeTabs>
+    // The selected tab in clay, as the rest of the app's accents; not the system's blue.
+    <NativeTabs tintColor={c.primary}>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Icon sf="bubble.left.and.bubble.right" md="chat" />
         <NativeTabs.Trigger.Label>{t('Chats')}</NativeTabs.Trigger.Label>
