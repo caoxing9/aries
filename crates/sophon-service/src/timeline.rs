@@ -133,7 +133,8 @@ impl Timeline {
 
     /// Adds one item of the stream and returns its `seq`. Text joins the
     /// row being written, a tool call replaces its earlier state (found
-    /// by `callId`), and anything else is a row of its own.
+    /// by `callId`), a todo list replaces this turn's earlier one, and
+    /// anything else is a row of its own.
     pub fn push(&mut self, item: &Value) -> u64 {
         self.seq += 1;
         let seq = self.seq;
@@ -159,6 +160,19 @@ impl Timeline {
                 .iter_mut()
                 .rev()
                 .find(|row| row.item["type"] == "tool_call" && row.item["callId"] == call)
+        {
+            row.item = item.clone();
+            row.end = seq;
+            self.unsaved.insert(row.start);
+            return seq;
+        }
+        if kind == Some("todo")
+            && let Some(row) = self
+                .rows
+                .iter_mut()
+                .rev()
+                .take_while(|row| row.item["type"] != "user_message")
+                .find(|row| row.item["type"] == "todo")
         {
             row.item = item.clone();
             row.end = seq;
@@ -400,5 +414,23 @@ mod tests {
             (starts(&none), none["endCursor"]["seq"].clone()),
             (vec![], json!(6))
         );
+    }
+
+    #[test]
+    fn a_todo_list_updates_in_place_within_its_turn_and_starts_anew_in_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = timeline(&dir);
+        rows.push(&json!({"type":"user_message","text":"first"}));
+        rows.push(&json!({"type":"todo","tasks":true,"items":[{"text":"a","completed":false}]}));
+        rows.push(&json!({"type":"assistant_message","text":"working"}));
+        rows.push(&json!({"type":"todo","tasks":true,"items":[{"text":"a","completed":true}]}));
+        rows.push(&json!({"type":"user_message","text":"second"}));
+        rows.push(&json!({"type":"todo","tasks":true,"items":[{"text":"b","completed":false}]}));
+        rows.push(&json!({"type":"todo","tasks":true,"items":[{"text":"b","completed":true}]}));
+        let page = rows.page("a", &json!({}));
+        assert_eq!(starts(&page), [(1, 1), (2, 4), (3, 3), (5, 5), (6, 7)]);
+        assert_eq!(page["entries"][1]["item"]["items"][0]["completed"], true);
+        assert_eq!(page["entries"][4]["item"]["items"][0]["text"], "b");
+        assert_eq!(page["entries"][4]["item"]["items"][0]["completed"], true);
     }
 }

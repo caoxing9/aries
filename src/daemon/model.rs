@@ -598,11 +598,19 @@ pub fn apply_live(items: &mut Vec<Item>, incoming: Item) {
                 items.push(incoming);
             }
         }
-        // Claude Code's task list: its new state in place of the last.
-        Item::Todo { live: true, .. } => match items.iter().rposition(|i| matches!(i, Item::Todo { live: true, .. })) {
-            Some(at) => items[at] = incoming,
-            None => items.push(incoming),
-        },
+        // A turn's task list: its new state in place of this turn's earlier one.
+        Item::Todo { .. } => {
+            let existing = items
+                .iter()
+                .enumerate()
+                .rev()
+                .take_while(|(_, i)| !matches!(i, Item::User { .. }))
+                .find_map(|(idx, i)| matches!(i, Item::Todo { .. }).then_some(idx));
+            match existing {
+                Some(at) => items[at] = incoming,
+                None => items.push(incoming),
+            }
+        }
         Item::Retry { .. } => {
             // The next attempt's word replaces the last one's.
             if matches!(items.last(), Some(Item::Retry { .. })) {
@@ -636,7 +644,7 @@ pub fn settled(rows: Vec<Item>) -> Vec<Item> {
     for row in rows {
         match row {
             Item::Notice { ref message } if message == COMPACTING || message == COMPACTED => apply_live(&mut items, row),
-            Item::Todo { live: true, .. } => apply_live(&mut items, row),
+            Item::Todo { .. } => apply_live(&mut items, row),
             other => items.push(other),
         }
     }
@@ -831,6 +839,18 @@ mod tests {
         assert_eq!(lines[1].doing, None);
         // The host's rows, read again: the same one row.
         assert_eq!(settled(vec![first, Item::Notice { message: "y".into() }, then.clone()]), vec![then, Item::Notice { message: "y".into() }]);
+    }
+
+    #[test]
+    fn todo_lists_collapse_within_a_turn_and_stay_separate_across_turns() {
+        let legacy = |items: Value| Item::from_json(&json!({ "type": "todo", "items": items })).unwrap();
+        let u1 = Item::User { text: "first".into(), message_id: None, images: vec![], at: None };
+        let u2 = Item::User { text: "second".into(), message_id: None, images: vec![], at: None };
+        let t1a = legacy(json!([{ "text": "Rebase", "completed": false }]));
+        let t1b = legacy(json!([{ "text": "Rebase", "completed": true }]));
+        let t2 = legacy(json!([{ "text": "Ship", "completed": false }]));
+        let page = settled(vec![u1.clone(), t1a.clone(), t1a, t1b.clone(), u2.clone(), t2.clone(), t2.clone()]);
+        assert_eq!(page, vec![u1, t1b, u2, t2]);
     }
 
     #[test]
