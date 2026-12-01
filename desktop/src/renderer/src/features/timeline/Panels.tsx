@@ -484,7 +484,8 @@ export function ArtifactsViewer() {
   )
   return (
     <div className="fixed inset-0 z-50 flex bg-black/55" data-testid="artifacts-viewer">
-      <div className={cn('flex flex-1 items-center justify-center px-[72px] pt-16 pb-6', artifact.kind === 'image' && 'p-16')}>
+      {/* A press on the dark around the file closes it, as Quick Look's. */}
+      <div className={cn('flex flex-1 items-center justify-center px-[72px] pt-16 pb-6', artifact.kind === 'image' && 'p-16')} onClick={(e) => e.target === e.currentTarget && closeArtifacts()}>
         <Shown artifact={artifact} />
       </div>
       <div className="pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3">
@@ -498,6 +499,7 @@ export function ArtifactsViewer() {
             void attach(artifact.path)
             closeArtifacts()
           }, <Plus className="size-3.5" />)}
+          {round(t('Open in its app'), true, () => openPath(artifact.path), <ExternalLink className="size-3.5" />)}
           {round(t('Show in Finder'), true, () => openPath(artifact.path, true), <FolderOpen className="size-3.5" />)}
           {round(t('Close'), true, closeArtifacts, <X className="size-3.5" />)}
         </div>

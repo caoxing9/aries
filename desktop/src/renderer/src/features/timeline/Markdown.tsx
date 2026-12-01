@@ -5,7 +5,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { BundledLanguage, HighlighterGeneric, BundledTheme } from 'shiki'
 import { cn } from '@/lib/utils'
-import { openPath, openWebLink, statPaths, useTimelineUi } from './store'
+import { openPath, openWebLink, previewPath, statPaths, useTimelineUi } from './store'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from './text'
 
 // One highlighter for the app, loaded on first use; a language is loaded
@@ -88,7 +88,7 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
 /** Inside a link: a path in it is the link's words, not a chip. */
 const InLink = createContext(false)
 
-/** A file a reply names, as a chip a line high: its kind (a picture by itself) and name; a press opens it, ⌘-press shows it in the Finder. */
+/** A file a reply names, as a chip a line high: its kind (a picture by itself) and name; a press shows it here, large, ⌘-press in the Finder. */
 export function FileChip({ path }: { path: string }) {
   const file = fileOf(path)
   const name = nameOf(file)
@@ -101,7 +101,7 @@ export function FileChip({ path }: { path: string }) {
       type="button"
       title={`${folderOf(file)}  ·  ${t('⌘-click to show in Finder')}`}
       aria-label={t('Open')}
-      onClick={(e) => openPath(path, e.metaKey)}
+      onClick={(e) => (e.metaKey ? openPath(path, true) : previewPath(path))}
       className="mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-baseline hover:bg-foreground/[0.08]"
     >
       {dir ? (
@@ -135,14 +135,17 @@ function InlineCode({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * A press on a reply's link: a file's opens as its chip does (⌘: shown in
+ * A press on a reply's link: a file's shows here as its chip does (⌘: in
  * the Finder); a web page's where links open (⌘: the default browser);
  * another (`mailto:`…) in its app. A heading's (`#…`) opens nothing.
  */
 export function pressLink(href: string, cmd: boolean): void {
   const url = href.trim()
   const path = fileOfLink(url)
-  if (path) openPath(path, cmd)
+  if (path) {
+    if (cmd) openPath(path, true)
+    else previewPath(path)
+  }
   else if (/^https?:\/\//.test(url)) openWebLink(url, cmd)
   else if (!url.startsWith('#') && url.includes(':')) void window.sophon.openExternal(url)
 }

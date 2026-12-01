@@ -9,7 +9,7 @@ import { t } from '@/i18n'
 import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
 import { openPanel } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
-import { fileOf, type Note } from './text'
+import { extOf, fileOf, isPicture, nameOf, type Note } from './text'
 
 type Json = Record<string, unknown>
 
@@ -156,6 +156,33 @@ const expandHome = (path: string): string => {
   const cwd = Object.values(useApp.getState().workspaces)[0]?.directory ?? ''
   const home = /^\/Users\/[^/]+/.exec(cwd)?.[0]
   return home ? `${home}${path.slice(1)}` : path
+}
+
+/** A file's kind, for the large preview: as the artifacts page has it. */
+function previewKind(ext: string): string {
+  if (isPicture(ext)) return 'image'
+  if (ext === 'html' || ext === 'htm') return 'page'
+  if (['mp4', 'mov', 'm4v', 'webm'].includes(ext)) return 'video'
+  return 'document'
+}
+
+/**
+ * Shows `path` (a file a reply names) here, large, over the window (as the
+ * artifacts are): a picture, a page, a PDF, a video, Markdown and text;
+ * what it cannot show, it offers to open in its app. A folder opens in the
+ * Finder. Nothing to go out of Sophon for.
+ */
+export function previewPath(path: string): void {
+  const file = expandHome(fileOf(path))
+  if (get().stats[fileOf(path)]?.dir || file.endsWith('/')) {
+    openPath(path)
+    return
+  }
+  const name = nameOf(file)
+  const ext = extOf(name)
+  const at = file.lastIndexOf('/')
+  const artifact: Artifact = { path: file, name, folder: at > 0 ? nameOf(file.slice(0, at)) : '', extension: ext ? `.${ext}` : '', kind: previewKind(ext), size: get().stats[fileOf(path)]?.size ?? 0, modified: 0 }
+  set({ viewing: { list: [artifact], at: 0 } })
 }
 
 /** Opens `path` (a file a reply names) in its own app; `reveal`: shows it in the Finder. */
