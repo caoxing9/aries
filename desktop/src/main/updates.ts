@@ -43,7 +43,7 @@ function unsupportedReason(): string | null {
   // Opened from the disk image, or from Downloads before it was moved
   // (macOS runs it from a read-only copy): it cannot replace itself.
   if (exe.startsWith('/Volumes/') || exe.includes('/AppTranslocation/')) {
-    return 'Move Sophon to the Applications folder to get updates'
+    return 'Move Lyra to the Applications folder to get updates'
   }
   return null
 }
@@ -133,8 +133,8 @@ export async function checkForUpdatesFromMenu(): Promise<void> {
   if (state.status === 'ready') {
     const { response } = await show({
       type: 'info',
-      message: `Sophon ${state.version} is ready`,
-      detail: 'Restart Sophon to finish updating.',
+      message: `Lyra ${state.version} is ready`,
+      detail: 'Restart Lyra to finish updating.',
       buttons: ['Restart Now', 'Later'],
       defaultId: 0,
       cancelId: 1,
@@ -145,12 +145,12 @@ export async function checkForUpdatesFromMenu(): Promise<void> {
   await checkForUpdates()
   const now = state as UpdateState
   if (now.status === 'idle') {
-    await show({ type: 'info', message: 'Sophon is up to date', detail: `Version ${app.getVersion()} is the newest.` })
+    await show({ type: 'info', message: 'Lyra is up to date', detail: `Version ${app.getVersion()} is the newest.` })
   } else if (now.status === 'downloading') {
     await show({
       type: 'info',
-      message: `Sophon ${now.version} is available`,
-      detail: 'It is downloading; Sophon offers to restart once it is ready.',
+      message: `Lyra ${now.version} is available`,
+      detail: 'It is downloading; Lyra offers to restart once it is ready.',
     })
   } else if (now.status === 'error') {
     await show({ type: 'warning', message: 'Could not check for updates', detail: now.message })

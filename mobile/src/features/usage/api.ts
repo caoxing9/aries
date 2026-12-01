@@ -27,7 +27,7 @@ export class UsageUnavailable extends Error {}
 export async function hostUsage(): Promise<Report | null> {
   const s = session()
   const host = currentHost()
-  if (!s || !host || !parsePairingLink(host.url)) throw new UsageUnavailable('Session statistics come from Sophon on the computer')
+  if (!s || !host || !parsePairingLink(host.url)) throw new UsageUnavailable('Session statistics come from Lyra on the computer')
   const reply = await s.client.ask({ type: 'sophon_usage_request' }, 'sophon_usage', () => true, 60_000)
   return reportFromJson(reply.report)
 }

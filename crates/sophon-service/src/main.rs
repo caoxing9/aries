@@ -77,7 +77,7 @@ async fn session(stream: TcpStream, shared: Shared, token: Rc<String>) -> Result
     let info = envelope(
         "status",
         json!({"status":"server_info","version":env!("CARGO_PKG_VERSION"),
-        "hostname":environment::var("HOSTNAME").unwrap_or_else(|_|"Sophon".into())}),
+        "hostname":environment::var("HOSTNAME").unwrap_or_else(|_|"Lyra".into())}),
     );
     socket.send(Message::text(info.to_string())).await?;
     loop {

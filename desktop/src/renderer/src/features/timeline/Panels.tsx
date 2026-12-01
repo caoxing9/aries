@@ -532,7 +532,7 @@ export function LinkDialog() {
           <Button variant="secondary" onClick={() => chooseLinkOpen('system')}>
             {t('Default browser')}
           </Button>
-          <Button onClick={() => chooseLinkOpen('sophon')}>{t('In Sophon')}</Button>
+          <Button onClick={() => chooseLinkOpen('sophon')}>{t('In Lyra')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

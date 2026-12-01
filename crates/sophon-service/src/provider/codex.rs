@@ -229,7 +229,7 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
         codex
             .call(
                 "initialize",
-                json!({"clientInfo":{"name":"sophon","title":"Sophon","version":env!("CARGO_PKG_VERSION")},
+                json!({"clientInfo":{"name":"sophon","title":"Lyra","version":env!("CARGO_PKG_VERSION")},
                     "capabilities":null}),
             )
             .await?;
@@ -266,7 +266,7 @@ async fn about_account(settings: &Value) -> io::Result<Codex> {
     codex
         .call(
             "initialize",
-            json!({"clientInfo":{"name":"sophon","title":"Sophon","version":env!("CARGO_PKG_VERSION")},
+            json!({"clientInfo":{"name":"sophon","title":"Lyra","version":env!("CARGO_PKG_VERSION")},
                 "capabilities":null}),
         )
         .await?;
@@ -506,7 +506,7 @@ impl Codex {
             }
             for option in [
                 "model_provider=\"sophon\"".to_owned(),
-                "model_providers.sophon.name=\"Sophon\"".to_owned(),
+                "model_providers.sophon.name=\"Lyra\"".to_owned(),
                 format!("model_providers.sophon.base_url={}", json!(endpoint)),
                 "model_providers.sophon.env_key=\"OPENAI_API_KEY\"".to_owned(),
                 "model_providers.sophon.requires_openai_auth=false".to_owned(),
@@ -532,7 +532,7 @@ impl Codex {
         let opening = async {
             self.call(
                 "initialize",
-                json!({"clientInfo":{"name":"sophon","title":"Sophon","version":env!("CARGO_PKG_VERSION")},
+                json!({"clientInfo":{"name":"sophon","title":"Lyra","version":env!("CARGO_PKG_VERSION")},
                     "capabilities":null}),
             )
             .await?;

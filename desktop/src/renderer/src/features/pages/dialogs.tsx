@@ -203,7 +203,7 @@ function UpdateDialog() {
         <div className="flex items-center gap-4 px-6 pt-6 pb-5">
           <Mark size={48} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <DialogTitle className="text-[17px] leading-6 font-semibold">{tf('Sophon {} is ready', version)}</DialogTitle>
+            <DialogTitle className="text-[17px] leading-6 font-semibold">{tf('Lyra {} is ready', version)}</DialogTitle>
             <DialogDescription className="text-[13px] text-muted-foreground">
               {[tf('You have {}', current), releases ? plural(releases.length, '1 release', '{} releases') : null, count > 0 ? plural(count, '1 change', '{} changes') : null]
                 .filter(Boolean)
@@ -385,7 +385,7 @@ function ImportProjectsDialog() {
         {t('Looking for projects in your Claude Code and Codex history…')}
       </div>
     )
-  else if (found.length === 0) body = <Hint>{t('Nothing to import: every conversation of Claude Code and Codex here is in Sophon')}</Hint>
+  else if (found.length === 0) body = <Hint>{t('Nothing to import: every conversation of Claude Code and Codex here is in Lyra')}</Hint>
   else {
     const total = found.length
     const count = found.filter((p) => selected.has(p.path)).length

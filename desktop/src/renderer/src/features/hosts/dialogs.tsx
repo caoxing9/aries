@@ -95,7 +95,7 @@ function NearbyList({ onConnected }: { onConnected: () => void }) {
       </div>
       <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
         {(nearby ?? []).length === 0 ? (
-          <div className="px-4 py-3 text-[12px] text-muted-foreground">{nearby !== null && !searching ? t('No computer running Sophon found on this network') : t('Searching…')}</div>
+          <div className="px-4 py-3 text-[12px] text-muted-foreground">{nearby !== null && !searching ? t('No computer running Lyra found on this network') : t('Searching…')}</div>
         ) : (
           nearby!.map((c) => (
             <button

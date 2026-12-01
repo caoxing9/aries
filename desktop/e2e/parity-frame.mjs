@@ -73,7 +73,7 @@ async function pass(lang) {
     const actions = projectRow.getByRole('button', { name: T('Project actions', '项目操作') })
     await reveal(actions)
     await actions.press('Enter')
-    await page.getByRole('menuitem', { name: T('Remove from Sophon', '从 Sophon 中移除') }).waitFor()
+    await page.getByRole('menuitem', { name: T('Remove from Lyra', '从 Lyra 中移除') }).waitFor()
     await shot('04-project-menu')
     await page.keyboard.press('Escape')
 
@@ -208,7 +208,7 @@ async function pass(lang) {
 
     // ⌘Q asks twice: the first press shows the hint.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu', 'app.quit'))
-    await page.getByText(T('Press ⌘Q again to quit Sophon', '再按一次 ⌘Q 退出 Sophon')).waitFor()
+    await page.getByText(T('Press ⌘Q again to quit Lyra', '再按一次 ⌘Q 退出 Lyra')).waitFor()
     await shot('18-quit-hint')
 
     if (lang === 'en') {

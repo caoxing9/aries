@@ -25,7 +25,8 @@ import { registerSettings } from './settings'
 // own: `~/Library/Application Support/Sophon` belongs to earlier versions.
 // Under the
 // e2e harness, in its throwaway home.
-app.setName('Sophon')
+// The name in its menus and dialogs (the data folder is set by path below, not by it).
+app.setName('Lyra')
 // `SOPHON_LANG=en|zh`: the page's language whatever the system's (tests,
 // screenshots); the page reads it as the system's.
 if (process.env.SOPHON_LANG) {

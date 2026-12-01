@@ -75,7 +75,7 @@ export const hidden = (name: string): boolean => HIDDEN.includes(name.toLowerCas
 export function hint(name: string): string | null {
   const n = native(`/${name}`)
   if (!n) return null
-  return n.kind === 'terminal' ? 'Opens a terminal running claude' : 'Opens in Sophon'
+  return n.kind === 'terminal' ? 'Opens a terminal running claude' : 'Opens in Lyra'
 }
 
 /** The line typed into a workspace terminal for `command`. */

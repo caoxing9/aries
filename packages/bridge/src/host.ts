@@ -52,7 +52,7 @@ export async function handshake(socket: Socket, daemonKey: Uint8Array, ms = 20_0
   let lastHello = Date.now()
   for (;;) {
     const left = deadline - Date.now()
-    if (left <= 0) throw new Error('The computer did not answer through the relay; is Sophon running there?')
+    if (left <= 0) throw new Error('The computer did not answer through the relay; is Lyra running there?')
     let frame: Frame | null
     try {
       frame = await socket.recv(Math.min(left, Math.max(1, 1000 - (Date.now() - lastHello))))
@@ -200,7 +200,7 @@ export async function requestPair(
       throw fail('No answer to the handshake')
     })
     const code = channel.sender.pairingCode()
-    if (!code) throw fail("The computer's Sophon is too old to pair this way")
+    if (!code) throw fail("The computer's Lyra is too old to pair this way")
     onCode(code)
     socket.send(channel.sender.seal(JSON.stringify({ type: 'sophon_pair_request', device })))
     // As long as the computer's own wait, and a little more.

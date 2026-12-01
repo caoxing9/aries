@@ -68,7 +68,7 @@ export function Nearby() {
       </View>
       <View className="overflow-hidden rounded-xl bg-card">
         {found.length === 0 ? (
-          <Text className="px-4 py-3 text-sm text-muted-foreground">{scanning ? t('Searching…') : t('No computer with Sophon found here')}</Text>
+          <Text className="px-4 py-3 text-sm text-muted-foreground">{scanning ? t('Searching…') : t('No computer with Lyra found here')}</Text>
         ) : (
           found.map((f, i) => (
             <Pressable

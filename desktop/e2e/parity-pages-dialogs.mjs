@@ -48,7 +48,7 @@ for (const lang of langs) {
     await page.getByTestId('project-picker').click()
     await page.getByRole('menuitem', { name: tr('New project folder…', '新建项目文件夹…') }).click()
     await dialog.getByRole('radio', { name: tr('Existing folder', '已有文件夹') }).click()
-    await dialog.getByText(tr('Pick a folder on this computer; Sophon lists it with your projects', '选择这台电脑上的文件夹，Sophon 会把它列入你的项目')).waitFor()
+    await dialog.getByText(tr('Pick a folder on this computer; Lyra lists it with your projects', '选择这台电脑上的文件夹，Lyra 会把它列入你的项目')).waitFor()
     await shot('add-project-open')
     await dialog.getByRole('radio', { name: tr('New folder', '新建文件夹') }).click()
     await dialog.getByPlaceholder(tr('Folder name', '文件夹名称')).fill('notes-app')

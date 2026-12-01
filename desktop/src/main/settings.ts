@@ -175,7 +175,7 @@ async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; e
     // as given
   }
   const install = installOf(real)
-  if (!install) return { ok: false, error: 'Sophon does not know how it was installed' }
+  if (!install) return { ok: false, error: 'Lyra does not know how it was installed' }
   const [program, args] =
     install.kind === 'claude-native'
       ? [path, ['update']]
@@ -206,7 +206,7 @@ async function installAgent(provider: unknown): Promise<{ ok: true } | { ok: fal
       `tar -xzf "$T/codex.tar.gz" -C "$T"; ` +
       `F=$(find "$T" -type f -name 'codex*' ! -name '*.tar.gz' | head -n 1); [ -n "$F" ]; ` +
       `mkdir -p "${bin}"; install -m 755 "$F" "${bin}/codex"`
-  } else return { ok: false, error: 'Sophon does not install this agent' }
+  } else return { ok: false, error: 'Lyra does not install this agent' }
   try {
     await run('/bin/bash', ['-c', script], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home })
   } catch (error) {

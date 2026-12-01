@@ -477,7 +477,7 @@ pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
             (_, d) => format!("{head}\n{d}"),
         }
     };
-    let title = if wants.hide || note.title.trim().is_empty() { "Sophon".to_owned() } else { clip(&note.title, 80) };
+    let title = if wants.hide || note.title.trim().is_empty() { "Lyra".to_owned() } else { clip(&note.title, 80) };
     let mut data = json!({ "host": host, "agent": note.agent });
     if let Some(p) = &note.permission {
         data["permission"] = p.clone().into();

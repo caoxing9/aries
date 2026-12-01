@@ -92,7 +92,7 @@ function agentSdk(): string | null {
 /** Opens a Terminal window running `command`. */
 export function runInTerminal(command: string): void {
   const path = join(tmpdir(), 'sophon-sign-in.command')
-  const script = `#!/bin/bash\nclear\necho '${command.replace(/'/g, '')}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Sophon.'\n`
+  const script = `#!/bin/bash\nclear\necho '${command.replace(/'/g, '')}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Lyra.'\n`
   writeFileSync(path, script)
   chmodSync(path, 0o700)
   void shell.openPath(path)
@@ -129,7 +129,7 @@ try {
         try {
           await q.mcpSubmitOAuthCallbackUrl(server, "http://127.0.0.1:" + srv.address().port + req.url);
           res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-          res.end("<html><body style='font-family:-apple-system;padding:48px'><h2>Signed in</h2><p>" + server + " is ready. You can close this tab and go back to Sophon.</p></body></html>");
+          res.end("<html><body style='font-family:-apple-system;padding:48px'><h2>Signed in</h2><p>" + server + " is ready. You can close this tab and go back to Lyra.</p></body></html>");
           say({ done: true });
         } catch (e) {
           res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });

@@ -171,7 +171,7 @@ function SessionsTab() {
       {!shown && !error && <Loading rows={6} />}
       {shown && shown.length === 0 && (
         <Empty icon={<MessageSquare />} title={query.trim() ? tf('No session mentions “{}”', query.trim()) : t('Nothing to import')}>
-          {query.trim() ? null : t('Every Claude Code and Codex session on this computer is in Sophon already.')}
+          {query.trim() ? null : t('Every Claude Code and Codex session on this computer is in Lyra already.')}
         </Empty>
       )}
       {shown && shown.length > 0 && (
@@ -302,7 +302,7 @@ function ProjectsTab() {
     )
   if (found.length === 0)
     return (
-      <Empty icon={<FolderGit2 />} title={t('Nothing to import: every conversation of Claude Code and Codex here is in Sophon')} />
+      <Empty icon={<FolderGit2 />} title={t('Nothing to import: every conversation of Claude Code and Codex here is in Lyra')} />
     )
 
   const allOn = found.every((p) => selected.has(p.path))
@@ -332,7 +332,7 @@ function ProjectsTab() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 text-[13px]">
                     <span className="truncate">{p.title || folderName(p.path)}</span>
-                    {knownPaths.includes(p.path) && <Badge>{t('In Sophon')}</Badge>}
+                    {knownPaths.includes(p.path) && <Badge>{t('In Lyra')}</Badge>}
                   </div>
                   <div className="truncate text-[11.5px] text-muted-foreground">
                     {tildify(p.path)} · {plural(p.sessions.length, '1 conversation', '{} conversations')}
@@ -392,7 +392,7 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
     <Page
       onBack={goBack}
       title={t('Import')}
-      about={t("Claude Code and Codex sessions on this computer that are not in Sophon yet. Each comes in as a conversation, in its folder's project.")}
+      about={t("Claude Code and Codex sessions on this computer that are not in Lyra yet. Each comes in as a conversation, in its folder's project.")}
       actions={
         <Segmented
           value={tab}

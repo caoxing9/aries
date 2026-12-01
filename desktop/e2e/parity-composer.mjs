@@ -243,7 +243,7 @@ for (const lang of langs) {
       await clear()
     })
 
-    await step('another conversation mentioned, and commands Sophon does', async () => {
+    await step('another conversation mentioned, and commands Lyra does', async () => {
       // A new conversation in the project (⌘T).
       await page.keyboard.press('Meta+t')
       await page.getByTestId('new-workspace').waitFor()
@@ -265,9 +265,9 @@ for (const lang of langs) {
       await page.keyboard.type('/status')
       await page.keyboard.press('Escape')
       await page.keyboard.press('Enter')
-      await page.getByText(new RegExp(`Sophon · ${L('service {}').replace('{}', '\\d')}`)).last().waitFor()
+      await page.getByText(new RegExp(`Lyra · ${L('service {}').replace('{}', '\\d')}`)).last().waitFor()
       await shot('status')
-      expect(!(await text()), 'a command Sophon does leaves the box empty')
+      expect(!(await text()), 'a command Lyra does leaves the box empty')
     })
 
     // macOS's own dictation starts listening on this Mac: only when asked (PARITY_DICTATE=1).

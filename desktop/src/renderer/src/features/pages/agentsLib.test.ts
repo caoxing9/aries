@@ -93,7 +93,7 @@ describe('agents', () => {
     expect(patch.providers.glm.disallowedTools).toEqual(['WebSearch'])
   })
 
-  it('tells gateways, native Claude and what Sophon added', () => {
+  it('tells gateways, native Claude and what Lyra added', () => {
     expect(throughGateway(provider([['claude-opus-5', 'Opus 5']]), 'claude')).toBe(false)
     expect(throughGateway(provider([['teable/gpt-5.6-sol', '']]), 'codex')).toBe(true)
     expect(throughGateway(provider([['gpt', 'GPT · Copilot via Magpie']]), 'codex')).toBe(true)
