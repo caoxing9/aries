@@ -202,9 +202,12 @@ jobs:
     needs: [macos, ios]
     runs-on: macos-26
     steps:
+      # The commit that was built, as the other jobs have it, not main as it
+      # is by now: a merge that landed during the build (one that changed
+      # the tools these steps use) cannot break the release of this one.
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
