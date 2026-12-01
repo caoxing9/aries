@@ -215,7 +215,7 @@ function NavItem({ icon, label, active, onClick, hint }: { icon: ReactNode; labe
       aria-label={label}
       onClick={onClick}
       className={cn(
-        'my-px flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[14px] text-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
+        'mb-0.5 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[14px] text-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
         active && 'bg-sidebar-accent hover:bg-sidebar-accent',
       )}
     >
@@ -374,15 +374,31 @@ function HostLine() {
 
 const MODE_TITLE: Record<SidebarMode, string> = { project: 'Projects', agent: 'Conversations by agent', list: 'Recents' }
 
-/** The heading over the lists: what they are grouped by, the menu that organizes them, and Add project. */
-function ProjectsHeading() {
+/**
+ * The heading over the lists: what they are grouped by, the menu that
+ * organizes them, and New conversation. Grouped by project, as Claude's, it
+ * has no title: only those two buttons, at the right, shown while the
+ * pointer is over the list (or one has the focus, or its menu is open), in
+ * a low strip; always shown when there is nothing yet.
+ */
+function ProjectsHeading({ always = false }: { always?: boolean }) {
   const organize = useLayout((l) => l.organize)
+  const bare = organize.mode === 'project'
   return (
-    <div className="mx-2 flex h-7 shrink-0 items-center gap-0 pr-1 pl-2">
-      <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
+    <div
+      className={cn(
+        'mx-2 mb-0.5 flex shrink-0 items-center gap-0 pr-1 pl-2',
+        bare ? 'h-6' : 'h-8',
+        bare &&
+          !always &&
+          '[&>*]:opacity-0 [&>*]:transition-opacity group-hover/list:[&>*]:opacity-100 focus-within:[&>*]:opacity-100 has-[[data-state=open]]:[&>*]:opacity-100',
+      )}
+      data-testid="projects-heading"
+    >
+      {bare ? <span className="flex-1" /> : <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>}
       <OrganizeMenu organize={organize} />
       {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
-      {organize.mode === 'project' && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
+      {bare && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
     </div>
   )
 }
@@ -475,7 +491,7 @@ function ProjectList() {
   if (nothing) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <ProjectsHeading />
+        <ProjectsHeading always />
         <ServiceStatus />
       </div>
     )
@@ -485,7 +501,7 @@ function ProjectList() {
   const order = projects.map((p) => p.project!.id)
   const pinnedByConversation = organize.mode === 'project' ? [] : pinnedConversations(all, organize)
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="project-list" data-organize={organize.mode}>
+    <div className="group/list scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="project-list" data-organize={organize.mode}>
       {organize.mode === 'project' && pinned && <PinnedGroup group={pinned} folded={collapsed.includes('pinned')} badges={badges} agents={lists.agents} />}
       {organize.mode !== 'project' && pinnedByConversation.length > 0 && (
         <ConversationSection group={{ key: 'pinned', title: 'Pinned', agents: pinnedByConversation }} folded={collapsed.includes('pinned')} badges={badges} />
@@ -514,22 +530,36 @@ function ProjectList() {
   )
 }
 
+/**
+ * A group's heading, as Claude's: a label, not a row. No background under
+ * the pointer; the label darkens and a chevron after it shows (always, when
+ * folded). A press folds or unfolds the group.
+ */
+function SectionHeading({ title, folded, onToggle }: { title: string; folded: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={title}
+      aria-expanded={!folded}
+      onClick={onToggle}
+      className="group/heading mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+    >
+      <span className="truncate text-[12px] font-medium text-muted-foreground transition-colors group-hover/heading:text-foreground">{title}</span>
+      <ChevronDown
+        className={cn(
+          'size-[13px] shrink-0 text-muted-foreground transition-[opacity,transform]',
+          folded ? '-rotate-90 opacity-100' : 'opacity-0 group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100',
+        )}
+      />
+    </button>
+  )
+}
+
 /** A folding group of conversation rows: Pinned (by agent or in one list), Recents, an agent. */
 function ConversationSection({ group, folded, badges }: { group: ConversationGroup; folded: boolean; badges: Badges }) {
   return (
     <div className="mb-3" data-testid="sidebar-section">
-      <div className="group mx-2 flex h-7 items-center rounded-lg pr-0.5 hover:bg-sidebar-accent/60">
-        <button
-          type="button"
-          aria-label={t(group.title)}
-          aria-expanded={!folded}
-          onClick={() => toggleCollapsed(group.key)}
-          className="flex h-7 min-w-0 flex-1 items-center gap-1 px-2"
-        >
-          <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
-          <span className="truncate text-[12px] font-medium text-muted-foreground">{t(group.title)}</span>
-        </button>
-      </div>
+      <SectionHeading title={t(group.title)} folded={folded} onToggle={() => toggleCollapsed(group.key)} />
       {!folded && (
         <div>
           {group.agents.map((a) => (
@@ -544,17 +574,7 @@ function ConversationSection({ group, folded, badges }: { group: ConversationGro
 function PinnedGroup({ group, folded, badges, agents }: { group: Group; folded: boolean; badges: Badges; agents: Record<string, Agent> }) {
   return (
     <div className="mb-3">
-      {/* As every group's heading: inset, rounded under the pointer, as the rows under it. */}
-      <button
-        type="button"
-        aria-label={t('Pinned')}
-        aria-expanded={!folded}
-        onClick={() => toggleCollapsed('pinned')}
-        className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 hover:bg-sidebar-accent/60"
-      >
-        <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
-        <span className="text-[12px] font-medium text-muted-foreground">{t('Pinned')}</span>
-      </button>
+      <SectionHeading title={t('Pinned')} folded={folded} onToggle={() => toggleCollapsed('pinned')} />
       {!folded && (
         <div>
           {group.conversations.map((a) => (
@@ -605,7 +625,7 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
       <div
         data-project-row={project.id}
         className={cn(
-          'group mx-2 my-0.5 flex h-8 cursor-default items-center gap-2 rounded-lg pr-1 pl-2 transition-colors select-none hover:bg-sidebar-accent/60 has-[[aria-roledescription]:focus-visible]:ring-2 has-[[aria-roledescription]:focus-visible]:ring-ring/40',
+          'group mx-2 mb-0.5 flex h-8 cursor-default items-center gap-2 rounded-lg pr-1 pl-2 transition-colors select-none hover:bg-sidebar-accent/60 has-[[aria-roledescription]:focus-visible]:ring-2 has-[[aria-roledescription]:focus-visible]:ring-ring/40',
           isDragging && 'bg-sidebar-accent shadow-sm',
         )}
       >
@@ -698,7 +718,7 @@ function WorkspaceEntry({ workspace, badges, agents }: { workspace: Workspace; b
         <button
           type="button"
           onClick={() => setLimit((l) => l + 20)}
-          className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
+          className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
         >
           {tf('Show {} more', more)}
         </button>

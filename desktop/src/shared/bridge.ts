@@ -53,6 +53,15 @@ export type UpdateState =
   | { status: 'ready'; version: string; /** Its release notes (Markdown), when the feed has them. */ notes?: string }
   | { status: 'error'; message: string }
 
+/** A release's changes, from its GitHub release: each pull request merged into it. */
+export interface ReleaseNotes {
+  version: string
+  /** When it was published (ISO). */
+  date?: string
+  /** Each change's title (`fix(desktop): …`) and its pull request. */
+  changes: { title: string; pr?: number }[]
+}
+
 /** A notification in the system's Notification Center. */
 export interface SystemNotification {
   title: string
@@ -156,6 +165,8 @@ export interface SophonBridge {
     check(): Promise<void>
     /** Quits, installs the downloaded update and opens the app again. */
     install(): void
+    /** The releases after `from` up to `to`, newest first, from GitHub; `null` when they cannot be read. */
+    changelog(from: string, to: string): Promise<ReleaseNotes[] | null>
   }
   /** Asks where to save a downloaded file and writes it there; its path, or `null` when cancelled. */
   saveDownload(name: string, data: Uint8Array): Promise<string | null>

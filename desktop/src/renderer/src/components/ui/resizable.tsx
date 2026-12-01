@@ -2,6 +2,9 @@ import { cn } from "@/lib/utils"
 import { GripVerticalIcon } from "lucide-react"
 import * as ResizablePrimitive from "react-resizable-panels"
 
+// An edge is easy to catch, as Claude's: 16px of grab area around its line for a mouse (the library's default is 10), more for a finger.
+const RESIZE_TARGET = { coarse: 24, fine: 16 }
+
 function ResizablePanelGroup({
   className,
   ...props
@@ -9,6 +12,7 @@ function ResizablePanelGroup({
   return (
     <ResizablePrimitive.Group
       data-slot="resizable-panel-group"
+      resizeTargetMinimumSize={RESIZE_TARGET}
       className={cn(
         "flex h-full w-full aria-[orientation=vertical]:flex-col",
         className

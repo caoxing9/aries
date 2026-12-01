@@ -36,5 +36,17 @@
   "The service could not do it": "服务没能完成",
   "Toggle Sidebar": "切换侧边栏",
   "Toggle files": "显示/隐藏文件",
-  "Workspaces and their conversations show here once you start one.": "开始一个对话后，它会显示在这里。"
+  "Workspaces and their conversations show here once you start one.": "开始一个对话后，它会显示在这里。",
+  "Sophon {} is ready": "Sophon {} 已准备好",
+  "You have {}": "当前为 {}",
+  "1 release": "{} 个版本",
+  "{} releases": "{} 个版本",
+  "1 change": "{} 项改动",
+  "{} changes": "{} 项改动",
+  "Added": "新增",
+  "Fixed": "修复",
+  "Design": "界面",
+  "Faster": "性能",
+  "Improved": "改进",
+  "All releases": "全部更新日志"
 }

@@ -42,6 +42,7 @@ import {
   useTimelineUi,
   viewArtifacts,
 } from './store'
+import { Markdown } from './Markdown'
 import { extOf, fileUrl } from './text'
 
 /** An empty panel's message, centred: a glyph on a soft disc, a title and a line under it. */
@@ -184,6 +185,59 @@ function dayOf(ms: number): string {
 }
 const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(bytes / 1024))} KB`)
 
+/** Files shown as their text: Markdown rendered, the others as they are, in a fixed-width font. */
+const MARKDOWN = new Set(['md', 'markdown', 'mdx'])
+const TEXT = new Set([
+  'txt', 'log', 'csv', 'tsv', 'json', 'jsonl', 'yaml', 'yml', 'toml', 'ini', 'xml', 'env',
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'rs', 'go', 'rb', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'cs', 'php',
+  'sh', 'zsh', 'bash', 'sql', 'css', 'scss', 'vue', 'svelte', 'diff', 'patch',
+])
+const textKind = (a: Artifact): 'markdown' | 'text' | null => {
+  const ext = extOf(a.name || a.path) || a.extension.replace(/^\./, '').toLowerCase()
+  return MARKDOWN.has(ext) ? 'markdown' : TEXT.has(ext) ? 'text' : null
+}
+/** What is read of a text file to show: its start (a preview, not the whole of a large one). */
+const TEXT_LIMIT = 200_000
+/** A Markdown file's front matter (`---` … `---`) is not part of what it reads as. */
+const withoutFrontMatter = (text: string) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+
+/** A text file's text, read once for each path; `null` while it is read or when it cannot be. */
+function useFileText(path: string, enabled: boolean): string | null {
+  const [text, setText] = useState<{ path: string; text: string } | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    void fetch(fileUrl(path))
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+      .then((t) => live && setText({ path, text: t.slice(0, TEXT_LIMIT) }))
+      .catch(() => live && setText(null))
+    return () => {
+      live = false
+    }
+  }, [path, enabled])
+  return text?.path === path ? text.text : null
+}
+
+/** A text file's start in a card: Markdown small and rendered, code as it is; faded out at the foot. */
+function TextPreview({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 'text' }) {
+  const text = useFileText(artifact.path, true)
+  return (
+    <div className="relative h-[170px] overflow-hidden bg-background text-left">
+      {text === null ? (
+        <div className="flex size-full items-center justify-center font-mono text-[16px] font-semibold text-muted-foreground">{badge(artifact)}</div>
+      ) : kind === 'markdown' ? (
+        <Markdown
+          text={withoutFrontMatter(text).slice(0, 4000)}
+          className="pointer-events-none px-4 pt-3 text-[12px] leading-[18px] [&_h1]:mt-0 [&_h1]:text-[15px] [&_h2]:mt-3 [&_h2]:text-[13.5px] [&_h3]:text-[12.5px] [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_pre]:text-[11px] [&_ul]:my-1.5"
+        />
+      ) : (
+        <pre className="px-4 pt-3 font-mono text-[11px] leading-[16px] whitespace-pre-wrap text-foreground/85">{text.slice(0, 4000)}</pre>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-card to-transparent" />
+    </div>
+  )
+}
+
 /** A file of this Mac's attached to the next message, as a dropped one is. */
 async function attach(path: string): Promise<void> {
   const agentId = openAgentId()
@@ -203,6 +257,13 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
         {artifact.kind === 'image' ? (
           <div className="h-[170px] overflow-hidden bg-foreground/[0.04]">
             <img src={fileUrl(artifact.path)} alt="" className="size-full object-cover" />
+          </div>
+        ) : textKind(artifact) ? (
+          <TextPreview artifact={artifact} kind={textKind(artifact)!} />
+        ) : artifact.kind === 'page' ? (
+          // The page at half size (scripts off, as shown large), not to be pressed into: the card opens it large.
+          <div className="pointer-events-none relative h-[170px] overflow-hidden bg-white">
+            <iframe title={artifact.name} src={fileUrl(artifact.path)} sandbox="" tabIndex={-1} className="absolute top-0 left-0 h-[340px] w-[200%] origin-top-left scale-50 border-0" />
           </div>
         ) : (
           <div className="flex h-24 items-center justify-center bg-foreground/[0.04] font-mono text-[16px] font-semibold text-muted-foreground">{badge(artifact)}</div>
@@ -264,7 +325,7 @@ export function ArtifactsPanel() {
     if (agentId) loadArtifacts()
   }, [agentId, running, project])
   const list = (all ?? NO_ARTIFACTS).filter((a) => !kind || a.kind === kind)
-  const card = list.find((a) => a.path === picked) ?? list.find((a) => a.kind === 'image')
+  const card = list.find((a) => a.path === picked) ?? list.find((a) => a.kind === 'image') ?? list[0]
   const kinds = KINDS.filter(([k]) => (all ?? []).some((a) => a.kind === k))
   let day = ''
   return (
@@ -320,7 +381,7 @@ export function ArtifactsPanel() {
             day = thisDay
             return (
               <div key={a.path} className="flex flex-col">
-                {head && <span className="px-1 pt-3 pb-1 text-[11px] text-(--fg-faint)">{thisDay}</span>}
+                {head && <span className="px-1 pt-3 pb-1.5 text-[11px] leading-4 font-medium text-(--fg-faint)">{thisDay}</span>}
                 <button
                   type="button"
                   aria-label={a.name}
@@ -358,6 +419,7 @@ function Shown({ artifact }: { artifact: Artifact }) {
     inner = <iframe title={artifact.name} src={fileUrl(artifact.path)} sandbox="" className="size-full border-0 bg-white" />
   else if (ext === 'pdf') inner = <iframe title={artifact.name} src={fileUrl(artifact.path)} className="size-full border-0" />
   else if (artifact.kind === 'video') inner = <video src={fileUrl(artifact.path)} controls className="size-full bg-black" />
+  else if (textKind(artifact)) inner = <TextShown artifact={artifact} kind={textKind(artifact)!} />
   else
     inner = (
       <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center">
@@ -370,6 +432,26 @@ function Shown({ artifact }: { artifact: Artifact }) {
       </div>
     )
   return <div className="size-full overflow-hidden rounded-lg bg-background">{inner}</div>
+}
+
+/** A text file large: Markdown as a page to read, code as it is; scrolled. */
+function TextShown({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 'text' }) {
+  const text = useFileText(artifact.path, true)
+  if (text === null)
+    return (
+      <div className="flex size-full items-center justify-center">
+        <RotateCw className="size-5 animate-spin text-muted-foreground" />
+      </div>
+    )
+  return (
+    <div className="scroll-thin size-full overflow-y-auto">
+      {kind === 'markdown' ? (
+        <Markdown text={withoutFrontMatter(text)} className="mx-auto max-w-[760px] px-10 py-8" />
+      ) : (
+        <pre className="selectable px-6 py-5 font-mono text-[12.5px] leading-[19px] whitespace-pre-wrap">{text}</pre>
+      )}
+    </div>
+  )
 }
 
 /** The files a conversation made, large, over the whole window: arrows (and ← →) to the ones beside it, Escape or the cross to close. */
@@ -402,7 +484,8 @@ export function ArtifactsViewer() {
   )
   return (
     <div className="fixed inset-0 z-50 flex bg-black/55" data-testid="artifacts-viewer">
-      <div className={cn('flex flex-1 items-center justify-center px-[72px] pt-16 pb-6', artifact.kind === 'image' && 'p-16')}>
+      {/* A press on the dark around the file closes it, as Quick Look's. */}
+      <div className={cn('flex flex-1 items-center justify-center px-[72px] pt-16 pb-6', artifact.kind === 'image' && 'p-16')} onClick={(e) => e.target === e.currentTarget && closeArtifacts()}>
         <Shown artifact={artifact} />
       </div>
       <div className="pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3">
@@ -416,6 +499,7 @@ export function ArtifactsViewer() {
             void attach(artifact.path)
             closeArtifacts()
           }, <Plus className="size-3.5" />)}
+          {round(t('Open in its app'), true, () => openPath(artifact.path), <ExternalLink className="size-3.5" />)}
           {round(t('Show in Finder'), true, () => openPath(artifact.path, true), <FolderOpen className="size-3.5" />)}
           {round(t('Close'), true, closeArtifacts, <X className="size-3.5" />)}
         </div>

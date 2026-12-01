@@ -12,6 +12,7 @@ import {
   Eye,
   File,
   FileDiff,
+  FilePen,
   FileText,
   FolderOpen,
   Globe,
@@ -60,7 +61,7 @@ import {
   workSummary,
   workTally,
 } from './fold'
-import { openPath, setFold, statPaths, useTimelineUi } from './store'
+import { openPath, previewPath, setFold, statPaths, useTimelineUi } from './store'
 import { extOf, fileKind, fileSize, fileUrl, gist, middleCut, nameOf, shortDir } from './text'
 import { Lines, ToolGlyph, toolVerb } from './ToolRow'
 
@@ -174,7 +175,7 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
           <button
             key={f.path}
             type="button"
-            onClick={() => pressable && openPath(f.path)}
+            onClick={() => pressable && previewPath(f.path)}
             className={cn('-mx-1 flex h-[26px] min-w-0 items-center gap-2 rounded-md px-1 text-left', pressable && 'hover:bg-(--hl)')}
           >
             <FileText className="size-3.5 shrink-0 text-(--fg-faint)" />
@@ -203,9 +204,13 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
 function FileMenuItems({ path, Item: MenuItem, Separator }: { path: string; Item: typeof DropdownMenuItem; Separator: typeof DropdownMenuSeparator }) {
   return (
     <>
-      <MenuItem onSelect={() => openPathFromConversation(path)}>
+      <MenuItem onSelect={() => previewPath(path)}>
         <Eye />
         {t('Preview in Sophon')}
+      </MenuItem>
+      <MenuItem onSelect={() => openPathFromConversation(path)}>
+        <FilePen />
+        {t('Open in the editor')}
       </MenuItem>
       <MenuItem onSelect={() => openPath(path)}>
         <ExternalLink />
@@ -261,7 +266,7 @@ function FileCard({ path }: { path: string }) {
         <button
           type="button"
           aria-label={name}
-          onClick={() => openPath(path)}
+          onClick={() => previewPath(path)}
           className="flex h-10 max-w-[320px] items-center gap-2 rounded-lg border bg-background pr-3 pl-1.5 shadow-sm hover:bg-(--hl)"
         >
           {!ext || ext.length > 4 ? (
@@ -298,7 +303,7 @@ function MadePreview({ path }: { path: string }) {
       <button
         type="button"
         aria-label={name}
-        onClick={() => openPath(path)}
+        onClick={() => previewPath(path)}
         className="relative flex w-full items-center justify-center overflow-hidden bg-secondary hover:opacity-[0.72]"
         style={{ height: PREVIEW_H }}
       >

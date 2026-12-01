@@ -6,9 +6,10 @@
 
 import { execFile } from 'node:child_process'
 import { dirname } from 'node:path'
-import { app, dialog, ipcMain } from 'electron'
+import { app, dialog, ipcMain, net } from 'electron'
 import { autoUpdater } from 'electron-updater'
-import type { UpdateState } from '../shared/bridge'
+import type { ReleaseNotes, UpdateState } from '../shared/bridge'
+import { changesOf, compareVersions, releasesOfFeed } from './releaseNotes'
 import { mainWindow, sendToRenderer } from './window'
 
 const FIRST_CHECK_AFTER = 15_000
@@ -59,6 +60,44 @@ function signedWithDeveloperId(): Promise<boolean> {
       resolve(!error && /Authority=Developer ID Application/.test(stderr) && !/Signature=adhoc/.test(stderr))
     })
   })
+}
+
+// ---------------------------------------------------------------------------
+// What changed
+
+const RELEASES = 'https://api.github.com/repos/caoxing9/sophon/releases?per_page=60'
+// The same releases' feed (the newest ten): not held to the API's sixty an hour for each address, which an office's network soon spends.
+const RELEASES_FEED = 'https://github.com/caoxing9/sophon/releases.atom'
+
+/** Every release, from the API, else from the feed; `null` when GitHub cannot be read. */
+async function allReleases(): Promise<ReleaseNotes[] | null> {
+  try {
+    const res = await net.fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json' } })
+    if (res.ok) {
+      const list = (await res.json()) as { tag_name: string; body?: string | null; published_at?: string | null; draft?: boolean; prerelease?: boolean }[]
+      return list
+        .filter((r) => !r.draft && !r.prerelease)
+        .map((r) => ({ version: r.tag_name.replace(/^v/, ''), date: r.published_at ?? undefined, changes: changesOf(r.body ?? '') }))
+    }
+  } catch {
+    // The feed, then.
+  }
+  try {
+    const res = await net.fetch(RELEASES_FEED)
+    return res.ok ? releasesOfFeed(await res.text()) : null
+  } catch {
+    return null
+  }
+}
+
+/** The releases after `from` up to `to`, newest first; `null` when GitHub cannot be read. */
+async function changelog(from: string, to: string): Promise<ReleaseNotes[] | null> {
+  const all = await allReleases()
+  return (
+    all
+      ?.filter((r) => compareVersions(r.version, from) > 0 && compareVersions(r.version, to) <= 0)
+      .sort((a, b) => compareVersions(b.version, a.version)) ?? null
+  )
 }
 
 let checking: Promise<void> | null = null
@@ -122,6 +161,7 @@ export function setUpUpdates(): void {
   ipcMain.handle('updates:state', () => state)
   ipcMain.handle('updates:check', () => checkForUpdates())
   ipcMain.on('updates:install', () => installUpdate())
+  ipcMain.handle('updates:changelog', (_e, from: string, to: string) => changelog(from, to))
 
   const reason = unsupportedReason()
   if (reason) {

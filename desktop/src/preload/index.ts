@@ -113,6 +113,7 @@ const bridge: SophonBridge = {
     onState: (listener) => on<UpdateState>('updates:state', listener),
     check: () => ipcRenderer.invoke('updates:check'),
     install: () => ipcRenderer.send('updates:install'),
+    changelog: (from, to) => ipcRenderer.invoke('updates:changelog', from, to),
   },
   carriedServiceVersion: () => ipcRenderer.invoke('service:carriedVersion'),
   stopServiceForUpgrade: () => ipcRenderer.invoke('service:stopForUpgrade'),

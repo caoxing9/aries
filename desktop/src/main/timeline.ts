@@ -19,7 +19,7 @@ export const FILE_SCHEME = 'sophon-file'
 /** Before the app is ready: the scheme loads like a page's own files (images, frames, PDFs). */
 export function registerFileScheme(): void {
   protocol.registerSchemesAsPrivileged([
-    { scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true } },
+    { scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true, corsEnabled: true } },
   ])
 }
 
@@ -217,11 +217,16 @@ function recordOf(provider: string, cwd: string, session: string): string | null
 }
 
 export function registerTimeline(): void {
-  protocol.handle(FILE_SCHEME, (request) => {
+  protocol.handle(FILE_SCHEME, async (request) => {
     // `sophon-file://local/<path>`: a file on this Mac.
     const url = new URL(request.url)
     const path = decodeURIComponent(url.pathname)
-    return net.fetch(`file://${encodeURI(path).replace(/#/g, '%23').replace(/\?/g, '%3F')}`)
+    // Read by the page's own `fetch` too (a text file's preview, a file attached to a message), from
+    // another origin than the page's (the dev server, the built page's `file://`): allowed.
+    const file = await net.fetch(`file://${encodeURI(path).replace(/#/g, '%23').replace(/\?/g, '%3F')}`)
+    const headers = new Headers(file.headers)
+    headers.set('Access-Control-Allow-Origin', '*')
+    return new Response(file.body, { status: file.status, statusText: file.statusText, headers })
   })
   ipcMain.handle('files:stat', (_event, list: unknown) => (Array.isArray(list) ? list.map((p) => stat(String(p))) : []))
   ipcMain.handle('shell:openPath', async (_event, path: unknown) => {
