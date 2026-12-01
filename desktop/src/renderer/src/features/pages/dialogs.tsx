@@ -5,17 +5,19 @@
 // (Reporting an issue and a workspace's labels are the frame's,
 // `features/shell`; where links open, the timeline's.)
 
-import { ChevronDown, ChevronRight, Download, ExternalLink, Folder, FolderPlus, RotateCw, ArrowUp } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, Download, ExternalLink, Folder, FolderPlus, RotateCw, ArrowUp } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { plural, t, tf } from '@/i18n'
+import { plural, t, tf, useZh } from '@/i18n'
 import { folderName } from '@/lib/model'
 import { cn } from '@/lib/utils'
 import { client, useApp } from '@/store/app'
 import { Input, Spinner } from '@/components/blocks'
+import type { ReleaseNotes } from '../../../../shared/bridge'
 import { Markdown } from '../timeline/Markdown'
+import { Mark } from '../shell/Mark'
 import { useHosts } from '../hosts/store'
 import { closeDialog, useDialog } from './dialogStore'
 import { importSessions, useImporting } from './Import'
@@ -88,16 +90,91 @@ export function hostHome(): string {
 // ---------------------------------------------------------------------------
 // An update
 
+/** A change's kind, from its title's conventional-commit type: its label and its tag's color. */
+const KINDS: Record<string, { label: string; className: string }> = {
+  feat: { label: 'Added', className: 'bg-primary/12 text-primary' },
+  fix: { label: 'Fixed', className: 'bg-success/12 text-success' },
+  style: { label: 'Design', className: 'bg-warning/14 text-warning' },
+  perf: { label: 'Faster', className: 'bg-success/12 text-success' },
+}
+const OTHER_KIND = { label: 'Improved', className: 'bg-foreground/[0.07] text-muted-foreground' }
+
+/** `fix(desktop): a row's hover` as its kind and `A row's hover`. */
+function changeOf(title: string): { kind: { label: string; className: string }; text: string } {
+  const m = /^(\w+)(?:\([^)]*\))?!?:\s*(.+)$/.exec(title)
+  if (!m) return { kind: OTHER_KIND, text: title }
+  const text = m[2].charAt(0).toUpperCase() + m[2].slice(1)
+  return { kind: KINDS[m[1].toLowerCase()] ?? OTHER_KIND, text }
+}
+
+function releaseDate(iso: string | undefined, zh: boolean): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(zh ? 'zh-CN' : 'en-US', { month: 'long', day: 'numeric' })
+}
+
+const RELEASES_PAGE = 'https://github.com/caoxing9/sophon/releases'
+
+/** One release: its version and date over a hairline, then each change with its kind. */
+function ReleaseSection({ release, zh }: { release: ReleaseNotes; zh: boolean }) {
+  return (
+    <section className="flex flex-col gap-2.5">
+      <div className="flex items-center gap-2.5">
+        <span className="text-[13px] font-semibold">v{release.version}</span>
+        <span className="text-[12px] text-muted-foreground">{releaseDate(release.date, zh)}</span>
+        <span className="h-px flex-1 bg-border/70" />
+      </div>
+      {release.changes.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">{t('No notes for this release')}</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {release.changes.map((c, i) => {
+            const { kind, text } = changeOf(c.title)
+            return (
+              <li key={i} className="flex items-start gap-2.5">
+                <span className={cn('mt-px flex h-5 min-w-[46px] shrink-0 items-center justify-center rounded-md px-1.5 text-[11px] font-medium', kind.className)}>{t(kind.label)}</span>
+                <span className="selectable min-w-0 flex-1 text-[13.5px] leading-[21px]">
+                  {text}
+                  {c.pr && (
+                    <button
+                      type="button"
+                      className="ml-1.5 text-[12px] text-muted-foreground/80 hover:text-foreground hover:underline"
+                      onClick={() => void window.sophon.openExternal(`https://github.com/caoxing9/sophon/pull/${c.pr}`)}
+                    >
+                      #{c.pr}
+                    </button>
+                  )}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 function UpdateDialog() {
+  const zh = useZh()
   const [state, setState] = useState<Awaited<ReturnType<typeof window.sophon.updates.state>> | null>(null)
   const [current, setCurrent] = useState('')
   const [installing, setInstalling] = useState(false)
+  // The releases since this one, from GitHub; `null` when they could not be read (the feed's notes then), `undefined` while loading.
+  const [releases, setReleases] = useState<ReleaseNotes[] | null | undefined>(undefined)
   useEffect(() => {
     void window.sophon.updates.state().then(setState)
     void window.sophon.appInfo().then((a) => setCurrent(a.version))
     return window.sophon.updates.onState(setState)
   }, [])
   const version = state && 'version' in state ? state.version : ''
+  useEffect(() => {
+    if (!current || !version) return
+    let live = true
+    void window.sophon.updates.changelog(current, version).then((r) => live && setReleases(r && r.length > 0 ? r : null))
+    return () => {
+      live = false
+    }
+  }, [current, version])
   const notes = state?.status === 'ready' ? (state.notes ?? '') : ''
   const failed = state?.status === 'error' ? state.message : null
   const canInstall = state?.status === 'ready'
@@ -109,28 +186,71 @@ function UpdateDialog() {
     } else if (failed) {
       void window.sophon.updates.check()
     } else {
-      void window.sophon.openExternal('https://github.com/caoxing9/sophon/releases/latest')
+      void window.sophon.openExternal(`${RELEASES_PAGE}/latest`)
     }
   }
+  const count = releases?.reduce((n, r) => n + r.changes.length, 0) ?? 0
   return (
     <Dialog open onOpenChange={(o) => !o && closeDialog()}>
-      <DialogContent className="flex max-h-[86vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-none" style={{ width: 'min(620px, 92vw)' }}>
-        <div className="flex items-baseline gap-3 border-b px-6 pt-6 pb-4">
-          <DialogTitle className="text-[17px] font-semibold">{tf('Update to {}', `v${version}`)}</DialogTitle>
-          <DialogDescription className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{tf('Changes since {}', `v${current}`)}</DialogDescription>
-        </div>
-        <div className="scroll-thin min-h-0 shrink overflow-y-auto px-6 pt-4 pb-6">
-          <div className="flex flex-col gap-1">
-            <div className="font-mono text-[13px] font-semibold text-muted-foreground">v{version}</div>
-            {notes.trim() ? <Markdown text={notes} className="selectable text-[14px] leading-[22px]" /> : <p className="text-[14px] leading-[22px]">{t('No notes for this release')}</p>}
+      <DialogContent
+        className="flex max-h-[80vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
+        style={{ width: 'min(540px, 92vw)' }}
+        // Its own button takes the focus (Return restarts), not the first link.
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          ;(e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('[data-update-primary]')?.focus()
+        }}
+      >
+        <div className="flex items-center gap-4 px-6 pt-6 pb-5">
+          <Mark size={48} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <DialogTitle className="text-[17px] leading-6 font-semibold">{tf('Sophon {} is ready', version)}</DialogTitle>
+            <DialogDescription className="text-[13px] text-muted-foreground">
+              {[tf('You have {}', current), releases ? plural(releases.length, '1 release', '{} releases') : null, count > 0 ? plural(count, '1 change', '{} changes') : null]
+                .filter(Boolean)
+                .join(' · ')}
+            </DialogDescription>
           </div>
         </div>
-        <div className="flex items-center justify-end gap-2 border-t px-6 py-4">
-          {failed && <span className="line-clamp-2 flex-1 text-[13px] text-destructive">{failed}</span>}
+        <div className="scroll-thin min-h-[96px] shrink overflow-y-auto px-6 pt-1 pb-6">
+          {releases === undefined ? (
+            <div className="flex flex-col gap-3 pt-1">
+              {[72, 88, 60].map((w) => (
+                <div key={w} className="flex items-center gap-2.5">
+                  <span className="h-5 w-[46px] animate-pulse rounded-md bg-foreground/[0.06]" />
+                  <span className="h-3.5 animate-pulse rounded bg-foreground/[0.06]" style={{ width: `${w}%` }} />
+                </div>
+              ))}
+            </div>
+          ) : releases ? (
+            <div className="flex flex-col gap-6">
+              {releases.map((r) => (
+                <ReleaseSection key={r.version} release={r} zh={zh} />
+              ))}
+            </div>
+          ) : notes.trim() ? (
+            <Markdown text={notes} className="selectable text-[14px] leading-[22px]" />
+          ) : (
+            <p className="text-[13px] text-muted-foreground">{t('No notes for this release')}</p>
+          )}
+        </div>
+        <div className="flex items-center gap-2 border-t bg-muted/30 px-6 py-3.5">
+          {failed ? (
+            <span className="mr-auto line-clamp-2 min-w-0 flex-1 text-[13px] text-destructive">{failed}</span>
+          ) : (
+            <button
+              type="button"
+              className="mr-auto flex items-center gap-1 rounded-sm text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+              onClick={() => void window.sophon.openExternal(RELEASES_PAGE)}
+            >
+              {t('All releases')}
+              <ArrowUpRight className="size-3.5" />
+            </button>
+          )}
           <Button variant="ghost" onClick={closeDialog}>
             {t('Later')}
           </Button>
-          <Button onClick={press}>
+          <Button data-update-primary onClick={press} disabled={installing}>
             {canInstall || failed ? <RotateCw /> : <ExternalLink />}
             {label}
           </Button>

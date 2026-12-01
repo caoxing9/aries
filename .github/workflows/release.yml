@@ -53,6 +53,15 @@ jobs:
       - name: Dependencies
         working-directory: desktop
         run: npm ci
+      # What this release changes, for the update dialog when it cannot read
+      # GitHub itself: electron-builder puts build/release-notes.md in
+      # `latest-mac.yml` as its releaseNotes.
+      - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "$(scripts/version.sh)" "${{ github.sha }}" > desktop/build/release-notes.md
+          [ -s desktop/build/release-notes.md ] || rm desktop/build/release-notes.md
       # The release service and the plugins that come with Sophon, into
       # desktop/build/service/ (Resources/service/ in the app).
       - name: The service
@@ -237,10 +246,14 @@ jobs:
       - name: The nsh CLI (the commit Cargo.toml pins)
         run: echo "$(scripts/install-nsh.sh)" >> "$GITHUB_PATH"
       - name: Update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
           cd dist
-          git -C .. log -1 --format=%B > NOTES.md
+          # What changed, not the version bump's commit message.
+          ../scripts/release-notes.sh "$(../scripts/version.sh)" "${{ github.sha }}" > NOTES.md
+          [ -s NOTES.md ] || git -C .. log -1 --format=%s > NOTES.md
           nsh update-manifest *.tar.gz --entry .. --notes NOTES.md --out .
           rm NOTES.md
           ls -la
