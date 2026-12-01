@@ -67,7 +67,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
   return (
     // 6px round the head's highlight on every side (14 − 6 = its 8px corners),
     // its icon in line with the messages' text under it.
-    <div className="mb-2 rounded-[14px] border bg-card px-3 pt-1.5 pb-1" data-testid="queue">
+    <div className="mb-2 rounded-xl border bg-card px-3 pt-1.5 pb-1" data-testid="queue">
       {many ? (
         <button
           type="button"
@@ -370,7 +370,7 @@ export function ChipPreview() {
     <D.Root open onOpenChange={(open) => !open && close()}>
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-50 bg-black/30" />
-        <D.Content className="fixed top-1/2 left-1/2 z-50 flex w-[360px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-[22px] border bg-popover p-6 shadow-xl outline-none">
+        <D.Content className="fixed top-1/2 left-1/2 z-50 flex w-[360px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-2xl border bg-popover p-6 shadow-xl outline-none">
           <div className="flex items-center gap-3">
             <span className="flex size-9 items-center justify-center rounded-lg bg-primary/[0.08]">
               {a.mime.startsWith('image/') ? <ImageIcon className="size-[18px] text-primary" /> : <FileText className="size-[18px] text-primary" />}

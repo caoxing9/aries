@@ -148,7 +148,7 @@ function Palette() {
         <D.Overlay className="fixed inset-0 z-50 bg-black/30" />
         <D.Content
           aria-label={t('Command palette')}
-          className="fixed top-[12%] left-1/2 z-50 flex h-[420px] w-[560px] max-w-[92vw] -translate-x-1/2 flex-col overflow-hidden rounded-[22px] border border-foreground/10 bg-popover/95 shadow-2xl backdrop-blur-xl outline-none"
+          className="fixed top-[12%] left-1/2 z-50 flex h-[420px] w-[560px] max-w-[92vw] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-foreground/10 bg-popover/95 shadow-2xl backdrop-blur-xl outline-none"
           onOpenAutoFocus={(e) => {
             e.preventDefault()
             document.getElementById('palette-input')?.focus()

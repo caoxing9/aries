@@ -683,7 +683,7 @@ function Actions({ repo, d, busy }: { repo: string; d: Detail; busy: boolean }) 
                 ? 'bg-success/18 text-success hover:bg-success/28'
                 : 'bg-foreground/18 text-foreground hover:bg-foreground/28'
           return (
-            <div className="flex max-w-[380px] flex-col gap-1 rounded-lg border border-foreground/15 bg-popover p-3">
+            <div className="flex max-w-[380px] flex-col gap-1 rounded-xl border border-foreground/15 bg-popover p-3">
               <span className="text-[13px] font-medium">{title}</span>
               <span className="text-[13px] text-muted-foreground">{detail}</span>
               <div className="flex justify-end gap-2 pt-2">

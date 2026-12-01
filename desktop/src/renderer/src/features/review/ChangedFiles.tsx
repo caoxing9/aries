@@ -74,7 +74,7 @@ export function ChangedFiles({ workspace }: { workspace: Workspace }) {
     <Dialog open={open} onOpenChange={(o) => useChangedFiles.setState({ open: o })}>
       <DialogContent
         showCloseButton={false}
-        className="top-[18%] w-[560px] max-w-[92vw] translate-y-0 gap-0 overflow-hidden rounded-[22px] border-foreground/10 bg-popover/95 p-0 backdrop-blur-xl sm:max-w-[560px]"
+        className="top-[18%] w-[560px] max-w-[92vw] translate-y-0 gap-0 overflow-hidden rounded-2xl border-foreground/10 bg-popover/95 p-0 backdrop-blur-xl sm:max-w-[560px]"
       >
         <DialogTitle className="sr-only">{t('Changed files')}</DialogTitle>
         <DialogDescription className="sr-only">{t('Find a changed file…')}</DialogDescription>

@@ -23,7 +23,7 @@ function Chip({ notes, drafts, small, onClick }: { notes: number; drafts: number
       aria-label={label}
       onClick={onClick}
       className={cn(
-        'flex items-center gap-1.5 rounded-[9px] border bg-foreground/[0.04] px-2.5 select-none hover:bg-foreground/[0.08]',
+        'flex items-center gap-1.5 rounded-lg border bg-foreground/[0.04] px-2.5 select-none hover:bg-foreground/[0.08]',
         small ? 'h-6' : 'h-7',
       )}
     >
@@ -257,7 +257,7 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
       {card && (
         <div
           data-find-skip=""
-          className="absolute z-20 flex flex-col gap-2 rounded-2xl border bg-popover px-4 py-3 shadow-lg select-none"
+          className="absolute z-20 flex flex-col gap-2 rounded-xl border bg-popover px-4 py-3 shadow-lg select-none"
           style={{
             left: left(card.at.center, Math.min(CARD_W, width)),
             top: card.at.top - CARD_H - GAP >= 0 ? card.at.top - CARD_H - GAP : card.at.bottom + GAP,

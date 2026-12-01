@@ -121,7 +121,7 @@ export function DiffNotice({ icon, children }: { icon?: ReactNode; children: Rea
 /** A comment kept for the review, under its lines. */
 function CommentCard({ comment, onRemove }: { comment: LineComment; onRemove?: () => void }) {
   return (
-    <div className="mx-3 my-2 flex max-w-[640px] items-start gap-2 rounded-lg border border-foreground/10 bg-popover/95 p-3">
+    <div className="mx-3 my-2 flex max-w-[640px] items-start gap-2 rounded-xl border border-foreground/10 bg-popover/95 p-3">
       <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
         <Pencil className="size-[11px]" />
       </span>
@@ -161,7 +161,7 @@ function CommentDraft({ range, onSave, onCancel }: { range: LineRange; onSave: (
     }
   }
   return (
-    <div className="mx-3 my-2 flex max-w-[640px] flex-col gap-2 rounded-lg border border-foreground/10 bg-popover/95 p-3">
+    <div className="mx-3 my-2 flex max-w-[640px] flex-col gap-2 rounded-xl border border-foreground/10 bg-popover/95 p-3">
       <div className="text-[11px] font-semibold text-muted-foreground">
         {linesLabel(range)}
         {range.side === 'old' && ` ${t('(old)')}`}

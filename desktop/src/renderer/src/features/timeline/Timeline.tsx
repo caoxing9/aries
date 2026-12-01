@@ -94,7 +94,7 @@ function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: st
         {above.length > 0 && (
           <div className="flex flex-wrap justify-end gap-1.5">
             {above.map((url, i) => (
-              <button key={i} type="button" onClick={() => setShown(whole[named + i] ?? url)} className="overflow-hidden rounded-[14px] border border-border/80">
+              <button key={i} type="button" onClick={() => setShown(whole[named + i] ?? url)} className="overflow-hidden rounded-xl border border-border/80">
                 <img src={url} alt="" className="size-[132px] object-cover" />
               </button>
             ))}

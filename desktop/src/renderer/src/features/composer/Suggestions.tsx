@@ -154,7 +154,7 @@ function Panel({ rows, selected, onHover, onPick }: { rows: Row[]; selected: num
   }, [selected])
   return (
     <div
-      className="mb-2 rounded-2xl border bg-popover p-1 shadow-sm"
+      className="mb-2 rounded-xl border bg-popover p-1 shadow-sm"
       role="listbox"
       data-testid="suggest"
       // A press here must not take the caret from the message.
@@ -169,7 +169,7 @@ function Panel({ rows, selected, onHover, onPick }: { rows: Row[]; selected: num
             aria-selected={i === selected}
             onMouseMove={() => i !== selected && onHover(i)}
             onClick={() => onPick(i)}
-            className={cn('flex h-8 cursor-default items-center gap-2 rounded-xl px-2', i === selected ? 'bg-accent/70' : 'hover:bg-accent/70')}
+            className={cn('flex h-8 cursor-default items-center gap-2 rounded-lg px-2', i === selected ? 'bg-accent/70' : 'hover:bg-accent/70')}
           >
             {row.icon === 'bot' ? (
               <Bot className="size-[15px] shrink-0 text-muted-foreground" />

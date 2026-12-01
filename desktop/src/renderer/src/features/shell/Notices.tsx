@@ -17,7 +17,7 @@ export function NoticeBar({ top = 40 }: { top?: number }) {
       <div
         role="status"
         data-testid="notice"
-        className="pointer-events-auto flex max-w-[420px] min-w-[240px] items-center gap-2 rounded-lg border bg-popover py-2 pr-1 pl-3 shadow-lg animate-in fade-in-0 slide-in-from-top-1"
+        className="pointer-events-auto flex max-w-[420px] min-w-[240px] items-center gap-2 rounded-xl border bg-popover py-2 pr-1 pl-3 shadow-lg animate-in fade-in-0 slide-in-from-top-1"
       >
         <Info className={cn('size-[15px] shrink-0', notice.tone === 'error' ? 'text-destructive' : 'text-muted-foreground')} />
         <span className="line-clamp-2 min-w-0 flex-1 text-[12px] text-foreground">{tn(notice.message)}</span>
