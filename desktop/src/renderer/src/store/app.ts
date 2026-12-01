@@ -610,14 +610,46 @@ export function pinAgent(agentId: string, pinned: boolean): void {
     .catch(failed('Could not pin'))
 }
 
-export function archiveAgent(agentId: string): void {
+// ---------------------------------------------------------------------------
+// After an archive: the row beside it
+
+type SidebarRow = { kind: 'conversation'; agentId: string } | { kind: 'workspace'; workspaceId: string }
+
+/** The sidebar's rows as it lists them now, top to bottom (the sidebar hands it in). */
+let sidebarRows: () => SidebarRow[] = () => []
+export function setSidebarRows(rows: () => SidebarRow[]): void {
+  sidebarRows = rows
+}
+
+/**
+ * When the row open goes (archived), as Claude's: the row under it opens,
+ * else the one above; `gone` says which rows go with it. False when there
+ * is none (or the open one is not a row).
+ */
+function openBeside(gone: (row: SidebarRow) => boolean): boolean {
   const view = get().view
-  client
-    .request('archive_agent_request', { agentId })
-    .then(() => {
-      if (view.kind === 'workspace' && view.agentId === agentId) openWorkspace(view.workspaceId)
-    })
-    .catch(failed('Could not archive'))
+  if (view.kind !== 'workspace') return false
+  const rows = sidebarRows()
+  const at = rows.findIndex((r) => (r.kind === 'conversation' ? r.agentId === view.agentId : r.workspaceId === view.workspaceId))
+  if (at < 0) return false
+  const next = rows.slice(at + 1).find((r) => !gone(r)) ?? rows.slice(0, at).reverse().find((r) => !gone(r))
+  if (!next) return false
+  if (next.kind === 'conversation') openAgent(next.agentId)
+  else openWorkspace(next.workspaceId)
+  return true
+}
+
+export function archiveAgent(agentId: string): void {
+  const { view, agents } = get()
+  if (view.kind === 'workspace' && view.agentId === agentId) {
+    const workspaceId = view.workspaceId
+    const others = agentsOfWorkspace(agents, workspaceId).some((a) => a.id !== agentId)
+    const ownRow = sidebarRows().some((r) => r.kind === 'workspace' && r.workspaceId === workspaceId)
+    // Its workspace's other conversations stay where they are (one row); else the row beside it.
+    if (others && ownRow) openWorkspace(workspaceId)
+    else if (!openBeside((r) => (r.kind === 'conversation' ? r.agentId === agentId : r.workspaceId === workspaceId && !others))) showHome()
+  }
+  client.request('archive_agent_request', { agentId }).catch(failed('Could not archive'))
 }
 
 function agentInput(input: NewAgent, cwd: string): Json {
@@ -728,10 +760,13 @@ export function pinWorkspace(workspaceId: string, pinned: boolean): void {
   client.request('workspace.pin.set.request', { workspaceId, pinned }).catch(failed('Could not pin'))
 }
 
-/** Archives a workspace (the one open goes home), with Undo on the notice. */
+/** Archives a workspace (the one open: the row beside it opens, else home), with Undo on the notice. */
 export function archiveWorkspace(workspaceId: string): void {
-  const view = get().view
-  if (view.kind === 'workspace' && view.workspaceId === workspaceId) showHome()
+  const { view, agents } = get()
+  if (view.kind === 'workspace' && view.workspaceId === workspaceId) {
+    const gone = (r: SidebarRow) => (r.kind === 'workspace' ? r.workspaceId === workspaceId : agents[r.agentId]?.workspaceId === workspaceId)
+    if (!openBeside(gone)) showHome()
+  }
   client.request('archive_workspace_request', { workspaceId }).catch(failed('Could not archive'))
   notify('Archived', 'info', {
     label: 'Undo',

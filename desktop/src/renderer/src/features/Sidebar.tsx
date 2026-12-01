@@ -103,6 +103,7 @@ import {
   pinAgent,
   pinWorkspace,
   recoverWorkspace,
+  setSidebarRows,
   showNewWorkspace,
   showPage,
   useApp,
@@ -151,6 +152,9 @@ export function currentSidebarEntries(): SidebarEntry[] {
     (id) => providers.find((p) => p.id === id)?.label ?? id,
   )
 }
+
+// What opens when the open row is archived: the row beside it, as listed now.
+setSidebarRows(currentSidebarEntries)
 
 /** ⌘`n`: the sidebar's `n`th row (1 is the first). */
 export function openSidebarEntry(n: number): void {
