@@ -106,20 +106,16 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
   )
 }
 
-function Reply({ text, streaming, onAttach }: { text: string; streaming: boolean; onAttach: (text: string) => void }) {
+/**
+ * A reply. Its text is the system's to select: a long press there brings
+ * iOS's own menu (Copy, Copy as Markdown, Look Up), and nothing of ours
+ * opens over it.
+ */
+function Reply({ text, streaming }: { text: string; streaming: boolean }) {
   return (
-    <Pressable
-      onLongPress={() =>
-        choose(undefined, [
-          { label: t('Copy'), run: () => void Clipboard.setStringAsync(text).then(() => notify('Copied')) },
-          { label: t('Attach as context'), run: () => onAttach(text) },
-        ])
-      }
-      delayLongPress={350}
-      className="py-1.5"
-    >
+    <View className="py-1.5">
       <Markdown text={text} streaming={streaming} />
-    </Pressable>
+    </View>
   )
 }
 
@@ -288,7 +284,7 @@ export function RowView({
         case 'user':
           return <UserBubble item={item} agent={agent} onAttach={onAttach} />
         case 'assistant':
-          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} onAttach={onAttach} />
+          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} />
         case 'reasoning':
           return <Thinking text={item.text} live={row.index === items.length - 1} />
         case 'tool':

@@ -1,6 +1,6 @@
-// A conversation: its timeline (the agent's work folded into lines), what
-// the agent does in the background, the first pending permission and the
-// composer; its header's menu for the rest (switch agent, files, fork,
+// A conversation: its timeline (the agent's work folded into lines), the
+// first pending permission and the composer (with marks for what the agent
+// does in the background); its header's menu for the rest (switch agent, files, fork,
 // rename, pin, stop, archive).
 
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
@@ -18,56 +18,12 @@ import { useToolDisplay } from '@/features/settings/store'
 import { Composer } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
-import { fork, loadAgentWork, setDraft, stopBackground, useChat } from '@/features/chat/store'
+import { fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
+import { useCSSVariable } from 'uniwind'
 
 const NO_ITEMS: Item[] = []
-const NONE: never[] = []
-
-/** What the agent has going besides the turn: its sub-agents and background work. */
-function Tracks({ agent }: { agent: Agent }) {
-  const subs = useChat((s) => s.subagents[agent.id] ?? NONE)
-  const background = useChat((s) => s.background[agent.id] ?? NONE)
-  const working = subs.filter((s) => s.status === 'running')
-  if (!subs.length && !background.length) return null
-  return (
-    <View className="mx-3 mb-2 flex-row flex-wrap gap-2">
-      {subs.length > 0 && (
-        <Pressable
-          onPress={() =>
-            choose(
-              t('Sub-agents'),
-              subs.map((s) => ({ label: s.title || s.subtitle || s.id, run: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: s.id } }) })),
-            )
-          }
-          className="h-8 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 active:bg-accent"
-        >
-          <Icon sf="person.2" md="smart-toy" size={13} color="muted-foreground" />
-          <Text className="text-xs text-muted-foreground">{working.length ? tf('Sub-agents · {} working', working.length) : tf('Sub-agents · {}', subs.length)}</Text>
-        </Pressable>
-      )}
-      {background.map((b) => (
-        <Pressable
-          key={b.id}
-          onPress={() =>
-            b.stopToken &&
-            Alert.alert(b.label || t('Background task'), undefined, [
-              { text: t('Cancel'), style: 'cancel' },
-              { text: t('Stop'), style: 'destructive', onPress: () => stopBackground(agent.id, b.id, b.stopToken!) },
-            ])
-          }
-          className="h-8 max-w-[240px] flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 active:bg-accent"
-        >
-          <ActivityIndicator size="small" />
-          <Text className="shrink text-xs text-muted-foreground" numberOfLines={1}>
-            {b.label || t('Background task')}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
-  )
-}
 
 function menu(agent: Agent, others: Agent[], subCount: number): void {
   const s = session()
@@ -129,6 +85,7 @@ export default function Chat() {
   const running = agent ? isRunning(agent) : false
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const display = useToolDisplay()
+  const background = useCSSVariable('--color-background')
 
   // On screen: its timeline loaded and kept live, its attention cleared, its sub-agents and background work known.
   useFocusEffect(
@@ -162,6 +119,11 @@ export default function Chat() {
     <View className="flex-1 bg-background">
       <Stack.Screen
         options={{
+          // A header of its own colour: see-through, the conversation scrolled under the title and the buttons
+          // (the inverted list never tells the header it is scrolled under it, so no blur comes either).
+          headerTransparent: false,
+          headerShadowVisible: false,
+          headerStyle: typeof background === 'string' ? { backgroundColor: background } : undefined,
           headerTitle: () => (
             <View className="max-w-[230px] items-center">
               <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
@@ -207,7 +169,6 @@ export default function Chat() {
         />
       )}
       <KeyboardStickyView offset={{ opened: insets.bottom }}>
-        <Tracks agent={agent} />
         {agent.pending[0] && <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />}
         <Composer agent={agent} bottom={insets.bottom + 6} />
       </KeyboardStickyView>
