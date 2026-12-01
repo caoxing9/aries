@@ -374,15 +374,31 @@ function HostLine() {
 
 const MODE_TITLE: Record<SidebarMode, string> = { project: 'Projects', agent: 'Conversations by agent', list: 'Recents' }
 
-/** The heading over the lists: what they are grouped by, the menu that organizes them, and Add project. */
-function ProjectsHeading() {
+/**
+ * The heading over the lists: what they are grouped by, the menu that
+ * organizes them, and New conversation. Grouped by project, as Claude's, it
+ * has no title: only those two buttons, at the right, shown while the
+ * pointer is over the list (or one has the focus, or its menu is open), in
+ * a low strip; always shown when there is nothing yet.
+ */
+function ProjectsHeading({ always = false }: { always?: boolean }) {
   const organize = useLayout((l) => l.organize)
+  const bare = organize.mode === 'project'
   return (
-    <div className="mx-2 mb-0.5 flex h-8 shrink-0 items-center gap-0 pr-1 pl-2">
-      <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
+    <div
+      className={cn(
+        'mx-2 mb-0.5 flex shrink-0 items-center gap-0 pr-1 pl-2',
+        bare ? 'h-6' : 'h-8',
+        bare &&
+          !always &&
+          '[&>*]:opacity-0 [&>*]:transition-opacity group-hover/list:[&>*]:opacity-100 focus-within:[&>*]:opacity-100 has-[[data-state=open]]:[&>*]:opacity-100',
+      )}
+      data-testid="projects-heading"
+    >
+      {bare ? <span className="flex-1" /> : <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>}
       <OrganizeMenu organize={organize} />
       {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
-      {organize.mode === 'project' && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
+      {bare && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
     </div>
   )
 }
@@ -475,7 +491,7 @@ function ProjectList() {
   if (nothing) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <ProjectsHeading />
+        <ProjectsHeading always />
         <ServiceStatus />
       </div>
     )
@@ -485,7 +501,7 @@ function ProjectList() {
   const order = projects.map((p) => p.project!.id)
   const pinnedByConversation = organize.mode === 'project' ? [] : pinnedConversations(all, organize)
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="project-list" data-organize={organize.mode}>
+    <div className="group/list scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="project-list" data-organize={organize.mode}>
       {organize.mode === 'project' && pinned && <PinnedGroup group={pinned} folded={collapsed.includes('pinned')} badges={badges} agents={lists.agents} />}
       {organize.mode !== 'project' && pinnedByConversation.length > 0 && (
         <ConversationSection group={{ key: 'pinned', title: 'Pinned', agents: pinnedByConversation }} folded={collapsed.includes('pinned')} badges={badges} />
