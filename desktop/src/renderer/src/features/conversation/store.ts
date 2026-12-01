@@ -554,7 +554,11 @@ export async function rewind(agentId: string, messageId: string, mode: RewindMod
  * back to before it (the files stay as they are) and its words, pictures
  * and all, stand in the composer to be changed and sent.
  */
-export async function editFrom(agent: Agent, item: Extract<Item, { kind: 'user' }>, setText: (text: string) => void): Promise<void> {
+export async function editFrom(
+  agent: Agent,
+  item: Extract<Item, { kind: 'user' }>,
+  putBack: (message: { text: string; images: ImageInput[]; attachments: Json[] }) => void,
+): Promise<void> {
   if (!item.messageId) return
   if (isRunning(agent)) {
     notify(t('The agent is working: stop it first'))
@@ -563,17 +567,13 @@ export async function editFrom(agent: Agent, item: Extract<Item, { kind: 'user' 
   if (!(await rewind(agent.id, item.messageId, 'conversation'))) return
   const sent = sentOf(item)
   const names = sent?.imageNames ?? []
-  const text = names.length && item.text.trim() === names.map((n) => `[${n}]`).join(' ') ? '' : item.text
-  setText(text)
-  if (sent?.images.length) {
-    putAttachments(
-      agent.id,
-      sent.images.map((url, i) => {
-        const mime = /^data:([^;]+);/.exec(url)?.[1] ?? 'image/png'
-        return { id: crypto.randomUUID(), kind: 'image' as const, name: names[i] ?? 'image.png', mime, data: url.slice(url.indexOf(',') + 1), url }
-      }),
-    )
-  }
+  // Its words with its pictures where their `[name]` stood, as it was sent (the text set first and
+  // the pictures after raced: the pictures' chips took the place of the words).
+  const images = (sent?.images ?? []).map((url, i) => {
+    const mime = /^data:([^;]+);/.exec(url)?.[1] ?? 'image/png'
+    return { name: names[i] ?? 'image.png', mime, data: url.slice(url.indexOf(',') + 1) }
+  })
+  putBack({ text: item.text, images, attachments: [] })
 }
 
 /** The conversation, as a file a new agent in the same workspace is given to read. */

@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "sophon-service"
-version = "0.2.108"
+version = "0.2.109"
 dependencies = [
  "base64",
  "cap-std",

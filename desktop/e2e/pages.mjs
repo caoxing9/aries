@@ -246,8 +246,9 @@ try {
   await aside.getByText('old-proj').first().waitFor()
 
   step('projects')
-  // From the new conversation page: the project chip's New project folder… (the projects' + opens that page).
-  await aside.getByRole('button', { name: 'New conversation', exact: true }).click()
+  // From the new conversation page (⌘N): the project chip's New project folder….
+  await page.keyboard.press('Meta+n')
+  await page.getByTestId('new-workspace').waitFor()
   await page.getByTestId('project-picker').click()
   await page.getByRole('menuitem', { name: 'New project folder…' }).click()
   await page.getByRole('dialog').getByRole('radio', { name: 'New folder' }).waitFor()

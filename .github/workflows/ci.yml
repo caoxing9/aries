@@ -121,7 +121,7 @@ jobs:
       - run: npx electron-vite build
       - name: e2e
         run: |
-          for t in smoke conversation review terminal pages shell upgrade parity-frame parity-timeline parity-composer parity-pages parity-pages-automations parity-pages-plugins parity-pages-dialogs parity-explorer sidebar-organize panes; do
+          for t in smoke conversation review terminal pages shell upgrade parity-frame parity-timeline parity-composer parity-pages parity-pages-automations parity-pages-plugins parity-pages-dialogs parity-explorer sidebar-organize panes new-workspace-branch; do
             echo "::group::$t"
             node "e2e/$t.mjs"
             echo "::endgroup::"

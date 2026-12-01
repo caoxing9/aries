@@ -326,6 +326,20 @@ impl Host {
         Ok(self.timelines.get_mut(&key).unwrap())
     }
 
+    /// What the agent `call` started by `agent` (a Claude Code one) said,
+    /// by Claude Code's own record of it; `None` when it keeps none.
+    fn claude_subagent(&self, agent: &str, call: &str) -> Option<Vec<Value>> {
+        let record = self.state.agents.get(agent)?;
+        let session = record.pointer("/persistence/sessionId")?.as_str()?;
+        let provider = record["provider"].as_str()?;
+        let config = crate::config::read(&self.home).ok()?;
+        let settings = &config["providers"][provider];
+        if provider::family(provider, settings)? != "claude" {
+            return None;
+        }
+        crate::history::claude_subagent(settings, session, call).filter(|items| !items.is_empty())
+    }
+
     /// Adds what is `known` of an agent `agent` started to what was,
     /// and tells clients.
     fn subagent(&mut self, agent: &str, known: &Value) {
@@ -1575,8 +1589,17 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 text(request, "parentAgentId")?,
                 text(request, "subagentId")?,
             );
-            let page = host.subtimeline(parent, started)?.page(started, request);
-            json!({"parentAgentId":parent,"subagentId":started,"rows":page["entries"],"hasOlder":page["hasOlder"]})
+            // Claude Code's own record of the agent, when it keeps one: complete, and the only one
+            // of an agent in the background (its words do not come back with the session's).
+            if let Some(items) = host.claude_subagent(parent, started) {
+                let limit = request["limit"].as_u64().unwrap_or(300).clamp(1, 1000) as usize;
+                let from = items.len().saturating_sub(limit);
+                let rows: Vec<Value> = items[from..].iter().map(|item| json!({"item":item})).collect();
+                json!({"parentAgentId":parent,"subagentId":started,"rows":rows,"hasOlder":from > 0})
+            } else {
+                let page = host.subtimeline(parent, started)?.page(started, request);
+                json!({"parentAgentId":parent,"subagentId":started,"rows":page["entries"],"hasOlder":page["hasOlder"]})
+            }
         }
         "list_provider_features_request" => json!({"provider":request["provider"],"features":[]}),
         // The app says whether it is in front, every half minute while it

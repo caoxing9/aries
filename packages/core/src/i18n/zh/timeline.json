@@ -10,5 +10,6 @@
   "Rewind failed": "回退失败",
   "Tool calls: Full": "工具调用：完整",
   "Tool calls: Quiet": "工具调用：精简",
-  "Open in the editor": "在编辑器中打开"
+  "Open in the editor": "在编辑器中打开",
+  "{} background tasks": "{} 个后台任务"
 }
