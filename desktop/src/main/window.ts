@@ -87,7 +87,11 @@ export function createMainWindow(): BrowserWindow {
 
   window.once('ready-to-show', () => {
     if (bounds.maximized) window.maximize()
-    window.show()
+    // Under the e2e harness the window shows without taking the keyboard:
+    // what the person at the Mac types meanwhile goes on going to their own
+    // window, not into a test's (the tests type through the page).
+    if (process.env.SOPHON_E2E) window.showInactive()
+    else window.show()
     if (bounds.fullScreen) window.setFullScreen(true)
   })
 
@@ -178,6 +182,10 @@ export function showMainWindow(): BrowserWindow {
   // A new one shows itself once it has something to show.
   if (!window) return createMainWindow()
   if (window.isMinimized()) window.restore()
+  if (process.env.SOPHON_E2E) {
+    window.showInactive()
+    return window
+  }
   window.show()
   window.focus()
   return window

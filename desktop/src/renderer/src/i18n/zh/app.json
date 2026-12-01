@@ -7,6 +7,8 @@
  "Could not reach the service": "无法连接到服务",
  "Date created": "创建时间",
  "Delete section": "删除分组",
+ "Import {} session": "导入 {} 个会话",
+ "Import {} sessions": "导入 {} 个会话",
  "In one list": "单一列表",
  "Its conversations go back to where they were": "其中的对话会回到原来的位置",
  "Last updated": "最近更新",
@@ -23,5 +25,7 @@
  "The connection to the service closed": "与服务的连接已断开",
  "The service refused": "服务拒绝了请求",
  "The service refused this client": "服务拒绝了此客户端",
+ "This computer": "这台电脑",
+ "Work in an isolated copy of the repository": "在仓库的独立副本中工作",
  "{} timed out": "{} 超时"
 }

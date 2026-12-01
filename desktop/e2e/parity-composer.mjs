@@ -60,7 +60,7 @@ for (const lang of langs) {
 
     await step('the new workspace and its composer', async () => {
       await box().waitFor()
-      await page.getByText(L('What should we work on?')).waitFor()
+      await page.getByTestId('start-projects').waitFor()
       await page.waitForTimeout(400)
       await shot('new-workspace')
       // The placeholder, NSH's words.
