@@ -155,7 +155,7 @@ async function pass(lang) {
     // A prompt link: a draft in the open workspace, never sent.
     await app.evaluate(({ app }) => app.emit('open-url', { preventDefault() {} }, 'sophon://prompt?text=Summarize%20the%20README&workspace=nope'))
     await page.getByText(T('Opened a prompt link as a draft. Review it, then send', '已把提示词链接打开为草稿，请检查后再发送')).waitFor()
-    check((await page.locator('main textarea').first().inputValue()) === 'Summarize the README', 'a prompt link opens as a draft, not sent')
+    check((await page.getByRole('textbox', { name: T('Message', '消息') }).first().innerText()).trim() === 'Summarize the README', 'a prompt link opens as a draft, not sent')
     await shot('19-prompt-link')
 
     // ⌘Q asks twice: the first press shows the hint.
