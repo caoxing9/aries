@@ -58,7 +58,7 @@ describe('moveEarlierData', () => {
     put(join(home, '.sophon-antigravity-work', 'antigravity-acp', 'sophon-models.json'), '{}')
 
     const stopped: string[] = []
-    const moved = moveEarlierData({ home, appData, packaged: true, stop: (h) => stopped.push(h), git: gitRunner })
+    const moved = moveEarlierData({ home, appData, data: true, packaged: true, stop: (h) => stopped.push(h), git: gitRunner })
 
     const now = join(home, '.aries')
     const newService = join(now, 'service')
@@ -95,7 +95,7 @@ describe('moveEarlierData', () => {
     expect(existsSync(join(home, '.sophon-antigravity-work', 'antigravity-acp', 'aries-models.json'))).toBe(true)
 
     // Once: a second start finds nothing to do.
-    expect(moveEarlierData({ home, appData, packaged: true, stop: (h) => stopped.push(h), git: gitRunner })).toEqual([])
+    expect(moveEarlierData({ home, appData, data: true, packaged: true, stop: (h) => stopped.push(h), git: gitRunner })).toEqual([])
     expect(stopped).toHaveLength(2)
   })
 
@@ -104,7 +104,7 @@ describe('moveEarlierData', () => {
     const now = join(home, '.aries')
     put(join(now, 'moving'), '')
     put(join(now, 'service', 'state.json'), JSON.stringify({ cwd: join(home, '.sophon', 'service', 'worktrees', 'w') }))
-    moveEarlierData({ home, appData: join(home, 'app'), packaged: true, stop: () => {}, git: () => {} })
+    moveEarlierData({ home, appData: join(home, 'app'), data: true, packaged: true, stop: () => {}, git: () => {} })
     expect(readFileSync(join(now, 'service', 'state.json'), 'utf8')).toContain(join(now, 'service', 'worktrees', 'w'))
     expect(existsSync(join(now, 'moving'))).toBe(false)
   })
@@ -113,7 +113,7 @@ describe('moveEarlierData', () => {
     const home = scratch()
     put(join(home, '.sophon', 'hosts.json'), '{}')
     put(join(home, '.aries', 'hosts.json'), '{}')
-    expect(moveEarlierData({ home, appData: join(home, 'app'), packaged: true, stop: () => {}, git: () => {} })).toEqual([])
+    expect(moveEarlierData({ home, appData: join(home, 'app'), data: true, packaged: true, stop: () => {}, git: () => {} })).toEqual([])
     expect(existsSync(join(home, '.sophon', 'hosts.json'))).toBe(true)
   })
 })

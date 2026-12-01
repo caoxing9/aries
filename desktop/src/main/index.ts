@@ -17,7 +17,7 @@ import { registerComposer } from './composer'
 import { hostEndpoint, startHosts } from './bridge'
 import { gitRunner, moveEarlierData, renameBundle } from './migrate'
 import { stopNow } from './service'
-import { setUpUpdates } from './updates'
+import { setUpUpdates, updateState } from './updates'
 import { createMainWindow, mainWindow, setPageZoom, showMainWindow, windowState } from './window'
 import './claude'
 import './usage'
@@ -40,15 +40,22 @@ if (process.env.ARIES_USER_DATA) {
   app.setPath('userData', join(app.getPath('appData'), app.isPackaged ? 'dev.aries.desktop' : 'dev.aries.desktop.dev'))
 }
 
-// Aries was Sophon before 0.2.110: the bundle moves to its name and opens
-// again from there, then the data kept under the old name moves (once).
-const relaunching = app.isPackaged && process.platform === 'darwin' ? renameBundle(process.execPath) : null
-if (relaunching) {
-  app.relaunch({ execPath: join(relaunching, 'Contents', 'MacOS', 'Aries'), args: process.argv.slice(1) })
-  app.exit(0)
-} else if (!['ARIES_SERVICE_HOME', 'ARIES_DATA_DIR', 'ARIES_USER_DATA', 'ARIES_E2E'].some((name) => process.env[name])) {
+// Aries was Sophon before 0.2.110: the data kept under the old name moves
+// (once; Sophon.app takes its name as it quits, see start()).
+if (!process.env.ARIES_E2E) {
+  // From HOME, as the service's folders are (Electron's appData is the
+  // account's whatever HOME says): a run with a HOME of its own moves only
+  // what is in it.
+  const own = (name: string): boolean => !!process.env[name]
   try {
-    const moved = moveEarlierData({ home: homedir(), appData: app.getPath('appData'), packaged: app.isPackaged, stop: stopNow, git: gitRunner })
+    const moved = moveEarlierData({
+      home: homedir(),
+      appData: own('ARIES_USER_DATA') ? null : join(homedir(), 'Library', 'Application Support'),
+      data: !own('ARIES_SERVICE_HOME') && !own('ARIES_DATA_DIR'),
+      packaged: app.isPackaged,
+      stop: stopNow,
+      git: gitRunner,
+    })
     for (const line of moved) console.info(`Moved ${line}`)
   } catch (error) {
     console.error('Could not move what Sophon kept', error)
@@ -56,9 +63,7 @@ if (relaunching) {
 }
 
 // One Aries at a time: a second one hands its links to the first and quits.
-if (relaunching) {
-  // Opening again from Aries.app.
-} else if (!app.requestSingleInstanceLock()) {
+if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_event, argv) => {
@@ -69,6 +74,14 @@ if (relaunching) {
 }
 
 function start(): void {
+  // Sophon.app → Aries.app as it quits: not while it runs from there, not
+  // when an update downloaded goes in as it quits (where the app is), and
+  // only this instance (a second one quits at once).
+  if (app.isPackaged && process.platform === 'darwin') {
+    app.on('will-quit', () => {
+      if (updateState().status !== 'ready') renameBundle(process.execPath)
+    })
+  }
   setUpFrame()
   setUpLinks()
   registerFileScheme()

@@ -2,8 +2,9 @@
 // that, it moves what it kept under the old name, once:
 //
 // - the app itself, `Sophon.app` → `Aries.app` beside it (an update
-//   replaces the bundle where it is, under the name it had), then opens
-//   again from there;
+//   replaces the bundle where it is, under the name it had), as it quits:
+//   it cannot open again from the new name (Electron's relaunch looks for
+//   the bundle where it was);
 // - its page's data, `Application Support/dev.sophon.desktop` →
 //   `dev.aries.desktop`;
 // - `~/.sophon` → `~/.aries`, its services stopped first: then the paths
@@ -11,9 +12,10 @@
 //   Code's records of them (kept by folder), the agents' labels, the
 //   plugins' manifests and the Antigravity sign-ins follow.
 //
-// Not when a run names its own folders (ARIES_SERVICE_HOME, ARIES_DATA_DIR,
-// ARIES_USER_DATA, the e2e harness). Every step can run again: a move cut
-// short (`moving`, in the new folder) is finished at the next start.
+// Not what a run names folders of its own for (ARIES_USER_DATA: the page's;
+// ARIES_SERVICE_HOME, ARIES_DATA_DIR: the rest), nor under the e2e harness.
+// Every step can run again: a move cut short (`moving`, in the new folder)
+// is finished at the next start.
 // To be deleted once no one runs a version before 0.2.110.
 
 import { spawnSync } from 'node:child_process'
@@ -28,8 +30,10 @@ const MOVING = 'moving'
 export interface Places {
   /** The person's home folder. */
   home: string
-  /** `~/Library/Application Support`. */
-  appData: string
+  /** `~/Library/Application Support`; null: the page's data is not moved. */
+  appData: string | null
+  /** Whether `~/.sophon` is moved. */
+  data: boolean
   /** A packaged app (its page's data folder has no `.dev`). */
   packaged: boolean
   /** Stops the service of an old home, if it runs. */
@@ -41,14 +45,17 @@ export interface Places {
 /** Moves the page's data and `~/.sophon`; what it did, for the log. */
 export function moveEarlierData(p: Places): string[] {
   const done: string[] = []
-  const suffix = p.packaged ? '' : '.dev'
-  const oldPage = join(p.appData, `dev.${OLD}.desktop${suffix}`)
-  const newPage = join(p.appData, `dev.${NEW}.desktop${suffix}`)
-  if (existsSync(oldPage) && !existsSync(newPage)) {
-    renameSync(oldPage, newPage)
-    done.push(`${oldPage} → ${newPage}`)
+  if (p.appData) {
+    const suffix = p.packaged ? '' : '.dev'
+    const oldPage = join(p.appData, `dev.${OLD}.desktop${suffix}`)
+    const newPage = join(p.appData, `dev.${NEW}.desktop${suffix}`)
+    if (existsSync(oldPage) && !existsSync(newPage)) {
+      renameSync(oldPage, newPage)
+      done.push(`${oldPage} → ${newPage}`)
+    }
+    rmSync(join(newPage, `${OLD}-mcp.mjs`), { force: true })
   }
-  rmSync(join(newPage, `${OLD}-mcp.mjs`), { force: true })
+  if (!p.data) return done
 
   const oldData = join(p.home, `.${OLD}`)
   const newData = join(p.home, `.${NEW}`)
