@@ -40,8 +40,6 @@ export interface Settings {
   notifyApproval: boolean
   /** The system's sound with them. */
   notifySound: boolean
-  /** How the conversation shows tool calls: each step, or folded into one line. */
-  toolDisplay: 'stream' | 'quiet'
   colorTheme: ColorTheme
   /** Tighter rows and gaps. */
   compact: boolean
@@ -60,8 +58,10 @@ export interface Settings {
   diffLayout: 'split' | 'unified'
   /** The UI's language: the system's, English or Chinese. */
   language: Lang
-  /** Where links in replies open; `null`: asked the first time (Settings › General). */
-  linkOpen: LinkOpen | null
+  /** How the conversation shows the agent's work (the NSH app's `toolCalls`): one line a turn, or each step as it happens. */
+  toolCalls: 'quiet' | 'stream'
+  /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
+  linkOpen: 'ask' | 'sophon' | 'system'
   /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too (`src/awake.rs`). */
   keepAwake: 'off' | 'on' | 'display'
   /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
@@ -83,7 +83,6 @@ export const defaultSettings: Settings = {
   notifyFinished: 'away',
   notifyApproval: true,
   notifySound: true,
-  toolDisplay: 'stream',
   colorTheme: { preset: '', background: null, accent: null },
   compact: false,
   contentWidth: 'standard',
@@ -94,7 +93,8 @@ export const defaultSettings: Settings = {
   appearance: 'system',
   diffLayout: 'unified',
   language: 'auto',
-  linkOpen: null,
+  toolCalls: 'quiet',
+  linkOpen: 'ask',
   keepAwake: 'on',
   numberShortcuts: true,
   fontFamily: '',

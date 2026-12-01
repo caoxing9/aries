@@ -1,24 +1,23 @@
 // The pages' dialogs, as the NSH app's modals (`src/ui/shared/modals.rs`):
 // shadcn's dialog around a column as wide as each says (a title, what it
-// holds, Cancel and its own button at the foot). Reporting an issue, where
-// links open, an update's changes, a workspace's labels, importing projects,
-// renaming a project, and another computer's folders.
+// holds, Cancel and its own button at the foot). An update's changes,
+// importing projects, renaming a project, and another computer's folders.
+// (Reporting an issue and a workspace's labels are the frame's,
+// `features/shell`; where links open, the timeline's.)
 
-import { Check, ChevronDown, ChevronRight, Download, ExternalLink, Folder, FolderPlus, Plus, RotateCw, ArrowUp } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, ExternalLink, Folder, FolderPlus, RotateCw, ArrowUp } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { isZh, plural, t, tf } from '@/i18n'
+import { plural, t, tf } from '@/i18n'
 import { folderName } from '@/lib/model'
 import { cn } from '@/lib/utils'
-import { client, failed, useApp } from '@/store/app'
-import { type LinkOpen, updateSettings, useSettings } from '@/store/settings'
-import { Input, Segmented, Spinner, Switch, Textarea } from '@/components/blocks'
+import { client, useApp } from '@/store/app'
+import { Input, Spinner } from '@/components/blocks'
 import { Markdown } from '../timeline/Markdown'
 import { useHosts } from '../hosts/store'
-import { closeDialog, openDialog, useDialog } from './dialogStore'
-import { fileIssue, type IssueKind, issueUrl, type Report } from './feedback'
+import { closeDialog, useDialog } from './dialogStore'
 import { importSessions, useImporting } from './Import'
 import { renameProject } from './Projects'
 import { agoLong, importGroups } from './dialogLib'
@@ -87,182 +86,6 @@ export function hostHome(): string {
 }
 
 // ---------------------------------------------------------------------------
-// Report an issue
-
-function issueEnvironment(version: string): [string, string][] {
-  const { conn, agents } = useApp.getState()
-  const platform = window.sophon?.platform === 'darwin' ? 'macos' : (window.sophon?.platform ?? 'unknown')
-  const env: [string, string][] = [
-    ['Sophon', version],
-    ['System', platform],
-  ]
-  if (conn.status === 'open') {
-    env.push(['Service', conn.version ?? ''])
-    env.push(['Computer', onThisMac() ? 'this Mac' : 'another computer'])
-  }
-  const view = useApp.getState().view
-  const agent = view.kind === 'workspace' && view.agentId ? agents[view.agentId] : undefined
-  if (agent) env.push(['Agent', `${agent.provider}${agent.model ? ` · ${agent.model}` : ''}`])
-  env.push(['Language', isZh() ? 'zh' : 'en'])
-  return env
-}
-
-function ReportIssueDialog() {
-  const [kind, setKind] = useState<IssueKind>('bug')
-  const [title, setTitle] = useState('')
-  const [what, setWhat] = useState('')
-  const [steps, setSteps] = useState('')
-  const [expected, setExpected] = useState('')
-  const [withEnv, setWithEnv] = useState(true)
-  const [sending, setSending] = useState(false)
-  const [filed, setFiled] = useState<{ ok: true; url: string } | { ok: false; reason: string } | null>(null)
-  const [version, setVersion] = useState('')
-  useEffect(() => {
-    void window.sophon?.appInfo?.().then((a) => setVersion(a.version))
-  }, [])
-
-  const report = (): Report => ({ title, what, steps, expected, environment: withEnv ? issueEnvironment(version) : undefined })
-  const empty = !title.trim() && !what.trim()
-  const submit = async () => {
-    if (sending) return
-    setSending(true)
-    setFiled(null)
-    const result = await fileIssue(kind, report())
-    setSending(false)
-    setFiled(result)
-  }
-  const area = (value: string, set: (v: string) => void, placeholder: string, h: number) => (
-    <Textarea value={value} onChange={(e) => set(e.target.value)} placeholder={placeholder} className="resize-none" style={{ height: h, minHeight: h }} />
-  )
-  const why =
-    filed && !filed.ok
-      ? filed.reason === 'RateLimited'
-        ? t('Too many reports from here just now: try again in a while, or open it in GitHub')
-        : filed.reason === 'BadRequest'
-          ? t('The report needs a title and what happened, and must not be too long')
-          : t('It could not be sent now: try again, or open it in GitHub')
-      : null
-
-  return (
-    <Sheet title={t('Report an issue')} width={520}>
-      <Segmented<IssueKind>
-        value={kind}
-        onChange={setKind}
-        className="self-start"
-        options={[
-          { id: 'bug', label: t('Bug') },
-          { id: 'feature', label: t('Feature') },
-          { id: 'question', label: t('Question') },
-        ]}
-      />
-      <Input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('Title, in a line')} />
-      {kind === 'bug' && (
-        <div className="flex flex-col gap-3">
-          {area(what, setWhat, t('What happened'), 84)}
-          {area(steps, setSteps, t('Steps to make it happen again'), 64)}
-          {area(expected, setExpected, t('What you expected'), 48)}
-        </div>
-      )}
-      {kind === 'feature' && (
-        <div className="flex flex-col gap-3">
-          {area(what, setWhat, t('What it would do'), 84)}
-          {area(steps, setSteps, t('Why you want it'), 64)}
-        </div>
-      )}
-      {kind === 'question' && area(what, setWhat, t('Your question'), 120)}
-      <label className="flex items-center gap-3">
-        <Switch checked={withEnv} onCheckedChange={setWithEnv} />
-        <span className="flex-1 text-[13px] text-muted-foreground">{t("Include Sophon's and the service's versions and the system (nothing of yours)")}</span>
-      </label>
-      {filed?.ok ? (
-        <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-success">{t('Submitted. Thank you! It is a public issue on GitHub now')}</p>
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => void window.sophon.openExternal(filed.url)}>
-              <ExternalLink />
-              {t('View the issue')}
-            </Button>
-            <Button onClick={closeDialog}>{t('Done')}</Button>
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {why && <p className="text-[13px] text-destructive">{why}</p>}
-          <p className="text-[13px] text-muted-foreground/70">{t("Submitted as a public GitHub issue for Sophon's developers: no account needed")}</p>
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={closeDialog}>
-              {t('Cancel')}
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={empty}
-              onClick={() => {
-                void window.sophon.openExternal(issueUrl(kind, report()))
-                closeDialog()
-              }}
-            >
-              <ExternalLink />
-              {t('Open in GitHub')}
-            </Button>
-            <Button disabled={empty || sending} onClick={() => void submit()}>
-              {sending && <Spinner className="size-3.5 text-primary-foreground" />}
-              {t('Submit')}
-            </Button>
-          </div>
-        </div>
-      )}
-    </Sheet>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Where links open
-
-/** Opens `url` beside the conversation, for whoever shows web pages there; `true` when one took it. */
-function openBeside(url: string): boolean {
-  const event = new CustomEvent('sophon:open-link', { detail: url, cancelable: true })
-  window.dispatchEvent(event)
-  return event.defaultPrevented
-}
-
-/**
- * A web link pressed in a reply: where Settings says (beside the
- * conversation, or the default browser), asked the first time.
- * `system` (⌘-pressed): the default browser, whatever was chosen.
- */
-export function openWebLink(url: string, system = false): void {
-  const choice = useSettings.getState().linkOpen
-  if (system || choice === 'system') {
-    void window.sophon.openExternal(url)
-  } else if (choice === 'sophon') {
-    if (!openBeside(url)) void window.sophon.openExternal(url)
-  } else {
-    openDialog({ kind: 'openLink', url })
-  }
-}
-
-function OpenLinkDialog({ url }: { url: string }) {
-  const choose = (to: LinkOpen) => {
-    closeDialog()
-    updateSettings({ linkOpen: to })
-    openWebLink(url)
-  }
-  return (
-    <Sheet title={t('Where should links open?')}>
-      <p className="text-[14px] leading-5 text-muted-foreground">
-        {t('Links in replies can open beside the conversation, or in your default browser. You can change this in Settings.')}
-      </p>
-      <div className="flex justify-end gap-2">
-        <Button variant="secondary" onClick={() => choose('system')}>
-          {t('Default browser')}
-        </Button>
-        <Button onClick={() => choose('sophon')}>{t('In Sophon')}</Button>
-      </div>
-    </Sheet>
-  )
-}
-
-// ---------------------------------------------------------------------------
 // An update
 
 function UpdateDialog() {
@@ -314,110 +137,6 @@ function UpdateDialog() {
         </div>
       </DialogContent>
     </Dialog>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Labels
-
-export const LABEL_COLORS = ['violet', 'sky', 'emerald', 'orange', 'pink', 'indigo', 'teal', 'red', 'amber', 'blue'] as const
-const TONES: Record<string, string> = {
-  sky: '#0ea5e9',
-  emerald: '#10b981',
-  orange: '#f97316',
-  pink: '#ec4899',
-  indigo: '#6366f1',
-  teal: '#14b8a6',
-  red: '#ef4444',
-  amber: '#f59e0b',
-  blue: '#3b82f6',
-  violet: '#8b5cf6',
-}
-export const labelTone = (color: string): string => TONES[color] ?? TONES.violet
-
-function LabelsDialog({ workspaceId }: { workspaceId: string }) {
-  const assigned = useApp((s) => s.workspaces[workspaceId]?.labels) ?? []
-  const [catalog, setCatalog] = useState<[string, string][]>([])
-  const [name, setName] = useState('')
-  const [color, setColor] = useState('violet')
-  const load = () =>
-    client
-      .request('workspace.label.list.request', {})
-      .then((p) => {
-        const list = Array.isArray(p.labels) ? (p.labels as Record<string, unknown>[]) : []
-        setCatalog(list.filter((l) => typeof l.name === 'string').map((l) => [l.name as string, typeof l.color === 'string' ? l.color : 'violet']))
-      })
-      .catch(() => {})
-  useEffect(() => {
-    void load()
-  }, [])
-  const set = (label: string, c: string, on: boolean) => {
-    // Shown at once; the service's workspace update agrees.
-    useApp.setState((s) => {
-      const w = s.workspaces[workspaceId]
-      if (!w) return s
-      const labels = (w.labels ?? []).filter((l) => l !== label)
-      return { workspaces: { ...s.workspaces, [workspaceId]: { ...w, labels: on ? [...labels, label] : labels } } }
-    })
-    client
-      .request('workspace.label.assignment.set.request', { workspaceId, label: { name: label, color: c }, assigned: on })
-      .then(() => load())
-      .catch(failed('Could not label the workspace'))
-  }
-  return (
-    <Sheet title={t('Labels')}>
-      {catalog.length === 0 ? (
-        <Hint>{t('No labels yet; create one below')}</Hint>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {catalog.map(([n, c]) => {
-            const on = assigned.includes(n)
-            return (
-              <button
-                key={n}
-                type="button"
-                aria-pressed={on}
-                onClick={() => set(n, c, !on)}
-                className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors',
-                  on ? 'border-foreground/30 bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60',
-                )}
-              >
-                {on && <Check className="size-3.5" />}
-                {n}
-                <span className="size-2 rounded-full" style={{ background: labelTone(c) }} />
-              </button>
-            )
-          })}
-        </div>
-      )}
-      <div className="text-[12px] font-medium text-muted-foreground">{t('New label')}</div>
-      <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Label name')} />
-      <div className="flex gap-1.5">
-        {LABEL_COLORS.map((c) => (
-          <button
-            key={c}
-            type="button"
-            aria-label={c}
-            onClick={() => setColor(c)}
-            className="size-5 rounded-full border-2 hover:opacity-70"
-            style={{ background: labelTone(c), borderColor: color === c ? 'var(--foreground)' : labelTone(c) }}
-          />
-        ))}
-      </div>
-      <Actions>
-        <Button
-          disabled={!name.trim()}
-          onClick={() => {
-            set(name.trim(), color, true)
-            setName('')
-          }}
-        >
-          <Plus />
-          {t('Add label')}
-        </Button>
-      </Actions>
-    </Sheet>
   )
 }
 
@@ -720,14 +439,8 @@ export function PageDialogs() {
   const dialog = useDialog((s) => s.dialog)
   if (!dialog) return null
   switch (dialog.kind) {
-    case 'report':
-      return <ReportIssueDialog />
-    case 'openLink':
-      return <OpenLinkDialog url={dialog.url} />
     case 'update':
       return <UpdateDialog />
-    case 'labels':
-      return <LabelsDialog workspaceId={dialog.workspaceId} />
     case 'importProjects':
       return <ImportProjectsDialog />
     case 'renameProject':

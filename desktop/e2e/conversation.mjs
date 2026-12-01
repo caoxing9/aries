@@ -99,12 +99,13 @@ try {
     const draft = page.getByPlaceholder('What should the agent do?')
     await draft.fill('Delegate a survey of this folder.')
     await draft.press('Enter')
-    await until(page.getByRole('button', { name: /Agent\s*Survey the folder/ }))
+    await until(page.getByTestId('live-row'))
     await page.waitForTimeout(300)
     await shot('sub-agent-running')
     await idle()
-    // The sub-agent's call opens to its conversation.
-    await page.getByRole('button', { name: /Agent\s*Survey the folder/ }).first().click()
+    // The turn's work, one line once done: opened, the sub-agent's call opens to its conversation.
+    await page.getByRole('button', { name: /ran 1 agent/i }).first().click()
+    await page.getByRole('button', { name: /Subagent\s*Survey the folder/ }).first().click()
     await page.getByRole('button', { name: /Open conversation/ }).click()
     await page.locator('[data-testid=subagent-view]').getByText(/README\.md is the only file/).waitFor({ timeout: 30_000 })
     await shot('sub-agent-view')
@@ -193,16 +194,17 @@ try {
     const find = page.getByRole('textbox', { name: 'Find in conversation' })
     await find.waitFor()
     await find.fill('lighthouse')
-    await page.locator('[data-testid=find]').getByText(/of 14/).waitFor()
+    await page.locator('[data-testid=find]').getByText(/\/ 14/).waitFor()
     await find.press('Enter')
     await find.press('Enter')
     await page.waitForTimeout(500)
     await shot('find')
     await find.press('Escape')
-    await page.locator('[data-testid=outline]').hover()
-    await page.getByText(/Your prompts/).waitFor()
+    // The turns' rail down the left: a tick per message, its card under the pointer.
+    await page.getByTestId('turn-rail').getByRole('button', { name: /Delegate a survey/ }).hover()
+    await page.waitForTimeout(300)
     await shot('outline')
-    await page.getByTestId('outline').getByRole('button', { name: /Delegate a survey/ }).click()
+    await page.getByTestId('turn-rail').getByRole('button', { name: /Delegate a survey/ }).click()
     await page.waitForTimeout(700)
     await page.mouse.move(400, 400)
   })
@@ -221,10 +223,10 @@ try {
 
   await step('rewind, edit and fork', async () => {
     const last = page.locator('[data-prompt]').filter({ hasText: 'Run the watcher' }).last()
-    await last.hover()
+    await last.locator('.selectable').first().hover()
     await page.waitForTimeout(250)
     await shot('message-actions')
-    await last.getByRole('button', { name: 'Rewind' }).click()
+    await last.getByRole('button', { name: 'Message actions' }).click()
     await page.getByRole('menuitem', { name: /Conversation only/ }).waitFor()
     await shot('rewind-menu')
     await page.getByRole('menuitem', { name: /Conversation only/ }).click()
@@ -232,7 +234,7 @@ try {
     await page.locator('[data-prompt]').filter({ hasText: 'Run the watcher' }).waitFor({ state: 'detached', timeout: 30_000 })
     // Edit: the message back in the composer, the conversation before it.
     const story = page.locator('[data-prompt]').filter({ hasText: 'long story' }).last()
-    await story.hover()
+    await story.locator('.selectable').first().hover()
     await story.getByRole('button', { name: 'Edit message' }).click()
     await page.waitForFunction(
       () => document.querySelector('textarea[aria-label="Message"]')?.value.includes('long story'),
@@ -242,10 +244,10 @@ try {
     await shot('edit-from-here')
     await composer().fill('')
     // Fork: a new conversation that has this one to read.
-    const reply = page.locator('.group').filter({ hasText: 'What is here' }).last()
+    const reply = page.locator('[data-testid=assistant-message]').filter({ hasText: 'What is here' }).last()
     await reply.hover()
-    await reply.getByRole('button', { name: 'Fork' }).click()
-    await page.getByText('Where should this fork go?').waitFor({ timeout: 30_000 })
+    await reply.getByRole('button', { name: 'Fork conversation' }).click()
+    await page.getByText(/Continues from/).waitFor({ timeout: 30_000 })
     await shot('fork-draft')
   })
 

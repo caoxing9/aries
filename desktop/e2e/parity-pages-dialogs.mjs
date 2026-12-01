@@ -1,7 +1,7 @@
 // The pages' dialogs, the palette and the pull requests as the NSH app has
 // them, screenshotted in English and Chinese (`e2e/shots/parity-dialogs-<lang>-*`):
 // add project, a project's menu, rename and settings, import projects,
-// report an issue, where links open, an update, labels, ⌘K.
+// an update, ⌘K. (Feedback and labels are the frame's; where links open, the timeline's.)
 //   npm run build && node e2e/parity-pages-dialogs.mjs [en|zh]
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -86,39 +86,11 @@ for (const lang of langs) {
     await shot('import-projects-review')
     await esc()
 
-    step('feedback')
-    await page.evaluate(() => window.sophonDialogs.open({ kind: 'report' }))
-    await dialog.getByPlaceholder(tr('Title, in a line', '标题，一句话')).waitFor()
-    await shot('feedback-bug')
-    await dialog.getByRole('radio', { name: tr('Feature', '功能建议') }).click()
-    await shot('feedback-feature')
-    await dialog.getByRole('radio', { name: tr('Question', '提问') }).click()
-    await shot('feedback-question')
-    await esc()
-
-    step('links, update')
-    await page.evaluate(() => window.sophonDialogs.open({ kind: 'openLink', url: 'https://example.com' }))
-    await dialog.getByText(tr('Where should links open?', '链接在哪里打开？')).waitFor()
-    await shot('open-link')
-    await esc()
+    step('update')
     await page.evaluate(() => window.sophonDialogs.open({ kind: 'update' }))
     await dialog.getByRole('button', { name: tr('Later', '稍后') }).waitFor()
     await shot('update')
     await esc()
-
-    step('labels')
-    const box = page.getByRole('textbox').last()
-    await page.keyboard.press('Meta+n')
-    await page.waitForTimeout(500)
-    const ws = (await t.request('fetch_workspaces_request', { page: { limit: 50 } }).catch(() => ({ entries: [] }))).entries ?? []
-    const wid = ws[0]?.id ?? ws[0]?.workspace?.id
-    if (wid) {
-      await page.evaluate((w) => window.sophonDialogs.open({ kind: 'labels', workspaceId: w }), wid)
-      await dialog.getByPlaceholder(tr('Label name', '标签名称')).waitFor()
-      await shot('labels')
-      await esc()
-    }
-    void box
 
     step('pull requests')
     await page.keyboard.press('Meta+k')

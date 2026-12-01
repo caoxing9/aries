@@ -127,6 +127,15 @@ const bridge: SophonBridge = {
     setSpaceCap: (home, cap) => ipcRenderer.invoke('usage:setSpaceCap', home, cap),
   },
   runInTerminal: (command) => ipcRenderer.invoke('shell:runInTerminal', command),
+  files: {
+    stat: (paths) => ipcRenderer.invoke('files:stat', paths),
+    open: (path) => ipcRenderer.invoke('shell:openPath', path),
+  },
+  pictures: {
+    find: (cwd, messageId, text) => ipcRenderer.invoke('pictures:find', cwd, messageId, text),
+    keep: (messageId, text, pictures) => ipcRenderer.invoke('pictures:keep', messageId, text, pictures),
+  },
+  followStamps: (list) => ipcRenderer.invoke('follow:stamps', list),
   hosts,
 }
 

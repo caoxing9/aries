@@ -13,6 +13,7 @@ import { useRegistry } from '@/lib/registry'
 import { conversationTitle } from '@/lib/sidebar'
 import { useApp } from '@/store/app'
 import { toggleExplorer, togglePanel, useLayout } from '@/store/layout'
+import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
 
@@ -97,6 +98,8 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
             <span className="min-w-0 shrink truncate text-[14px] font-medium">{title}</span>
             <HeaderItems workspace={workspace} slot="branch" />
             <div className="flex-1" />
+            {/* The open conversation's state and actions (the NSH app's `agent_tools`). */}
+            {agent && !drafting && <AgentTools agent={agent} />}
             <div className="no-drag flex items-center gap-1">
               <HeaderItems workspace={workspace} slot="actions" />
             </div>

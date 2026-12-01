@@ -12,6 +12,7 @@ import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
 import { registerGithub } from './github'
 import { registerReview } from './review'
+import { registerFileScheme, registerTimeline } from './timeline'
 import { registerUpgrade } from './upgrade'
 import { hostEndpoint, startHosts } from './bridge'
 import { setUpUpdates } from './updates'
@@ -51,6 +52,7 @@ if (!app.requestSingleInstanceLock()) {
 function start(): void {
   setUpFrame()
   setUpLinks()
+  registerFileScheme()
 
   // Light, dark or the system's, from before the window opens.
   const appearance = readPrefs().appearance
@@ -93,6 +95,7 @@ function start(): void {
     startHosts()
     setUpUpdates()
     registerLanguage()
+    registerTimeline()
     setUpMenu()
     createMainWindow()
     // The Dock icon clicked with no window open: open it again.

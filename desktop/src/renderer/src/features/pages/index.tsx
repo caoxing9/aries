@@ -22,8 +22,7 @@ export { useShortcuts } from './shortcuts'
 export { ProjectMenu } from './Projects'
 export { ImportLink } from './Import'
 export { openAddProject } from './store'
-export { openWebLink } from './dialogs'
-export { openChooseFolder, openImportProjects, openLabels, openReportIssue, openUpdate } from './dialogStore'
+export { openChooseFolder, openImportProjects, openUpdate } from './dialogStore'
 
 /** Light, dark or as macOS is: the window follows the setting. */
 function useAppearance(): void {

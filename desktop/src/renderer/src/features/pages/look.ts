@@ -167,7 +167,6 @@ export function applyLook(s: Settings): void {
   if (!s.compact) root.style.removeProperty('--spacing')
   root.style.setProperty('--content-width', WIDTHS[s.contentWidth] ?? WIDTHS.standard)
   root.dataset.compact = s.compact ? 'true' : 'false'
-  root.dataset.toolDisplay = s.toolDisplay
 }
 
 /** The appearance the window takes: a background of one's own decides it. */
@@ -198,7 +197,6 @@ function startLook(): void {
       s.colorTheme !== before.colorTheme ||
       s.compact !== before.compact ||
       s.contentWidth !== before.contentWidth ||
-      s.toolDisplay !== before.toolDisplay ||
       s.appearance !== before.appearance
     )
       // After every other listener (the shell sets the appearance too).

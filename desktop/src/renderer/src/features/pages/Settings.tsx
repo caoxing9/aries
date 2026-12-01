@@ -130,8 +130,8 @@ function General() {
           <SRow title={t('Tool calls')} hint={t('Full: each step as it happens. Quiet: the steps folded into one line, what the agent says and thinks in full')}>
             <Seg
               label={t('Tool calls')}
-              value={s.toolDisplay}
-              onChange={(toolDisplay) => updateSettings({ toolDisplay })}
+              value={s.toolCalls}
+              onChange={(toolCalls) => updateSettings({ toolCalls })}
               options={[
                 { id: 'stream', label: t('Full') },
                 { id: 'quiet', label: t('Quiet') },
@@ -170,7 +170,7 @@ function General() {
               value={s.linkOpen}
               onChange={(linkOpen) => updateSettings({ linkOpen })}
               options={[
-                { id: null, label: t('Ask') },
+                { id: 'ask', label: t('Ask') },
                 { id: 'sophon', label: t('In Sophon') },
                 { id: 'system', label: t('Default browser') },
               ]}

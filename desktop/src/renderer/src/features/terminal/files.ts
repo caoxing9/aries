@@ -7,6 +7,7 @@ import { create } from 'zustand'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
 import { openPanel, useLayout } from '@/store/layout'
 import { Downloads, isFileFrame } from './frames'
+import { previewType } from '../timeline/Preview'
 import { ancestorsOf, dirOf, type Entry, imageType, isWithin, nameOf, parentOf, relativeTo, ROOT } from './paths'
 
 type Json = Record<string, unknown>
@@ -141,7 +142,7 @@ function patchFile(cwd: string, path: string, patch: Partial<OpenFile>): void {
 const blank = (path: string): OpenFile => ({
   path,
   status: 'loading',
-  kind: imageType(path) ? 'image' : 'text',
+  kind: imageType(path) || previewType(path) ? 'image' : 'text',
   saved: '',
   draft: '',
   modifiedAt: '',
@@ -158,7 +159,7 @@ async function readText(cwd: string, path: string): Promise<Json> {
 
 /** Reads the file from disk into its tab; `quiet` leaves it as it is while reading. */
 async function readFile(cwd: string, path: string, { quiet = false } = {}): Promise<void> {
-  const type = imageType(path)
+  const type = imageType(path) ?? previewType(path)
   if (!quiet) patchFile(cwd, path, { status: 'loading', error: undefined })
   try {
     if (type) {
