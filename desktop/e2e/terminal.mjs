@@ -109,6 +109,15 @@ try {
   step(`typed, Unicode echoed, the shell has ${cols} columns`)
   await t.shot('terminal-1-shell')
 
+  // A prompt's Nerd Font icon (the branch, U+E0A0) drawn from the bundled symbols, not a box.
+  await page.keyboard.type("printf '\\ue0a0 main\\n'")
+  await page.keyboard.press('Enter')
+  await waitFor('the icon', async () => /\ue0a0 main/.test(await screenText()))
+  const faces = await page.evaluate(async () => (await document.fonts.load('13px "Symbols Nerd Font Mono"', '\ue0a0')).length)
+  if (!faces) throw new Error('the bundled Nerd Font symbols did not load')
+  step('a Nerd Font icon has its glyph')
+  await t.shot('terminal-1b-nerd-font')
+
   await page.getByRole('button', { name: 'New terminal' }).click()
   await termTabs.nth(1).waitFor()
   await waitFor('a second prompt', async () => /%/.test(await screenText()))

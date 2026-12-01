@@ -39,8 +39,8 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     const el = host.current
     if (!el) return
     const t = new Terminal({
-      // The NSH app's: 13 pt in the code font, 18 pt lines, a block cursor.
-      fontFamily: 'Menlo, "SF Mono", ui-monospace, Monaco, monospace',
+      // The NSH app's: 13 pt in the code font, 18 pt lines, a block cursor; a prompt's Nerd Font icons from the bundled symbols.
+      fontFamily: 'Menlo, "SF Mono", ui-monospace, Monaco, "Symbols Nerd Font Mono", monospace',
       fontSize: 13,
       lineHeight: 18 / 13,
       cursorBlink: false,
@@ -80,10 +80,17 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     sendResize(id, t.cols, t.rows)
     const input = t.onData((data) => sendInput(id, data))
     const resized = t.onResize(({ cols, rows }) => sendResize(id, cols, rows))
+    // Fitted once the size settles, not on every frame of a drag: each new
+    // size tells the shell, which draws its prompt again each time (a
+    // column of prompts left behind in the scrollback).
     let frame = 0
+    let settle: ReturnType<typeof setTimeout> | undefined
     const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(fit)
+      clearTimeout(settle)
+      settle = setTimeout(() => {
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(fit)
+      }, 120)
     })
     observer.observe(el)
     const retheme = () => {
@@ -92,6 +99,7 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     darkQuery.addEventListener('change', retheme)
     return () => {
       cancelAnimationFrame(frame)
+      clearTimeout(settle)
       observer.disconnect()
       darkQuery.removeEventListener('change', retheme)
       input.dispose()

@@ -1,6 +1,15 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
+/* The icons of Nerd Fonts (a prompt's branch, folder, clock…) for the
+ * terminal, after its code font: prompts made for them show them, not
+ * boxes, with no Nerd Font installed. MIT, github.com/ryanoasis/nerd-fonts. */
+@font-face {
+  font-family: 'Symbols Nerd Font Mono';
+  src: url('./assets/fonts/SymbolsNerdFontMono-Regular.ttf') format('truetype');
+  font-display: block;
+}
+
 @custom-variant dark (@media (prefers-color-scheme: dark));
 /* Hover whenever the pointer is over it, as a Mac app's: Tailwind 4 keeps
    `hover:` and `group-hover:` to `@media (hover: hover)`, which Chromium
