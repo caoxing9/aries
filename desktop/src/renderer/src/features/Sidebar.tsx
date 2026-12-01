@@ -215,7 +215,7 @@ function NavItem({ icon, label, active, onClick, hint }: { icon: ReactNode; labe
       aria-label={label}
       onClick={onClick}
       className={cn(
-        'my-px flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[14px] text-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
+        'mb-0.5 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[14px] text-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
         active && 'bg-sidebar-accent hover:bg-sidebar-accent',
       )}
     >
@@ -378,7 +378,7 @@ const MODE_TITLE: Record<SidebarMode, string> = { project: 'Projects', agent: 'C
 function ProjectsHeading() {
   const organize = useLayout((l) => l.organize)
   return (
-    <div className="mx-2 flex h-7 shrink-0 items-center gap-0 pr-1 pl-2">
+    <div className="mx-2 mb-0.5 flex h-8 shrink-0 items-center gap-0 pr-1 pl-2">
       <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
       <OrganizeMenu organize={organize} />
       {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
@@ -518,13 +518,13 @@ function ProjectList() {
 function ConversationSection({ group, folded, badges }: { group: ConversationGroup; folded: boolean; badges: Badges }) {
   return (
     <div className="mb-3" data-testid="sidebar-section">
-      <div className="group mx-2 flex h-7 items-center rounded-lg pr-0.5 hover:bg-sidebar-accent/60">
+      <div className="group mx-2 mb-0.5 flex h-8 items-center rounded-lg pr-0.5 hover:bg-sidebar-accent/60">
         <button
           type="button"
           aria-label={t(group.title)}
           aria-expanded={!folded}
           onClick={() => toggleCollapsed(group.key)}
-          className="flex h-7 min-w-0 flex-1 items-center gap-1 px-2"
+          className="flex h-8 min-w-0 flex-1 items-center gap-1 px-2"
         >
           <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
           <span className="truncate text-[12px] font-medium text-muted-foreground">{t(group.title)}</span>
@@ -550,7 +550,7 @@ function PinnedGroup({ group, folded, badges, agents }: { group: Group; folded: 
         aria-label={t('Pinned')}
         aria-expanded={!folded}
         onClick={() => toggleCollapsed('pinned')}
-        className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 hover:bg-sidebar-accent/60"
+        className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 hover:bg-sidebar-accent/60"
       >
         <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
         <span className="text-[12px] font-medium text-muted-foreground">{t('Pinned')}</span>
@@ -605,7 +605,7 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
       <div
         data-project-row={project.id}
         className={cn(
-          'group mx-2 my-0.5 flex h-8 cursor-default items-center gap-2 rounded-lg pr-1 pl-2 transition-colors select-none hover:bg-sidebar-accent/60 has-[[aria-roledescription]:focus-visible]:ring-2 has-[[aria-roledescription]:focus-visible]:ring-ring/40',
+          'group mx-2 mb-0.5 flex h-8 cursor-default items-center gap-2 rounded-lg pr-1 pl-2 transition-colors select-none hover:bg-sidebar-accent/60 has-[[aria-roledescription]:focus-visible]:ring-2 has-[[aria-roledescription]:focus-visible]:ring-ring/40',
           isDragging && 'bg-sidebar-accent shadow-sm',
         )}
       >
@@ -698,7 +698,7 @@ function WorkspaceEntry({ workspace, badges, agents }: { workspace: Workspace; b
         <button
           type="button"
           onClick={() => setLimit((l) => l + 20)}
-          className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
+          className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
         >
           {tf('Show {} more', more)}
         </button>
