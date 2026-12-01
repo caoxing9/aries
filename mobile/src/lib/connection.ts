@@ -12,6 +12,7 @@ import type { WebSocketLike } from '@sophon/bridge/socket'
 import type { Opener } from '@sophon/core/client'
 import { uuid } from '@sophon/core/session'
 import type { Host } from './hosts'
+import { find } from './nearby'
 
 /** This device's name, as the computer lists it. */
 export const deviceName = (): string => Device.deviceName ?? Device.modelName ?? 'Phone'
@@ -41,6 +42,7 @@ export const env: HostEnv = {
   webSocket: (url) => new WebSocket(url) as unknown as WebSocketLike,
   deviceName,
   reachable,
+  find,
 }
 
 const CLIENT_ID = 'sophon.clientId'

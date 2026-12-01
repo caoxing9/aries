@@ -7,6 +7,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Constants from 'expo-constants'
 import { Icon, type IconProps } from '@/components/Icon'
+import { Nearby } from '@/features/pairing/Nearby'
 import { switchHost, useHosts } from '@/lib/hosts'
 import { t, useZh } from '@/lib/i18n'
 
@@ -42,8 +43,11 @@ export default function Connect() {
         <Action icon={{ sf: 'link', md: 'link' }} label={t('Paste pairing link')} onPress={() => router.push('/pair')} />
         <Action icon={{ sf: 'network', md: 'lan' }} label={t('Direct connection')} onPress={() => router.push({ pathname: '/pair', params: { direct: '1' } })} />
       </View>
+      <View className="mt-10">
+        <Nearby />
+      </View>
       {hosts.length > 0 && (
-        <View className="mt-10 gap-2">
+        <View className="mt-8 gap-2">
           <Text className="px-2 text-xs font-medium text-muted-foreground uppercase">{t('Paired before')}</Text>
           <View className="overflow-hidden rounded-xl bg-card">
             {hosts.map((h, i) => (
