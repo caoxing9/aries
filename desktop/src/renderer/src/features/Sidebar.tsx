@@ -542,13 +542,15 @@ function ConversationSection({ group, folded, badges }: { group: ConversationGro
 function PinnedGroup({ group, folded, badges, agents }: { group: Group; folded: boolean; badges: Badges; agents: Record<string, Agent> }) {
   return (
     <div className="mb-3">
+      {/* As every group's heading: inset, rounded under the pointer, as the rows under it. */}
       <button
         type="button"
         aria-label={t('Pinned')}
+        aria-expanded={!folded}
         onClick={() => toggleCollapsed('pinned')}
-        className="flex h-7 w-full items-center gap-1 px-4 hover:bg-sidebar-accent/60"
+        className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 hover:bg-sidebar-accent/60"
       >
-        <ChevronDown className={cn('size-[13px] text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
+        <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
         <span className="text-[12px] font-medium text-muted-foreground">{t('Pinned')}</span>
       </button>
       {!folded && (
