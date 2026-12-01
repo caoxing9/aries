@@ -2,7 +2,7 @@
 // service; the lists come from it and stay live through its events.
 
 import { create } from 'zustand'
-import { type ConnState, ServiceClient } from '@/lib/client'
+import { type ConnState, loopback, ServiceClient } from '@/lib/client'
 import {
   type Agent,
   agentOf,
@@ -124,7 +124,7 @@ export function rememberChoice(choice: NewAgentChoice): void {
 const set = useApp.setState
 const get = useApp.getState
 
-export const client = new ServiceClient(() => window.sophon.endpoint())
+export const client = new ServiceClient(loopback(() => window.sophon.endpoint()))
 
 // ---------------------------------------------------------------------------
 // Notices
