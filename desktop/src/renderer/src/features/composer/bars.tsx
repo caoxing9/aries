@@ -65,16 +65,27 @@ export function QueueTrack({ agent }: { agent: Agent }) {
       ? tf('Queued · {}, sent one by one as each turn ends', queue.length)
       : t('Queued · sent when this turn ends')
   return (
-    <div className="mb-2 rounded-[14px] border bg-card px-3 py-1" data-testid="queue">
-      <button
-        type="button"
-        onClick={() => many && setOpen(!open)}
-        className="flex h-6 w-full items-center gap-1.5 rounded-lg text-left hover:bg-accent/50"
-      >
-        <History className="size-3 text-muted-foreground/70" />
-        <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground/70">{state}</span>
-        {many && <ChevronDown className={cn('size-3 text-muted-foreground/70 transition-transform', open && 'rotate-180')} />}
-      </button>
+    // 6px round the head's highlight on every side (14 − 6 = its 8px corners),
+    // its icon in line with the messages' text under it.
+    <div className="mb-2 rounded-[14px] border bg-card px-3 pt-1.5 pb-1" data-testid="queue">
+      {many ? (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="-mx-1.5 flex h-6 w-[calc(100%+0.75rem)] items-center gap-1.5 rounded-lg px-1.5 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <History className="size-3 shrink-0 text-muted-foreground/70" />
+          <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground/70">{state}</span>
+          <ChevronDown className={cn('size-3 shrink-0 text-muted-foreground/70 transition-transform', open && 'rotate-180')} />
+        </button>
+      ) : (
+        // One message: nothing to open, so not a button.
+        <div className="flex h-6 items-center gap-1.5">
+          <History className="size-3 shrink-0 text-muted-foreground/70" />
+          <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground/70">{state}</span>
+        </div>
+      )}
       {shown.map((m) => {
         const thumbs: [string, string | undefined][] = [
           ...m.images.map((i): [string, string | undefined] => [i.name, `data:${i.mime};base64,${i.data}`]),
