@@ -19,6 +19,10 @@ export interface Settings {
   diffLayout: 'split' | 'unified'
   /** The UI's language: the system's, English or Chinese. */
   language: Lang
+  /** How the conversation shows the agent's work (the NSH app's `toolCalls`): one line a turn, or each step as it happens. */
+  toolCalls: 'quiet' | 'stream'
+  /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
+  linkOpen: 'ask' | 'sophon' | 'system'
 }
 
 const KEY = 'sophon.settings'
@@ -30,6 +34,8 @@ export const defaultSettings: Settings = {
   appearance: 'system',
   diffLayout: 'unified',
   language: 'auto',
+  toolCalls: 'quiet',
+  linkOpen: 'ask',
 }
 
 function load(): Settings {

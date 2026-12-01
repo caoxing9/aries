@@ -1,6 +1,7 @@
 import { ArrowLeft, Bot, RefreshCw, X } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
+import { t } from '@/i18n'
 import type { Timeline as TimelineState } from '@/store/app'
 import { StatusDot } from '../StatusDot'
 import { Timeline } from '../timeline/Timeline'
@@ -11,7 +12,7 @@ import { closeSubagent, loadSubTimeline, stopBackground, useConversation } from 
 const POLL_MS = 2000
 
 const STATUS: Record<string, string> = {
-  running: 'Working',
+  running: 'Running',
   completed: 'Done',
   failed: 'Failed',
   canceled: 'Stopped',
@@ -48,32 +49,32 @@ export function SubagentView({ parentId, id }: { parentId: string; id: string })
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="subagent-view">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={closeSubagent} title="Back to the conversation (Esc)">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-6">
+        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={closeSubagent} title={t('Back')}>
           <ArrowLeft />
-          Back
+          {t('Back')}
         </Button>
         <div className="mx-1 h-4 w-px bg-border" />
-        <Bot className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 truncate text-[13.5px] font-medium">{sub?.title ?? 'Sub-agent'}</span>
+        <Bot className="size-[15px] shrink-0 text-muted-foreground" />
+        <span className="min-w-0 truncate text-[14px]">{sub?.title ?? t('Subagent')}</span>
         {sub?.subtitle && sub.subtitle !== sub.title && (
           <span className="min-w-0 truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">{sub.subtitle}</span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground">
           <StatusDot status={running ? 'running' : sub?.status === 'failed' ? 'failed' : sub?.status === 'completed' ? 'done' : ''} />
-          {STATUS[sub?.status ?? ''] ?? ''}
+          {STATUS[sub?.status ?? ''] ? t(STATUS[sub?.status ?? '']) : (sub?.status ?? '')}
         </span>
         {running && sub?.stopToken && (
           <Button size="sm" variant="outline" onClick={() => stopBackground(parentId, id, sub.stopToken ?? id)}>
             <X />
-            Stop
+            {t('Stop')}
           </Button>
         )}
         <Button variant="ghost"
           size="icon"
           className="text-muted-foreground"
-          title="Read it again"
-          aria-label="Refresh"
+          title={t('Refresh')}
+          aria-label={t('Refresh')}
           onClick={() => void loadSubTimeline(parentId, id)}
         >
           <RefreshCw className="size-3.5" />
@@ -82,9 +83,6 @@ export function SubagentView({ parentId, id }: { parentId: string; id: string })
       <TimelineActionsContext.Provider value={actions}>
         <Timeline agentId={id} timeline={timeline} running={running} readOnly />
       </TimelineActionsContext.Provider>
-      <div className="shrink-0 border-t bg-muted/30 py-2 text-center text-[12px] text-muted-foreground">
-        A sub-agent's conversation, read-only. It reports to its parent when it is done.
-      </div>
     </div>
   )
 }

@@ -7,7 +7,10 @@ import { DropOverlay, useFileDrop } from '../conversation/Attachments'
 import { FindBar } from '../conversation/Find'
 import { FIND_EVENT } from '../conversation/lib'
 import { TimelineActionsContext } from '../conversation/MessageActions'
-import { Outline } from '../conversation/Outline'
+import { TurnRail } from '../conversation/Outline'
+import { ComposerNotes } from '../timeline/Notes'
+import { t, tf } from '@/i18n'
+import { Info } from 'lucide-react'
 import {
   clearAttachments,
   closeSubagent,
@@ -120,26 +123,19 @@ export function AgentView({ agent }: { agent: Agent }) {
             scroller={scroller}
             version={timeline?.items}
           />
-          <Outline items={timeline?.items ?? []} scroller={scroller} />
+          <TurnRail agentId={agent.id} items={timeline?.items ?? []} />
         </div>
       </TimelineActionsContext.Provider>
-      <div className="relative mx-auto w-full max-w-[760px] px-6 pb-5">
-        {/* The conversation fades out behind the message box. */}
-        <div className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-background to-transparent" />
+      <div className="relative mx-auto w-full max-w-[868px] px-6 pb-4">
         <JumpToEnd
           shown={far}
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}
         />
-        {agent.pending.length > 0 && (
-          <div className="mb-3 flex flex-col gap-3">
-            {agent.pending.map((p) => (
-              <PermissionCard key={p.id} agentId={agent.id} permission={p} />
-            ))}
-          </div>
-        )}
-        <ElsewhereBar agent={agent} />
         <WorkTracks agent={agent} />
+        {agent.pending[0] && <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />}
         <QueueTrack agent={agent} />
+        <ElsewhereBar agent={agent} />
+        <ComposerNotes agentId={agent.id} />
         <Composer
           value={draft}
           onChange={(text) => setDraft(agent.id, text)}
@@ -152,7 +148,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           running={running}
           autoFocus
           suggestion={agent.promptSuggestion}
-          placeholder={running ? placeholderWhileWorking() : 'Reply…'}
+          placeholder={running ? placeholderWhileWorking() : t('Message the agent…')}
           context={{ key: agent.id, cwd, agentId: agent.id }}
           sendAs={<SendAs onSend={submit} />}
           textareaRef={textarea}
@@ -173,11 +169,11 @@ export function AgentView({ agent }: { agent: Agent }) {
 function placeholderWhileWorking(): string {
   switch (useSettings.getState().sendBehavior) {
     case 'queue':
-      return 'Working · a message waits for this turn to end'
+      return t('Working · a message waits for this turn')
     case 'interrupt':
-      return 'Working · a message stops this turn'
+      return t('Working · a message stops this turn')
     default:
-      return 'Working · a message joins this turn'
+      return t('Working · a message joins this turn')
   }
 }
 
@@ -189,6 +185,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const providers = useApp((s) => s.providers)
   const lastChoice = useApp((s) => s.lastChoice)
   const forking = useConversation((s) => (s.attachments[key] ?? []).some((a) => a.kind === 'file' && a.context))
+  const forkedFrom = useConversation((s) => (s.attachments[key] ?? []).find((a) => a.kind === 'file' && a.context)?.name)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
 
@@ -211,22 +208,30 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-[12vh]">
-      <div className="w-full max-w-[680px]">
-        <h2 className="mb-6 text-center font-serif text-[26px] text-foreground/90">
-          {forking ? 'Where should this fork go?' : 'What should the agent do?'}
-        </h2>
+    <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 px-6 pb-8">
+      <div className="mx-auto w-full max-w-[820px] px-2">
+        <h2 className="text-[22px] font-semibold">{t('New agent')}</h2>
+      </div>
+      <div className="mx-auto w-full max-w-[820px]">
         <Composer
           value={draft}
           onChange={(text) => setDraft(key, text)}
           onSubmit={() => void submit()}
           busy={busy || !choice.provider}
           autoFocus
-          placeholder={forking ? 'What next, with the earlier conversation in mind…' : 'Describe the task…'}
+          placeholder={t('What should the agent do?')}
           context={{ key, cwd, provider: choice.provider }}
           toolbar={<DraftPickers value={choice} onChange={setChoice} />}
         />
       </div>
+      {(busy || forking) && (
+        <div className="mx-auto flex w-full max-w-[820px] items-center gap-1.5 px-2">
+          <Info className="size-3.5 shrink-0 text-(--fg-faint)" />
+          <span className="selectable text-[12px] text-muted-foreground">
+            {busy ? t('Starting…') : tf('Continues from “{}” · runs in {}', forkedFrom ?? '', cwd ?? '')}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

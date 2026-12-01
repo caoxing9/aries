@@ -15,6 +15,7 @@ import {
 import type { Agent, Workspace } from '@/lib/model'
 import { cn, tildify } from '@/lib/utils'
 import { agentsOfWorkspace, archiveAgent, draftAgent, openAgent, renameAgent, useApp } from '@/store/app'
+import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { StatusDot } from './StatusDot'
 
@@ -187,6 +188,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
             <Plus className="size-4" />
           </Button>
         </div>
+        {agent && !drafting && <AgentTools agent={agent} />}
         <HeaderItems workspace={workspace} slot="actions" />
         <PanelButtons workspace={workspace} />
         <Button variant="ghost"
