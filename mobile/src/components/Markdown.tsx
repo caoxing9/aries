@@ -4,7 +4,7 @@
 
 import * as WebBrowser from 'expo-web-browser'
 import { useMemo } from 'react'
-import { EnrichedMarkdownText, type MarkdownStyle } from 'react-native-enriched-markdown'
+import { EnrichedMarkdownText, type MarkdownStyle, type TextContextMenuItem } from 'react-native-enriched-markdown'
 import { useCSSVariable, useUniwind } from 'uniwind'
 import { useTextScale } from '@/features/settings/store'
 
@@ -46,7 +46,8 @@ function useColors() {
   return useMemo(() => Object.fromEntries(names.map((n, i) => [n, String(values[i] ?? '')])) as Record<(typeof names)[number], string>, [key])
 }
 
-export function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
+/** `menu`: items of ours in the system's selection menu, after its own (Copy, Look Up…). */
+export function Markdown({ text, streaming, menu }: { text: string; streaming?: boolean; menu?: TextContextMenuItem[] }) {
   const c = useColors()
   const dark = useUniwind().theme === 'dark'
   // The text size the person set (Settings › Text), from 16 points.
@@ -108,6 +109,7 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
       flavor="github"
       markdownStyle={style}
       selectable
+      contextMenuItems={menu}
       selectionColor={c.primary}
       streamingAnimation={streaming}
       allowTrailingMargin={false}

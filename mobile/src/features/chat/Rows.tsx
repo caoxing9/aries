@@ -6,7 +6,7 @@
 
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated'
 import { type RewindMode, rewindModes } from '@aries/core/conversation'
@@ -108,13 +108,14 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
 
 /**
  * A reply. Its text is the system's to select: a long press there brings
- * iOS's own menu (Copy, Copy as Markdown, Look Up), and nothing of ours
- * opens over it.
+ * iOS's own menu (Copy, Copy as Markdown, Look Up) and, in that same menu,
+ * attaching what is selected as context; nothing of ours opens over it.
  */
-function Reply({ text, streaming }: { text: string; streaming: boolean }) {
+function Reply({ text, streaming, onAttach }: { text: string; streaming: boolean; onAttach: (text: string) => void }) {
+  const menu = useMemo(() => [{ text: t('Attach as context'), icon: 'text.quote', onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text) }], [onAttach, text])
   return (
     <View className="py-1.5">
-      <Markdown text={text} streaming={streaming} />
+      <Markdown text={text} streaming={streaming} menu={menu} />
     </View>
   )
 }
@@ -284,7 +285,7 @@ export function RowView({
         case 'user':
           return <UserBubble item={item} agent={agent} onAttach={onAttach} />
         case 'assistant':
-          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} />
+          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} onAttach={onAttach} />
         case 'reasoning':
           return <Thinking text={item.text} live={row.index === items.length - 1} />
         case 'tool':
