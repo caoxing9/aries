@@ -13,6 +13,7 @@ import { groups, hiddenRuns, workspaceConversations } from '@aries/core/sidebar'
 import { type NewAgent, type NewAgentChoice, type SessionState, uuid } from '@aries/core/session'
 import { session } from '@/lib/app'
 import { notify } from '@/lib/notice'
+import { movedEarlier } from '@/lib/earlier'
 
 type Json = Record<string, unknown>
 
@@ -29,7 +30,8 @@ let foldedRead = false
 export function loadFolded(): void {
   if (foldedRead) return
   foldedRead = true
-  SecureStore.getItemAsync(FOLDED_KEY)
+  movedEarlier()
+    .then(() => SecureStore.getItemAsync(FOLDED_KEY))
     .then((saved) => {
       const list = saved ? (JSON.parse(saved) as unknown) : []
       if (Array.isArray(list)) useFolded.setState({ folded: list.filter((x): x is string => typeof x === 'string') })
@@ -56,7 +58,8 @@ let choiceRead = false
 export function loadLastChoice(): void {
   if (choiceRead) return
   choiceRead = true
-  SecureStore.getItemAsync(CHOICE_KEY)
+  movedEarlier()
+    .then(() => SecureStore.getItemAsync(CHOICE_KEY))
     .then((saved) => {
       const choice = saved ? (JSON.parse(saved) as NewAgentChoice) : null
       if (choice && typeof choice.provider === 'string') useLastChoice.setState({ choice })

@@ -8,6 +8,7 @@ import { Uniwind } from 'uniwind'
 import { create } from 'zustand'
 import { setDefaultBehavior } from '@/features/chat/store'
 import { type Lang, setLang } from '@/lib/i18n'
+import { movedEarlier } from '@/lib/earlier'
 
 export type Appearance = 'system' | 'light' | 'dark'
 /** `quiet`: a turn's tool calls folded into one line; `stream`: each as it happens. */
@@ -121,6 +122,7 @@ export function loadSettings(): Promise<void> {
   loading ??= (async () => {
     let saved: Settings = DEFAULTS
     try {
+      await movedEarlier()
       const text = await SecureStore.getItemAsync(KEY)
       if (text) saved = parse(JSON.parse(text))
     } catch {}

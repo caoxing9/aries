@@ -13,6 +13,7 @@ import type { Opener } from '@aries/core/client'
 import { uuid } from '@aries/core/session'
 import type { Host } from './hosts'
 import { find } from './nearby'
+import { movedEarlier } from './earlier'
 
 /** This device's name, as the computer lists it. */
 export const deviceName = (): string => Device.deviceName ?? Device.modelName ?? 'Phone'
@@ -51,6 +52,7 @@ let clientId: string | null = null
 /** This install's id, as the service knows it across reconnects. */
 async function ownClientId(): Promise<string> {
   if (clientId) return clientId
+  await movedEarlier()
   clientId = (await SecureStore.getItemAsync(CLIENT_ID).catch(() => null)) ?? `cid_${uuid().replaceAll('-', '')}`
   void SecureStore.setItemAsync(CLIENT_ID, clientId)
   return clientId

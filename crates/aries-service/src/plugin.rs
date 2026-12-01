@@ -92,11 +92,12 @@ use std::{
 /// `.codex-plugin`), so that one folder can be a plugin of all three.
 pub const INTEGRATION: &str = ".aries-plugin/integration.json";
 pub const PLUGIN: &str = ".aries-plugin/plugin.json";
-/// Where a manifest was before, at the folder's top: said, when one is
-/// found there, with where it goes.
+/// Where a manifest was before Aries had its name (a plugin installed here
+/// then is moved by the app; one from elsewhere says so, with where it
+/// goes).
 const FORMER: [(&str, &str); 2] = [
-    ("aries-integration.json", INTEGRATION),
-    ("aries-plugin.json", PLUGIN),
+    (".sophon-plugin/integration.json", INTEGRATION),
+    (".sophon-plugin/plugin.json", PLUGIN),
 ];
 /// What makes a folder of a plugin's `automations` one of them.
 pub const AUTOMATION: &str = "automation.json";
@@ -1634,12 +1635,12 @@ mod tests {
         let error = read(&old, "old").unwrap_err();
         assert!(error.contains("integration/trigger"), "{error}");
         assert!(error.contains("automations/do/"), "{error}");
-        // And before the manifests had a folder of their own.
+        // And in the folder of the name before.
         let older = home.path().join("plugins/older");
-        put(&older, "aries-plugin.json", r#"{"id":"older"}"#);
+        put(&older, ".sophon-plugin/plugin.json", r#"{"id":"older"}"#);
         let error = read(&older, "older").unwrap_err();
         assert!(
-            error.contains("aries-plugin.json") && error.contains(PLUGIN),
+            error.contains(".sophon-plugin/plugin.json") && error.contains(PLUGIN),
             "{error}"
         );
     }

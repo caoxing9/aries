@@ -79,6 +79,19 @@ pub fn create_dir(request: &Value) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// A project's settings, in its folder.
+const CONFIG: &str = "aries.json";
+/// Where they were before Aries had its name.
+const EARLIER_CONFIG: &str = "sophon.json";
+
+/// A settings file's revision: what a write must name to replace it.
+fn revision_of(bytes: &[u8]) -> Value {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut revision = DefaultHasher::new();
+    revision.write(bytes);
+    json!(revision.finish().to_string())
+}
+
 pub fn settings(shared: &Shared, request: &Value) -> Result<Value, String> {
     let root = request["repoRoot"].as_str().ok_or("Missing root")?;
     if !shared
@@ -92,17 +105,16 @@ pub fn settings(shared: &Shared, request: &Value) -> Result<Value, String> {
     }
     let directory =
         Dir::open_ambient_dir(root, ambient_authority()).map_err(|error| error.to_string())?;
+    // A project's settings from before Aries had its name: read until the
+    // next save moves them.
+    let file = if directory.is_file(CONFIG) || !directory.is_file(EARLIER_CONFIG) {
+        CONFIG
+    } else {
+        EARLIER_CONFIG
+    };
     let read = || -> io::Result<(Value, Value)> {
-        match directory.read("aries.json") {
-            Ok(bytes) => {
-                use std::hash::{DefaultHasher, Hasher};
-                let mut revision = DefaultHasher::new();
-                revision.write(&bytes);
-                Ok((
-                    serde_json::from_slice(&bytes)?,
-                    json!(revision.finish().to_string()),
-                ))
-            }
+        match directory.read(file) {
+            Ok(bytes) => Ok((serde_json::from_slice(&bytes)?, revision_of(&bytes))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((json!({}), Value::Null)),
             Err(error) => Err(error),
         }
@@ -117,11 +129,18 @@ pub fn settings(shared: &Shared, request: &Value) -> Result<Value, String> {
         }
         write(
             Path::new(root),
-            "aries.json",
+            CONFIG,
             &serde_json::to_vec_pretty(&request["config"]).map_err(|error| error.to_string())?,
         )
         .map_err(|error| error.to_string())?;
-        (config, rev) = read().map_err(|error| error.to_string())?;
+        if file == EARLIER_CONFIG {
+            let _ = directory.remove_file(EARLIER_CONFIG);
+        }
+        let saved = directory.read(CONFIG).map_err(|error| error.to_string())?;
+        (config, rev) = (
+            serde_json::from_slice(&saved).map_err(|error| error.to_string())?,
+            revision_of(&saved),
+        );
     }
     Ok(json!({"ok":true,"repoRoot":root,"config":config,"revision":rev}))
 }

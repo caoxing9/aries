@@ -19,6 +19,7 @@ import { uuid } from '@aries/core/session'
 import { session, useActive } from './app'
 import { type Host, useHosts } from './hosts'
 import { isZh, t } from './i18n'
+import { movedEarlier } from './earlier'
 
 type Json = Record<string, unknown>
 
@@ -53,6 +54,7 @@ let forgotten: { gateway: Gateway; key: string; token: string; device: string }[
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {
   try {
+    await movedEarlier()
     const s = await SecureStore.getItemAsync(key)
     return s ? (JSON.parse(s) as T) : fallback
   } catch {

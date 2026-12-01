@@ -729,7 +729,7 @@ async fn terminal_replay_and_file_conflicts_use_the_workspace() {
     let replay = socket.next().await.unwrap().unwrap().into_data();
     assert_eq!(replay[0], 5);
     send(&mut socket,json!({"type":"session","message":{"type":"terminal_input","terminalId":terminal,
-        "message":{"type":"input","data":"printf '\\123\\117\\120\\110\\117\\116\\137\\120\\124\\131\\n'\n"}}})).await;
+        "message":{"type":"input","data":"printf '\\101\\122\\111\\105\\123\\137\\120\\124\\131\\n'\n"}}})).await;
     let mut text = String::new();
     tokio::time::timeout(Duration::from_secs(5), async {
         while !text.contains("ARIES_PTY") {
@@ -4111,4 +4111,36 @@ async fn a_later_event_of_a_thread_goes_on_in_its_conversation() {
     assert_eq!(asked.len(), 2, "{timeline}");
     assert!(asked[0].starts_with("Review https://x/pull/7"), "{asked:?}");
     assert_eq!(asked[1], "Again https://x/pull/7: review", "{asked:?}");
+}
+
+#[tokio::test]
+async fn a_projects_settings_from_before_the_name_are_read_and_moved_on_save() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let folder = service.0.path().join("project");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = fs::canonicalize(&folder).unwrap();
+    fs::write(folder.join("sophon.json"), r#"{"setup":["npm ci"]}"#).unwrap();
+    fs::write(
+        service.0.path().join("state.json"),
+        json!({"projects":{"p1":{"projectId":"p1","projectRootPath":folder,
+            "projectDisplayName":"project","projectKind":"directory"}},"workspaces":{},"agents":{}})
+        .to_string(),
+    )
+    .unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let read = ask(&mut socket, json!({"type":"read_project_config_request","repoRoot":folder})).await;
+    assert_eq!(read["payload"]["config"], json!({"setup":["npm ci"]}), "{read}");
+    let written = ask(
+        &mut socket,
+        json!({"type":"write_project_config_request","repoRoot":folder,
+            "expectedRevision":read["payload"]["revision"],"config":{"setup":["npm i"]}}),
+    )
+    .await;
+    assert_eq!(written["payload"]["ok"], true, "{written}");
+    assert!(!folder.join("sophon.json").exists());
+    let saved: Value = serde_json::from_slice(&fs::read(folder.join("aries.json")).unwrap()).unwrap();
+    assert_eq!(saved, json!({"setup":["npm i"]}));
+    let again = ask(&mut socket, json!({"type":"read_project_config_request","repoRoot":folder})).await;
+    assert_eq!(again["payload"]["revision"], written["payload"]["revision"], "{again}");
 }

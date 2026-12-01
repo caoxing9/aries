@@ -1,3 +1,5 @@
+// First: the page's storage from before the name, under the keys the stores read.
+import './earlier'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'

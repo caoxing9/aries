@@ -22,5 +22,5 @@ cask "aries" do
     system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/Aries.app"]
   end
 
-  zap trash: "~/.aries"
+  zap trash: ["~/.aries", "~/Library/Application Support/dev.aries.desktop"]
 end

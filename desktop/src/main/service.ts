@@ -117,6 +117,12 @@ function readEndpoint(home: string): { url: string; token: string } | null {
   }
 }
 
+/** `daemon stop` for `home`, waited for (an old home, before it moves: `migrate.ts`). */
+export function stopNow(home: string): void {
+  const program = serviceProgram()
+  if (program) spawnSync(program, ['daemon', 'stop', '--home', home], { env: serviceEnv(program), timeout: 20_000, stdio: 'ignore' })
+}
+
 /** The start under way, by home. */
 const starting = new Map<string, Promise<void>>()
 
