@@ -50,7 +50,7 @@ function command(id: string, label: string, accelerator?: string, extra: Partial
 function updateItem(): MenuItemConstructorOptions {
   const state = updateState()
   if (state.status === 'ready') return { label: tf('Restart to Update to {}', state.version ?? ''), click: () => installUpdate() }
-  if (state.status === 'downloading') return { label: tf('Downloading Lyra {}…', state.version ?? ''), enabled: false }
+  if (state.status === 'downloading') return { label: tf('Downloading Aries {}…', state.version ?? ''), enabled: false }
   return { label: t('Check for Updates…'), click: () => void checkForUpdatesFromMenu() }
 }
 

@@ -437,7 +437,7 @@ impl Gemini {
                     "initialize",
                     json!({"protocolVersion":1,
                         "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
-                        "clientInfo":{"name":"sophon","title":"Lyra","version":env!("CARGO_PKG_VERSION")}}),
+                        "clientInfo":{"name":"sophon","title":"Aries","version":env!("CARGO_PKG_VERSION")}}),
                 )
                 .await?
                 .map_err(|(_, said)| io::Error::other(said))?;

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/app-icon/icon-macos-1024.png" width="128" alt="Lyra 图标">
+  <img src="assets/app-icon/icon-macos-1024.png" width="128" alt="Aries 图标">
 </p>
 
-<h1 align="center">Lyra · 天琴</h1>
+<h1 align="center">Aries · 白羊</h1>
 
 <p align="center">
   一个大脑，所有设备：编程智能体的原生客户端，支持 macOS、iOS 和 Android。
@@ -16,13 +16,13 @@
 
 ---
 
-Lyra 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你可以
+Aries 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
 服务用 Rust 编写（[`crates/sophon-service/`](crates/sophon-service)），Mac 应用用 Electron 和 React 编写（[`desktop/`](desktop/README.md)），手机应用（iPhone 和 Android）用 Expo 和 React Native 编写（[`mobile/`](mobile/README.md)），两端共用的代码在 [`packages/`](packages)。
 
-> **名字的由来。** Lyra 是天琴座：希腊神话里俄耳甫斯的琴，琴声能让万物跟随；座中最亮的星是织女星，牛郎织女的那位织女。
-> 图标是一座星辰魔法阵，正中留空，让智能体围着它转。Lyra 在 2026 年 12 月之前叫 Sophon（智子），仓库名、应用 ID 和
-> `~/.sophon` 都沿用这个名字。
+> **名字的由来。** Aries 是白羊座：黄道十二宫的第一宫，火象星座。春分点也叫「白羊点」（♈），是天球坐标的原点，
+> 每一颗星的位置都从这里量起。图标是一座用火焰般的光画成的星辰魔法阵，正中留空：那里就是这个原点，智能体围着它转。
+> Aries 在 2026 年 12 月之前叫 Sophon（智子），仓库名、应用 ID 和 `~/.sophon` 都沿用这个名字。
 
 ## 功能
 
@@ -30,7 +30,7 @@ Lyra 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你�
 - **智能体即标签页**：一个工作区多个智能体；切换模型、模式和思考深度；斜杠命令、`@` 引用文件、图片附件；排队、插话或打断
 - **实时时间线**：流式输出、工具调用、计划、权限与提问卡片、子智能体、后台任务，支持回退和分叉
 - **代码审查**：改动列表、并排/统一 diff、逐行评论发回给智能体；提交记录；提交、推送、拉取、合并、贮藏；创建和合并 PR 并查看检查状态
-- **终端与文件**：像 VS Code 一样的底部终端面板（⌃` 或 ⌘J）、文件树和编辑器；工作区里的任意文件都能下载到当前设备：Mac 上弹出保存面板，iPhone 上存进「文件」App 里的 Lyra 文件夹，局域网和中继都能用
+- **终端与文件**：像 VS Code 一样的底部终端面板（⌃` 或 ⌘J）、文件树和编辑器；工作区里的任意文件都能下载到当前设备：Mac 上弹出保存面板，iPhone 上存进「文件」App 里的 Aries 文件夹，局域网和中继都能用
 - **自动化、历史与用量**：到点或有事发生时开对话或运行命令，可安装别人分享的插件；已归档的智能体、各服务商的用量窗口
 - **随处可用**：扫码配对 iPhone；局域网直连，或在任何地方通过中继连接，端到端加密（Noise）
 - **键盘优先**：命令面板（⌘K）和快捷键，在输入框里打字时也能用；智能体需要你时发送桌面通知
@@ -75,13 +75,13 @@ curl -fsSL https://raw.githubusercontent.com/caoxing9/sophon/main/install.sh | s
 **手动安装**：在 [Releases](https://github.com/caoxing9/sophon/releases/latest) 下载
 `Sophon-<版本>-macos-aarch64.dmg`。
 
-> Lyra 目前只做了 ad hoc 签名，还没有经过 Apple 公证。如果 macOS 拒绝打开，运行一次下面的命令即可（Homebrew 和安装脚本会自动处理）：
+> Aries 目前只做了 ad hoc 签名，还没有经过 Apple 公证。如果 macOS 拒绝打开，运行一次下面的命令即可（Homebrew 和安装脚本会自动处理）：
 >
 > ```sh
 > xattr -dr com.apple.quarantine /Applications/Sophon.app
 > ```
 
-**更新**：Lyra 启动后不久以及之后每 6 小时检查一次 GitHub Releases。有新版本时，侧边栏底部会出现
+**更新**：Aries 启动后不久以及之后每 6 小时检查一次 GitHub Releases。有新版本时，侧边栏底部会出现
 *Update to x.y.z* 按钮，点一下即可下载、校验、替换并重启。Homebrew cask 安装的始终是最新版本，之后由应用自己更新（想从 Homebrew 更新可以用 `brew upgrade --cask --greedy sophon`）。
 
 ### iPhone 和 Android
@@ -174,11 +174,11 @@ Auto release → Run workflow。
 | `latest.json` | 0.2.106 之前的 Mac 应用由此更新到新版 |
 
 配置了 App Store 签名密钥（`IOS_CERT_P12`、`IOS_CERT_PASSWORD`、`IOS_PROFILE`、`ASC_APP_ID`、`ASC_ISSUER_ID`、
-`ASC_KEY_ID`、`ASC_KEY_P8`）后，还会构建手机应用的签名 `Lyra.ipa`（[`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)）并上传到 TestFlight。Android 的 APK 手动构建：Actions → Android → Run workflow。
+`ASC_KEY_ID`、`ASC_KEY_P8`）后，还会构建手机应用的签名 `Aries.ipa`（[`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)）并上传到 TestFlight。Android 的 APK 手动构建：Actions → Android → Run workflow。
 
 [CI](.github/workflows/ci.yml) 会在每次推送和 PR 时运行：Mac 应用的类型检查、单元测试和端到端测试，手机应用的类型检查和打包，共用包的测试，以及 Rust 测试。
 
 ## 致谢
 
 - Mac 应用基于 [Electron](https://www.electronjs.org)、[React](https://react.dev) 和 [shadcn/ui](https://ui.shadcn.com)；手机应用基于 [Expo](https://expo.dev)、[React Native](https://reactnative.dev) 和 [Uniwind](https://uniwind.dev)。
-- Lyra 曾叫 Sophon（智子），取自刘慈欣的《三体》：爱好者项目，与原著版权方无关联。
+- Aries 曾叫 Sophon（智子），取自刘慈欣的《三体》：爱好者项目，与原著版权方无关联。

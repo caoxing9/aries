@@ -666,7 +666,7 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
                 onSelect={() => openFrameDialog({ kind: 'rename-project', id: project.id, name: project.name })}
               />
               <DropdownMenuSeparator />
-              <MenuRow icon={<Trash2 />} danger label={t('Remove from Lyra')} onSelect={() => removeProject(project.id)} />
+              <MenuRow icon={<Trash2 />} danger label={t('Remove from Aries')} onSelect={() => removeProject(project.id)} />
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

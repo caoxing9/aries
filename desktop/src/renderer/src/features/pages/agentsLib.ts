@@ -262,7 +262,7 @@ export function keyInstanceProblem(k: KeyInstance): string | null {
   if (!(k.baseUrl.startsWith('https://') || k.baseUrl.startsWith('http://'))) return 'The endpoint is a URL starting with https://'
   if (!k.key.trim()) return 'Paste the API key'
   if (!k.models.length) return 'List at least one model'
-  if (k.base === 'claude' && !k.claudeDir) return "Lyra does not know that computer's home folder yet"
+  if (k.base === 'claude' && !k.claudeDir) return "Aries does not know that computer's home folder yet"
   return null
 }
 

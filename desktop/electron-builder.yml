@@ -1,7 +1,7 @@
 # Packaging the desktop app (electron-builder): `npm run dist`; a release
 # is `.github/workflows/release.yml`.
 #
-# This is Lyra (once Sophon) for the Mac. It keeps the bundle id (`dev.sophon.app`) and
+# This is Aries (once Sophon) for the Mac. It keeps the bundle id (`dev.sophon.app`) and
 # executable (`Contents/MacOS/Sophon`) of the Mac app before 0.2.106: an
 # installed one takes it as its next version from the release's
 # `latest.json`, and from then on it updates itself with electron-updater.
@@ -10,10 +10,10 @@
 appId: dev.sophon.app
 # The bundle, its executable and the release files keep Sophon's name: the
 # installer, the Homebrew cask and the updaters find them by it. What people
-# read is Lyra: the bundle's name and display name below, localized (so
+# read is Aries: the bundle's name and display name below, localized (so
 # Finder, the Dock and Launchpad show it whatever the folder is called).
 productName: Sophon
-copyright: Copyright © 2026 Lyra contributors
+copyright: Copyright © 2026 Aries contributors
 
 directories:
   output: dist
@@ -43,7 +43,7 @@ extraResources:
     to: zh-Hans.lproj
 
 protocols:
-  - name: Lyra
+  - name: Aries
     schemes: [sophon]
 
 mac:
@@ -67,15 +67,15 @@ mac:
   # Notarization runs when APPLE_API_KEY (path to the .p8), APPLE_API_KEY_ID
   # and APPLE_API_ISSUER are set, and is skipped when they are not.
   extendInfo:
-    CFBundleName: Lyra
-    CFBundleDisplayName: Lyra
+    CFBundleName: Aries
+    CFBundleDisplayName: Aries
     LSHasLocalizedDisplayName: true
-    NSMicrophoneUsageDescription: Lyra listens to the microphone only while you dictate.
-    NSLocalNetworkUsageDescription: Lyra lets your phone find this Mac on the local network, and finds other computers running Lyra.
+    NSMicrophoneUsageDescription: Aries listens to the microphone only while you dictate.
+    NSLocalNetworkUsageDescription: Aries lets your phone find this Mac on the local network, and finds other computers running Aries.
     NSBonjourServices: [_sophon._tcp]
 
 dmg:
-  title: Lyra ${version}
+  title: Aries ${version}
 
 # Where a packaged app looks for its updates (written into its
 # `app-update.yml`): the newest release, where the release workflow puts

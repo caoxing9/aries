@@ -161,7 +161,7 @@ async function addOrImport(typed: string): Promise<boolean> {
 function readHandedFile(file: globalThis.File | undefined): void {
   if (!file) return
   if (file.size > 8 * 1024 * 1024) {
-    notify(t("That file is too large to be one of Lyra's"), 'error')
+    notify(t("That file is too large to be one of Aries's"), 'error')
     return
   }
   void file.arrayBuffer().then((buffer) => {
@@ -625,7 +625,7 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
       <div className="-mx-2 flex flex-col gap-0.5">
         {packed.length > 0 && <div className="px-2 py-1 text-[12px]">{tf('In the file: {}', packed.join(sep))}</div>}
         {named.length > 0 && (
-          <div className="px-2 py-1 text-[12px] text-muted-foreground">{tf('Named, not packed, since it comes with Lyra: {}', named.join(sep))}</div>
+          <div className="px-2 py-1 text-[12px] text-muted-foreground">{tf('Named, not packed, since it comes with Aries: {}', named.join(sep))}</div>
         )}
         {anySet && <TickedRow on={settings} onPress={() => setSettings(!settings)} label={t('The settings filled in here')} more={[...plain, ...secret].join(sep)} />}
         {secret.length > 0 && (
@@ -647,7 +647,7 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
           />
         ))}
       </div>
-      {!worth && <p className="text-[12px] text-warning">{t('Nothing to put in the file yet: it comes with Lyra, and nothing is set or made with it here')}</p>}
+      {!worth && <p className="text-[12px] text-warning">{t('Nothing to put in the file yet: it comes with Aries, and nothing is set or made with it here')}</p>}
       <p className="text-[12px] text-muted-foreground">{t('A sign-in is never in the file: whoever adds it signs in themselves')}</p>
       <div className="flex items-center gap-2">
         {plugin.params.some((x) => x.filled) && (
@@ -701,7 +701,7 @@ function TakeInDialog({ file }: { file: HandedFile }) {
               ? [t('Replaces the one here'), 'warning']
               : [t('Will be installed'), 'muted']
             : p.builtin
-              ? [t('Comes with Lyra'), 'muted']
+              ? [t('Comes with Aries'), 'muted']
               : p.here
                 ? [t('Already here'), 'muted']
                 : [t('Not in the file and not here: add it yourself'), 'warning']
@@ -905,7 +905,7 @@ function AddCard({ kind }: { kind: Kind }) {
       </Small>
       {away.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <Small>{t('Comes with Lyra:')}</Small>
+          <Small>{t('Comes with Aries:')}</Small>
           {away.map((a) => (
             <Button key={a.id} size="sm" variant="outline" onClick={() => void ask('plugin/restore', { pluginId: a.id }, t('Could not bring the integration back'))}>
               <Plus />
@@ -934,7 +934,7 @@ function PluginsList({ kind }: { kind: Kind }) {
       about={
         ofPlugins
           ? t('Automations someone made to hand on, each ready to use. A plugin says which integrations it counts on, and may bring some with it')
-          : t('The accounts and services Lyra is connected to. Automations start on what they watch for, and answer through them')
+          : t('The accounts and services Aries is connected to. Automations start on what they watch for, and answer through them')
       }
       actions={
         <Button variant="ghost" size="icon-sm" title={t('Refresh')} aria-label={t('Refresh')} className="text-muted-foreground" onClick={() => void loadPlugins()}>

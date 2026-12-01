@@ -47,7 +47,7 @@ fn an_approval_names_its_command_and_keeps_its_id_for_the_actions() {
 fn a_hidden_push_says_nothing_of_the_work() {
     let asking = Note { permission: Some("p1".into()), ..note(Kind::Permission, "rm -rf build") };
     let p = note_push("mac1", &asking, &Wants { hide: true, ..wants("en") });
-    assert_eq!((p["title"].as_str(), p["body"].as_str()), (Some("Lyra"), Some("Waiting for your approval")));
+    assert_eq!((p["title"].as_str(), p["body"].as_str()), (Some("Aries"), Some("Waiting for your approval")));
     // The action still finds its permission.
     assert_eq!(p["data"]["permission"], "p1");
     let many = notes_push("m", &[note(Kind::Finished, "secret"), note(Kind::Finished, "x")], &Wants { hide: true, ..wants("en") }).unwrap();

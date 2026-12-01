@@ -206,7 +206,7 @@ function FileMenuItems({ path, Item: MenuItem, Separator }: { path: string; Item
     <>
       <MenuItem onSelect={() => previewPath(path)}>
         <Eye />
-        {t('Preview in Lyra')}
+        {t('Preview in Aries')}
       </MenuItem>
       <MenuItem onSelect={() => openPathFromConversation(path)}>
         <FilePen />

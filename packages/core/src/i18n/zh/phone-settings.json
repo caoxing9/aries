@@ -10,10 +10,10 @@
   "None reported": "未报告",
   "Pair it again to use it from this phone.": "重新配对后才能在这台手机上使用。",
   "Renaming is not available on Android yet": "Android 上暂不支持重命名",
-  "The computer's own settings are in Lyra on the computer": "电脑本身的设置在电脑上的 Lyra 里",
+  "The computer's own settings are in Aries on the computer": "电脑本身的设置在电脑上的 Aries 里",
   "Version": "版本",
   "{}% left": "剩余 {}%",
-  "Open Settings › Pair a device in Lyra on your computer, then scan its code.": "在电脑上的 Lyra 里打开「设置 › 配对设备」，然后扫描它的二维码。",
-  "Lyra needs the camera to scan the pairing code.": "Lyra 需要使用相机来扫描配对码。",
-  "No computer with Lyra found here": "这里没有找到运行 Lyra 的电脑"
+  "Open Settings › Pair a device in Aries on your computer, then scan its code.": "在电脑上的 Aries 里打开「设置 › 配对设备」，然后扫描它的二维码。",
+  "Aries needs the camera to scan the pairing code.": "Aries 需要使用相机来扫描配对码。",
+  "No computer with Aries found here": "这里没有找到运行 Aries 的电脑"
 }

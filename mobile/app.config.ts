@@ -6,7 +6,7 @@ import type { ExpoConfig } from 'expo/config'
 import pkg from './package.json'
 
 const config: ExpoConfig = {
-  name: 'Lyra',
+  name: 'Aries',
   slug: 'sophon',
   version: pkg.version,
   orientation: 'portrait',
@@ -19,8 +19,8 @@ const config: ExpoConfig = {
     buildNumber: process.env.BUILD_NUMBER ?? '1',
     supportsTablet: true,
     infoPlist: {
-      NSCameraUsageDescription: 'Lyra uses the camera to scan the pairing QR code your computer shows.',
-      NSLocalNetworkUsageDescription: 'Lyra finds and connects to the computers your agents run on over the local network.',
+      NSCameraUsageDescription: 'Aries uses the camera to scan the pairing QR code your computer shows.',
+      NSLocalNetworkUsageDescription: 'Aries finds and connects to the computers your agents run on over the local network.',
       NSBonjourServices: ['_sophon._tcp'],
       NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
       UIFileSharingEnabled: true,
@@ -38,14 +38,14 @@ const config: ExpoConfig = {
     'expo-router',
     'expo-secure-store',
     'expo-localization',
-    ['expo-camera', { cameraPermission: 'Lyra uses the camera to scan the pairing QR code your computer shows.', recordAudioAndroid: false }],
-    ['expo-image-picker', { photosPermission: 'Lyra sends the pictures you pick to your agents.', cameraPermission: 'Lyra takes the pictures you send to your agents.' }],
+    ['expo-camera', { cameraPermission: 'Aries uses the camera to scan the pairing QR code your computer shows.', recordAudioAndroid: false }],
+    ['expo-image-picker', { photosPermission: 'Aries sends the pictures you pick to your agents.', cameraPermission: 'Aries takes the pictures you send to your agents.' }],
     ['expo-notifications', { mode: 'production' }],
     [
       'expo-speech-recognition',
       {
-        microphonePermission: 'Lyra listens while you hold the message box, to write what you say.',
-        speechRecognitionPermission: 'Lyra turns what you say into the message you send.',
+        microphonePermission: 'Aries listens while you hold the message box, to write what you say.',
+        speechRecognitionPermission: 'Aries turns what you say into the message you send.',
       },
     ],
   ],

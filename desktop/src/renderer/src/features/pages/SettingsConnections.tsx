@@ -95,7 +95,7 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
       {dialog?.kind === 'remove' && (
         <Sheet title={t('Remove space')} onOpenChange={(o) => !o && close()}>
           <p className="text-[14px] leading-5 text-muted-foreground">
-            {tf('“{}” leaves Lyra and its service stops. Its projects and conversations stay in {}, to delete by hand or to bring back', dialog.name, dialog.folder)}
+            {tf('“{}” leaves Aries and its service stops. Its projects and conversations stay in {}, to delete by hand or to bring back', dialog.name, dialog.folder)}
           </p>
           <Actions onCancel={close}>
             <Button
@@ -191,7 +191,7 @@ function HostCard({ onPair }: { onPair: () => void }) {
       <SRow title={title} hint={hint}>
         <span className={cn('mr-1 size-2 rounded-full', conn.status === 'open' ? 'bg-success' : conn.status === 'closed' ? 'bg-destructive' : 'bg-muted-foreground/50')} />
       </SRow>
-      <SRow title={t('Service version')} hint={t('The Lyra service this app talks to')}>
+      <SRow title={t('Service version')} hint={t('The Aries service this app talks to')}>
         <span className="selectable font-mono text-[14px] text-muted-foreground">{conn.status === 'open' && conn.version ? conn.version : '—'}</span>
       </SRow>
       <SRow title={t('Pair a device')} hint={t('Reach this host from your phone through the encrypted relay')}>
@@ -201,9 +201,9 @@ function HostCard({ onPair }: { onPair: () => void }) {
         </Button>
       </SRow>
       {onThisMac && <RelayRow />}
-      {/* This Mac's service comes with Lyra and updates with it; another computer's updates itself. */}
+      {/* This Mac's service comes with Aries and updates with it; another computer's updates itself. */}
       {!onThisMac && (
-        <SRow title={t('Update service')} hint={t('Installs the latest service release; Lyra reconnects on its own')}>
+        <SRow title={t('Update service')} hint={t('Installs the latest service release; Aries reconnects on its own')}>
           <Button size="sm" variant="outline" disabled={conn.status !== 'open' || updating} onClick={() => void update()}>
             {updating ? <Spinner className="size-3.5" /> : <ArrowDown />}
             {t('Update')}
@@ -396,7 +396,7 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={t('Pair a device')} width={480} onOpenChange={(o) => !o && onClose()}>
       <p className="text-[12px] leading-[18px] text-muted-foreground">
-        {t("Scan with your phone's camera and open it in Lyra. On the same Wi-Fi it connects directly; anywhere else through the encrypted relay. Both are end to end encrypted")}
+        {t("Scan with your phone's camera and open it in Aries. On the same Wi-Fi it connects directly; anywhere else through the encrypted relay. Both are end to end encrypted")}
       </p>
       {!pairing && !error && (
         <div className="flex justify-center py-6">

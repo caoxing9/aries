@@ -41,7 +41,7 @@ export async function collectDiagnostics(): Promise<string> {
   const update = updateState()
   const log = join(home, 'service.log')
   const lines = [
-    `Lyra ${app.getVersion()}${app.isPackaged ? '' : ' (development)'}`,
+    `Aries ${app.getVersion()}${app.isPackaged ? '' : ' (development)'}`,
     `macOS ${process.getSystemVersion()} (Darwin ${release()}), ${arch()}`,
     `Electron ${process.versions.electron}, Chromium ${process.versions.chrome}, Node ${process.versions.node}`,
     `Locale ${app.getLocale()}`,

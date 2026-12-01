@@ -295,7 +295,7 @@ async function useBundledClis(): Promise<void> {
       notify(
         found.inApp
           ? tf('{} runs from its desktop app: it is not installed on its own', p.label)
-          : tf("{} was not on the service's PATH: Lyra found it and pointed the service at it", p.label),
+          : tf("{} was not on the service's PATH: Aries found it and pointed the service at it", p.label),
       )
     await patchConfig(found.patch)
   }

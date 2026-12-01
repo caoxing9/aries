@@ -101,8 +101,8 @@ jobs:
           APP=dist/mac-arm64/Sophon.app
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.sophon.app
           test -x "$APP/Contents/MacOS/Sophon"
-          # The bundle keeps Sophon's file names; what people read is Lyra.
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")" = Lyra
+          # The bundle keeps Sophon's file names; what people read is Aries.
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")" = Aries
           test -x "$APP/Contents/Resources/service/sophon-service"
           codesign --verify --deep --strict --verbose=2 "$APP"
           if [ "$HAS_MAC_SIGNING" = true ]; then xcrun stapler validate "$APP"; fi
@@ -240,4 +240,4 @@ jobs:
           # committed to main for it. After the update manifest, which
           # lists the archives by their versioned names.
           cp "dist/Sophon-$V-macos-aarch64.tar.gz" dist/Sophon-macos-aarch64.tar.gz
-          gh release create "v$V" dist/* --title "Lyra $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber
+          gh release create "v$V" dist/* --title "Aries $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber
