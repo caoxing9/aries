@@ -11,7 +11,20 @@ const { page } = t
 const aside = page.locator('aside')
 const main = page.locator('main')
 const step = (name) => console.log(`pages: ${name}`)
-const nav = (name) => aside.getByRole('button', { name, exact: true }).click()
+// The sidebar as the NSH app's: Search is the palette (the Search page is the palette's "Search"),
+// Plugins is under the foot's "…".
+const nav = async (name) => {
+  if (name === 'Search') {
+    await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu', 'page.search'))
+    return
+  }
+  if (name === 'Plugins') {
+    await aside.getByTestId('sidebar-footer').getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Plugins' }).click()
+    return
+  }
+  await aside.getByRole('button', { name, exact: true }).click()
+}
 
 try {
   await t.request('project.add.request', { cwd: t.project })

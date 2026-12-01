@@ -14,6 +14,8 @@
 //   navigate.back       ⌘[     View › Back
 //   navigate.forward    ⌘]     View › Forward
 //   diagnostics.copy           Help › Copy Diagnostics
+//   feedback.open              Help › Report an Issue…
+//   app.quit            ⌘Q     Sophon › Quit Sophon (asks twice: the page shows the hint)
 //
 // On macOS a shortcut reaches the page first: a feature that handles the
 // same keys itself (and calls `preventDefault`) keeps them, and the menu's
@@ -24,7 +26,7 @@ import { app, Menu, type MenuItemConstructorOptions, shell } from 'electron'
 import { onLanguage, t, tf } from './i18n'
 import { serviceHome } from './service'
 import { checkForUpdatesFromMenu, installUpdate, onUpdateState, updateState } from './updates'
-import { sendToRenderer, showMainWindow } from './window'
+import { mainWindow, sendToRenderer, showMainWindow } from './window'
 
 const REPOSITORY = 'https://github.com/caoxing9/sophon'
 
@@ -69,7 +71,15 @@ function template(): MenuItemConstructorOptions[] {
               { role: 'hideOthers', label: t('Hide Others') },
               { role: 'unhide', label: t('Show All') },
               { type: 'separator' },
-              { role: 'quit', label: tf('Quit {}', name) },
+              {
+                label: tf('Quit {}', name),
+                accelerator: 'CmdOrCtrl+Q',
+                // Asked twice, as Chrome does: the page shows "Press ⌘Q again to quit Sophon".
+                click: () => {
+                  if (mainWindow()) sendToRenderer('menu', 'app.quit')
+                  else app.quit()
+                },
+              },
             ],
           } satisfies MenuItemConstructorOptions,
         ]
@@ -141,7 +151,7 @@ function template(): MenuItemConstructorOptions[] {
       label: t('Help'),
       submenu: [
         { label: tf('{} on GitHub', name), click: () => void shell.openExternal(REPOSITORY) },
-        { label: t('Report an Issue…'), click: () => void shell.openExternal(`${REPOSITORY}/issues/new`) },
+        command('feedback.open', 'Report an Issue…'),
         { type: 'separator' },
         command('diagnostics.copy', 'Copy Diagnostics'),
         { label: t('Show Service Log'), click: () => shell.showItemInFolder(join(serviceHome(), 'service.log')) },

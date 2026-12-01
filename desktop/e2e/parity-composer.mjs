@@ -206,9 +206,9 @@ for (const lang of langs) {
     })
 
     await step('another conversation mentioned, and commands Sophon does', async () => {
-      // The workspace's +, in its own header (its words are the shell's).
-      await page.locator('main').getByRole('button', { name: new RegExp(`New conversation|${L('New conversation')}`) }).first().click()
-      await page.getByText(L('New agent'), { exact: true }).waitFor()
+      // A new conversation in the project (⌘T).
+      await page.keyboard.press('Meta+t')
+      await page.getByTestId('project-chat').waitFor()
       await box().click()
       await page.keyboard.type('Continue from @')
       await page.locator('[data-testid=suggest]').getByText('List the files slowly.').waitFor({ timeout: 15_000 })

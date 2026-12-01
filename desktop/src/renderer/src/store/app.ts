@@ -1,7 +1,6 @@
 // The app's state and everything that changes it. One connection to the
 // service; the lists come from it and stay live through its events.
 
-import { toast } from 'sonner'
 import { create } from 'zustand'
 import { type ConnState, ServiceClient } from '@/lib/client'
 import {
@@ -16,6 +15,7 @@ import {
   workspaceOf,
 } from '@/lib/model'
 import { applyLive, type Cursor, type Item, itemOf, pageOf } from '@/lib/timeline'
+import { type NoticeAction, showNotice } from './notice'
 
 type Json = Record<string, unknown>
 
@@ -33,7 +33,8 @@ export interface Timeline {
 
 export type View =
   | { kind: 'home' }
-  | { kind: 'new'; projectId?: string }
+  /** The New workspace screen; `scoped`, a new conversation in its project already (the project's + and ⌘T). */
+  | { kind: 'new'; projectId?: string; scoped?: boolean }
   | { kind: 'workspace'; workspaceId: string; agentId?: string }
   /** A page registered in `lib/registry.ts` (History, Settings, …). */
   | { kind: 'page'; page: string; params?: Record<string, string> }
@@ -78,6 +79,10 @@ interface State {
   drafts: Record<string, string>
   /** The last choice of provider and model: the next new agent starts with it. */
   lastChoice: NewAgentChoice | null
+  /** The lists have come since the last (re)connect. */
+  loaded: boolean
+  /** Workspace labels' colours, by name (`workspace.label.list`). */
+  labelColors: Record<string, string>
 }
 
 export const useApp = create<State>(() => ({
@@ -91,6 +96,8 @@ export const useApp = create<State>(() => ({
   drafting: null,
   drafts: {},
   lastChoice: loadChoice(),
+  loaded: false,
+  labelColors: {},
 }))
 
 function loadChoice(): NewAgentChoice | null {
@@ -119,9 +126,9 @@ export const client = new ServiceClient(() => window.sophon.endpoint())
 // ---------------------------------------------------------------------------
 // Notices
 
-export function notify(message: string, tone: Notice['tone'] = 'info'): void {
-  if (tone === 'error') toast.error(message, { duration: 8000 })
-  else toast(message, { duration: 4000 })
+/** A notice over the main surface for 8 seconds (`store/notice.ts`), with an action (Undo) when it has one. */
+export function notify(message: string, tone: Notice['tone'] = 'info', action?: NoticeAction): void {
+  showNotice(message, tone, action)
 }
 
 export const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
@@ -208,7 +215,7 @@ export function startClient(): void {
   if (started) return
   started = true
   client.onState((conn) => {
-    set({ conn })
+    set(conn.status === 'open' ? { conn } : { conn, loaded: false })
     if (conn.status === 'open') void sync()
   })
   client.onEvent((type, payload) => {
@@ -253,7 +260,24 @@ async function sync(): Promise<void> {
       set({ agents: byId(agentsOf(p)) })
     }),
     client.request('get_providers_snapshot_request').then(setProviders),
-  ]).catch(failed('Could not load'))
+  ])
+    .catch(failed('Could not load'))
+    // What came is shown: Home opens what was open last, or the new conversation.
+    .finally(() => client.state.status === 'open' && set({ loaded: true }))
+  loadLabels()
+}
+
+/** The workspace labels' colours. A service from before them says so, quietly. */
+export function loadLabels(): void {
+  client
+    .request('workspace.label.list.request')
+    .then((p) => {
+      const list = Array.isArray(p.labels) ? (p.labels as Json[]) : []
+      const colors: Record<string, string> = {}
+      for (const l of list) if (typeof l.name === 'string') colors[l.name] = typeof l.color === 'string' ? l.color : 'violet'
+      set({ labelColors: colors })
+    })
+    .catch(() => {})
 }
 
 function setProviders(payload: Json): void {
@@ -431,6 +455,29 @@ export function showNewWorkspace(projectId?: string): void {
   set({ view: { kind: 'new', projectId }, drafting: null })
 }
 
+/** A new conversation in project `projectId`, at once: a blank chat whose first message makes it (the project's + and ⌘T). */
+export function newChatIn(projectId: string): void {
+  for (const listener of newChatListeners) listener(projectId)
+  set({ view: { kind: 'new', projectId, scoped: true }, drafting: null })
+}
+
+const newChatListeners = new Set<(projectId: string) => void>()
+
+/** Told when a project's new conversation opens (the sidebar unfolds the project). */
+export function onNewChat(listener: (projectId: string) => void): () => void {
+  newChatListeners.add(listener)
+  return () => newChatListeners.delete(listener)
+}
+
+/** ⌘T: a new conversation in the open conversation's project, else the New workspace screen. */
+export function newChatHere(): void {
+  const { view, workspaces } = get()
+  const projectId =
+    view.kind === 'workspace' ? workspaces[view.workspaceId]?.projectId : view.kind === 'new' && view.scoped ? view.projectId : undefined
+  if (projectId) newChatIn(projectId)
+  else showNewWorkspace()
+}
+
 export function openWorkspace(workspaceId: string): void {
   const state = get()
   const agents = agentsOfWorkspace(state.agents, workspaceId)
@@ -543,6 +590,15 @@ export function renameAgent(agentId: string, name: string): void {
     .catch(failed('Could not rename'))
 }
 
+/** Pins a conversation on its own: under "Pinned", not under its workspace. */
+export function pinAgent(agentId: string, pinned: boolean): void {
+  const agent = get().agents[agentId]
+  if (agent) upsertAgent({ ...agent, pinned })
+  client
+    .request('update_agent_request', { agentId, labels: { 'sophon.pinned': pinned ? '1' : '0' } })
+    .catch(failed('Could not pin'))
+}
+
 export function archiveAgent(agentId: string): void {
   const view = get().view
   client
@@ -595,7 +651,7 @@ export interface NewWorkspace extends NewAgent {
   project: Project
   worktree: boolean
   branchName?: string
-  /** The branch a worktree starts from (its default when none). */
+  /** The branch a worktree starts from; none, the default branch. */
   baseBranch?: string
 }
 
@@ -656,9 +712,54 @@ export function renameWorkspace(workspaceId: string, title: string): void {
 }
 
 export function pinWorkspace(workspaceId: string, pinned: boolean): void {
+  const workspace = get().workspaces[workspaceId]
+  if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspaceId]: { ...workspace, pinned } } }))
   client.request('workspace.pin.set.request', { workspaceId, pinned }).catch(failed('Could not pin'))
 }
 
+/** Archives a workspace (the one open goes home), with Undo on the notice. */
 export function archiveWorkspace(workspaceId: string): void {
+  const view = get().view
+  if (view.kind === 'workspace' && view.workspaceId === workspaceId) showHome()
   client.request('archive_workspace_request', { workspaceId }).catch(failed('Could not archive'))
+  notify('Archived', 'info', {
+    label: 'Undo',
+    run: () => {
+      client.request('workspace.archive.undo.request', { workspaceId }).catch(failed('Could not undo'))
+    },
+  })
+}
+
+/** Its row shows a dot again, as an unread one does. */
+export function markUnread(workspaceId: string): void {
+  client.request('workspace.mark_unread.request', { workspaceId }).catch(failed('Could not mark it unread'))
+}
+
+/** Restores a workspace's files when its folder went missing. */
+export function recoverWorkspace(workspaceId: string): void {
+  client
+    .request('workspace.recovery.restore.request', { workspaceId }, 120_000)
+    .then((p) => {
+      if (typeof p.error === 'string' && p.error) notify(`Could not recover: ${p.error}`, 'error')
+      else notify('Workspace recovered')
+    })
+    .catch(failed('Could not recover'))
+}
+
+/** Gives a workspace label `name` (made with `color` if it is new), or takes it away. */
+export function setLabel(workspaceId: string, name: string, color: string, assigned: boolean): void {
+  set((s) => {
+    const w = s.workspaces[workspaceId]
+    if (!w) return {}
+    const labels = (w.labels ?? []).filter((l) => l !== name)
+    if (assigned) labels.push(name)
+    return {
+      workspaces: { ...s.workspaces, [workspaceId]: { ...w, labels } },
+      labelColors: s.labelColors[name] ? s.labelColors : { ...s.labelColors, [name]: color },
+    }
+  })
+  client
+    .request('workspace.label.assignment.set.request', { workspaceId, label: { name, color }, assigned })
+    .then(loadLabels)
+    .catch(failed('Could not label the workspace'))
 }

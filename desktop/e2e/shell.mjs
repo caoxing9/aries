@@ -51,10 +51,9 @@ try {
   check(['File', 'Edit', 'View', 'Window', 'Help'].every((l) => menu.includes(l)), `menu bar: ${menu.join(', ')}`)
   const controls = page.getByTestId('titlebar-controls')
   const lights = await main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getWindowButtonPosition?.())
-  check(!lights || (lights.x === 18 && lights.y === 17), `traffic lights at ${JSON.stringify(lights)}`)
+  check(!lights || (lights.x === 10 && lights.y === 14), `traffic lights at ${JSON.stringify(lights)}`)
   const box = await controls.boundingBox()
-  check(box && box.x >= 76 && box.y < 16, `controls beside the traffic lights at ${box?.x},${box?.y}`)
-  check(await page.getByRole('button', { name: 'Back' }).isDisabled(), 'nowhere to go back to yet')
+  check(box && box.x >= 76 && box.y < 16, `the sidebar toggle at the sidebar's edge, clear of the traffic lights, at ${box?.x},${box?.y}`)
   await t.shot('shell-1-home')
   await nativeShot('shell-1-native')
 
@@ -77,11 +76,11 @@ try {
   check(asked, `notified: "${asked?.title}" — ${asked?.body?.replace(/\n/g, ' / ')}`)
   check((await main(({ app }) => app.getBadgeCount())) === 1, 'the Dock badge counts the agent waiting')
 
-  // Back returns to the conversation; forward to the new workspace view.
-  await page.getByRole('button', { name: 'Back' }).click()
+  // Back returns to the conversation; forward to the new workspace view (⌘[ and ⌘], as the NSH app has no buttons for them).
+  await send('menu', 'navigate.back')
   await page.getByRole('button', { name: /^Allow$/ }).first().waitFor({ timeout: 10_000 })
   check(true, 'Back returns to the conversation')
-  await page.getByRole('button', { name: 'Forward' }).click()
+  await send('menu', 'navigate.forward')
   await page.getByPlaceholder('What should the agent do?').waitFor()
   check(true, 'Forward goes to the new workspace view again')
   await send('menu', 'navigate.back')
@@ -118,18 +117,18 @@ try {
   await page.locator('aside').waitFor({ state: 'detached' })
   // The header takes its new inset in the render after the sidebar goes.
   let inset = 0
-  for (let i = 0; i < 30 && inset < 170; i++) {
+  for (let i = 0; i < 30 && inset < 110; i++) {
     inset = await page.locator('main header').evaluate((h) => parseFloat(getComputedStyle(h).paddingLeft))
-    if (inset < 170) await page.waitForTimeout(100)
+    if (inset < 110) await page.waitForTimeout(100)
   }
-  check(inset >= 170, `with the sidebar hidden the header starts at ${inset}px`)
+  check(inset >= 110, `with the sidebar hidden the header starts at ${inset}px`)
   await t.shot('shell-2-sidebar-hidden')
   await nativeShot('shell-2-native')
   // In full screen there are no traffic lights.
   await send('window:state', { fullScreen: true, focused: true })
   await page.waitForTimeout(100)
   const insetFull = await page.locator('main header').evaluate((h) => parseFloat(getComputedStyle(h).paddingLeft))
-  check(insetFull < 120, `in full screen it starts at ${insetFull}px`)
+  check(insetFull < 90, `in full screen it starts at ${insetFull}px`)
   await t.shot('shell-3-fullscreen')
   await send('window:state', { fullScreen: false, focused: true })
   await send('menu', 'sidebar.toggle')
@@ -148,7 +147,7 @@ try {
   // An update ready: the sidebar's button.
   check((await page.evaluate(() => window.sophon.updates.state())).status === 'unsupported', 'no updates in development')
   await send('updates:state', { status: 'ready', version: '9.9.9' })
-  await page.getByRole('button', { name: /Update to 9\.9\.9/ }).waitFor()
+  await page.getByTestId('update-button').and(page.locator('[title="Update to 9.9.9"]')).waitFor()
   check(true, 'an update ready shows in the sidebar')
   await t.shot('shell-5-update')
 

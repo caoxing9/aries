@@ -79,7 +79,9 @@ const otherHome = join(t.home, 'other-mac', 'service')
 const stopLater = []
 try {
   await t.request('project.add.request', { cwd: t.project })
-  await page.getByText('Devices & hosts').first().click()
+  // The host line's menu, as the NSH app's: Pair a device… opens Devices & hosts.
+  await page.getByTestId('host-line').click()
+  await page.getByRole('menuitem', { name: 'Pair a device…' }).click()
   await page.getByText('Pair your phone').waitFor()
 
   // Phones away from home: through a relay (a local one).

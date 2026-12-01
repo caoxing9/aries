@@ -1,176 +1,416 @@
-import { Archive, ChevronRight, FolderPlus, GitBranch, MoreHorizontal, Pencil, Pin, PinOff, Plus, Settings, SquarePen } from 'lucide-react'
-import { useMemo, useState } from 'react'
+// The sidebar, as the NSH app's (`ui/desktop/sidebar.rs`,
+// `ui/shared/projects.rs`): the host line and its menu, New workspace,
+// Search and Automations, then the pinned and the projects with their
+// workspaces and conversations, and a row of icons at the foot.
+
+import {
+  Activity,
+  Archive,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronsUpDown,
+  CircleArrowUp,
+  CircleDot,
+  Cpu,
+  Ellipsis,
+  Folder,
+  FolderPlus,
+  GitPullRequest,
+  History,
+  Layers,
+  Link2,
+  MessageSquare,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  RotateCw,
+  Search,
+  Server,
+  Settings,
+  Settings2,
+  SquarePen,
+  Trash2,
+  Workflow,
+} from 'lucide-react'
+import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { PromptDialog } from '@/components/ui/prompt-dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import type { Project, Workspace } from '@/lib/model'
+import { Spinner } from '@/components/ui/spinner'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { t, tf } from '@/i18n'
+import type { Agent, Project, Workspace } from '@/lib/model'
 import { useRegistry } from '@/lib/registry'
-import { ago, cn } from '@/lib/utils'
 import {
-  archiveWorkspace,
+  CONVERSATIONS_SHOWN,
+  conversationTitle,
+  type Group,
+  groups as groupsOf,
+  rowStatus,
+  type RowStatus,
+  type SidebarEntry,
+  sidebarEntries,
+  workspaceEntry,
+  workspaceShownAgent,
+  workspaceStatus,
+  workspaceTitle,
+} from '@/lib/sidebar'
+import { cn } from '@/lib/utils'
+import {
+  archiveAgent,
+  client,
+  markUnread,
+  newChatIn,
+  onNewChat,
+  openAgent,
   openWorkspace,
+  pinAgent,
   pinWorkspace,
-  renameWorkspace,
+  recoverWorkspace,
   showNewWorkspace,
   showPage,
   useApp,
 } from '@/store/app'
-import { UpdateButton } from './shell/UpdateButton'
-import { openAddProject, ProjectMenu } from './pages'
-import { StatusDot } from './StatusDot'
+import { expand, moveProject, toggleCollapsed, useLayout } from '@/store/layout'
+import { useSettings } from '@/store/settings'
+import { useShell } from '@/store/shell'
+import { useHosts } from './hosts/store'
+import { removeProject } from './pages/Projects'
+import { openAddProject, openPalette, openProjectSettings } from './pages/store'
+import { labelTone, openFrameDialog } from './shell/dialogs'
+import { openReportIssue } from './shell/Feedback'
+import { StatusMark } from './shell/StatusMark'
 
-function workspaceTitle(w: Workspace): string {
-  return w.name || w.branch || w.projectName || 'Workspace'
+/** The pages the foot's "…" leads to, by the ids a page may be registered under. */
+const PULL_REQUESTS = ['inbox', 'pull-requests']
+const INTEGRATIONS = ['integrations']
+const PLUGINS = ['extensions', 'plugins']
+
+function usePageId(ids: string[]): string | undefined {
+  const pages = useRegistry((s) => s.pages)
+  return ids.find((id) => pages.some((p) => p.id === id))
 }
 
-const newestFirst = (a: Workspace, b: Workspace) => b.activityAt.localeCompare(a.activityAt)
+// ---------------------------------------------------------------------------
+// The lists
 
-export function Sidebar() {
+function useLists() {
   const projects = useApp((s) => s.projects)
   const workspaces = useApp((s) => s.workspaces)
+  const agents = useApp((s) => s.agents)
+  const open = useApp((s) => (s.view.kind === 'workspace' ? s.view.workspaceId : undefined))
+  const order = useLayout((l) => l.projectOrder)
+  return useMemo(() => ({ projects, workspaces, agents, order, open }), [projects, workspaces, agents, order, open])
+}
+
+/** The sidebar's rows that ⌘1–⌘9 open, as it lists them now. */
+export function currentSidebarEntries(): SidebarEntry[] {
+  const { projects, workspaces, agents, view } = useApp.getState()
+  const { projectOrder, collapsed } = useLayout.getState()
+  return sidebarEntries(
+    { projects, workspaces, agents, order: projectOrder, open: view.kind === 'workspace' ? view.workspaceId : undefined },
+    collapsed,
+  )
+}
+
+/** ⌘`n`: the sidebar's `n`th row (1 is the first). */
+export function openSidebarEntry(n: number): void {
+  const entry = currentSidebarEntries()[n - 1]
+  if (!entry) return
+  if (entry.kind === 'conversation') openAgent(entry.agentId)
+  else openWorkspace(entry.workspaceId)
+}
+
+/** Whether ⌘ is held: the rows show their ⌘1–9. */
+function useCommandHeld(): boolean {
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => setHeld(e.metaKey && !e.ctrlKey && !e.altKey)
+    const off = () => setHeld(false)
+    window.addEventListener('keydown', on)
+    window.addEventListener('keyup', on)
+    window.addEventListener('blur', off)
+    return () => {
+      window.removeEventListener('keydown', on)
+      window.removeEventListener('keyup', on)
+      window.removeEventListener('blur', off)
+    }
+  }, [])
+  return held
+}
+
+// ---------------------------------------------------------------------------
+
+export function Sidebar() {
   const view = useApp((s) => s.view)
-  const selected = view.kind === 'workspace' ? view.workspaceId : undefined
-
-  const { pinned, groups } = useMemo(() => {
-    const live = Object.values(workspaces).filter((w) => !w.archiving)
-    const pinned = live.filter((w) => w.pinned).sort(newestFirst)
-    const groups = Object.values(projects)
-      .map((project) => ({
-        project,
-        workspaces: live.filter((w) => w.projectId === project.id && !w.pinned).sort(newestFirst),
-      }))
-      .sort((a, b) => (b.workspaces[0]?.activityAt ?? '').localeCompare(a.workspaces[0]?.activityAt ?? ''))
-    return { pinned, groups }
-  }, [projects, workspaces])
-
   return (
-    <aside className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
-      {/* The traffic lights and the controls beside them (`shell/TitlebarControls`) sit over its left. */}
-      <div className="drag flex h-12 shrink-0 items-center justify-end gap-1 pr-2 pl-44">
-        <Button variant="ghost"
-          size="icon"
-          className="no-drag text-muted-foreground"
-          title="New workspace (⌘N)"
+    <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar">
+      {/* Where the title bar was: it drags the window; the traffic lights and the toggle sit on it. */}
+      <div className="drag h-10 shrink-0" />
+      <HostLine />
+      <div className="px-2 pb-2">
+        <NavItem
+          icon={<SquarePen />}
+          label={t('New workspace')}
+          active={view.kind === 'new' && !view.scoped}
           onClick={() => showNewWorkspace()}
-        >
-          <SquarePen />
-        </Button>
+        />
+        <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
+        <NavItem
+          icon={<CalendarClock />}
+          label={t('Automations')}
+          active={view.kind === 'page' && view.page === 'schedules'}
+          onClick={() => showPage('schedules')}
+        />
       </div>
-
-      <nav className="scroll-thin flex-1 overflow-y-auto px-2 pb-3">
-        <button
-          type="button"
-          onClick={() => showNewWorkspace()}
-          className={cn(
-            'mb-3 flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-foreground/90 hover:bg-sidebar-accent',
-            view.kind === 'new' && 'bg-sidebar-accent',
-          )}
-        >
-          <Plus className="size-4 text-muted-foreground" />
-          New workspace
-        </button>
-
-        <PageLinks />
-
-        {pinned.length > 0 && (
-          <Section title="Pinned">
-            {pinned.map((w) => (
-              <WorkspaceRow key={w.id} workspace={w} selected={w.id === selected} showProject />
-            ))}
-          </Section>
-        )}
-
-        <div className="flex h-7 items-center justify-between px-2 pt-1">
-          <span className="text-[11.5px] font-medium text-muted-foreground">Projects</span>
-          <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="Add project" onClick={() => openAddProject()}>
-            <FolderPlus className="size-3.5" />
-          </Button>
-        </div>
-        {groups.map(({ project, workspaces }) => (
-          <ProjectGroup key={project.id} project={project} workspaces={workspaces} selected={selected} />
-        ))}
-        {groups.length === 0 && (
-          <p className="px-2 py-3 text-[12.5px] leading-relaxed text-muted-foreground">
-            Add a folder to start an agent in it.
-          </p>
-        )}
-      </nav>
-
-      <UpdateButton />
-      <ConnectionFooter />
+      <ProjectList />
+      <Footer />
     </aside>
   )
 }
 
-/** The registered pages that ask to be listed (History, Schedules, …). */
-function PageLinks() {
-  const pages = useRegistry((s) => s.pages)
-  const view = useApp((s) => s.view)
-  const listed = pages.filter((p) => p.sidebarOrder !== undefined).sort((a, b) => a.sidebarOrder! - b.sidebarOrder!)
-  if (listed.length === 0) return null
+function NavItem({ icon, label, active, onClick, hint }: { icon: ReactNode; label: string; active?: boolean; onClick: () => void; hint?: string }) {
   return (
-    <div className="-mt-2 mb-3 flex flex-col gap-px">
-      {listed.map((page) => (
-        <button
-          key={page.id}
-          type="button"
-          onClick={() => showPage(page.id)}
-          className={cn(
-            'flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-foreground/90 hover:bg-sidebar-accent [&_svg]:size-4 [&_svg]:text-muted-foreground',
-            view.kind === 'page' && view.page === page.id && 'bg-sidebar-accent',
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className={cn(
+        'my-px flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[14px] text-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
+        active && 'bg-sidebar-accent hover:bg-sidebar-accent',
+      )}
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {hint && <span className="mr-0.5 text-[11px] text-muted-foreground/70">{hint}</span>}
+    </button>
+  )
+}
+
+/** A row's small button (`kit::row_btn`): 24 pt, its icon 14. */
+function RowButton({ icon, label, onClick, className }: { icon: ReactNode; label: string; onClick: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick()
+      }}
+      className={cn(
+        'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground [&>svg]:size-3.5',
+        className,
+      )}
+    >
+      {icon}
+    </button>
+  )
+}
+
+/** A menu's row (`kit::menu_row`): its icon, its words and a line under them, a check when it is the one chosen. */
+function MenuRow({
+  icon,
+  label,
+  description,
+  checked,
+  danger,
+  onSelect,
+}: {
+  icon?: ReactNode
+  label: string
+  description?: string
+  checked?: boolean
+  danger?: boolean
+  onSelect: () => void
+}) {
+  return (
+    <DropdownMenuItem variant={danger ? 'destructive' : 'default'} onSelect={onSelect} className="items-start">
+      {icon && <span className="mt-0.5 flex [&>svg]:size-4">{icon}</span>}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">{label}</span>
+        {description && <span className="truncate text-[11.5px] text-muted-foreground">{description}</span>}
+      </span>
+      {checked && <Check className="mt-0.5 ml-2 size-4" />}
+    </DropdownMenuItem>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The host line
+
+/** The connection's mark: the loader while it is being reached, a dot once it answers or cannot be reached. */
+function ConnMark() {
+  const conn = useApp((s) => s.conn)
+  return (
+    <span className="flex size-4 shrink-0 items-center justify-center" data-conn={conn.status}>
+      {conn.status === 'connecting' ? (
+        <Spinner className="size-3.5 text-muted-foreground" />
+      ) : (
+        <span className={cn('size-[7px] rounded-full', conn.status === 'open' ? 'bg-[var(--dot-success)]' : 'bg-[var(--dot-danger)]')} />
+      )}
+    </span>
+  )
+}
+
+function HostLine() {
+  const conn = useApp((s) => s.conn)
+  const hosts = useHosts((s) => s.state)
+  const width = useLayout((l) => l.sidebarWidth)
+  const all = hosts ? [...hosts.spaces, ...hosts.hosts] : []
+  const current = hosts?.current ? all.find((h) => h.id === hosts.current) : undefined
+  const otherSpaces = hosts?.spaces.filter((s) => s.id !== null) ?? []
+  const mySpace = hosts?.spaces.find((s) => s.id === null)
+  // Another computer's or space's name; this Mac's first space's once there are others beside it.
+  const remote = current?.name ?? (otherSpaces.length && mySpace ? mySpace.name : undefined)
+  const words =
+    conn.status === 'connecting'
+      ? remote
+        ? tf('Connecting to {}…', remote)
+        : t('Connecting…')
+      : conn.status === 'open'
+        ? (remote ?? (conn.hostname || t('This Mac')))
+        : tf('{} offline', remote ?? t('This Mac'))
+  return (
+    <div className="px-2">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={words}
+            data-testid="host-line"
+            className="no-drag mb-1 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-sidebar-accent/60"
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-[5px]">
+              <ConnMark />
+              <span className="truncate text-[14px] font-medium">{words}</span>
+            </span>
+            <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground/70" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" style={{ width: width - 16 }}>
+          <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">
+            {otherSpaces.length ? t('Spaces on this Mac') : t('Hosts')}
+          </DropdownMenuLabel>
+          <MenuRow
+            icon={<Cpu />}
+            label={mySpace && otherSpaces.length ? mySpace.name : t('This Mac')}
+            checked={!hosts?.current}
+            onSelect={() => void window.sophon.hosts?.switchTo(null)}
+          />
+          {otherSpaces.map((s) => (
+            <MenuRow key={s.id} icon={<Folder />} label={s.name} checked={s.current} onSelect={() => void window.sophon.hosts.switchTo(s.id)} />
+          ))}
+          <MenuRow icon={<FolderPlus />} label={t('New space…')} onSelect={() => openFrameDialog({ kind: 'new-space' })} />
+          {!!hosts?.hosts.length && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{t('Other computers')}</DropdownMenuLabel>
+              {hosts.hosts.map((h) => (
+                <MenuRow key={h.id} icon={<Server />} label={h.name} checked={h.current} onSelect={() => void window.sophon.hosts.switchTo(h.id)} />
+              ))}
+            </>
           )}
-        >
-          {page.icon}
-          {page.label}
-        </button>
+          <DropdownMenuSeparator />
+          <MenuRow icon={<Plus />} label={t('Add host…')} onSelect={() => openFrameDialog({ kind: 'add-host' })} />
+          <MenuRow icon={<Link2 />} label={t('Pair a device…')} onSelect={() => showPage('hosts')} />
+          {current?.id && (
+            <>
+              <MenuRow
+                icon={<Pencil />}
+                label={t('Rename this host…')}
+                onSelect={() => openFrameDialog({ kind: 'rename-host', id: current.id!, name: current.name })}
+              />
+              <MenuRow icon={<Trash2 />} danger label={t('Remove this host')} onSelect={() => void window.sophon.hosts.remove(current.id!)} />
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Projects
+
+function ProjectsHeading() {
+  return (
+    <div className="mx-2 flex h-7 shrink-0 items-center pr-0.5 pl-2">
+      <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t('Projects')}</span>
+      <RowButton icon={<Plus />} label={t('Add project')} onClick={() => openAddProject()} />
+    </div>
+  )
+}
+
+type Badges = Map<string, number>
+
+function ProjectList() {
+  const lists = useLists()
+  const collapsed = useLayout((l) => l.collapsed)
+  const groups = useMemo(() => groupsOf(lists), [lists])
+  const held = useCommandHeld()
+  const numbers = useSettings((s) => s.numberShortcuts)
+  const badges = useMemo(() => {
+    const map: Badges = new Map()
+    if (!held || !numbers) return map
+    sidebarEntries(lists, collapsed)
+      .slice(0, 9)
+      .forEach((e, i) => map.set(e.kind === 'conversation' ? `a:${e.agentId}` : `w:${e.workspaceId}`, i + 1))
+    return map
+  }, [held, numbers, lists, collapsed])
+
+  // A project's new conversation unfolds it.
+  useEffect(() => onNewChat((projectId) => expand(projectId)), [])
+
+  if (groups.length === 0) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ProjectsHeading />
+        <ServiceStatus />
+      </div>
+    )
+  }
+  const pinned = groups.find((g) => !g.project)
+  const projects = groups.filter((g) => g.project)
+  const order = projects.map((p) => p.project!.id)
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="project-list">
+      {pinned && <PinnedGroup group={pinned} folded={collapsed.includes('pinned')} badges={badges} />}
+      <ProjectsHeading />
+      {projects.map((g) => (
+        <ProjectGroup key={g.project!.id} group={g} folded={collapsed.includes(g.project!.id)} badges={badges} order={order} />
       ))}
     </div>
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function PinnedGroup({ group, folded, badges }: { group: Group; folded: boolean; badges: Badges }) {
   return (
     <div className="mb-3">
-      <div className="flex h-7 items-center px-2 text-[11.5px] font-medium text-muted-foreground">{title}</div>
-      <div className="flex flex-col gap-px">{children}</div>
-    </div>
-  )
-}
-
-function ProjectGroup({ project, workspaces, selected }: { project: Project; workspaces: Workspace[]; selected?: string }) {
-  const [open, setOpen] = useState(true)
-  return (
-    <div className="mb-1">
-      <div className="group flex h-7 items-center rounded-md pr-1 hover:bg-sidebar-accent/60">
-        <button
-          type="button"
-          onClick={() => setOpen(!open)}
-          className="flex h-full min-w-0 flex-1 items-center gap-1 px-1.5 text-[13px] font-medium"
-          title={project.rootPath}
-        >
-          <ChevronRight className={cn('size-3.5 text-muted-foreground transition-transform', open && 'rotate-90')} />
-          <span className="truncate">{project.name}</span>
-        </button>
-        <ProjectMenu project={project} />
-        <Button variant="ghost"
-          size="icon-xs"
-          className="text-muted-foreground opacity-0 group-hover:opacity-100"
-          title={`New workspace in ${project.name}`}
-          onClick={() => showNewWorkspace(project.id)}
-        >
-          <Plus className="size-3.5" />
-        </Button>
-      </div>
-      {open && (
-        <div className="flex flex-col gap-px">
-          {workspaces.map((w) => (
-            <WorkspaceRow key={w.id} workspace={w} selected={w.id === selected} />
+      <button
+        type="button"
+        aria-label={t('Pinned')}
+        onClick={() => toggleCollapsed('pinned')}
+        className="flex h-7 w-full items-center gap-1 px-4 hover:bg-sidebar-accent/60"
+      >
+        <ChevronDown className={cn('size-[13px] text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
+        <span className="text-[12px] font-medium text-muted-foreground">{t('Pinned')}</span>
+      </button>
+      {!folded && (
+        <div>
+          {group.conversations.map((a) => (
+            <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
+          ))}
+          {group.workspaces.map((w) => (
+            <WorkspaceEntry key={w.id} workspace={w} badges={badges} />
           ))}
         </div>
       )}
@@ -178,87 +418,450 @@ function ProjectGroup({ project, workspaces, selected }: { project: Project; wor
   )
 }
 
-function WorkspaceRow({ workspace: w, selected, showProject }: { workspace: Workspace; selected: boolean; showProject?: boolean }) {
-  const [renaming, setRenaming] = useState(false)
-  const title = workspaceTitle(w)
+/** How far the pointer goes before a press on a project's header is a drag. */
+const DRAG_SLOP = 5
+
+function ProjectGroup({ group, folded, badges, order }: { group: Group; folded: boolean; badges: Badges; order: string[] }) {
+  const project = group.project!
+  const [drag, setDrag] = useState<number | null>(null)
+  const start = useRef<{ y: number; moved: boolean } | null>(null)
+
+  const onPointerDown = (e: ReactPointerEvent) => {
+    // Not its actions, nor their menu (whose presses reach the row through React's portal).
+    const target = e.target as HTMLElement
+    if (e.button !== 0 || !e.currentTarget.contains(target) || target.closest('[data-row-actions]')) return
+    start.current = { y: e.clientY, moved: false }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+  const onPointerMove = (e: ReactPointerEvent) => {
+    const s = start.current
+    if (!s) return
+    const dy = e.clientY - s.y
+    if (!s.moved && Math.abs(dy) < DRAG_SLOP) return
+    s.moved = true
+    setDrag(dy)
+  }
+  const onPointerUp = (e: ReactPointerEvent) => {
+    const s = start.current
+    start.current = null
+    if (!s) return
+    if (!s.moved) {
+      toggleCollapsed(project.id)
+      return
+    }
+    setDrag(null)
+    // It goes before the first header below where it was let go.
+    const tops = order
+      .filter((id) => id !== project.id)
+      .map((id) => document.querySelector<HTMLElement>(`[data-project-row="${CSS.escape(id)}"]`)?.getBoundingClientRect().top ?? 0)
+    moveProject(order, project.id, tops.filter((top) => top < e.clientY).length)
+  }
+
   return (
-    <div
-      className={cn(
-        'group relative flex h-8 items-center gap-2 rounded-md pr-1 pl-6 text-[13px]',
-        selected ? 'bg-sidebar-accent text-foreground' : 'text-foreground/85 hover:bg-sidebar-accent/60',
-      )}
-    >
-      <StatusDot status={w.status} className="absolute left-2.5" />
-      <button type="button" onClick={() => openWorkspace(w.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left">
-        <span className="min-w-0 flex-1 truncate">
-          {showProject && <span className="text-muted-foreground">{w.projectName} · </span>}
-          {title}
-        </span>
-        {w.kind === 'worktree' && <GitBranch className="size-3 shrink-0 text-muted-foreground/70" />}
-        {(w.additions > 0 || w.deletions > 0) && (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums group-hover:hidden">
-            <span className="text-success">+{w.additions}</span> <span className="text-destructive">−{w.deletions}</span>
+    <div data-project={project.id}>
+      <div
+        data-project-row={project.id}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => {
+          start.current = null
+          setDrag(null)
+        }}
+        style={drag !== null ? { transform: `translateY(${drag}px)`, position: 'relative', zIndex: 10 } : undefined}
+        className={cn(
+          'group mx-2 my-0.5 flex h-8 cursor-default items-center gap-2 rounded-lg pr-0.5 pl-1 transition-colors select-none hover:bg-sidebar-accent/60',
+          drag !== null && 'bg-sidebar-accent/60',
+        )}
+      >
+        <div
+          role="button"
+          aria-label={project.name}
+          aria-expanded={!folded}
+          className="flex h-8 min-w-0 flex-1 items-center gap-1.5"
+          title={project.rootPath}
+        >
+          <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
+          <Folder className="size-[15px] shrink-0 text-muted-foreground/70" />
+          <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-muted-foreground group-hover:text-foreground">
+            {project.name}
           </span>
-        )}
-        {w.additions === 0 && w.deletions === 0 && (
-          <span className="shrink-0 text-[11px] text-muted-foreground group-hover:hidden">{ago(w.activityAt)}</span>
-        )}
-      </button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-xs" className="hidden text-muted-foreground group-hover:inline-flex data-[state=open]:inline-flex">
-            <MoreHorizontal className="size-3.5" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuItem
-            onSelect={() => pinWorkspace(w.id, !w.pinned)}
-          >
-            {w.pinned ? <PinOff /> : <Pin />}
-            {w.pinned ? 'Unpin' : 'Pin'}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setRenaming(true)}>
-            <Pencil />
-            Rename
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => archiveWorkspace(w.id)}>
-            <Archive />
-            Archive
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <PromptDialog
-        open={renaming}
-        onOpenChange={setRenaming}
-        title="Rename workspace"
-        initial={title}
-        onSubmit={(value) => renameWorkspace(w.id, value)}
-      />
+        </div>
+        <div data-row-actions className="flex items-center opacity-0 transition-opacity group-hover:opacity-100 has-[[data-state=open]]:opacity-100">
+          <RowButton icon={<Plus />} label={t('New workspace in project')} onClick={() => project.rootPath && newChatIn(project.id)} />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('Project actions')}
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07]"
+              >
+                <Ellipsis className="size-3.5" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <MenuRow icon={<Settings2 />} label={t('Project settings')} onSelect={() => openProjectSettings(project)} />
+              <MenuRow
+                icon={<Pencil />}
+                label={t('Rename')}
+                onSelect={() => openFrameDialog({ kind: 'rename-project', id: project.id, name: project.name })}
+              />
+              <DropdownMenuSeparator />
+              <MenuRow icon={<Trash2 />} danger label={t('Remove from Sophon')} onSelect={() => removeProject(project.id)} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      {!folded && (
+        <div className="ml-[18px]">
+          <DraftRow project={project} />
+          {group.workspaces.map((w) => (
+            <WorkspaceEntry key={w.id} workspace={w} badges={badges} />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
 
-function ConnectionFooter() {
-  const conn = useApp((s) => s.conn)
+/** The new conversation being written in a project (its + or ⌘T), first in its list until its first message makes it. */
+function DraftRow({ project }: { project: Project }) {
+  const here = useApp((s) => s.view.kind === 'new' && !!s.view.scoped && s.view.projectId === project.id)
+  if (!here) return null
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-t border-sidebar-border px-3 text-[11.5px] text-muted-foreground">
-      <span
-        className={cn(
-          'size-1.5 rounded-full',
-          conn.status === 'open' ? 'bg-success' : conn.status === 'connecting' ? 'bg-warning pulse-dot' : 'bg-destructive',
-        )}
-      />
-      <span className="min-w-0 truncate">
-        {conn.status === 'open'
-          ? `${conn.hostname}${conn.version ? ` · service ${conn.version}` : ''}`
-          : conn.status === 'connecting'
-            ? 'Connecting…'
-            : 'Disconnected'}
+    <div className="mx-2 mb-0.5 flex h-8 items-center gap-2 rounded-lg bg-sidebar-accent pr-[12.5px] pl-2" data-testid="draft-row">
+      <span className="min-w-0 flex-1 truncate text-[14px]">{t('New conversation')}</span>
+      <span className="flex w-[15px] items-center">
+        <SquarePen className="size-[13px] text-muted-foreground" />
       </span>
-      <Button variant="ghost" size="icon-xs" className="ml-auto text-muted-foreground" title="Settings (⌘,)" onClick={() => showPage('settings')}>
-        <Settings className="size-3.5" />
-      </Button>
     </div>
+  )
+}
+
+/** A workspace: its conversations each a row when it has several, else its own row; nothing for a project's bare folder. */
+function WorkspaceEntry({ workspace, badges }: { workspace: Workspace; badges: Badges }) {
+  const agents = useApp((s) => s.agents)
+  const open = useApp((s) => (s.view.kind === 'workspace' ? s.view.workspaceId : undefined))
+  const [limit, setLimit] = useState(CONVERSATIONS_SHOWN)
+  const entry = workspaceEntry(workspace, agents, open)
+  if (entry.kind === 'none') return null
+  if (entry.kind === 'workspace') return <WorkspaceRow workspace={workspace} badge={badges.get(`w:${workspace.id}`)} />
+  const more = entry.agents.length - limit
+  return (
+    <div>
+      {entry.agents.slice(0, limit).map((a) => (
+        <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
+      ))}
+      {more > 0 && (
+        <button
+          type="button"
+          onClick={() => setLimit((l) => l + 20)}
+          className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center rounded-lg pl-[31px] text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
+        >
+          {tf('Show {} more', more)}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** A row's ⌘1–9 while ⌘ is held. */
+function NumberBadge({ n }: { n?: number }) {
+  if (!n) return null
+  return (
+    <span className="mr-1 flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded bg-foreground/[0.08] px-[5px] text-[11px] font-medium text-muted-foreground">
+      ⌘{n}
+    </span>
+  )
+}
+
+/**
+ * The frame of a row (a conversation's, a workspace's): its fill when chosen,
+ * the pointer's over it; its actions under the pointer and while its menu is
+ * open, its mark at its end otherwise (none while ⌘ shows its number).
+ */
+function Row({
+  selected,
+  onOpen,
+  title,
+  status,
+  badge,
+  extra,
+  actions,
+  menu,
+  testId,
+}: {
+  selected: boolean
+  onOpen: () => void
+  title: string
+  status: RowStatus
+  badge?: number
+  extra?: ReactNode
+  actions: ReactNode
+  menu: ReactNode
+  testId: string
+}) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  return (
+    <div
+      className={cn('mx-2 mb-0.5 rounded-lg transition-colors', selected && 'bg-sidebar-accent')}
+      data-testid={testId}
+      data-status={status}
+      data-selected={selected || undefined}
+    >
+      <div className="group flex items-center rounded-lg pr-1 transition-colors hover:bg-sidebar-accent/60">
+        <button type="button" onClick={onOpen} className="flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left">
+          <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{title}</span>
+          {extra}
+          <NumberBadge n={badge} />
+        </button>
+        {!badge && (
+          <div
+            className={cn(
+              'flex shrink-0 items-center overflow-hidden transition-opacity',
+              menuOpen ? 'max-w-[200px] opacity-100' : 'max-w-0 opacity-0 group-hover:max-w-[200px] group-hover:opacity-100',
+            )}
+          >
+            {actions}
+            <DropdownMenu onOpenChange={setMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t('More')}
+                  className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07]"
+                >
+                  <Ellipsis className="size-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+        {!badge && status !== 'idle' && (
+          <span
+            className={cn(
+              'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-hover:max-w-0 group-hover:opacity-0',
+              menuOpen ? 'max-w-0 opacity-0' : 'max-w-[19.5px]',
+            )}
+          >
+            <StatusMark status={status} className="mr-[4.5px]" />
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PinActions({ pinned, onPin, onArchive }: { pinned: boolean; onPin: (pinned: boolean) => void; onArchive: () => void }) {
+  return (
+    <>
+      <RowButton icon={pinned ? <PinOff /> : <Pin />} label={pinned ? t('Unpin') : t('Pin')} onClick={() => onPin(!pinned)} />
+      <RowButton icon={<Archive />} label={t('Archive')} onClick={onArchive} />
+    </>
+  )
+}
+
+function ConversationRow({ agent, badge }: { agent: Agent; badge?: number }) {
+  const selected = useApp((s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId)
+  const title = conversationTitle(agent)
+  return (
+    <Row
+      testId="conversation-row"
+      selected={selected}
+      onOpen={() => openAgent(agent.id)}
+      title={title}
+      status={rowStatus(agent)}
+      badge={badge}
+      actions={<PinActions pinned={agent.pinned} onPin={(p) => pinAgent(agent.id, p)} onArchive={() => archiveAgent(agent.id)} />}
+      menu={
+        <>
+          <MenuRow icon={<Pencil />} label={t('Rename')} onSelect={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })} />
+          <MenuRow
+            icon={agent.pinned ? <PinOff /> : <Pin />}
+            label={agent.pinned ? t('Unpin') : t('Pin')}
+            onSelect={() => pinAgent(agent.id, !agent.pinned)}
+          />
+          <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
+        </>
+      }
+    />
+  )
+}
+
+function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: number }) {
+  const agents = useApp((s) => s.agents)
+  const colors = useApp((s) => s.labelColors)
+  const selected = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id)
+  const title = workspaceTitle(w, agents)
+  const archive = () => openFrameDialog({ kind: 'archive-workspace', id: w.id, name: w.name || title })
+  return (
+    <Row
+      testId="workspace-row"
+      selected={selected}
+      onOpen={() => openWorkspace(w.id)}
+      title={title}
+      status={workspaceStatus(w, agents)}
+      badge={badge}
+      extra={
+        !!w.labels?.length && (
+          <span className="flex gap-[3px]">
+            {w.labels.map((l) => (
+              <span key={l} title={l} className="size-1.5 rounded-full" style={{ background: labelTone(colors[l] ?? 'violet') }} />
+            ))}
+          </span>
+        )
+      }
+      actions={<PinActions pinned={w.pinned} onPin={(p) => pinWorkspace(w.id, p)} onArchive={archive} />}
+      menu={
+        <>
+          <MenuRow icon={w.pinned ? <PinOff /> : <Pin />} label={w.pinned ? t('Unpin') : t('Pin')} onSelect={() => pinWorkspace(w.id, !w.pinned)} />
+          <MenuRow icon={<CircleDot />} label={t('Mark as unread')} onSelect={() => markUnread(w.id)} />
+          <MenuRow icon={<Layers />} label={t('Labels…')} onSelect={() => openFrameDialog({ kind: 'labels', workspaceId: w.id })} />
+          <MenuRow
+            icon={<RotateCw />}
+            label={t('Recover files')}
+            description={t('If its folder went missing')}
+            onSelect={() => recoverWorkspace(w.id)}
+          />
+          <MenuRow
+            icon={<Pencil />}
+            label={t('Rename')}
+            onSelect={() => {
+              // The row shows its newest conversation, by that one's title: a rename names it.
+              const shown = workspaceShownAgent(w, agents)
+              if (shown) openFrameDialog({ kind: 'rename-agent', id: shown.id, name: conversationTitle(shown) })
+              else openFrameDialog({ kind: 'rename-workspace', id: w.id, name: w.name })
+            }}
+          />
+          <DropdownMenuSeparator />
+          <MenuRow icon={<Archive />} danger label={t('Archive workspace')} onSelect={archive} />
+        </>
+      }
+    />
+  )
+}
+
+/** With no projects: what the service is doing, and a way to start it again when it would not start. */
+function ServiceStatus() {
+  const conn = useApp((s) => s.conn)
+  const remote = useHosts((s) => !!s.state?.current)
+  const failed = conn.status === 'closed' && !!conn.error
+  const words =
+    conn.status === 'open'
+      ? t('No projects yet')
+      : remote
+        ? ''
+        : failed
+          ? tf('The service on this Mac did not start: {}', conn.error)
+          : t('Starting the service…')
+  return (
+    <div className="flex flex-1 flex-col items-start gap-3 px-4 pt-4" data-testid="service-status">
+      {words && <p className="text-[12px] leading-[18px] text-muted-foreground">{words}</p>}
+      {failed && !remote && (
+        <Button variant="secondary" size="sm" onClick={() => client.reconnect()}>
+          <RotateCw />
+          {t('Try again')}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The foot
+
+function FootButton({ icon, label, tip, on, onClick }: { icon: ReactNode; label: string; tip: string; on?: boolean; onClick: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          onClick={onClick}
+          className={cn(
+            'flex size-[30px] items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4',
+            on && 'bg-sidebar-accent text-foreground hover:bg-sidebar-accent',
+          )}
+        >
+          {icon}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{tip}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function Footer() {
+  const page = useApp((s) => (s.view.kind === 'page' ? s.view.page : undefined))
+  const pulls = usePageId(PULL_REQUESTS)
+  const integrations = usePageId(INTEGRATIONS)
+  const plugins = usePageId(PLUGINS)
+  const elsewhere = !!page && [pulls, integrations, plugins].includes(page)
+  // Integrations are the plugins page's other kind until they have a page of their own.
+  const openIntegrations = integrations
+    ? () => showPage(integrations)
+    : plugins === 'plugins'
+      ? () => showPage('plugins', { kind: 'integration' })
+      : undefined
+  return (
+    <div className="mx-2 flex shrink-0 items-center gap-0.5 border-t border-sidebar-border/60 px-1 py-2" data-testid="sidebar-footer">
+      <FootButton icon={<Settings />} label={t('Settings')} tip={t('Settings  ⌘,')} on={page === 'settings'} onClick={() => showPage('settings')} />
+      <FootButton icon={<Activity />} label={t('Usage')} tip={t('Usage')} on={page === 'usage'} onClick={() => showPage('usage')} />
+      <FootButton icon={<History />} label={t('History')} tip={t('History')} on={page === 'history'} onClick={() => showPage('history')} />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('More')}
+            className={cn(
+              'flex size-[30px] items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent',
+              elsewhere && 'bg-sidebar-accent',
+            )}
+          >
+            <Ellipsis className="size-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start">
+          {pulls && <MenuRow icon={<GitPullRequest />} label={t('Pull requests')} onSelect={() => showPage(pulls)} />}
+          {pulls && <DropdownMenuSeparator />}
+          {openIntegrations && <MenuRow icon={<Workflow />} label={t('Integrations')} onSelect={openIntegrations} />}
+          {plugins && <MenuRow icon={<Layers />} label={t('Plugins')} onSelect={() => showPage(plugins)} />}
+          {(openIntegrations || plugins) && <DropdownMenuSeparator />}
+          <MenuRow icon={<MessageSquare />} label={t('Feedback')} onSelect={openReportIssue} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <div className="flex-1" />
+      <UpdateButton />
+    </div>
+  )
+}
+
+/**
+ * The way to a newer version, at the foot's right end: a round arrow in the
+ * accent with a dot, its words under the pointer ("Update to 0.2.45",
+ * "Downloading 40%"); there only while there is one.
+ */
+function UpdateButton() {
+  const update = useShell((s) => s.update)
+  if (update.status !== 'ready' && update.status !== 'downloading') return null
+  const busy = update.status === 'downloading'
+  const words = busy ? tf('Downloading {}%', Math.round(update.percent)) : tf('Update to {}', update.version)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={t('Update the app')}
+          data-testid="update-button"
+          title={words}
+          onClick={() => !busy && window.sophon.updates.install()}
+          className="relative flex size-[30px] items-center justify-center rounded-lg hover:bg-sidebar-accent/60 active:opacity-70"
+        >
+          <CircleArrowUp className={cn('size-4', busy ? 'text-muted-foreground' : 'text-primary')} />
+          {!busy && <span className="absolute top-[5px] right-[5px] size-1.5 rounded-full bg-[var(--dot-danger)]" />}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{words}</TooltipContent>
+    </Tooltip>
   )
 }

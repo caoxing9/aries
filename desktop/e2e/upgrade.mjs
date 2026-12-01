@@ -28,7 +28,7 @@ try {
     } catch {}
   }
   if (after === before) throw new Error('the service was not started again')
-  await page.getByText(/service \d/).waitFor({ timeout: 30_000 })
+  await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
   console.log(`upgrade: service ${before} replaced by ${after}, connected again`)
   if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
   console.log('upgrade: ok')

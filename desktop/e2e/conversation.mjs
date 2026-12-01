@@ -93,8 +93,9 @@ try {
     await until(page.getByText('What is here'), 120_000)
     await idle()
     await shot('reply-with-picture')
-    // A new conversation in the workspace, from its own draft.
-    await page.getByRole('button', { name: /New conversation/ }).first().click()
+    // A new conversation in the project (⌘T), its draft row in the sidebar.
+    await page.keyboard.press('Meta+t')
+    await page.getByTestId('project-chat').waitFor()
     const draft = page.getByPlaceholder('What should the agent do?')
     await draft.fill('Delegate a survey of this folder.')
     await draft.press('Enter')

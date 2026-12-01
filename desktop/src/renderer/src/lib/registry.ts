@@ -43,8 +43,12 @@ export interface CommandDef {
 /** Something in a workspace's header: git's branch menu, a pull request's badge. */
 export interface HeaderItemDef {
   id: string
-  /** `branch`: in place of the plain branch chip beside the title; `actions`: before the panel buttons. */
-  slot: 'branch' | 'actions'
+  /**
+   * `branch`: in place of the plain branch chip beside the title; `actions`:
+   * before the panel buttons; `composer`: in place of the plain branch under
+   * the composer (where the NSH app says where the agent works).
+   */
+  slot: 'branch' | 'actions' | 'composer'
   order: number
   component: ComponentType<{ workspace: Workspace }>
 }

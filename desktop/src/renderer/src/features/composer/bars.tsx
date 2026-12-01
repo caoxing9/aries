@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isZh, t, tf, useZh } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
+import { useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, onConnected, showPage, useApp } from '@/store/app'
 import { openPanel } from '@/store/layout'
@@ -197,11 +198,13 @@ export function ContextBar({ agent }: { agent: Agent }) {
     </span>
   )
   const changed = (ws?.additions ?? 0) + (ws?.deletions ?? 0) > 0
+  // The review area's branch control, when it puts one here; else the branch, plain.
+  const slot = useRegistry((s) => s.headerItems.find((i) => i.slot === 'composer'))
   return (
     <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden px-2" data-testid="context-bar">
       {item(Monitor, host)}
       {item(Folder, folder)}
-      {ws?.branch && item(GitBranch, ws.branch)}
+      {ws && slot ? <slot.component workspace={ws} /> : ws?.branch && item(GitBranch, ws.branch)}
       {changed && (
         <button
           type="button"

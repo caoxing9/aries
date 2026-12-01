@@ -25,6 +25,16 @@ export interface Settings {
   hiddenModels: Record<string, string[]>
   /** A provider's models in the order chosen in Settings. */
   modelOrder: Record<string, string[]>
+  /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too (`src/awake.rs`). */
+  keepAwake: 'off' | 'on' | 'display'
+  /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
+  numberShortcuts: boolean
+  /** The interface's font family (`fontFamily`); empty, the system's. */
+  fontFamily: string
+  /** The font of code, terminals and numbers (`monoFontFamily`); empty, Menlo. */
+  monoFontFamily: string
+  /** The interface's base text size in points, 11 to 20 (`fontSize`). */
+  fontSize: number
 }
 
 const KEY = 'sophon.settings'
@@ -40,6 +50,11 @@ export const defaultSettings: Settings = {
   favoriteModels: [],
   hiddenModels: {},
   modelOrder: {},
+  keepAwake: 'on',
+  numberShortcuts: true,
+  fontFamily: '',
+  monoFontFamily: '',
+  fontSize: 14,
 }
 
 function load(): Settings {

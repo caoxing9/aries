@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import type { Appearance } from '../shared/bridge'
 import { setUpDiagnostics } from './diagnostics'
+import { setUpFrame } from './frame'
 import { openUrl, setUpLinks, urlsIn } from './links'
 import { registerLanguage } from './i18n'
 import { setUpMenu } from './menu'
@@ -46,6 +47,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function start(): void {
+  setUpFrame()
   setUpLinks()
 
   // Light, dark or the system's, from before the window opens.
