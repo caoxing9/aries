@@ -488,7 +488,10 @@ function ProjectGroup({ group, folded, badges, order }: { group: Group; folded: 
             {project.name}
           </span>
         </div>
-        <div data-row-actions className="flex items-center opacity-0 transition-opacity group-hover:opacity-100 has-[[data-state=open]]:opacity-100">
+        <div
+          data-row-actions
+          className="flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100"
+        >
           <RowButton icon={<Plus />} label={t('New workspace in project')} onClick={() => project.rootPath && newChatIn(project.id)} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -620,7 +623,10 @@ function Row({
           <div
             className={cn(
               'flex shrink-0 items-center overflow-hidden transition-opacity',
-              menuOpen ? 'max-w-[200px] opacity-100' : 'max-w-0 opacity-0 group-hover:max-w-[200px] group-hover:opacity-100',
+              // Under the pointer, and while the keyboard is on the row (its actions are reached by Tab).
+              menuOpen
+                ? 'max-w-[200px] opacity-100'
+                : 'max-w-0 opacity-0 group-focus-within:max-w-[200px] group-focus-within:opacity-100 group-hover:max-w-[200px] group-hover:opacity-100',
             )}
           >
             {actions}
@@ -641,7 +647,7 @@ function Row({
         {!badge && status !== 'idle' && (
           <span
             className={cn(
-              'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-hover:max-w-0 group-hover:opacity-0',
+              'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-focus-within:max-w-0 group-focus-within:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
               menuOpen ? 'max-w-0 opacity-0' : 'max-w-[19.5px]',
             )}
           >

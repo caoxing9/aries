@@ -9,6 +9,15 @@
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
 
+// A row's actions show under the pointer and while the keyboard is on the row.
+// The test reaches them by the keyboard: the window's real pointer (wherever
+// the Mac's cursor is) moves the page's hover too, and can take a synthetic
+// hover away mid-step.
+const reveal = async (button) => {
+  await button.focus()
+  await button.page().waitForTimeout(150)
+}
+
 const check = (ok, what) => {
   if (!ok) throw new Error(`parity-frame: ${what}`)
   console.log(`  ok  ${what}`)
@@ -27,7 +36,13 @@ async function pass(lang) {
     const seeded = await seedFrame(t.request, t.home)
 
     // Home: the new conversation opens by itself once the lists are known.
-    await page.getByTestId('new-workspace').waitFor()
+    await page
+      .getByTestId('new-workspace')
+      .waitFor()
+      .catch(async (error) => {
+        const where = await page.evaluate(() => document.querySelector('main')?.innerText.slice(0, 200))
+        throw new Error(`the new workspace screen did not open; the main surface shows: ${JSON.stringify(where)}\n${error.message}`)
+      })
     await sidebar.getByText('Create the invoice notes').waitFor()
     await page.waitForTimeout(600)
     await shot('01-start')
@@ -55,7 +70,9 @@ async function pass(lang) {
     // A project's menu.
     const projectRow = page.locator('[data-project-row]').first()
     await projectRow.hover()
-    await projectRow.getByRole('button', { name: T('Project actions', '项目操作') }).click()
+    const actions = projectRow.getByRole('button', { name: T('Project actions', '项目操作') })
+    await reveal(actions)
+    await actions.press('Enter')
     await page.getByRole('menuitem', { name: T('Remove from Sophon', '从 Sophon 中移除') }).waitFor()
     await shot('04-project-menu')
     await page.keyboard.press('Escape')
@@ -75,8 +92,12 @@ async function pass(lang) {
     // A row under the pointer: its pin, archive and "…" in place of its mark.
     const row = sidebar.getByTestId('workspace-row').filter({ hasText: 'List the files of the login flow' })
     await row.hover()
+    const more = row.getByRole('button', { name: T('More', '更多') })
+    await reveal(more)
     await shot('06-row-hover')
-    await row.getByRole('button', { name: T('More', '更多') }).click()
+    const shown = await more.evaluate((b) => b.parentElement.getBoundingClientRect().width > 40 && getComputedStyle(b.parentElement).opacity === '1')
+    check(shown, 'a row shows its pin, archive and "…" (under the pointer, or with the keyboard on it)')
+    await more.press('Enter')
     await page.getByRole('menuitem', { name: T('Archive workspace', '归档对话') }).waitFor()
     await shot('07-row-menu')
     await page.keyboard.press('Escape')
@@ -84,7 +105,9 @@ async function pass(lang) {
     // A project's +: a new conversation in it, its draft row first in its list.
     const billing = page.locator('[data-project-row]').filter({ hasText: 'billing-api' })
     await billing.hover()
-    await billing.getByRole('button', { name: T('New workspace in project', '在此项目中新对话') }).click()
+    const plus = billing.getByRole('button', { name: T('New workspace in project', '在此项目中新对话') })
+    await reveal(plus)
+    await plus.press('Enter')
     await page.getByTestId('project-chat').waitFor()
     await page.getByTestId('draft-row').waitFor()
     await shot('08-project-chat')
@@ -131,7 +154,9 @@ async function pass(lang) {
     // Archiving a workspace: asked first, then a notice with Undo.
     const tree = sidebar.getByTestId('workspace-row').filter({ hasText: 'List the files of the login flow' })
     await tree.hover()
-    await tree.getByRole('button', { name: T('Archive', '归档'), exact: true }).click()
+    const archive = tree.getByRole('button', { name: T('Archive', '归档'), exact: true })
+    await reveal(archive)
+    await archive.press('Enter')
     await page.getByRole('dialog').getByRole('button', { name: T('Archive', '归档'), exact: true }).click()
     await page.getByTestId('notice').waitFor()
     await tree.waitFor({ state: 'detached' })

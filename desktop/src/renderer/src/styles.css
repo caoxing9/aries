@@ -2,6 +2,12 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (@media (prefers-color-scheme: dark));
+/* Hover whenever the pointer is over it, as a Mac app's: Tailwind 4 keeps
+   `hover:` and `group-hover:` to `@media (hover: hover)`, which Chromium
+   answers no to when it finds no pointing device (a Mac driven through
+   Screen Sharing, a test run), and the sidebar's rows then never show their
+   actions. */
+@custom-variant hover (&:hover);
 
 /* Sophon Ivory & Clay: the same colours as the NSH app's `theme.json`. */
 :root {
