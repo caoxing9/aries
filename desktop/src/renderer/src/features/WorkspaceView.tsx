@@ -19,6 +19,7 @@ import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
 import { TabStrip, useHasTabs, useWorkspacePane } from './tabs'
 import { ChangesChip, TitleMenu } from './TitleMenu'
+import { UsageSummary } from './UsageSummary'
 
 /** Below this the window has no room for the explorer. */
 const EXPLORER_FITS = 900
@@ -96,6 +97,8 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   <HeaderItems workspace={workspace} slot="branch" />
                   <div className="flex-1" />
                   <ChangesChip workspace={workspace} />
+                  {/* What is left of each agent's plan this week, as the NSH app has it at the top right. */}
+                  {fits && <UsageSummary />}
                   {/* The open conversation's state and actions (the NSH app's `agent_tools`). */}
                   {agent && !drafting && <AgentTools agent={agent} />}
                   <div className="no-drag flex items-center gap-1">

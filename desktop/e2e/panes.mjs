@@ -1,6 +1,11 @@
 // The panes' edges (react-resizable-panels) and the projects' order
-// (dnd-kit): dragged and by the keyboard, kept, folded away by a drag.
+// (dnd-kit): dragged and by the keyboard, kept, folded away by a drag; and
+// at the header's right, what is left of the plans this week (a stand-in
+// `codex` on PATH says its limits).
 //   npm run build && node e2e/panes.mjs
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
 
@@ -9,7 +14,27 @@ function check(ok, what) {
   console.log(`  ok  ${what}`)
 }
 
-const t = await launch({ width: 1400, height: 860 })
+// `codex app-server`, as far as the service asks it for the plan's limits: 20% of the 5 hours used, 42% of the week.
+const bin = mkdtempSync(join(tmpdir(), 'sophon-e2e-codex-'))
+writeFileSync(
+  join(bin, 'codex'),
+  `#!${process.execPath}
+if (process.argv[2] !== 'app-server') { console.log('codex-cli 0.0.0'); process.exit(0) }
+const now = Math.floor(Date.now() / 1000)
+const say = (m) => process.stdout.write(JSON.stringify(m) + '\\n')
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  let m
+  try { m = JSON.parse(line) } catch { return }
+  if (m.method === 'initialize') say({ id: m.id, result: {} })
+  else if (m.method === 'account/rateLimits/read')
+    say({ id: m.id, result: { rateLimits: { planType: 'plus', primary: { usedPercent: 20, resetsAt: now + 7200 }, secondary: { usedPercent: 42, resetsAt: now + 3 * 86400 } } } })
+  else if (m.id !== undefined) say({ id: m.id, error: { message: 'not in the stand-in' } })
+})
+`,
+)
+chmodSync(join(bin, 'codex'), 0o755)
+const profile = `export PATH="${bin}:$PATH"\n`
+const t = await launch({ width: 1400, height: 860, env: { PATH: `${bin}:${process.env.PATH}` }, files: { '.zshrc': profile, '.bash_profile': profile } })
 const { page } = t
 const layout = () => page.evaluate(() => JSON.parse(localStorage.getItem('sophon.layout') ?? '{}'))
 const width = async (testId) => (await page.getByTestId(testId).boundingBox())?.width ?? 0
@@ -60,6 +85,18 @@ try {
   // A conversation with the explorer: its edge narrows it; dragged far out, it folds away.
   await sidebar.getByText('Read the readme again, in short').click()
   await page.getByTestId('explorer').waitFor()
+
+  // At the header's right: what is left of each plan this week, and under the chevron each window.
+  const usage = page.getByTestId('usage-summary')
+  await usage.getByText('Codex').waitFor({ timeout: 60_000 })
+  check((await usage.innerText()).includes('58%'), `what is left of Codex's week: ${(await usage.innerText()).replace(/\s+/g, ' ')}`)
+  await usage.getByRole('button', { name: 'Usage details' }).click()
+  const details = page.getByTestId('usage-details')
+  await details.getByText('80%').waitFor()
+  check((await details.innerText()).includes('58%'), 'the 5 hours and the week, each with what is left')
+  await t.shot('panes-usage')
+  await page.keyboard.press('Escape')
+  await details.waitFor({ state: 'detached' })
   const explorerBefore = await width('explorer')
   await drag(page.getByTestId('explorer-edge'), 60)
   check((await width('explorer')) < explorerBefore - 40, 'the explorer dragged narrower')

@@ -214,7 +214,7 @@ export function ContextMeter({ agent }: { agent: Agent }) {
 // ---------------------------------------------------------------------------
 // A plan near its limit
 
-const useLimits = create_()
+export const useLimits = create_()
 
 function create_() {
   // A small store of the providers' plan readings, refreshed now and then.
@@ -231,6 +231,8 @@ function create_() {
   let started = false
   return {
     get: () => list,
+    /** Asks again now (the usage pill's Refresh). */
+    refresh: () => void load(),
     subscribe(l: () => void) {
       if (!started) {
         started = true
@@ -244,7 +246,7 @@ function create_() {
 }
 
 /** The provider's window of `seconds` (`5h`, `week`), its used percentage and when it resets. */
-function limitWindow(p: ProviderUsage, seconds: number): { pct: number; resets?: number } | null {
+export function limitWindow(p: ProviderUsage, seconds: number): { pct: number; resets?: number } | null {
   const length = (id: string, label: string) => {
     const s = `${id} ${label}`.toLowerCase()
     if (/five_hour|5h|5-hour|session/.test(s)) return 5 * 3600
