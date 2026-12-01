@@ -6,7 +6,7 @@
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react-native'
-import { KeyboardStickyView } from 'react-native-keyboard-controller'
+import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { foldAs, rowKey } from '@aries/core/fold'
@@ -100,6 +100,12 @@ export default function Chat() {
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const display = useToolDisplay()
   const background = useCSSVariable('--color-background')
+  // The list lifts with the keyboard as the composer does (by the keyboard's height less the home indicator's
+  // room, the sticky view's offset): the last messages stay above the composer, not under it and the keys.
+  const renderScroll = useCallback(
+    (props: React.ComponentProps<typeof KeyboardChatScrollView>) => <KeyboardChatScrollView {...props} inverted offset={insets.bottom} />,
+    [insets.bottom],
+  )
 
   // On screen: its timeline loaded and kept live, its attention cleared, its sub-agents and background work known.
   useFocusEffect(
@@ -171,6 +177,7 @@ export default function Chat() {
       ) : (
         <FlatList
           inverted
+          renderScrollComponent={renderScroll}
           data={rows}
           keyExtractor={rowKey}
           keyboardDismissMode="interactive"
