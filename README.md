@@ -87,12 +87,7 @@ launch it afterwards.
 **By hand**: download `Sophon-<version>-macos-aarch64.dmg` from
 [Releases](https://github.com/caoxing9/sophon/releases/latest).
 
-> Aries is signed ad hoc, not notarized yet. If macOS refuses to open it, run this once (Homebrew and the script do it
-> for you):
->
-> ```sh
-> xattr -dr com.apple.quarantine /Applications/Sophon.app
-> ```
+> Aries is signed with a Developer ID and notarized by Apple: it opens with a double-click, nothing to allow first.
 
 **Updates**: Aries checks GitHub Releases shortly after launch and every 6 hours. When a newer version is out, an
 *Update to x.y.z* button appears at the bottom of the sidebar; one press downloads it, verifies its checksum, replaces

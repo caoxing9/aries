@@ -75,11 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/caoxing9/sophon/main/install.sh | s
 **手动安装**：在 [Releases](https://github.com/caoxing9/sophon/releases/latest) 下载
 `Sophon-<版本>-macos-aarch64.dmg`。
 
-> Aries 目前只做了 ad hoc 签名，还没有经过 Apple 公证。如果 macOS 拒绝打开，运行一次下面的命令即可（Homebrew 和安装脚本会自动处理）：
->
-> ```sh
-> xattr -dr com.apple.quarantine /Applications/Sophon.app
-> ```
+> Aries 用 Developer ID 签名，并通过了 Apple 公证：下载后双击即可打开，不需要先在系统设置里放行。
 
 **更新**：Aries 启动后不久以及之后每 6 小时检查一次 GitHub Releases。有新版本时，侧边栏底部会出现
 *Update to x.y.z* 按钮，点一下即可下载、校验、替换并重启。Homebrew cask 安装的始终是最新版本，之后由应用自己更新（想从 Homebrew 更新可以用 `brew upgrade --cask --greedy sophon`）。
