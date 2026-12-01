@@ -2,7 +2,10 @@
 // day at a time, or on days of the week at a time. What is sent to the
 // service is still a cron expression (`0 9 * * 1-5`), with the time zone of
 // this device: the service reads an expression without one as UTC.
-// Ported from `src/cadence.rs`.
+// Ported from `src/cadence.rs`: its words in English or Chinese, as the
+// UI's language is (`zh` to ask for one).
+
+import { isZh } from '@/i18n'
 
 export type Time = [hour: number, minute: number]
 
@@ -21,13 +24,14 @@ export function every(minutes: number): string {
 }
 
 /** An interval of milliseconds in words. */
-export function intervalWords(ms: number): string {
-  const [n, unit] =
+export function intervalWords(ms: number, zh = isZh()): string {
+  const [n, unit, cn] =
     ms >= 86_400_000 && ms % 86_400_000 === 0
-      ? [ms / 86_400_000, 'day']
+      ? [ms / 86_400_000, 'day', '天']
       : ms >= 3_600_000 && ms % 3_600_000 === 0
-        ? [ms / 3_600_000, 'hour']
-        : [Math.floor(ms / 60_000), 'minute']
+        ? [ms / 3_600_000, 'hour', '小时']
+        : [Math.floor(ms / 60_000), 'minute', '分钟']
+  if (zh) return n === 1 && cn !== '分钟' ? `每${cn}` : `每 ${n} ${cn}`
   return n === 1 ? `Every ${unit}` : `Every ${n} ${unit}s`
 }
 
@@ -133,40 +137,45 @@ function daysOf(field: string): number[] | null {
 }
 
 export const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const DAY_NAMES_ZH = ['日', '一', '二', '三', '四', '五', '六']
+
+/** A day's short name (0 is Sunday). */
+export const dayName = (day: number, zh = isZh()): string => (zh ? DAY_NAMES_ZH : DAY_NAMES)[((day % 7) + 7) % 7]
 
 /** A cron expression in words; `cron …` when it is not one of the shapes this file writes. */
-export function describe(expression: string): string {
-  return words(expression) ?? `cron ${expression.trim()}`
+export function describe(expression: string, zh = isZh()): string {
+  return words(expression, zh) ?? `cron ${expression.trim()}`
 }
 
-function words(expression: string): string | null {
+function words(expression: string, zh: boolean): string | null {
   const e = expression.trim()
   const interval = /^every:(\d+)$/.exec(e)
-  if (interval) return intervalWords(Number(interval[1]))
+  if (interval) return intervalWords(Number(interval[1]), zh)
   const fields = e.split(/\s+/)
   if (fields.length !== 5 || fields[2] !== '*' || fields[3] !== '*') return null
   const [minute, hour, , , weekday] = fields
   if (weekday === '*') {
     const n = step(minute)
-    if (n !== null && hour === '*') return `Every ${n} minutes`
-    if (number(minute, 60) === 0 && hour === '*') return 'Every hour'
+    if (n !== null && hour === '*') return zh ? `每 ${n} 分钟` : `Every ${n} minutes`
+    if (number(minute, 60) === 0 && hour === '*') return zh ? '每小时' : 'Every hour'
     const h = step(hour)
-    if (number(minute, 60) === 0 && h !== null) return `Every ${h} hours`
+    if (number(minute, 60) === 0 && h !== null) return zh ? `每 ${h} 小时` : `Every ${h} hours`
   }
   const h = number(hour, 24)
   const m = number(minute, 60)
   if (h === null || m === null) return null
   const time = formatTime([h, m])
-  if (weekday === '*') return `Every day at ${time}`
+  if (weekday === '*') return zh ? `每天 ${time}` : `Every day at ${time}`
   const days = daysOf(weekday)
   if (!days) return null
   const key = days.join(',')
-  if (key === '0,1,2,3,4,5,6') return `Every day at ${time}`
-  if (key === '1,2,3,4,5') return `Weekdays at ${time}`
-  if (key === '0,6') return `Weekends at ${time}`
+  if (key === '0,1,2,3,4,5,6') return zh ? `每天 ${time}` : `Every day at ${time}`
+  if (key === '1,2,3,4,5') return zh ? `工作日 ${time}` : `Weekdays at ${time}`
+  if (key === '0,6') return zh ? `周末 ${time}` : `Weekends at ${time}`
   // Monday first, Sunday last, as the form shows them.
   const ordered = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
-  return `${ordered.map((d) => DAY_NAMES[d]).join(', ')} at ${time}`
+  const names = ordered.map((d) => dayName(d, zh))
+  return zh ? `每周${names.join('、')} ${time}` : `${names.join(', ')} at ${time}`
 }
 
 /** The cadence as the service takes it: `every:<ms>` an interval, else cron in this device's zone. */

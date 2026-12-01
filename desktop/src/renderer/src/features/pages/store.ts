@@ -5,7 +5,8 @@
 
 import { create } from 'zustand'
 import type { Project } from '@/lib/model'
-import { client, failed, notify, onConnected, onServiceEvent } from '@/store/app'
+import { t, tf } from '@/i18n'
+import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
 import { type Diagnostic, parseDiagnostic } from './records'
 
 type Json = Record<string, unknown>
@@ -13,7 +14,7 @@ type Json = Record<string, unknown>
 /** Where a provider's sign-in from here stands. */
 export type SignIn =
   | { step: 'starting' }
-  | { step: 'open'; url: string; code?: string; paste: boolean }
+  | { step: 'open'; url: string; code?: string; paste: boolean; /** The Antigravity page shows a code to paste back. */ codeLogin?: boolean }
   | { step: 'verifying' }
   | { step: 'done' }
   | { step: 'failed'; error: string }
@@ -29,6 +30,18 @@ interface PagesState {
   configError?: string
   diagnostics: Record<string, Diagnostic | 'loading'>
   signIns: Record<string, SignIn>
+  /** A local CLI's update, by the program the service runs: how it was installed, its newest version, an update under way or failed. */
+  agentUpdates: Record<string, AgentUpdate>
+  /** Installing an agent Sophon installs itself (Claude Code, Codex), by provider. */
+  agentInstalls: Record<string, { running: boolean; error?: string }>
+}
+
+export interface AgentUpdate {
+  command: string | null
+  install: boolean
+  latest: string | null
+  updating: boolean
+  error?: string
 }
 
 export const usePages = create<PagesState>(() => ({
@@ -38,6 +51,8 @@ export const usePages = create<PagesState>(() => ({
   config: null,
   diagnostics: {},
   signIns: {},
+  agentUpdates: {},
+  agentInstalls: {},
 }))
 
 const set = usePages.setState
@@ -123,6 +138,9 @@ export async function loadDiagnostic(provider: string): Promise<void> {
   }
 }
 
+/** Forgets how the last sign-in went (an account just added starts afresh). */
+export const clearSignIn = (provider: string): void => setSignIn(provider, null)
+
 /** Asks every provider for its version and sign-in again, and the service for its list. */
 export function refreshProviders(ids: string[]): void {
   client.request('refresh_providers_snapshot_request').catch(() => {})
@@ -137,16 +155,17 @@ function setSignIn(provider: string, signIn: SignIn | null): void {
 }
 
 /** Signs a provider in through its page in the browser (Codex with ChatGPT, Antigravity with Google). */
-export async function signIn(provider: string): Promise<void> {
+export async function signIn(provider: string, device = false): Promise<void> {
   setSignIn(provider, { step: 'starting' })
   try {
-    const p = await client.request('provider.login.start.request', { provider, device: false }, 60_000)
+    const p = await client.request('provider.login.start.request', { provider, device }, 60_000)
     const str = (k: string) => (typeof p[k] === 'string' && p[k] ? (p[k] as string) : undefined)
     const url = str('authUrl') ?? str('verificationUrl')
     const paste = p.pasteReply === true
     if (url) {
-      setSignIn(provider, { step: 'open', url, code: str('userCode'), paste })
-      void window.sophon.openExternal(url)
+      const code = str('authUrl') ? undefined : str('userCode')
+      setSignIn(provider, { step: 'open', url, code, paste, codeLogin: p.codeLogin === true })
+      if (!code) void window.sophon.openExternal(url)
     } else if (paste) {
       setSignIn(provider, { step: 'verifying' })
     } else {
@@ -157,7 +176,7 @@ export async function signIn(provider: string): Promise<void> {
     const done = await client.request('provider.login.wait.request', { provider }, 15 * 60_000)
     if (done.success === true) {
       setSignIn(provider, { step: 'done' })
-      notify('Signed in')
+      notify(t('Signed in'))
       void loadDiagnostic(provider)
       setTimeout(() => setSignIn(provider, null), 4000)
     } else {
@@ -175,7 +194,7 @@ export async function sendSignInReply(provider: string, url: string): Promise<vo
     await client.request('provider.login.callback.request', { provider, url })
     setSignIn(provider, { step: 'verifying' })
   } catch (error) {
-    failed('Could not hand on the sign-in')(error)
+    failed(t('Could not hand on the sign-in'))(error)
   }
 }
 
@@ -187,17 +206,106 @@ export function cancelSignIn(provider: string): void {
 export async function signOut(provider: string): Promise<void> {
   try {
     await client.request('provider.logout.request', { provider }, 60_000)
-    notify('Signed out')
+    notify(t('Signed out'))
     void loadDiagnostic(provider)
   } catch (error) {
-    failed('Could not sign out')(error)
+    failed(t('Could not sign out'))(error)
   }
 }
 
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// The agents' CLIs on this Mac: their updates, installing them, and the ones the service does not find
+
+/** Whether the computer connected to is this Mac (a space of it). */
+function onThisMac(): boolean {
+  const conn = useApp.getState().conn
+  return conn.status === 'open' && !!window.sophon?.settings && localHost
+}
+let localHost = true
+if (typeof window !== 'undefined' && window.sophon?.hosts) {
+  const check = () =>
+    void window.sophon.hosts
+      .state()
+      .then((st) => {
+        localHost = !st.current || st.spaces.some((x) => x.id === st.current)
+      })
+      .catch(() => {})
+  check()
+  window.sophon.hosts.onEvent((e) => e.type === 'hosts' && check())
+}
+export const isThisMac = (): boolean => onThisMac()
+
+/** Looks up how the CLI at `path` was installed and its newest version (once a run). */
+export async function loadAgentUpdate(path: string): Promise<void> {
+  if (!onThisMac() || usePages.getState().agentUpdates[path]) return
+  set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { command: null, install: false, latest: null, updating: false } } }))
+  try {
+    const a = await window.sophon.settings.agentCli(path)
+    set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { ...st.agentUpdates[path], command: a.command, install: !!a.install, latest: a.latest } } }))
+  } catch {
+    // nothing to offer
+  }
+}
+
+/** Updates the CLI at `path` the way it was installed, then asks the providers again. */
+export async function updateAgent(path: string, providers: string[]): Promise<void> {
+  const now = usePages.getState().agentUpdates[path]
+  if (!now?.install || now.updating) return
+  const put = (patch: Partial<AgentUpdate>) => set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { ...st.agentUpdates[path], ...patch } } }))
+  put({ updating: true, error: undefined })
+  const r = await window.sophon.settings.updateAgent(path)
+  put(r.ok ? { updating: false, latest: null } : { updating: false, error: r.error })
+  if (r.ok) refreshProviders(providers)
+}
+
+/** Installs Claude Code or Codex with its own installer, then asks the providers again. */
+export async function installAgent(provider: string): Promise<void> {
+  if (usePages.getState().agentInstalls[provider]?.running) return
+  set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: true } } }))
+  const r = await window.sophon.settings.installAgent(provider)
+  set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: r.ok ? { running: false } : { running: false, error: r.error } } }))
+  if (r.ok) refreshProviders([provider])
+}
+
+const bundledSent = new Set<string>()
+
+/**
+ * Claude Code and Codex the service does not find (installed where its
+ * `PATH` does not reach, or only inside the Claude and Codex apps): the
+ * service is pointed at them, and follows the app's CLI to its updates.
+ */
+async function useBundledClis(): Promise<void> {
+  if (!onThisMac()) return
+  const { providers } = useApp.getState()
+  const config = usePages.getState().config
+  if (!config) return
+  for (const id of ['claude', 'codex']) {
+    const p = providers.find((x) => x.id === id)
+    if (!p) continue
+    const unavailable = p.enabled && p.status === 'unavailable'
+    const command = configAt(config, `/providers/${id}/command`)
+    const found = await window.sophon.settings.cliPatch(id, unavailable, command).catch(() => null)
+    if (!found) continue
+    const key = JSON.stringify(found.patch)
+    if (bundledSent.has(key)) continue
+    bundledSent.add(key)
+    if (found.bin)
+      notify(
+        found.inApp
+          ? tf('{} runs from its desktop app: it is not installed on its own', p.label)
+          : tf("{} was not on the service's PATH: Sophon found it and pointed the service at it", p.label),
+      )
+    await patchConfig(found.patch)
+  }
+}
+
 onConnected(() => {
-  void loadConfig()
+  void loadConfig().then(() => useBundledClis())
+})
+useApp.subscribe((st, before) => {
+  if (st.providers !== before.providers && usePages.getState().config) void useBundledClis()
 })
 // Another client changed the providers: the config may have changed with them.
 onServiceEvent('providers_snapshot_update', () => {
