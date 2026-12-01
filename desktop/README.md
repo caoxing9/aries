@@ -1,8 +1,8 @@
-# Sophon desktop (Electron)
+# Sophon for the Mac (Electron)
 
-The Electron client that is to replace the NSH app on the desktop. It talks to
-the same `sophon-service` over the same WebSocket protocol; the service is
-unchanged.
+The Mac app: an Electron client of `sophon-service`, the Rust service in
+`crates/sophon-service`, over its WebSocket protocol. The phone app talks to
+the same service through this app's LAN bridge or the relay.
 
 ```
 sophon-service (Rust)        ← unchanged
@@ -44,7 +44,7 @@ SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev
 | Variable | What it does |
 |---|---|
 | `SOPHON_SERVICE_HOME` | The service's home (default `~/.sophon/service`); `<dir>/service` also keeps the bridge's keys, paired devices and hosts in `<dir>` |
-| `SOPHON_DATA_DIR` | Where the bridge's keys, paired devices and hosts are kept (default `~/.sophon`, the NSH app's) |
+| `SOPHON_DATA_DIR` | Where the bridge's keys, paired devices and hosts are kept (default `~/.sophon`) |
 | `SOPHON_SERVICE_BIN` | The `sophon-service` program to run |
 | `SOPHON_SERVICE_DIR` | A folder holding `sophon-service` |
 
@@ -66,7 +66,7 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
   and `<main>` is opaque. The sidebar toggle (⌘B) sits at the sidebar's
   right edge, or beside the traffic lights while it is hidden
   (`TitlebarControls`); Back (⌘[) and Forward (⌘]) are the menu's and the
-  keys' (`store/shell.ts`), as the NSH app has no buttons for them. With
+  keys' (`store/shell.ts`); there are no buttons for them. With
   the sidebar hidden, a header at the window's top-left leaves
   `var(--titlebar-inset)` free on its left (`pl-[calc(var(--titlebar-inset,0px)+1rem)]`,
   as `WorkspaceView`'s does); in full screen the inset is smaller. The
@@ -111,9 +111,7 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
 
 ## The frame
 
-As the NSH app's (`src/ui/desktop/mod.rs`, `sidebar.rs`, `workspace.rs`,
-`new_workspace.rs`, `explorer.rs`, `src/ui/shared/projects.rs`), in
-`App.tsx`, `features/Sidebar.tsx`, `features/WorkspaceView.tsx`,
+In `App.tsx`, `features/Sidebar.tsx`, `features/WorkspaceView.tsx`,
 `features/NewWorkspace.tsx`, `features/Explorer.tsx` and `features/shell/`,
 the lists' logic in `lib/sidebar.ts`:
 
@@ -144,8 +142,8 @@ the lists' logic in `lib/sidebar.ts`:
   toggle; none opened, a launcher with their shortcuts and badges.
   `openPanel`/`togglePanel` (`store/layout.ts`) show or close a panel there.
 - **Notices** (`notify`, `store/notice.ts`): one at a time at the main
-  surface's top, 8 s, with Undo after archiving; translated as the NSH
-  app's `tr_notice` (`tn` in `i18n`).
+  surface's top, 8 s, with Undo after archiving; translated with `tn`
+  (`i18n`).
 - **Report an issue** (`features/shell/Feedback.tsx`): filed through
   Sophon's relay (no GitHub account), or opened in GitHub.
 - **`sophon://prompt?text=&workspace=`** opens a draft (never sent);
@@ -170,7 +168,7 @@ it, with the plugins in `plugins/` that come with Sophon, in
 `Sophon.app/Contents/Resources/service/`, where the app looks first. No Node
 is carried: the service runs the agents' CLIs, which it finds on the login
 shell's `PATH`, in the usual install folders and inside the Claude and Codex
-apps, as with the NSH app. `--universal` builds an arm64 and x86_64 service
+apps. `--universal` builds an arm64 and x86_64 service
 in one binary (needs `rustup target add x86_64-apple-darwin`), for
 `npm run package -- --arm64 --x64`.
 
@@ -186,10 +184,11 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --publish n
 node e2e/packaged.mjs      # opens it on a throwaway home: it must run the service it carries
 ```
 
-It is Sophon for the Mac: the NSH app's bundle id (`dev.sophon.app`) and
-executable (`Contents/MacOS/Sophon`), so an installed NSH app takes it as an
-update. Its own data folder is `~/Library/Application Support/dev.sophon.desktop`
-(the NSH app's `…/Sophon` is left alone); both share `~/.sophon`.
+It keeps the bundle id (`dev.sophon.app`) and executable
+(`Contents/MacOS/Sophon`) of the Mac app before 0.2.106, so an installed
+older version takes it as an update. Its own data folder is
+`~/Library/Application Support/dev.sophon.desktop` (the older version's
+`…/Sophon` is left alone); both use `~/.sophon`.
 
 ## Release
 
@@ -202,12 +201,12 @@ and this app, signs and notarizes it when the secrets are set
 | File | Who reads it |
 |---|---|
 | `Sophon-<v>-macos-aarch64.dmg` | People installing by hand |
-| `Sophon-<v>-macos-aarch64.tar.gz` | `install.sh`, and NSH apps updating themselves (`latest.json`) |
+| `Sophon-<v>-macos-aarch64.tar.gz` | `install.sh`, and Mac apps before 0.2.106 updating themselves (`latest.json`) |
 | `Sophon-macos-aarch64.tar.gz` | The Homebrew cask |
 | `Sophon-<v>-mac-arm64.zip`, `latest-mac.yml` | This app updating itself (electron-updater) |
-| `latest.json` | NSH apps not yet moved over: it points them at the tar.gz, which holds this app |
+| `latest.json` | Mac apps before 0.2.106: it points them at the tar.gz, which holds this app |
 
-The iOS job is the NSH app's, as it was. An app updates itself only when it
+The iOS job builds the phone app (Rust, in `src/`). An app updates itself only when it
 is signed with a Developer ID (Squirrel checks the new app's signature
 against its own); an ad hoc build says so in its update state.
 `SOPHON_UPDATE_URL=<folder URL>` points an app at another feed (a `dist/`
@@ -228,8 +227,7 @@ stops the old one and its reconnect starts the carried one
   first message, in one request
 - Workspace: one tab per conversation, a new conversation tab (⌘T), rename and
   archive
-- Conversation (`features/timeline`, as the NSH app's `timeline.rs` and
-  `fold.rs`): live streaming, history paging upwards; a turn's work folded
+- Conversation (`features/timeline`): live streaming, history paging upwards; a turn's work folded
   into one line ("Ran 3 commands, edited 2 files", the `toolCalls` setting:
   Quiet or Full), opened to its steps and each call to its detail; thoughts
   as one line; the changes and made-file cards; the live line at the end
@@ -237,12 +235,12 @@ stops the old one and its reconnect starts the carried one
   the file, links asked where they open (the browser beside the
   conversation, a `<webview>`, or the default one); notes on a reply's
   words; the turns' rail; a message's pictures kept in `~/.sophon/sent-pictures`
-  (shared with the NSH app) or found in the agents' records; conversations
+  or found in the agents' records; conversations
   that go on outside Sophon read again (`follow`); the Artifacts and Browser
   pages of the right panel; PDFs and media previewed
 - Permission cards: tool (the service's actions: Allow, Always allow, Deny),
   plan, and questions with options and a free answer
-- Composer (`features/composer`, the NSH app's `composer.rs`): a CodeMirror
+- Composer (`features/composer`): a CodeMirror
   document with chips inline (pictures and files where they were pasted,
   dropped anywhere in the window or picked, sent as `[name]` where they
   stood; `@` paths and other conversations, whose words go after the
@@ -258,16 +256,16 @@ stops the old one and its reconnect starts the carried one
   `/status`, `/config`, `/memory`, `/mcp` with its servers and sign-in, the
   rest in a Terminal window); dictation is macOS's own (the main process
   starts it in the composer); a plan near its limit says so over it
-- Devices & hosts (`src/main/bridge`, `features/hosts`): the NSH app's LAN
-  bridge, its place at the relay and push to paired phones, ported and kept
-  in its files (`~/.sophon/bridge.json`, `push.json`, `hosts.json`), so
-  phones paired with the NSH app stay paired; the pairing QR code, a phone's
+- Devices & hosts (`src/main/bridge`, `features/hosts`): the LAN bridge,
+  its place at the relay and push to paired phones, kept in
+  `~/.sophon/bridge.json`, `push.json` and `hosts.json`, so phones paired
+  with an older version stay paired; the pairing QR code, a phone's
   request to pair, the devices connected and paired (a folder, remove,
   unpair all), the relay; spaces; other computers (nearby on the LAN, a
   pairing link, an address), the page's client reaching them through a
   loopback proxy that holds their keys
 
-- Review (`features/review`), as the NSH app's: the explorer's Changes page
+- Review (`features/review`): the explorer's Changes page
   (⇧⌘D), every changed file's diff live in one scroll; a diff tab (all
   changes, or one file from ⌘P) with Unified / Split, line and selection
   comments and a note sent to the agent as one review; git's commands in
@@ -288,7 +286,7 @@ stops the old one and its reconnect starts the carried one
   projects), project menus and settings, Automations (triggers, commands,
   templates), Integrations and Plugins (hand on, take in), pull requests,
   Usage, the command palette (⌘K) and the shortcuts (⌘N ⌘T ⌘B ⌘1–9), and
-  Settings (⌘,) as the NSH app's: General, Appearance (themes, accent,
+  Settings (⌘,): General, Appearance (themes, accent,
   background, fonts, text size, width, compact, `~/.sophon/settings.json`),
   Agents & models (each provider's sign-in, colour, models and their order,
   favourites and visibility; updating, installing and adding providers; the
@@ -300,20 +298,20 @@ stops the old one and its reconnect starts the carried one
 - Shell (`src/main`, `features/shell`): see [The shell](#the-shell)
 
 Usage reads this Mac's Claude Code and Codex session logs in the main
-process (`src/main/usageScan.ts`, the NSH app's `src/usage/`), and a shared
+process (`src/main/usageScan.ts`), and a shared
 space's monthly cap (`~/.sophon/space-limits.json`) is measured there too:
 the bridge refuses a capped space's new messages from its devices.
 
-Not yet: of the NSH app, the notes on replies. Of the bridge: peer to peer
-(iroh) for phones away from home (they come through the relay, an old
-phone's first connection waits up to 8 s for it), and the GitHub a phone asks this Mac for. The NSH app and this one
-share `~/.sophon/bridge.json`: quit one before opening the other.
+Not yet, of the bridge: peer to peer (iroh) for phones away from home (they
+come through the relay, an old phone's first connection waits up to 8 s for
+it), and the GitHub a phone asks this Mac for. A Mac app before 0.2.106 uses
+the same `~/.sophon/bridge.json`: quit one before opening the other.
 
-### Phones and hosts, tested against the NSH app
+### Phones and hosts, tested against the phone app's code
 
-`npm run interop` builds `e2e/interop` (the NSH app's own `relay.rs` and
+`npm run interop` builds `e2e/interop` (the phone app's own `relay.rs` and
 `sophon-push`, compiled as they are) and `../relay`, then runs them against
 this app's bridge and client with a service and a relay of their own: a phone
 pairing, listing projects over the LAN and through the relay, registering for
-push; this app reaching a Mac of the NSH app; links and sealed values read the
+push; this app reaching a Mac that runs a version before 0.2.106; links and sealed values read the
 same both ways. `node e2e/hosts.mjs` (after it) drives the page.

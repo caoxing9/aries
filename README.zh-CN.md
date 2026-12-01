@@ -18,7 +18,7 @@
 
 Sophon 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
-服务用 Rust 编写；Mac 应用是 Electron 应用（[`desktop/`](desktop/README.md)），手机应用用 Rust 和 [NSH](https://github.com/longbridge/nsh) 编写。
+服务用 Rust 编写（[`crates/sophon-service/`](crates/sophon-service)），Mac 应用用 Electron 和 React 编写（[`desktop/`](desktop/README.md)），iPhone 应用用 Rust 编写（[`src/`](src)）。
 
 > **名字的由来。** 在《三体》里，智子是一个被展开成超级计算机的质子：一粒无处不在的智慧，跨越任何距离实时同步。
 > Sophon 为一个人做同样的事：同一批智能体、同一份上下文，出现在你的每一台设备上。
@@ -35,7 +35,7 @@ Sophon 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你
 - **键盘优先**：命令面板（⌘K）和快捷键，在输入框里打字时也能用；智能体需要你时发送桌面通知
 - **自动更新**：有新版本时侧边栏会出现更新按钮
 
-宿主服务的支持范围见[服务指南](docs/native-service.md)，客户端功能见[协议清单](docs/parity.md)。
+宿主服务的支持范围见[服务指南](docs/native-service.md)，Mac 应用的功能见 [`desktop/README.md`](desktop/README.md)。
 
 ## 安装
 
@@ -102,76 +102,74 @@ SOPHON_DEVICE="<目标 iPhone 的 UDID>" scripts/ios-device.sh
 
 ## 从源码构建
 
-Mac 应用见 [`desktop/README.md`](desktop/README.md)（先 `cargo build -p sophon-service`，再在 `desktop/` 里 `npm install`、`npm run dev`）。下面构建的是 NSH 应用，也就是手机端。
+需要：装有 Xcode 的 macOS、[Rust](https://rustup.rs)（stable）、Node.js 22 和 Git。
 
-需要：装有 Xcode 的 macOS、[Rust](https://rustup.rs)（stable）和 Git。
+### Mac 应用
 
-Sophon 依赖 `Cargo.toml` 中固定的 NSH 提交，`nsh` 命令行也必须来自同一个提交（已发布的 `nsh` 可能比这个提交旧）。
-下面的脚本会构建它并输出可执行文件所在的目录：
+```sh
+cargo build -p sophon-service    # 先构建服务，一次即可
+cd desktop
+npm install
+SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev   # 热重载，用单独的服务目录
+npm run typecheck && npm test    # 类型检查和单元测试
+npm run dist                     # 打包为 dist/Sophon-<版本>-mac-arm64.dmg
+```
+
+开发时请用单独的服务目录，默认目录是已安装应用在用的。更多见 [`desktop/README.md`](desktop/README.md)。
+
+### iPhone 应用
+
+iPhone 应用用 Rust 和 [NSH](https://github.com/longbridge/nsh) UI 框架编写，依赖 `Cargo.toml` 中固定的 NSH 提交。
+`nsh` 命令行也必须来自同一个提交（已发布的 `nsh` 可能比这个提交旧），下面的脚本会构建它并输出可执行文件所在的目录：
 
 ```sh
 export PATH="$(scripts/install-nsh.sh):$PATH"
-```
-
-然后：
-
-```sh
-nsh run                          # 在本机运行；修改 Rust 代码会自动重新构建并重启
 nsh run --target ios             # 在 iOS 模拟器里运行
 nsh check                        # cargo check 并对 App.test.tsx 做类型检查
-cargo test --locked              # Rust 测试
+cargo test --locked              # Rust 测试（服务和 iPhone 应用）
 nsh test App.test.tsx            # 无界面 UI 测试
-nsh package --target macos       # 打包为 .nsh/out/Sophon.app
 nsh package --target ios-simulator --icon assets/app-icon/icon-ios-1024.png
 ```
-
-也可以用 `cargo run` 直接在本机桌面后端（macOS 上是 AppKit）启动。
 
 ### 目录结构
 
 | 路径 | 内容 |
 |---|---|
 | `crates/sophon-service/` | 宿主服务（守护进程）：运行 Claude Code 和 Codex，保存会话，操作文件、Git 和终端 |
+| `desktop/` | Mac 应用：Electron 主进程（`src/main/`，负责服务、窗口、供手机连接的局域网桥）和 React 界面（`src/renderer/`） |
 | `relay/` | 中继服务：在手机和电脑之间转发端到端加密的连接，可自托管 |
-| `src/daemon/` | 客户端一侧与守护进程的连接：WebSocket 协议、中继端到端加密、供手机连接的局域网桥 |
-| `src/store.rs` | 用 signal 管理的 UI 状态 |
-| `src/ui/kit/` | 设计系统：控件、图标、菜单、设计变量 |
-| `src/ui/shared/` | 两端公用的组件：对话时间线、输入框、智能体页面、项目列表、弹窗、设置分区 |
-| `src/ui/desktop/` | 桌面端独有：侧边栏、标签页、文件浏览、Git、终端、新建工作区、历史、自动化、插件、快捷键 |
-| `src/ui/mobile/` | 手机端独有：配对引导、可滑动的三栏（工作区 / 智能体 / 改动）、精简设置 |
-| `src/update.rs` | 从 GitHub Releases 自动更新 |
-| `App.test.tsx` | 根组件的无界面 UI 测试，由 `nsh test` 运行 |
+| `src/` | iPhone 应用：与服务的连接（`src/daemon/`）、状态（`src/store.rs`）和界面（`src/ui/mobile/`、`src/ui/shared/`） |
+| `App.test.tsx` | iPhone 应用的无界面 UI 测试，由 `nsh test` 运行 |
 | `assets/app-icon/` | 应用图标：SVG 源文件，`build.sh` 重新生成所有尺寸 |
-| `nsh.json` | 应用名、标识、版本、图标、URL scheme、更新源 |
+| `nsh.json` | 各端共用的版本号，以及 iPhone 应用的名称、标识、图标和 URL scheme |
 | `Casks/`、`install.sh`、`scripts/` | Homebrew cask、安装脚本、版本与发布辅助脚本 |
 
 ## 发布
 
-```sh
-scripts/set-version.sh 0.2.0
-git commit -am "Release 0.2.0"
-git tag v0.2.0
-git push origin main v0.2.0
-```
+发布是自动的（[auto-release.yml](.github/workflows/auto-release.yml)）：每次合并到 `main` 且改动了应用，补丁版本号就加一
+（0.2.1、0.2.2……）并发布。发布构建期间合并进来的改动会一起进入下一个版本。要升次版本号或主版本号：Actions →
+Auto release → Run workflow。
 
-[发布工作流](.github/workflows/release.yml) 会构建 macOS 应用（Apple 芯片和 Intel）和 iOS 模拟器应用，发布 GitHub
-Release 和 `latest.json`（已安装的应用从这里获取更新）。Homebrew cask 不再随版本改写，它按每个版本都带的固定文件名下载最新版本。每个版本包含：
+版本号会在构建发布之前提交到 `main`（`nsh.json`、`Cargo.toml`、`Cargo.lock`），所以本地构建的版本号就是最近一次发布的版本，
+不会把这次发布当成更新。也可以手动运行 `scripts/release.sh patch|minor|major|<x.y.z>`，它会开一个设置版本号的 PR，合并即发布。
+
+[发布工作流](.github/workflows/release.yml) 会构建 Mac 应用（Apple 芯片）并发布 GitHub Release。Homebrew cask 不随版本改写，
+它按每个版本都带的固定文件名下载最新版本。每个版本包含：
 
 | 文件 | 用途 |
 |---|---|
 | `Sophon-<v>-macos-aarch64.dmg` | 手动安装 |
-| `Sophon-<v>-macos-aarch64.tar.gz` | 安装脚本和应用内更新 |
+| `Sophon-<v>-macos-aarch64.tar.gz` | 安装脚本 |
 | `Sophon-macos-aarch64.tar.gz` | 同一个安装包，供 Homebrew cask 下载 |
-| `Sophon-<v>-ios-simulator.zip` | iOS 模拟器 |
-| `latest.json` | 更新源 |
+| `Sophon-<v>-mac-arm64.zip`、`latest-mac.yml` | Mac 应用自动更新 |
+| `latest.json` | 0.2.106 之前的 Mac 应用由此更新到新版 |
 
 配置了 App Store 签名密钥（`IOS_CERT_P12`、`IOS_CERT_PASSWORD`、`IOS_PROFILE`、`ASC_APP_ID`、`ASC_ISSUER_ID`、
 `ASC_KEY_ID`、`ASC_KEY_P8`）后，还会构建签名的 `Sophon.ipa` 并上传到 TestFlight。
 
-[CI](.github/workflows/ci.yml) 会在每次推送和 PR 时运行：检查、Rust 测试和 UI 测试，并打包 macOS 和 iOS 模拟器版本
-（可在运行记录的 Artifacts 中下载）。
+[CI](.github/workflows/ci.yml) 会在每次推送和 PR 时运行：Mac 应用的类型检查、单元测试和端到端测试，iPhone 应用的检查和 UI 测试，以及 Rust 测试。
 
 ## 致谢
 
-- [NSH](https://github.com/longbridge/nsh) 是 Sophon 所用的原生 UI 框架。
-- 名字取自刘慈欣的《三体》。Sophon 是爱好者项目，与原著版权方和 NSH 均无关联。
+- Mac 应用基于 [Electron](https://www.electronjs.org)、[React](https://react.dev) 和 [shadcn/ui](https://ui.shadcn.com)，iPhone 应用基于 [NSH](https://github.com/longbridge/nsh)。
+- 名字取自刘慈欣的《三体》。Sophon 是爱好者项目，与原著版权方无关联。

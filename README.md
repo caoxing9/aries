@@ -18,8 +18,9 @@
 
 Sophon runs your coding agents (Claude Code and Codex) through its own Rust service on
 your computer, and Sophon is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
-Mac or from your phone, all talking to the same daemon. The service is Rust; the Mac app is an Electron app
-([`desktop/`](desktop/README.md)), and the phone app is written in Rust with [NSH](https://github.com/longbridge/nsh).
+Mac or from your phone, all talking to the same daemon. The service is Rust
+([`crates/sophon-service/`](crates/sophon-service)), the Mac app is Electron and React ([`desktop/`](desktop/README.md)),
+and the iPhone app is Rust ([`src/`](src)).
 
 > **The name.** In *The Three-Body Problem*, a sophon (智子) is a proton unfolded into a supercomputer: a speck of
 > intelligence that is everywhere at once, kept in sync across any distance. Sophon does that for one person: the same
@@ -44,7 +45,7 @@ Mac or from your phone, all talking to the same daemon. The service is Rust; the
   when an agent needs you
 - **Self-updating**: a sidebar button appears when a new release is out
 
-See the [native service guide](docs/native-service.md) for what the host service covers, and the [client checklist](docs/parity.md) for the client.
+See the [native service guide](docs/native-service.md) for what the host service covers, and [`desktop/README.md`](desktop/README.md) for what the Mac app does.
 
 ## Install
 
@@ -114,48 +115,48 @@ On the same LAN, the phone can connect directly. For access from another network
 
 ## Build from source
 
-The Mac app: see [`desktop/README.md`](desktop/README.md) (`cargo build -p sophon-service`, then `npm install` and
-`npm run dev` in `desktop/`). What follows builds the NSH app, which is the phone's.
+Requirements: macOS with Xcode, [Rust](https://rustup.rs) (stable), Node.js 22 and Git.
 
-Requirements: macOS with Xcode, [Rust](https://rustup.rs) (stable) and Git.
+### The Mac app
 
-Sophon links NSH at the commit `Cargo.toml` pins, and the `nsh` CLI must come from the same commit (the released
-`nsh` can be older than the pin). This script builds it and prints the directory of the binary:
+```sh
+cargo build -p sophon-service    # the service, once
+cd desktop
+npm install
+SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev   # hot reload, on a service of its own
+npm run typecheck && npm test    # types and unit tests
+npm run dist                     # dist/Sophon-<version>-mac-arm64.dmg
+```
+
+Use a service home of its own while developing: the default one is the installed app's. More in
+[`desktop/README.md`](desktop/README.md).
+
+### The iPhone app
+
+The iPhone app is Rust on the [NSH](https://github.com/longbridge/nsh) UI framework, at the commit `Cargo.toml` pins.
+The `nsh` CLI must come from that commit (a released `nsh` can be older); this script builds it and prints the
+directory of the binary:
 
 ```sh
 export PATH="$(scripts/install-nsh.sh):$PATH"
-```
-
-Then:
-
-```sh
-nsh run                          # run on this Mac; Rust edits rebuild and restart it
 nsh run --target ios             # run in the iOS Simulator
 nsh check                        # cargo check + type check of App.test.tsx
-cargo test --locked              # Rust tests
+cargo test --locked              # Rust tests (the service and the phone app)
 nsh test App.test.tsx            # headless UI tests
-nsh package --target macos       # .nsh/out/Sophon.app
 nsh package --target ios-simulator --icon assets/app-icon/icon-ios-1024.png
 ```
-
-`cargo run` also starts the app directly on the native desktop backend (AppKit on macOS).
 
 ### Project layout
 
 | Path | What it is |
 |---|---|
 | `crates/sophon-service/` | The host service (the daemon): runs Claude Code and Codex, keeps conversations, works on files, git and terminals |
+| `desktop/` | The Mac app: Electron's main process (`src/main/`, the service, the window, the LAN bridge for phones) and the React UI (`src/renderer/`) |
 | `relay/` | The relay: forwards end-to-end encrypted connections between a phone and a computer; self-hostable |
-| `src/daemon/` | The client's side of the daemon connection: WebSocket protocol, relay end-to-end encryption, the LAN bridge for phones |
-| `src/store.rs` | UI state in signals |
-| `src/ui/kit/` | The design system: controls, icons, menus, tokens |
-| `src/ui/shared/` | Components both platforms use: the timeline, the composer, the agent pane, the project list, dialogs, settings sections |
-| `src/ui/desktop/` | The desktop's own shell and screens: sidebar, tabs, explorer, git, terminals, new workspaces, history, automations, plugins, shortcuts |
-| `src/ui/mobile/` | The phone's: pairing, the swipeable panels (workspaces, agent, changes), its settings |
-| `src/update.rs` | Self-update from GitHub Releases |
-| `App.test.tsx` | Headless UI tests of the root component, run by `nsh test` |
+| `src/` | The iPhone app: its connection to the service (`src/daemon/`), state (`src/store.rs`) and screens (`src/ui/mobile/`, `src/ui/shared/`) |
+| `App.test.tsx` | Headless UI tests of the iPhone app, run by `nsh test` |
 | `assets/app-icon/` | The app icon: SVG sources, `build.sh` regenerates every size |
-| `nsh.json` | App name, id, version, icon, URL scheme, updater |
+| `nsh.json` | The version every build takes, and the iPhone app's name, id, icon and URL scheme |
 | `Casks/`, `install.sh`, `scripts/` | Homebrew cask, installer, versioning and release helpers |
 
 ## Release
@@ -168,24 +169,27 @@ The version is committed to `main` (`nsh.json`, `Cargo.toml`, `Cargo.lock`) befo
 build names itself what was released last and does not offer that release as an update. By hand,
 `scripts/release.sh patch|minor|major|<x.y.z>` opens a pull request that sets the version; merging it releases it.
 
-The [release workflow](.github/workflows/release.yml) builds the macOS app (Apple silicon), publishes the GitHub Release with `latest.json` (what installed apps update from). The Homebrew cask is not
-rewritten: it downloads the newest release by a name every release carries. Each release has:
+The [release workflow](.github/workflows/release.yml) builds the Mac app (Apple silicon) and publishes the GitHub
+Release. The Homebrew cask is not rewritten: it downloads the newest release by a name every release carries. Each
+release has:
 
 | Asset | For |
 |---|---|
 | `Sophon-<v>-macos-aarch64.dmg` | Installing by hand |
-| `Sophon-<v>-macos-aarch64.tar.gz` | The installer and in-app updates |
+| `Sophon-<v>-macos-aarch64.tar.gz` | The installer |
 | `Sophon-macos-aarch64.tar.gz` | The same archive, for the Homebrew cask |
-| `latest.json` | The update feed |
+| `Sophon-<v>-mac-arm64.zip`, `latest-mac.yml` | The Mac app updating itself |
+| `latest.json` | Mac apps before 0.2.106 updating to this one |
 
 With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `IOS_PROFILE`, `ASC_APP_ID`,
 `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds a signed `Sophon.ipa` and uploads it to TestFlight.
 
-[CI](.github/workflows/ci.yml) runs on every push and pull request: check (the iOS build included), Rust and UI tests, and
-a macOS package (downloadable from the run's artifacts).
+[CI](.github/workflows/ci.yml) runs on every push and pull request: the Mac app's type check, unit and end-to-end tests,
+the iPhone app's check and UI tests, and the Rust tests.
 
 ## Acknowledgements
 
-- [NSH](https://github.com/longbridge/nsh) is the native UI framework Sophon is built on.
+- The Mac app is built with [Electron](https://www.electronjs.org), [React](https://react.dev) and
+  [shadcn/ui](https://ui.shadcn.com); the iPhone app with [NSH](https://github.com/longbridge/nsh).
 - The name comes from Liu Cixin's *The Three-Body Problem*. Sophon is a fan project, not affiliated with the book's
-  rights holders or NSH.
+  rights holders.
