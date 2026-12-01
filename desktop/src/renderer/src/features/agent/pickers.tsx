@@ -1,3 +1,4 @@
+import { useSettings } from '@/store/settings'
 import { Brain, Cpu, Shield, Sparkles } from 'lucide-react'
 import { Picker } from '@/components/picker'
 import { type Agent, defaultModel, type Provider, providerAvailable } from '@/lib/model'
@@ -92,6 +93,14 @@ export function DraftPickers({ value, onChange }: { value: NewAgentChoice; onCha
  */
 export function initialChoice(providers: Provider[], last: NewAgentChoice | null): NewAgentChoice {
   const usable = providers.filter(providerAvailable)
+  // Settings › Agents & models › Default model, when its agent offers it now; else the one used last.
+  const d = useSettings.getState().defaultModel
+  const dp = d && usable.find((p) => p.id === d.provider)
+  const dm = dp?.models.find((m) => m.id === d!.model)
+  if (d && dp && dm) {
+    const thinking = d.thinking && dm.thinking.some((o) => o.id === d.thinking) ? d.thinking : (dm.defaultThinking ?? dm.thinking[0]?.id)
+    return { provider: dp.id, model: dm.id, thinkingId: thinking, modeId: dp.defaultMode }
+  }
   if (last && usable.some((p) => p.id === last.provider)) return last
   return choiceFor(usable.find((p) => p.id === 'claude') ?? usable[0])
 }

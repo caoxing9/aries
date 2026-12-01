@@ -16,7 +16,7 @@ const shown = new Map<string, Notification>()
 /** Under the e2e harness: kept here for the test to read, not shown on the desktop. */
 export const recorded: SystemNotification[] = []
 
-function show({ title, body, agentId, tag }: SystemNotification): void {
+function show({ title, body, agentId, tag, silent }: SystemNotification): void {
   if (typeof title !== 'string') return
   if (process.env.SOPHON_E2E) {
     recorded.push({ title, body, agentId, tag })
@@ -25,7 +25,7 @@ function show({ title, body, agentId, tag }: SystemNotification): void {
   if (!Notification.isSupported()) return
   const key = tag ?? agentId ?? `${Date.now()}`
   shown.get(key)?.close()
-  const notification = new Notification({ title, body: body ?? '', silent: false })
+  const notification = new Notification({ title, body: body ?? '', silent: silent === true })
   notification.on('click', () => {
     openFromNotification(agentId)
     shown.delete(key)

@@ -112,12 +112,20 @@ if (bridge?.onMenu) {
     }
     const settings = useSettings.getState()
     for (const alert of alertsBetween(before.agents, state.agents)) {
-      const wanted = alert.kind === 'needs-you' ? settings.notifyOnAttention : settings.notifyOnFinish
+      // Settings › General › Notifications: a finished turn never, only while away, or always; approvals; questions and errors.
+      const approval = alert.kind === 'needs-you' && alert.permission.kind !== 'question'
+      const wanted =
+        alert.kind === 'finished'
+          ? (settings.notifyFinished ?? (settings.notifyOnFinish ? 'away' : 'never')) !== 'never'
+          : approval
+            ? (settings.notifyApproval ?? settings.notifyOnAttention)
+            : settings.notifyOnAttention
       if (!wanted) continue
-      if (document.hasFocus() && openAgentId() === alert.agent.id) continue
+      const always = alert.kind === 'finished' && settings.notifyFinished === 'always'
+      if (!always && document.hasFocus() && (alert.kind === 'finished' || openAgentId() === alert.agent.id)) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined
       const name = workspace ? workspace.name || workspace.branch || workspace.projectName : undefined
-      void bridge.notify({ ...notificationText(alert, name), agentId: alert.agent.id, tag: alert.agent.id })
+      void bridge.notify({ ...notificationText(alert, name), agentId: alert.agent.id, tag: alert.agent.id, silent: settings.notifySound === false })
     }
   })
 

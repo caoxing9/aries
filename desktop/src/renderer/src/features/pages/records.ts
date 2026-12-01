@@ -546,6 +546,10 @@ export interface Login {
   email?: string
   /** Readable already: `Max 20x`. */
   plan?: string
+  /** The day it expires: `2026-11-29`. */
+  expires?: string
+  /** Where the CLI keeps its sign-in (`/Users/me/.claude`). */
+  configDir?: string
 }
 
 /** What `provider_diagnostic_request` tells about a provider. */
@@ -617,6 +621,8 @@ function parseLogin(value: string | undefined): Login | undefined {
     method: t('authMethod'),
     email: t('email')?.includes('@') ? t('email') : undefined,
     plan: words ? words.charAt(0).toUpperCase() + words.slice(1) : undefined,
+    expires: /^\d{4}-\d{2}-\d{2}/.test(t('loginExpiresAt') ?? '') ? t('loginExpiresAt')!.slice(0, 10) : undefined,
+    configDir: t('configDirectory'),
   }
 }
 
@@ -633,6 +639,10 @@ export function methodLabel(method: string | undefined): string | undefined {
       return 'Google account'
     case 'gemini-api-key':
       return 'Gemini API key'
+    case 'oauth-business':
+      return 'Gemini Enterprise'
+    case 'agent-platform':
+      return 'Agent Platform'
     default:
       return method
   }

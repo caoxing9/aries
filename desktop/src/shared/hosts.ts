@@ -130,5 +130,10 @@ export interface HostsBridge {
   pairNearby(computer: NearbyComputer): Promise<void>
   cancelPairNearby(): Promise<void>
 
+  /** Whether this Mac runs agents of its own (Settings › Connections). */
+  localService(): Promise<boolean>
+  /** Off: no service and no bridge on this Mac; the first other computer is connected to. */
+  setLocalService(on: boolean): Promise<void>
+
   onEvent(listener: (event: HostsEvent) => void): () => void
 }

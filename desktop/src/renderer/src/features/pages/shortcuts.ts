@@ -10,6 +10,7 @@
 import { useEffect } from 'react'
 import { type CommandDef, registerCommands, useRegistry } from '@/lib/registry'
 import { toggleSidebar } from '@/store/layout'
+import { useSettings } from '@/store/settings'
 import { draftAgent, openWorkspace, showNewWorkspace, showPage, useApp } from '@/store/app'
 import { digitOf, matches, parseShortcut } from './keys'
 import { sidebarWorkspaces } from './records'
@@ -124,7 +125,8 @@ export function useShortcuts(): void {
         return
       }
       const n = digitOf(e)
-      if (n !== null) {
+      // Settings › General › Number shortcuts.
+      if (n !== null && useSettings.getState().numberShortcuts !== false) {
         e.preventDefault()
         openPalette(false)
         openNth(n)

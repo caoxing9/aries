@@ -1,94 +1,115 @@
-// Settings (⌘,): how this app behaves (sending, notifications, appearance),
-// the coding agents the service runs (on and off, signed in or not), and
-// the service itself (its version, update and restart, how its agents
-// behave, the prompt added to each).
+// Settings (⌘,), as the NSH app's (`src/ui/desktop/settings.rs`,
+// `src/ui/shared/settings.rs`): its sections in a list down the left (T3
+// Code's), the one chosen beside it under its title and a line about it.
+// General: sending, notifications, the keyboard, links, power, updates.
+// Appearance: the theme and its colours, the text, the layout, the
+// settings file. Agents & models: the coding agents, the model new
+// conversations start on, text generation (`SettingsAgents.tsx`).
+// Connections: this host, this Mac's service and spaces, the devices
+// (`SettingsConnections.tsx`). Service: how the host's agents behave.
+// Maintenance: storage, diagnostics, logs.
 
-import {
-  Bot,
-  Check,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  LogOut,
-  Monitor,
-  Moon,
-  Palette,
-  RotateCw,
-  Server,
-  SlidersHorizontal,
-  Sun,
-  Trash2,
-} from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { Bot, Check, ChevronDown, ChevronsUpDown, Copy, Cpu, Eye, FolderOpen, Minus, Plus, RotateCw, Server, Settings2, Undo2, Wrench } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { type Provider, providerAvailable } from '@/lib/model'
+import { Input } from '@/components/ui/input'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import { client, failed, notify, showPage, useApp } from '@/store/app'
-import { type SendBehavior, type Settings, updateSettings, useSettings } from '@/store/settings'
-import { type Diagnostic, methodLabel } from './records'
-import {
-  cancelSignIn,
-  configAt,
-  loadConfig,
-  loadDiagnostic,
-  patchConfig,
-  refreshProviders,
-  sendSignInReply,
-  setConfig,
-  signIn,
-  signOut,
-  usePages,
-} from './store'
-import { Badge, Card, Confirm, Dot, ErrorLine, Input, Keys, Row, Section, Segmented, Spinner, Switch, Textarea } from '@/components/blocks'
+import { client, notify, showPage } from '@/store/app'
+import { fontSizeOf, type NotifyWhen, type SendBehavior, type Settings, updateSettings, useSettings } from '@/store/settings'
+import type { UpdateState } from '../../../../shared/bridge'
+import { Spinner, Switch, Textarea } from '@/components/blocks'
+import { Actions, Sheet } from './dialogs'
+import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, THEME_PRESETS } from './look'
+import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
+import { ConnectionsSections } from './SettingsConnections'
+import { SBlock, SCard, Select, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
+import { configAt, loadConfig, setConfig, usePages } from './store'
 
-type Json = Record<string, unknown>
-type Tab = 'general' | 'appearance' | 'agents' | 'service'
+type Tab = 'general' | 'appearance' | 'agents' | 'connections' | 'service' | 'maintenance'
 
-const TABS: { id: Tab; label: string; icon: ReactNode; about: string }[] = [
-  { id: 'general', label: 'General', icon: <SlidersHorizontal />, about: 'Sending, notifications and the keyboard.' },
-  { id: 'appearance', label: 'Appearance', icon: <Palette />, about: 'Light or dark, and how diffs are laid out.' },
-  { id: 'agents', label: 'Agents', icon: <Bot />, about: 'The coding agents this computer runs, and how each signs in.' },
-  { id: 'service', label: 'Service', icon: <Server />, about: 'The Sophon service on this computer and how its agents behave.' },
+const TABS: { id: Tab; label: string; about: string; icon: ReactNode }[] = [
+  { id: 'general', label: 'General', about: 'Sending, notifications, keyboard, power and updates.', icon: <Settings2 /> },
+  { id: 'appearance', label: 'Appearance', about: 'Theme, colors, text and layout.', icon: <Eye /> },
+  { id: 'agents', label: 'Agents & models', about: 'Coding agents, the model new conversations start on, and text generation.', icon: <Bot /> },
+  { id: 'connections', label: 'Connections', about: "This host, this Mac's service and spaces, and the devices paired with it.", icon: <Server /> },
+  { id: 'service', label: 'Service', about: "How the host's agents behave.", icon: <Cpu /> },
+  { id: 'maintenance', label: 'Maintenance', about: 'Storage, diagnostics and logs.', icon: <Wrench /> },
 ]
 
+/** The section shown, kept while the app runs: settings open where they were left. */
+let shown: Tab = 'general'
+
 function SettingsPage({ params }: { params?: Record<string, string> }) {
-  const [tab, setTab] = useState<Tab>((params?.tab as Tab) || 'general')
+  useZh()
+  const [tab, setTabState] = useState<Tab>((params?.tab as Tab) || shown)
+  const setTab = (next: Tab) => {
+    shown = next
+    setTabState(next)
+  }
   useEffect(() => {
-    if (params?.tab) setTab(params.tab as Tab)
+    if (params?.tab && TABS.some((x) => x.id === params.tab)) setTab(params.tab as Tab)
   }, [params?.tab])
-  const current = TABS.find((t) => t.id === tab) ?? TABS[0]
+  // The service's settings, read again each time the page opens.
+  useEffect(() => {
+    void loadConfig()
+  }, [])
+  const current = TABS.find((x) => x.id === tab) ?? TABS[0]
   return (
     <div className="flex h-full flex-col">
-      <div className="drag h-12 shrink-0" />
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[920px] gap-8 px-8 pb-16">
-          <nav className="sticky top-0 w-44 shrink-0 self-start pt-2" aria-label="Settings">
-            <h1 className="mb-4 px-2 font-serif text-[26px] leading-tight tracking-tight text-foreground/90">Settings</h1>
-            <div className="flex flex-col gap-px">
-              {TABS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  aria-current={t.id === tab ? 'page' : undefined}
-                  className={cn(
-                    'flex h-8 items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4',
-                    t.id === tab ? 'bg-accent text-foreground' : 'text-foreground/80 hover:bg-accent/60 [&_svg]:text-muted-foreground',
-                  )}
-                >
-                  {t.icon}
-                  {t.label}
-                </button>
-              ))}
+      <div className="drag h-10 shrink-0" />
+      <div className="flex min-h-0 flex-1">
+        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-6" aria-label={t('Settings')}>
+          <div className="px-2 pb-3 text-[16px] font-medium">{t('Settings')}</div>
+          {TABS.map((x) => (
+            <button
+              key={x.id}
+              type="button"
+              onClick={() => setTab(x.id)}
+              aria-label={t(x.label)}
+              aria-current={x.id === tab ? 'page' : undefined}
+              className={cn(
+                'flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-left text-[12px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-[15px]',
+                x.id === tab ? 'bg-accent text-foreground' : 'text-muted-foreground',
+              )}
+            >
+              {x.icon}
+              {t(x.label)}
+            </button>
+          ))}
+        </nav>
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" key={tab}>
+          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-8 pb-8">
+            <header className="flex flex-col gap-1.5">
+              <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
+              <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
+            </header>
+            <div className="flex flex-col gap-8">
+              {tab === 'general' && <General />}
+              {tab === 'appearance' && <Appearance />}
+              {tab === 'agents' && (
+                <>
+                  <SSection title={t('Coding agents')}>
+                    <AgentsSection />
+                  </SSection>
+                  <SSection title={t('New conversations')}>
+                    <DefaultModelCard />
+                  </SSection>
+                  <SSection title={t('Text generation')}>
+                    <TextGenerationCard />
+                  </SSection>
+                </>
+              )}
+              {tab === 'connections' && <ConnectionsSections />}
+              {tab === 'service' && (
+                <SSection title={t('Host behavior')}>
+                  <Behavior />
+                </SSection>
+              )}
+              {tab === 'maintenance' && <Maintenance />}
             </div>
-          </nav>
-          <div className="min-w-0 flex-1 pt-[52px]">
-            <p className="mb-6 text-[13px] text-muted-foreground">{current.about}</p>
-            {tab === 'general' && <General />}
-            {tab === 'appearance' && <Appearance />}
-            {tab === 'agents' && <Agents />}
-            {tab === 'service' && <Service />}
           </div>
         </div>
       </div>
@@ -99,83 +120,189 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
 // ---------------------------------------------------------------------------
 // General
 
-const SHORTCUTS: [string, string][] = [
-  ['Command palette', '⌘K'],
-  ['New workspace', '⌘N'],
-  ['New conversation in this workspace', '⌘T'],
-  ['New terminal', '⇧⌘T'],
-  ['Save the open file', '⌘S'],
-  ['Show or hide the sidebar', '⌘B'],
-  ['Show or hide the explorer', '⌘E'],
-  ['Settings', '⌘,'],
-  ['The sidebar’s first to ninth workspace', '⌘1 – ⌘9'],
-]
-
 function General() {
-  const settings = useSettings()
-  const [permission, setPermission] = useState(() => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission))
+  const s = useSettings()
   return (
     <>
-      <Section title="Sending">
-        <Card>
-          <Row title="While an agent is running" hint="What Return does with your message: joins its turn, stops it first, or waits until it is done">
-            <Segmented<SendBehavior>
-              value={settings.sendBehavior}
-              onChange={(sendBehavior) => updateSettings({ sendBehavior })}
+      <SSection title={t('Sending')}>
+        <SCard>
+          <SRow title={t('Tool calls')} hint={t('Full: each step as it happens. Quiet: the steps folded into one line, what the agent says and thinks in full')}>
+            <Seg
+              label={t('Tool calls')}
+              value={s.toolDisplay}
+              onChange={(toolDisplay) => updateSettings({ toolDisplay })}
               options={[
-                { id: 'steer', label: 'Steer' },
-                { id: 'interrupt', label: 'Interrupt' },
-                { id: 'queue', label: 'Queue' },
+                { id: 'stream', label: t('Full') },
+                { id: 'quiet', label: t('Quiet') },
               ]}
             />
-          </Row>
-        </Card>
-      </Section>
-      <Section title="Notifications">
-        <Card>
-          <Row
-            title="Allowed by the system"
-            hint={
-              permission === 'granted'
-                ? 'Notifications show'
-                : permission === 'denied'
-                  ? 'Turned off for Sophon in System Settings: nothing shows'
-                  : permission === 'unsupported'
-                    ? 'This build cannot show notifications'
-                    : 'Not asked yet'
-            }
-          >
-            {permission === 'default' ? (
-              <Button size="sm" variant="outline" onClick={() => void Notification.requestPermission().then(setPermission)}>
-                Allow
-              </Button>
-            ) : (
-              <Dot tone={permission === 'granted' ? 'success' : 'muted'} />
-            )}
-          </Row>
-          <Row title="Turn finished" hint="When an agent finishes its turn while you are elsewhere">
-            <Switch checked={settings.notifyOnFinish} onCheckedChange={(notifyOnFinish) => updateSettings({ notifyOnFinish })} aria-label="Turn finished" />
-          </Row>
-          <Row title="Needs you" hint="When an agent waits for your approval, asks you something or stops on an error">
-            <Switch
-              checked={settings.notifyOnAttention}
-              onCheckedChange={(notifyOnAttention) => updateSettings({ notifyOnAttention })}
-              aria-label="Needs you"
+          </SRow>
+          <SRow title={t('While an agent is running')} hint={t('What Return does with your message')}>
+            <Seg<SendBehavior>
+              label={t('While an agent is running')}
+              value={s.sendBehavior}
+              onChange={(sendBehavior) => updateSettings({ sendBehavior })}
+              options={[
+                { id: 'steer', label: t('Steer') },
+                { id: 'interrupt', label: t('Interrupt') },
+                { id: 'queue', label: t('Queue') },
+              ]}
             />
-          </Row>
-        </Card>
-      </Section>
-      <Section title="Keyboard" about="⌘K finds any of these, and everything else, by name.">
-        <Card>
-          {SHORTCUTS.map(([label, keys]) => (
-            <div key={label} className="flex h-9 items-center px-4 text-[13px] [&+&]:border-t">
-              <span className="flex-1 text-foreground/90">{label}</span>
-              <Keys keys={keys} className="text-[12.5px]" />
-            </div>
-          ))}
-        </Card>
-      </Section>
+          </SRow>
+        </SCard>
+      </SSection>
+      <SSection title={t('Notifications')}>
+        <Notifications />
+      </SSection>
+      <SSection title={t('Keyboard')}>
+        <SCard>
+          <SRow title={t('Number shortcuts')} hint={t('Use ⌘1–9 to switch conversations')}>
+            <Switch checked={s.numberShortcuts} onCheckedChange={(numberShortcuts) => updateSettings({ numberShortcuts })} aria-label={t('Number shortcuts')} />
+          </SRow>
+        </SCard>
+      </SSection>
+      <SSection title={t('Links')}>
+        <SCard>
+          <SRow title={t('Open links')} hint={t('Where links in replies open. ⌘-click always uses your default browser')}>
+            <Seg
+              label={t('Open links')}
+              value={s.linkOpen}
+              onChange={(linkOpen) => updateSettings({ linkOpen })}
+              options={[
+                { id: null, label: t('Ask') },
+                { id: 'sophon', label: t('In Sophon') },
+                { id: 'system', label: t('Default browser') },
+              ]}
+            />
+          </SRow>
+        </SCard>
+      </SSection>
+      <SSection title={t('Power')}>
+        <SCard>
+          <SRow title={t('Prevent sleep')} hint={t('Keeps this Mac awake while its agents run')}>
+            <Seg<Settings['keepAwake']>
+              label={t('Prevent sleep')}
+              value={s.keepAwake}
+              onChange={(keepAwake) => updateSettings({ keepAwake })}
+              options={[
+                { id: 'off', label: t('Off') },
+                { id: 'on', label: t('On') },
+                { id: 'display', label: t('Screen on too') },
+              ]}
+            />
+          </SRow>
+        </SCard>
+      </SSection>
+      <Updates />
     </>
+  )
+}
+
+type Permission = NotificationPermission | 'unavailable'
+
+function Notifications() {
+  const s = useSettings()
+  const [permission, setPermission] = useState<Permission>(() => (typeof Notification === 'undefined' ? 'unavailable' : Notification.permission))
+  const whenName = (w: NotifyWhen) => (w === 'never' ? t('Never') : w === 'away' ? t('Only when unfocused') : t('Always'))
+  return (
+    <SCard>
+      <SRow
+        title={t('Allowed by the system')}
+        hint={
+          permission === 'granted'
+            ? t('Notifications show')
+            : permission === 'denied'
+              ? t('Turned off for Sophon in System Settings: nothing shows')
+              : permission === 'unavailable'
+                ? t('This build cannot show notifications')
+                : t('Not asked yet')
+        }
+      >
+        {permission === 'default' && (
+          <Button size="sm" variant="outline" onClick={() => void Notification.requestPermission().then(setPermission)}>
+            {t('Allow')}
+          </Button>
+        )}
+        {permission === 'denied' && (
+          <Button size="sm" variant="outline" onClick={() => void window.sophon.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')}>
+            {t('Open System Settings')}
+          </Button>
+        )}
+      </SRow>
+      <SRow title={t('Turn finished')} hint={t('When an agent finishing its turn is told')}>
+        <Select
+          ariaLabel={t('Turn finished')}
+          label={whenName(s.notifyFinished)}
+          groups={[
+            {
+              items: (['never', 'away', 'always'] as NotifyWhen[]).map((w) => ({
+                id: w,
+                label: whenName(w),
+                checked: s.notifyFinished === w,
+                onSelect: () => updateSettings({ notifyFinished: w }),
+              })),
+            },
+          ]}
+        />
+      </SRow>
+      <SRow title={t('Approvals')} hint={t('When an agent waits for your approval')}>
+        <Switch checked={s.notifyApproval} onCheckedChange={(notifyApproval) => updateSettings({ notifyApproval })} aria-label={t('Approvals')} />
+      </SRow>
+      <SRow title={t('Questions and errors')} hint={t('When an agent asks you something or stops on an error')}>
+        <Switch checked={s.notifyOnAttention} onCheckedChange={(notifyOnAttention) => updateSettings({ notifyOnAttention })} aria-label={t('Questions and errors')} />
+      </SRow>
+      <SRow title={t('Sound')} hint={t("The system's notification sound")}>
+        <Switch checked={s.notifySound} onCheckedChange={(notifySound) => updateSettings({ notifySound })} aria-label={t('Sound')} />
+      </SRow>
+    </SCard>
+  )
+}
+
+/** The running version and a check for a newer one now: Sophon looks every hour by itself. */
+function Updates() {
+  const [state, setState] = useState<UpdateState | null>(null)
+  const [version, setVersion] = useState('')
+  const [checked, setChecked] = useState<string | null>(null)
+  useEffect(() => {
+    const u = window.sophon?.updates
+    if (!u) return
+    void u.state().then(setState)
+    void window.sophon.appInfo().then((i) => setVersion(i.version))
+    return u.onState((next) => {
+      setState((before) => {
+        if (before?.status === 'checking' && next.status === 'idle') setChecked('ok')
+        if (before?.status === 'checking' && next.status === 'error') setChecked(next.message)
+        return next
+      })
+    })
+  }, [])
+  // Only where the app can update itself (signed, not run from the disk image).
+  if (!state || state.status === 'unsupported') return null
+  const checking = state.status === 'checking'
+  const hint = checking
+    ? t('Checking…')
+    : state.status === 'downloading'
+      ? tf('Downloading {}…', state.version)
+      : state.status === 'ready'
+        ? tf('Version {} is available: the sidebar offers it', state.version)
+        : state.status === 'error'
+          ? tf('The update failed: {}', state.message)
+          : checked === 'ok'
+            ? t('This is the newest version')
+            : checked
+              ? tf('Could not check: {}', checked)
+              : t('Sophon looks for a newer version every hour')
+  return (
+    <SSection title={t('Updates')}>
+      <SCard>
+        <SRow title={tf('Sophon {}', version)} hint={hint}>
+          <Button size="sm" variant="outline" disabled={checking || state.status !== 'idle'} onClick={() => void window.sophon.updates.check()}>
+            <RotateCw />
+            {t('Check for updates')}
+          </Button>
+        </SRow>
+      </SCard>
+    </SSection>
   )
 }
 
@@ -183,538 +310,426 @@ function General() {
 // Appearance
 
 function Appearance() {
-  const settings = useSettings()
-  const themes: { id: Settings['appearance']; label: string; icon: ReactNode }[] = [
-    { id: 'system', label: 'System', icon: <Monitor /> },
-    { id: 'light', label: 'Light', icon: <Sun /> },
-    { id: 'dark', label: 'Dark', icon: <Moon /> },
-  ]
+  const s = useSettings()
+  const [fonts, setFonts] = useState<'ui' | 'mono' | null>(null)
+  const theme = s.colorTheme
+  const editTheme = (patch: Partial<Settings['colorTheme']>) => updateSettings({ colorTheme: { ...theme, ...patch } })
   return (
     <>
-      <Section title="Theme">
-        <div className="grid grid-cols-3 gap-3">
-          {themes.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => updateSettings({ appearance: t.id })}
-              aria-pressed={settings.appearance === t.id}
-              className={cn(
-                'group flex flex-col gap-2 rounded-xl border p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                settings.appearance === t.id ? 'border-primary/60 ring-1 ring-primary/40' : 'hover:border-foreground/20',
-              )}
-            >
-              <ThemePreview mode={t.id} />
-              <span className="flex items-center gap-1.5 px-1 pb-0.5 text-[12.5px] [&_svg]:size-3.5 [&_svg]:text-muted-foreground">
-                {t.icon}
-                {t.label}
-                {settings.appearance === t.id && <Check className="ml-auto !text-primary" />}
-              </span>
-            </button>
-          ))}
-        </div>
-      </Section>
-      <Section title="Diffs">
-        <Card>
-          <Row title="Layout" hint="Changes side by side, or in one column">
-            <Segmented
-              value={settings.diffLayout}
-              onChange={(diffLayout) => updateSettings({ diffLayout })}
+      <SSectionAbout title={t('Theme')} about={t("Light or dark, the interface's colours, its accent and background.")}>
+        <SCard>
+          <SRow title={t('Theme')} hint={t("System follows this device's appearance")}>
+            <Seg<Settings['appearance']>
+              label={t('Theme')}
+              value={s.appearance}
+              onChange={(appearance) => updateSettings({ appearance })}
               options={[
-                { id: 'unified', label: 'Unified' },
-                { id: 'split', label: 'Split' },
+                { id: 'system', label: t('System') },
+                { id: 'light', label: t('Light') },
+                { id: 'dark', label: t('Dark') },
               ]}
             />
-          </Row>
-        </Card>
-      </Section>
+          </SRow>
+          <SRow title={t('Color theme')} hint={t('Each theme has a light and a dark palette')}>
+            <ThemePicker current={theme.preset} onPick={(preset) => editTheme({ preset })} />
+          </SRow>
+          <SRow title={t('Accent color')} hint={t('Buttons, links and the caret')}>
+            <ColorControl choices={ACCENTS} value={theme.accent} onChange={(accent) => editTheme({ accent })} />
+          </SRow>
+          <SRow title={t('Background')} hint={t('A solid color of your own; light or dark follows it')}>
+            <ColorControl choices={BACKGROUNDS} value={theme.background} onChange={(background) => editTheme({ background })} />
+          </SRow>
+        </SCard>
+      </SSectionAbout>
+      <SSectionAbout title={t('Text')} about={t("The interface's language, fonts and size.")}>
+        <SCard>
+          <SRow title={t('Language')} hint={t("The language of Sophon's interface")}>
+            <Seg
+              label={t('Language')}
+              value={s.language}
+              onChange={(language) => updateSettings({ language })}
+              options={[
+                { id: 'auto', label: t('System') },
+                { id: 'en', label: 'English' },
+                { id: 'zh', label: '中文' },
+              ]}
+            />
+          </SRow>
+          <SRow title={t('Interface font')} hint={t('Any font installed on this device')}>
+            <Button size="sm" variant="outline" onClick={() => setFonts('ui')}>
+              <ChevronsUpDown />
+              {s.fontFamily ?? t('System font')}
+            </Button>
+          </SRow>
+          <SRow title={t('Code font')} hint={t('For code, terminals and numbers')}>
+            <Button size="sm" variant="outline" onClick={() => setFonts('mono')}>
+              <ChevronsUpDown />
+              {s.monoFontFamily ?? 'Menlo'}
+            </Button>
+          </SRow>
+          <SRow title={t('Text size')} hint={t("The size of the interface's text, in points")}>
+            <div className="flex items-center gap-1.5">
+              <Button size="icon-sm" variant="ghost" aria-label={t('Smaller')} onClick={() => updateSettings({ fontSize: fontSizeOf(s.fontSize - 1) })}>
+                <Minus />
+              </Button>
+              <button
+                type="button"
+                className="w-10 rounded-lg py-0.5 text-center font-mono text-[14px] hover:bg-accent"
+                aria-label={t('Back to the default size')}
+                onClick={() => updateSettings({ fontSize: 14 })}
+              >
+                {s.fontSize}
+              </button>
+              <Button size="icon-sm" variant="ghost" aria-label={t('Larger')} onClick={() => updateSettings({ fontSize: fontSizeOf(s.fontSize + 1) })}>
+                <Plus />
+              </Button>
+            </div>
+          </SRow>
+        </SCard>
+      </SSectionAbout>
+      <SSectionAbout title={t('Layout')} about={t('How wide the conversation goes and how close its rows sit.')}>
+        <SCard>
+          <SRow title={t('Content width')} hint={t('How wide the conversation and the composer go')}>
+            <Seg<Settings['contentWidth']>
+              label={t('Content width')}
+              value={s.contentWidth}
+              onChange={(contentWidth) => updateSettings({ contentWidth })}
+              options={[
+                { id: 'standard', label: t('Standard') },
+                { id: 'wide', label: t('Wide') },
+                { id: 'full', label: t('Full width') },
+              ]}
+            />
+          </SRow>
+          <SRow title={t('Compact')} hint={t('Tighter rows and gaps: more on screen')}>
+            <Switch checked={s.compact} onCheckedChange={(compact) => updateSettings({ compact })} aria-label={t('Compact')} />
+          </SRow>
+        </SCard>
+      </SSectionAbout>
+      <SSectionAbout title={t('Settings file')} about={t('fontFamily, monoFontFamily, fontSize and compact can be set there too; Sophon reads it when it starts')}>
+        <SCard>
+          <SRow title={t('settings.json')} hint={t("In Sophon's folder")}>
+            <Button size="sm" variant="outline" onClick={() => void window.sophon.settings.openFile()}>
+              {t('Open settings.json')}
+            </Button>
+          </SRow>
+        </SCard>
+      </SSectionAbout>
+      {fonts && <FontsDialog mono={fonts === 'mono'} onClose={() => setFonts(null)} />}
     </>
   )
 }
 
-/** A small picture of the window in a theme. */
-function ThemePreview({ mode }: { mode: Settings['appearance'] }) {
-  const pane = (dark: boolean) => (
-    <div className={cn('flex h-full flex-1', dark ? 'bg-[#262624]' : 'bg-[#faf9f5]')}>
-      <div className={cn('w-[30%] border-r', dark ? 'border-[#33322f] bg-[#1f1e1d]' : 'border-[#e6e3d9] bg-[#f3f1ea]')}>
-        <div className={cn('mx-1.5 mt-2 h-1 rounded-full', dark ? 'bg-[#3a3a37]' : 'bg-[#e0ddd2]')} />
-        <div className={cn('mx-1.5 mt-1 h-1 w-2/3 rounded-full', dark ? 'bg-[#3a3a37]' : 'bg-[#e0ddd2]')} />
-      </div>
-      <div className="flex flex-1 flex-col justify-end p-1.5">
-        <div className={cn('h-3 rounded', dark ? 'bg-[#30302e]' : 'bg-white ring-1 ring-[#e6e3d9]')}>
-          <div className="mt-1 ml-auto mr-1 size-1 rounded-full bg-[#c96442]" />
-        </div>
-      </div>
-    </div>
-  )
+/** A theme's look in small: its light background and its dark one side by side, its accent over both. */
+function ThemeChip({ preset, size = 18 }: { preset: string; size?: number }) {
+  const p = presetOf(preset)
   return (
-    <div className="flex h-16 overflow-hidden rounded-lg border">
-      {mode === 'system' ? (
-        <>
-          {pane(false)}
-          {pane(true)}
-        </>
-      ) : (
-        pane(mode === 'dark')
-      )}
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Agents
-
-/** Built in: never removed. */
-const BUILTIN = ['claude', 'codex', 'antigravity', 'copilot', 'opencode', 'pi', 'omp']
-const SOPHON_MARK = 'Added by Sophon'
-
-const entryOf = (config: Json | null, id: string): Json | undefined => {
-  const e = configAt(config, `/providers/${id}`)
-  return e && typeof e === 'object' ? (e as Json) : undefined
-}
-const familyOf = (config: Json | null, id: string): string => {
-  const extendsId = entryOf(config, id)?.extends
-  return typeof extendsId === 'string' ? extendsId : id
-}
-const enabledOf = (config: Json | null, p: Provider): boolean => {
-  const on = entryOf(config, p.id)?.enabled
-  return typeof on === 'boolean' ? on : p.enabled
-}
-
-/** The address a custom provider talks to, when it is an endpoint rather than another account. */
-const endpointOf = (entry: Json | undefined): string | undefined => {
-  const env = entry?.env as Json | undefined
-  const url = env?.ANTHROPIC_BASE_URL ?? env?.OPENAI_BASE_URL
-  return typeof url === 'string' ? url : undefined
-}
-
-type Standing = { label: string; tone: 'muted' | 'success' | 'warning' | 'danger'; faint?: boolean }
-
-function standingOf(p: Provider, d: Diagnostic | undefined, on: boolean): Standing {
-  if (!on) return { label: 'Disabled', tone: 'muted', faint: true }
-  if (p.status === 'loading') return { label: 'Checking…', tone: 'muted', faint: true }
-  if (!providerAvailable(p)) return { label: 'Unavailable', tone: 'danger' }
-  const l = d?.login
-  if (!l) return { label: 'Ready', tone: 'success' }
-  if (l.status === 'authenticated') return { label: 'Authenticated', tone: 'success' }
-  if (l.status === 'unknown') return { label: 'Installed · Sign-in not checked', tone: 'muted' }
-  if (l.status === 'unauthenticated') return { label: 'Not authenticated', tone: 'warning' }
-  if (!l.signedIn) return { label: 'Not signed in', tone: 'warning' }
-  return { label: 'Ready', tone: 'success' }
-}
-
-function Agents() {
-  const providers = useApp((s) => s.providers)
-  const config = usePages((s) => s.config)
-  const diagnostics = usePages((s) => s.diagnostics)
-  const [open, setOpen] = useState<string | null>(null)
-  const ids = useMemo(() => providers.map((p) => p.id).join(','), [providers])
-
-  useEffect(() => {
-    for (const id of ids.split(',').filter(Boolean)) {
-      if (!usePages.getState().diagnostics[id]) void loadDiagnostic(id)
-    }
-  }, [ids])
-
-  return (
-    <Section
-      title="Coding agents"
-      about="Turned off, an agent is not offered for new conversations."
-      actions={
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => refreshProviders(providers.map((p) => p.id))}>
-          <RotateCw />
-          Check again
-        </Button>
-      }
-    >
-      <Card>
-        {providers.length === 0 && (
-          <div className="flex h-24 items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
-            <Spinner className="size-3.5" />
-            Looking for Claude Code, Codex and the others on this computer…
-          </div>
-        )}
-        {providers.map((p) => {
-          const d = diagnostics[p.id]
-          return (
-            <ProviderRow
-              key={p.id}
-              provider={p}
-              diagnostic={d === 'loading' ? undefined : d}
-              loading={d === 'loading'}
-              config={config}
-              open={open === p.id}
-              onToggle={() => setOpen(open === p.id ? null : p.id)}
-            />
-          )
-        })}
-      </Card>
-    </Section>
-  )
-}
-
-function ProviderMark({ family, label }: { family: string; label: string }) {
-  const tones: Record<string, string> = {
-    claude: 'bg-primary/12 text-primary',
-    codex: 'bg-foreground/85 text-background',
-    antigravity: 'bg-[#4285f4]/15 text-[#3b74d9]',
-    gemini: 'bg-[#4285f4]/15 text-[#3b74d9]',
-  }
-  return (
-    <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-lg text-[12px] font-semibold', tones[family] ?? 'bg-muted text-muted-foreground')}>
-      {label.charAt(0).toUpperCase()}
+    <span className="relative flex shrink-0 overflow-hidden border border-input" style={{ width: size, height: size, borderRadius: size * 0.3 }}>
+      <span className="flex-1" style={{ background: hexOf(p[3].bg) }} />
+      <span className="flex-1" style={{ background: hexOf(p[4].bg) }} />
+      <span className="absolute inset-0 flex items-center justify-center">
+        <span
+          className="rounded-full"
+          style={{ width: size * 0.42, height: size * 0.42, background: `linear-gradient(90deg, ${hexOf(p[3].accent)} 50%, ${hexOf(p[4].accent)} 50%)` }}
+        />
+      </span>
     </span>
   )
 }
 
-function ProviderRow({
-  provider: p,
-  diagnostic: d,
-  loading,
-  config,
-  open,
-  onToggle,
-}: {
-  provider: Provider
-  diagnostic?: Diagnostic
-  loading: boolean
-  config: Json | null
-  open: boolean
-  onToggle: () => void
-}) {
-  const on = enabledOf(config, p)
-  const family = familyOf(config, p.id)
-  const entry = entryOf(config, p.id)
-  const custom = !!entry?.extends
-  const removable = custom && !BUILTIN.includes(p.id) && entry?.description === SOPHON_MARK
-  const standing = standingOf(p, d, on)
-  const [removing, setRemoving] = useState(false)
-
-  const summary = [standing.label]
-  if (standing.tone === 'danger') summary.splice(0, 1, `Unavailable · ${p.error ?? d?.error ?? 'Not installed, or not found on the service’s PATH'}`)
-  else {
-    if (d?.login?.signedIn) summary.push([methodLabel(d.login.method) ?? 'Signed in', d.login.email, d.login.plan].filter(Boolean).join(' · '))
-    if (p.models.length) summary.push(`${p.models.length} ${p.models.length === 1 ? 'model' : 'models'}`)
-  }
-
+function ThemePicker({ current, onPick }: { current: string; onPick: (preset: string) => void }) {
+  const now = presetOf(current)
   return (
-    <div className={cn('border-t first:border-t-0', open && 'bg-muted/30')}>
-      <div className="flex items-center gap-3 px-4 py-3">
-        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none">
-          <ProviderMark family={family} label={p.label} />
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-2 text-[13px] font-medium">
-              <span className="truncate">{p.label}</span>
-              {d?.version && <span className="font-mono text-[11.5px] font-normal text-muted-foreground">{d.version}</span>}
-              {custom && <Badge>{endpointOf(entry) ? 'Custom endpoint' : 'Another account'}</Badge>}
-              {loading && <Spinner className="size-3" />}
-            </span>
-            <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted-foreground">
-              <Dot tone={standing.tone} className={cn('size-1.5', standing.faint && 'opacity-60')} />
-              <span className={cn('line-clamp-2', standing.tone === 'danger' && 'text-destructive')}>{summary.join(' · ')}</span>
-            </span>
-          </span>
-          <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={t('Color theme')}
+          className="flex h-7 min-w-[180px] items-center gap-2 rounded-md border bg-background pr-2 pl-1.5 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <ThemeChip preset={now[0]} />
+          <span className="flex-1 text-left text-[12px]">{t(now[1])}</span>
+          <ChevronDown className="size-3.5 text-muted-foreground" />
         </button>
-        <Switch
-          checked={on}
-          onCheckedChange={(next) => void patchConfig({ providers: { [p.id]: { enabled: next } } }, 'Could not change the agent')}
-          aria-label={`${p.label} on`}
-        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[200px]">
+        {THEME_PRESETS.map(([key, name]) => (
+          <DropdownMenuItem key={key || 'ivory'} onSelect={() => onPick(key)} className="gap-2 text-[12px]">
+            <ThemeChip preset={key} />
+            <span className="flex-1">{t(name)}</span>
+            {key === current && <Check className="size-4" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/**
+ * A colour to pick: swatches, and a last one for a colour of one's own
+ * that opens a hex field (applied on Return); one's own in use shows its
+ * field, and a reset.
+ */
+function ColorControl({ choices, value, onChange }: { choices: number[]; value: string | null; onChange: (hex: string | null) => void }) {
+  const now = value ? parseHex(value) : null
+  const own = now !== null && !choices.includes(now)
+  const [editing, setEditing] = useState(own)
+  const [typed, setTyped] = useState(now !== null ? hexOf(now) : '')
+  const ring = (on: boolean) => cn('flex size-[26px] items-center justify-center rounded-full border p-0.5 hover:opacity-70', on ? 'border-primary' : 'border-transparent')
+  return (
+    <div className="flex items-center gap-2">
+      <div className="flex items-center gap-0.5">
+        {choices.map((c) => (
+          <button key={c} type="button" aria-label={hexOf(c)} className={ring(now === c)} onClick={() => onChange(hexOf(c))}>
+            <span className="size-full rounded-full border border-input" style={{ background: hexOf(c) }} />
+          </button>
+        ))}
+        <button type="button" aria-label={t('Custom color')} className={ring(own)} onClick={() => setEditing((e) => !e)}>
+          <span
+            className="flex size-full items-center justify-center rounded-full border-2 border-input bg-background"
+            style={own && now !== null ? { background: hexOf(now) } : undefined}
+          >
+            {!own && <Plus className="size-3 text-muted-foreground" />}
+          </span>
+        </button>
       </div>
-      {open && (
-        <div className="flex flex-col gap-2.5 pr-4 pb-4 pl-14 text-[12.5px]">
-          <Field label="Account">
-            <SignInBlock provider={p} diagnostic={d} config={config} family={family} />
-          </Field>
-          {d?.path && <Field label="Executable" mono value={d.path} />}
-          {d?.files && <Field label="Config folder" mono value={d.files} />}
-          {d?.endpoint && d.endpoint !== 'its own' && <Field label="Endpoint" mono value={d.endpoint} />}
-          {p.models.length > 0 && (
-            <Field label="Models">
-              <span className="text-foreground/85">{p.models.map((m) => m.label).join(', ')}</span>
-            </Field>
-          )}
-          {removable && (
-            <div className="pt-1">
-              <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setRemoving(true)}>
-                <Trash2 />
-                Remove
-              </Button>
-              <Confirm
-                open={removing}
-                onOpenChange={setRemoving}
-                title={`Remove ${p.label}?`}
-                about="Its conversations stay; new ones cannot use it. Its sign-in and files on this computer are left as they are."
-                confirm="Remove"
-                onConfirm={() => void patchConfig({ removeProviders: [p.id] }, 'Could not remove the agent')}
-              />
-            </div>
-          )}
-        </div>
+      {editing && (
+        <Input
+          className="h-7 w-[92px] text-[12px]"
+          placeholder="#rrggbb"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return
+            const v = typed.trim()
+            if (!v) onChange(null)
+            else {
+              const c = parseHex(v)
+              if (c !== null) onChange(hexOf(c))
+            }
+          }}
+        />
+      )}
+      {now !== null && (
+        <Button size="icon-sm" variant="ghost" aria-label={t('Reset')} onClick={() => onChange(null)}>
+          <Undo2 />
+        </Button>
       )}
     </div>
   )
 }
 
-function Field({ label, value, mono, children }: { label: string; value?: string; mono?: boolean; children?: ReactNode }) {
+/** The installed fonts to pick from (the code font: the fixed-width ones), a search, and one typed as is. */
+function FontsDialog({ mono, onClose }: { mono: boolean; onClose: () => void }) {
+  const s = useSettings()
+  const current = mono ? s.monoFontFamily : s.fontFamily
+  const [query, setQuery] = useState('')
+  const [all, setAll] = useState<string[] | null>(null)
+  useEffect(() => {
+    let gone = false
+    void installedFonts(mono).then((list) => !gone && setAll(list))
+    return () => {
+      gone = true
+    }
+  }, [mono])
+  const pick = (name: string | null) => {
+    updateSettings(mono ? { monoFontFamily: name } : { fontFamily: name })
+    onClose()
+  }
+  const needle = query.trim().toLowerCase()
+  const shownFonts = (all ?? []).filter((n) => !needle || n.toLowerCase().includes(needle))
+  const typed = query.trim()
+  const row = (key: string, label: string, family: string | null, chosen: boolean, value: string | null) => (
+    <button key={key} type="button" onClick={() => pick(value)} className="flex h-[34px] w-full shrink-0 items-center gap-2 rounded-lg px-3 text-left hover:bg-accent">
+      <span className="min-w-0 flex-1 truncate text-[14px]" style={family ? { fontFamily: `"${family}"` } : undefined}>
+        {label}
+      </span>
+      <span className="w-4 text-primary">{chosen && <Check className="size-3.5" />}</span>
+    </button>
+  )
   return (
-    <div className="flex gap-3">
-      <span className="w-24 shrink-0 pt-px text-muted-foreground">{label}</span>
-      <div className={cn('selectable min-w-0 flex-1 break-words', mono && 'font-mono text-[11.5px] text-foreground/85')}>{children ?? value}</div>
-    </div>
+    <Sheet title={mono ? t('Code font') : t('Interface font')} width={460} onOpenChange={(o) => !o && onClose()}>
+      <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Search fonts')} />
+      <div className="scroll-thin flex h-[360px] flex-col gap-px overflow-y-auto">
+        {!needle && row('default', mono ? tf('Default ({})', 'Menlo') : t("Default (the system's font)"), null, !current, null)}
+        {all === null && (
+          <div className="flex justify-center py-6">
+            <Spinner />
+          </div>
+        )}
+        {shownFonts.map((n) => row(n, n, n, current === n, n))}
+        {typed && !(all ?? []).some((n) => n.toLowerCase() === needle) && row('typed', tf('Use “{}”', typed), null, false, typed)}
+      </div>
+      <Actions onCancel={onClose} />
+    </Sheet>
   )
 }
 
-/** Signed in: with what. Not: the way it signs in, from here (Codex, Antigravity) or in Terminal (Claude Code). */
-function SignInBlock({ provider: p, diagnostic: d, config, family }: { provider: Provider; diagnostic?: Diagnostic; config: Json | null; family: string }) {
-  const signing = usePages((s) => s.signIns[p.id])
-  const [reply, setReply] = useState('')
-  const env = configAt(config, `/providers/${p.id}/env`) as Json | undefined
-  const viaEndpoint = !!(env?.ANTHROPIC_BASE_URL || env?.OPENAI_BASE_URL)
-  if (viaEndpoint) return <span className="text-foreground/85">An API endpoint’s key: no sign-in</span>
-
-  if (signing) {
-    if (signing.step === 'done')
-      return (
-        <span className="flex items-center gap-1.5 text-success">
-          <Check className="size-3.5" />
-          Signed in
-        </span>
-      )
-    if (signing.step === 'failed')
-      return (
-        <div className="flex flex-col gap-2">
-          <span className="text-destructive">{signing.error}</span>
-          <div>
-            <Button size="sm" variant="outline" onClick={() => void signIn(p.id)}>
-              Try again
-            </Button>
-          </div>
-        </div>
-      )
-    return (
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Spinner className="size-3.5" />
-          <span className="text-foreground/85">
-            {signing.step === 'starting'
-              ? 'Opening the sign-in…'
-              : signing.step === 'verifying'
-                ? 'Verifying the sign-in and loading models…'
-                : 'Finish signing in in your browser'}
-          </span>
-          {signing.step === 'open' && (
-            <Button size="sm" variant="outline" onClick={() => void window.sophon.openExternal(signing.url)}>
-              <ExternalLink />
-              Open the page again
-            </Button>
-          )}
-          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => cancelSignIn(p.id)}>
-            Cancel
-          </Button>
-        </div>
-        {signing.step === 'open' && signing.code && (
-          <div className="flex items-center gap-2">
-            <span className="text-muted-foreground">Code</span>
-            <span className="selectable rounded bg-muted px-2 py-0.5 font-mono text-[13px] tracking-widest">{signing.code}</span>
-          </div>
-        )}
-        {signing.step === 'open' && signing.paste && (
-          <form
-            className="flex max-w-md gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (reply.trim()) void sendSignInReply(p.id, reply.trim())
-            }}
-          >
-            <Input value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Paste the code, or the page’s address" />
-            <Button type="submit" variant="secondary" disabled={!reply.trim()}>
-              Send
-            </Button>
-          </form>
-        )}
-      </div>
-    )
+/** The font families installed here (Chromium's Local Font Access), the fixed-width ones for code. */
+async function installedFonts(mono: boolean): Promise<string[]> {
+  const query = (window as unknown as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts
+  let families: string[] = []
+  try {
+    families = query ? [...new Set((await query()).map((f) => f.family))] : []
+  } catch {
+    families = []
   }
-
-  const l = d?.login
-  if (l?.signedIn) {
-    const canSignOut = family === 'antigravity' && !!l.method?.startsWith('oauth')
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-foreground/85">{[methodLabel(l.method) ?? 'Signed in', l.email, l.plan].filter(Boolean).join(' · ')}</span>
-        {canSignOut && (
-          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void signOut(p.id)}>
-            <LogOut />
-            Sign out
-          </Button>
-        )}
-      </div>
-    )
-  }
-  if (!l) return <span className="text-muted-foreground">{d ? 'Not reported' : 'Checking…'}</span>
-
-  if (family === 'codex' || family === 'antigravity')
-    return (
-      <Button variant="ghost" size="sm" onClick={() => void signIn(p.id)}>
-        {family === 'codex' ? 'Continue with ChatGPT' : 'Continue with Google'}
-      </Button>
-    )
-  if (family === 'claude' && d?.path) return <CommandBox command={`'${d.path.replace(/'/g, '')}' auth login`} />
-  return <span className="text-muted-foreground">Not signed in</span>
+  families.sort((a, b) => a.localeCompare(b))
+  return mono ? families.filter(isFixedWidth) : families
 }
 
-function CommandBox({ command }: { command: string }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-muted-foreground">Sign in by running this in Terminal:</span>
-      <div className="flex max-w-lg items-center gap-2 rounded-md border bg-background py-1 pr-1 pl-2.5">
-        <code className="selectable min-w-0 flex-1 truncate font-mono text-[11.5px]">{command}</code>
-        <Button variant="ghost"
-          size="icon-xs"
-          title="Copy"
-          className="text-muted-foreground"
-          onClick={() => void navigator.clipboard.writeText(command).then(() => notify('Command copied'))}
-        >
-          <Copy className="size-3.5" />
-        </Button>
+let measure: CanvasRenderingContext2D | null = null
+
+/** Whether a family draws `i` and `W` the same width. */
+function isFixedWidth(family: string): boolean {
+  measure ??= document.createElement('canvas').getContext('2d')
+  if (!measure) return false
+  measure.font = `16px "${family}", serif`
+  return Math.abs(measure.measureText('iiiii').width - measure.measureText('WWWWW').width) < 0.5
+}
+
+// ---------------------------------------------------------------------------
+// Service: how the host's agents behave
+
+const FLAGS: [string, string, string, boolean][] = [
+  ['Inject Sophon tools', 'Agents can open terminals, start agents and more through MCP', '/mcp/injectIntoAgents', true],
+  ['Archive after merge', 'Archive a workspace once its branch is merged', '/autoArchiveAfterMerge', false],
+  ['Free idle agents', 'Stop idle agent runtimes to save memory; they resume on demand', '/idleRuntimeCleanup', false],
+  ['Resume on startup', 'Pick up running agents when the service restarts', '/resumeOnStartup', false],
+  ['Usage reports', 'Collect token and cost usage per provider', '/usage/enabled', false],
+  ['Remote relay', 'Reach this host from your phone through the encrypted relay', '/relay/enabled', true],
+]
+
+function Behavior() {
+  const config = usePages((s) => s.config)
+  const [prompt, setPrompt] = useState('')
+  const [restarting, setRestarting] = useState(false)
+  const saved = typeof config?.appendSystemPrompt === 'string' ? config.appendSystemPrompt : ''
+  useEffect(() => setPrompt(saved), [saved])
+  if (!config)
+    return (
+      <div className="flex">
+        <Spinner />
       </div>
-    </div>
+    )
+  return (
+    <SCard>
+      {FLAGS.map(([title, hint, pointer, fallback]) => {
+        const value = configAt(config, pointer)
+        const supported = value !== undefined
+        return (
+          <SRow key={pointer} title={t(title)} hint={supported ? t(hint) : tf('{} · Needs a newer service on this host', t(hint))}>
+            <Switch
+              disabled={!supported}
+              className={cn(!supported && 'opacity-40')}
+              checked={supported ? (typeof value === 'boolean' ? value : fallback) : false}
+              onCheckedChange={(on) => void setConfig(pointer, on)}
+              aria-label={t(title)}
+            />
+          </SRow>
+        )
+      })}
+      <SBlock className="border-t">
+        <div className="text-[14px]">{t('Extra system prompt')}</div>
+        <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
+        <Textarea
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder={t('e.g. Answer in Chinese. Run the tests before you finish')}
+          className="h-[88px] min-h-0 resize-none"
+        />
+        <div className="flex justify-end">
+          <Button size="sm" variant="secondary" onClick={() => void setConfig('/appendSystemPrompt', prompt)}>
+            {t('Save prompt')}
+          </Button>
+        </div>
+      </SBlock>
+      <SRow title={t('Restart service')} hint={t('Restarts the service. Sophon reconnects on its own')} className="border-t">
+        <Button size="sm" variant="outline" onClick={() => setRestarting(true)}>
+          <RotateCw />
+          {t('Restart')}
+        </Button>
+      </SRow>
+      {restarting && <RestartDialog onClose={() => setRestarting(false)} />}
+    </SCard>
+  )
+}
+
+/** Restarts the service: running agents stop, and resume if resume on startup is on. */
+export function RestartDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Sheet title={t('Restart service')} onOpenChange={(o) => !o && onClose()}>
+      <p className="text-[14px] leading-5 text-muted-foreground">
+        {t('Running agents stop and resume when the service is back, if resume on startup is on. Terminals keep running')}
+      </p>
+      <Actions onCancel={onClose}>
+        <Button
+          variant="destructive"
+          onClick={() => {
+            client.request('restart_server_request', { reason: 'Restarted from Sophon' }).catch(() => {})
+            notify(t('Restarting the service…'))
+            onClose()
+          }}
+        >
+          <RotateCw />
+          {t('Restart')}
+        </Button>
+      </Actions>
+    </Sheet>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Service
+// Maintenance
 
-/** The host settings the service has switches for. One its config lacks belongs to a newer service. */
-const FLAGS: { title: string; hint: string; pointer: string; fallback: boolean }[] = [
-  { title: 'Inject Sophon tools', hint: 'Agents can open terminals, start agents and more through MCP', pointer: '/mcp/injectIntoAgents', fallback: true },
-  { title: 'Archive after merge', hint: 'Archive a workspace once its branch is merged', pointer: '/autoArchiveAfterMerge', fallback: false },
-  { title: 'Free idle agents', hint: 'Stop idle agent runtimes to save memory; they resume on demand', pointer: '/idleRuntimeCleanup', fallback: false },
-  { title: 'Resume on startup', hint: 'Pick up running agents when the service restarts', pointer: '/resumeOnStartup', fallback: false },
-  { title: 'Usage reports', hint: 'Collect token and cost usage per provider', pointer: '/usage/enabled', fallback: false },
-  { title: 'Remote relay', hint: 'Reach this host from your phone through the encrypted relay', pointer: '/relay/enabled', fallback: true },
-]
+const size = (bytes: number): string => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`)
 
-function Service() {
-  const conn = useApp((s) => s.conn)
-  const config = usePages((s) => s.config)
-  const configError = usePages((s) => s.configError)
-  const [prompt, setPrompt] = useState('')
-  const [restarting, setRestarting] = useState(false)
-  const [updating, setUpdating] = useState(false)
-  const savedPrompt = typeof config?.appendSystemPrompt === 'string' ? config.appendSystemPrompt : ''
-  useEffect(() => setPrompt(savedPrompt), [savedPrompt])
-
-  const update = async () => {
-    setUpdating(true)
-    try {
-      const p = await client.request('daemon.update.request', {}, 120_000)
-      const said = [p.message, p.status, p.phase].find((x) => typeof x === 'string') as string | undefined
-      notify(said === 'restarting' ? 'The service is updating; Sophon reconnects on its own' : `Service update: ${said ?? 'done'}`)
-    } catch (error) {
-      failed('Update failed')(error)
-    } finally {
-      setUpdating(false)
-    }
-  }
-  const restart = () => {
-    client
-      .request('restart_server_request', { reason: 'Restarted from Sophon' })
-      .then(() => notify('The service is restarting; Sophon reconnects on its own'))
-      .catch(failed('Could not restart the service'))
-  }
-
+function Maintenance() {
+  const [pictures, setPictures] = useState<{ count: number; bytes: number } | null>(null)
+  const read = () => void window.sophon.settings?.storage().then(setPictures)
+  useEffect(read, [])
   return (
     <>
-      <Section title="This computer">
-        <Card>
-          <Row
-            title={conn.status === 'open' ? conn.hostname : conn.status === 'connecting' ? 'Connecting…' : 'Offline'}
-            hint={conn.status === 'closed' ? conn.error : 'The Sophon service runs the agents and keeps their conversations'}
+      <SSection title={t('Storage')}>
+        <SCard>
+          <SRow
+            title={t('Sent pictures')}
+            hint={!pictures || pictures.count === 0 ? t('Nothing kept yet') : tf('{} messages · {} on this device', pictures.count, size(pictures.bytes))}
           >
-            <Dot tone={conn.status === 'open' ? 'success' : conn.status === 'connecting' ? 'warning' : 'danger'} />
-          </Row>
-          <Row title="Service version" hint="The Sophon service this app talks to">
-            <span className="selectable font-mono text-[12.5px] text-muted-foreground">{conn.status === 'open' && conn.version ? conn.version : '—'}</span>
-          </Row>
-          <Row title="Update service" hint="Takes the newest service release; Sophon reconnects on its own">
-            <Button size="sm" variant="outline" disabled={conn.status !== 'open' || updating} onClick={() => void update()}>
-              {updating ? <Spinner className="size-3.5" /> : <RotateCw />}
-              Update
+            <Button size="sm" variant="outline" onClick={() => void window.sophon.settings.clearPictures().then(read)}>
+              {t('Clear')}
             </Button>
-          </Row>
-          <Row title="Restart service" hint="Stops and starts it again. Running turns are interrupted">
-            <Button size="sm" variant="outline" disabled={conn.status !== 'open'} onClick={() => setRestarting(true)}>
-              Restart…
+          </SRow>
+        </SCard>
+      </SSection>
+      <SSection title={t('Diagnostics')}>
+        <SCard>
+          <SRow
+            title={t('Copy diagnostics')}
+            hint={t("Versions, when the service started and stopped and why, and the end of Sophon's logs, to paste into a report. Nothing is sent")}
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void window.sophon
+                  .copyDiagnostics()
+                  .then(() => notify(t('Diagnostics copied: paste them where you report the problem')))
+                  .catch(() => {})
+              }
+            >
+              <Copy />
+              {t('Copy')}
             </Button>
-          </Row>
-        </Card>
-        <Confirm
-          open={restarting}
-          onOpenChange={setRestarting}
-          title="Restart the service?"
-          about="Agents working now are stopped mid-turn. Sophon reconnects once it is back."
-          confirm="Restart"
-          onConfirm={restart}
-        />
-      </Section>
-
-      <Section title="Host behavior" about="How every agent on this computer behaves.">
-        {configError && !config && <ErrorLine message={`Could not read the service’s settings: ${configError}`} onRetry={() => void loadConfig()} />}
-        {!config && !configError && (
-          <Card className="flex h-32 items-center justify-center">
-            <Spinner />
-          </Card>
-        )}
-        {config && (
-          <Card>
-            {FLAGS.map((f) => {
-              const value = configAt(config, f.pointer)
-              const supported = value !== undefined
-              return (
-                <Row key={f.pointer} title={f.title} hint={supported ? f.hint : `${f.hint} · Needs a newer service on this host`}>
-                  <Switch
-                    disabled={!supported}
-                    checked={supported ? (typeof value === 'boolean' ? value : f.fallback) : false}
-                    onCheckedChange={(on) => void setConfig(f.pointer, on)}
-                    aria-label={f.title}
-                  />
-                </Row>
-              )
-            })}
-            <div className="flex flex-col gap-2 border-t px-4 py-3.5">
-              <div>
-                <div className="text-[13px]">Extra system prompt</div>
-                <div className="mt-0.5 text-[12px] text-muted-foreground">Appended to every agent’s instructions</div>
-              </div>
-              <Textarea
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="e.g. Answer in Chinese. Run the tests before you finish"
-                className="min-h-24"
-              />
-              <div className="flex items-center justify-end gap-2">
-                {prompt !== savedPrompt && <span className="mr-auto text-[11.5px] text-muted-foreground">Not saved yet</span>}
-                {prompt !== savedPrompt && (
-                  <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setPrompt(savedPrompt)}>
-                    Discard
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={prompt === savedPrompt}
-                  onClick={() => void setConfig('/appendSystemPrompt', prompt).then((ok) => ok && notify('Saved'))}
-                >
-                  Save prompt
-                </Button>
-              </div>
-            </div>
-          </Card>
-        )}
-      </Section>
+          </SRow>
+          <SRow title={t('Logs')} hint={t("The service's log, service.log, in its folder")}>
+            <Button size="sm" variant="outline" onClick={() => void window.sophon.settings.openLogs()}>
+              <FolderOpen />
+              {t('Show in Finder')}
+            </Button>
+          </SRow>
+        </SCard>
+      </SSection>
     </>
   )
 }
@@ -723,11 +738,31 @@ function Service() {
 
 export const openSettings = (tab?: Tab): void => showPage('settings', tab ? { tab } : undefined)
 
-registerPage({ id: 'settings', label: 'Settings', icon: <SlidersHorizontal />, component: SettingsPage })
+registerPage({ id: 'settings', label: 'Settings', icon: <Settings2 />, component: SettingsPage })
 registerCommands([
   { id: 'settings.open', label: 'Settings', group: 'Go to', shortcut: '⌘,', keywords: ['preferences', 'options'], run: () => openSettings() },
-  { id: 'settings.agents', label: 'Coding agents', group: 'Settings', keywords: ['providers', 'claude', 'codex', 'sign in', 'login'], run: () => openSettings('agents') },
-  { id: 'settings.service', label: 'Service and host behavior', group: 'Settings', keywords: ['daemon', 'restart', 'update', 'system prompt'], run: () => openSettings('service') },
-  { id: 'settings.appearance', label: 'Appearance', group: 'Settings', keywords: ['theme', 'dark', 'light'], run: () => openSettings('appearance') },
-  { id: 'settings.keyboard', label: 'Keyboard shortcuts', group: 'Settings', keywords: ['keys', 'hotkeys'], run: () => openSettings('general') },
+  {
+    id: 'settings.agents',
+    label: 'Agents & models',
+    group: 'Settings',
+    keywords: ['providers', 'claude', 'codex', 'sign in', 'login', 'models'],
+    run: () => openSettings('agents'),
+  },
+  {
+    id: 'settings.connections',
+    label: 'Connections',
+    group: 'Settings',
+    keywords: ['pair', 'phone', 'devices', 'spaces', 'relay', 'host'],
+    run: () => openSettings('connections'),
+  },
+  { id: 'settings.service', label: 'Service', group: 'Settings', keywords: ['daemon', 'restart', 'system prompt', 'host behavior'], run: () => openSettings('service') },
+  {
+    id: 'settings.appearance',
+    label: 'Appearance',
+    group: 'Settings',
+    keywords: ['theme', 'dark', 'light', 'font', 'language', '中文'],
+    run: () => openSettings('appearance'),
+  },
+  { id: 'settings.maintenance', label: 'Maintenance', group: 'Settings', keywords: ['diagnostics', 'logs', 'storage'], run: () => openSettings('maintenance') },
+  { id: 'settings.keyboard', label: 'Keyboard', group: 'Settings', keywords: ['keys', 'hotkeys', 'number shortcuts'], run: () => openSettings('general') },
 ])

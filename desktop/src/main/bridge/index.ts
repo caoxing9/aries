@@ -35,6 +35,7 @@ import {
   spaces,
 } from './hosts'
 import { deviceName } from './net'
+import { readPrefs, writePrefs } from '../prefs'
 import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 
 /** Tests and screenshots: the bridge kept to this machine, nothing said to the LAN or the system. */
@@ -89,6 +90,8 @@ function detailOf(h: HostProfile): string {
  */
 export async function hostEndpoint(): Promise<EndpointResult> {
   const h = currentHost()
+  // "Run agents on this Mac" off: this Mac's services are not started.
+  if ((!h || spaceHomeOf(h.url) !== null) && !localService()) return { ok: false, error: 'Agents do not run on this Mac: Settings › Connections' }
   if (!h) return endpoint()
   const home = spaceHomeOf(h.url)
   if (home !== null) return endpointIn(home)
@@ -342,10 +345,46 @@ export function startHosts(): void {
     setRelayEndpoint(String(value ?? ''))
     bridge?.relayChanged()
   })
+  handle('hosts:localService', () => localService())
+  handle('hosts:setLocalService', (on: boolean) => setLocalService(on === true))
   handle('hosts:nearby', nearby)
   handle('hosts:pairNearby', (c: NearbyComputer) => void pairNearby(c))
   handle('hosts:cancelPairNearby', () => pairingNearby?.abort())
 
+  app.on('before-quit', () => {
+    void bridge?.stop()
+    proxy?.stop()
+  })
+  if (localService()) startBridge()
+}
+
+/**
+ * Whether this Mac runs agents of its own (the NSH app's `local_service`):
+ * off, it starts no service and no bridge, and only connects to other
+ * computers.
+ */
+export const localService = (): boolean => readPrefs().localService !== false
+
+function setLocalService(on: boolean): void {
+  writePrefs({ localService: on })
+  const h = currentHost()
+  const onThisMac = !h || spaceHomeOf(h.url) !== null
+  if (on) {
+    if (!bridge) startBridge()
+    if (onThisMac) switchTo(null)
+    else send({ type: 'hosts' })
+    return
+  }
+  void bridge?.stop()
+  bridge = null
+  if (onThisMac) {
+    const other = loadHosts().hosts.find((x) => spaceHomeOf(x.url) === null)
+    if (other) switchTo(other.id)
+    else send({ type: 'switched' })
+  }
+}
+
+function startBridge(): void {
   bridge = new Bridge({
     host: process.env.SOPHON_BRIDGE_HOST || (isolated ? '127.0.0.1' : '0.0.0.0'),
     bonjour: !isolated,
@@ -360,10 +399,6 @@ export function startHosts(): void {
     const home = spaceHomeOf(s.url)
     if (home) void daemon('start', home).catch(() => {})
   }
-  app.on('before-quit', () => {
-    void bridge?.stop()
-    proxy?.stop()
-  })
 }
 
 /** The bridge, for tests of the app (`e2e/hosts.mjs` asks the main process through it). */

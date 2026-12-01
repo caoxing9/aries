@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { SophonBridge, UpdateState, WindowState } from '../shared/bridge'
+import type { SettingsBridge, SophonBridge, UpdateState, WindowState } from '../shared/bridge'
 import type { HostsBridge, HostsEvent } from '../shared/hosts'
 
 /** A listener on a channel the main process sends to; returns the unsubscribe. */
@@ -52,10 +52,29 @@ const hosts = {
   nearby: call('hosts:nearby'),
   pairNearby: call('hosts:pairNearby'),
   cancelPairNearby: call('hosts:cancelPairNearby'),
+  localService: call('hosts:localService'),
+  setLocalService: call('hosts:setLocalService'),
   onEvent: (listener: (event: HostsEvent) => void) => on<HostsEvent>('hosts:event', listener),
 } as HostsBridge
 
+/** What Settings asks of the main process (`src/main/settings.ts`). */
+const settings = {
+  keepAwake: (mode: string, running: boolean) => ipcRenderer.send('settings:keepAwake', mode, running),
+  file: call('settings:file'),
+  writeFile: call('settings:writeFile'),
+  openFile: call('settings:openFile'),
+  openLogs: call('settings:openLogs'),
+  home: call('settings:home'),
+  storage: call('settings:storage'),
+  clearPictures: call('settings:clearPictures'),
+  agentCli: call('settings:agentCli'),
+  updateAgent: call('settings:updateAgent'),
+  installAgent: call('settings:installAgent'),
+  cliPatch: call('settings:cliPatch'),
+} as SettingsBridge
+
 const bridge: SophonBridge = {
+  settings,
   platform: process.platform,
   endpoint: () => ipcRenderer.invoke('service:endpoint'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),

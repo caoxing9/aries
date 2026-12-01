@@ -44,6 +44,7 @@ import { ParamRows } from './AutomationParams'
 import { cadenceJson, daily, dayName, describe, every, formatTime, localZone, parseTime, picked, weekly } from './cadence'
 import { openFromHistory } from './History'
 import { MarkdownEditor } from './MarkdownEditor'
+import { takeHandedAutomation, useHandedAutomation } from './Plugins'
 import { type Plugin, type PluginParam, paramKey, pluginOf, runOf, type Schedule, type ScheduleRun, scheduleOf } from './records'
 import { Badge, Input, Segmented, Spinner, Switch } from '@/components/blocks'
 
@@ -1299,6 +1300,11 @@ function SchedulesPage() {
     void loadSchedules()
     void loadPlugins()
   }, [])
+  // An automation that came with a file someone handed on, installed on the Plugins page: opened here, filled in.
+  const handed = useHandedAutomation((s) => s.automation)
+  useEffect(() => {
+    if (handed) openHandedAutomation(takeHandedAutomation())
+  }, [handed])
   const needle = filter.trim().toLowerCase()
   const shown = (list ?? []).filter((s) => !needle || s.name.toLowerCase().includes(needle) || s.prompt.toLowerCase().includes(needle))
   const editing = pane.kind === 'edit' ? list?.find((s) => s.id === pane.id) : undefined
