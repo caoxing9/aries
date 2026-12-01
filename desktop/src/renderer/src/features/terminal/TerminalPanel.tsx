@@ -7,7 +7,7 @@ import { t } from '@/i18n'
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Empty as UIEmpty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import type { Workspace } from '@sophon/core/model'
+import type { Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useLayout } from '@/store/layout'
 import {
@@ -52,7 +52,7 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     })
     const fitAddon = new FitAddon()
     t.loadAddon(fitAddon)
-    t.loadAddon(new WebLinksAddon((_event, uri) => void window.sophon.openExternal(uri)))
+    t.loadAddon(new WebLinksAddon((_event, uri) => void window.aries.openExternal(uri)))
     t.open(el)
     // ⌘K clears the screen, as in Terminal.app.
     t.attachCustomKeyEventHandler((e) => {

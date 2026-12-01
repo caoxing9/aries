@@ -20,7 +20,7 @@ interface McpState {
 const useMcp = create<McpState>(() => ({ cwd: null, answer: null, signingIn: [] }))
 
 function load(cwd: string): void {
-  const api = window.sophon.composer
+  const api = window.aries.composer
   if (!api) return
   useMcp.setState({ answer: null })
   api
@@ -35,7 +35,7 @@ export function openMcp(cwd: string): void {
 }
 
 function signIn(cwd: string, server: string): void {
-  const api = window.sophon.composer
+  const api = window.aries.composer
   if (!api) return
   useMcp.setState((s) => ({ signingIn: [...s.signingIn, server] }))
   api

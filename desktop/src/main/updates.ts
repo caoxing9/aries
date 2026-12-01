@@ -2,7 +2,7 @@
 // feed from `app-update.yml` (written by electron-builder from the
 // `publish` entry in `electron-builder.yml`): the newest `v*` release on
 // GitHub, its `latest-mac.yml` and zip. An update downloads quietly; the sidebar then offers
-// to restart into it (`window.sophon.updates`), and quitting installs it.
+// to restart into it (`window.aries.updates`), and quitting installs it.
 
 import { execFile } from 'node:child_process'
 import { dirname } from 'node:path'
@@ -36,7 +36,7 @@ function setState(next: UpdateState): void {
 
 /** Why this copy cannot update itself, if it cannot. */
 function unsupportedReason(): string | null {
-  if (process.env.SOPHON_UPDATE_URL) return null
+  if (process.env.ARIES_UPDATE_URL) return null
   if (!app.isPackaged) return 'Development builds do not update themselves'
   if (process.platform !== 'darwin') return null
   const exe = app.getPath('exe')
@@ -65,9 +65,9 @@ function signedWithDeveloperId(): Promise<boolean> {
 // ---------------------------------------------------------------------------
 // What changed
 
-const RELEASES = 'https://api.github.com/repos/caoxing9/sophon/releases?per_page=60'
+const RELEASES = 'https://api.github.com/repos/caoxing9/aries/releases?per_page=60'
 // The same releases' feed (the newest ten): not held to the API's sixty an hour for each address, which an office's network soon spends.
-const RELEASES_FEED = 'https://github.com/caoxing9/sophon/releases.atom'
+const RELEASES_FEED = 'https://github.com/caoxing9/aries/releases.atom'
 
 /** Every release, from the API, else from the feed; `null` when GitHub cannot be read. */
 async function allReleases(): Promise<ReleaseNotes[] | null> {
@@ -173,9 +173,9 @@ export function setUpUpdates(): void {
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.logger = null
   // A feed of one's own, for trying an update locally (`npx http-server dist`).
-  if (process.env.SOPHON_UPDATE_URL) {
+  if (process.env.ARIES_UPDATE_URL) {
     autoUpdater.forceDevUpdateConfig = true
-    autoUpdater.setFeedURL({ provider: 'generic', url: process.env.SOPHON_UPDATE_URL })
+    autoUpdater.setFeedURL({ provider: 'generic', url: process.env.ARIES_UPDATE_URL })
   }
 
   autoUpdater.on('checking-for-update', () => setState({ status: 'checking' }))
@@ -195,7 +195,7 @@ export function setUpUpdates(): void {
     setState({ status: 'error', message: error?.message ?? String(error) })
   })
 
-  const signed = process.platform !== 'darwin' || process.env.SOPHON_UPDATE_URL ? Promise.resolve(true) : signedWithDeveloperId()
+  const signed = process.platform !== 'darwin' || process.env.ARIES_UPDATE_URL ? Promise.resolve(true) : signedWithDeveloperId()
   void signed.then((ok) => {
     if (!ok) {
       setState({ status: 'unsupported', reason: 'This build is not signed with a Developer ID, so it cannot update itself' })

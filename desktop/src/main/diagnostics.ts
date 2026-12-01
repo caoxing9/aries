@@ -36,7 +36,7 @@ function readText(path: string): string | null {
 export async function collectDiagnostics(): Promise<string> {
   const home = serviceHome()
   const program = serviceProgram()
-  const pid = readText(join(home, 'sophon.pid'))
+  const pid = readText(join(home, 'aries.pid'))
   const token = readText(join(home, 'local-credential'))
   const update = updateState()
   const log = join(home, 'service.log')
@@ -51,7 +51,7 @@ export async function collectDiagnostics(): Promise<string> {
     `Service ${await serviceVersion(program)}`,
     `Program ${program ?? 'not found'}`,
     `Home ${home}`,
-    `Running ${pid ?? 'no (no sophon.pid)'}`,
+    `Running ${pid ?? 'no (no aries.pid)'}`,
     '',
     `--- ${log} (last ${TAIL_LINES} lines) ---`,
     existsSync(log) ? (tail(log) ?? '(could not be read)') : '(no log yet)',

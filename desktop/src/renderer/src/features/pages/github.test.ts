@@ -17,14 +17,14 @@ const item = (repo: string, number: number, updatedAt: string, reviewRequested: 
 
 describe('pull requests', () => {
   it('group by repository, projects here first, asked to review first', () => {
-    const groups = byRepository({ 'caoxing9/sophon': '/Users/me/sophon' }, [
+    const groups = byRepository({ 'caoxing9/aries': '/Users/me/aries' }, [
       item('teableio/teable-ee', 1, '2026-11-16T05:00:00Z', false),
-      item('caoxing9/sophon', 61, '2026-11-16T02:00:00Z', false),
+      item('caoxing9/aries', 61, '2026-11-16T02:00:00Z', false),
       item('teableio/teable-ee', 2, '2026-11-10T00:00:00Z', true),
-      item('caoxing9/sophon', 63, '2026-11-16T04:00:00Z', false),
+      item('caoxing9/aries', 63, '2026-11-16T04:00:00Z', false),
     ])
     expect(groups.map(([r, g]) => [r, g.map((i) => i.number)])).toEqual([
-      ['caoxing9/sophon', [63, 61]],
+      ['caoxing9/aries', [63, 61]],
       ['teableio/teable-ee', [2, 1]],
     ])
   })

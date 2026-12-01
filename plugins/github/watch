@@ -1,5 +1,5 @@
 #!/bin/sh
-# GitHub：Sophon 的集成。用这台电脑上 gh 的登录，不需要别的凭据。
+# GitHub：Aries 的集成。用这台电脑上 gh 的登录，不需要别的凭据。
 #
 #   watch status   GitHub 上登录的是谁；没登录就失败
 #   watch probe    触发器「有人请求我 review」：现在请求你 review 的 PR，每个输出一行 JSON 事件
@@ -11,7 +11,7 @@
 # 原来的对话做。拿这些 PR 做什么，不归这里管：那是自动化和插件的事。
 set -eu
 
-# Sophon 的服务不一定带着你终端里的 PATH。
+# Aries 的服务不一定带着你终端里的 PATH。
 gh=$(command -v gh 2>/dev/null || true)
 for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh"; do
     [ -n "$gh" ] && break
@@ -29,7 +29,7 @@ probe)
     # 要找的：还开着、请求了我的 PR。WATCH_QUERY 只给测试用。
     search="is:pr is:open archived:false ${WATCH_QUERY:-review-requested:@me}"
     # 只认的仓库：owner/* 整个账号或组织，owner/repo 单个仓库；几个之间是「或」。
-    for pattern in $(printf '%s' "${SOPHON_PARAM_REPOS:-}" | tr ',' ' '); do
+    for pattern in $(printf '%s' "${ARIES_PARAM_REPOS:-}" | tr ',' ' '); do
         case "$pattern" in
         *[!A-Za-z0-9._/*-]*) echo "仓库范围写得不对：$pattern" >&2; exit 1 ;;
         */\*) search="$search user:${pattern%/\*}" ;;

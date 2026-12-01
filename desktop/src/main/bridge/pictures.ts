@@ -1,5 +1,5 @@
 // The pictures of messages a device sent through the bridge, given back
-// when it asks (`sophon_pictures_request`): the service's history has a
+// when it asks (`aries_pictures_request`): the service's history has a
 // message's words alone. They are kept under `sent-pictures` in the data
 // folder, a file per message (its id, or its words' hash); failing that,
 // they come from the agent's own record of the conversation (Claude Code's

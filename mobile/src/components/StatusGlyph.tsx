@@ -2,7 +2,7 @@
 
 import { ActivityIndicator, View } from 'react-native'
 import { useCSSVariable } from 'uniwind'
-import type { RowStatus } from '@sophon/core/sidebar'
+import type { RowStatus } from '@aries/core/sidebar'
 import { Icon } from './Icon'
 
 export function StatusGlyph({ status }: { status: RowStatus }) {

@@ -1,8 +1,7 @@
-# Builds Sophon for macOS (Apple silicon: the Electron app in desktop/) and,
+# Builds Aries for macOS (Apple silicon: the Electron app in desktop/) and,
 # with the signing secrets, the iPhone app (Expo, in mobile/), publishes a GitHub Release with
-# the update manifests the apps check (`latest-mac.yml` for the Electron app,
-# `latest.json` for Mac apps before 0.2.106), and, when the App Store
-# secrets are set, uploads the iOS build to TestFlight.
+# the update manifest the Mac app checks (`latest-mac.yml`), and, when the
+# App Store secrets are set, uploads the iOS build to TestFlight.
 #
 #   git tag v0.2.0 && git push origin v0.2.0
 name: Release
@@ -23,10 +22,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Sophon for the Mac: the Electron app (desktop/) with the release
-  # service inside. It keeps the bundle id and executable of the Mac app
-  # before 0.2.106, so an installed one takes it as an update (the `latest.json` the release
-  # job writes); the Electron app then updates itself from `latest-mac.yml`.
+  # Aries for the Mac: the Electron app (desktop/) with the release
+  # service inside; an installed one updates itself from `latest-mac.yml`.
   macos:
     runs-on: macos-26
     timeout-minutes: 90
@@ -52,7 +49,7 @@ jobs:
         run: scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
       - name: Dependencies
         working-directory: desktop
-        run: npm ci -w sophon-desktop
+        run: npm ci -w aries-desktop
       # What this release changes, for the update dialog when it cannot read
       # GitHub itself: electron-builder puts build/release-notes.md in
       # `latest-mac.yml` as its releaseNotes.
@@ -62,7 +59,7 @@ jobs:
         run: |
           scripts/release-notes.sh "$(scripts/version.sh)" "${{ github.sha }}" > desktop/build/release-notes.md
           [ -s desktop/build/release-notes.md ] || rm desktop/build/release-notes.md
-      # The release service and the plugins that come with Sophon, into
+      # The release service and the plugins that come with Aries, into
       # desktop/build/service/ (Resources/service/ in the app).
       - name: The service
         working-directory: desktop
@@ -98,23 +95,21 @@ jobs:
       - name: Check the app
         working-directory: desktop
         run: |
-          APP=dist/mac-arm64/Sophon.app
+          APP=dist/mac-arm64/Aries.app
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.sophon.app
-          test -x "$APP/Contents/MacOS/Sophon"
-          # The bundle keeps Sophon's file names; what people read is Aries.
+          test -x "$APP/Contents/MacOS/Aries"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")" = Aries
-          test -x "$APP/Contents/Resources/service/sophon-service"
+          test -x "$APP/Contents/Resources/service/aries-service"
           codesign --verify --deep --strict --verbose=2 "$APP"
           if [ "$HAS_MAC_SIGNING" = true ]; then xcrun stapler validate "$APP"; fi
-      # The files a release has always had, under the names the installer,
-      # the Homebrew cask and the updater of Mac apps before 0.2.106 know, and the zip and
-      # `latest-mac.yml` electron-updater reads.
+      # The archive and disk image the installer and the Homebrew cask
+      # download, and the zip and `latest-mac.yml` electron-updater reads.
       - name: The release files
         run: |
           V=$(scripts/version.sh)
           mkdir -p out
-          COPYFILE_DISABLE=1 tar -czf "out/Sophon-$V-macos-aarch64.tar.gz" -C desktop/dist/mac-arm64 Sophon.app
-          cp "desktop/dist/Sophon-$V-mac-arm64.dmg" "out/Sophon-$V-macos-aarch64.dmg"
+          COPYFILE_DISABLE=1 tar -czf "out/Aries-$V-macos-aarch64.tar.gz" -C desktop/dist/mac-arm64 Aries.app
+          cp "desktop/dist/Aries-$V-mac-arm64.dmg" "out/Aries-$V-macos-aarch64.dmg"
           cp desktop/dist/*.zip desktop/dist/*.zip.blockmap desktop/dist/latest-mac.yml out/
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -147,7 +142,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Dependencies
         if: env.HAS_SIGNING == 'true'
-        run: npm ci -w sophon-mobile
+        run: npm ci -w aries-mobile
       - name: Version
         if: env.HAS_SIGNING == 'true'
         run: scripts/set-version.sh "${{ inputs.version || github.ref_name }}" "${{ github.run_number }}"
@@ -214,18 +209,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Update manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Version
         run: |
           scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
-          cd dist
-          # What changed, not the version bump's commit message.
-          ../scripts/release-notes.sh "$(../scripts/version.sh)" "${{ github.sha }}" > NOTES.md
-          [ -s NOTES.md ] || git -C .. log -1 --format=%s > NOTES.md
-          ../scripts/update-manifest.py "$(../scripts/version.sh)" NOTES.md Sophon-*-macos-aarch64.tar.gz > latest.json
-          rm NOTES.md
-          ls -la
+          ls -la dist
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -237,7 +224,6 @@ jobs:
           # The same archive under a name without the version: what the
           # Homebrew cask downloads (releases/latest/download/…), so the
           # cask is the same file for every release and nothing is
-          # committed to main for it. After the update manifest, which
-          # lists the archives by their versioned names.
-          cp "dist/Sophon-$V-macos-aarch64.tar.gz" dist/Sophon-macos-aarch64.tar.gz
+          # committed to main for it.
+          cp "dist/Aries-$V-macos-aarch64.tar.gz" dist/Aries-macos-aarch64.tar.gz
           gh release create "v$V" dist/* --title "Aries $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber

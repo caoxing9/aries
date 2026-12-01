@@ -1,4 +1,4 @@
-// What the preload script hands the renderer (`window.sophon`): the
+// What the preload script hands the renderer (`window.aries`): the
 // renderer talks to the service itself, over its WebSocket; the main
 // process only finds it, starts it and does what needs the system.
 
@@ -87,7 +87,7 @@ export type CliInstall = { kind: 'claude-native' } | { kind: 'brew-cask'; name: 
 export interface SettingsBridge {
   /** The font families installed on this Mac, and which are fixed-width. */
   fonts(): Promise<{ name: string; fixed: boolean }[]>
-  /** `fontFamily`, `monoFontFamily`, `fontSize` and `compact` of `~/.sophon/settings.json`. */
+  /** `fontFamily`, `monoFontFamily`, `fontSize` and `compact` of `~/.aries/settings.json`. */
   file(): Promise<Record<string, unknown>>
   /** Sets those (`null`: takes one out); its other keys stay. */
   writeFile(patch: Record<string, unknown>): Promise<void>
@@ -109,7 +109,7 @@ export interface SettingsBridge {
   cliPatch(provider: string, unavailable: boolean, command: unknown): Promise<{ patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null>
 }
 
-export interface SophonBridge {
+export interface AriesBridge {
   /** Settings' questions to the main process. */
   settings: SettingsBridge
   platform: string
@@ -132,9 +132,9 @@ export interface SophonBridge {
   setKeepAwake(mode: 'off' | 'on' | 'display'): void
   /** How much the page is scaled (the text size): the traffic lights move to stay on the title bar row. */
   setZoom(zoom: number): void
-  /** A line in the app's own log (`~/.sophon/sophon.log`). */
+  /** A line in the app's own log (`~/.aries/aries.log`). */
   log(level: 'INFO' | 'WARN' | 'ERROR', target: string, message: string): void
-  /** Files an issue through Sophon's relay, no GitHub account needed: its page, or why not. */
+  /** Files an issue through Aries's relay, no GitHub account needed: its page, or why not. */
   fileIssue(report: { title: string; body: string; label: string }): Promise<{ ok: true; url: string } | { ok: false; reason: string }>
   /** Quits the app. */
   quit(): void
@@ -146,7 +146,7 @@ export interface SophonBridge {
    * `src/main/menu.ts`.
    */
   onMenu(listener: (id: string) => void): () => void
-  /** A `sophon://` link was opened (a pairing link, …). Links that came before the first listener are given to it. */
+  /** A `aries://` link was opened (a pairing link, …). Links that came before the first listener are given to it. */
   onOpenUrl(listener: (url: string) => void): () => void
   /** Shows a system notification. */
   notify(notification: SystemNotification): Promise<void>
@@ -170,7 +170,7 @@ export interface SophonBridge {
   }
   /** Asks where to save a downloaded file and writes it there; its path, or `null` when cancelled. */
   saveDownload(name: string, data: Uint8Array): Promise<string | null>
-  /** The version of the service this app carries (`sophon-service --version`). */
+  /** The version of the service this app carries (`aries-service --version`). */
   carriedServiceVersion(): Promise<string | null>
   /** Stops this Mac's service the page is connected to, for the carried one to start. */
   stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
@@ -197,7 +197,7 @@ export interface SophonBridge {
     /** Opens a file in its own app (`~/` the home folder); an error's words, or empty. */
     open(path: string): Promise<string>
   }
-  /** A message's pictures: kept when it was sent (`~/.sophon/sent-pictures`), else in the agents' own records. */
+  /** A message's pictures: kept when it was sent (`~/.aries/sent-pictures`), else in the agents' own records. */
   pictures: {
     find(cwd: string, messageId: string, text: string): Promise<string[]>
     keep(messageId: string, text: string, pictures: string[]): Promise<void>

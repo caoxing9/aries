@@ -15,7 +15,7 @@ function check(ok, what) {
 }
 
 // `codex app-server`, as far as the service asks it for the plan's limits: 20% of the 5 hours used, 42% of the week.
-const bin = mkdtempSync(join(tmpdir(), 'sophon-e2e-codex-'))
+const bin = mkdtempSync(join(tmpdir(), 'aries-e2e-codex-'))
 writeFileSync(
   join(bin, 'codex'),
   `#!${process.execPath}
@@ -36,7 +36,7 @@ chmodSync(join(bin, 'codex'), 0o755)
 const profile = `export PATH="${bin}:$PATH"\n`
 const t = await launch({ width: 1400, height: 860, env: { PATH: `${bin}:${process.env.PATH}` }, files: { '.zshrc': profile, '.bash_profile': profile } })
 const { page } = t
-const layout = () => page.evaluate(() => JSON.parse(localStorage.getItem('sophon.layout') ?? '{}'))
+const layout = () => page.evaluate(() => JSON.parse(localStorage.getItem('aries.layout') ?? '{}'))
 const width = async (testId) => (await page.getByTestId(testId).boundingBox())?.width ?? 0
 const centre = async (locator) => {
   const b = await locator.boundingBox()

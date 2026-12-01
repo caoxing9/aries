@@ -12,9 +12,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@sophon/core/model'
+import { type Agent, isRunning } from '@aries/core/model'
 import { archiveAgent, renameAgent, stopAgent } from '@/store/app'
-import { FIND_EVENT, type Subagent, sortSubagents } from '@sophon/core/conversation'
+import { FIND_EVENT, type Subagent, sortSubagents } from '@aries/core/conversation'
 import { fork, openSubagent, useConversation } from '../conversation/store'
 import { StatusDot } from '../StatusDot'
 

@@ -4,14 +4,14 @@
 // conversations opened lately.
 
 import { Directory, File, Paths } from 'expo-file-system'
-import type { SessionState, Timeline } from '@sophon/core/session'
+import type { SessionState, Timeline } from '@aries/core/session'
 
 /** How many conversations' last pages are kept, the latest opened. */
 const TIMELINES = 12
 /** Of each, the newest rows. */
 const ROWS = 120
 
-const dir = () => new Directory(Paths.cache, 'sophon')
+const dir = () => new Directory(Paths.cache, 'aries')
 
 /** A short stable name for a host's file. */
 function nameOf(hostId: string): string {

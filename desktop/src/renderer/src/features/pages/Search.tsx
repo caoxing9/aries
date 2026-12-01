@@ -3,7 +3,7 @@
 
 import { GitBranch, MessageSquare, Search as SearchIcon, SquareStack } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
-import { type Agent, folderName, type Workspace } from '@sophon/core/model'
+import { type Agent, folderName, type Workspace } from '@aries/core/model'
 import { t, tf } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn } from '@/lib/utils'

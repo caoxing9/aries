@@ -9,7 +9,7 @@ import { type RefObject, useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { addNote, removeNote, setNote, useTimelineUi } from './store'
-import type { Note } from '@sophon/core/text'
+import type { Note } from '@aries/core/text'
 
 const countLabel = (n: number) => (n === 1 ? t('1 note') : tf('{} notes', n))
 const draftsLabel = (n: number) => (n === 1 ? t('1 draft') : tf('{} drafts', n))

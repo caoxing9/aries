@@ -19,7 +19,7 @@ import { NO_SPACES, refreshDevices, refreshHosts, useHosts } from '../hosts/stor
 import { Actions, HostFolders, RenameSheet, Sheet } from './dialogs'
 import { SBlock, SCard, SRow, SSection } from './settingsKit'
 
-const api = () => window.sophon.hosts
+const api = () => window.aries.hosts
 
 type Dialog =
   | { kind: 'pair' }
@@ -261,7 +261,7 @@ function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
   const limits = useSpaceLimitsLive()
   const [home, setHome] = useState('')
   useEffect(() => {
-    void window.sophon.settings?.home().then(setHome)
+    void window.aries.settings?.home().then(setHome)
   }, [])
   const detail = (h: HostView) => [portWords(h.home ? h.detail.replace(h.home, short(h.home, home)) : h.detail), h.running === false ? t('Stopped') : t('Running')].join(' · ')
   const switchButton = (h: HostView) =>

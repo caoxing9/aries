@@ -28,7 +28,7 @@ export { openChooseFolder, openImportProjects, openUpdate } from './dialogStore'
 function useAppearance(): void {
   const appearance = useSettings((s) => s.appearance)
   useEffect(() => {
-    void window.sophon.setAppearance?.(appearance)
+    void window.aries.setAppearance?.(appearance)
   }, [appearance])
 }
 

@@ -446,13 +446,13 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     client.request('set_agent_thinking_request', { agentId, thinkingOptionId }).catch(failed('Could not change the thinking level'))
 
   const renameAgent = (agentId: string, name: string) =>
-    client.request('update_agent_request', { agentId, name, labels: { 'sophon.named': '1' } }).catch(failed('Could not rename'))
+    client.request('update_agent_request', { agentId, name, labels: { 'aries.named': '1' } }).catch(failed('Could not rename'))
 
   /** Pins a conversation on its own: under "Pinned". */
   function pinAgent(agentId: string, pinned: boolean): void {
     const agent = get().agents[agentId]
     if (agent) upsertAgent({ ...agent, pinned })
-    client.request('update_agent_request', { agentId, labels: { 'sophon.pinned': pinned ? '1' : '0' } }).catch(failed('Could not pin'))
+    client.request('update_agent_request', { agentId, labels: { 'aries.pinned': pinned ? '1' : '0' } }).catch(failed('Could not pin'))
   }
 
   const archiveAgent = (agentId: string): Promise<boolean> =>

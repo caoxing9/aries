@@ -68,7 +68,7 @@ try {
   writeFileSync(join(proj, 'logo.png'), logo)
   const git = (...args) => execFileSync('git', args, { cwd: proj, stdio: 'ignore' })
   git('add', '.')
-  git('-c', 'user.email=e2e@sophon', '-c', 'user.name=e2e', 'commit', '-qm', 'files')
+  git('-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', 'commit', '-qm', 'files')
 
   await t.request('project.add.request', { cwd: proj })
   await page.getByText('proj-a').first().waitFor()
@@ -196,7 +196,7 @@ try {
   await t.shot('files-4-image')
 
   // Download, through a save dialog answered here.
-  const downloads = mkdtempSync(join(tmpdir(), 'sophon-e2e-dl-'))
+  const downloads = mkdtempSync(join(tmpdir(), 'aries-e2e-dl-'))
   const target = join(downloads, 'logo-copy.png')
   await app.evaluate(({ dialog }, path) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
@@ -262,7 +262,7 @@ try {
   if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
   console.log('terminal e2e: ok')
 } catch (error) {
-  console.log('layout:', await page.evaluate(() => localStorage.getItem('sophon.layout')).catch(() => '?'))
+  console.log('layout:', await page.evaluate(() => localStorage.getItem('aries.layout')).catch(() => '?'))
   await t.shot('terminal-failure').catch(() => {})
   throw error
 } finally {

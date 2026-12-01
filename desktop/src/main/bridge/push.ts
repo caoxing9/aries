@@ -1,12 +1,12 @@
 // The app's side of push notifications (`docs/push.md`,
-// `crates/sophon-push`): who wants
+// `crates/aries-push`): who wants
 // them is kept in `push.json` in the data folder as phones register over
 // the bridge, and each space's share of it is written into that space's
 // service home (`push.json` there), whose service sends them whether the
 // app is open or not.
 
 import { join } from 'node:path'
-import { b64, unb64 } from '@sophon/bridge/channel'
+import { b64, unb64 } from '@aries/bridge/channel'
 import { dataPath, isObject, readJson, removeFile, sameJson, simpleUuid, str, writePrivate } from './files'
 
 export interface Events {
@@ -216,7 +216,7 @@ export function gatewayUrl(endpoint: string, tls: boolean, query: string): strin
   return `${tls ? 'wss' : 'ws'}://${e}/push?${query}`
 }
 
-export { open, seal } from '@sophon/bridge/seal'
+export { open, seal } from '@aries/bridge/seal'
 
 /**
  * Writes each space's share of the record for its service. First, the

@@ -1,3 +1,5 @@
+// First: the page's storage from before the name, under the keys the stores read.
+import './earlier'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
@@ -20,10 +22,10 @@ function Root() {
 // Run a second time (in development, an update that reaches this module), it
 // reloads the page: mounted again, a second app would sit over the first, two
 // of everything, one of them no longer shown.
-const mounted = window as unknown as { __sophonMounted?: boolean }
-if (mounted.__sophonMounted) location.reload()
+const mounted = window as unknown as { __ariesMounted?: boolean }
+if (mounted.__ariesMounted) location.reload()
 else {
-  mounted.__sophonMounted = true
+  mounted.__ariesMounted = true
   createRoot(document.getElementById('root') as HTMLElement).render(
     <StrictMode>
       <TooltipProvider delayDuration={400}>

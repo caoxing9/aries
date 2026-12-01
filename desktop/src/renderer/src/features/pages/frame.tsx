@@ -1,7 +1,7 @@
 // A page: a centred column 820 wide with its padding, the title in 22 pt
 // semibold with its buttons on the right, a line under it saying what is on
 // the page, and what scrolls under that; its cards, its badges (shadcn's
-// variants for Sophon's tones) and the small label over a group.
+// variants for Aries's tones) and the small label over a group.
 
 import type { ComponentProps, ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'

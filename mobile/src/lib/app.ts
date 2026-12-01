@@ -6,8 +6,8 @@ import { AppState } from 'react-native'
 import NetInfo from '@react-native-community/netinfo'
 import { create } from 'zustand'
 import { useStore } from 'zustand'
-import { ServiceClient } from '@sophon/core/client'
-import { createSession, emptySession, type Session, type SessionState } from '@sophon/core/session'
+import { ServiceClient } from '@aries/core/client'
+import { createSession, emptySession, type Session, type SessionState } from '@aries/core/session'
 import { readCache, writeCache } from './cache'
 import { opener } from './connection'
 import { type Host, learnHostName, useHosts } from './hosts'
@@ -51,11 +51,11 @@ useActive.subscribe((a, before) => {
 
 /** Starts the session with the host in use, and a new one whenever it changes. */
 export function startApp(): void {
-  // GitHub with the computer's `gh`, through its bridge (`sophon_github_request`), answered by key.
+  // GitHub with the computer's `gh`, through its bridge (`aries_github_request`), answered by key.
   setGithubTransport(async (op, key) => {
     const s = useActive.getState().session
     if (!s) throw new Error('Not connected')
-    const reply = await s.client.ask({ type: 'sophon_github_request', key, request: op }, 'sophon_github', (r) => r.key === key, 150_000)
+    const reply = await s.client.ask({ type: 'aries_github_request', key, request: op }, 'aries_github', (r) => r.key === key, 150_000)
     if (reply.ok !== true) throw new Error(typeof reply.error === 'string' ? reply.error : 'GitHub did not answer')
     return (reply.data ?? {}) as Record<string, unknown>
   })

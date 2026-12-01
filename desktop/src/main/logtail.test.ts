@@ -6,7 +6,7 @@ import { redact, TAIL_BYTES, TAIL_LINES, tail } from './logtail'
 
 describe('tail', () => {
   it('keeps the last lines of a long log, none of them cut', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sophon-tail-'))
+    const dir = mkdtempSync(join(tmpdir(), 'aries-tail-'))
     const path = join(dir, 'service.log')
     const lines = Array.from({ length: 5000 }, (_, i) => `line ${i} ${'x'.repeat(40)}`)
     writeFileSync(path, `${lines.join('\n')}\n`)
@@ -18,7 +18,7 @@ describe('tail', () => {
   })
 
   it('reads a short log whole, and nothing when there is none', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'sophon-tail-'))
+    const dir = mkdtempSync(join(tmpdir(), 'aries-tail-'))
     writeFileSync(join(dir, 'a.log'), 'one\ntwo\n')
     expect(tail(join(dir, 'a.log'))).toBe('one\ntwo')
     expect(tail(join(dir, 'missing.log'))).toBeNull()

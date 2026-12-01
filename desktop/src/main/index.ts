@@ -15,32 +15,54 @@ import { registerFileScheme, registerTimeline } from './timeline'
 import { registerUpgrade } from './upgrade'
 import { registerComposer } from './composer'
 import { hostEndpoint, startHosts } from './bridge'
-import { setUpUpdates } from './updates'
+import { gitRunner, moveEarlierData, renameBundle } from './migrate'
+import { stopNow } from './service'
+import { setUpUpdates, updateState } from './updates'
 import { createMainWindow, mainWindow, setPageZoom, showMainWindow, windowState } from './window'
 import './claude'
 import './usage'
 import { registerSettings } from './settings'
 
 // The app's own data (window place, the page's storage) in a folder of its
-// own: `~/Library/Application Support/Sophon` belongs to earlier versions.
-// Under the
-// e2e harness, in its throwaway home.
+// own; under the e2e harness, in its throwaway home.
 // The name in its menus and dialogs (the data folder is set by path below, not by it).
 app.setName('Aries')
-// `SOPHON_LANG=en|zh`: the page's language whatever the system's (tests,
+// `ARIES_LANG=en|zh`: the page's language whatever the system's (tests,
 // screenshots); the page reads it as the system's.
-if (process.env.SOPHON_LANG) {
-  app.commandLine.appendSwitch('lang', process.env.SOPHON_LANG.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US')
+if (process.env.ARIES_LANG) {
+  app.commandLine.appendSwitch('lang', process.env.ARIES_LANG.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US')
 }
-if (process.env.SOPHON_USER_DATA) {
-  app.setPath('userData', process.env.SOPHON_USER_DATA)
-} else if (process.env.SOPHON_E2E) {
-  app.setPath('userData', join(homedir(), 'Library', 'Application Support', 'dev.sophon.desktop'))
+if (process.env.ARIES_USER_DATA) {
+  app.setPath('userData', process.env.ARIES_USER_DATA)
+} else if (process.env.ARIES_E2E) {
+  app.setPath('userData', join(homedir(), 'Library', 'Application Support', 'dev.aries.desktop'))
 } else {
-  app.setPath('userData', join(app.getPath('appData'), app.isPackaged ? 'dev.sophon.desktop' : 'dev.sophon.desktop.dev'))
+  app.setPath('userData', join(app.getPath('appData'), app.isPackaged ? 'dev.aries.desktop' : 'dev.aries.desktop.dev'))
 }
 
-// One Sophon at a time: a second one hands its links to the first and quits.
+// Aries was Sophon before 0.2.110: the data kept under the old name moves
+// (once; Sophon.app takes its name as it quits, see start()).
+if (!process.env.ARIES_E2E) {
+  // From HOME, as the service's folders are (Electron's appData is the
+  // account's whatever HOME says): a run with a HOME of its own moves only
+  // what is in it.
+  const own = (name: string): boolean => !!process.env[name]
+  try {
+    const moved = moveEarlierData({
+      home: homedir(),
+      appData: own('ARIES_USER_DATA') ? null : join(homedir(), 'Library', 'Application Support'),
+      data: !own('ARIES_SERVICE_HOME') && !own('ARIES_DATA_DIR'),
+      packaged: app.isPackaged,
+      stop: stopNow,
+      git: gitRunner,
+    })
+    for (const line of moved) console.info(`Moved ${line}`)
+  } catch (error) {
+    console.error('Could not move what Sophon kept', error)
+  }
+}
+
+// One Aries at a time: a second one hands its links to the first and quits.
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
@@ -52,6 +74,14 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function start(): void {
+  // Sophon.app → Aries.app as it quits: not while it runs from there, not
+  // when an update downloaded goes in as it quits (where the app is), and
+  // only this instance (a second one quits at once).
+  if (app.isPackaged && process.platform === 'darwin') {
+    app.on('will-quit', () => {
+      if (updateState().status !== 'ready') renameBundle(process.execPath)
+    })
+  }
   setUpFrame()
   setUpLinks()
   registerFileScheme()

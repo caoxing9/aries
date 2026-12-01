@@ -290,7 +290,7 @@ export interface Agent {
   attentionReason?: string
   archived: boolean
   pinned: boolean
-  /** Its title was given by someone (Rename; the label `sophon.named`), not taken from its first message. */
+  /** Its title was given by someone (Rename; the label `aries.named`), not taken from its first message. */
   named?: boolean
   /** Started by a schedule's run (the label `paseo.schedule-id`). */
   scheduled?: boolean
@@ -330,8 +330,8 @@ export function agentOf(v: unknown): Agent | null {
     requiresAttention: bool(v, 'requiresAttention') ?? false,
     attentionReason: str(v, 'attentionReason'),
     archived: isSet(v, 'archivedAt'),
-    pinned: str(labels, 'sophon.pinned') === '1',
-    named: str(labels, 'sophon.named') === '1',
+    pinned: str(labels, 'aries.pinned') === '1',
+    named: str(labels, 'aries.named') === '1',
     scheduled: isSet(labels, 'paseo.schedule-id'),
     pending: arr(v, 'pendingPermissions')
       .map(permissionOf)

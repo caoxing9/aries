@@ -1,4 +1,4 @@
-//! Sophon's relay: the daemon's relay protocol (version 2) on a server of your
+//! Aries's relay: the daemon's relay protocol (version 2) on a server of your
 //! own, so a phone away from home reaches its computer through a nearby
 //! machine instead of an overseas one.
 //!
@@ -20,16 +20,16 @@
 //! `docs/push.md`): a computer sends it notifications sealed to the gateway's
 //! key, and it sends them to Apple (APNs) for the paired iPhones. It keeps
 //! its own key in `$RELAY_STATE_DIR/push.key` (default
-//! `/var/lib/sophon-relay`, made on the first start) and needs the app's APNs
+//! `/var/lib/aries-relay`, made on the first start) and needs the app's APNs
 //! signing key: `APNS_KEY_FILE` (the `.p8`), `APNS_KEY_ID`, `APNS_TEAM_ID`,
 //! `APNS_TOPIC` (default `dev.sophon.app`). Without them the relay works as
 //! before and the gateway answers every push `NotConfigured`.
 //!
-//! `/feedback` (`feedback.rs`) files an issue reported from Sophon by
+//! `/feedback` (`feedback.rs`) files an issue reported from Aries by
 //! someone with no GitHub account, with the relay's own token
 //! (`FEEDBACK_GITHUB_TOKEN`); without one it answers `NotConfigured`.
 //!
-//! Usage: `sophon-relay [ADDR]` (default `0.0.0.0:8443`; `RELAY_ADDR` too).
+//! Usage: `aries-relay [ADDR]` (default `0.0.0.0:8443`; `RELAY_ADDR` too).
 
 mod feedback;
 mod p2p;
@@ -400,7 +400,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    log::info!("sophon-relay listening on {addr}");
+    log::info!("aries-relay listening on {addr}");
     let gateway = Arc::new(push::Gateway::from_env());
     let desk = Arc::new(feedback::Desk::from_env());
     // Peer to peer's relay, beside: kept while the process runs.

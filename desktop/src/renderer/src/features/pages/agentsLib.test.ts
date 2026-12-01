@@ -1,6 +1,6 @@
 // The Agents settings' rules.
 import { describe, expect, it } from 'vitest'
-import type { Provider } from '@sophon/core/model'
+import type { Provider } from '@aries/core/model'
 import {
   absoluteDir,
   accentOf,
@@ -8,7 +8,7 @@ import {
   accountPatch,
   agyPatch,
   agyProblem,
-  createdBySophon,
+  createdByAries,
   defaultDir,
   familyOf,
   forbiddenModel,
@@ -58,20 +58,20 @@ describe('agents', () => {
     expect(accountIdAndDir('claude', '', ['claude'], null, '/h')).toEqual(['claude-2', '~/.claude-claude-2'])
     const cfg = { providers: { a: { extends: 'claude', env: { CLAUDE_CONFIG_DIR: '/h/.claude-work' } } } }
     expect(accountIdAndDir('claude', 'Work', [], cfg, '/h')).toEqual(['work', '~/.claude-work-2'])
-    expect(defaultDir('antigravity', 'work')).toBe('~/.sophon/providers/antigravity/work')
+    expect(defaultDir('antigravity', 'work')).toBe('~/.aries/providers/antigravity/work')
     expect(sameFolder(cfg, 'claude', '/h/.claude-work/')).toBe('a')
     expect(sameFolder(cfg, 'codex', '/h/.claude-work')).toBeNull()
   })
 
   it('writes patches', () => {
     expect(accountPatch('cx', 'codex', 'Cx', '/h/.codex-cx')).toEqual({
-      providers: { cx: { extends: 'codex', label: 'Cx', description: 'Added by Sophon', env: { CODEX_HOME: '/h/.codex-cx' } } },
+      providers: { cx: { extends: 'codex', label: 'Cx', description: 'Added by Aries', env: { CODEX_HOME: '/h/.codex-cx' } } },
     })
     expect(loginCommand('claude', '/Users/me/.claude-work')).toBe('CLAUDE_CONFIG_DIR=/Users/me/.claude-work claude auth login')
     expect(loginCommand('codex', '/a b')).toBe("mkdir -p '/a b' && CODEX_HOME='/a b' codex login")
     expect(loginCommand('gemini', '/h/g')).toBe('mkdir -p /h/g && GEMINI_CLI_HOME=/h/g gemini')
-    const agy = loginCommand('antigravity', '/h/.sophon/providers/antigravity/w')
-    expect(agy.endsWith('agy acp --gemini-dir /h/.sophon/providers/antigravity/w --app-data-dir antigravity-acp --login')).toBe(true)
+    const agy = loginCommand('antigravity', '/h/.aries/providers/antigravity/w')
+    expect(agy.endsWith('agy acp --gemini-dir /h/.aries/providers/antigravity/w --app-data-dir antigravity-acp --login')).toBe(true)
     const vertex = agyPatch('v', 'V', '/d', 'agent-platform', 'gk', 'proj', '') as { providers: { v: { env: Record<string, string>; gcp: unknown } } }
     expect(vertex.providers.v.env.GOOGLE_API_KEY).toBe('gk')
     expect(vertex.providers.v.gcp).toEqual({ project: 'proj', location: 'us-central1' })
@@ -98,13 +98,13 @@ describe('agents', () => {
     expect(throughGateway(provider([['teable/gpt-5.6-sol', '']]), 'codex')).toBe(true)
     expect(throughGateway(provider([['gpt', 'GPT · Copilot via Magpie']]), 'codex')).toBe(true)
     expect(throughGateway(provider([['anthropic/claude', '']]), 'opencode')).toBe(false)
-    const cfg = { providers: { work: { extends: 'claude', description: 'Added by Sophon', accentColor: '#2563eb' }, zai: { extends: 'claude', env: { ANTHROPIC_BASE_URL: 'x' } } } }
+    const cfg = { providers: { work: { extends: 'claude', description: 'Added by Aries', accentColor: '#2563eb' }, zai: { extends: 'claude', env: { ANTHROPIC_BASE_URL: 'x' } } } }
     expect(nativeClaude('claude', null)).toBe(true)
     expect(nativeClaude('work', cfg)).toBe(true)
     expect(nativeClaude('zai', cfg)).toBe(false)
     expect(familyOf(cfg, 'zai')).toBe('claude')
-    expect(createdBySophon(cfg, 'work')).toBe(true)
-    expect(createdBySophon(cfg, 'zai')).toBe(false)
+    expect(createdByAries(cfg, 'work')).toBe(true)
+    expect(createdByAries(cfg, 'zai')).toBe(false)
     expect(accentOf(cfg, 'work')).toBe('#2563eb')
     expect(forbiddenModel('codex/claude-opus', '')).toBe(true)
     expect(forbiddenModel('codex/gpt-5', 'GPT 5')).toBe(false)

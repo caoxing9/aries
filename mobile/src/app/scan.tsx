@@ -1,12 +1,12 @@
 // Scanning the pairing QR code the computer shows (Settings › Pair a
-// device): the back camera behind a frame; a Sophon code pairs at once.
+// device): the back camera behind a frame; a Aries code pairs at once.
 
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { router } from 'expo-router'
 import { useRef, useState } from 'react'
 import { Linking, Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
 import { Icon } from '@/components/Icon'
 import { addHost } from '@/lib/hosts'
 import { t, useZh } from '@/lib/i18n'

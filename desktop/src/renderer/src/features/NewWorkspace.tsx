@@ -25,8 +25,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t, tf } from '@/i18n'
-import { type Project, projectOf } from '@sophon/core/model'
-import { groups } from '@sophon/core/sidebar'
+import { type Project, projectOf } from '@aries/core/model'
+import { groups } from '@aries/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import { client, createWorkspace, failed, type NewAgentChoice, rememberChoice, setDraft, showPage, useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
@@ -36,7 +36,7 @@ import { conversationContext, runNative } from './composer/actions'
 import { ChipPreview } from './composer/bars'
 import type { Outgoing } from './composer/doc'
 import { McpDialog } from './composer/Mcp'
-import { native } from '@sophon/core/slash'
+import { native } from '@aries/core/slash'
 import { clearAttachments, firstMessage } from './conversation/store'
 import { useHosts } from './hosts/store'
 import { refreshStatus, searchBranches, useReview } from './review/store'
@@ -58,7 +58,7 @@ function useProjectList(): Project[] {
 
 /** A folder chosen in the system's dialog, as a project (added when it is not one yet). */
 async function chooseFolder(): Promise<Project | null> {
-  const cwd = await window.sophon.pickFolder()
+  const cwd = await window.aries.pickFolder()
   if (!cwd) return null
   const known = Object.values(useApp.getState().projects).find((p) => p.rootPath === cwd.replace(/\/+$/, ''))
   if (known) return known
@@ -119,7 +119,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   }
 
   // The message as the composer makes it: one of Claude Code's interactive
-  // commands is Sophon's to do; the conversations mentioned go with their words.
+  // commands is Aries's to do; the conversations mentioned go with their words.
   const submit = async (out: Outgoing): Promise<boolean> => {
     const command = out.attachments.length ? null : native(out.message)
     if (command) {
@@ -264,7 +264,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   )
 }
 
-const WORKTREE_KEY = 'sophon.newWorkspace.worktree'
+const WORKTREE_KEY = 'aries.newWorkspace.worktree'
 
 /**
  * The repository's main branch, the one a new worktree starts from unless
@@ -409,7 +409,7 @@ function HostChip() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="min-w-[220px]">
         {all.map((h) => (
-          <DropdownMenuItem key={h.id ?? 'mac'} onSelect={() => void window.sophon.hosts.switchTo(h.id)}>
+          <DropdownMenuItem key={h.id ?? 'mac'} onSelect={() => void window.aries.hosts.switchTo(h.id)}>
             <span className="flex-1 truncate">{h.kind === 'mac' ? t('This computer') : h.name}</span>
             {h.current && <Check className="size-4" />}
           </DropdownMenuItem>
@@ -451,7 +451,7 @@ function StartRow({
   )
 }
 
-/** "Import 121 sessions": the agents' sessions not in Sophon yet, as Claude offers its CLI's. */
+/** "Import 121 sessions": the agents' sessions not in Aries yet, as Claude offers its CLI's. */
 function ImportCard() {
   const [count, setCount] = useState<number | null>(null)
   const conn = useApp((s) => s.conn.status)

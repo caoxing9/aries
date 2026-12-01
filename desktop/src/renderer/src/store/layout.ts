@@ -5,7 +5,7 @@
 // the bottom panel.
 
 import { create } from 'zustand'
-import { DEFAULT_ORGANIZE, type Organize } from '@sophon/core/sidebar'
+import { DEFAULT_ORGANIZE, type Organize } from '@aries/core/sidebar'
 
 interface Layout {
   /** The right panel shown now: the explorer's tab while it is open, else none. Derived; set the explorer instead. */
@@ -31,7 +31,7 @@ interface Layout {
   organize: Organize
 }
 
-const KEY = 'sophon.layout'
+const KEY = 'aries.layout'
 
 /** The sidebar's and the explorer's widths: the default, the least and the most. */
 export const SIDEBAR_WIDTH = 272

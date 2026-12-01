@@ -6,11 +6,11 @@
 
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@sophon/core/model'
-import { applyLive, type Item, settled, itemOf } from '@sophon/core/timeline'
+import { type Agent, isRunning } from '@aries/core/model'
+import { applyLive, type Item, settled, itemOf } from '@aries/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { notesOf, takeNotes } from '../timeline/store'
-import { withNotes } from '@sophon/core/text'
+import { withNotes } from '@aries/core/text'
 import { client, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
 import {
   backgroundOf,
@@ -34,7 +34,7 @@ import {
   uploadName,
   uniqueBy,
   upsertSubagent,
-} from '@sophon/core/conversation'
+} from '@aries/core/conversation'
 
 type Json = Record<string, unknown>
 
@@ -92,7 +92,7 @@ interface ConversationState {
   elsewhere: string[]
 }
 
-const SENT_KEY = 'sophon.sentPictures'
+const SENT_KEY = 'aries.sentPictures'
 /** How many sent messages' pictures are kept between runs. */
 const SENT_KEPT = 80
 
@@ -300,8 +300,8 @@ function saveSent(): void {
 async function keepSent(messageId: string, text: string, images: ImageInput[], files: string[]): Promise<void> {
   if (!images.length && !files.length) return
   const whole = images.map((i) => `data:${i.mime};base64,${i.data}`)
-  // On disk too (`~/.sophon/sent-pictures`): they show again after a restart.
-  if (whole.length) void window.sophon?.pictures?.keep(messageId, text, whole).catch(() => {})
+  // On disk too (`~/.aries/sent-pictures`): they show again after a restart.
+  if (whole.length) void window.aries?.pictures?.keep(messageId, text, whole).catch(() => {})
   const entry: Sent = { thumbs: whole, images: whole, imageNames: images.map((i) => i.name), files }
   set((s) => ({ sent: { ...s.sent, [messageId]: entry }, sentByText: { ...s.sentByText, [text]: entry } }))
   const thumbs = await Promise.all(whole.map((url) => thumbnail(url)))
@@ -372,7 +372,7 @@ export async function firstMessage(
   return { prompt, images: imagesJson(images), attachments, messageId }
 }
 
-/** What Sophon itself does for a message that is one of these commands, in place of sending it. */
+/** What Aries itself does for a message that is one of these commands, in place of sending it. */
 function native(agent: Agent, text: string): boolean {
   const name = /^\/([A-Za-z-]+)$/.exec(text.trim())?.[1]?.toLowerCase()
   if ((name === 'clear' || name === 'new' || name === 'reset') && agent.workspaceId) {
@@ -684,8 +684,8 @@ let looking: ReturnType<typeof setInterval> | null = null
 export function watchElsewhere(): () => void {
   const look = () => {
     const ours = Object.values(useApp.getState().agents).some((a) => a.provider.startsWith('claude') && a.sessionId)
-    if (!ours || !window.sophon.claudeBackgroundSessions) return
-    window.sophon
+    if (!ours || !window.aries.claudeBackgroundSessions) return
+    window.aries
       .claudeBackgroundSessions()
       .then((list) => {
         const now = get().elsewhere
@@ -702,7 +702,7 @@ export function watchElsewhere(): () => void {
 }
 
 export async function closeElsewhere(session: string): Promise<void> {
-  const result = await window.sophon.claudeStop(session)
+  const result = await window.aries.claudeStop(session)
   if (result.ok) {
     set((s) => ({ elsewhere: s.elsewhere.filter((x) => x !== session) }))
     notify(t('Closed there: the conversation goes on here'))

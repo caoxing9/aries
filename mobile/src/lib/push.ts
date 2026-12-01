@@ -1,6 +1,6 @@
 // Push notifications (docs/push.md): Apple's token goes to the computer in
-// use (`sophon_push_register`), which says where its gateway is
-// (`sophon_push_info`). An approval is answered from the notification and
+// use (`aries_push_register`), which says where its gateway is
+// (`aries_push_info`). An approval is answered from the notification and
 // any of them replied to; with the app connected to that computer the
 // answer goes straight to it, else sealed to its bridge key through the
 // gateway. A press opens the conversation; the one on screen is not shown
@@ -12,13 +12,14 @@ import * as Notifications from 'expo-notifications'
 import { router } from 'expo-router'
 import * as SecureStore from 'expo-secure-store'
 import { Platform } from 'react-native'
-import { b64, unb64, utf8 } from '@sophon/bridge/bytes'
-import { parsePairingLink } from '@sophon/bridge/links'
-import { seal } from '@sophon/bridge/seal'
-import { uuid } from '@sophon/core/session'
+import { b64, unb64, utf8 } from '@aries/bridge/bytes'
+import { parsePairingLink } from '@aries/bridge/links'
+import { seal } from '@aries/bridge/seal'
+import { uuid } from '@aries/core/session'
 import { session, useActive } from './app'
 import { type Host, useHosts } from './hosts'
 import { isZh, t } from './i18n'
+import { movedEarlier } from './earlier'
 
 type Json = Record<string, unknown>
 
@@ -35,16 +36,16 @@ export function setPushPrefs(get: () => PushPrefs): void {
   prefs = get
 }
 
-/** Each paired computer's gateway, as its `sophon_push_info` said: by host id. */
+/** Each paired computer's gateway, as its `aries_push_info` said: by host id. */
 interface Gateway {
   gateway: string
   tls: boolean
   id: string
 }
 
-const GATEWAYS = 'sophon.pushGateways'
-const DEVICE = 'sophon.pushDevice'
-const FORGOTTEN = 'sophon.pushForgotten'
+const GATEWAYS = 'aries.pushGateways'
+const DEVICE = 'aries.pushDevice'
+const FORGOTTEN = 'aries.pushForgotten'
 
 let gateways: Record<string, Gateway> = {}
 let device = ''
@@ -53,6 +54,7 @@ let forgotten: { gateway: Gateway; key: string; token: string; device: string }[
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {
   try {
+    await movedEarlier()
     const s = await SecureStore.getItemAsync(key)
     return s ? (JSON.parse(s) as T) : fallback
   } catch {
@@ -73,10 +75,10 @@ async function categories(): Promise<void> {
   await Notifications.setNotificationCategoryAsync('USAGE', [])
 }
 
-/** The `sophon` fields a notification carries: the computer's id at the gateway, the agent, the permission. */
+/** The `aries` fields a notification carries: the computer's id at the gateway, the agent, the permission. */
 function fieldsOf(request: Notifications.NotificationRequest): { host?: string; agent?: string; permission?: string } {
   const trigger = request.trigger as { payload?: Json } | null
-  const raw = (trigger?.payload?.sophon ?? (request.content.data as Json | undefined)?.sophon ?? request.content.data) as Json | undefined
+  const raw = (trigger?.payload?.aries ?? (request.content.data as Json | undefined)?.aries ?? request.content.data) as Json | undefined
   const s = (k: string) => (typeof raw?.[k] === 'string' ? (raw[k] as string) : undefined)
   return { host: s('host'), agent: s('agent'), permission: s('permission') }
 }
@@ -167,7 +169,7 @@ export async function register(): Promise<void> {
   }
   const env = (await Application.getIosPushNotificationServiceEnvironmentAsync().catch(() => null)) === 'development' ? 'development' : 'production'
   const reply = await s.client
-    .ask({ type: 'sophon_push_register', device, token, env, lang: isZh() ? 'zh' : 'en', hide: p.hide, events: p.events }, 'sophon_push_info', () => true, 15_000)
+    .ask({ type: 'aries_push_register', device, token, env, lang: isZh() ? 'zh' : 'en', hide: p.hide, events: p.events }, 'aries_push_info', () => true, 15_000)
     .catch(() => null)
   if (reply && typeof reply.id === 'string') {
     gateways = { ...gateways, [host.id]: { gateway: String(reply.gateway ?? ''), tls: reply.tls === true, id: reply.id } }

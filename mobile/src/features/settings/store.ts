@@ -8,6 +8,7 @@ import { Uniwind } from 'uniwind'
 import { create } from 'zustand'
 import { setDefaultBehavior } from '@/features/chat/store'
 import { type Lang, setLang } from '@/lib/i18n'
+import { movedEarlier } from '@/lib/earlier'
 
 export type Appearance = 'system' | 'light' | 'dark'
 /** `quiet`: a turn's tool calls folded into one line; `stream`: each as it happens. */
@@ -15,7 +16,7 @@ export type ToolDisplay = 'quiet' | 'stream'
 /** What Send does while the agent runs: into the turn, stopping it first, or held until it ends. */
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 
-/** Which kinds of news the phone wants pushed (the keys `sophon_push_register` sends). */
+/** Which kinds of news the phone wants pushed (the keys `aries_push_register` sends). */
 export interface PushEvents {
   /** An agent finished its turn. */
   finished: boolean
@@ -63,7 +64,7 @@ interface SettingsState extends Settings {
   ready: boolean
 }
 
-const KEY = 'sophon.settings'
+const KEY = 'aries.settings'
 
 export const useSettings = create<SettingsState>(() => ({ ...DEFAULTS, ready: false }))
 
@@ -121,6 +122,7 @@ export function loadSettings(): Promise<void> {
   loading ??= (async () => {
     let saved: Settings = DEFAULTS
     try {
+      await movedEarlier()
       const text = await SecureStore.getItemAsync(KEY)
       if (text) saved = parse(JSON.parse(text))
     } catch {}

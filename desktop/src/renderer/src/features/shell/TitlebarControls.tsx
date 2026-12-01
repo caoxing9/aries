@@ -19,7 +19,7 @@ const TOGGLE = 28
 export function useControlsLeft(): number {
   const fullScreen = useShell((s) => s.window.fullScreen)
   const zoom = fontSizeOf(useSettings((s) => s.fontSize)) / 14
-  return window.sophon?.platform === 'darwin' && !fullScreen ? Math.ceil(AFTER_TRAFFIC_LIGHTS / zoom) : AT_EDGE
+  return window.aries?.platform === 'darwin' && !fullScreen ? Math.ceil(AFTER_TRAFFIC_LIGHTS / zoom) : AT_EDGE
 }
 
 /**

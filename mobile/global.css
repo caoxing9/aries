@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 @import 'uniwind';
 
-/* Sophon's Ivory & Clay, as the Mac app has it (desktop/src/renderer/src/styles.css). */
+/* Aries's Ivory & Clay, as the Mac app has it (desktop/src/renderer/src/styles.css). */
 @layer theme {
   :root {
     @variant light {

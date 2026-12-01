@@ -1,6 +1,6 @@
-// Reporting an issue to Sophon's repository on GitHub: what kind, a title, what
+// Reporting an issue to Aries's repository on GitHub: what kind, a title, what
 // happened (and for a bug how, and what was expected), the versions it ran
-// on. Submit files it through Sophon's relay, no GitHub account needed;
+// on. Submit files it through Aries's relay, no GitHub account needed;
 // "Open in GitHub" opens GitHub's new-issue page filled with it.
 
 import { ExternalLink } from 'lucide-react'
@@ -15,7 +15,7 @@ import { isZh, t } from '@/i18n'
 import { useApp } from '@/store/app'
 
 /** Where issues go: the repository releases come from. */
-export const REPO = 'caoxing9/sophon'
+export const REPO = 'caoxing9/aries'
 
 export type Kind = 'bug' | 'feature' | 'question'
 
@@ -73,11 +73,11 @@ const useReport = create<{ open: boolean }>(() => ({ open: false }))
 export const openReportIssue = (): void => useReport.setState({ open: true })
 
 async function environment(): Promise<[string, string][]> {
-  const info = await window.sophon?.appInfo?.().catch(() => null)
+  const info = await window.aries?.appInfo?.().catch(() => null)
   const { conn, view, agents } = useApp.getState()
   const env: [string, string][] = [
     ['Aries', info?.version ?? 'unknown'],
-    ['System', window.sophon?.platform === 'darwin' ? 'macos' : (window.sophon?.platform ?? navigator.platform)],
+    ['System', window.aries?.platform === 'darwin' ? 'macos' : (window.aries?.platform ?? navigator.platform)],
   ]
   if (conn.status === 'open') {
     env.push(['Service', conn.version])
@@ -119,12 +119,12 @@ export function ReportIssueDialog() {
     setSending(true)
     setFiled(null)
     const r = await report()
-    const result = await window.sophon.fileIssue({ title: issueTitle(kind, r), body: issueBody(kind, r), label: issueLabel(kind) })
+    const result = await window.aries.fileIssue({ title: issueTitle(kind, r), body: issueBody(kind, r), label: issueLabel(kind) })
     setSending(false)
     setFiled(result)
   }
   const onGitHub = async () => {
-    void window.sophon.openExternal(issueUrl(kind, await report()))
+    void window.aries.openExternal(issueUrl(kind, await report()))
     close()
   }
   const why =
@@ -148,7 +148,7 @@ export function ReportIssueDialog() {
       footer={
         filed?.ok ? (
           <>
-            <Button variant="secondary" onClick={() => void window.sophon.openExternal(filed.url)}>
+            <Button variant="secondary" onClick={() => void window.aries.openExternal(filed.url)}>
               <ExternalLink />
               {t('View the issue')}
             </Button>

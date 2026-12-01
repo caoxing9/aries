@@ -5,7 +5,7 @@ import * as Clipboard from 'expo-clipboard'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useState } from 'react'
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
 import { addHost } from '@/lib/hosts'
 import { t, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
@@ -43,7 +43,7 @@ export default function Pair() {
             onChangeText={setUrl}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder={direct ? '192.168.1.5:6767' : 'sophon://pair?…'}
+            placeholder={direct ? '192.168.1.5:6767' : 'aries://pair?…'}
             placeholderTextColorClassName="accent-faint"
             className={`${INPUT} flex-1`}
           />

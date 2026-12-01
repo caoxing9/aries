@@ -3,7 +3,7 @@
 // action running, and the review being written.
 
 import { create } from 'zustand'
-import type { Workspace } from '@sophon/core/model'
+import type { Workspace } from '@aries/core/model'
 import { t, tf } from '@/i18n'
 import { agentsOfWorkspace, client, notify, onConnected, onServiceEvent, sendMessage, useApp } from '@/store/app'
 import { type DiffFile, diffSetOf, errorOf, type LineComment, reviewMessage } from './diff'

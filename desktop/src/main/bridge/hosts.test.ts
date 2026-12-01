@@ -6,8 +6,8 @@ import { addHost, hostLabel, loadHosts, removeHost, slug, spaceHomeOf } from './
 import { PushRecord } from './push'
 import { wsUrl } from './remote'
 
-const dir = mkdtempSync(join(tmpdir(), 'sophon-hosts-test-'))
-process.env.SOPHON_DATA_DIR = dir
+const dir = mkdtempSync(join(tmpdir(), 'aries-hosts-test-'))
+process.env.ARIES_DATA_DIR = dir
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 const profile = (name: string, url: string) => ({ id: 'h', name, url, password: null })
@@ -16,9 +16,9 @@ describe('saved hosts', () => {
   it('are called by their name, else by the address, never a link’s secrets', () => {
     expect(hostLabel(profile('Studio Mac', 'ws://10.0.0.2:6767/ws'))).toBe('Studio Mac')
     expect(hostLabel(profile('', 'ws://10.0.0.2:6767/ws'))).toBe('10.0.0.2')
-    expect(hostLabel(profile('sophon://pair?lan=10.0.0.9:6100&token=x', 'sophon://pair?lan=10.0.0.9:6100&lanKey=k&token=x'))).toBe('10.0.0.9')
+    expect(hostLabel(profile('aries://pair?lan=10.0.0.9:6100&token=x', 'aries://pair?lan=10.0.0.9:6100&lanKey=k&token=x'))).toBe('10.0.0.9')
     expect(hostLabel(profile('', 'https://app.paseo.sh/#offer=abc'))).toBe('Remote host')
-    expect(spaceHomeOf('space:/Users/me/.sophon/spaces/lin')).toBe('/Users/me/.sophon/spaces/lin')
+    expect(spaceHomeOf('space:/Users/me/.aries/spaces/lin')).toBe('/Users/me/.aries/spaces/lin')
     expect(slug("Lin's Space")).toBe('lin-s-space')
     expect(slug('林')).toMatch(/^space-/)
   })
@@ -29,7 +29,7 @@ describe('saved hosts', () => {
       JSON.stringify({ current: 'host_a', hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }] }),
     )
     expect(loadHosts()).toEqual({ current: 'host_a', hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }] })
-    const added = addHost('', 'sophon://pair?lan=10.0.0.3:1&lanKey=BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU%3D&token=t&name=Lin%27s%20Mac', '')
+    const added = addHost('', 'aries://pair?lan=10.0.0.3:1&lanKey=BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU%3D&token=t&name=Lin%27s%20Mac', '')
     expect(added.name).toBe("Lin's Mac")
     const file = JSON.parse(readFileSync(join(dir, 'hosts.json'), 'utf8'))
     expect(file.current).toBe(added.id)
@@ -50,6 +50,6 @@ describe('push', () => {
     const r = new PushRecord()
     r.id = 'abc'
     expect(r.spaceId(null)).toBe('abc')
-    expect(r.spaceId('/Users/me/.sophon/spaces/lin')).toMatch(/^abc-[0-9a-f]{16}$/)
+    expect(r.spaceId('/Users/me/.aries/spaces/lin')).toMatch(/^abc-[0-9a-f]{16}$/)
   })
 })

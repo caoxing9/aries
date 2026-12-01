@@ -20,8 +20,8 @@ export default defineConfig({
           'qrcode',
           'tweetnacl',
           // The workspace's own packages, TypeScript sources.
-          '@sophon/core',
-          '@sophon/bridge',
+          '@aries/core',
+          '@aries/bridge',
         ],
       },
     },

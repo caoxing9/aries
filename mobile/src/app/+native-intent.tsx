@@ -1,8 +1,8 @@
-// Links that open the app: a pairing link (`sophon://pair?…`, the QR code
+// Links that open the app: a pairing link (`aries://pair?…`, the QR code
 // scanned with the system camera, or tapped) pairs the computer, or
 // switches to it when it is paired already; then the home screen.
 
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
 import { addHost, loadHosts, useHosts } from '@/lib/hosts'
 import { notify } from '@/lib/notice'
 

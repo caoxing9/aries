@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { plural, t, tf, useZh } from '@/i18n'
-import { folderName } from '@sophon/core/model'
+import { folderName } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { client, useApp } from '@/store/app'
 import { Input, Spinner } from '@/components/blocks'
@@ -112,7 +112,7 @@ function releaseDate(iso: string | undefined, zh: boolean): string {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(zh ? 'zh-CN' : 'en-US', { month: 'long', day: 'numeric' })
 }
 
-const RELEASES_PAGE = 'https://github.com/caoxing9/sophon/releases'
+const RELEASES_PAGE = 'https://github.com/caoxing9/aries/releases'
 
 /** One release: its version and date over a hairline, then each change with its kind. */
 function ReleaseSection({ release, zh }: { release: ReleaseNotes; zh: boolean }) {
@@ -138,7 +138,7 @@ function ReleaseSection({ release, zh }: { release: ReleaseNotes; zh: boolean })
                     <button
                       type="button"
                       className="ml-1.5 text-[12px] text-muted-foreground/80 hover:text-foreground hover:underline"
-                      onClick={() => void window.sophon.openExternal(`https://github.com/caoxing9/sophon/pull/${c.pr}`)}
+                      onClick={() => void window.aries.openExternal(`https://github.com/caoxing9/aries/pull/${c.pr}`)}
                     >
                       #{c.pr}
                     </button>
@@ -155,21 +155,21 @@ function ReleaseSection({ release, zh }: { release: ReleaseNotes; zh: boolean })
 
 function UpdateDialog() {
   const zh = useZh()
-  const [state, setState] = useState<Awaited<ReturnType<typeof window.sophon.updates.state>> | null>(null)
+  const [state, setState] = useState<Awaited<ReturnType<typeof window.aries.updates.state>> | null>(null)
   const [current, setCurrent] = useState('')
   const [installing, setInstalling] = useState(false)
   // The releases since this one, from GitHub; `null` when they could not be read (the feed's notes then), `undefined` while loading.
   const [releases, setReleases] = useState<ReleaseNotes[] | null | undefined>(undefined)
   useEffect(() => {
-    void window.sophon.updates.state().then(setState)
-    void window.sophon.appInfo().then((a) => setCurrent(a.version))
-    return window.sophon.updates.onState(setState)
+    void window.aries.updates.state().then(setState)
+    void window.aries.appInfo().then((a) => setCurrent(a.version))
+    return window.aries.updates.onState(setState)
   }, [])
   const version = state && 'version' in state ? state.version : ''
   useEffect(() => {
     if (!current || !version) return
     let live = true
-    void window.sophon.updates.changelog(current, version).then((r) => live && setReleases(r && r.length > 0 ? r : null))
+    void window.aries.updates.changelog(current, version).then((r) => live && setReleases(r && r.length > 0 ? r : null))
     return () => {
       live = false
     }
@@ -181,11 +181,11 @@ function UpdateDialog() {
   const press = () => {
     if (canInstall) {
       setInstalling(true)
-      window.sophon.updates.install()
+      window.aries.updates.install()
     } else if (failed) {
-      void window.sophon.updates.check()
+      void window.aries.updates.check()
     } else {
-      void window.sophon.openExternal(`${RELEASES_PAGE}/latest`)
+      void window.aries.openExternal(`${RELEASES_PAGE}/latest`)
     }
   }
   const count = releases?.reduce((n, r) => n + r.changes.length, 0) ?? 0
@@ -240,7 +240,7 @@ function UpdateDialog() {
             <button
               type="button"
               className="mr-auto flex items-center gap-1 rounded-sm text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
-              onClick={() => void window.sophon.openExternal(RELEASES_PAGE)}
+              onClick={() => void window.aries.openExternal(RELEASES_PAGE)}
             >
               {t('All releases')}
               <ArrowUpRight className="size-3.5" />

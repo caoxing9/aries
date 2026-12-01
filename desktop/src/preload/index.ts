@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
-import type { SettingsBridge, SophonBridge, UpdateState, WindowState } from '../shared/bridge'
+import type { SettingsBridge, AriesBridge, UpdateState, WindowState } from '../shared/bridge'
 import type { HostsBridge, HostsEvent } from '../shared/hosts'
 
 /** A listener on a channel the main process sends to; returns the unsubscribe. */
@@ -11,7 +11,7 @@ function on<T>(channel: string, listener: (value: T) => void): () => void {
   }
 }
 
-// `sophon://` links. Main holds those that come before this page loads and
+// `aries://` links. Main holds those that come before this page loads and
 // hands them over when asked; those that come before anyone listens wait
 // here, and go to every listener that subscribes in the first seconds (the
 // features listening at start-up), then are let go.
@@ -73,7 +73,7 @@ const settings = {
   cliPatch: call('settings:cliPatch'),
 } as SettingsBridge
 
-const bridge: SophonBridge = {
+const bridge: AriesBridge = {
   settings,
   platform: process.platform,
   endpoint: () => ipcRenderer.invoke('service:endpoint'),
@@ -154,4 +154,4 @@ const bridge: SophonBridge = {
   hosts,
 }
 
-contextBridge.exposeInMainWorld('sophon', bridge)
+contextBridge.exposeInMainWorld('aries', bridge)

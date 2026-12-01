@@ -66,7 +66,7 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
-import type { Agent, Project, Workspace } from '@sophon/core/model'
+import type { Agent, Project, Workspace } from '@aries/core/model'
 import { useRegistry } from '@/lib/registry'
 import {
   CONVERSATIONS_SHOWN,
@@ -89,7 +89,7 @@ import {
   workspaceShownAgent,
   workspaceStatus,
   workspaceTitle,
-} from '@sophon/core/sidebar'
+} from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import {
   archiveAgent,
@@ -338,10 +338,10 @@ function HostLine() {
             icon={<Cpu />}
             label={mySpace && otherSpaces.length ? mySpace.name : t('This Mac')}
             checked={!hosts?.current}
-            onSelect={() => void window.sophon.hosts?.switchTo(null)}
+            onSelect={() => void window.aries.hosts?.switchTo(null)}
           />
           {otherSpaces.map((s) => (
-            <MenuRow key={s.id} icon={<Folder />} label={s.name} checked={s.current} onSelect={() => void window.sophon.hosts.switchTo(s.id)} />
+            <MenuRow key={s.id} icon={<Folder />} label={s.name} checked={s.current} onSelect={() => void window.aries.hosts.switchTo(s.id)} />
           ))}
           <MenuRow icon={<FolderPlus />} label={t('New space…')} onSelect={() => openFrameDialog({ kind: 'new-space' })} />
           {!!hosts?.hosts.length && (
@@ -349,7 +349,7 @@ function HostLine() {
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{t('Other computers')}</DropdownMenuLabel>
               {hosts.hosts.map((h) => (
-                <MenuRow key={h.id} icon={<Server />} label={h.name} checked={h.current} onSelect={() => void window.sophon.hosts.switchTo(h.id)} />
+                <MenuRow key={h.id} icon={<Server />} label={h.name} checked={h.current} onSelect={() => void window.aries.hosts.switchTo(h.id)} />
               ))}
             </>
           )}
@@ -363,7 +363,7 @@ function HostLine() {
                 label={t('Rename this host…')}
                 onSelect={() => openFrameDialog({ kind: 'rename-host', id: current.id!, name: current.name })}
               />
-              <MenuRow icon={<Trash2 />} danger label={t('Remove this host')} onSelect={() => void window.sophon.hosts.remove(current.id!)} />
+              <MenuRow icon={<Trash2 />} danger label={t('Remove this host')} onSelect={() => void window.aries.hosts.remove(current.id!)} />
             </>
           )}
         </DropdownMenuContent>

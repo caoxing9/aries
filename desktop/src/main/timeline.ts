@@ -1,9 +1,9 @@
 // What the conversation needs of this Mac: whether the
 // files a reply names are here, opening one in its own app, a message's
 // pictures from the agents' own records and from those kept when it was
-// sent (`~/.sophon/sent-pictures`, shared with the bridge), and the
-// stamps of the records of conversations that may go on outside Sophon.
-// Local files are shown through `sophon-file://` (previews of pictures,
+// sent (`~/.aries/sent-pictures`, shared with the bridge), and the
+// stamps of the records of conversations that may go on outside Aries.
+// Local files are shown through `aries-file://` (previews of pictures,
 // pages and PDFs), not `file://`.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { ipcMain, net, protocol, shell } from 'electron'
 import { dataDir } from './bridge/files'
 
-export const FILE_SCHEME = 'sophon-file'
+export const FILE_SCHEME = 'aries-file'
 
 /** Before the app is ready: the scheme loads like a page's own files (images, frames, PDFs). */
 export function registerFileScheme(): void {
@@ -190,7 +190,7 @@ function keepSent(messageId: string, text: string, pictures: string[]): void {
 }
 
 // ---------------------------------------------------------------------------
-// Following conversations that go on outside Sophon: the
+// Following conversations that go on outside Aries: the
 // stamps of their records, the renderer decides.
 
 const paths = new Map<string, { path: string | null; at: number }>()
@@ -217,7 +217,7 @@ function recordOf(provider: string, cwd: string, session: string): string | null
 
 export function registerTimeline(): void {
   protocol.handle(FILE_SCHEME, async (request) => {
-    // `sophon-file://local/<path>`: a file on this Mac.
+    // `aries-file://local/<path>`: a file on this Mac.
     const url = new URL(request.url)
     const path = decodeURIComponent(url.pathname)
     // Read by the page's own `fetch` too (a text file's preview, a file attached to a message), from

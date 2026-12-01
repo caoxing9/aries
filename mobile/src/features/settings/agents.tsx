@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
-import { type Provider, providerAvailable } from '@sophon/core/model'
+import { type Provider, providerAvailable } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'

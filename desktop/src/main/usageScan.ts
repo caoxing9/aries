@@ -8,7 +8,7 @@
 //
 // Only new and changed log files are read again: each file's place is kept
 // with what was read of it. The prices come from models.dev's list, fetched
-// at most once a day into `~/.sophon/model-prices.json`.
+// at most once a day into `~/.aries/model-prices.json`.
 
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -191,7 +191,7 @@ async function fetchPrices(): Promise<void> {
 /** The fetched prices: from the file kept, and from models.dev when that is a day old (the first fetch is waited for). */
 async function refreshPrices(): Promise<void> {
   // Tests count with the table alone, and never reach the network.
-  if (process.env.SOPHON_E2E) return
+  if (process.env.ARIES_E2E) return
   const kept = keptPrices()
   if (kept) {
     if (!pricesLoaded) setLivePrices(kept.prices)
@@ -217,7 +217,7 @@ let measured = new Map<string, Spend>()
 /** Every capped space's month, as last measured. */
 export const measuredSpends = (): Record<string, Spend> => Object.fromEntries(measured)
 
-/** The caps (USD a month) by space home (`~/.sophon/space-limits.json`). */
+/** The caps (USD a month) by space home (`~/.aries/space-limits.json`). */
 export function spaceCaps(): Record<string, number> {
   const v = readJson(dataPath('space-limits.json'))
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
@@ -292,7 +292,7 @@ export function spaceOver(home: string | null): boolean {
 /** Runs `command` in a Terminal window on this Mac (a sign-in, Claude Code's `/limit-reset`). */
 export function runInTerminal(command: string): void {
   if (process.platform !== 'darwin' || typeof command !== 'string' || !command.trim()) return
-  const path = join(tmpdir(), 'sophon-sign-in.command')
+  const path = join(tmpdir(), 'aries-sign-in.command')
   const shown = command.replace(/'/g, '')
   writeFileSync(path, `#!/bin/bash\nclear\necho '${shown}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Aries.'\n`, { mode: 0o700 })
   execFile('/usr/bin/open', [path], () => {})

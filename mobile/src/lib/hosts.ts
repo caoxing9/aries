@@ -2,17 +2,16 @@
 // address and its password), kept in the Keychain / Keystore, and which
 // one is in use.
 
-import { File, Paths } from 'expo-file-system'
 import * as SecureStore from 'expo-secure-store'
-import { Platform } from 'react-native'
 import { create } from 'zustand'
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
+import { earliestHostsFile, movedEarlier } from './earlier'
 
 export interface Host {
   id: string
   /** As the person named it, else the computer's own name from its pairing link. */
   name: string
-  /** A pairing link (`sophon://pair?…`), or an address (`host:port`, `ws://…`). */
+  /** A pairing link (`aries://pair?…`), or an address (`host:port`, `ws://…`). */
   url: string
   /** For an address: the service's password. */
   password?: string
@@ -28,7 +27,7 @@ interface HostsState {
   ready: boolean
 }
 
-const KEY = 'sophon.hosts'
+const KEY = 'aries.hosts'
 
 export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, ready: false }))
 
@@ -39,10 +38,7 @@ export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, re
  */
 async function earlierApp(): Promise<Partial<HostsState> | null> {
   try {
-    const file =
-      Platform.OS === 'ios'
-        ? new File(Paths.document.parentDirectory, 'Library', 'Application Support', 'Sophon', 'hosts.json')
-        : new File(Paths.document, '.sophon', 'hosts.json')
+    const file = earliestHostsFile()
     if (!file.exists) return null
     const v = JSON.parse(await file.text()) as { current?: string | null; hosts?: { id?: string; name?: string; url?: string; password?: string | null }[] }
     const hosts: Host[] = (v.hosts ?? []).flatMap((h) =>
@@ -57,6 +53,7 @@ async function earlierApp(): Promise<Partial<HostsState> | null> {
 /** Reads the saved hosts (once, at launch); the first time, the earlier app's. */
 export async function loadHosts(): Promise<void> {
   try {
+    await movedEarlier()
     const saved = await SecureStore.getItemAsync(KEY)
     const parsed = saved ? (JSON.parse(saved) as Partial<HostsState>) : ((await earlierApp()) ?? {})
     const hosts = Array.isArray(parsed.hosts) ? parsed.hosts : []

@@ -19,7 +19,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, useZh } from '@/i18n'
-import type { Agent, Workspace } from '@sophon/core/model'
+import type { Agent, Workspace } from '@aries/core/model'
 import { tildify } from '@/lib/utils'
 import { archiveAgent, renameAgent, useApp } from '@/store/app'
 import { fork } from './conversation/store'
@@ -180,7 +180,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
               {dir && (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => void window.sophon.revealPath(dir)}>
+                  <DropdownMenuItem onSelect={() => void window.aries.revealPath(dir)}>
                     <FolderOpen />
                     {t('Show in Finder')}
                   </DropdownMenuItem>

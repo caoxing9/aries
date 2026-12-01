@@ -1,4 +1,4 @@
-// Noise_NK_25519_ChaChaPoly_SHA256, the two messages of it Sophon uses
+// Noise_NK_25519_ChaChaPoly_SHA256, the two messages of it Aries uses
 // (the earlier phone app runs it with `snow`):
 //
 //   <- s            the responder's static key, known from pairing

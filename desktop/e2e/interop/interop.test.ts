@@ -1,16 +1,16 @@
 // The Electron app's bridge, relay and push against the earlier phone app's
-// Rust code (`sophon-interop`: its `relay.rs` as it was, `crates/sophon-push`),
+// Rust code (`aries-interop`: its `relay.rs` as it was, `crates/aries-push`),
 // wire to wire:
 //
 // - a phone (Rust) pairs with the bridge (TypeScript), lists projects of a
-//   real `sophon-service` through it, over the LAN and through a local
-//   `sophon-relay`, registers for push, and is cut off when revoked;
+//   real `aries-service` through it, over the LAN and through a local
+//   `aries-relay`, registers for push, and is cut off when revoked;
 // - this app's client (TypeScript) reaches a Mac's bridge (Rust), and an old
 //   daemon on the legacy box channel;
 // - pairing links and push's sealed values and files read the same both ways.
 //
 // Everything runs in a throwaway home: its own service, relay and data
-// folder. Nothing of the real `~/.sophon`, `~/.paseo` or any relay is used.
+// folder. Nothing of the real `~/.aries`, `~/.paseo` or any relay is used.
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,33 +24,33 @@ import WebSocket from 'ws'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = join(here, '..', '..', '..')
-const INTEROP = join(here, 'target', 'debug', 'sophon-interop')
-const RELAY = join(repo, 'relay', 'target', 'debug', 'sophon-relay')
-const SERVICE = join(repo, 'target', 'debug', 'sophon-service')
+const INTEROP = join(here, 'target', 'debug', 'aries-interop')
+const RELAY = join(repo, 'relay', 'target', 'debug', 'aries-relay')
+const SERVICE = join(repo, 'target', 'debug', 'aries-service')
 
 for (const [what, path] of [
-  ['sophon-interop (cargo build --manifest-path e2e/interop/Cargo.toml)', INTEROP],
-  ['sophon-relay (cargo build --manifest-path ../relay/Cargo.toml)', RELAY],
-  ['sophon-service (cargo build -p sophon-service)', SERVICE],
+  ['aries-interop (cargo build --manifest-path e2e/interop/Cargo.toml)', INTEROP],
+  ['aries-relay (cargo build --manifest-path ../relay/Cargo.toml)', RELAY],
+  ['aries-service (cargo build -p aries-service)', SERVICE],
 ]) {
   if (!existsSync(path)) throw new Error(`Build ${what} first: ${path}`)
 }
 
-// A home of its own, before anything reads where Sophon keeps its files.
-const root = mkdtempSync(join(tmpdir(), 'sophon-interop-'))
+// A home of its own, before anything reads where Aries keeps its files.
+const root = mkdtempSync(join(tmpdir(), 'aries-interop-'))
 const home = join(root, 'home')
-const serviceHome = join(home, '.sophon', 'service')
+const serviceHome = join(home, '.aries', 'service')
 const project = join(home, 'proj-a')
 mkdirSync(serviceHome, { recursive: true })
 mkdirSync(project, { recursive: true })
 process.env.HOME = home
-process.env.SOPHON_DATA_DIR = join(home, '.sophon')
-process.env.SOPHON_SERVICE_HOME = serviceHome
+process.env.ARIES_DATA_DIR = join(home, '.aries')
+process.env.ARIES_SERVICE_HOME = serviceHome
 
-const { b64 } = await import('@sophon/bridge/channel')
+const { b64 } = await import('@aries/bridge/channel')
 const { Bridge } = await import('../../src/main/bridge/bridge')
 const { discoverIn } = await import('../../src/main/bridge/config')
-const { formatPairingLink, parsePairingLink, formatRelayOffer } = await import('@sophon/bridge/links')
+const { formatPairingLink, parsePairingLink, formatRelayOffer } = await import('@aries/bridge/links')
 const { PushRecord, open, seal } = await import('../../src/main/bridge/push')
 const { connectHost, handshake, RemoteProxy, requestPair } = await import('../../src/main/bridge/remote')
 const { Socket } = await import('../../src/main/bridge/socket')
@@ -58,7 +58,7 @@ const nacl = (await import('tweetnacl')).default
 
 type Line = Record<string, unknown> & { event: string }
 
-/** Runs `sophon-interop`, its JSON lines as they come. */
+/** Runs `aries-interop`, its JSON lines as they come. */
 function interop(...args: string[]) {
   const child = spawn(INTEROP, args, { env: { ...process.env, RUST_BACKTRACE: '1' } })
   const lines: Line[] = []
@@ -91,12 +91,12 @@ function interop(...args: string[]) {
       const seen = lines.find((l) => l.event === event)
       if (seen) return Promise.resolve(seen)
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`no ${event} from sophon-interop ${args[0]}: ${JSON.stringify(lines)} ${stderr}`)), ms)
+        const timer = setTimeout(() => reject(new Error(`no ${event} from aries-interop ${args[0]}: ${JSON.stringify(lines)} ${stderr}`)), ms)
         waiters.push({
           want: (l) => l.event === event || l.event === 'error',
           resolve: (l) => {
             clearTimeout(timer)
-            if (l.event === 'error' && event !== 'error') reject(new Error(`sophon-interop ${args[0]}: ${String(l.error)}`))
+            if (l.event === 'error' && event !== 'error') reject(new Error(`aries-interop ${args[0]}: ${String(l.error)}`))
             else resolve(l)
           },
         })
@@ -163,15 +163,15 @@ beforeAll(async () => {
   writeFileSync(join(serviceHome, 'config.json'), JSON.stringify({ daemon: { relay: { endpoint: `127.0.0.1:${relayPort}`, useTls: false } } }))
   // The service, in the throwaway home (its HOME too: it adopts what it finds there).
   serviceProcess = spawn(SERVICE, ['daemon', 'run', '--home', serviceHome], {
-    env: { PATH: '/usr/bin:/bin', HOME: home, SOPHON_SERVICE_LISTEN: '127.0.0.1:0' },
+    env: { PATH: '/usr/bin:/bin', HOME: home, ARIES_SERVICE_LISTEN: '127.0.0.1:0' },
     stdio: 'ignore',
   })
-  await until(() => existsSync(join(serviceHome, 'sophon.pid')) && existsSync(join(serviceHome, 'local-credential')), 20_000)
+  await until(() => existsSync(join(serviceHome, 'aries.pid')) && existsSync(join(serviceHome, 'local-credential')), 20_000)
   writeFileSync(join(project, 'README.md'), '# A\n')
   const git = (...args: string[]) => execFileSync('git', args, { cwd: project, stdio: 'ignore' })
   git('init', '-q', '-b', 'main')
   git('add', '.')
-  git('-c', 'user.email=t@sophon', '-c', 'user.name=t', 'commit', '-qm', 'init')
+  git('-c', 'user.email=t@aries', '-c', 'user.name=t', 'commit', '-qm', 'init')
   await serviceRequest('project.add.request', { cwd: project })
   realProject = realpathSync(project)
 
@@ -191,7 +191,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-const bridgeFile = () => JSON.parse(readFileSync(join(home, '.sophon', 'bridge.json'), 'utf8'))
+const bridgeFile = () => JSON.parse(readFileSync(join(home, '.aries', 'bridge.json'), 'utf8'))
 
 describe('a phone (Rust) through this bridge', () => {
   it('lists the projects over the LAN, registers for push, and is listed while it stays', async () => {
@@ -208,8 +208,8 @@ describe('a phone (Rust) through this bridge', () => {
     expect(of('server_info').hostname).toBeTruthy()
     expect(of('projects').type).toBe('project.list.response')
     expect(of('projects').payload.projects.map((p: { projectRootPath: string }) => p.projectRootPath)).toEqual([realProject])
-    expect(of('push_info').info).toEqual({ type: 'sophon_push_info', gateway: `127.0.0.1:${relayPort}`, tls: false, id: PushRecord.load().id })
-    expect(of('pictures').answer).toMatchObject({ type: 'sophon_pictures', messageId: 'm-none', pictures: [] })
+    expect(of('push_info').info).toEqual({ type: 'aries_push_info', gateway: `127.0.0.1:${relayPort}`, tls: false, id: PushRecord.load().id })
+    expect(of('pictures').answer).toMatchObject({ type: 'aries_pictures', messageId: 'm-none', pictures: [] })
     expect(of('pong').frame).toMatchObject({ type: 'pong' })
     expect(of('done')).toBeTruthy()
     await until(() => bridge.connections().length === 0)
@@ -218,7 +218,7 @@ describe('a phone (Rust) through this bridge', () => {
   it('writes push for the service as the Rust side reads it', async () => {
     const qr = bridgeFile().token as string
     bridge.syncPushes()
-    const read = await interop('push-read', serviceHome, join(home, '.sophon', 'push.json'), '').next('push')
+    const read = await interop('push-read', serviceHome, join(home, '.aries', 'push.json'), '').next('push')
     const service = read.service as Record<string, any>
     expect(service.devices).toEqual([
       { token: 'a1b2c3', env: 'development', lang: 'en', hide: false, pairing: qr, space: null, events: { finished: false, permission: true, attention: true, usage: true } },
@@ -229,8 +229,8 @@ describe('a phone (Rust) through this bridge', () => {
     expect(service.id).toBe(read.spaceId)
     expect(read.record).toEqual(PushRecord.load().toJson())
     // Another space's id at the gateway, as the Rust side makes it.
-    const spaced = await interop('push-read', serviceHome, join(home, '.sophon', 'push.json'), '/Users/me/.sophon/spaces/lin').next('push')
-    expect(spaced.spaceId).toBe(PushRecord.load().spaceId('/Users/me/.sophon/spaces/lin'))
+    const spaced = await interop('push-read', serviceHome, join(home, '.aries', 'push.json'), '/Users/me/.aries/spaces/lin').next('push')
+    expect(spaced.spaceId).toBe(PushRecord.load().spaceId('/Users/me/.aries/spaces/lin'))
   })
 
   it('a device that forgot this computer (the service says so) comes off the push list', async () => {
@@ -262,7 +262,7 @@ describe('a phone (Rust) through this bridge', () => {
     expect(request.device).toBe('Test Phone')
     bridge.answerPairing(request.id as number, { relay: bridge.relayOffer(), space: null, name: 'Interop Mac' })
     const answer = (await asking.next('answer')).answer as Record<string, string>
-    expect(answer.type).toBe('sophon_pair_ok')
+    expect(answer.type).toBe('aries_pair_ok')
     const parsed = (await asking.next('link')).parsed as Record<string, any>
     expect(parsed.lan.key).toBe(b64(bridge.publicKey))
     expect(parsed.lan.token).not.toBe(bridgeFile().token)
@@ -286,7 +286,7 @@ describe('a phone (Rust) through this bridge', () => {
     await refused.next('code')
     await until(() => events.filter((e) => e.type === 'pairRequest').length === 2)
     bridge.answerPairing(events.filter((e) => e.type === 'pairRequest')[1].id as number, null)
-    expect(((await refused.next('answer')).answer as Record<string, string>).type).toBe('sophon_pair_denied')
+    expect(((await refused.next('answer')).answer as Record<string, string>).type).toBe('aries_pair_denied')
     expect(bridge.devices()).toHaveLength(1)
 
     // Revoked: its token no longer opens anything.
@@ -300,7 +300,7 @@ describe('a phone (Rust) through this bridge', () => {
     // The handshake and the token, then nothing: no ping.
     const socket = await Socket.connect(`ws://127.0.0.1:${bridge.port}/ws`, 3000)
     const channel = await handshake(socket, bridge.publicKey)
-    socket.send(channel.sender.seal(JSON.stringify({ type: 'sophon_bridge_auth', token: bridgeFile().token, device: 'Quiet Phone' })))
+    socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: bridgeFile().token, device: 'Quiet Phone' })))
     await until(() => bridge.connections().some((c) => c.device === 'Quiet Phone'))
     await until(() => !bridge.connections().some((c) => c.device === 'Quiet Phone'), 10_000)
     socket.close()
@@ -383,18 +383,18 @@ describe('this app (TypeScript) reaching a Mac (Rust)', () => {
 describe('what both sides read the same', () => {
   it('pairing links, written here and read there, and back', async () => {
     const key = nacl.randomBytes(32)
-    const relay = formatRelayOffer('srv_sophon_x', key, 'relay.example.com:443', true)
+    const relay = formatRelayOffer('srv_aries_x', key, 'relay.example.com:443', true)
     const ours = formatPairingLink({ addrs: '192.168.1.5:47000,100.70.1.2:47000', key, token: 'tok-1' }, relay, 'MacBook Pro · 林 & Co')
     const read = (await interop('link', ours).next('link')).parsed as Record<string, any>
     expect(read).toEqual({
       lan: { addrs: '192.168.1.5:47000,100.70.1.2:47000', key: b64(key), token: 'tok-1' },
       relay: {
-        serverId: 'srv_sophon_x',
+        serverId: 'srv_aries_x',
         key: b64(key),
         endpoint: 'relay.example.com:443',
         useTls: true,
         password: null,
-        wsUrl: 'wss://relay.example.com:443/ws?serverId=srv_sophon_x&role=client&v=2',
+        wsUrl: 'wss://relay.example.com:443/ws?serverId=srv_aries_x&role=client&v=2',
       },
       name: 'MacBook Pro · 林 & Co',
       p2p: null,
@@ -403,7 +403,7 @@ describe('what both sides read the same', () => {
     const theirs = (await interop('format', '10.0.0.2:61034', b64(key), 'tok-2', relay, 'Studio · Lin').next('link')).link as string
     expect(theirs).toBe(formatPairingLink({ addrs: '10.0.0.2:61034', key, token: 'tok-2' }, relay, 'Studio · Lin'))
     const parsed = parsePairingLink(theirs)!
-    expect([parsed.lan?.token, parsed.name, parsed.relay?.serverId]).toEqual(['tok-2', 'Studio · Lin', 'srv_sophon_x'])
+    expect([parsed.lan?.token, parsed.name, parsed.relay?.serverId]).toEqual(['tok-2', 'Studio · Lin', 'srv_aries_x'])
   })
 
   it('push’s sealed values open on the other side', async () => {

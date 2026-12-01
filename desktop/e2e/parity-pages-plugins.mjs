@@ -52,7 +52,7 @@ function sessionLogs() {
 }
 
 async function run(lang) {
-  const t = await launch({ env: { SOPHON_LANG: lang }, files: sessionLogs() })
+  const t = await launch({ env: { ARIES_LANG: lang }, files: sessionLogs() })
   const { page, app } = t
   const main = page.locator('main')
   const shot = (name) => t.shot(`parity-plugins-${lang}-${name}`)
@@ -65,9 +65,9 @@ async function run(lang) {
   try {
     // An integration of the test's own, with every kind of setting.
     const acme = join(t.home, 'acme')
-    mkdirSync(join(acme, '.sophon-plugin'), { recursive: true })
+    mkdirSync(join(acme, '.aries-plugin'), { recursive: true })
     writeFileSync(
-      join(acme, '.sophon-plugin', 'integration.json'),
+      join(acme, '.aries-plugin', 'integration.json'),
       JSON.stringify({
         id: 'acme',
         name: 'Acme Tracker',
@@ -179,9 +179,9 @@ async function run(lang) {
     await shot('15-history')
 
     step('space cap')
-    const made = await page.evaluate(() => window.sophon.hosts.createSpace('Team'))
+    const made = await page.evaluate(() => window.aries.hosts.createSpace('Team'))
     if (!made.ok) throw new Error(`space: ${made.error}`)
-    const state = await page.evaluate(() => window.sophon.hosts.state())
+    const state = await page.evaluate(() => window.aries.hosts.state())
     space = state.spaces.find((s) => s.kind === 'space')?.home ?? null
     // Settings › Connections (Pair a device opens it, with its pairing dialog, put away), the space's row.
     await command('hosts.pair')
@@ -205,7 +205,7 @@ async function run(lang) {
     // The space's own service, which the harness does not know of.
     if (space) {
       try {
-        execFileSync(join(repo, 'target', 'debug', 'sophon-service'), ['daemon', 'stop', '--home', space], { stdio: 'ignore', env: { ...process.env, HOME: t.home } })
+        execFileSync(join(repo, 'target', 'debug', 'aries-service'), ['daemon', 'stop', '--home', space], { stdio: 'ignore', env: { ...process.env, HOME: t.home } })
       } catch {}
     }
   }

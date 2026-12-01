@@ -1,10 +1,10 @@
 // The menu bar's and the main process's words in the page's language: the
-// same tables (`@sophon/core/i18n`), the language the page tells
+// same tables (`@aries/core/i18n`), the language the page tells
 // (`app:language`) once it has resolved the user's choice.
 
 import { ipcMain } from 'electron'
 
-import { zhTable } from '@sophon/core/i18n'
+import { zhTable } from '@aries/core/i18n'
 
 const ZH = zhTable()
 

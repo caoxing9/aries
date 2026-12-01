@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf } from '@/i18n'
-import { isRunning } from '@sophon/core/model'
+import { isRunning } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { openAgentId, useApp } from '@/store/app'
 import { addFiles } from '../conversation/store'
@@ -43,7 +43,7 @@ import {
   viewArtifacts,
 } from './store'
 import { Markdown } from './Markdown'
-import { extOf, fileUrl } from '@sophon/core/text'
+import { extOf, fileUrl } from '@aries/core/text'
 
 /** An empty panel's message, centred: a glyph on a soft disc, a title and a line under it. */
 export function EmptyState({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {
@@ -140,7 +140,7 @@ export function BrowserPanel() {
             className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground"
           />
         </div>
-        <Nav label={t('Open in default browser')} enabled={!!browser.url} onClick={() => void window.sophon.openExternal(browser.url)}>
+        <Nav label={t('Open in default browser')} enabled={!!browser.url} onClick={() => void window.aries.openExternal(browser.url)}>
           <ExternalLink />
         </Nav>
       </div>
@@ -532,7 +532,7 @@ export function LinkDialog() {
           <Button variant="secondary" onClick={() => chooseLinkOpen('system')}>
             {t('Default browser')}
           </Button>
-          <Button onClick={() => chooseLinkOpen('sophon')}>{t('In Aries')}</Button>
+          <Button onClick={() => chooseLinkOpen('aries')}>{t('In Aries')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

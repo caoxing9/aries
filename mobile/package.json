@@ -1,8 +1,8 @@
 {
-  "name": "sophon-mobile",
+  "name": "aries-mobile",
   "version": "0.2.109",
   "private": true,
-  "description": "Sophon for iPhone and Android: an Expo (React Native) client of sophon-service, reached through the Mac app's LAN bridge or the relay",
+  "description": "Aries for iPhone and Android: an Expo (React Native) client of aries-service, reached through the Mac app's LAN bridge or the relay",
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
@@ -19,8 +19,8 @@
     "@legendapp/list": "^3.9.2",
     "@react-native-community/netinfo": "12.0.1",
     "@react-native-menu/menu": "^2.3.6",
-    "@sophon/bridge": "*",
-    "@sophon/core": "*",
+    "@aries/bridge": "*",
+    "@aries/core": "*",
     "expo": "~58.1.0",
     "expo-application": "~58.1.2",
     "expo-camera": "~58.0.14",

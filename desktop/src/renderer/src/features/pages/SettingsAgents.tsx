@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
-import { type Provider, providerAvailable } from '@sophon/core/model'
+import { type Provider, providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { notify, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
@@ -34,7 +34,7 @@ import {
   agyBrowser,
   agyPatch,
   agyProblem,
-  createdBySophon,
+  createdByAries,
   enabledOf,
   enablePatch,
   familyOf,
@@ -160,7 +160,7 @@ function useAgentHome(): string | null {
   const diagnostics = usePages((s) => s.diagnostics)
   const [mine, setMine] = useState<string | null>(null)
   useEffect(() => {
-    if (isThisMac()) void window.sophon.settings?.home().then(setMine)
+    if (isThisMac()) void window.aries.settings?.home().then(setMine)
   }, [])
   for (const d of Object.values(diagnostics)) {
     if (d === 'loading') continue
@@ -342,7 +342,7 @@ function Details({
 }) {
   const local = useLocal((st) => st.models)
   const codexCatalog = useLocal((st) => st.codexCatalog)
-  const removable = createdBySophon(config, p.id)
+  const removable = createdByAries(config, p.id)
   const on = enabledOf(config, p)
   const install = usePages((s) => s.agentInstalls[p.id])
   const [removing, setRemoving] = useState(false)
@@ -687,7 +687,7 @@ function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, 
   const entry = (config?.providers as Json | undefined)?.[p.id] as Json | undefined
   const env = (entry?.env as Json | undefined) ?? {}
   if (env.ANTHROPIC_BASE_URL !== undefined || env.OPENAI_BASE_URL !== undefined) return null
-  const mine = createdBySophon(config, p.id)
+  const mine = createdByAries(config, p.id)
   const signedOut = d?.login ? !d.login.signedIn : mine && !providerAvailable(p)
   if (!signedOut) return null
   const dir = (v: string) => (typeof env[v] === 'string' ? (env[v] as string) : d?.files)
@@ -721,7 +721,7 @@ function SignInBlock({ id, way }: { id: string; way: Way }) {
     <div className="flex flex-col gap-2">
       {isThisMac() && (
         <div>
-          <Button size="sm" onClick={() => void window.sophon.runInTerminal(way.command)}>
+          <Button size="sm" onClick={() => void window.aries.runInTerminal(way.command)}>
             <Terminal />
             {t('Sign in in Terminal')}
           </Button>
@@ -819,7 +819,7 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
           : t('Finish signing in in your browser. Choose the account this provider is for')}
       </Muted>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" onClick={() => void window.sophon.openExternal(state.url)}>
+        <Button size="sm" variant="outline" onClick={() => void window.aries.openExternal(state.url)}>
           <ExternalLink />
           {t('Open the page again')}
         </Button>
@@ -1164,7 +1164,7 @@ function SignInStep({ added, agyAuth }: { added: { id: string; label: string; ba
   )
 }
 
-/** Removing an instance Sophon added: its entry leaves the config; its folder and login stay. */
+/** Removing an instance Aries added: its entry leaves the config; its folder and login stay. */
 function RemoveAgentDialog({ id, label, onClose }: { id: string; label: string; onClose: () => void }) {
   return (
     <Sheet title={t('Remove agent')} onOpenChange={(o) => !o && onClose()}>

@@ -33,14 +33,14 @@ const CHANGED = APP.replace("const port = 3000\nconst host = 'localhost'", "cons
 async function run(lang) {
   const zh = lang === 'zh'
   const L = (en, cn) => (zh ? cn : en)
-  const t = await launch({ env: { SOPHON_LANG: lang } })
+  const t = await launch({ env: { ARIES_LANG: lang } })
   const { page } = t
   const step = (name) => console.log(`parity-explorer (${lang}): ${name}`)
   const shot = async (name) => {
     await page.waitForTimeout(250)
     await t.shot(`parity-explorer-${lang}-${name}`)
   }
-  const git = (...args) => execFileSync('git', ['-c', 'user.email=e2e@sophon', '-c', 'user.name=e2e', ...args], { cwd: t.project, stdio: 'pipe' }).toString()
+  const git = (...args) => execFileSync('git', ['-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', ...args], { cwd: t.project, stdio: 'pipe' }).toString()
   const write = (path, text) => {
     mkdirSync(join(t.project, path, '..'), { recursive: true })
     writeFileSync(join(t.project, path), text)

@@ -1,4 +1,4 @@
-// Import: the Claude Code and Codex sessions on this host that Sophon does
+// Import: the Claude Code and Codex sessions on this host that Aries does
 // not have yet, one at a time or by project, each as a conversation in its
 // folder's project.
 
@@ -6,7 +6,7 @@ import { Check, Download, FolderGit2, Folder, MessageSquare, Minus } from 'lucid
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
-import { agentOf, folderName } from '@sophon/core/model'
+import { agentOf, folderName } from '@aries/core/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn, tildify } from '@/lib/utils'
 import { plural, t, tf } from '@/i18n'

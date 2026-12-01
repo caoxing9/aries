@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/caoxing9/sophon/actions/workflows/ci.yml"><img src="https://github.com/caoxing9/sophon/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/caoxing9/sophon/releases/latest"><img src="https://img.shields.io/github/v/release/caoxing9/sophon" alt="Release"></a>
+  <a href="https://github.com/caoxing9/aries/actions/workflows/ci.yml"><img src="https://github.com/caoxing9/aries/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/caoxing9/aries/releases/latest"><img src="https://img.shields.io/github/v/release/caoxing9/aries" alt="Release"></a>
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
@@ -19,14 +19,13 @@
 Aries runs your coding agents (Claude Code and Codex) through its own Rust service on
 your computer, and Aries is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
 Mac or from your phone, all talking to the same daemon. The service is Rust
-([`crates/sophon-service/`](crates/sophon-service)), the Mac app is Electron and React ([`desktop/`](desktop/README.md)),
+([`crates/aries-service/`](crates/aries-service)), the Mac app is Electron and React ([`desktop/`](desktop/README.md)),
 and the phone app (iPhone and Android) is Expo and React Native ([`mobile/`](mobile/README.md)); what the two apps share is
 in [`packages/`](packages).
 
 > **The name.** Aries, the Ram: the first sign of the zodiac, and a fire sign. The spring equinox is called the First
 > Point of Aries (♈): the origin every star's position is measured from. The icon is a magic circle of stars drawn in
-> that fire, its centre left empty for that origin, for the agents to turn round. Aries was called Sophon until
-> December 2026; the repository, the bundle id and `~/.sophon` keep that name.
+> that fire, its centre left empty for that origin, for the agents to turn round.
 
 ## Features
 
@@ -51,17 +50,17 @@ See the [native service guide](docs/native-service.md) for what the host service
 
 ## Install
 
-The macOS bundle includes `sophon-service` and starts it on demand. For a source checkout, build it alongside the app with `cargo build -p sophon-service`. Install and sign in to the provider CLI you want to use on the host computer. An agent runs on its CLI's own login and settings, as `claude` or `codex` would in a terminal.
+The macOS bundle includes `aries-service` and starts it on demand. For a source checkout, build it alongside the app with `cargo build -p aries-service`. Install and sign in to the provider CLI you want to use on the host computer. An agent runs on its CLI's own login and settings, as `claude` or `codex` would in a terminal.
 
 ### Where are my conversations?
 
-The Mac running `sophon-service` keeps the projects, workspaces and conversation timelines. Your iPhone shows the conversations on the selected host. Switch back to the original host to see its history again. A LAN connection and a relay connection to the same host show the same conversations.
+The Mac running `aries-service` keeps the projects, workspaces and conversation timelines. Your iPhone shows the conversations on the selected host. Switch back to the original host to see its history again. A LAN connection and a relay connection to the same host show the same conversations.
 
 | Host | Data directory on the Mac |
 |---|---|
 | Older builds using Paseo | `~/.paseo/` |
-| Rust service | `~/.sophon/service/` by default |
-| Side-by-side local beta | A separate directory set with `SOPHON_SERVICE_HOME`, for example `~/.sophon-beta/service/` |
+| Rust service | `~/.aries/service/` by default |
+| Side-by-side local beta | A separate directory set with `ARIES_SERVICE_HOME`, for example `~/.aries-beta/service/` |
 
 **Migrating from Paseo.** Keep the old directory and import projects, workspaces and session IDs into an empty destination. You can resume a conversation if the provider still has its local session. Use the old host to read messages and schedules from before the migration. [Import instructions](docs/native-service.md#导入旧数据)
 
@@ -70,28 +69,28 @@ The Mac running `sophon-service` keeps the projects, workspaces and conversation
 **Homebrew**
 
 ```sh
-brew tap caoxing9/sophon https://github.com/caoxing9/sophon
-brew install --cask sophon
+brew tap caoxing9/aries https://github.com/caoxing9/aries
+brew install --cask aries
 ```
 
 **One line**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/caoxing9/sophon/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh
 ```
 
 It installs into `/Applications` (or `~/Applications` when that is not writable). Options:
-`SOPHON_VERSION=0.1.0` installs a given version, `SOPHON_DIR=…` another directory, `SOPHON_NO_OPEN=1` does not
+`ARIES_VERSION=0.1.0` installs a given version, `ARIES_DIR=…` another directory, `ARIES_NO_OPEN=1` does not
 launch it afterwards.
 
-**By hand**: download `Sophon-<version>-macos-aarch64.dmg` from
-[Releases](https://github.com/caoxing9/sophon/releases/latest).
+**By hand**: download `Aries-<version>-macos-aarch64.dmg` from
+[Releases](https://github.com/caoxing9/aries/releases/latest).
 
 > Aries is signed with a Developer ID and notarized by Apple: it opens with a double-click, nothing to allow first.
 
 **Updates**: Aries checks GitHub Releases shortly after launch and every 6 hours. When a newer version is out, an
 *Update to x.y.z* button appears at the bottom of the sidebar; one press downloads it, verifies its checksum, replaces
-the app and restarts it. The cask installs whichever release is newest and leaves updating to the app (`brew upgrade --cask --greedy sophon` does it from Homebrew).
+the app and restarts it. The cask installs whichever release is newest and leaves updating to the app (`brew upgrade --cask --greedy aries` does it from Homebrew).
 
 ### iPhone and Android
 
@@ -112,7 +111,7 @@ with the phone plugged in.
 
 **Connect to your Mac.** Open *Settings → Pair a device* in the Mac app you want to reach and scan its QR code with your iPhone. If you run the stable and beta apps side by side, each has its own code. To switch between paired hosts, tap the host name on the phone's home screen and choose one from the bottom sheet.
 
-On the same LAN, the phone can connect directly. For access from another network, enter your self-hosted `sophon-relay` address in the Mac app's settings before scanning its QR code so the pairing link includes the relay. An existing v2 relay works with the Rust host.
+On the same LAN, the phone can connect directly. For access from another network, enter your self-hosted `aries-relay` address in the Mac app's settings before scanning its QR code so the pairing link includes the relay. An existing v2 relay works with the Rust host.
 
 ## Build from source
 
@@ -121,12 +120,12 @@ Requirements: macOS with Xcode, [Rust](https://rustup.rs) (stable), Node.js 22 a
 ### The Mac app
 
 ```sh
-cargo build -p sophon-service    # the service, once
+cargo build -p aries-service    # the service, once
 cd desktop
 npm install
-SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev   # hot reload, on a service of its own
+ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev   # hot reload, on a service of its own
 npm run typecheck && npm test    # types and unit tests
-npm run dist                     # dist/Sophon-<version>-mac-arm64.dmg
+npm run dist                     # dist/Aries-<version>-mac-arm64.dmg
 ```
 
 Use a service home of its own while developing: the default one is the installed app's. More in
@@ -154,13 +153,13 @@ cargo test --workspace --locked  # the service and push
 
 | Path | What it is |
 |---|---|
-| `crates/sophon-service/` | The host service (the daemon): runs Claude Code and Codex, keeps conversations, works on files, git and terminals |
+| `crates/aries-service/` | The host service (the daemon): runs Claude Code and Codex, keeps conversations, works on files, git and terminals |
 | `desktop/` | The Mac app: Electron's main process (`src/main/`, the service, the window, the LAN bridge for phones) and the React UI (`src/renderer/`) |
 | `mobile/` | The phone app (iPhone and Android): Expo, React Native, expo-router; its screens in `src/app/`, features in `src/features/` |
 | `packages/core/` | What both apps share: the service's model and client, the timeline and its folding, the session, the strings in both languages |
 | `packages/bridge/` | The encrypted channel between a phone and a computer (Noise NK), pairing links, reaching a host, sealing |
 | `relay/` | The relay: forwards end-to-end encrypted connections between a phone and a computer; self-hostable |
-| `crates/sophon-push/` | Push notifications' shared part (sealing, the gateway's socket), the service's and the relay's |
+| `crates/aries-push/` | Push notifications' shared part (sealing, the gateway's socket), the service's and the relay's |
 | `assets/app-icon/` | The app icon: SVG sources, `build.sh` regenerates every size |
 | `package.json` | The npm workspace, and the version every build takes |
 | `Casks/`, `install.sh`, `scripts/` | Homebrew cask, installer, versioning and release helpers |
@@ -181,11 +180,10 @@ release has:
 
 | Asset | For |
 |---|---|
-| `Sophon-<v>-macos-aarch64.dmg` | Installing by hand |
-| `Sophon-<v>-macos-aarch64.tar.gz` | The installer |
-| `Sophon-macos-aarch64.tar.gz` | The same archive, for the Homebrew cask |
-| `Sophon-<v>-mac-arm64.zip`, `latest-mac.yml` | The Mac app updating itself |
-| `latest.json` | Mac apps before 0.2.106 updating to this one |
+| `Aries-<v>-macos-aarch64.dmg` | Installing by hand |
+| `Aries-<v>-macos-aarch64.tar.gz` | The installer |
+| `Aries-macos-aarch64.tar.gz` | The same archive, for the Homebrew cask |
+| `Aries-<v>-mac-arm64.zip`, `latest-mac.yml` | The Mac app updating itself |
 
 With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `IOS_PROFILE`, `ASC_APP_ID`,
 `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds the phone app's signed `.ipa`
@@ -200,5 +198,3 @@ the phone app's type check and bundle, the shared packages' tests, and the Rust 
 - The Mac app is built with [Electron](https://www.electronjs.org), [React](https://react.dev) and
   [shadcn/ui](https://ui.shadcn.com); the phone app with [Expo](https://expo.dev),
   [React Native](https://reactnative.dev) and [Uniwind](https://uniwind.dev).
-- Aries was called Sophon, after Liu Cixin's *The Three-Body Problem*: a fan project, not affiliated with the book's
-  rights holders.

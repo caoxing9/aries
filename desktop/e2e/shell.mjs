@@ -1,6 +1,6 @@
 // The native shell: the translucent sidebar and the controls beside the
 // traffic lights, back and forward, the menu's commands, notifications and
-// the Dock's badge, `sophon://` links, the appearance, diagnostics, the
+// the Dock's badge, `aries://` links, the appearance, diagnostics, the
 // update button, and the window's place kept.
 //   npm run build && node e2e/shell.mjs
 import { execFileSync } from 'node:child_process'
@@ -20,7 +20,7 @@ const check = (ok, what) => {
 const main = (fn, arg) => app.evaluate(fn, arg)
 const send = (channel, value) =>
   main(({ BrowserWindow }, [c, v]) => BrowserWindow.getAllWindows()[0].webContents.send(c, v), [channel, value])
-const notifications = () => main(() => globalThis.sophonE2E.notifications.map((n) => ({ ...n })))
+const notifications = () => main(() => globalThis.ariesE2E.notifications.map((n) => ({ ...n })))
 
 /** The window as macOS draws it (material, traffic lights), when this process may record the screen. */
 async function nativeShot(name) {
@@ -91,13 +91,13 @@ try {
   check(true, 'File › New Workspace from the menu')
 
   // Clicking the notification brings the agent back.
-  await main(({}, id) => globalThis.sophonE2E.openFromNotification(id), asked.agentId)
+  await main(({}, id) => globalThis.ariesE2E.openFromNotification(id), asked.agentId)
   const allow = page.getByRole('button', { name: /^Allow$/ }).first()
   await allow.waitFor({ timeout: 10_000 })
   check(true, 'the notification opens its agent')
   await allow.click()
 
-  // Away again while it finishes (Sophon not the app in front): a second notification, and no badge.
+  // Away again while it finishes (Aries not the app in front): a second notification, and no badge.
   await send('menu', 'workspace.new')
   await page.evaluate(() => {
     document.hasFocus = () => false
@@ -110,10 +110,10 @@ try {
   check(finished, `notified: "${finished?.title}" — ${finished?.body}`)
   check((await main(({ app }) => app.getBadgeCount())) === 0, 'the badge is gone')
 
-  // A link: sophon://agent/<id> opens it.
-  await main(({ app }, id) => app.emit('open-url', { preventDefault() {} }, `sophon://agent/${id}`), finished.agentId)
+  // A link: aries://agent/<id> opens it.
+  await main(({ app }, id) => app.emit('open-url', { preventDefault() {} }, `aries://agent/${id}`), finished.agentId)
   await page.getByText('What is here').waitFor({ timeout: 10_000 })
-  check(true, 'sophon://agent/<id> opens the agent')
+  check(true, 'aries://agent/<id> opens the agent')
 
   // The sidebar hidden from the menu: the header leaves room for the traffic lights.
   await send('menu', 'sidebar.toggle')
@@ -139,23 +139,23 @@ try {
 
   // Dark, then light. (Playwright emulates a light scheme unless told not to.)
   await page.emulateMedia({ colorScheme: null })
-  await page.evaluate(() => window.sophon.setAppearance('dark'))
+  await page.evaluate(() => window.aries.setAppearance('dark'))
   await page.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches)
   check(true, 'dark appearance reaches prefers-color-scheme')
   await t.shot('shell-4-dark')
   await nativeShot('shell-4-native-dark')
-  await page.evaluate(() => window.sophon.setAppearance('light'))
+  await page.evaluate(() => window.aries.setAppearance('light'))
   await page.waitForFunction(() => !matchMedia('(prefers-color-scheme: dark)').matches)
 
   // An update ready: the sidebar's button.
-  check((await page.evaluate(() => window.sophon.updates.state())).status === 'unsupported', 'no updates in development')
+  check((await page.evaluate(() => window.aries.updates.state())).status === 'unsupported', 'no updates in development')
   await send('updates:state', { status: 'ready', version: '9.9.9' })
   await page.getByTestId('update-button').and(page.locator('[title="Update to 9.9.9"]')).waitFor()
   check(true, 'an update ready shows in the sidebar')
   await t.shot('shell-5-update')
 
   // Diagnostics.
-  const text = await page.evaluate(() => window.sophon.diagnostics())
+  const text = await page.evaluate(() => window.aries.diagnostics())
   const token = readFileSync(join(t.serviceHome, 'local-credential'), 'utf8').trim()
   check(/^Service \d+\.\d+\.\d+$/m.test(text) && text.includes('service.log'), 'diagnostics name the service and its log')
   check(!text.includes(token), 'diagnostics leave the credential out')
@@ -166,6 +166,6 @@ try {
 }
 
 // The window's place, kept for next time.
-const prefs = join(t.home, 'Library', 'Application Support', 'dev.sophon.desktop', 'shell.json')
+const prefs = join(t.home, 'Library', 'Application Support', 'dev.aries.desktop', 'shell.json')
 check(existsSync(prefs) && JSON.parse(readFileSync(prefs, 'utf8')).window?.width > 0, 'the window place is kept')
 console.log('shell: ok')

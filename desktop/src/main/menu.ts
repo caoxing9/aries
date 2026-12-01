@@ -1,11 +1,11 @@
-// The menu bar: Sophon, File, Edit, View, Window, Help. The system's own
+// The menu bar: Aries, File, Edit, View, Window, Help. The system's own
 // items use their roles; the app's actions are sent to the renderer as a
 // `menu` message with a command id, and the renderer runs the registry
 // command with that id (`lib/registry.ts`, `features/shell/commands.ts`).
 //
 // The ids sent, and their shortcuts:
 //
-//   settings.open       ⌘,     Sophon › Settings…
+//   settings.open       ⌘,     Aries › Settings…
 //   workspace.new       ⌘N     File › New Workspace
 //   conversation.new    ⌘T     File › New Conversation
 //   project.add         ⇧⌘O    File › Add Project…
@@ -18,7 +18,7 @@
 //   text.smaller        ⌘-     View › Zoom Out (a point down)
 //   diagnostics.copy           Help › Copy Diagnostics
 //   feedback.open              Help › Report an Issue…
-//   app.quit            ⌘Q     Sophon › Quit Sophon (asks twice: the page shows the hint)
+//   app.quit            ⌘Q     Aries › Quit Aries (asks twice: the page shows the hint)
 //
 // On macOS a shortcut reaches the page first: a feature that handles the
 // same keys itself (and calls `preventDefault`) keeps them, and the menu's
@@ -31,7 +31,7 @@ import { serviceHome } from './service'
 import { checkForUpdatesFromMenu, installUpdate, onUpdateState, updateState } from './updates'
 import { mainWindow, sendToRenderer, showMainWindow } from './window'
 
-const REPOSITORY = 'https://github.com/caoxing9/sophon'
+const REPOSITORY = 'https://github.com/caoxing9/aries'
 
 /** An item that asks the renderer to run the command `id`. */
 function command(id: string, label: string, accelerator?: string, extra: Partial<MenuItemConstructorOptions> = {}): MenuItemConstructorOptions {
@@ -77,7 +77,7 @@ function template(): MenuItemConstructorOptions[] {
               {
                 label: tf('Quit {}', name),
                 accelerator: 'CmdOrCtrl+Q',
-                // Asked twice, as Chrome does: the page shows "Press ⌘Q again to quit Sophon".
+                // Asked twice, as Chrome does: the page shows "Press ⌘Q again to quit Aries".
                 click: () => {
                   if (mainWindow()) sendToRenderer('menu', 'app.quit')
                   else app.quit()
@@ -137,7 +137,7 @@ function template(): MenuItemConstructorOptions[] {
         { type: 'separator' },
         { role: 'togglefullscreen', label: t('Toggle Full Screen') },
         // Reload and the inspector: in development, or on demand.
-        ...(!app.isPackaged || process.env.SOPHON_DEVTOOLS
+        ...(!app.isPackaged || process.env.ARIES_DEVTOOLS
           ? ([{ type: 'separator' }, { role: 'reload', label: t('Reload') }, { role: 'toggleDevTools', label: t('Toggle Developer Tools') }] satisfies MenuItemConstructorOptions[])
           : []),
       ],

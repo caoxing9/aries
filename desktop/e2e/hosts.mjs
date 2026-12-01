@@ -16,9 +16,9 @@ import { fileURLToPath } from 'node:url'
 import { launch } from './harness.mjs'
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
-const INTEROP = join(desktop, 'e2e', 'interop', 'target', 'debug', 'sophon-interop')
-const RELAY = join(desktop, '..', 'relay', 'target', 'debug', 'sophon-relay')
-const SERVICE = join(desktop, '..', 'target', 'debug', 'sophon-service')
+const INTEROP = join(desktop, 'e2e', 'interop', 'target', 'debug', 'aries-interop')
+const RELAY = join(desktop, '..', 'relay', 'target', 'debug', 'aries-relay')
+const SERVICE = join(desktop, '..', 'target', 'debug', 'aries-service')
 for (const bin of [INTEROP, RELAY]) if (!existsSync(bin)) throw new Error(`Build it first (npm run interop): ${bin}`)
 
 const children = []
@@ -93,7 +93,7 @@ try {
   // Phones away from home: through a relay (a local one), set in Settings › Connections.
   await main.getByPlaceholder('relay.example.com:443').fill(`127.0.0.1:${relayPort}`)
   await main.getByRole('button', { name: 'Save', exact: true }).click()
-  await until(async () => (await page.evaluate(() => window.sophon.hosts.pairing(null))).relay === `127.0.0.1:${relayPort}`)
+  await until(async () => (await page.evaluate(() => window.aries.hosts.pairing(null))).relay === `127.0.0.1:${relayPort}`)
   await main.getByRole('button', { name: 'Pair…', exact: true }).click()
   await dialog.getByText('Anywhere · relay').waitFor()
   await dialog.locator('[data-testid=pairing-qr] svg').waitFor()
@@ -103,7 +103,7 @@ try {
   await dialog.waitFor({ state: 'detached' })
 
   // A phone on the LAN, with the QR's link: it lists this Mac's projects.
-  const { link } = await page.evaluate(() => window.sophon.hosts.pairing(null))
+  const { link } = await page.evaluate(() => window.aries.hosts.pairing(null))
   if (!link.includes('#offer=')) throw new Error(`the link has no relay: ${link}`)
   const lan = run(INTEROP, ['phone', link, 'lan', 'Lin’s iPhone'], { INTEROP_STAY_MS: '8000' })
   const projects = await lan.next('projects')
@@ -118,8 +118,8 @@ try {
   await t.shot('hosts-2-connected')
 
   // A phone nearby asks to pair: the code on both, allowed here.
-  const { port } = JSON.parse(readFileSync(join(t.home, '.sophon', 'bridge.json'), 'utf8'))
-  const key = JSON.parse(readFileSync(join(t.home, '.sophon', 'bridge.json'), 'utf8')).public
+  const { port } = JSON.parse(readFileSync(join(t.home, '.aries', 'bridge.json'), 'utf8'))
+  const key = JSON.parse(readFileSync(join(t.home, '.aries', 'bridge.json'), 'utf8')).public
   const asking = run(INTEROP, ['pair', `127.0.0.1:${port}`, key, 'Ada’s iPhone'])
   const { code } = await asking.next('code')
   await dialog.getByText('Pairing request').waitFor()
@@ -127,7 +127,7 @@ try {
   await t.shot('hosts-3-pair-request')
   await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
   const { answer } = await asking.next('answer')
-  if (answer.type !== 'sophon_pair_ok') throw new Error(`not paired: ${JSON.stringify(answer)}`)
+  if (answer.type !== 'aries_pair_ok') throw new Error(`not paired: ${JSON.stringify(answer)}`)
   await until(async () => (await main.getByText('Ada’s iPhone').count()) > 0)
   // The two phones gone, the one paired stays listed.
   await main.getByText(/Connected now, through the relay/).waitFor({ state: 'detached', timeout: 20_000 })
@@ -135,7 +135,7 @@ try {
   await page.waitForTimeout(300)
   await t.shot('hosts-4-devices')
 
-  // Another computer: a service of its own behind a Rust bridge (`sophon-interop bridge`).
+  // Another computer: a service of its own behind a Rust bridge (`aries-interop bridge`).
   mkdirSync(otherHome, { recursive: true })
   const projB = join(t.home, 'proj-b')
   mkdirSync(projB, { recursive: true })
@@ -143,12 +143,12 @@ try {
   for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.email=e@s', '-c', 'user.name=e', 'commit', '-qm', 'init']])
     execFileSync('git', args, { cwd: projB, stdio: 'ignore' })
   const other = spawn(SERVICE, ['daemon', 'run', '--home', otherHome], {
-    env: { PATH: '/usr/bin:/bin', HOME: t.home, SOPHON_SERVICE_LISTEN: '127.0.0.1:0' },
+    env: { PATH: '/usr/bin:/bin', HOME: t.home, ARIES_SERVICE_LISTEN: '127.0.0.1:0' },
     stdio: 'ignore',
   })
   children.push(other)
-  await until(() => existsSync(join(otherHome, 'sophon.pid')) && existsSync(join(otherHome, 'local-credential')))
-  const otherUrl = `ws://${JSON.parse(readFileSync(join(otherHome, 'sophon.pid'), 'utf8')).listen}/ws`
+  await until(() => existsSync(join(otherHome, 'aries.pid')) && existsSync(join(otherHome, 'local-credential')))
+  const otherUrl = `ws://${JSON.parse(readFileSync(join(otherHome, 'aries.pid'), 'utf8')).listen}/ws`
   const otherCred = readFileSync(join(otherHome, 'local-credential'), 'utf8').trim()
   await new Promise((resolve, reject) => {
     const ws = new WebSocket(otherUrl)
@@ -171,7 +171,7 @@ try {
   await t.shot('hosts-5-add')
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
   await page.locator('aside').getByText('proj-b').first().waitFor({ timeout: 30_000 })
-  // Settings › Connections names it, and offers its service's update (this Mac's comes with Sophon).
+  // Settings › Connections names it, and offers its service's update (this Mac's comes with Aries).
   await page.keyboard.press('Meta+,')
   await main.getByRole('button', { name: 'Connections', exact: true }).click()
   await main.getByText('Studio Mac', { exact: true }).first().waitFor()
@@ -191,7 +191,7 @@ try {
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await main.getByText(/port 67\d\d · Running/).first().waitFor({ timeout: 30_000 })
   await main.getByText('Lin', { exact: true }).waitFor({ timeout: 30_000 })
-  for (const d of readdirSync(join(t.home, '.sophon', 'spaces'))) stopLater.push(join(t.home, '.sophon', 'spaces', d))
+  for (const d of readdirSync(join(t.home, '.aries', 'spaces'))) stopLater.push(join(t.home, '.aries', 'spaces', d))
   await scroll(page, 'Spaces')
   await page.waitForTimeout(800)
   await t.shot('hosts-7-spaces')

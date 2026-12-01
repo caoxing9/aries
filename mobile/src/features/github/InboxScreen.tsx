@@ -5,7 +5,7 @@
 import { router, Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useMemo } from 'react'
 import { ActivityIndicator, Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
-import { ago } from '@sophon/core/time'
+import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { t, useZh } from '@/lib/i18n'
 import { HeaderButton } from '@/features/changes/parts'

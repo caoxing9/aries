@@ -8,9 +8,9 @@ import type { Lang } from '@/i18n'
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 
 /** Where a reply's web links open: beside the conversation, or the default browser. */
-export type LinkOpen = 'sophon' | 'system'
+export type LinkOpen = 'aries' | 'system'
 
-/** When a finished turn is told: never, only while Sophon is not in front, or always. */
+/** When a finished turn is told: never, only while Aries is not in front, or always. */
 export type NotifyWhen = 'never' | 'away' | 'always'
 
 /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
@@ -64,7 +64,7 @@ export interface Settings {
   /** How the conversation shows the agent's work: one line a turn, or each step as it happens. */
   toolCalls: 'quiet' | 'stream'
   /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
-  linkOpen: 'ask' | 'sophon' | 'system'
+  linkOpen: 'ask' | 'aries' | 'system'
   /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too. */
   keepAwake: 'off' | 'on' | 'display'
   /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
@@ -77,7 +77,7 @@ export interface Settings {
   fontSize: number
 }
 
-const KEY = 'sophon.settings'
+const KEY = 'aries.settings'
 
 export const defaultSettings: Settings = {
   // A message written while the agent works waits its turn.

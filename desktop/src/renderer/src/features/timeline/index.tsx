@@ -1,7 +1,7 @@
 // The conversation (`Timeline`), and what it adds to the app: the
 // browser beside it and the Artifacts page in the right panel, their
 // commands and keys, the dialogs its rows open, and the watch on
-// conversations that go on outside Sophon.
+// conversations that go on outside Aries.
 
 import { Globe, Layers } from 'lucide-react'
 import { registerCommands, registerHeaderItem, registerPanel } from '@/lib/registry'

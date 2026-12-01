@@ -2,8 +2,8 @@
 
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { ScrollView, Text, View } from 'react-native'
-import { targetShown } from '@sophon/core/fold'
-import { toolVerb } from '@sophon/core/tools'
+import { targetShown } from '@aries/core/fold'
+import { toolVerb } from '@aries/core/tools'
 import { ToolBody } from '@/features/chat/ToolBody'
 import { ToolGlyph } from '@/features/chat/Rows'
 import { useChat } from '@/features/chat/store'

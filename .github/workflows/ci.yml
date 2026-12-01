@@ -39,7 +39,7 @@ jobs:
           cache-dependency-path: package-lock.json
       # The workspace (desktop, mobile, packages) has one lock; only the Mac
       # app's part is installed here.
-      - run: npm ci -w sophon-desktop
+      - run: npm ci -w aries-desktop
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: npm run typecheck
@@ -62,7 +62,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci -w sophon-mobile
+      - run: npm ci -w aries-mobile
       - run: npm run typecheck
       # The JavaScript as a build bundles it, for both: a module that does
       # not resolve, or a route that breaks, fails here.
@@ -106,17 +106,17 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - name: The service
-        run: cargo build -p sophon-service --locked
+        run: cargo build -p aries-service --locked
       # The workspace (desktop, mobile, packages) has one lock; only the Mac
       # app's part is installed here.
-      - run: npm ci -w sophon-desktop
+      - run: npm ci -w aries-desktop
       # The agent the tests run (it talks to the mock, never to Anthropic).
       - name: Claude Code
         run: npm install -g @anthropic-ai/claude-code
       - name: Git, for the commits the tests make
         run: |
-          git config --global user.name "Sophon CI"
-          git config --global user.email "ci@sophon.invalid"
+          git config --global user.name "Aries CI"
+          git config --global user.email "ci@aries.invalid"
           git config --global init.defaultBranch main
       - run: npx electron-vite build
       - name: e2e
@@ -159,7 +159,7 @@ jobs:
           cache-dependency-path: package-lock.json
       # The workspace (desktop, mobile, packages) has one lock; only the Mac
       # app's part is installed here.
-      - run: npm ci -w sophon-desktop
+      - run: npm ci -w aries-desktop
       - run: scripts/stage-service.sh
       - name: Package (ad hoc signed)
         env:
@@ -169,7 +169,7 @@ jobs:
           npx electron-builder --mac --arm64 --publish never -c.mac.identity=-
       - uses: actions/upload-artifact@v4
         with:
-          name: Sophon-macos
+          name: Aries-macos
           path: |
             desktop/dist/*.dmg
             desktop/dist/*.zip

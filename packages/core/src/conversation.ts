@@ -76,7 +76,7 @@ export function commandsOf(payload: unknown): SlashCommand[] {
     .filter((c): c is SlashCommand => !!c)
 }
 
-/** The commands with no place here (Sophon's own window does what they do). */
+/** The commands with no place here (Aries's own window does what they do). */
 const HIDDEN = new Set(['vim', 'terminal-setup', 'ide', 'exit', 'quit', 'theme', 'statusline', 'output-style', 'upgrade'])
 
 /** The commands that start with the query, then those that contain it; at most `limit`. */
@@ -402,7 +402,7 @@ export function backgroundOf(payload: unknown): BackgroundItem[] {
 // Find in chat
 
 /** Asks the open conversation to show its find bar (it owns it). */
-export const FIND_EVENT = 'sophon:find'
+export const FIND_EVENT = 'aries:find'
 
 /** Where `query` (any case) occurs in `text`: start offsets. */
 export function matchOffsets(text: string, query: string): number[] {

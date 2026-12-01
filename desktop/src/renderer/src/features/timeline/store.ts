@@ -9,7 +9,7 @@ import { t } from '@/i18n'
 import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
 import { openPanel } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
-import { extOf, fileOf, isPicture, nameOf, type Note } from '@sophon/core/text'
+import { extOf, fileOf, isPicture, nameOf, type Note } from '@aries/core/text'
 
 type Json = Record<string, unknown>
 
@@ -140,9 +140,9 @@ const asking = new Set<string>()
 /** Finds out whether these paths are here (once each). */
 export function statPaths(paths: string[]): void {
   const wanted = paths.filter((p) => !(p in get().stats) && !asking.has(p))
-  if (!wanted.length || !window.sophon?.files) return
+  if (!wanted.length || !window.aries?.files) return
   wanted.forEach((p) => asking.add(p))
-  void window.sophon.files.stat(wanted).then((list) => {
+  void window.aries.files.stat(wanted).then((list) => {
     wanted.forEach((p) => asking.delete(p))
     set((s) => ({ stats: { ...s.stats, ...Object.fromEntries(wanted.map((p, i) => [p, list[i] ?? { exists: false, dir: false, size: 0 }])) } }))
   })
@@ -167,7 +167,7 @@ function previewKind(ext: string): string {
  * Shows `path` (a file a reply names) here, large, over the window (as the
  * artifacts are): a picture, a page, a PDF, a video, Markdown and text;
  * what it cannot show, it offers to open in its app. A folder opens in the
- * Finder. Nothing to go out of Sophon for.
+ * Finder. Nothing to go out of Aries for.
  */
 export function previewPath(path: string): void {
   const file = expandHome(fileOf(path))
@@ -186,10 +186,10 @@ export function previewPath(path: string): void {
 export function openPath(path: string, reveal = false): void {
   const file = fileOf(path)
   if (reveal) {
-    void window.sophon.revealPath(expandHome(file))
+    void window.aries.revealPath(expandHome(file))
     return
   }
-  void window.sophon.files.open(file).then((error) => {
+  void window.aries.files.open(file).then((error) => {
     if (error) notify(t('That file is not there'))
   })
 }
@@ -204,15 +204,15 @@ export const ARTIFACTS_PANEL = 'artifacts'
 export function openWebLink(url: string, system = false): void {
   const choice = useSettings.getState().linkOpen
   if (system || choice === 'system') {
-    void window.sophon.openExternal(url)
+    void window.aries.openExternal(url)
     return
   }
-  if (choice === 'sophon') openInBrowser(url)
+  if (choice === 'aries') openInBrowser(url)
   else set({ askLink: url })
 }
 
 /** The choice of where links open, made in the dialog: the link then opens there. */
-export function chooseLinkOpen(to: 'sophon' | 'system'): void {
+export function chooseLinkOpen(to: 'aries' | 'system'): void {
   const url = get().askLink
   set({ askLink: null })
   updateSettings({ linkOpen: to })
@@ -316,9 +316,9 @@ export const picturesKey = (messageId: string | undefined, text: string): string
 
 export function findPictures(cwd: string, messageId: string | undefined, text: string): void {
   const key = picturesKey(messageId, text)
-  if (key in get().pictures || looking.has(key) || !window.sophon?.pictures) return
+  if (key in get().pictures || looking.has(key) || !window.aries?.pictures) return
   looking.add(key)
-  void window.sophon.pictures
+  void window.aries.pictures
     .find(cwd, messageId ?? '', text)
     .then((list) => set((s) => ({ pictures: { ...s.pictures, [key]: list } })))
     .catch(() => set((s) => ({ pictures: { ...s.pictures, [key]: [] } })))
@@ -326,7 +326,7 @@ export function findPictures(cwd: string, messageId: string | undefined, text: s
 }
 
 // ---------------------------------------------------------------------------
-// Following conversations that go on outside Sophon
+// Following conversations that go on outside Aries
 
 const EVERY = 2000
 const LATER = 5000
@@ -348,13 +348,13 @@ let busy = false
 
 async function follow(): Promise<void> {
   const { conn, agents } = useApp.getState()
-  if (busy || conn.status !== 'open' || !window.sophon?.followStamps) return
+  if (busy || conn.status !== 'open' || !window.aries?.followStamps) return
   const watched = Object.values(agents).filter((a) => !a.archived && a.status === 'idle' && a.pending.length === 0 && a.sessionId)
   for (const id of [...seen.keys()]) if (!watched.some((w) => w.id === id)) seen.delete(id)
   if (!watched.length) return
   busy = true
   try {
-    const stamps = await window.sophon.followStamps(watched.map((a) => ({ provider: a.provider, cwd: a.cwd, session: a.sessionId ?? '' })))
+    const stamps = await window.aries.followStamps(watched.map((a) => ({ provider: a.provider, cwd: a.cwd, session: a.sessionId ?? '' })))
     const now = Date.now()
     watched.forEach((a, i) => {
       const s = stamps[i]

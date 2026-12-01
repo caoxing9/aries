@@ -1156,7 +1156,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sophon-push"
+name = "aries-push"
 version = "0.2.86"
 dependencies = [
  "base64",
@@ -1170,7 +1170,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sophon-service"
+name = "aries-service"
 version = "0.2.109"
 dependencies = [
  "base64",
@@ -1183,7 +1183,7 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
- "sophon-push",
+ "aries-push",
  "tar",
  "tempfile",
  "tokio",

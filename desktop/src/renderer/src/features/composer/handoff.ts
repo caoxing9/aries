@@ -2,7 +2,7 @@
 // picked in an open conversation): it is forked, and the new agent's draft
 // opens on that agent and model with the conversation attached.
 
-import type { Agent } from '@sophon/core/model'
+import type { Agent } from '@aries/core/model'
 import type { NewAgentChoice } from '@/store/app'
 import { useApp } from '@/store/app'
 import { fork } from '../conversation/store'

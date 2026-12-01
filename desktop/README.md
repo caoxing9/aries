@@ -1,19 +1,19 @@
 # Aries for the Mac (Electron)
 
-The Mac app: an Electron client of `sophon-service`, the Rust service in
-`crates/sophon-service`, over its WebSocket protocol. The phone app talks to
+The Mac app: an Electron client of `aries-service`, the Rust service in
+`crates/aries-service`, over its WebSocket protocol. The phone app talks to
 the same service through this app's LAN bridge or the relay.
 
 ```
-sophon-service (Rust)        ← unchanged
+aries-service (Rust)        ← unchanged
       ▲ WebSocket on 127.0.0.1, hello with the local credential
       │
 desktop/
   src/main/        finds and starts the service (`daemon start`), reads its
                    address and token, opens folders and links; the window,
-                   menu bar, notifications, `sophon://` links, diagnostics
+                   menu bar, notifications, `aries://` links, diagnostics
                    and updates
-  src/preload/     `window.sophon`: what the renderer may ask of the main process
+  src/preload/     `window.aries`: what the renderer may ask of the main process
   src/renderer/    React 19 + Tailwind 4: the whole UI, connected to the
                    service directly
 ```
@@ -21,7 +21,7 @@ desktop/
 ## Develop
 
 ```sh
-cargo build -p sophon-service        # from the repository root, once
+cargo build -p aries-service        # from the repository root, once
 cd desktop
 npm install
 npm run dev                          # Electron with hot reload
@@ -33,23 +33,23 @@ Desktop e2e job, on macOS).
 `npm run e2e` and `npm run e2e:shell` run the built app on a throwaway home
 (`e2e/harness.mjs`), with screenshots in `e2e/shots/`.
 
-The app starts the service on `~/.sophon/service`, the one the installed
+The app starts the service on `~/.aries/service`, the one the installed
 Aries uses. **Use a throwaway home while developing**: the service adopts
 `~/.paseo` on its first start and stops the Paseo daemons it finds.
 
 ```sh
-SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev
+ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev
 ```
 
 | Variable | What it does |
 |---|---|
-| `SOPHON_SERVICE_HOME` | The service's home (default `~/.sophon/service`); `<dir>/service` also keeps the bridge's keys, paired devices and hosts in `<dir>` |
-| `SOPHON_DATA_DIR` | Where the bridge's keys, paired devices and hosts are kept (default `~/.sophon`) |
-| `SOPHON_SERVICE_BIN` | The `sophon-service` program to run |
-| `SOPHON_SERVICE_DIR` | A folder holding `sophon-service` |
+| `ARIES_SERVICE_HOME` | The service's home (default `~/.aries/service`); `<dir>/service` also keeps the bridge's keys, paired devices and hosts in `<dir>` |
+| `ARIES_DATA_DIR` | Where the bridge's keys, paired devices and hosts are kept (default `~/.aries`) |
+| `ARIES_SERVICE_BIN` | The `aries-service` program to run |
+| `ARIES_SERVICE_DIR` | A folder holding `aries-service` |
 
 Without these, the program is the one a packaged app carries, else
-`../target/debug/sophon-service`, else `../target/release/…`, else the first on
+`../target/debug/aries-service`, else `../target/release/…`, else the first on
 `PATH`.
 
 ## The shell
@@ -98,14 +98,14 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
   (`notifyOnFinish`, `notifyOnAttention`), unless the window is focused on
   that agent; a click brings the window forward and opens it. The Dock's
   badge counts the agents waiting for an answer.
-- **Links**: `sophon://` opens the app; `window.sophon.onOpenUrl` gets the
-  link (also the one that opened it). `sophon://agent/<id>` and
-  `sophon://workspace/<id>` open what they name. Only a packaged app makes
+- **Links**: `aries://` opens the app; `window.aries.onOpenUrl` gets the
+  link (also the one that opened it). `aries://agent/<id>` and
+  `aries://workspace/<id>` open what they name. Only a packaged app makes
   itself the scheme's handler.
-- **Diagnostics**: `window.sophon.diagnostics()` / `copyDiagnostics()` give
+- **Diagnostics**: `window.aries.diagnostics()` / `copyDiagnostics()` give
   the versions, the service program and home, and the last 200 lines of
   `service.log`, with the credential, keys and the home folder blanked.
-- **Updates**: `window.sophon.updates` (`state`, `onState`, `check`,
+- **Updates**: `window.aries.updates` (`state`, `onState`, `check`,
   `install`); the sidebar shows "Update to …" once one has downloaded, and
   Aries › Check for Updates… looks by hand.
 
@@ -146,9 +146,9 @@ the lists' logic in `lib/sidebar.ts`:
   (`i18n`).
 - **Report an issue** (`features/shell/Feedback.tsx`): filed through
   Aries's relay (no GitHub account), or opened in GitHub.
-- **`sophon://prompt?text=&workspace=`** opens a draft (never sent);
+- **`aries://prompt?text=&workspace=`** opens a draft (never sent);
   "Copy prompt link" in the palette.
-- **The app's log**: `~/.sophon/sophon.log` (1 MB, then `sophon.log.1`),
+- **The app's log**: `~/.aries/aries.log` (1 MB, then `aries.log.1`),
   in the diagnostics too. **Awake**: while an agent runs, as
   `useSettings().keepAwake` says (`off`, `on`, `display`). **Typing**:
   macOS's smart quotes, dashes, full stops and capitals off for the app.
@@ -159,13 +159,13 @@ the lists' logic in `lib/sidebar.ts`:
 
 ```sh
 cd desktop
-npm run dist          # release service, then dist/Sophon-<version>-mac-arm64.{dmg,zip}
+npm run dist          # release service, then dist/Aries-<version>-mac-arm64.{dmg,zip}
 ```
 
-`scripts/stage-service.sh` builds `sophon-service` in release mode and puts
+`scripts/stage-service.sh` builds `aries-service` in release mode and puts
 it, with the plugins in `plugins/` that come with Aries, in
 `build/service/`; electron-builder (`electron-builder.yml`) carries that into
-`Sophon.app/Contents/Resources/service/`, where the app looks first. No Node
+`Aries.app/Contents/Resources/service/`, where the app looks first. No Node
 is carried: the service runs the agents' CLIs, which it finds on the login
 shell's `PATH`, in the usual install folders and inside the Claude and Codex
 apps. `--universal` builds an arm64 and x86_64 service
@@ -184,11 +184,11 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --publish n
 node e2e/packaged.mjs      # opens it on a throwaway home: it must run the service it carries
 ```
 
-It keeps the bundle id (`dev.sophon.app`) and executable
-(`Contents/MacOS/Sophon`) of the Mac app before 0.2.106, so an installed
-older version takes it as an update. Its own data folder is
-`~/Library/Application Support/dev.sophon.desktop` (the older version's
-`…/Sophon` is left alone); both use `~/.sophon`.
+Its bundle id is the one the app has always had (`dev.sophon.app`), so an
+installed one takes it as an update. Its own data folder is
+`~/Library/Application Support/dev.aries.desktop`; it shares `~/.aries`
+with the service. An app from before the name moved its data, and itself
+(`Sophon.app` → `Aries.app`), the first time it opened (`src/main/migrate.ts`).
 
 ## Release
 
@@ -200,16 +200,15 @@ and this app, signs and notarizes it when the secrets are set
 
 | File | Who reads it |
 |---|---|
-| `Sophon-<v>-macos-aarch64.dmg` | People installing by hand |
-| `Sophon-<v>-macos-aarch64.tar.gz` | `install.sh`, and Mac apps before 0.2.106 updating themselves (`latest.json`) |
-| `Sophon-macos-aarch64.tar.gz` | The Homebrew cask |
-| `Sophon-<v>-mac-arm64.zip`, `latest-mac.yml` | This app updating itself (electron-updater) |
-| `latest.json` | Mac apps before 0.2.106: it points them at the tar.gz, which holds this app |
+| `Aries-<v>-macos-aarch64.dmg` | People installing by hand |
+| `Aries-<v>-macos-aarch64.tar.gz` | `install.sh` |
+| `Aries-macos-aarch64.tar.gz` | The Homebrew cask |
+| `Aries-<v>-mac-arm64.zip`, `latest-mac.yml` | This app updating itself (electron-updater) |
 
 The iOS job builds the phone app (Expo, in `mobile/`). An app updates itself only when it
 is signed with a Developer ID (Squirrel checks the new app's signature
 against its own); an ad hoc build says so in its update state.
-`SOPHON_UPDATE_URL=<folder URL>` points an app at another feed (a `dist/`
+`ARIES_UPDATE_URL=<folder URL>` points an app at another feed (a `dist/`
 served locally) to try an update.
 
 After an update the service it carries may be newer than the one still
@@ -234,7 +233,7 @@ stops the old one and its reconnect starts the carried one
   while the agent works; Markdown with Shiki, file paths as chips that open
   the file, links asked where they open (the browser beside the
   conversation, a `<webview>`, or the default one); notes on a reply's
-  words; the turns' rail; a message's pictures kept in `~/.sophon/sent-pictures`
+  words; the turns' rail; a message's pictures kept in `~/.aries/sent-pictures`
   or found in the agents' records; conversations
   that go on outside Aries read again (`follow`); the Artifacts and Browser
   pages of the right panel; PDFs and media previewed
@@ -258,7 +257,7 @@ stops the old one and its reconnect starts the carried one
   starts it in the composer); a plan near its limit says so over it
 - Devices & hosts (`src/main/bridge`, `features/hosts`): the LAN bridge,
   its place at the relay and push to paired phones, kept in
-  `~/.sophon/bridge.json`, `push.json` and `hosts.json`, so phones paired
+  `~/.aries/bridge.json`, `push.json` and `hosts.json`, so phones paired
   with an older version stay paired; the pairing QR code, a phone's
   request to pair, the devices connected and paired (a folder, remove,
   unpair all), the relay; spaces; other computers (nearby on the LAN, a
@@ -287,7 +286,7 @@ stops the old one and its reconnect starts the carried one
   templates), Integrations and Plugins (hand on, take in), pull requests,
   Usage, the command palette (⌘K) and the shortcuts (⌘N ⌘T ⌘B ⌘1–9), and
   Settings (⌘,): General, Appearance (themes, accent,
-  background, fonts, text size, width, compact, `~/.sophon/settings.json`),
+  background, fonts, text size, width, compact, `~/.aries/settings.json`),
   Agents & models (each provider's sign-in, colour, models and their order,
   favourites and visibility; updating, installing and adding providers; the
   default and text-generation models), Connections (pairing, relay, this
@@ -299,19 +298,18 @@ stops the old one and its reconnect starts the carried one
 
 Usage reads this Mac's Claude Code and Codex session logs in the main
 process (`src/main/usageScan.ts`), and a shared
-space's monthly cap (`~/.sophon/space-limits.json`) is measured there too:
+space's monthly cap (`~/.aries/space-limits.json`) is measured there too:
 the bridge refuses a capped space's new messages from its devices.
 
 No peer to peer (iroh): a phone away from home comes through the relay (an
 old phone's first connection waits up to 8 s for its peer to peer try). A phone's GitHub (its pull requests) is this Mac's `gh`
-(`sophon_github_request`, `src/main/github.ts`). A Mac app before 0.2.106 uses
-the same `~/.sophon/bridge.json`: quit one before opening the other.
+(`aries_github_request`, `src/main/github.ts`).
 
 ### Phones and hosts, tested against the earlier phone app's code
 
 `npm run interop` builds `e2e/interop` (the earlier phone app's `relay.rs`, kept there as it was for phones not updated yet, and
-`sophon-push`, compiled as they are) and `../relay`, then runs them against
+`aries-push`, compiled as they are) and `../relay`, then runs them against
 this app's bridge and client with a service and a relay of their own: a phone
 pairing, listing projects over the LAN and through the relay, registering for
-push; this app reaching a Mac that runs a version before 0.2.106; links and sealed values read the
+push; links and sealed values read the
 same both ways. `node e2e/hosts.mjs` (after it) drives the page.

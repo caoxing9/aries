@@ -15,7 +15,7 @@ const run = promisify(execFile)
 
 let carried: Promise<string | null> | null = null
 
-/** `sophon-service --version` of the program this app starts. */
+/** `aries-service --version` of the program this app starts. */
 function carriedVersion(): Promise<string | null> {
   carried ??= (async () => {
     const program = serviceProgram()

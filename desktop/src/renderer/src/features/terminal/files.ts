@@ -401,7 +401,7 @@ onServiceEvent('rpc_error', (p) => {
 export async function downloadFile(cwd: string, path: string): Promise<void> {
   try {
     const bytes = await fetchBytes(cwd, path)
-    const saved = await window.sophon.saveDownload(nameOf(path), bytes)
+    const saved = await window.aries.saveDownload(nameOf(path), bytes)
     if (saved) notify(tf('Downloaded “{}”', nameOf(path)))
   } catch (error) {
     notify(tf('Could not download “{}”: {}', nameOf(path), (error as Error).message), 'error')
@@ -420,7 +420,7 @@ export function openPathFromConversation(path: string): void {
   const rel = relativeTo(path, workspace.directory, home)
   if (!rel) {
     // Outside the workspace: the Finder can still show it.
-    if (path.startsWith('/')) void window.sophon.revealPath(path)
+    if (path.startsWith('/')) void window.aries.revealPath(path)
     else notify(t('That file is outside this workspace'))
     return
   }

@@ -135,7 +135,7 @@ export function installWindowDrop(): void {
     Array.from(e.dataTransfer?.files ?? []).forEach((file, i) => {
       const entry = items[i]?.webkitGetAsEntry?.()
       if (entry?.isDirectory) {
-        const path = window.sophon.pathForFile?.(file)
+        const path = window.aries.pathForFile?.(file)
         if (!path) return
         if (onThisMac()) insertText(key, `${path.endsWith('/') ? path : `${path}/`} `)
         else notify(t('A folder on this computer cannot be sent to the other one'))

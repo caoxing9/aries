@@ -3,7 +3,7 @@
 import * as Haptics from 'expo-haptics'
 import { useLocalSearchParams } from 'expo-router'
 import { Pressable, ScrollView, Text, View } from 'react-native'
-import { modelLabel, modesOf, thinkingOptions } from '@sophon/core/models'
+import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { Icon } from '@/components/Icon'
 import { session, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'

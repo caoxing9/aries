@@ -1,5 +1,5 @@
 // Reaching the computer in use from the phone: its LAN bridge when it is
-// on this network, else its place at the relay (`@sophon/bridge/host`),
+// on this network, else its place at the relay (`@aries/bridge/host`),
 // or an address with its password; then the service's hello, as a phone
 // says it.
 
@@ -7,12 +7,13 @@ import NetInfo from '@react-native-community/netinfo'
 import Constants from 'expo-constants'
 import * as Device from 'expo-device'
 import * as SecureStore from 'expo-secure-store'
-import { connectHost, type HostEnv } from '@sophon/bridge/host'
-import type { WebSocketLike } from '@sophon/bridge/socket'
-import type { Opener } from '@sophon/core/client'
-import { uuid } from '@sophon/core/session'
+import { connectHost, type HostEnv } from '@aries/bridge/host'
+import type { WebSocketLike } from '@aries/bridge/socket'
+import type { Opener } from '@aries/core/client'
+import { uuid } from '@aries/core/session'
 import type { Host } from './hosts'
 import { find } from './nearby'
+import { movedEarlier } from './earlier'
 
 /** This device's name, as the computer lists it. */
 export const deviceName = (): string => Device.deviceName ?? Device.modelName ?? 'Phone'
@@ -45,12 +46,13 @@ export const env: HostEnv = {
   find,
 }
 
-const CLIENT_ID = 'sophon.clientId'
+const CLIENT_ID = 'aries.clientId'
 let clientId: string | null = null
 
 /** This install's id, as the service knows it across reconnects. */
 async function ownClientId(): Promise<string> {
   if (clientId) return clientId
+  await movedEarlier()
   clientId = (await SecureStore.getItemAsync(CLIENT_ID).catch(() => null)) ?? `cid_${uuid().replaceAll('-', '')}`
   void SecureStore.setItemAsync(CLIENT_ID, clientId)
   return clientId
@@ -80,7 +82,7 @@ export function opener(host: Host): Opener {
       clientId: await ownClientId(),
       clientType: 'mobile',
       protocolVersion: 1,
-      appVersion: `sophon/${Constants.expoConfig?.version ?? '0'}`,
+      appVersion: `aries/${Constants.expoConfig?.version ?? '0'}`,
       capabilities: CAPABILITIES,
     }
     if (host.password) hello.auth = { kind: 'password', password: host.password }

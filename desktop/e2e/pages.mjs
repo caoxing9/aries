@@ -97,9 +97,9 @@ try {
   await t.shot('pages-11-integrations')
   // An integration of its own, in a folder, added by its path.
   const acme = join(t.home, 'acme')
-  mkdirSync(join(acme, '.sophon-plugin'), { recursive: true })
+  mkdirSync(join(acme, '.aries-plugin'), { recursive: true })
   writeFileSync(
-    join(acme, '.sophon-plugin', 'integration.json'),
+    join(acme, '.aries-plugin', 'integration.json'),
     JSON.stringify({
       id: 'acme',
       name: 'Acme Tracker',
@@ -136,7 +136,7 @@ try {
   await main.getByText('While an agent is running').waitFor()
   await t.shot('pages-12-settings-general')
   await main.getByRole('tab', { name: 'Interrupt' }).click()
-  const sendBehavior = await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.settings') ?? '{}').sendBehavior)
+  const sendBehavior = await page.evaluate(() => JSON.parse(localStorage.getItem('aries.settings') ?? '{}').sendBehavior)
   if (sendBehavior !== 'interrupt') throw new Error(`sendBehavior: ${sendBehavior}`)
   await main.getByRole('tab', { name: 'Queue' }).click()
   await main.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Appearance' }).click()
@@ -193,7 +193,7 @@ try {
   if (restored.agent.archivedAt) throw new Error('the conversation was not restored')
 
   step('import')
-  // Two sessions Claude Code kept in another folder, not in Sophon yet.
+  // Two sessions Claude Code kept in another folder, not in Aries yet.
   const old = join(t.home, 'old-proj')
   const kept = join(t.home, '.claude', 'projects', '-old-proj')
   mkdirSync(old, { recursive: true })

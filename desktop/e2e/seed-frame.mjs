@@ -21,7 +21,7 @@ function repo(dir, git = true) {
   } catch {}
   run('init', '-q', '-b', 'main')
   run('add', '.')
-  run('-c', 'user.email=e2e@sophon', '-c', 'user.name=e2e', 'commit', '-qm', 'init')
+  run('-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', 'commit', '-qm', 'init')
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))

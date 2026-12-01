@@ -7,19 +7,20 @@
 import * as SecureStore from 'expo-secure-store'
 import { router } from 'expo-router'
 import { create } from 'zustand'
-import { defaultsFor } from '@sophon/core/models'
-import { agentOf, folderName, type Project, type Provider, providerAvailable, type Workspace, workspaceOf } from '@sophon/core/model'
-import { groups, hiddenRuns, workspaceConversations } from '@sophon/core/sidebar'
-import { type NewAgent, type NewAgentChoice, type SessionState, uuid } from '@sophon/core/session'
+import { defaultsFor } from '@aries/core/models'
+import { agentOf, folderName, type Project, type Provider, providerAvailable, type Workspace, workspaceOf } from '@aries/core/model'
+import { groups, hiddenRuns, workspaceConversations } from '@aries/core/sidebar'
+import { type NewAgent, type NewAgentChoice, type SessionState, uuid } from '@aries/core/session'
 import { session } from '@/lib/app'
 import { notify } from '@/lib/notice'
+import { movedEarlier } from '@/lib/earlier'
 
 type Json = Record<string, unknown>
 
 // ---------------------------------------------------------------------------
 // Folded projects, kept between launches
 
-const FOLDED_KEY = 'sophon.projects.folded'
+const FOLDED_KEY = 'aries.projects.folded'
 
 export const useFolded = create<{ folded: string[] }>(() => ({ folded: [] }))
 
@@ -29,7 +30,8 @@ let foldedRead = false
 export function loadFolded(): void {
   if (foldedRead) return
   foldedRead = true
-  SecureStore.getItemAsync(FOLDED_KEY)
+  movedEarlier()
+    .then(() => SecureStore.getItemAsync(FOLDED_KEY))
     .then((saved) => {
       const list = saved ? (JSON.parse(saved) as unknown) : []
       if (Array.isArray(list)) useFolded.setState({ folded: list.filter((x): x is string => typeof x === 'string') })
@@ -47,7 +49,7 @@ export function toggleFolded(projectId: string): void {
 // ---------------------------------------------------------------------------
 // The agent and model a new conversation starts with
 
-const CHOICE_KEY = 'sophon.lastChoice'
+const CHOICE_KEY = 'aries.lastChoice'
 
 export const useLastChoice = create<{ choice: NewAgentChoice | null }>(() => ({ choice: null }))
 
@@ -56,7 +58,8 @@ let choiceRead = false
 export function loadLastChoice(): void {
   if (choiceRead) return
   choiceRead = true
-  SecureStore.getItemAsync(CHOICE_KEY)
+  movedEarlier()
+    .then(() => SecureStore.getItemAsync(CHOICE_KEY))
     .then((saved) => {
       const choice = saved ? (JSON.parse(saved) as NewAgentChoice) : null
       if (choice && typeof choice.provider === 'string') useLastChoice.setState({ choice })

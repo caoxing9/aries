@@ -33,7 +33,7 @@ function usageOf(dir: Directory): Kept | null {
 
 /** The offline copies kept. */
 export async function cacheUsage(): Promise<Kept | null> {
-  return usageOf(new Directory(Paths.cache, 'sophon'))
+  return usageOf(new Directory(Paths.cache, 'aries'))
 }
 
 /** Forgets the offline copies of every computer's lists and conversations. */

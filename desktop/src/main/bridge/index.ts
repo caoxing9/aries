@@ -1,7 +1,7 @@
 // Phones, other computers and spaces, for the main process: the bridge
 // this Mac's phones reach it through (started with the app), the host the page talks to (this Mac, another space, another
 // computer through a proxy), and what the renderer asks of them
-// (`window.sophon.hosts`).
+// (`window.aries.hosts`).
 
 import { homedir } from 'node:os'
 import { app, BrowserWindow, ipcMain, Notification } from 'electron'
@@ -11,9 +11,9 @@ import type { DevicesState, HostsEvent, HostsState, HostView, NearbyComputer, Pa
 import { daemon, endpoint, endpointIn, serviceHome } from '../service'
 import { browse } from './bonjour'
 import { Bridge, type BridgeEvent } from './bridge'
-import { b64, unb64 } from '@sophon/bridge/channel'
+import { b64, unb64 } from '@aries/bridge/channel'
 import { relayEndpoint, setRelayEndpoint } from './config'
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
 import { firstSpaceHome } from './files'
 import {
   addHost,
@@ -38,7 +38,7 @@ import { readPrefs, writePrefs } from '../prefs'
 import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 
 /** Tests and screenshots: the bridge kept to this machine, nothing said to the LAN or the system. */
-const isolated = !!process.env.SOPHON_E2E
+const isolated = !!process.env.ARIES_E2E
 
 let bridge: Bridge | null = null
 let proxy: RemoteProxy | null = null
@@ -385,7 +385,7 @@ function setLocalService(on: boolean): void {
 
 function startBridge(): void {
   bridge = new Bridge({
-    host: process.env.SOPHON_BRIDGE_HOST || (isolated ? '127.0.0.1' : '0.0.0.0'),
+    host: process.env.ARIES_BRIDGE_HOST || (isolated ? '127.0.0.1' : '0.0.0.0'),
     bonjour: !isolated,
   })
   bridge.on('event', onBridgeEvent)

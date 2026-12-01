@@ -1,7 +1,7 @@
 // Runs the built app (`npm run build` first) against a service of its own:
-// a throwaway HOME with a git project in it, `sophon-service` from the
+// a throwaway HOME with a git project in it, `aries-service` from the
 // workspace's `target/`, and Claude Code pointed at a local mock of the
-// Anthropic API. Nothing of the real `~/.sophon`, `~/.paseo` or account is
+// Anthropic API. Nothing of the real `~/.aries`, `~/.paseo` or account is
 // touched, and no tokens are spent.
 //
 //   const t = await launch()
@@ -33,9 +33,9 @@ export async function launch({
   /** The service program the app starts, in place of the workspace's build (a wrapper around it). */
   serviceBin,
 } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'sophon-e2e-'))
+  const root = mkdtempSync(join(tmpdir(), 'aries-e2e-'))
   const home = join(root, 'home')
-  const serviceHome = join(home, '.sophon', 'service')
+  const serviceHome = join(home, '.aries', 'service')
   const project = join(home, 'proj-a')
   mkdirSync(project, { recursive: true })
   mkdirSync(serviceHome, { recursive: true })
@@ -48,7 +48,7 @@ export async function launch({
   const git = (...args) => execFileSync('git', args, { cwd: project, stdio: 'ignore' })
   git('init', '-q', '-b', 'main')
   git('add', '.')
-  git('-c', 'user.email=e2e@sophon', '-c', 'user.name=e2e', 'commit', '-qm', 'init')
+  git('-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', 'commit', '-qm', 'init')
 
   const mock = await startMock()
   writeFileSync(
@@ -60,10 +60,10 @@ export async function launch({
     }),
   )
 
-  const built = join(desktop, '..', 'target', 'debug', 'sophon-service')
+  const built = join(desktop, '..', 'target', 'debug', 'aries-service')
   const service = serviceBin ?? built
-  // English unless a test asks for Chinese (`env: { SOPHON_LANG: 'zh' }`): the tests find things by their English words.
-  const env = { ...process.env, SOPHON_LANG: 'en', ...extraEnv, HOME: home, SOPHON_SERVICE_HOME: serviceHome, SOPHON_SERVICE_BIN: service, SOPHON_E2E: '1' }
+  // English unless a test asks for Chinese (`env: { ARIES_LANG: 'zh' }`): the tests find things by their English words.
+  const env = { ...process.env, ARIES_LANG: 'en', ...extraEnv, HOME: home, ARIES_SERVICE_HOME: serviceHome, ARIES_SERVICE_BIN: service, ARIES_E2E: '1' }
   delete env.ELECTRON_RUN_AS_NODE
 
   // Its own profile (localStorage: the layout, settings), not the one a dev run keeps.
@@ -80,7 +80,7 @@ export async function launch({
 
   /** A request straight to the service, as another client would make it. */
   async function request(type, body = {}) {
-    const pid = JSON.parse(readFileSync(join(serviceHome, 'sophon.pid'), 'utf8'))
+    const pid = JSON.parse(readFileSync(join(serviceHome, 'aries.pid'), 'utf8'))
     const token = readFileSync(join(serviceHome, 'local-credential'), 'utf8').trim()
     const ws = new WebSocket(`ws://${pid.listen}/ws`)
     const requestId = crypto.randomUUID()

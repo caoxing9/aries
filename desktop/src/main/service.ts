@@ -1,8 +1,8 @@
-// Finding and starting `sophon-service`, and reading where it listens.
+// Finding and starting `aries-service`, and reading where it listens.
 //
 // `daemon start` spawns the service in the background (once per home) and
 // returns when it is up; it then
-// writes `sophon.pid` (its address) and `local-credential` (the token a
+// writes `aries.pid` (its address) and `local-credential` (the token a
 // client says hello with) into its home.
 
 import { execFile, spawnSync } from 'node:child_process'
@@ -15,28 +15,28 @@ import type { EndpointResult } from '../shared/bridge'
 
 const run = promisify(execFile)
 
-/** The service's home: `SOPHON_SERVICE_HOME`, else `~/.sophon/service`. */
+/** The service's home: `ARIES_SERVICE_HOME`, else `~/.aries/service`. */
 export function serviceHome(): string {
-  return process.env.SOPHON_SERVICE_HOME || join(homedir(), '.sophon', 'service')
+  return process.env.ARIES_SERVICE_HOME || join(homedir(), '.aries', 'service')
 }
 
 /**
- * The service program: `SOPHON_SERVICE_BIN`; inside a packaged app, the one
+ * The service program: `ARIES_SERVICE_BIN`; inside a packaged app, the one
  * it carries; in development, the workspace's `target/` build; else the
  * first on `PATH`.
  */
 export function serviceProgram(): string | null {
   const candidates = [
-    process.env.SOPHON_SERVICE_BIN,
-    process.env.SOPHON_SERVICE_DIR && join(process.env.SOPHON_SERVICE_DIR, 'sophon-service'),
+    process.env.ARIES_SERVICE_BIN,
+    process.env.ARIES_SERVICE_DIR && join(process.env.ARIES_SERVICE_DIR, 'aries-service'),
     // `Resources/service/`, beside the plugins that come with it
     // (`scripts/stage-service.sh`).
-    app.isPackaged ? join(process.resourcesPath, 'service', 'sophon-service') : undefined,
-    app.isPackaged ? join(process.resourcesPath, 'sophon-service') : undefined,
+    app.isPackaged ? join(process.resourcesPath, 'service', 'aries-service') : undefined,
+    app.isPackaged ? join(process.resourcesPath, 'aries-service') : undefined,
     // `desktop/` sits in the Cargo workspace.
-    join(app.getAppPath(), '..', 'target', 'debug', 'sophon-service'),
-    join(app.getAppPath(), '..', 'target', 'release', 'sophon-service'),
-    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, 'sophon-service')),
+    join(app.getAppPath(), '..', 'target', 'debug', 'aries-service'),
+    join(app.getAppPath(), '..', 'target', 'release', 'aries-service'),
+    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, 'aries-service')),
   ]
   return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
 }
@@ -108,13 +108,19 @@ function serviceEnv(program: string): NodeJS.ProcessEnv {
 
 function readEndpoint(home: string): { url: string; token: string } | null {
   try {
-    const pid = JSON.parse(readFileSync(join(home, 'sophon.pid'), 'utf8')) as { listen?: string }
+    const pid = JSON.parse(readFileSync(join(home, 'aries.pid'), 'utf8')) as { listen?: string }
     const token = readFileSync(join(home, 'local-credential'), 'utf8').trim()
     if (!pid.listen || !token) return null
     return { url: `ws://${pid.listen}/ws`, token }
   } catch {
     return null
   }
+}
+
+/** `daemon stop` for `home`, waited for (an old home, before it moves: `migrate.ts`). */
+export function stopNow(home: string): void {
+  const program = serviceProgram()
+  if (program) spawnSync(program, ['daemon', 'stop', '--home', home], { env: serviceEnv(program), timeout: 20_000, stdio: 'ignore' })
 }
 
 /** The start under way, by home. */
@@ -128,7 +134,7 @@ async function start(home: string): Promise<void> {
 /** `daemon start` or `daemon stop` for the service of `home`. */
 export async function daemon(command: 'start' | 'stop', home: string): Promise<void> {
   const program = serviceProgram()
-  if (!program) throw new Error('sophon-service was not found. Build it with `cargo build -p sophon-service`.')
+  if (!program) throw new Error('aries-service was not found. Build it with `cargo build -p aries-service`.')
   try {
     await run(program, ['daemon', command, '--home', home], { env: serviceEnv(program), timeout: 20_000 })
   } catch (error) {

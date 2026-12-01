@@ -1,5 +1,5 @@
 // Computers on this network, as Bonjour finds them: their bridges
-// advertise `_sophon._tcp` with `pk=<the bridge's public key>`. A paired
+// advertise `_aries._tcp` with `pk=<the bridge's public key>`. A paired
 // computer is found again by that key, whatever its address now; one not
 // paired yet can be asked to pair (a code compared on both).
 
@@ -48,7 +48,7 @@ export function startScan(): () => void {
   const z = instance()
   useNearby.setState({ found: {}, scanning: true })
   try {
-    z.scan({ type: 'sophon', protocol: 'tcp', domain: 'local.' })
+    z.scan({ type: 'aries', protocol: 'tcp', domain: 'local.' })
   } catch {
     useNearby.setState({ scanning: false })
   }
@@ -82,7 +82,7 @@ export function find(keyB64: string, ms: number): Promise<string | null> {
       resolve(f.addr)
     })
     try {
-      if (!useNearby.getState().scanning) z.scan({ type: 'sophon', protocol: 'tcp', domain: 'local.' })
+      if (!useNearby.getState().scanning) z.scan({ type: 'aries', protocol: 'tcp', domain: 'local.' })
     } catch {
       clearTimeout(timer)
       off()

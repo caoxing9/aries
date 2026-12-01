@@ -10,7 +10,7 @@ function check(ok, what) {
 }
 
 async function pass(lang) {
-  const t = await launch({ env: { SOPHON_LANG: lang } })
+  const t = await launch({ env: { ARIES_LANG: lang } })
   const { page } = t
   const T = (en, zh) => (lang === 'zh' ? zh : en)
   const shot = (name) => t.shot(`organize-${lang}-${name}`)
@@ -49,7 +49,7 @@ async function pass(lang) {
 
     // Sorted by creation.
     await organize(T('Sort by', '排序方式'), T('Date created', '创建时间'))
-    const sort = await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.layout') ?? '{}').organize?.sort)
+    const sort = await page.evaluate(() => JSON.parse(localStorage.getItem('aries.layout') ?? '{}').organize?.sort)
     check(sort === 'created', 'sorted by date created, and kept')
 
     // No sections of one's own (Claude has none): the organize menu has no New section.

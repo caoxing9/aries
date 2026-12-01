@@ -34,7 +34,7 @@ function run(args: string[]): Promise<{ ok: boolean; out: string; err: string }>
 
 ipcMain.handle('claude:backgroundSessions', async () => {
   // The test harness runs on a throwaway home: nothing of this Mac's is looked at.
-  if (process.env.SOPHON_E2E) return []
+  if (process.env.ARIES_E2E) return []
   const { ok, out } = await run(['agents', '--json'])
   if (!ok) return []
   try {
@@ -49,7 +49,7 @@ ipcMain.handle('claude:backgroundSessions', async () => {
 
 ipcMain.handle('claude:stop', async (_event, session: string) => {
   if (typeof session !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(session)) return { ok: false, error: 'Not a session' }
-  if (process.env.SOPHON_E2E) return { ok: false, error: 'Not in tests' }
+  if (process.env.ARIES_E2E) return { ok: false, error: 'Not in tests' }
   const { ok, err } = await run(['stop', session.slice(0, 8)])
   if (ok) return { ok: true }
   const said = err

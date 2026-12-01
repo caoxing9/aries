@@ -1,6 +1,6 @@
 // The composer area: the message box's document and chips, its
 // suggestions, the model picker, the queue and the bars around it, the
-// commands Sophon does itself, `/mcp`, dictation. What it adds to the
+// commands Aries does itself, `/mcp`, dictation. What it adds to the
 // palette and the window (files dropped anywhere, ⌘L) starts here.
 
 import './composer.css'

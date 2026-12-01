@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t } from '@/i18n'
-import type { Workspace } from '@sophon/core/model'
+import type { Workspace } from '@aries/core/model'
 import { type PanelDef, useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import {

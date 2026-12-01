@@ -1,4 +1,4 @@
-// Reaching another computer's service (`@sophon/bridge/host`, as the phone
+// Reaching another computer's service (`@aries/bridge/host`, as the phone
 // app does): a pairing link's LAN bridge when it answers here (found by
 // Bonjour or at an address pairing gave), else its place at the relay, both
 // end to end encrypted with the pairing token as the first frame; or an
@@ -13,15 +13,15 @@
 import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import WebSocket, { WebSocketServer } from 'ws'
-import * as host from '@sophon/bridge/host'
-import type { WebSocketLike } from '@sophon/bridge/socket'
+import * as host from '@aries/bridge/host'
+import type { WebSocketLike } from '@aries/bridge/socket'
 import { find } from './bonjour'
 import { isObject } from './files'
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
 import { deviceName, reachable } from './net'
 import { Socket } from './socket'
 
-export { handshake, PairError, type PairFailure, type Upstream, type Via, wsUrl } from '@sophon/bridge/host'
+export { handshake, PairError, type PairFailure, type Upstream, type Via, wsUrl } from '@aries/bridge/host'
 type Upstream = host.Upstream
 type Via = host.Via
 

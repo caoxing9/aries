@@ -20,7 +20,7 @@ export const useSpaceLimits = create<SpaceLimits>(() => ({ caps: {}, spends: {} 
 
 export async function refreshSpaceLimits(): Promise<void> {
   try {
-    useSpaceLimits.setState(await window.sophon.usage.spaceLimits())
+    useSpaceLimits.setState(await window.aries.usage.spaceLimits())
   } catch {}
 }
 
@@ -55,7 +55,7 @@ export function SpaceCapDialog({ home, name, onClose }: { home: string; name: st
   const [error, setError] = useState<string | null>(null)
   const apply = (cap: number | null) => {
     onClose()
-    void window.sophon.usage.setSpaceCap(home, cap).then(refreshSpaceLimits)
+    void window.aries.usage.setSpaceCap(home, cap).then(refreshSpaceLimits)
   }
   const save = () => {
     const c = Number.parseFloat(value.trim().replace(/^\$/, ''))

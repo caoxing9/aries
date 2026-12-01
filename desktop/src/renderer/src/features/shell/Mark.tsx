@@ -1,4 +1,4 @@
-// Sophon's mark: the app icon's magic circle (assets/app-icon/gen_icon.py,
+// Aries's mark: the app icon's magic circle (assets/app-icon/gen_icon.py,
 // the same geometry), drawn here so it is sharp at every size and can move.
 // Still, it is the icon. Loading (`animate`), the circle is cast: the outer
 // rings turn one way, the runes the other, the star is drawn in its one

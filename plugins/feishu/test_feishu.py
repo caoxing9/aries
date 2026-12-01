@@ -75,8 +75,8 @@ class Plugin(unittest.TestCase):
     def setUp(self):
         Feishu.calls = []
         self.data = tempfile.mkdtemp()
-        self.env = dict(os.environ, SOPHON_PLUGIN_DATA=self.data, FEISHU_OPEN_BASE="http://127.0.0.1:%d" % self.server.server_port,
-                        SOPHON_PARAM_APP_ID="cli_app", SOPHON_PARAM_APP_SECRET="s3cret")
+        self.env = dict(os.environ, ARIES_PLUGIN_DATA=self.data, FEISHU_OPEN_BASE="http://127.0.0.1:%d" % self.server.server_port,
+                        ARIES_PARAM_APP_ID="cli_app", ARIES_PARAM_APP_SECRET="s3cret")
 
     def sign_in(self, expires_in=7200):
         user = {"access_token": "access-2" if expires_in > 300 else "access-1", "refresh_token": "refresh-1",

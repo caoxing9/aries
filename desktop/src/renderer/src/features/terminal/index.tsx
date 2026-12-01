@@ -5,7 +5,7 @@
 
 import { Folder, LoaderCircle, SquareTerminal } from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
-import type { Workspace } from '@sophon/core/model'
+import type { Workspace } from '@aries/core/model'
 import { registerCommands, registerPanel } from '@/lib/registry'
 import { useApp } from '@/store/app'
 import { openPanel, togglePanel, useLayout } from '@/store/layout'

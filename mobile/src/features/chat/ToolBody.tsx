@@ -5,7 +5,7 @@
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
 import { Pressable, ScrollView, Text, View } from 'react-native'
-import type { Item } from '@sophon/core/timeline'
+import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'

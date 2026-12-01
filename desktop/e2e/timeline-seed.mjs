@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 /** A client of the service at `serviceHome`: `request(type, body)`. */
 export function serviceClient(serviceHome) {
   return async function request(type, body = {}, timeout = 60_000) {
-    const pid = JSON.parse(readFileSync(`${serviceHome}/sophon.pid`, 'utf8'))
+    const pid = JSON.parse(readFileSync(`${serviceHome}/aries.pid`, 'utf8'))
     const token = readFileSync(`${serviceHome}/local-credential`, 'utf8').trim()
     const ws = new WebSocket(`ws://${pid.listen}/ws`)
     const requestId = crypto.randomUUID()

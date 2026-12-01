@@ -10,7 +10,7 @@ import { seed } from './timeline-seed.mjs'
 
 for (const lang of ['en', 'zh']) {
   const zh = lang === 'zh'
-  const t = await launch({ env: { SOPHON_LANG: lang } })
+  const t = await launch({ env: { ARIES_LANG: lang } })
   const { page } = t
   let n = 0
   const shot = (name) => t.shot(`parity-timeline-${lang}-${String(++n).padStart(2, '0')}-${name}`)

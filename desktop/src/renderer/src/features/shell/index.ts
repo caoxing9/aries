@@ -1,10 +1,10 @@
 // The app as a Mac app: the menu bar's commands, system notifications and
-// the Dock's badge, the appearance, `sophon://` links, and the translucent
+// the Dock's badge, the appearance, `aries://` links, and the translucent
 // sidebar. The main process's half is in `src/main/`.
 
 import './serviceUpgrade'
 import './frame'
-import { alertsBetween, notificationText, waitingCount } from '@sophon/core/attention'
+import { alertsBetween, notificationText, waitingCount } from '@aries/core/attention'
 import { registerCommands, useRegistry } from '@/lib/registry'
 import {
   addProject,
@@ -20,7 +20,7 @@ import { toggleSidebar } from '@/store/layout'
 import { useSettings } from '@/store/settings'
 import { goBack, goForward, startShell } from '@/store/shell'
 
-const bridge = typeof window !== 'undefined' ? window.sophon : undefined
+const bridge = typeof window !== 'undefined' ? window.aries : undefined
 
 registerCommands([
   { id: 'sidebar.toggle', label: 'Toggle Sidebar', group: 'View', shortcut: '⌘B', run: toggleSidebar },
@@ -65,7 +65,7 @@ export function runCommand(id: string): boolean {
   return true
 }
 
-/** `sophon://agent/<id>` and `sophon://workspace/<id>` open what they name; other links are other features'. */
+/** `aries://agent/<id>` and `aries://workspace/<id>` open what they name; other links are other features'. */
 function openLink(url: string): void {
   let parsed: URL
   try {
@@ -118,7 +118,7 @@ if (bridge?.onMenu) {
             ? (settings.notifyApproval ?? settings.notifyOnAttention)
             : settings.notifyOnAttention
       if (!wanted) continue
-      // A finished turn, unless always: only while Sophon is not in front. An approval: unless it is on screen.
+      // A finished turn, unless always: only while Aries is not in front. An approval: unless it is on screen.
       if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && document.hasFocus()) continue
       if (approval && document.hasFocus() && openAgentId() === alert.agent.id) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined

@@ -245,7 +245,7 @@ export class Handshake {
 }
 
 /**
- * The responder's half: Sophon's LAN bridge answers devices itself, with
+ * The responder's half: Aries's LAN bridge answers devices itself, with
  * its own static key. Throws when `helloText` is not a protected hello.
  */
 export function respond(privateKey: Uint8Array, helloText: string): Channel & { ready: string } {

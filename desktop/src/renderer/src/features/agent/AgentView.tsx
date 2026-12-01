@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning } from '@sophon/core/model'
+import { type Agent, isRunning } from '@aries/core/model'
 import { createAgent, type NewAgentChoice, onConnected, rememberChoice, setDraft, stopAgent, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { FindBar } from '../conversation/Find'
-import { FIND_EVENT } from '@sophon/core/conversation'
+import { FIND_EVENT } from '@aries/core/conversation'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { TurnRail } from '../conversation/Outline'
 import { ComposerNotes } from '../timeline/Notes'
@@ -26,7 +26,7 @@ import type { Outgoing } from '../composer/doc'
 import { viewOf } from '../composer/editor'
 import { takeHandoff } from '../composer/handoff'
 import { McpDialog } from '../composer/Mcp'
-import { native } from '@sophon/core/slash'
+import { native } from '@aries/core/slash'
 import { Timeline } from '../timeline/Timeline'
 import { Composer, ComposerHint } from './Composer'
 import { PermissionCard } from './PermissionCard'
@@ -80,7 +80,7 @@ export function AgentView({ agent }: { agent: Agent }) {
     }
   }, [])
 
-  // One of Claude Code's interactive commands is Sophon's to do; the
+  // One of Claude Code's interactive commands is Aries's to do; the
   // conversations mentioned go with their words after the message.
   const submit = (out: Outgoing): boolean => {
     const command = out.attachments.length ? null : native(out.message)

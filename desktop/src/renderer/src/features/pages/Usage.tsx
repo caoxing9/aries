@@ -74,7 +74,7 @@ interface UsageState {
   history: LimitHistory
 }
 
-const HISTORY = 'sophon.usageHistory'
+const HISTORY = 'aries.usageHistory'
 
 function loadHistory(): LimitHistory {
   try {
@@ -154,7 +154,7 @@ async function readLogs(): Promise<void> {
   if (useUsage.getState().reading) return
   useUsage.setState({ reading: true })
   try {
-    const report = reportFromJson(await window.sophon.usage.local())
+    const report = reportFromJson(await window.aries.usage.local())
     useUsage.setState(report ? { report } : {})
   } catch {
   } finally {
@@ -421,13 +421,13 @@ function WindowRow({ w, points }: { w: UsageWindow; points: Point[] }) {
 
 /** Claude Code's `/limit-reset`: a Terminal window on this Mac; elsewhere, said. */
 function openLimitReset(remote: boolean): void {
-  if (remote || window.sophon.platform !== 'darwin') {
+  if (remote || window.aries.platform !== 'darwin') {
     notify(tf('Run “claude /{}” in a terminal on the computer', 'limit-reset'))
     return
   }
   const { view, workspaces } = useApp.getState()
   const dir = view.kind === 'workspace' ? workspaces[view.workspaceId]?.directory : undefined
-  void window.sophon.runInTerminal(dir ? `cd '${dir.replace(/'/g, "'\\''")}' && claude /limit-reset` : 'cd ~ && claude /limit-reset')
+  void window.aries.runInTerminal(dir ? `cd '${dir.replace(/'/g, "'\\''")}' && claude /limit-reset` : 'cd ~ && claude /limit-reset')
 }
 
 function ResetLine({ icon, title, note, action }: { icon?: ReactNode; title: string; note?: string; action: ReactNode }) {

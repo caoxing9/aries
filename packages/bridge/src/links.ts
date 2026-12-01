@@ -1,9 +1,9 @@
 // Pairing links and relay offers, read and written as phones read and
 // write them:
 //
-// - a relay offer: `https://app.paseo.sh/#offer=<base64url JSON>` (Sophon's
-//   own: `sophon://relay/#offer=…`) or `relay://host:port/<serverId>?key=…`;
-// - Sophon's pairing link: `sophon://pair?lan=…&lanKey=…&token=…[&p2p=…]
+// - a relay offer: `https://app.paseo.sh/#offer=<base64url JSON>` (Aries's
+//   own: `aries://relay/#offer=…`) or `relay://host:port/<serverId>?key=…`;
+// - Aries's pairing link: `aries://pair?lan=…&lanKey=…&token=…[&p2p=…]
 //   [&p2pRelay=…][&name=…]#offer=…`: the LAN bridge first, the relay after.
 
 import { b64url, fromUtf8, unb64 as fromB64, utf8 } from './bytes'
@@ -119,7 +119,7 @@ export function parsePairingLink(input: string): PairingLink | null {
   const s = input.trim()
   const relay = parseRelayOffer(s)
   let query: string | null = null
-  for (const prefix of ['sophon://pair', 'victor://pair']) {
+  for (const prefix of ['aries://pair', 'victor://pair']) {
     if (s.startsWith(prefix)) {
       const rest = s.slice(prefix.length).replace(/^\/+/, '')
       if (rest.startsWith('?')) query = rest.slice(1).split('#')[0] ?? ''
@@ -172,7 +172,7 @@ export function formatPairingLink(
   name: string | null = null,
   p2p: { id: string; relay: string | null } | null = null,
 ): string {
-  let s = 'sophon://pair'
+  let s = 'aries://pair'
   const params: string[] = []
   if (lan) {
     params.push(`lan=${lan.addrs}&lanKey=${enc(b64(lan.key))}&token=${lan.token}`)
@@ -188,8 +188,8 @@ export function formatPairingLink(
   return s
 }
 
-/** The relay half of a pairing link: Paseo's offer format, Sophon's scheme. */
+/** The relay half of a pairing link: Paseo's offer format, Aries's scheme. */
 export function formatRelayOffer(serverId: string, publicKey: Uint8Array, endpoint: string, useTls: boolean): string {
   const offer = JSON.stringify({ v: 2, serverId, daemonPublicKeyB64: b64(publicKey), relay: { endpoint, useTls } })
-  return `sophon://relay/#offer=${b64url(utf8(offer))}`
+  return `aries://relay/#offer=${b64url(utf8(offer))}`
 }
