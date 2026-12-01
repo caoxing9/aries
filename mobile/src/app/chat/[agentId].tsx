@@ -5,7 +5,7 @@
 
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react-native'
 import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -16,6 +16,7 @@ import { agentsOfWorkspace } from '@aries/core/session'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
+import { ToLatest } from '@/features/chat/ToLatest'
 import { useToolDisplay } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer } from '@/features/chat/Composer'
@@ -168,6 +169,9 @@ export default function Chat() {
   const items = timeline?.items ?? NO_ITEMS
   const running = agent ? isRunning(agent) : false
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  const list = useRef<FlatList>(null)
+  // Scrolled back into the conversation (the list is upside down: its start is the latest): a way back down.
+  const [away, setAway] = useState(false)
   const display = useToolDisplay()
   const background = useCSSVariable('--color-background')
   // The list lifts with the keyboard as the composer does (by the keyboard's height less the home indicator's
@@ -260,8 +264,14 @@ export default function Chat() {
         </View>
       ) : (
         <FlatList
+          ref={list}
           inverted
           renderScrollComponent={renderScroll}
+          onScroll={(e) => {
+            const far = e.nativeEvent.contentOffset.y > 600
+            if (far !== away) setAway(far)
+          }}
+          scrollEventThrottle={64}
           data={rows}
           keyExtractor={rowKey}
           keyboardDismissMode="interactive"
@@ -276,6 +286,7 @@ export default function Chat() {
         />
       )}
       <KeyboardStickyView offset={{ opened: insets.bottom }}>
+        <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
         {agent.pending[0] && <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />}
         <Composer agent={agent} bottom={insets.bottom + 6} />
       </KeyboardStickyView>
