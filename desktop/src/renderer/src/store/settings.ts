@@ -23,6 +23,16 @@ export interface Settings {
   toolCalls: 'quiet' | 'stream'
   /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
   linkOpen: 'ask' | 'sophon' | 'system'
+  /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too (`src/awake.rs`). */
+  keepAwake: 'off' | 'on' | 'display'
+  /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
+  numberShortcuts: boolean
+  /** The interface's font family (`fontFamily`); empty, the system's. */
+  fontFamily: string
+  /** The font of code, terminals and numbers (`monoFontFamily`); empty, Menlo. */
+  monoFontFamily: string
+  /** The interface's base text size in points, 11 to 20 (`fontSize`). */
+  fontSize: number
 }
 
 const KEY = 'sophon.settings'
@@ -36,6 +46,11 @@ export const defaultSettings: Settings = {
   language: 'auto',
   toolCalls: 'quiet',
   linkOpen: 'ask',
+  keepAwake: 'on',
+  numberShortcuts: true,
+  fontFamily: '',
+  monoFontFamily: '',
+  fontSize: 14,
 }
 
 function load(): Settings {

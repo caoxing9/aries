@@ -20,11 +20,9 @@ for (const lang of ['en', 'zh']) {
     await fn()
     console.log(`ok (${((Date.now() - started) / 1000).toFixed(1)}s)`)
   }
-  // The conversations are tabs of one workspace here (a sidebar row each in the NSH app).
+  // A conversation, by its row in the sidebar (as the NSH app's).
   const open = async (title) => {
-    const tab = page.getByRole('button', { name: title, exact: true }).first()
-    if (!(await tab.isVisible().catch(() => false))) await page.getByText('proj-a', { exact: true }).nth(1).click()
-    await tab.click()
+    await page.getByTestId('sidebar').getByText(title, { exact: true }).first().click()
     await page.getByTestId('timeline').waitFor()
     await page.waitForTimeout(800)
   }
@@ -93,8 +91,9 @@ for (const lang of ['en', 'zh']) {
     })
 
     await step('the artifacts page', async () => {
-      // The panel's button is named by the shell (in either language).
-      await page.getByTitle(/^(Artifacts|产物)/).first().click()
+      // From the explorer's "+" (the browser is open in it already).
+      await page.getByRole('button', { name: zh ? '打开面板' : 'Open a panel' }).first().click()
+      await page.getByRole('menuitem', { name: zh ? '产物' : 'Artifacts' }).click()
       await page.getByTestId('artifacts-panel').waitFor()
       await page.waitForTimeout(1500)
       await shot('artifacts')

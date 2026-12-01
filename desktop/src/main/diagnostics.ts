@@ -8,6 +8,7 @@ import { arch, homedir, release } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { app, clipboard, ipcMain } from 'electron'
+import { appLogPath } from './frame'
 import { redact, TAIL_LINES, tail } from './logtail'
 import { serviceHome, serviceProgram } from './service'
 import { updateState } from './updates'
@@ -54,6 +55,9 @@ export async function collectDiagnostics(): Promise<string> {
     '',
     `--- ${log} (last ${TAIL_LINES} lines) ---`,
     existsSync(log) ? (tail(log) ?? '(could not be read)') : '(no log yet)',
+    '',
+    `--- ${appLogPath()} (last ${TAIL_LINES} lines) ---`,
+    existsSync(appLogPath()) ? (tail(appLogPath()) ?? '(could not be read)') : '(no log yet)',
   ]
   return redact(lines.join('\n'), token ? [token] : [], homedir())
 }

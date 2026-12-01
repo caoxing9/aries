@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import type { Agent, Project, Workspace } from './model'
+import { conversationTitle, groups, mostUrgent, rowStatus, sidebarEntries, workspaceEntry, workspaceTitle } from './sidebar'
+
+const agent = (over: Partial<Agent> = {}): Agent => ({
+  id: 'a1',
+  workspaceId: 'w1',
+  title: 'Fix the tests',
+  provider: 'claude',
+  cwd: '/p',
+  modes: [],
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  status: 'idle',
+  requiresAttention: false,
+  archived: false,
+  pinned: false,
+  pending: [],
+  lastUserMessageAt: '',
+  ...over,
+})
+
+const ws = (over: Partial<Workspace> = {}): Workspace => ({
+  id: 'w1',
+  projectId: 'p1',
+  projectName: 'proj',
+  projectRoot: '/p',
+  name: 'main',
+  directory: '/p',
+  kind: 'local_checkout',
+  status: '',
+  additions: 0,
+  deletions: 0,
+  activityAt: '2026-01-01T00:00:00Z',
+  pinned: false,
+  archiving: false,
+  scripts: [],
+  ...over,
+})
+
+const project = (over: Partial<Project> = {}): Project => ({ id: 'p1', name: 'proj', rootPath: '/p', kind: 'git', ...over })
+const by = <T extends { id: string }>(...xs: T[]) => Object.fromEntries(xs.map((x) => [x.id, x]))
+
+describe('rows', () => {
+  it('marks what a conversation asks of the user, most urgent first', () => {
+    expect(rowStatus(agent())).toBe('idle')
+    expect(rowStatus(agent({ status: 'running' }))).toBe('running')
+    expect(rowStatus(agent({ requiresAttention: true }))).toBe('done')
+    expect(rowStatus(agent({ requiresAttention: true, status: 'error' }))).toBe('failed')
+    expect(rowStatus(agent({ requiresAttention: true, attentionReason: 'needs_input' }))).toBe('needs-you')
+    expect(mostUrgent(['done', 'running', 'idle'])).toBe('running')
+    expect(mostUrgent([])).toBe('idle')
+  })
+
+  it("names a conversation by its first line, a given name kept", () => {
+    expect(conversationTitle(agent({ title: '\n  Fix   the [shot.png] login\nmore' }))).toBe('Fix the login')
+    expect(conversationTitle(agent({ title: 'Given\nname', named: true }))).toBe('Given\nname')
+  })
+
+  it("shows a workspace's conversations as rows when it has several, none for a bare project folder", () => {
+    const w = ws()
+    expect(workspaceEntry(w, {})).toEqual({ kind: 'none' })
+    expect(workspaceEntry(w, {}, 'w1').kind).toBe('workspace')
+    const one = by(agent())
+    expect(workspaceEntry(w, one).kind).toBe('workspace')
+    const two = by(agent(), agent({ id: 'a2', createdAt: '2026-02-01T00:00:00Z' }))
+    const entry = workspaceEntry(w, two)
+    expect(entry.kind === 'conversations' && entry.agents.map((a) => a.id)).toEqual(['a2', 'a1'])
+    // All pinned on their own: they are under Pinned, and the workspace has no row.
+    expect(workspaceEntry(w, by(agent({ pinned: true })))).toEqual({ kind: 'none' })
+    expect(workspaceTitle(w, two)).toBe('Fix the tests')
+  })
+
+  it('groups the pinned first, then projects by activity or as dragged', () => {
+    const lists = {
+      projects: by(project(), project({ id: 'p2', name: 'other', rootPath: '/o' })),
+      workspaces: by(
+        ws({ id: 'w1', directory: '/p/tree', activityAt: '2026-01-02T00:00:00Z' }),
+        ws({ id: 'w2', projectId: 'p2', projectRoot: '/o', directory: '/o/x', activityAt: '2026-01-03T00:00:00Z', pinned: true }),
+        ws({ id: 'w3', projectId: 'p2', projectRoot: '/o', directory: '/o/y', activityAt: '2026-01-04T00:00:00Z' }),
+      ),
+      agents: by(agent({ id: 'a1', workspaceId: 'w1' }), agent({ id: 'a2', workspaceId: 'w2' }), agent({ id: 'a3', workspaceId: 'w3' })),
+      order: [],
+    }
+    const g = groups(lists)
+    expect(g.map((x) => x.project?.id ?? 'pinned')).toEqual(['pinned', 'p2', 'p1'])
+    expect(g[0].workspaces.map((w) => w.id)).toEqual(['w2'])
+    expect(groups({ ...lists, order: ['p1', 'p2'] }).map((x) => x.project?.id ?? 'pinned')).toEqual(['pinned', 'p1', 'p2'])
+    expect(sidebarEntries(lists, [])).toEqual([
+      { kind: 'workspace', workspaceId: 'w2' },
+      { kind: 'workspace', workspaceId: 'w3' },
+      { kind: 'workspace', workspaceId: 'w1' },
+    ])
+    expect(sidebarEntries(lists, ['pinned', 'p2'])).toEqual([{ kind: 'workspace', workspaceId: 'w1' }])
+  })
+
+  it("leaves a schedule's runs out unless open", () => {
+    const lists = {
+      projects: by(project()),
+      workspaces: by(ws({ directory: '/p/run' })),
+      agents: by(agent({ scheduled: true })),
+      order: [],
+    }
+    expect(groups(lists)[0].workspaces).toEqual([])
+    expect(groups({ ...lists, open: 'w1' })[0].workspaces.map((w) => w.id)).toEqual(['w1'])
+  })
+})

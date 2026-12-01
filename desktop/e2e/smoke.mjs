@@ -13,7 +13,7 @@ try {
   // The mode that asks before each tool.
   await page.locator('main').getByRole('button', { name: /Auto mode|Always Ask/ }).first().click()
   await page.getByRole('menuitem', { name: /Always Ask/ }).click()
-  const box = page.getByPlaceholder('Describe the task…')
+  const box = page.getByPlaceholder('What should the agent do?')
   await box.fill('Create a notes file here, then list the files.')
   await box.press('Enter')
 
