@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { branchChoices, checksSummary, commitsOf, gitStatusOf, numstatOf, prIsOpen, prTone, pullRequestOf, scriptsOf } from './git'
+import { branchChoices, checksSummary, gitStatusOf, prIsOpen, prTone, pullRequestOf, scriptsOf } from './git'
 
 describe('gitStatusOf', () => {
   it('reads the service status', () => {
@@ -52,20 +52,6 @@ describe('pullRequestOf', () => {
     expect(prIsOpen(pullRequestOf({ status: { state: 'MERGED' } }))).toBe(false)
     expect(prTone(pullRequestOf({ status: { state: 'OPEN', isDraft: true } })!)).toBe('draft')
     expect(checksSummary([])).toBeNull()
-  })
-})
-
-describe('commits', () => {
-  it('reads the list', () => {
-    const [c] = commitsOf({ commits: [{ sha: 'abcdef1234', shortSha: 'abcdef1', subject: 's', authorName: 'me', authorDate: '2026-01-01T00:00:00Z' }, {}] })
-    expect(c).toMatchObject({ sha: 'abcdef1234', short: 'abcdef1', subject: 's', author: 'me', files: undefined })
-  })
-  it('reads numstat with binary files and tabs in names', () => {
-    expect(numstatOf('3\t1\tsrc/a.ts\0-\t-\timg.png\0' + '0\t2\ta\tb.txt\0')).toEqual([
-      { path: 'src/a.ts', additions: 3, deletions: 1, binary: false },
-      { path: 'img.png', additions: 0, deletions: 0, binary: true },
-      { path: 'a\tb.txt', additions: 0, deletions: 2, binary: false },
-    ])
   })
 })
 

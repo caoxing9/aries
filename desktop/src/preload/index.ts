@@ -116,9 +116,6 @@ const bridge: SophonBridge = {
   carriedServiceVersion: () => ipcRenderer.invoke('service:carriedVersion'),
   stopServiceForUpgrade: () => ipcRenderer.invoke('service:stopForUpgrade'),
   saveDownload: (name, data) => ipcRenderer.invoke('files:saveDownload', name, data),
-  review: {
-    commitFiles: (cwd, sha) => ipcRenderer.invoke('review:commitFiles', cwd, sha),
-  },
   github: (op) => ipcRenderer.invoke('github:run', op),
   claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
   claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),

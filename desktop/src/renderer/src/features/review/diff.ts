@@ -230,6 +230,104 @@ export function splitPath(path: string): { name: string; dir: string } {
 }
 
 // ---------------------------------------------------------------------------
+// Words changed within a line
+
+/** A span of a line's characters: [from, to). */
+export type Span = [number, number]
+
+const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu
+
+/**
+ * What changed between a removed line and the added line beside it, word by
+ * word (the longest common run of words kept): the spans of `a` gone and of
+ * `b` new. Nothing when the lines share too little to say (all of it
+ * changed) or are too long to compare.
+ */
+export function wordSpans(a: string, b: string): [Span[], Span[]] {
+  const ta = a.match(TOKEN) ?? []
+  const tb = b.match(TOKEN) ?? []
+  if (!ta.length || !tb.length || ta.length * tb.length > 160_000) return [[], []]
+  // LCS table, from the end.
+  const n = ta.length
+  const m = tb.length
+  const table: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      table[i][j] = ta[i] === tb[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
+    }
+  }
+  const keptA = new Array<boolean>(n).fill(false)
+  const keptB = new Array<boolean>(m).fill(false)
+  let i = 0
+  let j = 0
+  while (i < n && j < m) {
+    if (ta[i] === tb[j]) {
+      keptA[i++] = true
+      keptB[j++] = true
+    } else if (table[i + 1][j] >= table[i][j + 1]) i++
+    else j++
+  }
+  const spans = (tokens: string[], kept: boolean[]): Span[] => {
+    const out: Span[] = []
+    let at = 0
+    tokens.forEach((tok, k) => {
+      const end = at + tok.length
+      if (!kept[k]) {
+        const last = out[out.length - 1]
+        if (last && last[1] === at) last[1] = end
+        else out.push([at, end])
+      }
+      at = end
+    })
+    // Blanks at a span's edges are not what changed.
+    return out
+      .map(([from, to]): Span => {
+        const text = tokens.join('')
+        while (from < to && /\s/.test(text[from])) from++
+        while (to > from && /\s/.test(text[to - 1])) to--
+        return [from, to]
+      })
+      .filter(([from, to]) => to > from)
+  }
+  const sa = spans(ta, keptA)
+  const sb = spans(tb, keptB)
+  const changed = (list: Span[], len: number) => list.reduce((t, [f, e]) => t + e - f, 0) / Math.max(1, len)
+  // Hardly anything in common: the whole line changed, nothing to point at.
+  if (changed(sa, a.length) > 0.7 && changed(sb, b.length) > 0.7) return [[], []]
+  return [sa, sb]
+}
+
+/**
+ * Each changed line's changed words, by `hunk:index`: within a change, the
+ * removed lines paired one for one with the added lines after them.
+ */
+export function wordMarks(file: DiffFile): Map<string, Span[]> {
+  const marks = new Map<string, Span[]>()
+  file.hunks.forEach((h, hi) => {
+    let removed: number[] = []
+    let added: number[] = []
+    const flush = () => {
+      for (let k = 0; k < Math.min(removed.length, added.length); k++) {
+        const [a, b] = wordSpans(h.lines[removed[k]].content, h.lines[added[k]].content)
+        if (a.length) marks.set(`${hi}:${removed[k]}`, a)
+        if (b.length) marks.set(`${hi}:${added[k]}`, b)
+      }
+      removed = []
+      added = []
+    }
+    h.lines.forEach((l, li) => {
+      if (l.kind === 'context') flush()
+      else if (l.kind === 'remove') {
+        if (added.length) flush()
+        removed.push(li)
+      } else added.push(li)
+    })
+    flush()
+  })
+  return marks
+}
+
+// ---------------------------------------------------------------------------
 // Review
 
 export interface LineComment {
@@ -255,8 +353,8 @@ export function rangeLabel(c: Pick<LineComment, 'start' | 'end'>): string {
  * "Review of `path`:" (or "the uncommitted changes" across files), each
  * comment a bullet with its lines, then the note.
  */
-export function reviewMessage(comments: LineComment[], note: string): string {
-  const paths = [...new Set(comments.map((c) => c.path))]
+export function reviewMessage(comments: LineComment[], note: string, path?: string | null): string {
+  const paths = comments.length ? [...new Set(comments.map((c) => c.path))] : path ? [path] : []
   const bullets = (list: LineComment[]) =>
     [...list]
       .sort((a, b) => a.start - b.start)

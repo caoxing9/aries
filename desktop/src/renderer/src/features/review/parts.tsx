@@ -1,65 +1,59 @@
-// Small pieces the review's views share.
+// Small pieces the review's views share, as the NSH app draws them.
 
-import { Columns2, Rows2 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Spinner as UISpinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
-import { updateSettings, useSettings } from '@/store/settings'
 
+/** `+12 −3` in the code font, green and red. */
 export function Stat({ additions, deletions, className }: { additions: number; deletions: number; className?: string }) {
   return (
-    <span className={cn('flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] tabular-nums', className)}>
+    <span className={cn('flex shrink-0 items-center gap-1.5 font-mono text-[12px] tabular-nums', className)}>
       <span className="text-success">+{additions}</span>
       <span className="text-destructive">−{deletions}</span>
     </span>
   )
 }
 
+/** An empty page's message, centered: a glyph on a soft disc, a title and a line under it (`explorer.rs` `empty_state`). */
 export function EmptyState({ icon, title, detail, children }: { icon: ReactNode; title: string; detail?: string; children?: ReactNode }) {
   return (
-    <Empty className="flex-1 gap-3 border-0 px-8 pb-12">
-      <EmptyHeader className="gap-1.5">
-        <EmptyMedia variant="icon">{icon}</EmptyMedia>
-        <EmptyTitle className="text-[13.5px]">{title}</EmptyTitle>
-        {detail && <EmptyDescription className="max-w-64 text-[12.5px]">{detail}</EmptyDescription>}
-      </EmptyHeader>
-      {children && <EmptyContent>{children}</EmptyContent>}
-    </Empty>
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-12 text-center">
+      <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground [&>svg]:size-5">{icon}</span>
+      <p className="text-[14px] font-semibold text-foreground">{title}</p>
+      {detail && <p className="text-[12px] leading-[19px] text-muted-foreground">{detail}</p>}
+      {children}
+    </div>
   )
 }
 
+/** A page still loading: a spinner where its content will be. */
 export function Spinner({ className }: { className?: string }) {
-  return <UISpinner className={cn('size-5 text-muted-foreground', className)} />
+  return (
+    <span
+      role="status"
+      className={cn('size-7 animate-spin rounded-full border-[2.5px] border-muted-foreground/25 border-t-muted-foreground', className)}
+    />
+  )
 }
 
-/** Unified or split, as the settings say: a setting of the app, not of one diff. */
-export function LayoutToggle() {
-  const layout = useSettings((s) => s.diffLayout)
+/** Two choices side by side, the one picked raised (the NSH app's `segmented`). */
+export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
-    <div className="flex h-7 items-center rounded-md bg-muted p-0.5">
-      {(
-        [
-          ['unified', 'Unified', <Rows2 key="u" />],
-          ['split', 'Split', <Columns2 key="s" />],
-        ] as const
-      ).map(([id, label, icon]) => (
+    <div className="flex h-8 items-center rounded-lg bg-muted p-0.5" role="radiogroup">
+      {options.map(([id, label]) => (
         <button
           key={id}
           type="button"
-          title={label}
-          aria-pressed={layout === id}
-          onClick={() => updateSettings({ diffLayout: id })}
+          role="radio"
+          aria-checked={value === id}
+          onClick={() => onChange(id)}
           className={cn(
-            'flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[12px] text-muted-foreground outline-none [&_svg]:size-3.5',
-            'hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40',
-            layout === id && 'bg-background text-foreground shadow-xs',
+            'flex h-7 items-center rounded-md px-2.5 text-[14px] text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+            value === id && 'bg-background font-medium text-foreground shadow-xs',
           )}
         >
-          {icon}
+          {label}
         </button>
       ))}
     </div>
   )
 }
-

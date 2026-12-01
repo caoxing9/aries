@@ -143,6 +143,27 @@ export function createMainWindow(): BrowserWindow {
     }
   })
 
+  // The Browser page's guest: sandboxed, no preload, no Node, web pages
+  // only; a page's new windows open in the default browser.
+  window.webContents.on('will-attach-webview', (event, prefs, params) => {
+    delete prefs.preload
+    prefs.nodeIntegration = false
+    prefs.nodeIntegrationInSubFrames = false
+    prefs.contextIsolation = true
+    prefs.sandbox = true
+    prefs.webSecurity = true
+    if (!/^(https?:|about:blank)/i.test(params.src ?? '')) event.preventDefault()
+  })
+  window.webContents.on('did-attach-webview', (_event, guest) => {
+    guest.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/.test(url)) void shell.openExternal(url)
+      return { action: 'deny' }
+    })
+    guest.on('will-navigate', (event, url) => {
+      if (!/^(https?:|about:blank)/i.test(url)) event.preventDefault()
+    })
+  })
+
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
     void window.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {

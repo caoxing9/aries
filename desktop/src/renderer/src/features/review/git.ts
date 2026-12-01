@@ -125,66 +125,6 @@ export function checksSummary(checks: Check[]): { tone: CheckTone; passed: numbe
   return { tone: failed ? 'fail' : pending ? 'pending' : 'pass', passed, failed, pending }
 }
 
-export interface CommitFile {
-  path: string
-  additions: number
-  deletions: number
-  binary?: boolean
-}
-
-export interface Commit {
-  sha: string
-  short: string
-  subject: string
-  author: string
-  date: string
-  pushed?: boolean
-  /** `undefined` until known: the service's list does not always say. */
-  files?: CommitFile[]
-}
-
-export function commitsOf(p: Json): Commit[] {
-  return (Array.isArray(p.commits) ? p.commits : [])
-    .map((c): Commit | null => {
-      const cj = c as Json
-      const sha = str(cj, 'sha')
-      if (!sha) return null
-      return {
-        sha,
-        short: str(cj, 'shortSha') || sha.slice(0, 7),
-        subject: str(cj, 'subject') ?? '',
-        author: str(cj, 'authorName') ?? '',
-        date: str(cj, 'authorDate') ?? '',
-        pushed: typeof cj.isOnRemote === 'boolean' ? cj.isOnRemote : undefined,
-        files: Array.isArray(cj.files)
-          ? cj.files
-              .map((f) => {
-                const fj = f as Json
-                const path = str(fj, 'path')
-                return path ? { path, additions: num(fj, 'additions') ?? 0, deletions: num(fj, 'deletions') ?? 0 } : null
-              })
-              .filter((f): f is CommitFile => !!f)
-          : undefined,
-      }
-    })
-    .filter((c): c is Commit => !!c)
-}
-
-/** `git diff-tree --numstat -z` output: `added\tremoved\tpath\0` each, `-` for binary counts. */
-export function numstatOf(text: string): CommitFile[] {
-  return text
-    .split('\0')
-    .filter(Boolean)
-    .map((row): CommitFile | null => {
-      const [a, d, ...rest] = row.split('\t')
-      const path = rest.join('\t').replace(/^\n+/, '')
-      if (!path) return null
-      const binary = a === '-' && d === '-'
-      return { path, additions: binary ? 0 : Number(a) || 0, deletions: binary ? 0 : Number(d) || 0, binary }
-    })
-    .filter((f): f is CommitFile => !!f)
-}
-
 export interface Script {
   name: string
   /** A long-running service (with health and a URL), not a one-off script. */

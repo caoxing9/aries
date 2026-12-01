@@ -16,6 +16,7 @@ import { toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
+import { TabStrip, useHasTabs, useWorkspacePane } from './tabs'
 
 /** Below this the window has no room for the explorer. */
 const EXPLORER_FITS = 900
@@ -82,10 +83,13 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
   const terminal = useRegistry((s) => s.panels.find((p) => p.placement === 'bottom'))
   const fits = useWindowWidth() >= EXPLORER_FITS
   const showExplorer = fits && explorerOpen
+  // A file or a diff, as tabs beside the conversation (`features/tabs`).
+  const pane = useWorkspacePane(workspace)
+  const hasTabs = useHasTabs(workspace)
 
   if (!workspace) return null
-  // The open conversation's name, as its row in the sidebar has it; the workspace's while none is open.
-  const title = !drafting && agent ? conversationTitle(agent) : workspace.name || workspace.branch || workspace.projectName
+  // The open conversation's name, as its row in the sidebar has it; the workspace's while none is open (or a file or diff shows).
+  const title = !drafting && agent && !pane ? conversationTitle(agent) : workspace.name || workspace.branch || workspace.projectName
 
   return (
     <div className="flex h-full min-w-0 flex-col" data-testid="workspace">
@@ -115,7 +119,8 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
             )}
           </header>
           <div className="flex min-h-0 flex-1 flex-col">
-            {drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />}
+            {hasTabs && <TabStrip workspace={workspace} agentId={agentId} drafting={drafting} />}
+            {pane ?? (drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />)}
           </div>
         </div>
         {showExplorer && <Explorer workspace={workspace} />}

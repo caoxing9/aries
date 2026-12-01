@@ -1,30 +1,15 @@
-import {
-  ChevronRight,
-  ChevronsDownUp,
-  CircleAlert,
-  ClipboardCopy,
-  Copy,
-  Download,
-  File,
-  FilePlus,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  FolderSearch,
-  LoaderCircle,
-  Pencil,
-  RefreshCw,
-  Trash2,
-} from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleAlert, Copy, Download, FileText, FolderOpen, Folder, FolderPlus, File as FileIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { ContextMenu as CM } from 'radix-ui'
 import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
-import { folderName, type Workspace } from '@/lib/model'
+import { t, tf } from '@/i18n'
+import type { Workspace } from '@/lib/model'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
+import { usePanes } from '../tabs/store'
 import { ConfirmDialog } from './ConfirmDialog'
-import { collapseAll, downloadFile, fileOp, loadDir, openFile, refreshTree, select, toggleDir, useFiles } from './files'
+import { downloadFile, fileOp, loadDir, openFile, select, toggleDir, useFiles } from './files'
 import { type Entry, flatten, nameProblem, parentOf, ROOT, type Row } from './paths'
 
 const EMPTY: string[] = []
@@ -32,12 +17,13 @@ const EMPTY: string[] = []
 /** What a name dialog is open for. */
 type Asking = { op: 'create-file' | 'create-dir'; dir: string } | { op: 'rename'; entry: Entry } | null
 
+/** A row of the tree's menu, as the NSH app's `menu_row`. */
 function MenuItem({ icon, children, onSelect, destructive }: { icon: ReactNode; children: ReactNode; onSelect: () => void; destructive?: boolean }) {
   return (
     <CM.Item
       onSelect={onSelect}
       className={cn(
-        'relative flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none select-none',
+        'relative flex h-8 items-center gap-2.5 rounded-lg px-2 text-[14px] outline-none select-none',
         'data-[highlighted]:bg-accent data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:text-muted-foreground',
         destructive && 'text-destructive [&_svg]:text-destructive',
       )}
@@ -48,13 +34,12 @@ function MenuItem({ icon, children, onSelect, destructive }: { icon: ReactNode; 
   )
 }
 
-const MenuSeparator = () => <CM.Separator className="-mx-1 my-1 h-px bg-border" />
+const MenuSeparator = () => <CM.Separator className="mx-1 my-1 h-px bg-border" />
 
 function TreeRow({
   row,
   selected,
   focusable,
-  loading,
   onPick,
   onKeyDown,
   onContextMenu,
@@ -63,13 +48,15 @@ function TreeRow({
   selected: boolean
   /** The row Tab lands on: the selected one, else the first. */
   focusable: boolean
-  loading: boolean
   onPick: () => void
   onKeyDown: (e: KeyboardEvent) => void
   onContextMenu: () => void
 }) {
   const { entry, depth, expanded } = row
-  const Icon = entry.isDir ? (expanded ? FolderOpen : Folder) : File
+  // As an editor's tree: a folder's chevron and its folder, a file's room
+  // for a chevron and its page, the names in one column whichever it is.
+  const Icon = entry.isDir ? (expanded ? FolderOpen : Folder) : FileText
+  const Chevron = expanded ? ChevronDown : ChevronRight
   return (
     <div
       role="treeitem"
@@ -83,32 +70,31 @@ function TreeRow({
       onContextMenu={onContextMenu}
       title={entry.path}
       className={cn(
-        'mx-1.5 flex h-7 items-center gap-1 rounded-md pr-2 text-[13px] outline-none',
-        'focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset',
-        selected ? 'bg-accent text-foreground' : 'text-foreground/85 hover:bg-accent/60',
+        'mx-2 flex h-7 items-center gap-1.5 rounded-lg pr-2 outline-none transition-colors',
+        'hover:bg-foreground/[0.06] focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset',
+        selected && 'bg-foreground/[0.06]',
       )}
-      style={{ paddingLeft: 6 + depth * 14 }}
+      style={{ paddingLeft: 8 + depth * 14 }}
     >
-      <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/80">
-        {entry.isDir &&
-          (loading ? (
-            <LoaderCircle className="size-3 animate-spin" />
-          ) : (
-            <ChevronRight className={cn('size-3.5 transition-transform duration-150', expanded && 'rotate-90')} />
-          ))}
+      <span className="flex shrink-0 items-center gap-1">
+        {entry.isDir ? <Chevron className="size-3 text-muted-foreground/60" /> : <span className="w-3" />}
+        <Icon className="size-[15px] text-muted-foreground" strokeWidth={1.75} />
       </span>
-      <Icon className={cn('size-4 shrink-0', entry.isDir ? 'text-primary/75' : 'text-muted-foreground')} />
-      <span className="ml-0.5 min-w-0 truncate">{entry.name}</span>
+      <span className="min-w-0 flex-1 truncate text-[14px]">{entry.name}</span>
     </div>
   )
 }
 
-/** The workspace's files as a tree: folders open in place, files open in a tab. */
+/** The workspace's files as a tree, the explorer's Files page: folders open in place, a file opens as a tab. */
 export function FileTree({ workspace }: { workspace: Workspace }) {
   const cwd = workspace.directory
   const listings = useFiles((s) => s.listings[cwd])
   const expanded = useFiles((s) => s.expanded[cwd] ?? EMPTY)
-  const selected = useFiles((s) => s.selected[cwd])
+  const picked = useFiles((s) => s.selected[cwd])
+  const shown = usePanes((s) => {
+    const pane = s.shown[cwd]
+    return pane?.kind === 'file' ? pane.path : undefined
+  })
   const list = useRef<HTMLDivElement>(null)
   const [target, setTarget] = useState<Entry | null>(null)
   const [asking, setAsking] = useState<Asking>(null)
@@ -187,7 +173,7 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
     if (!asking) return
     const problem = nameProblem(name)
     if (problem) {
-      notify(problem, 'error')
+      notify(t(problem), 'error')
       return
     }
     if (asking.op === 'rename') {
@@ -195,34 +181,15 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
     } else void fileOp(cwd, { op: asking.op, dir: asking.dir, name })
   }
 
-  const absolute = (entry: Entry) => `${cwd.replace(/\/+$/, '')}/${entry.path}`
-
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-0.5 pr-1.5 pl-3">
-        <span className="min-w-0 flex-1 truncate text-[11.5px] font-semibold tracking-wide text-muted-foreground uppercase" title={cwd}>
-          {folderName(cwd)}
-        </span>
-        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="New file" aria-label="New file" onClick={() => setAsking({ op: 'create-file', dir: dirFor(selectedEntry(rows, selected)) })}>
-          <FilePlus className="size-3.5" />
-        </Button>
-        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="New folder" aria-label="New folder" onClick={() => setAsking({ op: 'create-dir', dir: dirFor(selectedEntry(rows, selected)) })}>
-          <FolderPlus className="size-3.5" />
-        </Button>
-        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="Refresh" aria-label="Refresh" onClick={() => void refreshTree(cwd)}>
-          <RefreshCw className={cn('size-3.5', root?.loading && 'animate-spin')} />
-        </Button>
-        <Button variant="ghost" size="icon-xs" className="text-muted-foreground" title="Collapse folders" aria-label="Collapse folders" onClick={() => collapseAll(cwd)}>
-          <ChevronsDownUp className="size-3.5" />
-        </Button>
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col" data-panel-page="files">
       <CM.Root>
         <CM.Trigger asChild>
           <div
             ref={list}
             role="tree"
-            aria-label="Files"
-            className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-3"
+            aria-label={t('Files')}
+            className="scroll-thin min-h-0 flex-1 overflow-y-auto pt-1 pb-2"
             onContextMenu={(e) => {
               if (e.target === e.currentTarget) setTarget(null)
             }}
@@ -231,31 +198,24 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
               root?.error ? (
                 <div className="flex flex-col items-center gap-3 px-6 pt-16 text-center">
                   <CircleAlert className="size-5 text-destructive" />
-                  <p className="text-[12.5px] text-muted-foreground">{root.error}</p>
+                  <p className="text-[12px] text-muted-foreground">{root.error}</p>
                   <Button size="sm" variant="outline" onClick={() => void loadDir(cwd, ROOT)}>
                     <RefreshCw />
-                    Try again
+                    {t('Try again')}
                   </Button>
                 </div>
               ) : (
-                <div className="flex items-center justify-center gap-2 pt-16 text-[12.5px] text-muted-foreground">
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                  Loading files…
+                <div className="flex h-full items-center justify-center pb-12">
+                  <span className="size-7 animate-spin rounded-full border-[2.5px] border-muted-foreground/25 border-t-muted-foreground" />
                 </div>
               )
-            ) : rows.length === 0 ? (
-              <div className="flex flex-col items-center gap-1 px-6 pt-16 text-center">
-                <p className="text-[13px] font-medium">This folder is empty</p>
-                <p className="text-[12.5px] text-muted-foreground">Right-click to add a file or a folder.</p>
-              </div>
             ) : (
               rows.map((row, i) => (
                 <TreeRow
                   key={row.entry.path}
                   row={row}
-                  selected={row.entry.path === selected}
-                  focusable={row.entry.path === selected || (i === 0 && !rows.some((r) => r.entry.path === selected))}
-                  loading={row.entry.isDir && row.expanded && !!listings?.[row.entry.path]?.loading && !listings?.[row.entry.path]?.entries}
+                  selected={row.entry.path === shown}
+                  focusable={row.entry.path === picked || (i === 0 && !rows.some((r) => r.entry.path === picked))}
                   onPick={() => pick(row.entry)}
                   onKeyDown={(e) => onKeyDown(e, i)}
                   onContextMenu={() => {
@@ -268,44 +228,31 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
           </div>
         </CM.Trigger>
         <CM.Portal>
-          <CM.Content className="z-50 min-w-48 overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg">
-            <MenuItem icon={<FilePlus />} onSelect={() => setAsking({ op: 'create-file', dir: dirFor(target) })}>
-              New file…
+          <CM.Content className="z-50 min-w-[200px] overflow-hidden rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg">
+            <MenuItem icon={<FileIcon />} onSelect={() => setAsking({ op: 'create-file', dir: dirFor(target) })}>
+              {t('New file…')}
             </MenuItem>
             <MenuItem icon={<FolderPlus />} onSelect={() => setAsking({ op: 'create-dir', dir: dirFor(target) })}>
-              New folder…
+              {t('New folder…')}
             </MenuItem>
-            {target ? (
+            {target && (
               <>
                 <MenuSeparator />
                 <MenuItem icon={<Pencil />} onSelect={() => setAsking({ op: 'rename', entry: target })}>
-                  Rename…
+                  {t('Rename…')}
                 </MenuItem>
                 <MenuItem icon={<Copy />} onSelect={() => void fileOp(cwd, { op: 'duplicate', path: target.path })}>
-                  Duplicate
+                  {t('Duplicate')}
                 </MenuItem>
+                {/* A copy here, of a file only: the host's, which may be another computer. */}
                 {!target.isDir && (
                   <MenuItem icon={<Download />} onSelect={() => void downloadFile(cwd, target.path)}>
-                    Download…
+                    {t('Download…')}
                   </MenuItem>
                 )}
                 <MenuSeparator />
-                <MenuItem icon={<ClipboardCopy />} onSelect={() => void navigator.clipboard.writeText(target.path)}>
-                  Copy relative path
-                </MenuItem>
-                <MenuItem icon={<FolderSearch />} onSelect={() => void window.sophon.revealPath(absolute(target))}>
-                  Reveal in Finder
-                </MenuItem>
-                <MenuSeparator />
                 <MenuItem icon={<Trash2 />} destructive onSelect={() => setDeleting(target)}>
-                  Delete…
-                </MenuItem>
-              </>
-            ) : (
-              <>
-                <MenuSeparator />
-                <MenuItem icon={<RefreshCw />} onSelect={() => void refreshTree(cwd)}>
-                  Refresh
+                  {t('Delete')}
                 </MenuItem>
               </>
             )}
@@ -315,31 +262,23 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
       <PromptDialog
         open={!!asking}
         onOpenChange={(open) => !open && setAsking(null)}
-        title={
-          asking?.op === 'rename'
-            ? `Rename ${asking.entry.isDir ? 'folder' : 'file'}`
-            : `New ${asking?.op === 'create-dir' ? 'folder' : 'file'}${asking && asking.dir !== ROOT ? ` in ${asking.dir}` : ''}`
-        }
+        title={asking?.op === 'rename' ? t('Rename') : asking?.op === 'create-dir' ? t('New folder') : t('New file')}
         initial={asking?.op === 'rename' ? asking.entry.name : ''}
-        confirm={asking?.op === 'rename' ? 'Rename' : 'Create'}
+        confirm={t('Save')}
         onSubmit={submitName}
       />
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(open) => !open && setDeleting(null)}
-        title={`Delete “${deleting?.name ?? ''}”?`}
+        title={tf('Delete “{}”?', deleting?.name ?? '')}
         description={
           deleting?.isDir
-            ? 'The folder and everything in it are removed from the disk. This cannot be undone.'
-            : 'The file is removed from the disk. This cannot be undone.'
+            ? t('The folder and everything in it are removed from the disk. This cannot be undone.')
+            : t('The file is removed from the disk. This cannot be undone.')
         }
-        confirm="Delete"
+        confirm={t('Delete')}
         onConfirm={() => deleting && void fileOp(cwd, { op: 'delete', path: deleting.path })}
       />
     </div>
   )
-}
-
-function selectedEntry(rows: Row[], path: string | undefined): Entry | null {
-  return rows.find((r) => r.entry.path === path)?.entry ?? null
 }

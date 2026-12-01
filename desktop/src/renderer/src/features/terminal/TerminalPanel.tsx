@@ -3,6 +3,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { ChevronDown, CircleAlert, LoaderCircle, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
+import { t } from '@/i18n'
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Empty as UIEmpty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
@@ -38,12 +39,12 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     const el = host.current
     if (!el) return
     const t = new Terminal({
-      fontFamily: '"SF Mono", ui-monospace, Menlo, Monaco, monospace',
-      fontSize: 12,
-      lineHeight: 1.25,
-      cursorBlink: true,
-      cursorStyle: 'bar',
-      cursorWidth: 2,
+      // The NSH app's: 13 pt in the code font, 18 pt lines, a block cursor.
+      fontFamily: 'Menlo, "SF Mono", ui-monospace, Monaco, monospace',
+      fontSize: 13,
+      lineHeight: 18 / 13,
+      cursorBlink: false,
+      cursorStyle: 'block',
       scrollback: 5000,
       allowTransparency: false,
       macOptionClickForcesSelection: true,
@@ -109,7 +110,7 @@ function Screen({ id, active }: { id: string; active: boolean }) {
 
   return (
     <div
-      className={cn('absolute inset-0 py-1.5 pr-1 pl-3', !active && 'pointer-events-none invisible')}
+      className={cn('absolute inset-0 p-3', !active && 'pointer-events-none invisible')}
       data-terminal={id}
       aria-hidden={!active}
     >
@@ -118,11 +119,13 @@ function Screen({ id, active }: { id: string; active: boolean }) {
   )
 }
 
+/** A terminal in the panel's strip: its title, and × to end it. */
 function Tab({ cwd, terminal, active, onClose }: { cwd: string; terminal: TerminalInfo; active: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active])
+  const label = terminal.title ?? t(terminal.label)
   return (
     <div
       ref={ref}
@@ -138,28 +141,25 @@ function Tab({ cwd, terminal, active, onClose }: { cwd: string; terminal: Termin
       }}
       onAuxClick={(e) => e.button === 1 && onClose()}
       className={cn(
-        'group flex h-7 max-w-48 min-w-0 shrink-0 items-center gap-1.5 rounded-md pr-1 pl-2 text-[12.5px] outline-none',
-        'focus-visible:ring-2 focus-visible:ring-ring/40',
-        active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+        'flex h-[26px] max-w-[220px] min-w-0 shrink-0 items-center gap-1.5 rounded-md pr-1 pl-2 outline-none transition-colors',
+        'hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/40',
+        active && 'bg-foreground/[0.06]',
       )}
-      title={terminal.title ?? terminal.label}
+      title={label}
     >
-      <SquareTerminal className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{terminal.title ?? terminal.label}</span>
+      <SquareTerminal className="size-[13px] shrink-0 text-muted-foreground" />
+      <span className={cn('min-w-0 truncate text-[12px]', active ? 'text-foreground' : 'text-muted-foreground')}>{label}</span>
       <button
         type="button"
-        aria-label={`Close ${terminal.label}`}
-        title="Close terminal"
+        aria-label={t('Close terminal')}
+        title={t('Close terminal')}
         onClick={(e) => {
           e.stopPropagation()
           onClose()
         }}
-        className={cn(
-          'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground',
-          active ? 'opacity-70' : 'opacity-0 group-hover:opacity-70',
-        )}
+        className="flex size-[18px] shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/[0.08]"
       >
-        <X className="size-3" />
+        <X className="size-[11px]" />
       </button>
     </div>
   )
@@ -171,14 +171,14 @@ function Empty({ workspace, error }: { workspace: Workspace; error?: string }) {
     <UIEmpty className="h-full gap-3 px-6">
       <EmptyHeader className="gap-1.5">
         <EmptyMedia variant="icon">{error ? <CircleAlert className="text-destructive" /> : <SquareTerminal />}</EmptyMedia>
-        <EmptyTitle className="text-[13px]">{error ? 'Could not load the terminals' : 'No terminal open'}</EmptyTitle>
+        <EmptyTitle className="text-[13px]">{error ? t('Could not load the terminals') : t('No terminal open')}</EmptyTitle>
         <EmptyDescription className="text-[12.5px]">
-          {error ?? 'A shell in this workspace’s folder, kept running while you work elsewhere.'}
+          {error ?? t('A shell in this workspace’s folder, kept running while you work elsewhere.')}
         </EmptyDescription>
       </EmptyHeader>
       <Button size="sm" variant="outline" disabled={creating} onClick={() => void createTerminal(workspace)}>
         {creating ? <LoaderCircle className="animate-spin" /> : error ? <RefreshCw /> : <Plus />}
-        {error ? 'Try again' : 'New terminal'}
+        {error ? t('Try again') : t('New terminal')}
       </Button>
     </UIEmpty>
   )
@@ -214,28 +214,30 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
 
   return (
     <div className="flex h-full flex-col bg-background" data-panel="terminal">
-      <div className="flex h-9 shrink-0 items-center gap-1 px-2">
-        <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
-          {list?.map((t) => (
-            <Tab key={t.id} cwd={cwd} terminal={t} active={t.id === active} onClose={() => close(t.id)} />
+      <div className="flex h-[34px] shrink-0 items-center gap-1 border-b border-border/60 pr-2 pl-3">
+        <div role="tablist" aria-label={t('Terminal')} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+          {list?.map((term) => (
+            <Tab key={term.id} cwd={cwd} terminal={term} active={term.id === active} onClose={() => close(term.id)} />
           ))}
         </div>
-        <Button variant="ghost"
-          size="icon-xs"
+        <Button
+          variant="ghost"
+          size="icon-sm"
           className="text-muted-foreground"
-          title="New terminal (⌃⇧`)"
-          aria-label="New terminal"
+          title={t('New terminal  ⌃⇧`')}
+          aria-label={t('New terminal')}
           disabled={creating}
           onClick={() => void createTerminal(workspace)}
         >
-          {creating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+          {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
         </Button>
         <div className="flex-1" />
-        <Button variant="ghost"
-          size="icon-xs"
+        <Button
+          variant="ghost"
+          size="icon-sm"
           className="text-muted-foreground"
-          title="Hide terminal (⌘J)"
-          aria-label="Hide terminal"
+          title={t('Hide terminal  ⌃`')}
+          aria-label={t('Hide terminal')}
           onClick={() => useLayout.setState({ bottom: null })}
         >
           <ChevronDown className="size-4" />
@@ -245,19 +247,19 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
         {list === undefined ? (
           <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
             <LoaderCircle className="size-3.5 animate-spin" />
-            Loading terminals…
+            {t('Loading terminals…')}
           </div>
         ) : list.length === 0 ? (
           creating ? (
             <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
               <LoaderCircle className="size-3.5 animate-spin" />
-              Starting a shell…
+              {t('Starting a shell…')}
             </div>
           ) : (
             <Empty workspace={workspace} error={error} />
           )
         ) : (
-          list.map((t) => <Screen key={t.id} id={t.id} active={t.id === active} />)
+          list.map((term) => <Screen key={term.id} id={term.id} active={term.id === active} />)
         )}
       </div>
     </div>

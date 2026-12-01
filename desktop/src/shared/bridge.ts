@@ -161,8 +161,6 @@ export interface SophonBridge {
   carriedServiceVersion(): Promise<string | null>
   /** Stops this Mac's service the page is connected to, for the carried one to start. */
   stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
-  /** Code review: what the service does not answer. */
-  review: ReviewBridge
   /** Pull requests, through this computer's `gh` (`src/main/github.ts`). */
   github(op: GithubOp): Promise<GithubAnswer>
   /** Claude Code sessions running in the background on this Mac (`claude agents --json`). */
@@ -202,9 +200,4 @@ export interface UsageBridge {
   spaceLimits(): Promise<{ caps: Record<string, number>; spends: Record<string, { spent: number; cap: number }> }>
   /** Caps space `home` at `cap` USD a month; `null` lifts it. Measured again at once. */
   setSpaceCap(home: string, cap: number | null): Promise<void>
-}
-
-export interface ReviewBridge {
-  /** A commit's changed files, as `git diff-tree --numstat -z` prints them. */
-  commitFiles(cwd: string, sha: string): Promise<{ ok: true; numstat: string } | { ok: false; error: string }>
 }

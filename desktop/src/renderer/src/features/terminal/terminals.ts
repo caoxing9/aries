@@ -5,7 +5,8 @@
 
 import { create } from 'zustand'
 import type { Workspace } from '@/lib/model'
-import { client, failed, onConnected, onServiceEvent } from '@/store/app'
+import { tf } from '@/i18n'
+import { client, notify, onConnected, onServiceEvent } from '@/store/app'
 import { isTerminalFrame, TerminalFrames } from './frames'
 
 type Json = Record<string, unknown>
@@ -14,7 +15,7 @@ export const TERMINAL_PANEL = 'terminal'
 
 export interface TerminalInfo {
   id: string
-  /** Its tab's name: `Terminal 2`. */
+  /** Its name, as the service gives it (`Terminal`); the tab shows the shell's title once it has one. */
   label: string
   title?: string
 }
@@ -46,7 +47,6 @@ function setList(cwd: string, raw: unknown): void {
     const previous = s.lists[cwd] ?? []
     const ids = new Set(incoming.map((t) => t.id as string))
     const kept = previous.filter((t) => ids.has(t.id)).map((t) => ({ ...t }))
-    const used = new Set(kept.map((t) => Number(t.label.replace(/^\D+/, ''))))
     const next = [...kept]
     for (const t of incoming) {
       const id = t.id as string
@@ -56,11 +56,8 @@ function setList(cwd: string, raw: unknown): void {
         known.title = title
         continue
       }
-      // The lowest number free: closing Terminal 1 lets the next one be 1 again.
-      let n = 1
-      while (used.has(n)) n += 1
-      used.add(n)
-      next.push({ id, label: `Terminal ${n}`, title })
+      // As the NSH app names them: the service's name ("Terminal"), the shell's title once it gives one.
+      next.push({ id, label: typeof t.name === 'string' && t.name ? t.name : 'Terminal', title })
     }
     let active = s.active[cwd]
     if (!active || !ids.has(active)) {
@@ -104,7 +101,7 @@ export async function createTerminal(workspace: Workspace): Promise<void> {
       set((s) => ({ active: { ...s.active, [cwd]: id } }))
     }
   } catch (error) {
-    failed('Could not open a terminal')(error)
+    notify(tf('Could not open a terminal: {}', (error as Error).message), 'error')
   } finally {
     set((s) => ({ creating: { ...s.creating, [cwd]: false } }))
   }

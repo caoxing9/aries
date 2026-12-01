@@ -11,7 +11,6 @@ import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
 import { registerGithub } from './github'
-import { registerReview } from './review'
 import { registerFileScheme, registerTimeline } from './timeline'
 import { registerUpgrade } from './upgrade'
 import { registerComposer } from './composer'
@@ -74,7 +73,6 @@ function start(): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
   registerFiles()
-  registerReview()
   registerGithub()
   registerUpgrade()
   registerSettings()
