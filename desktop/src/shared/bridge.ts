@@ -61,6 +61,8 @@ export type CliInstall = { kind: 'claude-native' } | { kind: 'brew-cask'; name: 
 
 /** What Settings asks of the main process. */
 export interface SettingsBridge {
+  /** The font families installed on this Mac, and which are fixed-width. */
+  fonts(): Promise<{ name: string; fixed: boolean }[]>
   /** `fontFamily`, `monoFontFamily`, `fontSize` and `compact` of `~/.sophon/settings.json`. */
   file(): Promise<Record<string, unknown>>
   /** Sets those (`null`: takes one out); its other keys stay. */

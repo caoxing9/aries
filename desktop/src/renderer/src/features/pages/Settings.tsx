@@ -568,7 +568,8 @@ function FontsDialog({ mono, onClose }: { mono: boolean; onClose: () => void }) 
 
 /** The font families installed here, the fixed-width ones for code. */
 async function installedFonts(mono: boolean): Promise<string[]> {
-  const all = await fontFamilies().catch(() => [])
+  let all = await (window.sophon.settings?.fonts() ?? Promise.resolve([])).catch(() => [])
+  if (!all.length) all = await fontFamilies().catch(() => [])
   return all.filter((f) => !mono || f.fixed || isFixedWidth(f.name)).map((f) => f.name)
 }
 

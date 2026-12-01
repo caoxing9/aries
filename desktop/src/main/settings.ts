@@ -307,8 +307,30 @@ export function cliPatch(provider: string, unavailable: boolean, command: unknow
 }
 
 // ---------------------------------------------------------------------------
+// The fonts installed (AppKit's families, as the NSH app's `platform::fonts`)
+
+const FONTS_SCRIPT =
+  'ObjC.import("AppKit");' +
+  'const fams = $.NSFontManager.sharedFontManager.availableFontFamilies.js.map((x) => x.js).filter((f) => !f.startsWith("."));' +
+  'JSON.stringify(fams.map((f) => { const font = $.NSFont.fontWithNameSize(f, 12); return { name: f, fixed: !!(font && font.js && font.isFixedPitch) } }))'
+
+let fonts: Promise<{ name: string; fixed: boolean }[]> | null = null
+
+function fontFamilies(): Promise<{ name: string; fixed: boolean }[]> {
+  if (process.platform !== 'darwin') return Promise.resolve([])
+  fonts ??= run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FONTS_SCRIPT], process.env, 20_000)
+    .then((out) => JSON.parse(out) as { name: string; fixed: boolean }[])
+    .catch(() => {
+      fonts = null
+      return []
+    })
+  return fonts
+}
+
+// ---------------------------------------------------------------------------
 
 export function registerSettings(): void {
+  ipcMain.handle('settings:fonts', () => fontFamilies())
   ipcMain.handle('settings:file', () => readSettingsFile())
   ipcMain.handle('settings:writeFile', (_event, patch: unknown) => writeSettingsFile(patch))
   ipcMain.handle('settings:openFile', () => openSettingsFile())

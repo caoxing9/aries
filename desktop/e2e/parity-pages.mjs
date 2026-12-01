@@ -5,21 +5,28 @@
 // there, the language picker switches the page, and the settings take.
 //   npm run build && node e2e/parity-pages.mjs [en|zh]
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { launch } from './harness.mjs'
+
+// The page's own Chinese, from the tables it reads.
+const tables = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', 'i18n', 'zh')
+const ZH = Object.assign({}, ...readdirSync(tables).map((f) => JSON.parse(readFileSync(join(tables, f), 'utf8'))))
 
 async function run(lang) {
   const t = await launch({ width: 1200, height: 900, env: { SOPHON_LANG: lang } })
   const { page } = t
   const zh = lang === 'zh'
-  const tr = (en, cn) => (zh ? cn : en)
+  const tr = (en) => (zh ? (ZH[en] ?? en) : en)
   let n = 0
   const shot = (name) => t.shot(`parity-pages-${lang}-${String(n++).padStart(2, '0')}-${name}`)
   const main = page.locator('main')
   const scroller = main.locator('.overflow-y-auto').last()
   const toBottom = () => scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight))
   const see = (text) => main.getByText(text, { exact: true }).first().waitFor({ timeout: 10_000 })
-  const tab = async (en, cn) => {
-    await main.getByRole('button', { name: tr(en, cn), exact: true }).click()
+  const tab = async (en) => {
+    await main.getByRole('button', { name: tr(en), exact: true }).click()
     await page.waitForTimeout(400)
   }
   const dialog = page.getByRole('dialog')
@@ -30,7 +37,7 @@ async function run(lang) {
 
   try {
     await page.keyboard.press('Meta+,')
-    await see(tr('Sending', '发送'))
+    await see(tr('Sending'))
 
     // General
     for (const w of [
@@ -48,17 +55,17 @@ async function run(lang) {
     await toBottom()
     await shot('general-end')
     // The ⌘1–9 switch takes.
-    await main.getByRole('switch', { name: tr('Number shortcuts', '数字快捷键') }).click()
+    await main.getByRole('switch', { name: tr('Number shortcuts') }).click()
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.settings')).numberShortcuts), false)
-    await main.getByRole('switch', { name: tr('Number shortcuts', '数字快捷键') }).click()
+    await main.getByRole('switch', { name: tr('Number shortcuts') }).click()
     // Turn finished: never, only when unfocused, always.
-    await main.getByRole('button', { name: tr('Turn finished', '轮次结束') }).click()
+    await main.getByRole('button', { name: tr('Turn finished') }).click()
     await shot('turn-finished-menu')
-    await page.getByRole('menuitem', { name: tr('Always', '总是') }).click()
+    await page.getByRole('menuitem', { name: tr('Always') }).click()
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.settings')).notifyFinished), 'always')
 
     // Appearance
-    await tab('Appearance', '外观')
+    await tab('Appearance')
     for (const w of [
       ['Color theme', '颜色主题'],
       ['Accent color', '强调色'],
@@ -73,18 +80,18 @@ async function run(lang) {
     await toBottom()
     await shot('appearance-end')
     // A colour theme takes: the page's background follows it.
-    await main.getByRole('button', { name: tr('Color theme', '颜色主题') }).click()
+    await main.getByRole('button', { name: tr('Color theme') }).click()
     await shot('theme-menu')
-    await page.getByRole('menuitem', { name: tr('Midnight', '午夜') }).click()
+    await page.getByRole('menuitem', { name: tr('Midnight') }).click()
     await page.waitForTimeout(300)
     const accent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--primary').trim())
     assert.equal(accent, '#3b82f6', `the theme's accent, not ${accent}`)
     await shot('theme-midnight')
-    await main.getByRole('button', { name: tr('Color theme', '颜色主题') }).click()
-    await page.getByRole('menuitem', { name: tr('Ivory & Clay', '象牙与陶土') }).click()
+    await main.getByRole('button', { name: tr('Color theme') }).click()
+    await page.getByRole('menuitem', { name: tr('Ivory & Clay') }).click()
     // The fonts.
-    await main.getByRole('button', { name: tr('System font', '系统字体') }).click()
-    await dialog.getByText(tr("Default (the system's font)", '默认（系统字体）')).waitFor()
+    await main.getByRole('button', { name: tr('System font') }).click()
+    await dialog.getByText(tr("Default (the system's font)")).waitFor()
     await shot('fonts')
     await closeDialog()
     // The language picker switches the page.
@@ -96,79 +103,79 @@ async function run(lang) {
     await main.getByText(zh ? '语言' : 'Language', { exact: true }).first().waitFor()
 
     // Agents & models
-    await tab('Agents & models', 'Agent 与模型')
-    await see(tr('Coding agents', '编程 Agent'))
-    await see(tr('Default model', '默认模型'))
-    await see(tr('Text generation model', '文本生成模型'))
-    await main.getByRole('button', { name: tr('Add provider', '添加服务商') }).waitFor()
+    await tab('Agents & models')
+    await see(tr('Coding agents'))
+    await see(tr('Default model'))
+    await see(tr('Text generation model'))
+    await main.getByRole('button', { name: tr('Add provider') }).waitFor()
     await page.waitForTimeout(1500)
     await shot('agents')
     // A provider's details.
     await main.locator('button[aria-expanded]').first().click()
-    await see(tr('Account', '账户'))
+    await see(tr('Account'))
     await page.waitForTimeout(500)
     await shot('agent-open')
     await toBottom()
     await shot('agent-open-end')
     await main.locator('button[aria-expanded="true"]').first().click()
     // Adding a provider, step by step.
-    await main.getByRole('button', { name: tr('Add provider', '添加服务商') }).click()
-    await dialog.getByText(tr('Accounts', '账户')).first().waitFor()
-    await dialog.getByRole('button', { name: tr('Show more', '显示更多') }).click()
+    await main.getByRole('button', { name: tr('Add provider') }).click()
+    await dialog.getByText(tr('Accounts')).first().waitFor()
+    await dialog.getByRole('button', { name: tr('Show more') }).click()
     await shot('add-provider-1')
-    await dialog.getByRole('button', { name: tr('Next', '下一步') }).click()
-    await dialog.getByText(tr('Give it a name', '给它起个名字')).waitFor()
+    await dialog.getByRole('button', { name: tr('Next') }).click()
+    await dialog.getByText(tr('Give it a name')).waitFor()
     await shot('add-provider-2-claude')
-    await dialog.getByRole('button', { name: tr('Back', '返回') }).click()
+    await dialog.getByRole('button', { name: tr('Back') }).click()
     await dialog.getByText('Antigravity', { exact: true }).click()
-    await dialog.getByRole('button', { name: tr('Next', '下一步') }).click()
+    await dialog.getByRole('button', { name: tr('Next') }).click()
     await shot('add-provider-2-antigravity')
-    await dialog.getByRole('button', { name: tr('Back', '返回') }).click()
+    await dialog.getByRole('button', { name: tr('Back') }).click()
     await dialog.getByText('Z.AI (GLM)', { exact: true }).click()
-    await dialog.getByRole('button', { name: tr('Next', '下一步') }).click()
+    await dialog.getByRole('button', { name: tr('Next') }).click()
     await shot('add-provider-2-zai')
-    await dialog.getByRole('button', { name: tr('Back', '返回') }).click()
-    await dialog.getByText(tr('Custom endpoint', '自定义接口'), { exact: true }).click()
-    await dialog.getByRole('button', { name: tr('Next', '下一步') }).click()
+    await dialog.getByRole('button', { name: tr('Back') }).click()
+    await dialog.getByText(tr('Custom endpoint'), { exact: true }).click()
+    await dialog.getByRole('button', { name: tr('Next') }).click()
     await shot('add-provider-2-custom')
     await closeDialog()
     // The default model menu.
-    await main.getByRole('button', { name: tr('Default model', '默认模型') }).click()
+    await main.getByRole('button', { name: tr('Default model') }).click()
     await shot('default-model-menu')
     await page.keyboard.press('Escape')
 
     // Connections
-    await tab('Connections', '连接')
-    await see(tr('Service version', '服务版本'))
-    await see(tr('Run agents on this Mac', '在这台 Mac 上运行 Agent'))
-    await see(tr('Unpair every device', '取消所有设备配对'))
+    await tab('Connections')
+    await see(tr('Service version'))
+    await see(tr('Run agents on this Mac'))
+    await see(tr('Unpair every device'))
     await shot('connections')
     await toBottom()
     await shot('connections-end')
-    await main.getByRole('button', { name: tr('Pair…', '配对…') }).click()
-    await dialog.getByText(tr('Pair a device', '配对设备')).first().waitFor()
+    await main.getByRole('button', { name: tr('Pair…'), exact: true }).click()
+    await dialog.getByText(tr('Pair a device')).first().waitFor()
     await page.waitForTimeout(800)
     await shot('pair')
     await closeDialog()
-    await main.getByRole('button', { name: tr('New space…', '新建空间…') }).click()
+    await main.getByRole('button', { name: tr('New space…'), exact: true }).click()
     await shot('new-space')
     await closeDialog()
-    await main.getByRole('button', { name: tr('Unpair all…', '全部取消配对…') }).click()
+    await main.getByRole('button', { name: tr('Unpair all…'), exact: true }).click()
     await shot('unpair')
     await closeDialog()
 
     // Service
-    await tab('Service', '服务')
-    await see(tr('Extra system prompt', '额外系统提示词'))
+    await tab('Service')
+    await see(tr('Extra system prompt'))
     await shot('service')
     await toBottom()
-    await main.getByRole('button', { name: tr('Restart', '重启'), exact: true }).click()
+    await main.getByRole('button', { name: tr('Restart'), exact: true }).click()
     await shot('restart')
     await closeDialog()
 
     // Maintenance
-    await tab('Maintenance', '维护')
-    await see(tr('Copy diagnostics', '复制诊断信息'))
+    await tab('Maintenance')
+    await see(tr('Copy diagnostics'))
     await shot('maintenance')
 
     const errors = t.errors.filter((e) => !/ResizeObserver|favicon/.test(e))

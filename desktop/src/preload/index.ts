@@ -59,6 +59,7 @@ const hosts = {
 
 /** What Settings asks of the main process (`src/main/settings.ts`). */
 const settings = {
+  fonts: call('settings:fonts'),
   file: call('settings:file'),
   writeFile: call('settings:writeFile'),
   openFile: call('settings:openFile'),

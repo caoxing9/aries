@@ -86,7 +86,9 @@ type Json = Record<string, unknown>
 // ---------------------------------------------------------------------------
 // Marks
 
-const MARKS: Record<string, string> = { claude: claudeSvg, codex: codexSvg, antigravity: antigravitySvg, gemini: geminiSvg }
+// Without their `<title>`s and comments: the row's own words name it.
+const bare = (svg: string) => svg.replace(/<!--[\s\S]*?-->/g, '').replace(/<title>[\s\S]*?<\/title>/g, '')
+const MARKS: Record<string, string> = { claude: bare(claudeSvg), codex: bare(codexSvg), antigravity: bare(antigravitySvg), gemini: bare(geminiSvg) }
 
 /** An agent's mark (the model picker's): Claude's, Codex's, Antigravity's, Gemini's; a chip for others. */
 export function ProviderMark({ family, size = 16 }: { family: string; size?: number }) {
@@ -969,7 +971,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
           )
         })}
       </div>
-      <div className="scroll-thin -mx-1 flex max-h-[60vh] flex-col gap-3 overflow-y-auto px-1">
+      <div className="scroll-thin -mx-1 flex max-h-[60vh] flex-col gap-3 overflow-x-hidden overflow-y-auto px-1">
         {step === 0 && (
           <>
             <div className="text-[12px] font-medium text-muted-foreground">{t('Accounts')}</div>
@@ -1012,6 +1014,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
               <>
                 <Labelled label={t('How it signs in')} about={t('A Google account uses its subscription; an API key and Agent Platform are billed by use')}>
                   <Seg<AgyAuth>
+                    className="max-w-full [&>button]:px-2 [&>button]:text-[13px]"
                     value={agyAuth}
                     onChange={setAgyAuth}
                     options={AGY_AUTHS.map((a) => ({
