@@ -5,6 +5,7 @@ import 'react-native-get-random-values'
 import '../../global.css'
 
 import { Stack } from 'expo-router'
+import { StatusBar } from 'expo-status-bar'
 import * as SplashScreen from 'expo-splash-screen'
 import { useEffect } from 'react'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
@@ -56,6 +57,7 @@ export default function RootLayout() {
           <Stack.Screen name="hosts" options={{ presentation: 'formSheet', title: t('Computers'), sheetAllowedDetents: [0.5, 1], headerShown: true }} />
         </Stack>
         <NoticeView />
+        <StatusBar style="auto" />
       </KeyboardProvider>
     </GestureHandlerRootView>
   )

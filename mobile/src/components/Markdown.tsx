@@ -29,7 +29,7 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
       list: { bulletColor: c['muted-foreground'], markerColor: c['muted-foreground'], gapWidth: 8, marginLeft: 4 },
       blockquote: { borderColor: c.border, borderWidth: 3, gapWidth: 10 },
       code: { fontFamily: MONO, fontSize: 14 * k, color: c.foreground, backgroundColor: c.secondary, borderColor: c.border },
-      codeBlock: { fontFamily: MONO, backgroundColor: c.secondary, borderColor: c.border, borderWidth: 1, borderRadius: 12, padding: 12 },
+      codeBlock: { fontFamily: MONO, fontSize: 13 * k, lineHeight: 19 * k, color: c.foreground, backgroundColor: c.secondary, borderColor: c.border, borderWidth: 1, borderRadius: 12, padding: 12 },
       link: { color: c.primary, underline: false },
       table: {
         borderColor: c.border,
