@@ -878,8 +878,8 @@ function Checks({ repo, d, checks }: { repo: string; d: Detail; checks: CheckRow
 
 function Tab({ label, on, lead, onClick }: { label: string; on: boolean; lead?: ReactNode; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="flex h-9 flex-col justify-end rounded-lg hover:bg-accent/40">
-      <span className={cn('flex flex-1 items-center gap-1.5 px-0.5 text-[13px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')}>
+    <button type="button" onClick={onClick} className="group/tab flex h-9 flex-col justify-end rounded-sm">
+      <span className={cn('flex flex-1 items-center gap-1.5 px-0.5 text-[13px] font-medium', on ? 'text-foreground' : 'text-muted-foreground group-hover/tab:text-foreground')}>
         {label}
         {lead}
       </span>

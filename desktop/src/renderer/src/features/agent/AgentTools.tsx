@@ -41,7 +41,7 @@ export function AgentTools({ agent }: { agent: Agent }) {
           <button
             type="button"
             aria-label={t('More')}
-            className="flex size-[26px] shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-(--hl) data-[state=open]:bg-(--hl)"
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl) data-[state=open]:bg-(--hl)"
           >
             <MoreHorizontal className="size-4" />
           </button>

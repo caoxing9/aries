@@ -64,8 +64,8 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
     <div className="flex h-full flex-col">
       <div className="drag h-10 shrink-0" />
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-6" aria-label={t('Settings')}>
-          <div className="px-2 pb-3 text-[16px] font-medium">{t('Settings')}</div>
+        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-4" aria-label={t('Settings')}>
+          <div className="px-2 pb-3 text-[16px] leading-[27.5px] font-medium">{t('Settings')}</div>
           {TABS.map((x) => (
             <button
               key={x.id}
@@ -84,7 +84,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
           ))}
         </nav>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" key={tab}>
-          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-8 pb-8">
+          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-4 pb-8">
             <header className="flex flex-col gap-1.5">
               <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
               <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
@@ -449,7 +449,7 @@ function Appearance() {
               </Button>
               <button
                 type="button"
-                className="w-10 rounded-lg py-0.5 text-center font-mono text-[14px] hover:bg-accent"
+                className="flex h-7 w-10 items-center justify-center rounded-md font-mono text-[14px] hover:bg-accent"
                 aria-label={t('Back to the default size')}
                 onClick={() => updateSettings({ fontSize: 14 })}
               >

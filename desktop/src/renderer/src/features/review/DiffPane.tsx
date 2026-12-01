@@ -85,7 +85,7 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pt-1 pb-3" data-pane="diff">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-foreground/10 bg-popover/60">
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/70 pr-2 pl-4">
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/70 px-3">
           <FileDiff className="size-[15px] shrink-0 text-muted-foreground" />
           <span className="min-w-0 shrink truncate text-[14px] font-semibold">{name}</span>
           {dir && <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground/70">{dir}</span>}

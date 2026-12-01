@@ -47,7 +47,7 @@ function Shell({ on, onClick, title, children }: { on: boolean; onClick: () => v
         }
       }}
       className={cn(
-        'no-drag flex h-[30px] max-w-[220px] min-w-0 shrink items-center gap-[7px] rounded-full pr-3 pl-2.5 outline-none transition-colors',
+        'no-drag flex h-[30px] max-w-[220px] min-w-[96px] shrink items-center gap-[7px] rounded-full pr-3 pl-2.5 outline-none transition-colors',
         'hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/40 [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
         on && 'bg-primary/10 hover:bg-primary/10',
       )}

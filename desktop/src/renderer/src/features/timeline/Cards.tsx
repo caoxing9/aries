@@ -106,7 +106,7 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
       data-find-skip=""
       onClick={() => setFold(agentId, group.id, !group.open)}
       aria-expanded={group.open}
-      className="group/work -ml-2 flex h-7 w-[calc(100%+0.5rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
+      className="group/work -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
       <Icon className="size-3.5 shrink-0 text-(--fg-faint)" />
       <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground group-hover/work:text-foreground">{words}</span>
@@ -161,9 +161,9 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
   const added = list.reduce((a, f) => a + f.added, 0)
   const removed = list.reduce((a, f) => a + f.removed, 0)
   return (
-    <div data-find-skip="" className="mb-1 flex flex-col gap-0.5 rounded-2xl bg-background px-3 py-2 shadow-sm ring-1 ring-black/[0.03] select-none dark:ring-white/5">
+    <div data-find-skip="" className="mb-1 flex flex-col gap-0.5 rounded-xl bg-background px-3 py-2 shadow-sm ring-1 ring-black/[0.03] select-none dark:ring-white/5">
       <div className="flex h-7 items-center gap-2">
-        <FileDiff className="size-[15px] text-muted-foreground" />
+        <FileDiff className="size-3.5 text-muted-foreground" />
         <span className="text-[12px] font-semibold text-foreground">{plural(list.length, 'Changed 1 file', 'Changed {} files')}</span>
         <span className="flex-1" />
         <Counts added={added} removed={removed} />
@@ -233,7 +233,7 @@ function FileMenu({ path }: { path: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={t('More')} className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)">
+        <button type="button" aria-label={t('More')} className="-mr-1.5 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)">
           <MoreHorizontal className="size-[15px]" />
         </button>
       </DropdownMenuTrigger>
@@ -294,7 +294,7 @@ function MadePreview({ path }: { path: string }) {
   const dir = shortDir(path)
   const ext = extOf(name)
   return (
-    <div className="max-w-[520px] overflow-hidden rounded-xl border bg-background">
+    <div className="overflow-hidden rounded-xl border bg-background">
       <button
         type="button"
         aria-label={name}

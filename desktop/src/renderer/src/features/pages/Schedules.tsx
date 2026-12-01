@@ -632,7 +632,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const active = live?.status === 'active'
   const rule = <span className="h-4 w-px bg-border" />
   const head = (
-    <div className={cn(isEdit && 'border-b')}>
+    <div className={cn('scroll-thin overflow-y-hidden [scrollbar-gutter:stable]', isEdit && 'border-b')}>
       <div className="mx-auto flex w-full max-w-[820px] flex-col gap-3 px-6 pt-6">
         <div className="flex items-center gap-2">
           <input
@@ -680,7 +680,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground data-[state=open]:bg-accent [&_svg]:size-3.5"
+                  className="-ml-2 flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground data-[state=open]:bg-accent [&_svg]:size-3.5"
                 >
                   <Folder />
                   <span className="max-w-60 truncate">{path ? projectName(path) : t('Project')}</span>
@@ -805,7 +805,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             o.picked()
             setChoosing(false)
           }}
-          className="flex items-center gap-3 rounded-lg p-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="flex items-center gap-3 rounded-sm p-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <GlyphTile>{o.glyph}</GlyphTile>
           {optionWords(o.title, o.about)}
@@ -1126,9 +1126,9 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     <div className="flex min-h-0 flex-1 flex-col">
       {head}
       {/* Both are there and one has the room: what was typed in the settings is still there on coming back from the runs. */}
-      <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto', history && 'hidden')}>{settings}</div>
+      <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]', history && 'hidden')}>{settings}</div>
       {existing && (
-        <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto', !history && 'hidden')}>
+        <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]', !history && 'hidden')}>
           <div className="mx-auto w-full max-w-[820px] px-6 py-6">
             <Runs id={existing.id} skipped={live?.skipped ?? 0} />
           </div>
@@ -1313,7 +1313,7 @@ function SchedulesPage() {
     <div className="flex h-full">
       <div className="flex w-[300px] shrink-0 flex-col border-r">
         <div className="drag h-12 shrink-0" />
-        <div className="flex items-center gap-2 px-4 pt-1 pb-3">
+        <div className="flex items-center gap-2 px-5 pt-1 pb-3">
           <h1 className="flex-1 text-[18px] font-medium">{t('Automations')}</h1>
           <Button
             variant="ghost"
@@ -1326,7 +1326,7 @@ function SchedulesPage() {
             <Plus />
           </Button>
         </div>
-        <div className="px-3 pb-2">
+        <div className="px-2 pb-2">
           <Input className="h-[34px] text-[13px]" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('Filter automations')} />
         </div>
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-4">

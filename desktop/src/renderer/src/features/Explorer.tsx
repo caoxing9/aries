@@ -84,7 +84,7 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
           <Plus className="size-4" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent align="start" className="min-w-52">
         {panels.map((p) => (
           <DropdownMenuItem key={p.id} onSelect={() => showExplorerTab(p.id)}>
             <span className="flex [&>svg]:size-4">{p.icon}</span>
@@ -163,7 +163,7 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
   return (
     <div className="relative flex h-full flex-col bg-background" data-testid="explorer">
       {/* In the title bar's height, dragging the window: the panels opened, "+" for another, its own toggle. */}
-      <div className="drag flex shrink-0 items-center gap-0.5 px-2 pt-2 pb-1">
+      <div className="drag flex h-10 shrink-0 items-center gap-0.5 px-2">
         <div className="flex min-w-0 shrink items-center gap-0.5">
           {opened.map((p) => (
             <PanelTab key={p.id} panel={p} on={p.id === shown?.id} />

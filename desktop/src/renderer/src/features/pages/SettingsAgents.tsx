@@ -203,7 +203,7 @@ export function AgentsSection() {
           />
         )
       })}
-      <div className="flex items-center gap-2 border-t py-2 pr-3 pl-2">
+      <div className="flex items-center gap-2 border-t py-2 pr-3 pl-1.5">
         <Button variant="ghost" onClick={() => setAdding(true)}>
           <Plus />
           {t('Add provider')}
@@ -247,8 +247,8 @@ function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { prov
 
   return (
     <div className={cn('flex flex-col gap-3 p-4 [&+&]:border-t', open ? 'bg-muted/40' : 'bg-card')}>
-      <div className="flex items-start gap-3">
-        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left outline-none hover:bg-accent/40">
+      <div className="flex items-center gap-3">
+        <button type="button" onClick={onToggle} aria-expanded={open} className="-m-1.5 flex min-w-0 flex-1 items-start gap-3 rounded-lg p-1.5 text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring/40">
           <span className="relative flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted">
             <ProviderMark family={family} />
             {accent && <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card" style={{ background: accent }} />}

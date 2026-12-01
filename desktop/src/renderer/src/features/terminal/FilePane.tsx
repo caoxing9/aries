@@ -122,8 +122,8 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
         </Button>
       </div>
       {file.conflict && (
-        <div className="flex shrink-0 items-start gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12.5px]">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
+        <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12.5px]">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 self-start text-warning" />
           <span className="min-w-0 flex-1">{t('This file changed on disk since you opened it. Reload it to see the latest, or overwrite it with yours.')}</span>
           <Button size="sm" variant="outline" className="h-6 px-2" onClick={() => void reloadFile(cwd, path)}>
             {t('Reload')}

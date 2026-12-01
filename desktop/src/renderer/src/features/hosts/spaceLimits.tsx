@@ -96,15 +96,15 @@ export function SpaceCapDialog({ home, name, onClose }: { home: string; name: st
         </form>
         {error && <p className="text-[12px] text-destructive">{error}</p>}
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" className="h-9" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
           {current !== undefined && (
-            <Button variant="secondary" className="h-9" onClick={() => apply(null)}>
+            <Button variant="secondary" onClick={() => apply(null)}>
               {t('Remove limit')}
             </Button>
           )}
-          <Button className="h-9" onClick={save}>
+          <Button onClick={save}>
             {t('Save')}
           </Button>
         </div>

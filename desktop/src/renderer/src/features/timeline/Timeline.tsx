@@ -129,7 +129,9 @@ function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: st
 function QuoteWithCopy({ markdown, words }: { markdown: string; words: string }) {
   return (
     <div className="group/quote relative">
-      <Markdown text={markdown} />
+      <div className="pr-8">
+        <Markdown text={markdown} />
+      </div>
       <button
         type="button"
         aria-label={t('Copy quote')}

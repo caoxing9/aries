@@ -101,7 +101,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   {fits && <UsageSummary />}
                   {/* The open conversation's state and actions (the NSH app's `agent_tools`). */}
                   {agent && !drafting && <AgentTools agent={agent} />}
-                  <div className="no-drag flex items-center gap-1">
+                  <div className="no-drag flex items-center gap-1 empty:hidden">
                     <HeaderItems workspace={workspace} slot="actions" />
                   </div>
                   {terminal && (

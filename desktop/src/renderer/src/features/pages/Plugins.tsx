@@ -409,7 +409,7 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
               type="button"
               onClick={() => showPage('integrations')}
               aria-label={t('Open Integrations')}
-              className="flex items-center gap-1 self-start rounded-lg hover:bg-accent"
+              className="-mx-1.5 flex items-center gap-1 self-start rounded-lg px-1.5 py-0.5 hover:bg-accent"
             >
               <Small tone={needTone}>{words}</Small>
               <ChevronRight className="size-3 text-muted-foreground/60" />
@@ -536,7 +536,7 @@ function Sheet({ title, width = 420, onClose, children }: { title: ReactNode; wi
 function Actions({ onCancel, children }: { onCancel: () => void; children: ReactNode }) {
   return (
     <div className="flex justify-end gap-2">
-      <Button variant="secondary" className="h-9" onClick={onCancel}>
+      <Button variant="secondary" onClick={onCancel}>
         {t('Cancel')}
       </Button>
       {children}
@@ -551,7 +551,6 @@ function RemoveDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
       <Actions onCancel={onClose}>
         <Button
           variant="destructive"
-          className="h-9"
           onClick={() => {
             onClose()
             void ask('plugin/remove', { pluginId: plugin.id }, t('Could not remove the plugin'))
@@ -655,7 +654,6 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
         {plugin.params.some((x) => x.filled) && (
           <Button
             variant="ghost"
-            className="h-9"
             onClick={() => {
               onClose()
               void ask('plugin/export', { pluginId: plugin.id }, t("Could not copy the integration's settings"))
@@ -666,11 +664,10 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
           </Button>
         )}
         <div className="flex-1" />
-        <Button variant="secondary" className="h-9" onClick={onClose}>
+        <Button variant="secondary" onClick={onClose}>
           {t('Cancel')}
         </Button>
         <Button
-          className="h-9"
           disabled={!worth}
           onClick={() => {
             onClose()
@@ -745,7 +742,6 @@ function TakeInDialog({ file }: { file: HandedFile }) {
       {installs && <p className="text-[12px] leading-[18px] text-warning">{t('What it installs runs its scripts on that computer: add only what you trust')}</p>}
       <Actions onCancel={drop}>
         <Button
-          className="h-9"
           onClick={() => {
             close()
             void ask('plugin/install', { token: file.token }, t('Could not install what the file holds'), 300_000)
@@ -817,8 +813,8 @@ export function PluginChoicesDialog({
           </div>
         ) : (
           <div className="flex flex-col gap-0.5">
-            {listed && 'error' in listed && <div className="px-2 py-2 text-[12px] text-destructive">{listed.error}</div>}
-            {shown.length === 0 && <div className="px-2 py-2 text-[12px] text-muted-foreground">{t('Nothing matches')}</div>}
+            {listed && 'error' in listed && <div className="px-3 py-2 text-[12px] text-destructive">{listed.error}</div>}
+            {shown.length === 0 && <div className="px-3 py-2 text-[12px] text-muted-foreground">{t('Nothing matches')}</div>}
             {shown.map((c) => {
               const on = picked.includes(c.value)
               return (
@@ -826,7 +822,7 @@ export function PluginChoicesDialog({
                   key={c.value}
                   type="button"
                   onClick={() => setPicked(on ? picked.filter((v) => v !== c.value) : [...picked, c.value])}
-                  className="flex min-h-8 items-center gap-3 rounded-lg px-2 text-left hover:bg-accent"
+                  className="flex min-h-8 items-center gap-3 rounded-lg px-3 text-left hover:bg-accent"
                 >
                   <span className={cn('flex size-4 shrink-0 items-center justify-center rounded border', on ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
                     {on && <Check className="size-3" />}
@@ -841,11 +837,10 @@ export function PluginChoicesDialog({
       </div>
       <div className="flex items-center gap-2">
         <span className="flex-1 text-[12px] text-muted-foreground">{tf('{} picked', picked.length)}</span>
-        <Button variant="secondary" className="h-9" onClick={onClose}>
+        <Button variant="secondary" onClick={onClose}>
           {t('Cancel')}
         </Button>
         <Button
-          className="h-9"
           onClick={() => {
             onDone(picked.join(','))
             onClose()
@@ -885,11 +880,11 @@ function AddCard({ kind }: { kind: Kind }) {
           placeholder={ofPlugins ? t('A git address, or a folder') : t('Settings someone sent you, a git address, or a folder')}
           className="h-9 flex-1 text-[12px]"
         />
-        <Button type="submit" className="h-9" disabled={!source.trim() || adding}>
+        <Button type="submit" disabled={!source.trim() || adding}>
           {adding ? <Spinner className="size-4 text-primary-foreground" /> : <Download />}
           {t('Add')}
         </Button>
-        <Button type="button" variant="outline" className="h-9" onClick={() => fileInput.current?.click()}>
+        <Button type="button" variant="outline" onClick={() => fileInput.current?.click()}>
           <File />
           {t('Choose a file…')}
         </Button>

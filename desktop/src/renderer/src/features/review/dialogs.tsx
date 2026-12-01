@@ -112,7 +112,7 @@ function BranchDialog({ cwd }: { cwd: string }) {
               key={b}
               type="button"
               onClick={() => pick(b)}
-              className="flex h-8 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06]"
+              className="flex h-8 w-full shrink-0 items-center gap-2 rounded-lg px-3 text-left outline-none hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06]"
             >
               <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="truncate font-mono text-[14px]">{b}</span>

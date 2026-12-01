@@ -239,7 +239,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
 
 /** The chips under the composer: quiet until pointed at. */
 const CHIP =
-  'flex h-7 min-w-0 max-w-[220px] shrink items-center gap-1.5 rounded-md px-2 text-[13px] text-foreground/85 outline-none hover:bg-accent data-[state=open]:bg-accent'
+  'flex h-7 min-w-0 max-w-[220px] shrink items-center gap-1.5 rounded-full px-2 text-[13px] text-foreground/85 outline-none hover:bg-accent data-[state=open]:bg-accent'
 
 /** This computer, or the space or computer the app is connected to; another chosen from the menu. */
 function HostChip() {
