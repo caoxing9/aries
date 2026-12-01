@@ -93,7 +93,7 @@ export class ServiceClient {
       }
       const timer = setTimeout(() => {
         this.pending.delete(requestId)
-        reject(new ServiceError(`${type}`))
+        reject(new ServiceError(tf('{} timed out', type)))
       }, timeoutMs)
       this.pending.set(requestId, { resolve: resolve as (p: Json) => void, reject, timer })
       this.sendMessage({ ...body, type, requestId })
