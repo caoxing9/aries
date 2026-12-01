@@ -110,7 +110,7 @@ jobs:
   desktop-e2e:
     name: Desktop e2e
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: desktop
@@ -143,7 +143,7 @@ jobs:
       - run: npx electron-vite build
       - name: e2e
         run: |
-          for t in smoke conversation review terminal pages shell upgrade; do
+          for t in smoke conversation review terminal pages shell upgrade parity-frame parity-timeline parity-composer parity-pages parity-pages-automations parity-pages-plugins parity-pages-dialogs parity-explorer; do
             echo "::group::$t"
             node "e2e/$t.mjs"
             echo "::endgroup::"
