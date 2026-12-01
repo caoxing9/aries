@@ -10,33 +10,23 @@ import {
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
-import { archiveAgent, renameAgent, stopAgent, useApp } from '@/store/app'
+import { archiveAgent, renameAgent, stopAgent } from '@/store/app'
 import { FIND_EVENT } from '../conversation/lib'
 import { fork, useConversation } from '../conversation/store'
 import { toggleSubagentsShown, useTimelineUi } from '../timeline/store'
 
-/** An agent's state in a word, as the NSH app's `Status::label`. */
-function statusWord(agent: Agent): string {
-  if (agent.pending.length) return t('Needs input')
-  if (agent.status === 'running' || agent.status === 'initializing') return t('Running')
-  if (agent.status === 'error') return t('Failed')
-  return t('Idle')
-}
-
 /**
- * The open agent's state and actions in a row, at the end of the tab strip
- * (the NSH app's `agent_tools`): its provider and status, find, and its
- * menu (fork, rename, its sub-agents, stop, archive).
+ * The open agent's actions in a row, at the end of the tab strip (the NSH
+ * app's `agent_tools`): find, and its menu (fork, rename, its sub-agents,
+ * stop, archive). Not its provider and state in words, as Claude's: the
+ * model shows under the composer, the state on its row in the sidebar.
  */
 export function AgentTools({ agent }: { agent: Agent }) {
-  const provider = useApp((s) => s.providers.find((p) => p.id === agent.provider)?.label) ?? agent.provider
   const subs = useConversation((s) => s.subagents[agent.id]?.length ?? 0)
   const shown = useTimelineUi((s) => !!s.subagentsShown[agent.id])
   const [renaming, setRenaming] = useState(false)
   return (
     <div className="no-drag flex min-w-0 items-center gap-2" data-testid="agent-tools">
-      <span className="min-w-0 shrink truncate text-[12px] text-(--fg-faint)">{`${provider} · ${statusWord(agent)}`}</span>
-      <span className="w-1" />
       <button
         type="button"
         aria-label={t('Find in conversation')}
