@@ -489,9 +489,11 @@ export function turnStats(items: Item[], reply: number, zh: boolean): string {
 
 /** The files a turn made, each a path to open: one named relative to the conversation's folder, under it. */
 export function turnMade(items: Item[], start: number, end: number, cwd: string): string[] {
-  return made(items.slice(start, end)).map((p) =>
-    p.startsWith('/') || p.startsWith('~/') || !cwd ? p : `${cwd.replace(/\/+$/, '')}/${p}`,
+  const paths = made(items.slice(start, end)).map((p) =>
+    p.startsWith('/') || p.startsWith('~/') || !cwd ? p : `${cwd.replace(/\/+$/, '')}/${p.replace(/^\.\//, '')}`,
   )
+  // Each once: the call that wrote it names it in full, the reply often by its name alone.
+  return [...new Set(paths)]
 }
 
 /** The conversation's turns, for the rail beside it: each user message's row, first line, and how the reply begins. */

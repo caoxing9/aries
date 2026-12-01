@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Item } from '@/lib/timeline'
-import { changes, commandShown, describe as describeSummary, foldAs, made, rowKey, rowOf, shortPath, summarize, workChanges } from './fold'
+import { changes, commandShown, describe as describeSummary, foldAs, made, rowKey, rowOf, shortPath, summarize, turnMade, workChanges } from './fold'
 
 const tool = (id: string, kind: string, status: string, path: string, detail: Record<string, unknown> = {}): Item => ({
   kind: 'tool',
@@ -72,6 +72,12 @@ describe('fold (the NSH app\'s src/fold.rs)', () => {
     expect(workChanges(items).map((c) => c.path)).toEqual(['/w/make_chart.py', '/w/notes.md'])
     expect(keys(items, false)).toEqual(['0', 'w:a', '5', 'c:w:a', 'm:w:a'])
     expect(keys(items, true).some((k) => k.startsWith('m:'))).toBe(false)
+  })
+
+  it('lists a made file once when the call names it in full and the reply by its name', () => {
+    const items = [asked('write the report'), wrote('a', '/w/report.html'), said('Done: `report.html`.')]
+    expect(made(items)).toEqual(['/w/report.html', 'report.html'])
+    expect(turnMade(items, 0, items.length, '/w')).toEqual(['/w/report.html'])
   })
 
   it('counts by kind, files once, and says it as a sentence', () => {
