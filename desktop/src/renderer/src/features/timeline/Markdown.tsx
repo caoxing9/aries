@@ -102,7 +102,7 @@ export function FileChip({ path }: { path: string }) {
       title={`${folderOf(file)}  ·  ${t('⌘-click to show in Finder')}`}
       aria-label={t('Open')}
       onClick={(e) => openPath(path, e.metaKey)}
-      className="mx-0.5 inline-flex h-5 max-w-[320px] -translate-y-px items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-middle hover:bg-foreground/[0.08]"
+      className="mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-baseline hover:bg-foreground/[0.08]"
     >
       {dir ? (
         <Folder className="size-[13px] shrink-0 text-muted-foreground" />
@@ -116,7 +116,8 @@ export function FileChip({ path }: { path: string }) {
           {ext ? ext.toUpperCase().slice(0, 4) : 'FILE'}
         </span>
       )}
-      <span className="truncate text-[14px] font-medium text-foreground">{name}</span>
+      {/* The name sets the chip's baseline, so it sits on the sentence's line whatever the font (a middle alignment drifts with it). */}
+      <span className="self-baseline truncate text-[14px] leading-[18px] font-medium text-foreground">{name}</span>
     </button>
   )
 }

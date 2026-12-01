@@ -246,9 +246,15 @@ function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { prov
   }
 
   return (
-    <div className={cn('flex flex-col gap-3 p-4 [&+&]:border-t', open ? 'bg-muted/40' : 'bg-card')}>
-      <div className="flex items-center gap-3">
-        <button type="button" onClick={onToggle} aria-expanded={open} className="-m-1.5 flex min-w-0 flex-1 items-start gap-3 rounded-lg p-1.5 text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring/40">
+    <div className={cn('[&+&]:border-t', open ? 'bg-muted/40' : 'bg-card')}>
+      {/* The whole row is the target, edge to edge: the button's ::before covers it, the switch and the update arrow sit above. */}
+      <div className="relative flex items-center gap-3 p-4 transition-colors hover:bg-accent/40 has-[>button:focus-visible]:bg-accent/40">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-start gap-3 text-left outline-none before:absolute before:inset-0 before:content-['']"
+        >
           <span className="relative flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted">
             <ProviderMark family={family} />
             {accent && <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card" style={{ background: accent }} />}
@@ -263,7 +269,7 @@ function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { prov
                   tabIndex={0}
                   aria-label={tf('Update to {}', latest)}
                   title={tf('Update to {}', latest)}
-                  className="rounded-full p-0.5 text-primary hover:bg-accent"
+                  className="relative rounded-full p-0.5 text-primary hover:bg-accent"
                   onClick={(e) => {
                     e.stopPropagation()
                     void updateAgent(d.path!, [p.id])
@@ -284,9 +290,13 @@ function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { prov
             </span>
           </span>
         </button>
-        <Switch checked={on} onCheckedChange={(next) => void patchConfig(enablePatch(p.id, next), t('Could not save the setting'))} aria-label={tf('{} on', p.label)} />
+        <Switch className="relative" checked={on} onCheckedChange={(next) => void patchConfig(enablePatch(p.id, next), t('Could not save the setting'))} aria-label={tf('{} on', p.label)} />
       </div>
-      {open && <Details provider={p} diagnostic={d} config={config} family={family} gateway={gateway} latest={latest} update={update} />}
+      {open && (
+        <div className="-mt-1 px-4 pb-4">
+          <Details provider={p} diagnostic={d} config={config} family={family} gateway={gateway} latest={latest} update={update} />
+        </div>
+      )}
     </div>
   )
 }
