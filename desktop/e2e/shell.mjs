@@ -76,7 +76,7 @@ try {
   check(asked, `notified: "${asked?.title}" — ${asked?.body?.replace(/\n/g, ' / ')}`)
   check((await main(({ app }) => app.getBadgeCount())) === 1, 'the Dock badge counts the agent waiting')
 
-  // Back returns to the conversation; forward to the new workspace view (⌘[ and ⌘], as the NSH app has no buttons for them).
+  // Back returns to the conversation; forward to the new workspace view (⌘[ and ⌘]: there are no buttons for them).
   await send('menu', 'navigate.back')
   await page.getByRole('button', { name: /^Allow$/ }).first().waitFor({ timeout: 10_000 })
   check(true, 'Back returns to the conversation')

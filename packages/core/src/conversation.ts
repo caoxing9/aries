@@ -1,0 +1,378 @@
+// The conversation area's pure logic: what a `/` or `@` at the caret asks
+// for and what choosing a suggestion leaves in the text, a queue's moves,
+// the frames an upload is sent in, and the records read from the service
+// for sub-agents and background work. Kept free of React and the store so
+// it can be tested on its own.
+
+type Json = Record<string, unknown>
+
+const str = (v: unknown, key: string): string | undefined => {
+  const x = (v as Json | null)?.[key]
+  return typeof x === 'string' ? x : undefined
+}
+
+// ---------------------------------------------------------------------------
+// Suggestions: slash commands and @ mentions
+
+export interface Trigger {
+  kind: 'slash' | 'mention'
+  /** What is typed after the `/` or `@`. */
+  query: string
+  /** Where the `/` or `@` is, and where the query ends (the caret). */
+  from: number
+  to: number
+}
+
+/**
+ * What the text before the caret asks for, as the composer reads it:
+ * a `/command` the message starts with (no space in it yet), or the
+ * `@query` the caret ends (an `@` at the start or after white space).
+ */
+export function triggerAt(text: string, caret: number): Trigger | null {
+  const before = text.slice(0, caret)
+  if (before.startsWith('/') && !/\s/.test(before)) {
+    return { kind: 'slash', query: before.slice(1), from: 0, to: caret }
+  }
+  const m = /(^|\s)@([^\s@]*)$/.exec(before)
+  if (!m) return null
+  const from = caret - m[2].length - 1
+  return { kind: 'mention', query: m[2], from, to: caret }
+}
+
+/**
+ * The text with the trigger replaced by what was chosen, a space after it,
+ * and where the caret goes. A command replaces what was typed; a path
+ * becomes `@path` in place of its query.
+ */
+export function applyPick(text: string, trigger: Trigger, insert: string): { text: string; caret: number } {
+  const put = trigger.kind === 'slash' ? `/${insert} ` : `@${insert} `
+  const after = text.slice(trigger.to).replace(/^ /, '')
+  return { text: text.slice(0, trigger.from) + put + after, caret: trigger.from + put.length }
+}
+
+export interface SlashCommand {
+  name: string
+  description: string
+  hint: string
+  skill: boolean
+}
+
+export function commandsOf(payload: unknown): SlashCommand[] {
+  const list = (payload as Json | null)?.commands
+  if (!Array.isArray(list)) return []
+  return list
+    .map((c): SlashCommand | null => {
+      const name = str(c, 'name')
+      if (!name) return null
+      return {
+        name: name.replace(/^\//, ''),
+        description: str(c, 'description') ?? '',
+        hint: str(c, 'argumentHint') ?? '',
+        skill: str(c, 'kind') === 'skill',
+      }
+    })
+    .filter((c): c is SlashCommand => !!c)
+}
+
+/** The commands with no place here (Sophon's own window does what they do). */
+const HIDDEN = new Set(['vim', 'terminal-setup', 'ide', 'exit', 'quit', 'theme', 'statusline', 'output-style', 'upgrade'])
+
+/** The commands that start with the query, then those that contain it; at most `limit`. */
+export function filterCommands(list: SlashCommand[], query: string, limit = 50): SlashCommand[] {
+  const q = query.toLowerCase()
+  const shown = list.filter((c) => !HIDDEN.has(c.name.toLowerCase()))
+  const starts = shown.filter((c) => c.name.toLowerCase().startsWith(q))
+  const contains = q ? shown.filter((c) => !c.name.toLowerCase().startsWith(q) && c.name.toLowerCase().includes(q)) : []
+  return [...starts, ...contains].slice(0, limit)
+}
+
+/** The command a message is when it is one alone: `/name` and nothing else. */
+export function commandOf(text: string): string | null {
+  const m = /^\/([A-Za-z0-9:_-]+)$/.exec(text.trim())
+  return m ? m[1].toLowerCase() : null
+}
+
+export interface Suggestion {
+  path: string
+  directory: boolean
+}
+
+/** A `directory_suggestions_response`'s entries (`directories` from an older service). */
+export function suggestionsOf(payload: unknown): Suggestion[] {
+  const entries = (payload as Json | null)?.entries
+  if (Array.isArray(entries) && entries.length) {
+    return uniqueBy(
+      entries
+        .map((e): Suggestion | null => {
+          const path = str(e, 'path')
+          return path ? { path, directory: str(e, 'kind') === 'directory' } : null
+        })
+        .filter((e): e is Suggestion => !!e),
+      (e) => e.path,
+    )
+  }
+  const dirs = (payload as Json | null)?.directories
+  return Array.isArray(dirs) ? dirs.filter((d): d is string => typeof d === 'string').map((path) => ({ path, directory: true })) : []
+}
+
+/** A path as the project sees it: relative to its folder when inside it. */
+export function relativeTo(path: string, cwd: string): string {
+  const root = cwd.replace(/\/+$/, '')
+  if (root && (path === root || path.startsWith(`${root}/`))) return path.slice(root.length + 1) || '.'
+  return path
+}
+
+// ---------------------------------------------------------------------------
+// The queue: messages waiting for the turn to end
+
+export interface ImageInput {
+  /** The name it is sent under (`image.png`). */
+  name: string
+  mime: string
+  /** Base64, no `data:` prefix. */
+  data: string
+}
+
+export interface Queued {
+  id: string
+  text: string
+  images: ImageInput[]
+  /** Files already on the host (`file.upload.response`'s `file`). */
+  attachments: Json[]
+}
+
+/**
+ * A list with one entry per key, in the order each first came, the last
+ * word on each kept: what is rendered keyed by id must not hold one twice
+ * (a record listed twice by the service, a message queued twice).
+ */
+export function uniqueBy<T>(list: T[], key: (item: T) => string): T[] {
+  const at = new Map<string, number>()
+  const out: T[] = []
+  for (const item of list) {
+    const k = key(item)
+    const i = at.get(k)
+    if (i === undefined) {
+      at.set(k, out.length)
+      out.push(item)
+    } else out[i] = item
+  }
+  return out
+}
+
+/** The queue with `item` at its end; one already queued (by id) stays where it is. */
+export function enqueue(list: Queued[] | undefined, item: Queued): Queued[] {
+  return uniqueBy([...(list ?? []), item], (q) => q.id)
+}
+
+export function removeQueued(list: Queued[] | undefined, id: string): Queued[] {
+  return (list ?? []).filter((q) => q.id !== id)
+}
+
+/** The next to send and what is left after it. */
+export function takeNext(list: Queued[] | undefined): [Queued | undefined, Queued[]] {
+  const [next, ...rest] = list ?? []
+  return [next, rest]
+}
+
+/** Moves a queued message one place earlier (it goes sooner). */
+export function moveEarlier(list: Queued[] | undefined, id: string): Queued[] {
+  const out = (list ?? []).slice()
+  const i = out.findIndex((q) => q.id === id)
+  if (i > 0) [out[i - 1], out[i]] = [out[i], out[i - 1]]
+  return out
+}
+
+/**
+ * The text a message is sent with. The service wants some: one of
+ * pictures alone names them (`[image.png]`), which the agent reads as
+ * where they stand.
+ */
+export function textToSend(text: string, images: ImageInput[]): string {
+  const t = text.trim()
+  if (t || images.length === 0) return t
+  return images.map((i) => `[${i.name}]`).join(' ')
+}
+
+/** Whether a sent text is only the names of its pictures (its bubble then shows them alone). */
+export function onlyPictureNames(text: string, names: string[]): boolean {
+  return names.length > 0 && text.trim() === names.map((n) => `[${n}]`).join(' ')
+}
+
+// ---------------------------------------------------------------------------
+// Uploads: `file.upload.request`, then binary frames under its request id
+
+export const FILE_BEGIN = 0x10
+export const FILE_CHUNK = 0x11
+export const FILE_END = 0x12
+const CHUNK_BYTES = 128 * 1024
+/** What the service takes at most. */
+export const UPLOAD_LIMIT = 64 * 1024 * 1024
+
+/**
+ * The frames of a file: begin (`[op][idLen][id][metaLen u16][meta]`), its
+ * bytes in chunks of 128 KiB, end.
+ */
+export function fileFrames(
+  requestId: string,
+  name: string,
+  mime: string,
+  modifiedAt: string,
+  bytes: Uint8Array,
+): Uint8Array<ArrayBuffer>[] {
+  const id = new TextEncoder().encode(requestId)
+  const head = (op: number, extra: number): Uint8Array<ArrayBuffer> => {
+    const f = new Uint8Array(2 + id.length + extra)
+    f[0] = op
+    f[1] = id.length
+    f.set(id, 2)
+    return f
+  }
+  const meta = new TextEncoder().encode(
+    JSON.stringify({ mime, size: bytes.length, encoding: 'binary', modifiedAt, fileName: name }),
+  )
+  const begin = head(FILE_BEGIN, 2 + meta.length)
+  const at = 2 + id.length
+  begin[at] = (meta.length >> 8) & 0xff
+  begin[at + 1] = meta.length & 0xff
+  begin.set(meta, at + 2)
+  const frames = [begin]
+  for (let i = 0; i < bytes.length; i += CHUNK_BYTES) {
+    const chunk = bytes.subarray(i, Math.min(i + CHUNK_BYTES, bytes.length))
+    const f = head(FILE_CHUNK, chunk.length)
+    f.set(chunk, 2 + id.length)
+    frames.push(f)
+  }
+  frames.push(head(FILE_END, 0))
+  return frames
+}
+
+/** A file's name as the service takes it: no folders, at most 255 bytes. */
+export function uploadName(name: string): string {
+  const base = name.split(/[\\/]/).pop()?.trim() || 'file'
+  return base.length > 200 ? `${base.slice(0, 180)}…${base.slice(-16)}` : base
+}
+
+export const isImageMime = (mime: string): boolean => /^image\/(png|jpe?g|gif|webp)$/.test(mime)
+
+/** `1.5 kB`, `2.3 MB`, as the Finder says it. */
+export function fileSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`
+  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} kB`
+  return `${(bytes / 1_000_000).toFixed(1)} MB`
+}
+
+// ---------------------------------------------------------------------------
+// Rewind
+
+export type RewindMode = 'conversation' | 'files' | 'both'
+
+/**
+ * What a provider can go back in: Claude Code keeps checkpoints of files
+ * and of the conversation, Codex of the conversation alone, the others of
+ * neither (the service says so when asked).
+ */
+export function rewindModes(provider: string): RewindMode[] {
+  const p = provider.toLowerCase()
+  if (p.startsWith('claude')) return ['conversation', 'files', 'both']
+  if (p.startsWith('codex')) return ['conversation']
+  return []
+}
+
+// ---------------------------------------------------------------------------
+// Sub-agents and background work
+
+export interface Subagent {
+  id: string
+  parentId: string
+  title: string
+  subtitle: string
+  /** `running` | `completed` | `failed` | `canceled` */
+  status: string
+  /** What stops one running in the background. */
+  stopToken?: string
+}
+
+export function subagentOf(v: unknown): Subagent | null {
+  const id = str(v, 'id')
+  if (!id) return null
+  return {
+    id,
+    parentId: str(v, 'parentAgentId') ?? '',
+    title: str(v, 'title') || str(v, 'description') || 'Sub-agent',
+    subtitle: str(v, 'subtitle') || str(v, 'description') || '',
+    status: str(v, 'status') ?? '',
+    stopToken: str(v, 'stopToken'),
+  }
+}
+
+/** Upserts one into the list, keeping its place. */
+export function upsertSubagent(list: Subagent[] | undefined, sub: Subagent): Subagent[] {
+  const out = (list ?? []).slice()
+  const i = out.findIndex((s) => s.id === sub.id)
+  if (i >= 0) out[i] = { ...out[i], ...sub }
+  else out.push(sub)
+  return out
+}
+
+/** Running ones first, then in the order they started. */
+export function sortSubagents(list: Subagent[]): Subagent[] {
+  return list
+    .map((s, i) => [s, i] as const)
+    .sort((a, b) => Number(b[0].status === 'running') - Number(a[0].status === 'running') || a[1] - b[1])
+    .map(([s]) => s)
+}
+
+export interface BackgroundItem {
+  id: string
+  kind: string
+  /** What it is for, as the agent said (empty when it did not). */
+  label: string
+  stopToken?: string
+}
+
+export function backgroundOf(payload: unknown): BackgroundItem[] {
+  const items = (payload as Json | null)?.items
+  if (!Array.isArray(items)) return []
+  return uniqueBy(items
+    .map((i): BackgroundItem | null => {
+      const id = str(i, 'id')
+      if (!id) return null
+      const canStop = (i as Json).canStop !== false
+      return {
+        id,
+        kind: str(i, 'kind') ?? '',
+        label: str(i, 'description')?.trim() ?? '',
+        stopToken: canStop ? str(i, 'stopToken') : undefined,
+      }
+    })
+    .filter((i): i is BackgroundItem => !!i), (i) => i.id)
+}
+
+// ---------------------------------------------------------------------------
+// Find in chat
+
+/** Asks the open conversation to show its find bar (it owns it). */
+export const FIND_EVENT = 'sophon:find'
+
+/** Where `query` (any case) occurs in `text`: start offsets. */
+export function matchOffsets(text: string, query: string): number[] {
+  const q = query.toLowerCase()
+  if (!q) return []
+  const t = text.toLowerCase()
+  const out: number[] = []
+  for (let i = t.indexOf(q); i >= 0; i = t.indexOf(q, i + q.length)) out.push(i)
+  return out
+}
+
+/** The next index round the ring of `count`, forwards or back. */
+export function cycle(index: number, count: number, step: 1 | -1): number {
+  if (count === 0) return 0
+  return (((index + step) % count) + count) % count
+}
+
+/** A prompt as one short line, for the outline. */
+export function oneLine(text: string, max = 90): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+}

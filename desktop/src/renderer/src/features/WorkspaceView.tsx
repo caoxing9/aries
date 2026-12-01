@@ -1,4 +1,4 @@
-// A workspace, as the NSH app's (`ui/desktop/workspace.rs`): its column
+// A workspace: its column
 // (the header in the title bar's height, the conversation or a new one)
 // beside the explorer, which reaches up into the title bar; the terminals
 // under both, the window's whole width. The conversations themselves are
@@ -9,9 +9,9 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { t } from '@/i18n'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { type PanelDef, useRegistry } from '@/lib/registry'
-import { conversationTitle } from '@/lib/sidebar'
+import { conversationTitle } from '@sophon/core/sidebar'
 import { useApp } from '@/store/app'
 import { EXPLORER_MAX, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 import { AgentTools } from './agent/AgentTools'
@@ -97,9 +97,9 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   <HeaderItems workspace={workspace} slot="branch" />
                   <div className="flex-1" />
                   <ChangesChip workspace={workspace} />
-                  {/* What is left of each agent's plan this week, as the NSH app has it at the top right. */}
+                  {/* What is left of each agent's plan this week, at the top right. */}
                   {fits && <UsageSummary />}
-                  {/* The open conversation's state and actions (the NSH app's `agent_tools`). */}
+                  {/* The open conversation's state and actions. */}
                   {agent && !drafting && <AgentTools agent={agent} />}
                   <div className="no-drag flex items-center gap-1 empty:hidden">
                     <HeaderItems workspace={workspace} slot="actions" />

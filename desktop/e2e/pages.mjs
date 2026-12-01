@@ -11,7 +11,7 @@ const { page } = t
 const aside = page.locator('aside')
 const main = page.locator('main')
 const step = (name) => console.log(`pages: ${name}`)
-// The sidebar as the NSH app's: Search is the palette (the Search page is the palette's "Search"),
+// The sidebar: Search is the palette (the Search page is the palette's "Search"),
 // Plugins is under the foot's "…".
 const nav = async (name) => {
   if (name === 'Search') {
@@ -89,7 +89,7 @@ try {
   await main.getByRole('heading', { name: 'Plugins' }).waitFor()
   await main.getByText(/Add a plugin/).waitFor({ timeout: 30_000 })
   await t.shot('pages-10-plugins')
-  // Integrations, a page of its own as in the NSH app.
+  // Integrations, a page of its own.
   await page.keyboard.press('Meta+k')
   await page.keyboard.type('Integrations')
   await page.keyboard.press('Enter')

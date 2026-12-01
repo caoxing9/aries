@@ -1,0 +1,528 @@
+// Runs of tool calls folded into one summary row, as the conversation shows
+// them: "Ran 3 commands, edited 2 files". Pure: items in, display rows out.
+
+import { t, tf } from './i18n'
+import type { Item } from './timeline'
+
+type Tool = Extract<Item, { kind: 'tool' }>
+
+/** A run of tool calls, or a turn's work: items `start..end`. */
+export interface Group {
+  start: number
+  end: number
+  /** The first call's id: the same as the run grows and older pages load. */
+  id: string
+  /** The agent is still at work in it. */
+  live: boolean
+  /** Its steps show under it. */
+  open: boolean
+}
+
+export type Row =
+  /** `grouped`: under an open group's line, indented. `turnEnd`: nothing of the agent's follows it in the turn. */
+  | { kind: 'item'; index: number; grouped: boolean; turnEnd: boolean }
+  | { kind: 'group'; group: Group }
+  | { kind: 'work'; group: Group }
+  | { kind: 'changes'; start: number; end: number; id: string }
+  | { kind: 'made'; start: number; end: number; id: string }
+  /** While the agent works, the line at the conversation's end. */
+  | { kind: 'live' }
+
+export function rowKey(row: Row): string {
+  switch (row.kind) {
+    case 'item':
+      return String(row.index)
+    case 'group':
+      return `g:${row.group.id}`
+    case 'work':
+      return row.group.id
+    case 'changes':
+      return `c:${row.id}`
+    case 'made':
+      return `m:${row.id}`
+    case 'live':
+      return 'live'
+  }
+}
+
+/**
+ * How the conversation shows the agent's work (the `toolCalls` setting):
+ * `quiet` (the default) folds a turn's calls into one line and reads as
+ * words; `stream` shows each step as it happens, the turn one line once done.
+ */
+export type ToolDisplay = 'quiet' | 'stream'
+
+/** How many calls in a row make one line of them. */
+const GROUP_MIN = 3
+
+const isTool = (i: Item | undefined): i is Tool => i?.kind === 'tool'
+const statusOf = (i: Item): string => (i.kind === 'tool' ? i.status : '')
+
+/** The display rows for `items`. `running`: the agent's turn goes on. `choice`: what the user opened or closed, by id. */
+export function foldAs(items: Item[], running: boolean, choice: Record<string, boolean>, display: ToolDisplay): Row[] {
+  const rows: Row[] = []
+  let start = 0
+  while (start < items.length) {
+    let end = start + 1
+    while (end < items.length && items[end].kind !== 'user') end++
+    turn(items, start, end, running, choice, display, rows)
+    start = end
+  }
+  return rows
+}
+
+function turn(
+  items: Item[],
+  start: number,
+  end: number,
+  running: boolean,
+  choice: Record<string, boolean>,
+  display: ToolDisplay,
+  rows: Row[],
+): void {
+  let body = start
+  if (items[start].kind === 'user') {
+    rows.push({ kind: 'item', index: start, grouped: false, turnEnd: false })
+    body++
+  }
+  const work = (i: Item) => i.kind === 'tool' || i.kind === 'reasoning'
+  const live = running && end === items.length
+  // The reply: its last words, nothing done after them.
+  let reply: number | undefined
+  for (let i = end - 1; i >= body; i--) {
+    if (items[i].kind === 'assistant') {
+      if (!items.slice(i + 1, end).some(work)) reply = i
+      break
+    }
+  }
+  const workEnd = reply ?? end
+  let first = -1
+  for (let i = body; i < workEnd; i++) {
+    if (work(items[i])) {
+      first = i
+      break
+    }
+  }
+  if (first < 0) {
+    if (display === 'quiet' && live) rows.push({ kind: 'work', group: { start: body, end: workEnd, id: `w:#${body}`, live, open: false } })
+    foldRange(items, body, end, running, choice, rows)
+    return
+  }
+  const firstItem = items[first]
+  const id = firstItem.kind === 'tool' && firstItem.callId ? `w:${firstItem.callId}` : `w:#${first}`
+  // Stopped or failed: as it ran, to show where it ended.
+  const broke =
+    !live && items.slice(body, end).some((i) => i.kind === 'error' || (i.kind === 'tool' && i.status === 'canceled'))
+  if (display === 'stream' && (live || broke)) {
+    foldRange(items, body, end, running, choice, rows)
+  } else if (display === 'quiet') {
+    const open = !live && (choice[id] ?? false)
+    rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open } })
+    for (let i = body; i < end; i++) {
+      const it = items[i]
+      if (it.kind === 'assistant' || it.kind === 'error' || it.kind === 'notice' || it.kind === 'retry') {
+        rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i) })
+      } else if (open && i < workEnd) {
+        rows.push({ kind: 'item', index: i, grouped: true, turnEnd: false })
+      } else if (it.kind === 'reasoning' || it.kind === 'todo') {
+        rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
+      }
+    }
+  } else {
+    const open = choice[id] ?? false
+    rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open } })
+    if (open) {
+      for (let index = body; index < workEnd; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+    } else {
+      for (let i = body; i < workEnd; i++) {
+        const k = items[i].kind
+        if (k === 'error' || k === 'notice' || k === 'retry') rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
+      }
+    }
+    if (reply !== undefined) {
+      rows.push({ kind: 'item', index: reply, grouped: false, turnEnd: turnEnd(items, reply) })
+      foldRange(items, reply + 1, end, running, choice, rows)
+    }
+  }
+  if (!live) {
+    const run = items.slice(body, end)
+    if (workChanges(run).length) rows.push({ kind: 'changes', start: body, end, id })
+    if (made(run).length) rows.push({ kind: 'made', start: body, end, id })
+  }
+}
+
+/** Items `from..to` as they happened: three calls in a row or more one line. */
+function foldRange(items: Item[], from: number, to: number, running: boolean, choice: Record<string, boolean>, rows: Row[]): void {
+  let i = from
+  while (i < to) {
+    let end = i
+    while (end < to && isTool(items[end])) end++
+    if (end - i < GROUP_MIN) {
+      rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i) })
+      i++
+      continue
+    }
+    const run = items.slice(i, end)
+    const firstCall = run.find((x): x is Tool => isTool(x) && !!x.callId)
+    const id = firstCall?.callId ?? `#${i}`
+    const live = running && (end === items.length || run.some((x) => statusOf(x) === 'running'))
+    const open = choice[id] ?? false
+    rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
+    if (open) {
+      for (let index = i; index < end; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+    } else if (live) {
+      for (let index = i; index < end; index++)
+        if (statusOf(items[index]) === 'running') rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+    }
+    i = end
+  }
+}
+
+/** Whether item `i` ends what the agent did in its turn. */
+function turnEnd(items: Item[], i: number): boolean {
+  const next = items[i + 1]
+  return !(next && (next.kind === 'tool' || next.kind === 'reasoning' || next.kind === 'assistant'))
+}
+
+/** The row that shows item `index`: its own, or its folded group's. */
+export function rowOf(rows: Row[], index: number): number {
+  const own = rows.findIndex((r) => r.kind === 'item' && r.index === index)
+  if (own >= 0) return own
+  return rows.findIndex(
+    (r) => (r.kind === 'group' || r.kind === 'work') && !r.group.open && index >= r.group.start && index < r.group.end,
+  )
+}
+
+/** A path as a line has room for: its folder and name. */
+export function shortPath(words: string): string {
+  if (!(words.startsWith('/') || words.startsWith('~/')) || words.includes(' ')) return words
+  return words.replace(/\/+$/, '').split('/').slice(-2).join('/')
+}
+
+/** A command as the line has room for: its first line, without the `cd <folder> &&` before it. */
+export function commandShown(command: string): string {
+  let rest = command.split('\n').map((l) => l.trim()).find((l) => l) ?? ''
+  for (;;) {
+    const m = /^cd .*?&&\s*(.*)$/.exec(rest)
+    if (!m) return rest
+    rest = m[1]
+  }
+}
+
+/** What a call is about, short. */
+export function targetShown(kind: string, summary: string): string {
+  return kind === 'shell' ? commandShown(summary) : shortPath(summary)
+}
+
+export interface Tally {
+  calls: number
+  messages: number
+  failed: number
+  stopped: boolean
+}
+
+export function tally(run: Item[]): Tally {
+  return {
+    calls: run.filter((i) => i.kind === 'tool').length,
+    messages: run.filter((i) => i.kind === 'assistant').length,
+    failed: summarize(run).failed,
+    stopped: run.some((i) => i.kind === 'tool' && i.status === 'canceled'),
+  }
+}
+
+export interface FileChange {
+  path: string
+  added: number
+  removed: number
+}
+
+const field = (detail: Record<string, unknown>, key: string): string | undefined =>
+  typeof detail[key] === 'string' ? (detail[key] as string) : undefined
+
+/** The lines a call of an edit or a write added and took out. */
+export function linesOf(tool: Tool): [number, number] {
+  const d = tool.detail
+  const diff = field(d, 'unifiedDiff')
+  if (diff) {
+    let a = 0
+    let r = 0
+    for (const l of diff.split('\n')) {
+      if (l.startsWith('+') && !l.startsWith('+++')) a++
+      else if (l.startsWith('-') && !l.startsWith('---')) r++
+    }
+    return [a, r]
+  }
+  const count = (s: string | undefined) => (s ? s.split('\n').length : 0)
+  if (tool.detailType === 'write') return [count(field(d, 'content')), 0]
+  return [count(field(d, 'newString')), count(field(d, 'oldString'))]
+}
+
+/** The files `run`'s calls edited or wrote, each once, in the order first changed. */
+export function changes(run: Item[]): FileChange[] {
+  const out: FileChange[] = []
+  for (const item of run) {
+    if (item.kind !== 'tool' || !(item.detailType === 'edit' || item.detailType === 'write') || item.status === 'failed') continue
+    const path = (field(item.detail, 'filePath') ?? item.summary).trim() ? (field(item.detail, 'filePath') ?? item.summary) : ''
+    if (!path) continue
+    const [added, removed] = linesOf(item)
+    const had = out.find((c) => c.path === path)
+    if (had) {
+      had.added += added
+      had.removed += removed
+    } else out.push({ path, added, removed })
+  }
+  return out
+}
+
+/** The changes card's files: what `run` changed less what it made for the user. */
+export function workChanges(run: Item[]): FileChange[] {
+  const m = made(run)
+  const same = (a: string, b: string) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
+  return changes(run).filter((c) => !m.some((x) => same(c.path, x)))
+}
+
+/** The kinds of file made for the user to open, by extension. */
+const MADE_KINDS = new Set(
+  'png jpg jpeg gif webp svg heic tiff bmp pdf doc docx rtf pages odt xls xlsx csv numbers ods ppt pptx key odp zip tar gz tgz 7z dmg pkg apk ipa msi mp3 wav m4a aac flac ogg mp4 mov webm mkv html htm ics vcf epub stl 3mf obj step stp glb gltf usdz fbx psd ai sketch fig ttf otf woff2'.split(
+    ' ',
+  ),
+)
+
+export function madeKind(name: string): boolean {
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return false
+  const stem = name.slice(0, dot)
+  if (!stem || stem.endsWith('/')) return false
+  return MADE_KINDS.has(name.slice(dot + 1).toLowerCase())
+}
+
+const withoutLinks = (text: string) =>
+  text
+    .split(/[\s"'()<>]+/)
+    .filter((w) => w && !w.includes('://'))
+    .join(' ')
+
+/** The files `run` (a turn) made for the user, each once, as written. */
+export function made(run: Item[]): string[] {
+  const out: string[] = []
+  const add = (p: string) => {
+    if (!out.includes(p)) out.push(p)
+  }
+  let saidByCalls = ''
+  for (const item of run) {
+    if (item.kind !== 'tool') continue
+    if (item.status === 'failed' || item.detailType === 'fetch' || item.detailType === 'search') continue
+    saidByCalls += `${withoutLinks(item.summary)}\n${withoutLinks(JSON.stringify(item.detail))}\n`
+    if (item.detailType === 'write') {
+      const path = field(item.detail, 'filePath') ?? item.summary
+      if (madeKind(path)) add(path)
+    }
+  }
+  let reply: string | undefined
+  for (let i = run.length - 1; i >= 0; i--) {
+    const it = run[i]
+    if (it.kind === 'assistant') {
+      reply = it.text
+      break
+    }
+  }
+  if (reply === undefined) return out
+  for (const raw of reply.split(/[\s`()[\]<>"'*|，。；：！？、《》「」『』（）]+/)) {
+    const word = raw.replace(/[.,;:!?]+$/, '')
+    if (!madeKind(word) || word.includes('://') || word.startsWith('www.')) continue
+    const chars = Array.from(word)
+    for (let at = 0; at < chars.length; at++) {
+      const tail = chars.slice(at).join('')
+      const file = tail.split('/').pop() ?? tail
+      if (madeKind(file) && saidByCalls.includes(file)) {
+        add(tail)
+        break
+      }
+    }
+  }
+  return out
+}
+
+/** What a run of tool calls did, by kind. */
+export interface Summary {
+  commands: number
+  edited: number
+  read: number
+  searches: number
+  fetches: number
+  agents: number
+  plans: number
+  other: number
+  running: number
+  failed: number
+}
+
+export function summarize(run: Item[]): Summary {
+  const s: Summary = { commands: 0, edited: 0, read: 0, searches: 0, fetches: 0, agents: 0, plans: 0, other: 0, running: 0, failed: 0 }
+  const edited = new Set<string>()
+  const read = new Set<string>()
+  run.forEach((item, n) => {
+    if (item.kind !== 'tool') return
+    const file = item.summary || `#${n}`
+    switch (item.detailType) {
+      case 'shell':
+        s.commands++
+        break
+      case 'edit':
+      case 'write':
+        edited.add(file)
+        break
+      case 'read':
+        read.add(file)
+        break
+      case 'search':
+        s.searches++
+        break
+      case 'fetch':
+        s.fetches++
+        break
+      case 'sub_agent':
+        s.agents++
+        break
+      case 'plan':
+        s.plans++
+        break
+      default:
+        if (item.name.toLowerCase().includes('todo')) s.plans++
+        else s.other++
+    }
+    if (item.status === 'running') s.running++
+    else if (item.status === 'failed') s.failed++
+    else if (item.status !== 'canceled' && item.error !== undefined) s.failed++
+  })
+  s.edited = edited.size
+  s.read = read.size
+  return s
+}
+
+const PHRASES: [keyof Summary, string, string][] = [
+  ['commands', 'ran 1 command', 'ran {} commands'],
+  ['edited', 'edited 1 file', 'edited {} files'],
+  ['read', 'read 1 file', 'read {} files'],
+  ['searches', 'ran 1 search', 'ran {} searches'],
+  ['fetches', 'fetched 1 page', 'fetched {} pages'],
+  ['agents', 'ran 1 agent', 'ran {} agents'],
+  ['plans', 'updated the plan', 'updated the plan {} times'],
+  ['other', '1 other action', '{} other actions'],
+]
+
+/** "Ran 3 commands, edited 2 files", in the active language. */
+export function describe(s: Summary): string {
+  const text = PHRASES.filter(([k]) => s[k] > 0)
+    .map(([k, one, many]) => (s[k] === 1 ? t(one) : tf(many, s[k])))
+    .join(t(', '))
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** The kinds of call made and how many, in the order the summary names them. */
+export function counts(s: Summary): [string, number][] {
+  const list: [string, number][] = [
+    ['shell', s.commands],
+    ['edit', s.edited],
+    ['read', s.read],
+    ['search', s.searches],
+    ['fetch', s.fetches],
+    ['sub_agent', s.agents],
+    ['plan', s.plans],
+    ['other', s.other],
+  ]
+  return list.filter(([, n]) => n > 0)
+}
+
+// ---------------------------------------------------------------------------
+// A turn, read off the items
+
+const secondsOf = (iso: string | undefined): number | undefined => {
+  if (!iso) return undefined
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined
+}
+
+const atOf = (item: Item | undefined): string | undefined =>
+  item && (item.kind === 'user' || item.kind === 'assistant') ? item.at : undefined
+
+/** A done turn's work (`start..end`), with how long the turn took: from the user's message to its reply. */
+export function workTally(items: Item[], start: number, end: number): [Tally, number | undefined] {
+  const tl = tally(items.slice(start, end))
+  const from = start > 0 ? secondsOf(atOf(items[start - 1])) : undefined
+  const to = secondsOf(atOf(items[end]))
+  return [tl, from !== undefined && to !== undefined && to >= from ? to - from : undefined]
+}
+
+/** What a turn's work did, and the lines its edits added and took out. */
+export function workSummary(items: Item[], start: number, end: number): [Summary, number, number] {
+  const run = items.slice(start, end)
+  const [a, r] = changes(run).reduce(([a, r], c) => [a + c.added, r + c.removed], [0, 0])
+  return [summarize(run), a, r]
+}
+
+/** The start of the turn the item at `index` is in (after its user message). */
+export function turnStart(items: Item[], index: number): number {
+  for (let i = index - 1; i >= 0; i--) if (items[i].kind === 'user') return i + 1
+  return 0
+}
+
+/** What the turn that the reply at `reply` ends took: "47s · 6 steps". */
+export function turnStats(items: Item[], reply: number, zh: boolean): string {
+  const [tl, took] = workTally(items, turnStart(items, reply), reply)
+  const parts: string[] = []
+  if (took && took > 0) {
+    parts.push(
+      zh
+        ? took < 60
+          ? `${took} 秒`
+          : `${Math.floor(took / 60)} 分 ${took % 60} 秒`
+        : took < 60
+          ? `${took}s`
+          : `${Math.floor(took / 60)}m ${String(took % 60).padStart(2, '0')}s`,
+    )
+  }
+  if (tl.calls > 0) parts.push(zh ? `${tl.calls} 步` : tl.calls === 1 ? '1 step' : `${tl.calls} steps`)
+  return parts.join(' · ')
+}
+
+/** The files a turn made, each a path to open: one named relative to the conversation's folder, under it. */
+export function turnMade(items: Item[], start: number, end: number, cwd: string): string[] {
+  const paths = made(items.slice(start, end)).map((p) =>
+    p.startsWith('/') || p.startsWith('~/') || !cwd ? p : `${cwd.replace(/\/+$/, '')}/${p.replace(/^\.\//, '')}`,
+  )
+  // Each once: the call that wrote it names it in full, the reply often by its name alone.
+  return [...new Set(paths)]
+}
+
+/** The conversation's turns, for the rail beside it: each user message's row, first line, and how the reply begins. */
+export function turns(items: Item[], firstLine: (text: string) => string): { index: number; message: string; reply: string }[] {
+  const out: { index: number; message: string; reply: string }[] = []
+  items.forEach((item, n) => {
+    if (item.kind === 'user') out.push({ index: n, message: firstLine(item.text), reply: '' })
+    else if (item.kind === 'assistant') {
+      const last = out[out.length - 1]
+      if (last && !last.reply) {
+        const plain = Array.from(item.text.replace(/[#*`>]/g, '')).slice(0, 220).join('')
+        last.reply = plain.split(/\s+/).filter(Boolean).join(' ')
+      }
+    }
+  })
+  return out
+}
+
+/** About how many tokens `text` is: four letters of English to a token, a character of Chinese to one. */
+export function tokensIn(text: string): number {
+  let narrow = 0
+  let wide = 0
+  for (const c of text) {
+    if (c.charCodeAt(0) < 128) narrow++
+    else wide++
+  }
+  return Math.floor(narrow / 4) + wide
+}
+
+/** "3.2k", "860". */
+export function shortCount(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
+}

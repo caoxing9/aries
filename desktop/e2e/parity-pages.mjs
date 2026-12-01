@@ -1,8 +1,8 @@
-// Settings as the NSH app has it, in English and in Chinese: every section,
-// a provider's details, the add-provider steps, the fonts, restart, pairing,
-// new-space and unpair dialogs; screenshots to set beside the NSH app's
-// (`e2e/shots/parity-pages-<lang>-*.png`). It checks the words NSH shows are
-// there, the language picker switches the page, and the settings take.
+// Settings, in English and in Chinese: every section, a provider's details,
+// the add-provider steps, the fonts, restart, pairing, new-space and unpair
+// dialogs, screenshotted (`e2e/shots/parity-pages-<lang>-*.png`). It checks
+// the words each section shows are there, the language picker switches the
+// page, and the settings take.
 //   npm run build && node e2e/parity-pages.mjs [en|zh]
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { launch } from './harness.mjs'
 
 // The page's own Chinese, from the tables it reads.
-const tables = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', 'i18n', 'zh')
+const tables = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'packages', 'core', 'src', 'i18n', 'zh')
 const ZH = Object.assign({}, ...readdirSync(tables).map((f) => JSON.parse(readFileSync(join(tables, f), 'utf8'))))
 
 async function run(lang) {

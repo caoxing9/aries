@@ -1,0 +1,231 @@
+// Push notifications (docs/push.md): Apple's token goes to the computer in
+// use (`sophon_push_register`), which says where its gateway is
+// (`sophon_push_info`). An approval is answered from the notification and
+// any of them replied to; with the app connected to that computer the
+// answer goes straight to it, else sealed to its bridge key through the
+// gateway. A press opens the conversation; the one on screen is not shown
+// a banner about itself. A computer forgotten here is told so (`forget`),
+// again at each launch until it hears it.
+
+import * as Application from 'expo-application'
+import * as Notifications from 'expo-notifications'
+import { router } from 'expo-router'
+import * as SecureStore from 'expo-secure-store'
+import { Platform } from 'react-native'
+import { b64, unb64, utf8 } from '@sophon/bridge/bytes'
+import { parsePairingLink } from '@sophon/bridge/links'
+import { seal } from '@sophon/bridge/seal'
+import { uuid } from '@sophon/core/session'
+import { session, useActive } from './app'
+import { type Host, useHosts } from './hosts'
+import { isZh, t } from './i18n'
+
+type Json = Record<string, unknown>
+
+/** What the person chose in Settings › Notifications. */
+export interface PushPrefs {
+  on: boolean
+  hide: boolean
+  events: { finished: boolean; permission: boolean; attention: boolean; usage: boolean }
+}
+
+let prefs: () => PushPrefs = () => ({ on: true, hide: false, events: { finished: true, permission: true, attention: true, usage: true } })
+/** Where the preferences come from (the settings store); registration is sent again when they change. */
+export function setPushPrefs(get: () => PushPrefs): void {
+  prefs = get
+}
+
+/** Each paired computer's gateway, as its `sophon_push_info` said: by host id. */
+interface Gateway {
+  gateway: string
+  tls: boolean
+  id: string
+}
+
+const GATEWAYS = 'sophon.pushGateways'
+const DEVICE = 'sophon.pushDevice'
+const FORGOTTEN = 'sophon.pushForgotten'
+
+let gateways: Record<string, Gateway> = {}
+let device = ''
+/** Computers forgotten here that have not heard it yet: their gateway, bridge key and pairing token. */
+let forgotten: { gateway: Gateway; key: string; token: string; device: string }[] = []
+
+async function readJson<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const s = await SecureStore.getItemAsync(key)
+    return s ? (JSON.parse(s) as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+const writeJson = (key: string, value: unknown) => SecureStore.setItemAsync(key, JSON.stringify(value)).catch(() => {})
+
+/** The categories a notification's actions come from (the service names them). */
+async function categories(): Promise<void> {
+  await Notifications.setNotificationCategoryAsync('PERMISSION', [
+    { identifier: 'allow', buttonTitle: t('Allow'), options: { isAuthenticationRequired: true, opensAppToForeground: false } },
+    { identifier: 'deny', buttonTitle: t('Deny'), options: { isDestructive: true, opensAppToForeground: false } },
+  ])
+  const reply = { identifier: 'reply', buttonTitle: t('Reply'), textInput: { submitButtonTitle: t('Send'), placeholder: t('Message') }, options: { opensAppToForeground: false } }
+  await Notifications.setNotificationCategoryAsync('FINISHED', [reply])
+  await Notifications.setNotificationCategoryAsync('ATTENTION', [reply])
+  await Notifications.setNotificationCategoryAsync('USAGE', [])
+}
+
+/** The `sophon` fields a notification carries: the computer's id at the gateway, the agent, the permission. */
+function fieldsOf(request: Notifications.NotificationRequest): { host?: string; agent?: string; permission?: string } {
+  const trigger = request.trigger as { payload?: Json } | null
+  const raw = (trigger?.payload?.sophon ?? (request.content.data as Json | undefined)?.sophon ?? request.content.data) as Json | undefined
+  const s = (k: string) => (typeof raw?.[k] === 'string' ? (raw[k] as string) : undefined)
+  return { host: s('host'), agent: s('agent'), permission: s('permission') }
+}
+
+const hostOfGateway = (id: string | undefined): Host | undefined => {
+  if (!id) return undefined
+  const hostId = Object.entries(gateways).find(([, g]) => g.id === id)?.[0]
+  return useHosts.getState().hosts.find((h) => h.id === hostId)
+}
+
+/** Sends a sealed action to computer `g` through its gateway; whether it said ok. */
+function act(g: Gateway, key: Uint8Array, action: Json): Promise<boolean> {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(`${g.tls ? 'wss' : 'ws'}://${g.gateway}/push?to=${encodeURIComponent(g.id)}`)
+    const done = (ok: boolean) => {
+      clearTimeout(timer)
+      try {
+        ws.close()
+      } catch {}
+      resolve(ok)
+    }
+    const timer = setTimeout(() => done(false), 15_000)
+    ws.onmessage = (e) => {
+      let frame: Json
+      try {
+        frame = JSON.parse(String(e.data)) as Json
+      } catch {
+        return
+      }
+      if (frame.type === 'hello') ws.send(JSON.stringify({ type: 'act', ref: 1, sealed: seal(key, utf8(JSON.stringify(action))) }))
+      else if (frame.type === 'acted') done(frame.ok === true)
+    }
+    ws.onerror = () => done(false)
+  })
+}
+
+/** The bridge key and pairing token a host's link holds, for sealing an action to it. */
+function credentialsOf(host: Host): { key: Uint8Array; token: string } | null {
+  const lan = parsePairingLink(host.url)?.lan
+  return lan ? { key: lan.key, token: lan.token } : null
+}
+
+/** An action from a notification: through the session when the app is connected to that computer, else the gateway. */
+async function answer(host: Host, fields: { agent?: string; permission?: string }, kind: 'allow' | 'deny' | 'reply', text?: string): Promise<void> {
+  const s = session()
+  const live = s && useHosts.getState().current === host.id && s.store.getState().conn.status === 'open'
+  if (live && fields.agent) {
+    if (kind === 'reply' && text?.trim()) void s.sendMessage(fields.agent, text.trim())
+    else if (fields.permission) s.answerPermission(fields.agent, fields.permission, kind === 'allow')
+    return
+  }
+  const g = gateways[host.id]
+  const cred = credentialsOf(host)
+  if (!g?.gateway || !cred || !fields.agent) return
+  const at = Math.floor(Date.now() / 1000)
+  const action: Json =
+    kind === 'reply'
+      ? { token: cred.token, at, kind: 'reply', agent: fields.agent, text: text ?? '' }
+      : { token: cred.token, at, kind: 'permission', agent: fields.agent, permission: fields.permission, allow: kind === 'allow' }
+  await act(g, cred.key, action)
+}
+
+async function onResponse(response: Notifications.NotificationResponse): Promise<void> {
+  const fields = fieldsOf(response.notification.request)
+  const host = hostOfGateway(fields.host)
+  const id = response.actionIdentifier
+  if (id === 'allow' || id === 'deny' || id === 'reply') {
+    if (host) await answer(host, fields, id, response.userText)
+    return
+  }
+  // The notification pressed: its conversation, on its computer.
+  if (host && useHosts.getState().current !== host.id) useHosts.setState({ current: host.id })
+  if (fields.agent) router.push({ pathname: '/chat/[agentId]', params: { agentId: fields.agent } })
+}
+
+/** Tells the computer in use what this phone wants to hear (or that it wants nothing). */
+export async function register(): Promise<void> {
+  if (Platform.OS !== 'ios') return
+  const s = session()
+  const host = useHosts.getState().hosts.find((h) => h.id === useHosts.getState().current)
+  if (!s || !host) return
+  const p = prefs()
+  let token = ''
+  if (p.on) {
+    const { status } = await Notifications.getPermissionsAsync()
+    const granted = status === 'granted' || (await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: true } })).status === 'granted'
+    if (granted) token = (await Notifications.getDevicePushTokenAsync().catch(() => null))?.data ?? ''
+  }
+  const env = (await Application.getIosPushNotificationServiceEnvironmentAsync().catch(() => null)) === 'development' ? 'development' : 'production'
+  const reply = await s.client
+    .ask({ type: 'sophon_push_register', device, token, env, lang: isZh() ? 'zh' : 'en', hide: p.hide, events: p.events }, 'sophon_push_info', () => true, 15_000)
+    .catch(() => null)
+  if (reply && typeof reply.id === 'string') {
+    gateways = { ...gateways, [host.id]: { gateway: String(reply.gateway ?? ''), tls: reply.tls === true, id: reply.id } }
+    void writeJson(GATEWAYS, gateways)
+  }
+}
+
+/** A computer forgotten here: it is told to stop pushing to this phone, now and at each launch until it hears. */
+export function forgetPushes(host: Host): void {
+  const g = gateways[host.id]
+  const cred = credentialsOf(host)
+  if (!g?.gateway || !cred) return
+  forgotten = [...forgotten, { gateway: g, key: b64(cred.key), token: cred.token, device }]
+  void writeJson(FORGOTTEN, forgotten)
+  void retryForgotten()
+}
+
+async function retryForgotten(): Promise<void> {
+  const left: typeof forgotten = []
+  for (const f of forgotten) {
+    const ok = await act(f.gateway, unb64(f.key), { token: f.token, at: Math.floor(Date.now() / 1000), kind: 'forget', device: f.device })
+    if (!ok) left.push(f)
+  }
+  forgotten = left
+  void writeJson(FORGOTTEN, forgotten)
+}
+
+/** Sets push up at launch: its categories, the press and action handling, the agent on screen kept quiet; and at each (re)connect, this phone's wish told to the computer. */
+export async function startPush(): Promise<void> {
+  if (Platform.OS !== 'ios') return
+  let off: (() => void) | undefined
+  const watch = () => {
+    off?.()
+    off = useActive.getState().session?.store.subscribe((state, before) => {
+      if (state.conn.status === 'open' && before.conn.status !== 'open') void register()
+    })
+  }
+  watch()
+  useActive.subscribe((a, before) => {
+    if (a.session !== before.session) watch()
+  })
+  gateways = await readJson(GATEWAYS, {})
+  forgotten = await readJson(FORGOTTEN, [])
+  device = (await SecureStore.getItemAsync(DEVICE).catch(() => null)) ?? ''
+  if (!device) {
+    device = uuid().replaceAll('-', '')
+    void SecureStore.setItemAsync(DEVICE, device)
+  }
+  Notifications.setNotificationHandler({
+    handleNotification: async (n) => {
+      const { agent } = fieldsOf(n.request)
+      const quiet = !!agent && agent === useActive.getState().onScreen
+      return { shouldShowBanner: !quiet, shouldShowList: true, shouldPlaySound: !quiet, shouldSetBadge: false }
+    },
+  })
+  await categories()
+  Notifications.addNotificationResponseReceivedListener((r) => void onResponse(r))
+  const last = await Notifications.getLastNotificationResponseAsync()
+  if (last) void onResponse(last)
+  void retryForgotten()
+}

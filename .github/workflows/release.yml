@@ -1,5 +1,5 @@
 # Builds Sophon for macOS (Apple silicon: the Electron app in desktop/) and,
-# with the signing secrets, the iPhone app, publishes a GitHub Release with
+# with the signing secrets, the iPhone app (Expo, in mobile/), publishes a GitHub Release with
 # the update manifests the apps check (`latest-mac.yml` for the Electron app,
 # `latest.json` for Mac apps before 0.2.106), and, when the App Store
 # secrets are set, uploads the iOS build to TestFlight.
@@ -47,12 +47,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Version
         run: scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
       - name: Dependencies
         working-directory: desktop
-        run: npm ci
+        run: npm ci -w sophon-desktop
       # What this release changes, for the update dialog when it cannot read
       # GitHub itself: electron-builder puts build/release-notes.md in
       # `latest-mac.yml` as its releaseNotes.
@@ -137,38 +137,15 @@ jobs:
           X=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -n 1)
           sudo xcode-select -s "$X"
           xcodebuild -version
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
         if: env.HAS_SIGNING == 'true'
         with:
-          targets: aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Dependencies
         if: env.HAS_SIGNING == 'true'
-        with:
-          key: ios
-          cache-targets: false
-      - name: NSH revision
-        if: env.HAS_SIGNING == 'true'
-        id: nshrev
-        run: |
-          echo "rev=$(sed -n 's/^nsh-core = .*rev = \"\([0-9a-f]*\)\".*/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_OUTPUT"
-          echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-      - name: The target directory
-        if: env.HAS_SIGNING == 'true'
-        uses: actions/cache@v4
-        with:
-          path: target
-          key: target-ios-device-${{ runner.os }}-${{ steps.nshrev.outputs.month }}-${{ steps.nshrev.outputs.rev }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            target-ios-device-${{ runner.os }}-${{ steps.nshrev.outputs.month }}-${{ steps.nshrev.outputs.rev }}-
-      - name: The nsh CLI cache
-        if: env.HAS_SIGNING == 'true'
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/sophon-nsh
-          key: nsh-bin-${{ runner.os }}-${{ steps.nshrev.outputs.rev }}
-      - name: The nsh CLI (the commit Cargo.toml pins)
-        if: env.HAS_SIGNING == 'true'
-        run: echo "$(scripts/install-nsh.sh)" >> "$GITHUB_PATH"
+        run: npm ci -w sophon-mobile
       - name: Version
         if: env.HAS_SIGNING == 'true'
         run: scripts/set-version.sh "${{ inputs.version || github.ref_name }}" "${{ github.run_number }}"
@@ -192,16 +169,14 @@ jobs:
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
           echo "IDENTITY=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(Apple Distribution[^"]*\)".*/\1/p' | head -n1)" >> "$GITHUB_ENV"
-      # What App Store Connect asks of an upload and `nsh package` leaves out.
-      - name: Xcode and SDK in Info.plist
-        if: env.HAS_SIGNING == 'true'
-        run: scripts/ios-build-info.sh
+      # The Expo app (mobile/): its native project from app.config.ts, an
+      # archive signed with the identity and profile above, its .ipa.
       - name: Device build
         if: env.HAS_SIGNING == 'true'
-        run: nsh package --target ios --icon assets/app-icon/icon-ios-1024.png --sign "$IDENTITY" --profile "$RUNNER_TEMP/app.mobileprovision"
-      # altool, not `nsh publish ios`: App Store Connect answers that one's
-      # upload with 409, "not a valid value for sourceFileChecksums". An
-      # upload that fails is reported and does not hold back the release.
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: mobile/scripts/ios-release.sh "$IDENTITY" "$RUNNER_TEMP/app.mobileprovision"
+      # An upload that fails is reported and does not hold back the release.
       - name: TestFlight
         if: env.HAS_SIGNING == 'true' && env.HAS_ASC == 'true'
         continue-on-error: true
@@ -213,7 +188,7 @@ jobs:
           export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/asc-keys"
           mkdir -p "$API_PRIVATE_KEYS_DIR"
           printf '%s' "$ASC_KEY_P8" > "$API_PRIVATE_KEYS_DIR/AuthKey_$ASC_KEY_ID.p8"
-          xcrun altool --upload-app -f .nsh/out/Sophon.ipa --type ios \
+          xcrun altool --upload-app -f mobile/build/Sophon.ipa --type ios \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
             || { echo "::error::The iOS build was not uploaded to TestFlight"; exit 1; }
       - uses: actions/upload-artifact@v4
@@ -221,7 +196,7 @@ jobs:
         with:
           name: ios
           if-no-files-found: ignore
-          path: .nsh/out/*.ipa
+          path: mobile/build/*.ipa
 
   release:
     needs: [macos, ios]
@@ -234,17 +209,6 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: NSH revision
-        id: nshrev
-        run: echo "rev=$(sed -n 's/^nsh-core = .*rev = \"\([0-9a-f]*\)\".*/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_OUTPUT"
-      - name: The nsh CLI cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/sophon-nsh
-          key: nsh-bin-${{ runner.os }}-${{ steps.nshrev.outputs.rev }}
-      - uses: dtolnay/rust-toolchain@stable
-      - name: The nsh CLI (the commit Cargo.toml pins)
-        run: echo "$(scripts/install-nsh.sh)" >> "$GITHUB_PATH"
       - name: Update manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -254,7 +218,7 @@ jobs:
           # What changed, not the version bump's commit message.
           ../scripts/release-notes.sh "$(../scripts/version.sh)" "${{ github.sha }}" > NOTES.md
           [ -s NOTES.md ] || git -C .. log -1 --format=%s > NOTES.md
-          nsh update-manifest *.tar.gz --entry .. --notes NOTES.md --out .
+          ../scripts/update-manifest.py "$(../scripts/version.sh)" NOTES.md Sophon-*-macos-aarch64.tar.gz > latest.json
           rm NOTES.md
           ls -la
       - name: GitHub Release

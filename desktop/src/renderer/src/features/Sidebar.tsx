@@ -1,5 +1,4 @@
-// The sidebar, as the NSH app's (`ui/desktop/sidebar.rs`,
-// `ui/shared/projects.rs`): the host line and its menu, New workspace,
+// The sidebar: the host line and its menu, New workspace,
 // Search and Automations, then the pinned and the projects with their
 // workspaces and conversations, and a row of icons at the foot.
 
@@ -67,7 +66,7 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
-import type { Agent, Project, Workspace } from '@/lib/model'
+import type { Agent, Project, Workspace } from '@sophon/core/model'
 import { useRegistry } from '@/lib/registry'
 import {
   CONVERSATIONS_SHOWN,
@@ -90,7 +89,7 @@ import {
   workspaceShownAgent,
   workspaceStatus,
   workspaceTitle,
-} from '@/lib/sidebar'
+} from '@sophon/core/sidebar'
 import { cn } from '@/lib/utils'
 import {
   archiveAgent,
@@ -230,7 +229,7 @@ function NavItem({ icon, label, active, onClick, hint }: { icon: ReactNode; labe
   )
 }
 
-/** A row's small button (`kit::row_btn`): 24 pt, its icon 14. */
+/** A row's small button: 24 pt, its icon 14. */
 function RowButton({ icon, label, onClick, className }: { icon: ReactNode; label: string; onClick: () => void; className?: string }) {
   return (
     <button
@@ -251,7 +250,7 @@ function RowButton({ icon, label, onClick, className }: { icon: ReactNode; label
   )
 }
 
-/** A menu's row (`kit::menu_row`): its icon, its words and a line under them, a check when it is the one chosen. */
+/** A menu's row: its icon, its words and a line under them, a check when it is the one chosen. */
 function MenuRow({
   icon,
   label,

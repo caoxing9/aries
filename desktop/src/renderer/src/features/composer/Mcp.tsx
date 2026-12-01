@@ -1,7 +1,6 @@
 // `/mcp`: Claude Code's MCP servers for the project, each with its state
-// and tools; Sign in on one that asks for it, as the NSH app's
-// `mcp_panel`. A server signed in to is there for conversations started
-// after.
+// and tools; Sign in on one that asks for it. A server signed in to is
+// there for conversations started after.
 
 import { RotateCw, SquarePen } from 'lucide-react'
 import { create } from 'zustand'

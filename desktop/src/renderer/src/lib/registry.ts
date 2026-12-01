@@ -4,7 +4,7 @@
 
 import type { ComponentType, ReactNode } from 'react'
 import { create } from 'zustand'
-import type { Workspace } from './model'
+import type { Workspace } from '@sophon/core/model'
 
 export interface PageDef {
   id: string
@@ -46,7 +46,7 @@ export interface HeaderItemDef {
   /**
    * `branch`: in place of the plain branch chip beside the title; `actions`:
    * before the panel buttons; `composer`: in place of the plain branch under
-   * the composer (where the NSH app says where the agent works).
+   * the composer (where it says where the agent works).
    */
   slot: 'branch' | 'actions' | 'composer'
   order: number

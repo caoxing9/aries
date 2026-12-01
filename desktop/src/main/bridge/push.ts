@@ -1,13 +1,12 @@
-// The app's side of push notifications (`docs/push.md`), as the NSH app
-// keeps it (`src/daemon/push_gateway.rs`, `crates/sophon-push`): who wants
+// The app's side of push notifications (`docs/push.md`,
+// `crates/sophon-push`): who wants
 // them is kept in `push.json` in the data folder as phones register over
 // the bridge, and each space's share of it is written into that space's
 // service home (`push.json` there), whose service sends them whether the
 // app is open or not.
 
 import { join } from 'node:path'
-import nacl from 'tweetnacl'
-import { b64, unb64 } from './channel'
+import { b64, unb64 } from '@sophon/bridge/channel'
 import { dataPath, isObject, readJson, removeFile, sameJson, simpleUuid, str, writePrivate } from './files'
 
 export interface Events {
@@ -217,20 +216,7 @@ export function gatewayUrl(endpoint: string, tls: boolean, query: string): strin
   return `${tls ? 'wss' : 'ws'}://${e}/push?${query}`
 }
 
-/** `plain` sealed for the holder of `to`'s secret: `base64(ephemeral ‖ nonce ‖ box)`. */
-export function seal(to: Uint8Array, plain: Uint8Array): string {
-  const own = nacl.box.keyPair()
-  const nonce = nacl.randomBytes(24)
-  const box = nacl.box(plain, nonce, to, own.secretKey)
-  return b64(Buffer.concat([own.publicKey, nonce, box]))
-}
-
-/** What was sealed to the public key of `secret`. */
-export function open(secret: Uint8Array, sealed: string): Uint8Array | null {
-  const wire = unb64(sealed)
-  if (wire.length < 56) return null
-  return nacl.box.open(wire.subarray(56), wire.subarray(32, 56), wire.subarray(0, 32), secret)
-}
+export { open, seal } from '@sophon/bridge/seal'
 
 /**
  * Writes each space's share of the record for its service. First, the

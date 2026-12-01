@@ -1,7 +1,10 @@
-.nsh/
+
 target/
 ref/
 .DS_Store
 dist/
 .claude/worktrees/
 vendor/magpie/
+
+# The npm workspace (desktop, mobile, packages).
+node_modules/

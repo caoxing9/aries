@@ -1,6 +1,5 @@
 // This Mac on the network: its LAN and Tailscale addresses, what it calls
-// itself, and whether an address answers (`src/daemon/bridge.rs`,
-// `src/lan.rs`).
+// itself, and whether an address answers.
 
 import { execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'

@@ -1,12 +1,11 @@
-// History, as the NSH app's sessions screen (`src/ui/desktop/history.rs`):
-// every conversation, archived ones included, newest first and searchable;
-// opening an archived one restores it (with its workspace).
+// History: every conversation, archived ones included, newest first and
+// searchable; opening an archived one restores it (with its workspace).
 
 import { History as HistoryIcon } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { t } from '@/i18n'
-import { type Agent, agentsOf, folderName } from '@/lib/model'
+import { type Agent, agentsOf, folderName } from '@sophon/core/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, onServiceEvent, openAgent, showPage, upsertAgent, useApp } from '@/store/app'

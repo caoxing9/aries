@@ -1,11 +1,11 @@
 // How the window is laid out, kept across runs: the sidebar (its width,
 // hidden or not, the projects folded and their order) and the explorer at
-// the right (the NSH app's `store::Explorer`: open or put away, the panels
+// the right (open or put away, the panels
 // opened in it as tabs and the one shown; none opened, its launcher), and
 // the bottom panel.
 
 import { create } from 'zustand'
-import { DEFAULT_ORGANIZE, type Organize } from '@/lib/sidebar'
+import { DEFAULT_ORGANIZE, type Organize } from '@sophon/core/sidebar'
 
 interface Layout {
   /** The right panel shown now: the explorer's tab while it is open, else none. Derived; set the explorer instead. */
@@ -33,7 +33,7 @@ interface Layout {
 
 const KEY = 'sophon.layout'
 
-/** The NSH app's (`kit::SIDEBAR_WIDTH`, `store::SIDEBAR_MIN`/`MAX`, `EXPLORER_*`). */
+/** The sidebar's and the explorer's widths: the default, the least and the most. */
 export const SIDEBAR_WIDTH = 272
 export const SIDEBAR_MIN = 220
 export const SIDEBAR_MAX = 480
@@ -110,7 +110,7 @@ export function toggleExplorer(): void {
   useLayout.setState((l) => ({ explorerOpen: !l.explorerOpen }))
 }
 
-/** A right panel: shown, or closed when it is the one shown (⇧⌘D, ⇧⌘F, as the NSH app's); a bottom one toggles. */
+/** A right panel: shown, or closed when it is the one shown (⇧⌘D, ⇧⌘F); a bottom one toggles. */
 export function togglePanel(id: string, placement: 'right' | 'bottom'): void {
   if (placement === 'bottom') {
     useLayout.setState((l) => ({ bottom: l.bottom === id ? null : id }))

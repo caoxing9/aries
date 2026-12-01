@@ -1,4 +1,4 @@
-// The composer, as the NSH app's desktop one (`composer.rs`): one line of
+// The composer: one line of
 // a card, solid with a hairline round it: attach (+), the text with its
 // chips inline, dictation, and while the agent works the way a message
 // goes (or the stop square when nothing is typed). No send button: Return

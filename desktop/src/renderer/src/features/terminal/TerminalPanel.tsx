@@ -7,7 +7,7 @@ import { t } from '@/i18n'
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Empty as UIEmpty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { cn } from '@/lib/utils'
 import { useLayout } from '@/store/layout'
 import {
@@ -39,7 +39,7 @@ function Screen({ id, active }: { id: string; active: boolean }) {
     const el = host.current
     if (!el) return
     const t = new Terminal({
-      // The NSH app's: 13 pt in the code font, 18 pt lines, a block cursor; a prompt's Nerd Font icons from the bundled symbols.
+      // 13 pt in the code font, 18 pt lines, a block cursor; a prompt's Nerd Font icons from the bundled symbols.
       fontFamily: 'Menlo, "SF Mono", ui-monospace, Monaco, "Symbols Nerd Font Mono", monospace',
       fontSize: 13,
       lineHeight: 18 / 13,

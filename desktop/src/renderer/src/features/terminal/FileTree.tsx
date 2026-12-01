@@ -4,7 +4,7 @@ import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'r
 import { Button } from '@/components/ui/button'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { usePanes } from '../tabs/store'
@@ -17,7 +17,7 @@ const EMPTY: string[] = []
 /** What a name dialog is open for. */
 type Asking = { op: 'create-file' | 'create-dir'; dir: string } | { op: 'rename'; entry: Entry } | null
 
-/** A row of the tree's menu, as the NSH app's `menu_row`. */
+/** A row of the tree's menu. */
 function MenuItem({ icon, children, onSelect, destructive }: { icon: ReactNode; children: ReactNode; onSelect: () => void; destructive?: boolean }) {
   return (
     <CM.Item

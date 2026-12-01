@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 import { dismissNotice, runNoticeAction, useNotice } from '@/store/notice'
 
 /**
- * The notice over the main surface (`ui/shared/notice.rs`): a card centred
+ * The notice over the main surface: a card centred
  * at its top, under the title row and clear of the composer, with Undo when
  * it has an action and a close button. `top`: the title row's height.
  */

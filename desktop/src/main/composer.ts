@@ -1,14 +1,13 @@
-// What the composer asks of the system, as the NSH app does it:
+// What the composer asks of the system:
 //
 // - The models each agent keeps on this computer (`shared/models.ts`).
 // - Dictation: macOS's own, started in the focused field (`startDictation:`
 //   to the first responder, as Edit › Start Dictation does); the Web
 //   Speech API has no recognizer in Electron.
-// - A Terminal window running a command (`claude /hooks`…), as the NSH
-//   app's `run_in_terminal`: a `.command` file opened.
+// - A Terminal window running a command (`claude /hooks`…): a `.command`
+//   file opened.
 // - `/mcp`: Claude Code's MCP servers for a project, and signing in to one.
-//   With the Agent SDK at hand (a global install), asked through it, as the
-//   NSH app's `mcp.rs`; else `claude mcp list` says their state, and a
+//   With the Agent SDK at hand (a global install), asked through it; else `claude mcp list` says their state, and a
 //   sign-in runs Claude Code's own `/mcp` in a Terminal window.
 
 import { execFile, spawn } from 'node:child_process'
@@ -90,7 +89,7 @@ function agentSdk(): string | null {
   return roots.map((r) => join(r, '@anthropic-ai', 'claude-agent-sdk', 'sdk.mjs')).find((p) => existsSync(p)) ?? null
 }
 
-/** Opens a Terminal window running `command`, as the NSH app does. */
+/** Opens a Terminal window running `command`. */
 export function runInTerminal(command: string): void {
   const path = join(tmpdir(), 'sophon-sign-in.command')
   const script = `#!/bin/bash\nclear\necho '${command.replace(/'/g, '')}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Sophon.'\n`

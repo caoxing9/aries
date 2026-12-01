@@ -1,4 +1,4 @@
-// The agent's controls the composer shows (the NSH app's `store::controls`):
+// The agent's controls the composer shows:
 // the open agent's, changed in place, or a new agent's, filling its
 // choice. Its provider and model, thinking, mode and features; the models
 // the agents keep on this computer; the stars, hidden models and order of
@@ -7,7 +7,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { t } from '@/i18n'
-import { type Agent, type Feature, featuresOf, type Opt, type Provider } from '@/lib/model'
+import { type Agent, type Feature, featuresOf, type Opt, type Provider } from '@sophon/core/model'
 import { client, type NewAgentChoice, notify, upsertAgent, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
 import type { LocalModel } from '../../../../shared/models'

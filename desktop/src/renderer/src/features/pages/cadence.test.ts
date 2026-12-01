@@ -64,7 +64,7 @@ group('cadence', () => {
 })
 
 group('cadence in Chinese', () => {
-  it('reads back as the NSH app says it', () => {
+  it('reads back in Chinese words', () => {
     expect(describe(every(45), true)).toBe('每 45 分钟')
     expect(describe(every(1440), true)).toBe('每天')
     expect(describe('0 * * * *', true)).toBe('每小时')

@@ -1,9 +1,9 @@
-// The explorer's Files page, as the NSH app's (`explorer.rs` `files_view`):
+// The explorer's Files page:
 // the workspace's tree, read again each time the page opens. A file opens
 // as a tab of the workspace (`FilePane`), not in here.
 
 import { useEffect } from 'react'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { FileTree } from './FileTree'
 import { loadDir, refreshTree, useFiles } from './files'
 import { ROOT } from './paths'

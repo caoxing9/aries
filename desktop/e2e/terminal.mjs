@@ -94,7 +94,7 @@ try {
     throw new Error(`timed out waiting for ${what}`)
   }
 
-  // The terminals' tabs, named as the NSH app names them ("Terminal", or the shell's title).
+  // The terminals' tabs, named "Terminal" or by the shell's title.
   const termTabs = page.getByRole('tablist', { name: 'Terminal' }).getByRole('tab')
   await page.keyboard.press('Meta+J')
   await termTabs.first().waitFor()

@@ -1,7 +1,7 @@
 import { Hand } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { t } from '@/i18n'
-import { type RowStatus, STATUS_LABEL } from '@/lib/sidebar'
+import { type RowStatus, STATUS_LABEL } from '@sophon/core/sidebar'
 import { cn } from '@/lib/utils'
 
 const DOT: Record<RowStatus, string> = {
@@ -12,12 +12,12 @@ const DOT: Record<RowStatus, string> = {
   failed: 'bg-[var(--dot-danger)]',
 }
 
-/** A 7 pt status dot (`kit::status_dot`). */
+/** A 7 pt status dot. */
 export function Dot({ status, className }: { status: RowStatus; className?: string }) {
   return <span className={cn('inline-block size-[7px] shrink-0 rounded-full', DOT[status], className)} />
 }
 
-/** Claude Code's working mark: six glyphs, each in its turn, out and back (`kit::spark`). */
+/** Claude Code's working mark: six glyphs, each in its turn, out and back. */
 const MARKS = ['·', '✢', '✳\u{fe0e}', '✶', '✻', '✽']
 const TURNS = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1]
 
@@ -40,7 +40,7 @@ export function Spark({ size = 13, className }: { size?: number; className?: str
 }
 
 /**
- * A sidebar row's mark (`projects::row_status`): nothing at rest, a hand
+ * A sidebar row's mark: nothing at rest, a hand
  * raised when it waits for you, the working mark while it runs, else a dot.
  */
 export function StatusMark({ status, className }: { status: RowStatus; className?: string }) {

@@ -1,8 +1,7 @@
-// The command palette (⌘K), as the NSH app's (`src/ui/desktop/shortcuts.rs`):
-// its actions in its order and words, then Git, the open workspace's agents
-// and the workspaces, found by a few letters and run from the keyboard. The
-// commands other features register and the NSH app has no line for are
-// found by name too, under Actions.
+// The command palette (⌘K): its actions in its order and words, then Git, the
+// open workspace's agents and the workspaces, found by a few letters and run
+// from the keyboard. The commands other features register that have no line
+// of their own are found by name too, under Actions.
 
 import { Search } from 'lucide-react'
 import { Dialog as D } from 'radix-ui'
@@ -31,11 +30,10 @@ interface Entry {
 }
 
 /**
- * The NSH palette's lines, in its order: the registry's command that does
- * it (the first of `ids` registered and offered now), named as the NSH app
- * names it.
+ * The palette's own lines, in its order: the registry's command that does
+ * it (the first of `ids` registered and offered now), and the name it shows.
  */
-export const NSH_PALETTE: { ids: string[]; label: string; group: Group }[] = [
+export const PALETTE_ORDER: { ids: string[]; label: string; group: Group }[] = [
   { ids: ['workspace.new'], label: 'New conversation', group: 'Actions' },
   { ids: ['settings.open'], label: 'Settings', group: 'Actions' },
   { ids: ['page.history'], label: 'History', group: 'Actions' },
@@ -82,7 +80,7 @@ function useEntries(open: boolean): { listed: Entry[]; more: Entry[] } {
     const byId = new Map(commands.map((c) => [c.id, c]))
     const used = new Set<string>()
     const listed: Entry[] = []
-    for (const line of NSH_PALETTE) {
+    for (const line of PALETTE_ORDER) {
       for (const id of line.ids) used.add(id)
       const c = line.ids.map((id) => byId.get(id)).find(offered)
       if (!c) continue
@@ -128,7 +126,7 @@ function Palette() {
     if (open) setQuery('')
   }, [open])
 
-  // Nothing typed: the NSH palette's list. Typed: the best of everything, in the palette's groups.
+  // Nothing typed: the palette's own lines. Typed: the best of everything, in the palette's groups.
   const { flat, groups } = useMemo(() => {
     const items = query.trim() ? rank([...listed, ...more], query, (e) => [shown(e), e.label, ...e.keywords]).slice(0, 80) : listed
     const groups = ORDER.map((g) => ({ title: g, items: items.filter((e) => e.group === g) })).filter((g) => g.items.length)

@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm'
 import type { BundledLanguage, HighlighterGeneric, BundledTheme } from 'shiki'
 import { cn } from '@/lib/utils'
 import { openPath, openWebLink, previewPath, statPaths, useTimelineUi } from './store'
-import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from './text'
+import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@sophon/core/text'
 
 // One highlighter for the app, loaded on first use; a language is loaded
 // the first time a block in it is shown.
@@ -65,7 +65,7 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
       live = false
     }
   }, [code, lang])
-  // As the NSH app's text view draws a block: a panel of its own, a copy
+  // A block: a panel of its own, a copy
   // button at its corner under the pointer.
   return (
     <div className="group/code relative my-3 overflow-hidden rounded-xl border bg-secondary/70">

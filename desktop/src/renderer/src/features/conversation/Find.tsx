@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 're
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { cycle, matchOffsets } from './lib'
+import { cycle, matchOffsets } from '@sophon/core/conversation'
 
 // The matches are painted with the CSS Custom Highlight API: ranges over
 // the conversation's text nodes, nothing in the DOM changed, so Markdown,

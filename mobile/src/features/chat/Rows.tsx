@@ -1,0 +1,316 @@
+// A conversation's rows on the phone, as the Mac app draws them
+// (desktop/src/renderer/src/features/timeline): the person's bubble, the
+// reply's Markdown, thinking, a tool call, a turn's work folded into a
+// line, the files it changed or made, its task list, errors and notices,
+// and the live line while the agent works.
+
+import * as Clipboard from 'expo-clipboard'
+import { router } from 'expo-router'
+import { useEffect, useState } from 'react'
+import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
+import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated'
+import { type RewindMode, rewindModes } from '@sophon/core/conversation'
+import { describe, linesOf, made, type Row, shortPath, summarize, targetShown, workChanges } from '@sophon/core/fold'
+import type { Agent } from '@sophon/core/model'
+import type { Item } from '@sophon/core/timeline'
+import { nowDoing, toolVerb, turnBegan } from '@sophon/core/tools'
+import { Icon, type IconProps } from '@/components/Icon'
+import { Image } from 'expo-image'
+import { Markdown } from '@/components/Markdown'
+import { useTextScale } from '@/features/settings/store'
+import { usePictures } from '@/lib/pictures'
+import { t, tf } from '@/lib/i18n'
+import { notify } from '@/lib/notice'
+import { rewind } from './store'
+
+type Tool = Extract<Item, { kind: 'tool' }>
+
+const GLYPHS: Record<string, Pick<IconProps, 'sf' | 'md'>> = {
+  shell: { sf: 'terminal', md: 'terminal' },
+  read: { sf: 'doc.text', md: 'description' },
+  edit: { sf: 'pencil', md: 'edit' },
+  write: { sf: 'square.and.pencil', md: 'edit-note' },
+  search: { sf: 'magnifyingglass', md: 'search' },
+  fetch: { sf: 'globe', md: 'public' },
+  sub_agent: { sf: 'person.2', md: 'smart-toy' },
+  plan: { sf: 'checklist', md: 'checklist' },
+  thinking: { sf: 'brain', md: 'psychology' },
+}
+
+export function ToolGlyph({ kind, name = '', size = 14 }: { kind: string; name?: string; size?: number }) {
+  const g = GLYPHS[kind] ?? (name.toLowerCase().includes('todo') ? GLYPHS.plan : { sf: 'wrench.and.screwdriver', md: 'build' })
+  return <Icon {...g} size={size} color="faint" />
+}
+
+/** An edit's lines gained and lost. */
+export function Lines({ added, removed }: { added: number; removed: number }) {
+  if (added + removed === 0) return null
+  return (
+    <View className="flex-row gap-1">
+      {added > 0 && <Text className="font-mono text-xs text-success">+{added}</Text>}
+      {removed > 0 && <Text className="font-mono text-xs text-destructive">−{removed}</Text>}
+    </View>
+  )
+}
+
+/** A menu of `options` (iOS's action sheet; an alert's buttons on Android). */
+export function choose(title: string | undefined, options: { label: string; destructive?: boolean; run: () => void }[]): void {
+  if (Platform.OS === 'ios') {
+    const labels = [...options.map((o) => o.label), t('Cancel')]
+    const destructive = options.flatMap((o, i) => (o.destructive ? [i] : []))
+    ActionSheetIOS.showActionSheetWithOptions({ title, options: labels, cancelButtonIndex: labels.length - 1, destructiveButtonIndex: destructive }, (i) =>
+      options[i]?.run(),
+    )
+    return
+  }
+  Alert.alert(title ?? '', undefined, [...options.map((o) => ({ text: o.label, style: o.destructive ? ('destructive' as const) : ('default' as const), onPress: o.run })), { text: t('Cancel'), style: 'cancel' as const }])
+}
+
+const REWIND_LABELS: Record<RewindMode, string> = {
+  conversation: 'Rewind conversation to here',
+  files: 'Rewind files to here',
+  both: 'Rewind conversation and files',
+}
+
+function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'user' }>; agent: Agent; onAttach: (text: string) => void }) {
+  const kept = usePictures((s) => (item.messageId ? s.byMessage[item.messageId] : undefined))
+  const pictures = kept ?? item.images ?? []
+  const scale = useTextScale()
+  const menu = () =>
+    choose(undefined, [
+      { label: t('Copy'), run: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')) },
+      { label: t('Attach as context'), run: () => onAttach(item.text) },
+      ...(item.messageId
+        ? rewindModes(agent.provider).map((mode) => ({ label: t(REWIND_LABELS[mode]), destructive: true, run: () => void rewind(agent.id, item.messageId!, mode) }))
+        : []),
+    ])
+  return (
+    <View className="items-end gap-1.5 py-2">
+      {pictures.length > 0 && (
+        <View className="max-w-[85%] flex-row flex-wrap justify-end gap-1.5">
+          {pictures.map((uri) => (
+            <Pressable key={uri} onPress={() => router.push({ pathname: '/picture', params: { uri } })}>
+              <Image source={{ uri }} style={{ width: 120, height: 120, borderRadius: 14 }} contentFit="cover" />
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {!!item.text.trim() && (
+        <Pressable onLongPress={menu} delayLongPress={300} className="max-w-[85%] rounded-[18px] bg-bubble px-3.5 py-2.5 active:opacity-80">
+          <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
+            {item.text}
+          </Text>
+        </Pressable>
+      )}
+    </View>
+  )
+}
+
+function Reply({ text, streaming, onAttach }: { text: string; streaming: boolean; onAttach: (text: string) => void }) {
+  return (
+    <Pressable
+      onLongPress={() =>
+        choose(undefined, [
+          { label: t('Copy'), run: () => void Clipboard.setStringAsync(text).then(() => notify('Copied')) },
+          { label: t('Attach as context'), run: () => onAttach(text) },
+        ])
+      }
+      delayLongPress={350}
+      className="py-1.5"
+    >
+      <Markdown text={text} streaming={streaming} />
+    </Pressable>
+  )
+}
+
+function Thinking({ text, live }: { text: string; live: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Pressable onPress={() => setOpen(!open)} className="gap-1 py-1.5 active:opacity-60">
+      <View className="flex-row items-center gap-2">
+        <ToolGlyph kind="thinking" />
+        <Text className={`text-sm ${live ? 'text-foreground' : 'text-muted-foreground'}`}>{t('Thinking')}</Text>
+        <Icon sf={open ? 'chevron.down' : 'chevron.right'} md={open ? 'expand-more' : 'chevron-right'} size={11} color="faint" />
+      </View>
+      {open && !!text.trim() && <Text className="pl-6 text-sm leading-5 text-muted-foreground">{text.trim()}</Text>}
+    </Pressable>
+  )
+}
+
+export function ToolRow({ tool, agentId, index, grouped, subId }: { tool: Tool; agentId: string; index: number; grouped: boolean; subId?: string }) {
+  const [added, removed] = linesOf(tool)
+  const target = tool.summary.trim() ? targetShown(tool.detailType, tool.summary) : ''
+  return (
+    <Pressable
+      onPress={() => router.push({ pathname: '/tool', params: { agentId, index: String(index), ...(subId ? { subId } : {}) } })}
+      className={`flex-row items-center gap-2 py-1.5 active:opacity-60 ${grouped ? 'pl-6' : ''}`}
+    >
+      <ToolGlyph kind={tool.detailType} name={tool.name} />
+      <Text className="text-sm text-muted-foreground">{toolVerb(tool.detailType, tool.name)}</Text>
+      <Text className="flex-1 font-mono text-xs text-faint" numberOfLines={1}>
+        {target}
+      </Text>
+      {tool.status === 'running' ? (
+        <Dots />
+      ) : tool.status === 'failed' ? (
+        <Icon sf="xmark" md="close" size={12} color="destructive" />
+      ) : (
+        <Lines added={added} removed={removed} />
+      )}
+    </Pressable>
+  )
+}
+
+function TodoCard({ item }: { item: Extract<Item, { kind: 'todo' }> }) {
+  const done = item.lines.filter((l) => l.done).length
+  return (
+    <View className="my-1.5 gap-1.5 rounded-2xl border border-border bg-card p-3">
+      <Text className="text-xs font-medium text-muted-foreground">{tf('Tasks {} of {}', done, item.lines.length)}</Text>
+      {item.lines.map((l, i) => (
+        <View key={i} className="flex-row items-start gap-2">
+          <Icon sf={l.done ? 'checkmark.circle.fill' : 'circle'} md={l.done ? 'check-circle' : 'radio-button-unchecked'} size={15} color={l.done ? 'success' : 'faint'} />
+          <Text className={`flex-1 text-sm ${l.done ? 'text-faint line-through' : 'text-foreground'}`}>{l.text}</Text>
+        </View>
+      ))}
+    </View>
+  )
+}
+
+/** Three dots going one after another, in the accent. */
+export function Dots() {
+  return (
+    <View className="flex-row items-center gap-[3px]">
+      {[0, 1, 2].map((i) => (
+        <Dot key={i} delay={i * 160} />
+      ))}
+    </View>
+  )
+}
+
+function Dot({ delay }: { delay: number }) {
+  const o = useSharedValue(0.3)
+  useEffect(() => {
+    o.value = withDelay(delay, withRepeat(withSequence(withTiming(1, { duration: 280 }), withTiming(0.3, { duration: 280 }), withTiming(0.3, { duration: 680 })), -1))
+  }, [o, delay])
+  const style = useAnimatedStyle(() => ({ opacity: o.value }))
+  return <Animated.View style={style} className="size-1 rounded-full bg-primary" />
+}
+
+const clock = (secs: number) => (secs < 60 ? tf('{}s', secs) : tf('{}m {}s', Math.floor(secs / 60), secs % 60))
+
+/** While the agent works: what it is at, and how long the turn has run. */
+function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
+  const [, tick] = useState(0)
+  const [mounted] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const doing = nowDoing(agent, items)
+  const began = turnBegan(items) ?? mounted
+  const secs = Math.max(0, Math.floor((Date.now() - began) / 1000))
+  const word = !doing.word ? t('Working') : doing.detail.trim() ? `${doing.word} ${doing.detail.trim()}` : doing.word
+  return (
+    <View className="flex-row items-center gap-2 py-2">
+      <Dots />
+      <Text className={`shrink text-sm ${agent.pending.length ? 'text-warning' : 'text-muted-foreground'}`} numberOfLines={1}>
+        {word}
+      </Text>
+      <Text className="text-xs text-faint">{clock(secs)}</Text>
+    </View>
+  )
+}
+
+function FilesCard({ title, files, icon }: { title: string; files: { path: string; added?: number; removed?: number }[]; icon: Pick<IconProps, 'sf' | 'md'> }) {
+  return (
+    <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
+      <View className="flex-row items-center gap-2 px-3 py-2.5">
+        <Icon {...icon} size={14} color="muted-foreground" />
+        <Text className="text-xs font-semibold text-foreground">{title}</Text>
+      </View>
+      {files.slice(0, 8).map((f) => (
+        <View key={f.path} className="flex-row items-center gap-2 border-t border-border px-3 py-2">
+          <Text className="flex-1 font-mono text-xs text-foreground" numberOfLines={1}>
+            {shortPath(f.path)}
+          </Text>
+          <Lines added={f.added ?? 0} removed={f.removed ?? 0} />
+        </View>
+      ))}
+      {files.length > 8 && <Text className="border-t border-border px-3 py-2 text-xs text-muted-foreground">{tf('{} more', files.length - 8)}</Text>}
+    </View>
+  )
+}
+
+export function RowView({
+  row,
+  items,
+  agent,
+  onToggle,
+  onAttach,
+  subId,
+}: {
+  row: Row
+  items: Item[]
+  agent: Agent
+  onToggle: (id: string) => void
+  onAttach: (text: string) => void
+  /** A sub-agent's conversation: its rows open its own calls. */
+  subId?: string
+}) {
+  switch (row.kind) {
+    case 'live':
+      return <LiveLine agent={agent} items={items} />
+    case 'work':
+    case 'group': {
+      const words = describe(summarize(items.slice(row.group.start, row.group.end)))
+      return (
+        <Pressable onPress={() => onToggle(row.group.id)} className="flex-row items-center gap-2 py-1.5 active:opacity-60">
+          {row.group.live ? <Dots /> : <Icon sf="checkmark.circle" md="check-circle-outline" size={14} color="faint" />}
+          <Text className="shrink text-sm text-muted-foreground" numberOfLines={1}>
+            {words}
+          </Text>
+          <Icon sf={row.group.open ? 'chevron.down' : 'chevron.right'} md={row.group.open ? 'expand-more' : 'chevron-right'} size={11} color="faint" />
+        </Pressable>
+      )
+    }
+    case 'changes': {
+      const files = workChanges(items.slice(row.start, row.end))
+      return <FilesCard title={files.length === 1 ? t('Changed 1 file') : tf('Changed {} files', files.length)} files={files} icon={{ sf: 'doc.badge.plus', md: 'difference' }} />
+    }
+    case 'made': {
+      const files = made(items.slice(row.start, row.end)).map((path) => ({ path }))
+      return <FilesCard title={files.length === 1 ? t('Made 1 file') : tf('Made {} files', files.length)} files={files} icon={{ sf: 'shippingbox', md: 'inventory-2' }} />
+    }
+    case 'item': {
+      const item = items[row.index]
+      if (!item) return null
+      switch (item.kind) {
+        case 'user':
+          return <UserBubble item={item} agent={agent} onAttach={onAttach} />
+        case 'assistant':
+          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} onAttach={onAttach} />
+        case 'reasoning':
+          return <Thinking text={item.text} live={row.index === items.length - 1} />
+        case 'tool':
+          return <ToolRow tool={item} agentId={agent.id} index={row.index} grouped={row.grouped} subId={subId} />
+        case 'todo':
+          return <TodoCard item={item} />
+        case 'error':
+          return (
+            <View className="my-1 flex-row gap-2 rounded-xl bg-destructive/10 px-3 py-2.5">
+              <Icon sf="exclamationmark.triangle" md="error-outline" size={14} color="destructive" />
+              <Text className="flex-1 text-sm text-destructive">{item.message}</Text>
+            </View>
+          )
+        case 'notice':
+          return <Text className="py-1.5 text-center text-xs text-muted-foreground">{t(item.message)}</Text>
+        case 'retry':
+          return (
+            <Text className="py-1 text-xs text-warning">
+              {tf('Retrying ({} of {}): {}', item.attempt, item.max, item.error)}
+            </Text>
+          )
+      }
+    }
+  }
+}

@@ -1,5 +1,4 @@
-// The notice over the main surface, as the NSH app has it (`store::notify`,
-// `ui/shared/notice.rs`): one at a time, gone after 8 seconds, with an
+// The notice over the main surface: one at a time, gone after 8 seconds, with an
 // action (Undo, after archiving) when it has one.
 
 import { create } from 'zustand'

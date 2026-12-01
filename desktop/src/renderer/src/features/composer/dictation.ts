@@ -1,5 +1,5 @@
-// Dictation into the composer, as the NSH app's microphone button and its
-// Fn shortcut: macOS's own dictation, started in the composer's text (the
+// Dictation into the composer, by its microphone button and the Fn
+// shortcut: macOS's own dictation, started in the composer's text (the
 // main process sends `startDictation:` to the focused field, as Edit ›
 // Start Dictation does; the words go in at the caret as they are heard).
 // The Web Speech API has no recognizer in Electron. Pressed again while

@@ -1,7 +1,7 @@
 // Phones and hosts: a command for each host, and the pairing request a
 // phone makes, shown wherever the app is (a root of its own over the window,
 // so no screen has to hold it). Pairing, devices, spaces and other computers
-// are in Settings › Connections, as in the NSH app.
+// are in Settings › Connections.
 
 import { createRoot } from 'react-dom/client'
 import { t } from '@/i18n'

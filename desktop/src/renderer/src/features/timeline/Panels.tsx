@@ -1,4 +1,4 @@
-// The right panel's pages of this area (the NSH app's explorer): the
+// The right panel's pages of this area (the explorer): the
 // browser beside the conversation (a reply's links open in it), and the
 // Artifacts page (what the conversation, or its whole project, made); the
 // artifacts shown large, and the question of where links open.
@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf } from '@/i18n'
-import { isRunning } from '@/lib/model'
+import { isRunning } from '@sophon/core/model'
 import { cn } from '@/lib/utils'
 import { openAgentId, useApp } from '@/store/app'
 import { addFiles } from '../conversation/store'
@@ -43,7 +43,7 @@ import {
   viewArtifacts,
 } from './store'
 import { Markdown } from './Markdown'
-import { extOf, fileUrl } from './text'
+import { extOf, fileUrl } from '@sophon/core/text'
 
 /** An empty panel's message, centred: a glyph on a soft disc, a title and a line under it. */
 export function EmptyState({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {

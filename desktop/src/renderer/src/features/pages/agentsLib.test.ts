@@ -1,6 +1,6 @@
-// The Agents settings' rules, as the NSH app's tests have them (`src/daemon/agents.rs`).
+// The Agents settings' rules.
 import { describe, expect, it } from 'vitest'
-import type { Provider } from '@/lib/model'
+import type { Provider } from '@sophon/core/model'
 import {
   absoluteDir,
   accentOf,
@@ -121,7 +121,7 @@ describe('agents', () => {
 })
 
 describe('look', () => {
-  it('mixes colours as the NSH app does', () => {
+  it('mixes colours', () => {
     expect(mix(0x000000, 0xffffff, 0.5)).toBe(0x808080)
     expect(parseHex('#abc')).toBe(0xaabbcc)
     expect(parseHex('nope')).toBeNull()

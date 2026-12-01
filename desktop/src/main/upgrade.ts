@@ -1,7 +1,7 @@
 // The service this app carries, and putting it in place of an older one
 // still running. The service outlives the app: after an update that carries
-// a newer one, the old one goes on answering until it is replaced (the NSH
-// app's `update_running_service`). The page decides when (nothing running,
+// a newer one, the old one goes on answering until it is replaced. The
+// page decides when (nothing running,
 // nothing changed for a while); this does the stop, and the page's
 // reconnect starts the carried one.
 

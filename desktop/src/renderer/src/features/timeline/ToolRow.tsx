@@ -20,13 +20,14 @@ import {
 } from 'lucide-react'
 import { memo, useContext, useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
-import type { Item } from '@/lib/timeline'
+import type { Item } from '@sophon/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { openPathFromConversation } from '@/features/terminal/files'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { openSubagent, useConversation } from '../conversation/store'
-import { linesOf, targetShown } from './fold'
+import { linesOf, targetShown } from '@sophon/core/fold'
+import { hasBody, toolVerb } from '@sophon/core/tools'
 import { toggleTool, useTimelineUi } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -55,35 +56,7 @@ export function ToolGlyph({ kind, name = '', size = 22 }: { kind: string; name?:
   )
 }
 
-/** What a call does, as a verb for its row ("Run", "Read file"…): a tool of no kind known by its own name. */
-export function toolVerb(kind: string, name: string): string {
-  switch (kind) {
-    case 'shell':
-      return t('Run')
-    case 'read':
-      return t('Read file')
-    case 'edit':
-      return t('Edit file')
-    case 'write':
-      return t('Write file')
-    case 'search':
-      return t('Search')
-    case 'fetch':
-      return t('Open page')
-    case 'sub_agent':
-      return t('Subagent')
-    case 'plan':
-      return t('Update plan')
-    default:
-      if (name.toLowerCase().includes('todo')) return t('Update plan')
-      return name.split('__').pop() || name
-  }
-}
-
-/** Whether a call has anything to show beyond its row. */
-export function hasBody(tool: Tool): boolean {
-  return tool.error !== undefined || Object.entries(tool.detail).some(([k, v]) => k !== 'type' && v !== null && v !== undefined)
-}
+export { hasBody, toolVerb } from '@sophon/core/tools'
 
 /** Long outputs are cut here: the agent has the whole of it. */
 const MAX_CHARS = 20_000
@@ -198,7 +171,7 @@ function SubAgentLink({ tool }: { tool: Tool }) {
 
 const lines = (s: string | undefined, sign: string): string[] => (s ? s.split('\n').map((l) => `${sign}${l}`) : [])
 
-/** A call's detail, laid out by what the call was (`tool_detail.rs`). */
+/** A call's detail, laid out by what the call was. */
 export function ToolBody({ tool }: { tool: Tool }) {
   const d = tool.detail
   const parts: React.ReactNode[] = []

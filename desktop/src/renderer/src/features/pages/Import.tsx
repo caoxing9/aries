@@ -6,7 +6,7 @@ import { Check, Download, FolderGit2, Folder, MessageSquare, Minus } from 'lucid
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
-import { agentOf, folderName } from '@/lib/model'
+import { agentOf, folderName } from '@sophon/core/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn, tildify } from '@/lib/utils'
 import { plural, t, tf } from '@/i18n'
@@ -409,7 +409,7 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
   )
 }
 
-/** The way to the projects of Claude Code's and Codex's history, from the New workspace page (the NSH app's "Import projects"). */
+/** The way to the projects of Claude Code's and Codex's history, from the New workspace page ("Import projects"). */
 export function ImportLink() {
   return (
     <Button variant="ghost" size="sm" onClick={openImportProjects}>

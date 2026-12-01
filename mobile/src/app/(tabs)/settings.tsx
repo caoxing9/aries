@@ -1,0 +1,262 @@
+// Settings: how the phone looks and sends, the notifications it wants, what
+// it keeps; the computer it follows and that computer's coding agents. The
+// computer's own settings are the Mac app's.
+
+import * as Application from 'expo-application'
+import Constants from 'expo-constants'
+import { useCallback, useEffect, useState } from 'react'
+import { Alert, Platform, ScrollView, Text, View } from 'react-native'
+import { fileSize } from '@sophon/core/text'
+import { LargeHeader } from '@/components/Header'
+import { HostChip } from '@/components/HostChip'
+import { AgentsCard } from '@/features/settings/agents'
+import { type Kept, cacheUsage, clearCache, clearSentPictures, sentPicturesUsage } from '@/features/settings/storage'
+import {
+  DEFAULT_TEXT_SIZE,
+  MAX_TEXT_SIZE,
+  MIN_TEXT_SIZE,
+  setAppearance,
+  setLanguage,
+  setPush,
+  setPushEvent,
+  setSendBehavior,
+  setTextSize,
+  setToolDisplay,
+  useSettings,
+} from '@/features/settings/store'
+import { ChoiceRow, Dot, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
+import { useApp } from '@/lib/app'
+import { currentHost, removeHost, renameHost, useHosts } from '@/lib/hosts'
+import { t, tf, useZh } from '@/lib/i18n'
+import { notify } from '@/lib/notice'
+
+export default function Settings() {
+  useZh()
+  return (
+    <View className="flex-1 bg-grouped">
+      <ScrollView contentContainerClassName="pb-32">
+        <LargeHeader title={t('Settings')} trailing={<HostChip />} />
+        <View className="pt-2">
+          <AppearanceSection />
+          <TextSection />
+          <SendingSection />
+          <NotificationsSection />
+          <StorageSection />
+          <ComputerSection />
+          <Text className="px-8 pb-1.5 text-xs font-medium text-muted-foreground uppercase">{t('Coding agents')}</Text>
+          <AgentsCard />
+          <AboutSection />
+        </View>
+      </ScrollView>
+    </View>
+  )
+}
+
+function AppearanceSection() {
+  const appearance = useSettings((s) => s.appearance)
+  return (
+    <Section title={t('Appearance')}>
+      <ChoiceRow
+        title={t('Theme')}
+        hint={t("System follows this device's appearance")}
+        value={appearance}
+        onChange={setAppearance}
+        choices={[
+          { id: 'system', label: t('System') },
+          { id: 'light', label: t('Light') },
+          { id: 'dark', label: t('Dark') },
+        ]}
+      />
+    </Section>
+  )
+}
+
+function TextSection() {
+  const lang = useSettings((s) => s.lang)
+  const size = useSettings((s) => s.textSize)
+  return (
+    <Section title={t('Text')}>
+      <ChoiceRow
+        title={t('Language')}
+        hint={t("The language of Sophon's interface")}
+        value={lang}
+        onChange={setLanguage}
+        choices={[
+          { id: 'auto', label: t('System') },
+          { id: 'en', label: 'English' },
+          { id: 'zh', label: '中文' },
+        ]}
+      />
+      <Row title={t('Text size')} hint={t("The size of the interface's text, in points")}>
+        <Stepper
+          value={String(size)}
+          canMinus={size > MIN_TEXT_SIZE}
+          canPlus={size < MAX_TEXT_SIZE}
+          onMinus={() => setTextSize(size - 1)}
+          onPlus={() => setTextSize(size + 1)}
+          onReset={size !== DEFAULT_TEXT_SIZE ? () => setTextSize(DEFAULT_TEXT_SIZE) : undefined}
+          labels={{ minus: t('Smaller'), plus: t('Larger'), reset: t('Back to the default size') }}
+        />
+      </Row>
+    </Section>
+  )
+}
+
+function SendingSection() {
+  const tools = useSettings((s) => s.toolDisplay)
+  const behavior = useSettings((s) => s.sendBehavior)
+  return (
+    <Section title={t('Sending')}>
+      <ChoiceRow
+        title={t('Tool calls')}
+        hint={t('Full: each step as it happens. Quiet: the steps folded into one line, what the agent says and thinks in full')}
+        value={tools}
+        onChange={setToolDisplay}
+        choices={[
+          { id: 'stream', label: t('Full') },
+          { id: 'quiet', label: t('Quiet') },
+        ]}
+      />
+      <ChoiceRow
+        title={t('While an agent is running')}
+        hint={t('What sending a message does')}
+        value={behavior}
+        onChange={setSendBehavior}
+        choices={[
+          { id: 'steer', label: t('Steer'), subtitle: t('Adds it to the running turn') },
+          { id: 'interrupt', label: t('Interrupt'), subtitle: t('Stops the turn and starts a new one with it') },
+          { id: 'queue', label: t('Queue'), subtitle: t('Holds it until the turn ends') },
+        ]}
+      />
+    </Section>
+  )
+}
+
+function NotificationsSection() {
+  const push = useSettings((s) => s.push)
+  const off = !push.on
+  return (
+    <Section title={t('Notifications')}>
+      <SwitchRow
+        title={t('Push notifications')}
+        hint={t('When an agent waits for you or finishes; an Apple Watch shows them too')}
+        value={push.on}
+        onChange={(on) => setPush({ on })}
+      />
+      <SwitchRow title={t('Hide content')} hint={t('Notifications say only that something needs you, not what')} value={push.hide} onChange={(hide) => setPush({ hide })} disabled={off} />
+      <SwitchRow
+        title={t('Turn finished')}
+        hint={t('An agent finished its turn while you were away from the computer')}
+        value={push.events.finished}
+        onChange={(on) => setPushEvent('finished', on)}
+        disabled={off}
+      />
+      <SwitchRow
+        title={t('Approvals')}
+        hint={t('An agent waits for your approval: answer it from the notification')}
+        value={push.events.permission}
+        onChange={(on) => setPushEvent('permission', on)}
+        disabled={off}
+      />
+      <SwitchRow
+        title={t('Questions and errors')}
+        hint={t('An agent asks you something, or its turn failed')}
+        value={push.events.attention}
+        onChange={(on) => setPushEvent('attention', on)}
+        disabled={off}
+      />
+      <SwitchRow title={t('Plan limits')} hint={t("A plan's limit passes 80% and 95%")} value={push.events.usage} onChange={(on) => setPushEvent('usage', on)} disabled={off} />
+    </Section>
+  )
+}
+
+function StorageSection() {
+  const [pictures, setPictures] = useState<Kept | null>(null)
+  const [copies, setCopies] = useState<Kept | null>(null)
+  const measure = useCallback(() => {
+    void sentPicturesUsage().then(setPictures, () => setPictures(null))
+    void cacheUsage().then(setCopies, () => setCopies(null))
+  }, [])
+  useEffect(measure, [measure])
+  const clear = (what: () => Promise<void>) => () => {
+    void what().then(
+      () => {
+        measure()
+        notify('Cleared')
+      },
+      (error: Error) => notify(`Could not clear: ${error.message}`, 'error'),
+    )
+  }
+  return (
+    <Section title={t('Storage')}>
+      <Row title={t('Sent pictures')} hint={!pictures?.count ? t('Nothing kept yet') : tf('{} messages · {} on this device', pictures.count, fileSize(pictures.bytes))}>
+        <RowButton label={t('Clear')} onPress={clear(clearSentPictures)} />
+      </Row>
+      <Row
+        title={t('Offline copies')}
+        hint={!copies?.bytes ? t('Nothing kept yet') : tf('Lists and recent conversations, shown before the computer answers · {}', fileSize(copies.bytes))}
+      >
+        <RowButton label={t('Clear')} onPress={clear(clearCache)} />
+      </Row>
+    </Section>
+  )
+}
+
+function ComputerSection() {
+  const conn = useApp((s) => s.conn)
+  useHosts((s) => s.hosts)
+  useHosts((s) => s.current)
+  const host = currentHost()
+  if (!host) return null
+  const how =
+    conn.status === 'open'
+      ? conn.via === 'lan'
+        ? t('Connected · over the local network')
+        : conn.via === 'relay'
+          ? t('Connected · through the relay')
+          : t('Connected')
+      : conn.status === 'connecting'
+        ? t('Connecting…')
+        : `${t('Offline')} · ${conn.error}`
+  const rename = () => {
+    if (Platform.OS === 'ios') Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
+    else notify('Renaming is not available on Android yet')
+  }
+  const forget = () =>
+    Alert.alert(tf('Forget {}?', host.name), t('Pair it again to use it from this phone.'), [
+      { text: t('Cancel'), style: 'cancel' },
+      { text: t('Forget'), style: 'destructive', onPress: () => removeHost(host.id) },
+    ])
+  return (
+    <Section title={t('Computer')}>
+      <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
+        <Dot tone={conn.status === 'open' ? 'success' : conn.status === 'connecting' ? 'warning' : 'destructive'} />
+      </Row>
+      <Row title={t('Service version')} hint={t('The Sophon service this app talks to')}>
+        <Text selectable className="font-mono text-sm text-muted-foreground">
+          {conn.status === 'open' && conn.version ? conn.version : '—'}
+        </Text>
+      </Row>
+      <Row title={t('Name')} hint={host.name}>
+        <RowButton label={t('Rename')} onPress={rename} />
+      </Row>
+      <Row title={t('Forget this computer')} hint={t('Pair it again from its QR code')}>
+        <RowButton label={t('Forget')} danger onPress={forget} />
+      </Row>
+    </Section>
+  )
+}
+
+function AboutSection() {
+  const version = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? '—'
+  const build = Application.nativeBuildVersion
+  return (
+    <Section footer={t("The computer's own settings are in Sophon on the computer")}>
+      <Row title={t('Version')}>
+        <Text selectable className="font-mono text-sm text-muted-foreground">
+          {build && build !== version ? `${version} (${build})` : version}
+        </Text>
+      </Row>
+    </Section>
+  )
+}

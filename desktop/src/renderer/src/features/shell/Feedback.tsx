@@ -1,5 +1,4 @@
-// Reporting an issue to Sophon's repository on GitHub, as the NSH app does
-// (`src/feedback.rs`, `modals::report_issue`): what kind, a title, what
+// Reporting an issue to Sophon's repository on GitHub: what kind, a title, what
 // happened (and for a bug how, and what was expected), the versions it ran
 // on. Submit files it through Sophon's relay, no GitHub account needed;
 // "Open in GitHub" opens GitHub's new-issue page filled with it.

@@ -1,4 +1,4 @@
-// Notes on a reply (the NSH app's `ui/shared/notes.rs`): words chosen in a
+// Notes on a reply: words chosen in a
 // reply offer "Note" over them; pressed, a card opens there with the words
 // quoted and a field for what to say about them. The notes wait over the
 // composer as an "N notes" chip, go ahead of the next message
@@ -9,7 +9,7 @@ import { type RefObject, useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { addNote, removeNote, setNote, useTimelineUi } from './store'
-import type { Note } from './text'
+import type { Note } from '@sophon/core/text'
 
 const countLabel = (n: number) => (n === 1 ? t('1 note') : tf('{} notes', n))
 const draftsLabel = (n: number) => (n === 1 ? t('1 draft') : tf('{} drafts', n))

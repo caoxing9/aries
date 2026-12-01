@@ -1,12 +1,11 @@
 // Token and cost statistics from the agents' own session logs on this
 // computer (Claude Code's and Codex's JSONL files), and the history of the
-// plan limits the service reports, with a forecast of when one runs out:
-// the NSH app's `src/usage/` (`mod.rs`, `parse.rs`, `price.rs`,
-// `limits.rs`), as plain functions the main process (which reads the
+// plan limits the service reports, with a forecast of when one runs out,
+// as plain functions the main process (which reads the
 // files) and the page (which shows the sums) share.
 //
-// A report travels as the NSH app's JSON (`Report::to_json`), so a phone
-// asking this computer for its usage reads it as it reads the NSH app's.
+// A report travels as JSON (`reportToJson`), which a phone asking this
+// computer for its usage reads.
 
 export type Source = 'claude' | 'codex'
 
@@ -89,7 +88,7 @@ export interface Price {
 
 const p = (input: number, output: number, cacheWrite: number, cacheRead: number): Price => ({ input, output, cacheWrite, cacheRead })
 
-/** Anthropic's and OpenAI's pricing pages as of 2026-11-11 (the NSH app's table). */
+/** Anthropic's and OpenAI's pricing pages as of 2026-11-11. */
 const TABLE: [string, Price][] = [
   ['claude-fable-5-2', p(8.0, 40.0, 10.0, 0.2)],
   ['claude-fable-5-1', p(10.0, 50.0, 12.5, 0.25)],
@@ -367,7 +366,7 @@ const statsJson = (s: Stats) => ({
   days: s.days.map(totalsJson),
 })
 
-/** A report as the NSH app sends it (`Report::to_json`). */
+/** A report as it travels to a phone. */
 export function reportToJson(r: Report): Record<string, unknown> {
   return { today: statsJson(r.today), week: statsJson(r.week), month: statsJson(r.month), lastDay: r.lastDay, files: r.files }
 }

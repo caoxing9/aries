@@ -11,7 +11,7 @@ const mac = process.platform === 'darwin'
 
 /**
  * The traffic lights' top-left corner: centred on the 40px title bar row the
- * renderer draws (`h-10`), as the NSH app has them.
+ * renderer draws (`h-10`).
  */
 export const TRAFFIC_LIGHTS = { x: 10, y: 14 }
 

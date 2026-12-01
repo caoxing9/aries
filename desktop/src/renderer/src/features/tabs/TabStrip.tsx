@@ -1,5 +1,4 @@
-// The workspace's tab strip, as the NSH app's (`ui/desktop/workspace.rs`
-// `tab_strip`): shown while there is something beside the conversation to
+// The workspace's tab strip: shown while there is something beside the conversation to
 // switch to, a file or a diff. The conversations themselves are rows of the
 // sidebar; the one last open has a tab here to come back to. Then the open
 // files, the diff, a new chat being written, and "+" for a new chat.
@@ -7,8 +6,8 @@
 import { FileDiff, FileText, Plus, SquarePen, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
 import { t } from '@/i18n'
-import type { Agent, Workspace } from '@/lib/model'
-import { conversationTitle } from '@/lib/sidebar'
+import type { Agent, Workspace } from '@sophon/core/model'
+import { conversationTitle } from '@sophon/core/sidebar'
 import { cn } from '@/lib/utils'
 import { agentsOfWorkspace, draftAgent, openAgent, useApp } from '@/store/app'
 import { StatusDot } from '../StatusDot'

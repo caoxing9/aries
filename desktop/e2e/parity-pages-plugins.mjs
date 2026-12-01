@@ -1,6 +1,6 @@
-// The NSH app's Integrations, Plugins, Usage and History pages and their
-// dialogs, as this app draws them, in English and in Chinese: screenshots
-// to set beside the NSH app's (`e2e/shots/parity-plugins-<lang>-*.png`).
+// The Integrations, Plugins, Usage and History pages and their dialogs, in
+// English and in Chinese, screenshotted
+// (`e2e/shots/parity-plugins-<lang>-*.png`).
 // Session logs of Claude Code and Codex are written into the throwaway
 // home first, so Usage has days and models to show; a space is made for
 // its monthly limit.

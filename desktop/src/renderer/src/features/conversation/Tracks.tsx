@@ -14,13 +14,13 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@/lib/model'
-import type { Item, TodoLine } from '@/lib/timeline'
+import { type Agent, isRunning } from '@sophon/core/model'
+import type { Item, TodoLine } from '@sophon/core/timeline'
 import { useTimelineUi } from '../timeline/store'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { StatusDot } from '../StatusDot'
-import { sortSubagents } from './lib'
+import { sortSubagents } from '@sophon/core/conversation'
 import {
   closeElsewhere,
   openSubagent,

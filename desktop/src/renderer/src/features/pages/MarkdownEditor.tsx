@@ -1,4 +1,4 @@
-// Instructions written as they read (`src/ui/shared/markdown_editor.rs`):
+// Instructions written as they read:
 // an automation's prompt is Markdown, edited in place as Notion's pages
 // are. A heading is a heading while it is typed (`## ` at a line's start
 // makes one, `- ` a list, a backtick pair a piece of code), and the marks

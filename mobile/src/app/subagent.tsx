@@ -1,0 +1,42 @@
+// A sub-agent's conversation, read only, kept fresh while it works.
+
+import { Stack, useLocalSearchParams } from 'expo-router'
+import { useEffect, useMemo } from 'react'
+import { ActivityIndicator, FlatList, View } from 'react-native'
+import { foldAs, rowKey } from '@sophon/core/fold'
+import { RowView } from '@/features/chat/Rows'
+import { loadSubTimeline, useChat } from '@/features/chat/store'
+import { useApp } from '@/lib/app'
+import { t, useZh } from '@/lib/i18n'
+
+export default function SubagentPage() {
+  useZh()
+  const { parentId, id } = useLocalSearchParams<{ parentId: string; id: string }>()
+  const parent = useApp((s) => s.agents[parentId])
+  const sub = useChat((s) => s.subagents[parentId]?.find((x) => x.id === id))
+  const timeline = useChat((s) => s.subTimelines[id])
+  useEffect(() => {
+    void loadSubTimeline(parentId, id)
+  }, [parentId, id])
+  const items = timeline?.items ?? []
+  const rows = useMemo(() => foldAs(items, false, {}, 'stream').reverse(), [items])
+  if (!parent) return null
+  return (
+    <View className="flex-1 bg-background">
+      <Stack.Screen options={{ title: sub?.title || t('Sub-agent') }} />
+      {timeline?.loading && !items.length ? (
+        <View className="flex-1 items-center justify-center">
+          <ActivityIndicator />
+        </View>
+      ) : (
+        <FlatList
+          inverted
+          data={rows}
+          keyExtractor={rowKey}
+          contentContainerClassName="px-4 pt-3 pb-8"
+          renderItem={({ item }) => <RowView row={item} items={items} agent={parent} onToggle={() => {}} onAttach={() => {}} subId={id} />}
+        />
+      )}
+    </View>
+  )
+}

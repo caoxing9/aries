@@ -1,5 +1,5 @@
-// The dialogs the frame opens (the NSH app's `ui/shared/modals.rs`, those
-// the sidebar's rows and the host menu ask for): renaming a conversation,
+// The dialogs the frame opens (those the sidebar's rows and the host menu
+// ask for): renaming a conversation,
 // a workspace, a project or a host; archiving a workspace; its labels; a new
 // space; adding a host. One at a time, mounted once (`FrameDialogs`).
 
@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
-import { LABEL_COLORS } from '@/lib/sidebar'
+import { LABEL_COLORS } from '@sophon/core/sidebar'
 import { cn } from '@/lib/utils'
 import { archiveWorkspace, notify, renameAgent, renameWorkspace, setLabel, useApp } from '@/store/app'
 import { AddHostDialog } from '../hosts/dialogs'
@@ -32,7 +32,7 @@ const useDialog = create<{ dialog: FrameDialog | null }>(() => ({ dialog: null }
 export const openFrameDialog = (dialog: FrameDialog): void => useDialog.setState({ dialog })
 const close = () => useDialog.setState({ dialog: null })
 
-/** A label's colour (`kit::label_tone`). */
+/** A label's colour. */
 export function labelTone(name: string): string {
   switch (name) {
     case 'sky':

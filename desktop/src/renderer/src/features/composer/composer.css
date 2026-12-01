@@ -1,4 +1,4 @@
-/* The composer's editor (CodeMirror) and its chips, as the NSH app draws them. */
+/* The composer's editor (CodeMirror) and its chips. */
 .composer-editor .cm-editor {
   max-height: 220px;
 }

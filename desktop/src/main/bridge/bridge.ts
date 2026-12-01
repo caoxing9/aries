@@ -1,4 +1,4 @@
-// Sophon's LAN bridge, as the NSH app runs it (`src/daemon/bridge.rs`):
+// Sophon's LAN bridge:
 // phones on the same network reach this Mac's service directly, and phones
 // away from it through the relay, without exposing the service.
 //
@@ -13,21 +13,24 @@
 // or one of a device's own, which a phone that found the bridge on the LAN
 // asks for and gets only once someone at this Mac allows it, both showing
 // the session's code. Its keys, tokens and devices are kept in
-// `bridge.json`, the NSH app's file, so phones paired before stay paired.
+// `bridge.json`, the file earlier versions kept, so phones paired before
+// stay paired.
 
 import { EventEmitter } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { WebSocketServer } from 'ws'
 import { advertise, stopAdvertising } from './bonjour'
-import { b64, type Frame, generateKey, type Receiver, respond, type Sender, unb64 } from './channel'
+import { b64, type Frame, generateKey, type Receiver, respond, type Sender, unb64 } from '@sophon/bridge/channel'
 import { discoverIn, relayTarget } from './config'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
 import * as folderScope from './folderScope'
-import { formatPairingLink, formatRelayOffer } from './links'
+import { formatPairingLink, formatRelayOffer } from '@sophon/bridge/links'
 import { deviceName, lanIp, tailscaleIp } from './net'
 import * as pictures from './pictures'
 import { eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
 import { Socket, TimeoutError } from './socket'
+import type { GithubOp } from '../../shared/github'
+import { runGithub } from '../github'
 import { localUsage, spaceOver, spaceSpend } from '../usageScan'
 
 /** A device paired through the LAN, with a token of its own. */
@@ -89,7 +92,7 @@ export interface BridgeOptions {
   silenceMs?: number
 }
 
-/** The bridge's own file, as the NSH app writes it. */
+/** The bridge's own file (`bridge.json`). */
 interface State {
   privateKey: Uint8Array
   publicKey: Uint8Array
@@ -739,9 +742,15 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
           () => toPhone(JSON.stringify({ type: 'sophon_usage' })),
         )
         return 'answered'
-      case 'sophon_github_request':
-        toPhone(JSON.stringify({ type: 'sophon_github', key: field('key'), ok: false, error: 'GitHub through this computer is not available in this version of Sophon' }))
+      case 'sophon_github_request': {
+        // GitHub with this computer's `gh`, for a device away from it.
+        const key = field('key')
+        void runGithub(v.request as GithubOp).then(
+          (data) => toPhone(JSON.stringify({ type: 'sophon_github', key, ok: true, data })),
+          (error: Error) => toPhone(JSON.stringify({ type: 'sophon_github', key, ok: false, error: error.message })),
+        )
         return 'answered'
+      }
       case 'sophon_push_register':
         toPhone(this.pushRegister(v, pairing, space))
         return 'answered'

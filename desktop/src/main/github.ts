@@ -1,8 +1,8 @@
 // Pull requests on GitHub, through this computer's `gh` (its own sign-in:
-// Sophon keeps no token), as the NSH app asks them (`src/github.rs`): the
+// Sophon keeps no token): the
 // inbox of those that involve the user, one pull request, its diff, its
 // checks, an action (merge, squash, rebase, draft, ready, close, reopen) and
-// a comment. Each answer is the JSON the NSH app's views read.
+// a comment. Each answer is the JSON the page's views read.
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'

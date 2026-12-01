@@ -4,7 +4,7 @@
 // as it comes; after a reconnect every screen is attached again.
 
 import { create } from 'zustand'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { tf } from '@/i18n'
 import { client, notify, onConnected, onServiceEvent } from '@/store/app'
 import { isTerminalFrame, TerminalFrames } from './frames'
@@ -56,7 +56,7 @@ function setList(cwd: string, raw: unknown): void {
         known.title = title
         continue
       }
-      // As the NSH app names them: the service's name ("Terminal"), the shell's title once it gives one.
+      // Named by the service's name ("Terminal"), the shell's title once it gives one.
       next.push({ id, label: typeof t.name === 'string' && t.name ? t.name : 'Terminal', title })
     }
     let active = s.active[cwd]

@@ -1,6 +1,6 @@
 // A checkout's git state as the service answers it: status, pull request,
-// commits, scripts. Read leniently, as `lib/model.ts` reads records;
-// ported from `src/daemon/connection.rs`. Pure: tested in `git.test.ts`.
+// commits, scripts. Read leniently, as `lib/model.ts` reads records.
+// Pure: tested in `git.test.ts`.
 
 type Json = Record<string, unknown>
 

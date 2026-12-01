@@ -1,0 +1,13 @@
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+# Made by `expo prebuild` from app.config.ts, not committed.
+ios/
+android/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision

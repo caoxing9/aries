@@ -9,15 +9,15 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@/lib/model'
+import { type Agent, isRunning } from '@sophon/core/model'
 import { archiveAgent, renameAgent, stopAgent } from '@/store/app'
-import { FIND_EVENT } from '../conversation/lib'
+import { FIND_EVENT } from '@sophon/core/conversation'
 import { fork, useConversation } from '../conversation/store'
 import { toggleSubagentsShown, useTimelineUi } from '../timeline/store'
 
 /**
- * The open agent's actions in a row, at the end of the tab strip (the NSH
- * app's `agent_tools`): find, and its menu (fork, rename, its sub-agents,
+ * The open agent's actions in a row, at the end of the tab strip: find,
+ * and its menu (fork, rename, its sub-agents,
  * stop, archive). Not its provider and state in words, as Claude's: the
  * model shows under the composer, the state on its row in the sidebar.
  */

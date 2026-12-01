@@ -1,0 +1,71 @@
+// A new conversation: the workspace to start it in (searchable, by
+// project), then its draft. Opened with a workspace (`workspaceId`) or a
+// project that has none yet (`projectId`), it starts at the draft.
+
+import { Stack, useLocalSearchParams } from 'expo-router'
+import { useEffect, useState } from 'react'
+import { ActivityIndicator, View } from 'react-native'
+import { useNewDraft } from '@/features/projects/store'
+import { useApp } from '@/lib/app'
+import { t, useZh } from '@/lib/i18n'
+import { Draft } from '@/features/projects/Draft'
+import { ProjectList } from '@/features/projects/ProjectList'
+import { SearchField } from '@/features/projects/SearchField'
+
+type Place = { workspaceId: string } | { projectId: string } | null
+
+export default function NewConversation() {
+  useZh()
+  // `prompt`: words to start with (GitHub's Ask, a link); `path`: the project of that folder.
+  const params = useLocalSearchParams<{ workspaceId?: string; projectId?: string; prompt?: string; path?: string }>()
+  const byPath = useApp((s) => (params.path ? Object.values(s.projects).find((p) => p.rootPath.replace(/\/+$/, '') === params.path!.replace(/\/+$/, '')) : undefined))
+  const [place, setPlace] = useState<Place>(() =>
+    params.workspaceId ? { workspaceId: params.workspaceId } : params.projectId ? { projectId: params.projectId } : null,
+  )
+  useEffect(() => {
+    if (params.prompt) useNewDraft.setState({ text: params.prompt })
+  }, [params.prompt])
+  useEffect(() => {
+    if (!place && byPath) setPlace({ projectId: byPath.id })
+  }, [place, byPath])
+  const [query, setQuery] = useState('')
+  const workspace = useApp((s) => (place && 'workspaceId' in place ? s.workspaces[place.workspaceId] : undefined))
+  const project = useApp((s) => (place && 'projectId' in place ? s.projects[place.projectId] : undefined))
+  const loaded = useApp((s) => s.loaded)
+
+  const title = <Stack.Screen options={{ title: t('New conversation') }} />
+  // Not here yet: the lists are on their way.
+  if (place && !workspace && !project && !loaded) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        {title}
+        <ActivityIndicator />
+      </View>
+    )
+  }
+  if (workspace || project) {
+    return (
+      <>
+        {title}
+        <Draft workspace={workspace} project={project} onChangePlace={() => setPlace(null)} />
+      </>
+    )
+  }
+  return (
+    <View className="flex-1 bg-grouped">
+      {title}
+      <ProjectList
+        query={query}
+        bottomInset={32}
+        underBar
+        onWorkspace={(w) => setPlace({ workspaceId: w.id })}
+        onProject={(p) => setPlace({ projectId: p.id })}
+        header={
+          <View className="pt-2">
+            <SearchField value={query} onChange={setQuery} placeholder={t('Search workspaces')} />
+          </View>
+        }
+      />
+    </View>
+  )
+}

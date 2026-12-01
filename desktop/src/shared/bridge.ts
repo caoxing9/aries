@@ -207,7 +207,7 @@ export interface SophonBridge {
 }
 
 export interface UsageBridge {
-  /** The session-log report, as the NSH app's JSON (`reportFromJson` in `shared/usage.ts`). */
+  /** The session-log report, as JSON (`reportFromJson` in `shared/usage.ts`). */
   local(): Promise<Record<string, unknown>>
   /** Each shared space's cap (USD a month) by its home, and its month so far as last measured. */
   spaceLimits(): Promise<{ caps: Record<string, number>; spends: Record<string, { spent: number; cap: number }> }>

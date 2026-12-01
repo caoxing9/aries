@@ -1,0 +1,92 @@
+// Computers on this network, as Bonjour finds them: their bridges
+// advertise `_sophon._tcp` with `pk=<the bridge's public key>`. A paired
+// computer is found again by that key, whatever its address now; one not
+// paired yet can be asked to pair (a code compared on both).
+
+import Zeroconf, { type Service } from 'react-native-zeroconf'
+import { create } from 'zustand'
+
+/** A bridge found on the LAN. */
+export interface Found {
+  /** The computer's name, as it advertises itself. */
+  name: string
+  /** The bridge's public key, base64. */
+  key: string
+  /** `ip:port`. */
+  addr: string
+}
+
+const foundOf = (s: Service): Found | null => {
+  const key = s.txt?.pk
+  const ip = s.ipv4?.[0] ?? s.addresses?.[0]
+  if (!key || !ip || !s.port) return null
+  return { name: s.name, key, addr: `${ip.includes(':') ? `[${ip}]` : ip}:${s.port}` }
+}
+
+/** What the last scan found, by key. */
+export const useNearby = create<{ found: Record<string, Found>; scanning: boolean }>(() => ({ found: {}, scanning: false }))
+
+let zc: Zeroconf | null = null
+
+function instance(): Zeroconf {
+  if (zc) return zc
+  zc = new Zeroconf()
+  zc.on('resolved', (s) => {
+    const f = foundOf(s)
+    if (f) useNearby.setState((st) => ({ found: { ...st.found, [f.key]: f } }))
+  })
+  zc.on('remove', (name) =>
+    useNearby.setState((st) => ({ found: Object.fromEntries(Object.entries(st.found).filter(([, f]) => f.name !== name)) })),
+  )
+  zc.on('stop', () => useNearby.setState({ scanning: false }))
+  zc.on('error', () => useNearby.setState({ scanning: false }))
+  return zc
+}
+
+/** Looks on this network for the time the screen shows the list. */
+export function startScan(): () => void {
+  const z = instance()
+  useNearby.setState({ found: {}, scanning: true })
+  try {
+    z.scan({ type: 'sophon', protocol: 'tcp', domain: 'local.' })
+  } catch {
+    useNearby.setState({ scanning: false })
+  }
+  return () => {
+    try {
+      z.stop()
+    } catch {}
+  }
+}
+
+/** Where the bridge whose key is `keyB64` answers on this network, if Bonjour finds it within `ms` (for `HostEnv.find`). */
+export function find(keyB64: string, ms: number): Promise<string | null> {
+  const known = useNearby.getState().found[keyB64]
+  if (known) return Promise.resolve(known.addr)
+  return new Promise((resolve) => {
+    const z = instance()
+    const timer = setTimeout(() => {
+      off()
+      if (!useNearby.getState().scanning) {
+        try {
+          z.stop()
+        } catch {}
+      }
+      resolve(null)
+    }, ms)
+    const off = z.subscribe('resolved', (s) => {
+      const f = foundOf(s)
+      if (f?.key !== keyB64) return
+      clearTimeout(timer)
+      off()
+      resolve(f.addr)
+    })
+    try {
+      if (!useNearby.getState().scanning) z.scan({ type: 'sophon', protocol: 'tcp', domain: 'local.' })
+    } catch {
+      clearTimeout(timer)
+      off()
+      resolve(null)
+    }
+  })
+}

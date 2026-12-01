@@ -1,6 +1,5 @@
 // Phones, other computers and spaces, for the main process: the bridge
-// this Mac's phones reach it through (started with the app, as the NSH app
-// starts it), the host the page talks to (this Mac, another space, another
+// this Mac's phones reach it through (started with the app), the host the page talks to (this Mac, another space, another
 // computer through a proxy), and what the renderer asks of them
 // (`window.sophon.hosts`).
 
@@ -12,9 +11,9 @@ import type { DevicesState, HostsEvent, HostsState, HostView, NearbyComputer, Pa
 import { daemon, endpoint, endpointIn, serviceHome } from '../service'
 import { browse } from './bonjour'
 import { Bridge, type BridgeEvent } from './bridge'
-import { b64, unb64 } from './channel'
+import { b64, unb64 } from '@sophon/bridge/channel'
 import { relayEndpoint, setRelayEndpoint } from './config'
-import { parsePairingLink } from './links'
+import { parsePairingLink } from '@sophon/bridge/links'
 import { firstSpaceHome } from './files'
 import {
   addHost,
@@ -359,7 +358,7 @@ export function startHosts(): void {
 }
 
 /**
- * Whether this Mac runs agents of its own (the NSH app's `local_service`):
+ * Whether this Mac runs agents of its own (`localService`):
  * off, it starts no service and no bridge, and only connects to other
  * computers.
  */

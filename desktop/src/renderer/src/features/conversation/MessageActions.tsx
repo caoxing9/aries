@@ -9,13 +9,13 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
-import { isRunning } from '@/lib/model'
-import type { Item } from '@/lib/timeline'
+import { isRunning } from '@sophon/core/model'
+import type { Item } from '@sophon/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify, setDraft, useApp } from '@/store/app'
 import { chosenIn } from '../timeline/Notes'
-import { messageWords, sentAt } from '../timeline/text'
-import { type RewindMode, rewindModes } from './lib'
+import { messageWords, sentAt } from '@sophon/core/text'
+import { type RewindMode, rewindModes } from '@sophon/core/conversation'
 import { putMessageBack } from '../composer/actions'
 import { editFrom, fork, rewind } from './store'
 
@@ -41,7 +41,7 @@ function addToDraft(agentId: string, text: string, first = false): void {
   else setDraft(agentId, first ? `${text}\n\n${draft.trimStart()}` : `${draft.trimEnd()}\n\n${text}`)
 }
 
-/** Words as a quote at the composer's start, as the NSH app's "Attach as context". */
+/** Words as a quote at the composer's start ("Attach as context"). */
 export function quoteInComposer(agentId: string, words: string): void {
   const body = words.trim()
   if (!body) return

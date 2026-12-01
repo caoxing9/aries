@@ -1,5 +1,5 @@
-// The pages' dialogs, the palette and the pull requests as the NSH app has
-// them, screenshotted in English and Chinese (`e2e/shots/parity-dialogs-<lang>-*`):
+// The pages' dialogs, the palette and the pull requests, screenshotted in
+// English and Chinese (`e2e/shots/parity-dialogs-<lang>-*`):
 // add project, a project's menu, rename and settings, import projects,
 // an update, ⌘K. (Feedback and labels are the frame's; where links open, the timeline's.)
 //   npm run build && node e2e/parity-pages-dialogs.mjs [en|zh]

@@ -1,9 +1,8 @@
 // A conversation continued in another agent (a model of another agent
 // picked in an open conversation): it is forked, and the new agent's draft
-// opens on that agent and model with the conversation attached, as the
-// NSH app's `continue_in`.
+// opens on that agent and model with the conversation attached.
 
-import type { Agent } from '@/lib/model'
+import type { Agent } from '@sophon/core/model'
 import type { NewAgentChoice } from '@/store/app'
 import { useApp } from '@/store/app'
 import { fork } from '../conversation/store'

@@ -1,4 +1,4 @@
-// The dialogs of phones and hosts, as the NSH app's (`src/ui/shared/modals.rs`):
+// The dialogs of phones and hosts:
 // a phone nearby asking to pair (shown wherever the app is), adding a host
 // (computers on this network, or a pairing link or an address), and
 // pairing with one nearby as it goes.
@@ -14,7 +14,7 @@ import { Segmented as SharedSegmented } from '@/components/blocks'
 import type { NearbyComputer } from '../../../../shared/hosts'
 import { answerPairing, NO_SPACES, useHosts } from './store'
 
-/** A dialog: its title, then what it holds (`sheet` of the NSH app's modals). */
+/** A dialog: its title, then what it holds. */
 function Sheet({ open, onOpenChange, title, width = 420, children }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; width?: number; children: ReactNode }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -1,10 +1,10 @@
-// Bonjour, as `src/daemon/bonjour.rs` has it: the bridge advertises
+// Bonjour: the bridge advertises
 // `_sophon._tcp` named after this computer, its TXT record `v=1` and
 // `pk=<the bridge's public key, base64>`; phones (and other Macs) find it on
 // the LAN by that key, whatever its address now.
 //
 // On a Mac the advertisement goes through the system's mDNSResponder
-// (`dns-sd -R`, what `DNSServiceRegister` does for the NSH app): a name
+// (`dns-sd -R`, what `DNSServiceRegister` does): a name
 // conflict renames the service, never the computer. Finding computers uses
 // a multicast DNS browser of its own.
 

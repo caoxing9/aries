@@ -1,0 +1,185 @@
+// The phone's own settings: its language and look, how it sends, which
+// notifications it wants. Kept in the Keychain / Keystore (a small JSON),
+// read once at launch (`loadSettings`); each change applied at once and
+// saved. The computer's own settings are the Mac app's.
+
+import * as SecureStore from 'expo-secure-store'
+import { Uniwind } from 'uniwind'
+import { create } from 'zustand'
+import { setDefaultBehavior } from '@/features/chat/store'
+import { type Lang, setLang } from '@/lib/i18n'
+
+export type Appearance = 'system' | 'light' | 'dark'
+/** `quiet`: a turn's tool calls folded into one line; `stream`: each as it happens. */
+export type ToolDisplay = 'quiet' | 'stream'
+/** What Send does while the agent runs: into the turn, stopping it first, or held until it ends. */
+export type SendBehavior = 'steer' | 'interrupt' | 'queue'
+
+/** Which kinds of news the phone wants pushed (the keys `sophon_push_register` sends). */
+export interface PushEvents {
+  /** An agent finished its turn. */
+  finished: boolean
+  /** An agent waits for an approval. */
+  permission: boolean
+  /** An agent asks something, or its turn failed. */
+  attention: boolean
+  /** A plan's limit passes 80% and 95%. */
+  usage: boolean
+}
+
+export interface PushPrefs {
+  /** The phone wants push notifications at all. */
+  on: boolean
+  /** They say only that something needs you, not what. */
+  hide: boolean
+  events: PushEvents
+}
+
+export interface Settings {
+  lang: Lang
+  appearance: Appearance
+  /** The body text's size, in points. */
+  textSize: number
+  toolDisplay: ToolDisplay
+  sendBehavior: SendBehavior
+  push: PushPrefs
+}
+
+export const DEFAULT_TEXT_SIZE = 16
+export const MIN_TEXT_SIZE = 13
+export const MAX_TEXT_SIZE = 22
+
+const DEFAULTS: Settings = {
+  lang: 'auto',
+  appearance: 'system',
+  textSize: DEFAULT_TEXT_SIZE,
+  toolDisplay: 'quiet',
+  sendBehavior: 'queue',
+  push: { on: true, hide: false, events: { finished: true, permission: true, attention: true, usage: true } },
+}
+
+interface SettingsState extends Settings {
+  /** Read from the Keychain yet. */
+  ready: boolean
+}
+
+const KEY = 'sophon.settings'
+
+export const useSettings = create<SettingsState>(() => ({ ...DEFAULTS, ready: false }))
+
+/** The settings now (outside React). */
+export const settings = (): Settings => useSettings.getState()
+
+const oneOf = <T extends string>(v: unknown, choices: readonly T[], fallback: T): T => (choices.includes(v as T) ? (v as T) : fallback)
+const bool = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean' ? v : fallback)
+const clampSize = (n: number): number => Math.min(MAX_TEXT_SIZE, Math.max(MIN_TEXT_SIZE, Math.round(n)))
+
+/** Saved settings, read leniently: what is missing or wrong is the default. */
+function parse(v: unknown): Settings {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+  const push = (o.push && typeof o.push === 'object' ? o.push : {}) as Record<string, unknown>
+  const events = (push.events && typeof push.events === 'object' ? push.events : {}) as Record<string, unknown>
+  const d = DEFAULTS
+  return {
+    lang: oneOf(o.lang, ['auto', 'en', 'zh'] as const, d.lang),
+    appearance: oneOf(o.appearance, ['system', 'light', 'dark'] as const, d.appearance),
+    textSize: typeof o.textSize === 'number' && Number.isFinite(o.textSize) ? clampSize(o.textSize) : d.textSize,
+    toolDisplay: oneOf(o.toolDisplay, ['quiet', 'stream'] as const, d.toolDisplay),
+    sendBehavior: oneOf(o.sendBehavior, ['steer', 'interrupt', 'queue'] as const, d.sendBehavior),
+    push: {
+      on: bool(push.on, d.push.on),
+      hide: bool(push.hide, d.push.hide),
+      events: {
+        finished: bool(events.finished, d.push.events.finished),
+        permission: bool(events.permission, d.push.events.permission),
+        attention: bool(events.attention, d.push.events.attention),
+        usage: bool(events.usage, d.push.events.usage),
+      },
+    },
+  }
+}
+
+/** Puts the language and the look into effect. */
+function apply(s: Settings): void {
+  setLang(s.lang)
+  try {
+    Uniwind.setTheme(s.appearance)
+  } catch (error) {
+    console.warn('Could not set the theme', (error as Error).message)
+  }
+}
+
+function save(): void {
+  const { ready: _ready, ...s } = useSettings.getState()
+  SecureStore.setItemAsync(KEY, JSON.stringify(s)).catch((error: Error) => console.warn('Could not keep the settings', error.message))
+}
+
+let loading: Promise<void> | null = null
+
+/** Reads the saved settings and puts them into effect (once; later calls wait for the first). */
+export function loadSettings(): Promise<void> {
+  loading ??= (async () => {
+    let saved: Settings = DEFAULTS
+    try {
+      const text = await SecureStore.getItemAsync(KEY)
+      if (text) saved = parse(JSON.parse(text))
+    } catch {}
+    useSettings.setState({ ...saved, ready: true })
+    apply(saved)
+  })()
+  return loading
+}
+
+/** Changes some settings: applied, saved. */
+export function updateSettings(patch: Partial<Settings>): void {
+  useSettings.setState(patch)
+  if ('lang' in patch || 'appearance' in patch) apply(settings())
+  save()
+}
+
+export const setLanguage = (lang: Lang): void => updateSettings({ lang })
+export const setAppearance = (appearance: Appearance): void => updateSettings({ appearance })
+export const setTextSize = (points: number): void => updateSettings({ textSize: clampSize(points) })
+export const setToolDisplay = (toolDisplay: ToolDisplay): void => updateSettings({ toolDisplay })
+export const setSendBehavior = (sendBehavior: SendBehavior): void => updateSettings({ sendBehavior })
+
+export function setPush(patch: Partial<Omit<PushPrefs, 'events'>>): void {
+  updateSettings({ push: { ...settings().push, ...patch } })
+}
+
+export function setPushEvent(event: keyof PushEvents, on: boolean): void {
+  const push = settings().push
+  updateSettings({ push: { ...push, events: { ...push.events, [event]: on } } })
+}
+
+// ---------------------------------------------------------------------------
+// For the rest of the app
+
+/** How much bigger (or smaller) than the default the text is: 1 at 16 pt. */
+export const textScale = (): number => settings().textSize / DEFAULT_TEXT_SIZE
+export const useTextScale = (): number => useSettings((s) => s.textSize / DEFAULT_TEXT_SIZE)
+export const useTextSize = (): number => useSettings((s) => s.textSize)
+
+export const toolDisplay = (): ToolDisplay => settings().toolDisplay
+export const useToolDisplay = (): ToolDisplay => useSettings((s) => s.toolDisplay)
+
+export const sendBehavior = (): SendBehavior => settings().sendBehavior
+export const useSendBehavior = (): SendBehavior => useSettings((s) => s.sendBehavior)
+
+/** The notification preferences now (push registration reads these). */
+export const pushPrefs = (): PushPrefs => settings().push
+export const usePushPrefs = (): PushPrefs => useSettings((s) => s.push)
+
+/** Called whenever the notification preferences change (to register again); returns the way to stop. */
+export function onPushPrefs(listener: (prefs: PushPrefs) => void): () => void {
+  return useSettings.subscribe((s, before) => {
+    if (s.push !== before.push) listener(s.push)
+  })
+}
+
+// The composer sends as Settings says.
+setDefaultBehavior(sendBehavior)
+
+// Read at once: whoever imports this first (the root layout should call
+// `loadSettings()` at launch; this covers it until it does).
+void loadSettings()

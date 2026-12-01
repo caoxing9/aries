@@ -349,7 +349,7 @@ export function rangeLabel(c: Pick<LineComment, 'start' | 'end'>): string {
 }
 
 /**
- * The review as one message to the agent, as the NSH app words it:
+ * The review as one message to the agent:
  * "Review of `path`:" (or "the uncommitted changes" across files), each
  * comment a bullet with its lines, then the note.
  */

@@ -1,11 +1,9 @@
-// The app's keyboard shortcuts, as the NSH app has them
-// (`src/ui/desktop/shortcuts.rs`): ⌘K the palette, ⌘N a new workspace, ⌘T a
-// new conversation here, ⌘B the sidebar, ⌘, the settings, ⌘1–9 the
-// sidebar's first to ninth workspace, ⌘L the composer; ⇧⌘T a terminal, ⌘E
-// the explorer, ⇧⌘F the files, ⇧⌘B the browser and ⌘P a changed file, by
-// the command of the feature that has them. Any other command registered
-// with a shortcut is run by its keys too, unless that feature bound them
-// itself.
+// The app's keyboard shortcuts: ⌘K the palette, ⌘N a new workspace, ⌘T a new
+// conversation here, ⌘B the sidebar, ⌘, the settings, ⌘1–9 the sidebar's
+// first to ninth workspace, ⌘L the composer; ⇧⌘T a terminal, ⌘E the explorer,
+// ⇧⌘F the files, ⇧⌘B the browser and ⌘P a changed file, by the command of the
+// feature that has them. Any other command registered with a shortcut is run
+// by its keys too, unless that feature bound them itself.
 
 import { useEffect } from 'react'
 import { type CommandDef, registerCommands, useRegistry } from '@/lib/registry'
@@ -16,7 +14,7 @@ import { openSidebarEntry } from '../Sidebar'
 import { chordLabel, digitOf, matches, parseShortcut } from './keys'
 import { openPalette, usePages } from './store'
 
-/** ⌘T: a new conversation in the open conversation's project; elsewhere, a new workspace (`store::new_chat_here`). */
+/** ⌘T: a new conversation in the open conversation's project; elsewhere, a new workspace. */
 export function newConversation(): void {
   newChatHere()
 }
@@ -30,10 +28,10 @@ export function openNth(n: number): void {
 const CORE = new Set(['palette.open', 'workspace.new', 'conversation.new', 'sidebar.toggle', 'settings.open'])
 
 /**
- * The NSH app's other keys, each run by the first of these commands that a
+ * The app's other keys, each run by the first of these commands that a
  * feature registered and offers now (`[shift, key]`).
  */
-const NSH_KEYS: [boolean, string, string[]][] = [
+const SHORTCUT_LIST: [boolean, string, string[]][] = [
   [true, 't', ['terminal.new']],
   [false, 'e', ['explorer.toggle', 'files.toggle']],
   [true, 'f', ['files.show', 'files.toggle']],
@@ -109,7 +107,7 @@ export function useShortcuts(): void {
         return
       }
       if (e.metaKey && !e.ctrlKey && !e.altKey) {
-        const bound = NSH_KEYS.find(([shift, k]) => shift === e.shiftKey && k === key)
+        const bound = SHORTCUT_LIST.find(([shift, k]) => shift === e.shiftKey && k === key)
         const commands = useRegistry.getState().commands
         const command = bound?.[2].map((id) => commands.find((c) => c.id === id)).find((c) => !!c && (!c.when || c.when()))
         if (command) {

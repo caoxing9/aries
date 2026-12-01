@@ -1,0 +1,341 @@
+// The connection to `sophon-service`, whichever way it is reached (the Mac
+// app's loopback WebSocket, the phone's encrypted channel through a LAN
+// bridge or the relay; an `Opener` makes it): a hello first, then
+// `{type: "session", message}` frames both ways. A request carries a
+// `requestId`; its answer (`…_response` / `….response`, or `rpc_error`)
+// carries it back. Everything else that comes is an event.
+
+import { t, tf } from './i18n'
+
+type Json = Record<string, unknown>
+
+/** An open connection to the service, past any handshake of its way there. */
+export interface Link {
+  send(frame: string | Uint8Array): void
+  onFrame(listener: (frame: string | Uint8Array) => void): void
+  close(): void
+  /** Settles when the connection ends, for whatever reason. */
+  closed: Promise<void>
+}
+
+/** A connection opened, and the hello to say on it. `via`: how it was reached (`lan`, `relay`, `direct`, `local`). */
+export interface Opened {
+  link: Link
+  hello: Json
+  url: string
+  via?: string
+}
+
+/** Opens a connection to the service; throws with why it could not. */
+export type Opener = () => Promise<Opened>
+
+export interface ClientOptions {
+  /** A ping every so many ms, and the connection dropped after `deadMs` of silence (a relay that lost it, sleep). */
+  pingMs?: number
+  deadMs?: number
+  /** The longest wait between attempts. */
+  maxRetryMs?: number
+}
+
+/** A random request id (RFC 4122 v4), from the platform's cryptographic source. */
+function uuid(): string {
+  const b = new Uint8Array(16)
+  ;(globalThis as unknown as { crypto: { getRandomValues(a: Uint8Array): Uint8Array } }).crypto.getRandomValues(b)
+  b[6] = (b[6] & 0x0f) | 0x40
+  b[8] = (b[8] & 0x3f) | 0x80
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
+export type ConnState =
+  | { status: 'connecting'; attempt: number; error?: string }
+  | { status: 'open'; hostname: string; version: string; via?: string }
+  | { status: 'closed'; error: string; retryInMs: number }
+
+export type EventListener = (type: string, payload: Json) => void
+
+interface Pending {
+  resolve: (payload: Json) => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+export class ServiceError extends Error {}
+
+
+export class ServiceClient {
+  private link: Link | null = null
+  /** Whether the link is open past its hello (the service answered `server_info`). */
+  private live = false
+  /** When a frame last came. */
+  private heardAt = 0
+  private pending = new Map<string, Pending>()
+  private listeners = new Set<EventListener>()
+  private binaryListeners = new Set<(data: Uint8Array) => void>()
+  private frameListeners = new Set<(frame: Json) => void>()
+  private stateListeners = new Set<(state: ConnState) => void>()
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private attempt = 0
+  private stopped = false
+  state: ConnState = { status: 'connecting', attempt: 0 }
+  /** The address last connected to (Settings › Connections shows it). */
+  url = ''
+  /** How it was reached last (`lan`, `relay`, `direct`, `local`). */
+  via: string | undefined
+
+  constructor(
+    private readonly open: Opener,
+    private readonly options: ClientOptions = {},
+  ) {}
+
+  start(): void {
+    this.stopped = false
+    void this.connect()
+  }
+
+  stop(): void {
+    this.stopped = true
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.link?.close()
+  }
+
+  /** Connects again now, without waiting out the backoff. */
+  reconnect(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
+    this.attempt = 0
+    if (this.link) this.link.close()
+    else void this.connect()
+  }
+
+  onEvent(listener: EventListener): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  /** Binary frames: terminal output (`[opcode][slot][bytes]`), downloads. */
+  onBinary(listener: (data: Uint8Array) => void): () => void {
+    this.binaryListeners.add(listener)
+    return () => this.binaryListeners.delete(listener)
+  }
+
+  /** Frames that are not the service's (a bridge's answers: `sophon_push_info`, `sophon_usage`…). */
+  onFrame(listener: (frame: Json) => void): () => void {
+    this.frameListeners.add(listener)
+    return () => this.frameListeners.delete(listener)
+  }
+
+  /** Sends a frame of its own, past the service (to a bridge: `sophon_push_register`…). Whether it went. */
+  sendFrame(frame: Json): boolean {
+    if (!this.isOpen()) return false
+    this.link?.send(JSON.stringify(frame))
+    return true
+  }
+
+  /** Sends `frame` and waits for the first frame of type `answer` that `match` accepts. */
+  ask(frame: Json, answer: string, match: (reply: Json) => boolean = () => true, timeoutMs = 30_000): Promise<Json> {
+    return new Promise((resolve, reject) => {
+      const off = this.onFrame((reply) => {
+        if (reply.type !== answer || !match(reply)) return
+        off()
+        clearTimeout(timer)
+        resolve(reply)
+      })
+      const timer = setTimeout(() => {
+        off()
+        reject(new ServiceError(tf('{} timed out', String(frame.type))))
+      }, timeoutMs)
+      if (!this.sendFrame(frame)) {
+        off()
+        clearTimeout(timer)
+        reject(new ServiceError(t('Not connected to the service')))
+      }
+    })
+  }
+
+  /** Sends a binary frame (uploads). */
+  sendBinary(data: Uint8Array<ArrayBuffer>): void {
+    if (this.isOpen()) this.link?.send(data)
+  }
+
+  onState(listener: (state: ConnState) => void): () => void {
+    this.stateListeners.add(listener)
+    listener(this.state)
+    return () => this.stateListeners.delete(listener)
+  }
+
+  /** Sends a request and waits for its answer's payload. */
+  request<T extends Json = Json>(type: string, body: Json = {}, timeoutMs = 30_000): Promise<T> {
+    const requestId = uuid()
+    return new Promise<T>((resolve, reject) => {
+      if (!this.isOpen()) {
+        reject(new ServiceError(t('Not connected to the service')))
+        return
+      }
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId)
+        reject(new ServiceError(tf('{} timed out', type)))
+      }, timeoutMs)
+      this.pending.set(requestId, { resolve: resolve as (p: Json) => void, reject, timer })
+      this.sendMessage({ ...body, type, requestId })
+    })
+  }
+
+  /** Sends a message no answer is waited for (`agent_permission_response`, `terminal_input`). */
+  send(type: string, body: Json = {}): void {
+    if (this.isOpen()) this.sendMessage({ ...body, type })
+  }
+
+  private isOpen(): boolean {
+    return this.state.status === 'open' && this.live && this.link !== null
+  }
+
+  private sendMessage(message: Json): void {
+    this.link?.send(JSON.stringify({ type: 'session', message }))
+  }
+
+  private setState(state: ConnState): void {
+    this.state = state
+    for (const listener of this.stateListeners) listener(state)
+  }
+
+  private async connect(): Promise<void> {
+    if (this.stopped) return
+    this.setState({ status: 'connecting', attempt: this.attempt })
+    let opened: Opened
+    try {
+      opened = await this.open()
+    } catch (error) {
+      if (!this.stopped) this.retry((error as Error).message || t('Could not reach the service'))
+      return
+    }
+    if (this.stopped) {
+      opened.link.close()
+      return
+    }
+    const { link } = opened
+    this.url = opened.url
+    this.via = opened.via
+    this.link = link
+    this.live = false
+    let said: string | undefined
+    this.heardAt = Date.now()
+    link.onFrame((frame) => {
+      this.heardAt = Date.now()
+      if (typeof frame !== 'string') {
+        for (const listener of this.binaryListeners) listener(frame)
+        return
+      }
+      let parsed: Json
+      try {
+        parsed = JSON.parse(frame) as Json
+      } catch {
+        return
+      }
+      if (parsed.type === 'hello.rejected') {
+        said = typeof parsed.reason === 'string' ? parsed.reason : t('The service refused this client')
+        link.close()
+        return
+      }
+      if (parsed.type !== 'session') {
+        // The bridge's own frames (`sophon_push_info`, `sophon_usage`…), and pongs.
+        for (const listener of this.frameListeners) listener(parsed)
+        return
+      }
+      const message = parsed.message as Json | undefined
+      const type = typeof message?.type === 'string' ? message.type : ''
+      const payload = (message?.payload as Json | undefined) ?? {}
+      this.dispatch(type, payload)
+    })
+    link.send(JSON.stringify(opened.hello))
+    // A ping now and then, which the service answers: a connection silent
+    // for longer than `deadMs` is dead (a relay that dropped it, sleep).
+    const { pingMs, deadMs = 25_000 } = this.options
+    const ping = pingMs
+      ? setInterval(() => {
+          if (Date.now() - this.heardAt > deadMs) link.close()
+          else link.send(JSON.stringify({ type: 'ping' }))
+        }, pingMs)
+      : null
+    await link.closed
+    if (ping) clearInterval(ping)
+    if (this.link === link) this.link = null
+    this.live = false
+    for (const [id, pending] of this.pending) {
+      clearTimeout(pending.timer)
+      pending.reject(new ServiceError(t('The connection to the service closed')))
+      this.pending.delete(id)
+    }
+    if (!this.stopped) {
+      // After a session that was up, again at once: a network change, the relay
+      // dropping it.
+      const wasOpen = this.state.status === 'open'
+      if (wasOpen) this.attempt = 0
+      this.retry(said ?? t('The connection to the service closed'), wasOpen ? 250 : undefined)
+    }
+  }
+
+  /** Tells the connection to check itself now (the app came back, the network changed): a ping, and a new connection if none answers soon. */
+  check(withinMs = 2500): void {
+    const link = this.link
+    if (!link || this.state.status !== 'open') {
+      this.reconnect()
+      return
+    }
+    const sent = Date.now()
+    link.send(JSON.stringify({ type: 'ping' }))
+    setTimeout(() => {
+      if (this.link === link && this.heardAt < sent) link.close()
+    }, withinMs)
+  }
+
+  private dispatch(type: string, payload: Json): void {
+    if (type === 'status' && payload.status === 'server_info') {
+      this.attempt = 0
+      this.live = true
+      this.setState({
+        status: 'open',
+        hostname: typeof payload.hostname === 'string' ? payload.hostname : 'Sophon',
+        version: typeof payload.version === 'string' ? payload.version : '',
+        via: this.via,
+      })
+      return
+    }
+    const requestId = typeof payload.requestId === 'string' ? payload.requestId : undefined
+    const pending = requestId ? this.pending.get(requestId) : undefined
+    // `create_agent_request` is answered with a `status` (`agent_created`);
+    // `schedule/list` with `schedule/list/response`.
+    const answers =
+      type === 'rpc_error' ||
+      type === 'status' ||
+      type.endsWith('_response') ||
+      type.endsWith('.response') ||
+      type.endsWith('/response')
+    if (pending && requestId && answers) {
+      this.pending.delete(requestId)
+      clearTimeout(pending.timer)
+      if (type === 'rpc_error') {
+        pending.reject(new ServiceError(typeof payload.error === 'string' ? payload.error : t('The service refused')))
+      } else if (typeof payload.error === 'string' || payload.status === 'agent_create_failed') {
+        pending.reject(new ServiceError(typeof payload.error === 'string' ? payload.error : t('Could not start the agent')))
+      } else {
+        pending.resolve(payload)
+      }
+      return
+    }
+    for (const listener of this.listeners) listener(type, payload)
+  }
+
+  private retry(error: string, now?: number): void {
+    if (this.stopped) return
+    this.attempt += 1
+    const base = Math.min(500 * 2 ** (this.attempt - 1), this.options.maxRetryMs ?? 10_000)
+    // A little jitter, so that devices that lost the same relay do not all come back at once.
+    const retryInMs = now ?? Math.round(base * (0.85 + Math.random() * 0.3))
+    this.setState({ status: 'closed', error, retryInMs })
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      void this.connect()
+    }, retryInMs)
+  }
+}

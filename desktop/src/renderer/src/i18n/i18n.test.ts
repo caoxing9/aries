@@ -4,7 +4,7 @@ import { setLang, t, tf } from './index'
 describe('i18n', () => {
   beforeEach(() => setLang('en'))
 
-  it('is English by default and Chinese when chosen, from the NSH app table', () => {
+  it('is English by default and Chinese when chosen', () => {
     expect(t('Settings')).toBe('Settings')
     setLang('zh')
     expect(t('Settings')).toBe('设置')
@@ -22,7 +22,7 @@ describe('i18n', () => {
 })
 
 describe('notices', () => {
-  it('are translated by their own entry, else the template they fill, as the NSH app does', async () => {
+  it('are translated by their own entry, else the template they fill', async () => {
     const { setLang, tn } = await import('./index')
     setLang('zh')
     expect(tn('Archived')).toBe('已归档')

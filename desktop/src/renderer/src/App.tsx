@@ -1,4 +1,4 @@
-// The desktop shell, as the NSH app's (`ui/desktop/mod.rs`): the sidebar
+// The desktop shell: the sidebar
 // flush with the window (the traffic lights on it), its edge dragging its
 // width (far enough in, it folds away), the main surface beside it with its
 // notices, the sidebar toggle over the title bar, and "Press ⌘Q again to

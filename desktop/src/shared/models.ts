@@ -1,6 +1,6 @@
 // The models each agent offers, read from what the agent itself keeps on
 // the computer, not from the service's built-in list (which an older
-// service lacks new models in), as the NSH app's `models.rs`:
+// service lacks new models in):
 //
 // - Claude Code: its catalog cache, `<config>/cache/model-catalog/*-cc.json`,
 //   the list `/model` shows, its `main` section first.

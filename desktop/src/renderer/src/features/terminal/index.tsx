@@ -1,11 +1,11 @@
-// Terminals, files and the editor, as the NSH app has them: the terminal
+// Terminals, files and the editor: the terminal
 // panel under the workspace (⌘J, ⌃`), the explorer's Files page (⇧⌘F), a
 // file opened from it as a tab of the workspace (⌘S saves it, ⌘W closes
 // it), their commands and keys.
 
 import { Folder, LoaderCircle, SquareTerminal } from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { registerCommands, registerPanel } from '@/lib/registry'
 import { useApp } from '@/store/app'
 import { openPanel, togglePanel, useLayout } from '@/store/layout'
@@ -70,7 +70,6 @@ const newTerminal = () => {
   void createTerminal(workspace)
 }
 
-// The NSH app's, in its words.
 registerCommands([
   { id: 'terminal.new', label: 'New terminal', group: 'Actions', shortcut: '⇧⌃`', keywords: ['shell', 'console'], run: newTerminal, when: inWorkspace },
   { id: 'terminal.toggle', label: 'Toggle terminal', group: 'Actions', shortcut: '⌃`', keywords: ['shell', 'console'], run: toggleTerminal, when: inWorkspace },

@@ -1,0 +1,21 @@
+{
+  "name": "sophon",
+  "version": "0.2.109",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "desktop",
+    "mobile"
+  ],
+  "scripts": {
+    "test:packages": "vitest run --dir packages",
+    "typecheck:packages": "tsc --noEmit -p packages/core && tsc --noEmit -p packages/bridge"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-worklets": "0.13.0",
+    "react-native-gesture-handler": "~3.3.0"
+  }
+}

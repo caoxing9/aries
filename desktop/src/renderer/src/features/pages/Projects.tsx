@@ -13,7 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { type Project, projectOf } from '@/lib/model'
+import { type Project, projectOf } from '@sophon/core/model'
 import { registerCommands } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { addProject, client, failed, showNewWorkspace, useApp } from '@/store/app'
@@ -66,7 +66,7 @@ export async function createProjectFolder(parent: string, name: string): Promise
 
 // ---------------------------------------------------------------------------
 
-/** The menu on a project's row in the sidebar, as the NSH app's: its settings, a new name, and leaving Sophon. */
+/** The menu on a project's row in the sidebar: its settings, a new name, and leaving Sophon. */
 export function ProjectMenu({ project, className }: { project: Project; className?: string }) {
   return (
     <DropdownMenu>
@@ -112,7 +112,7 @@ async function localHome(): Promise<string> {
   return '/'
 }
 
-/** Add project, as the NSH app's: an existing folder (this Mac's through the system's dialog, another computer's browsed here), or a new one. */
+/** Add project: an existing folder (this Mac's through the system's dialog, another computer's browsed here), or a new one. */
 function AddProjectDialog() {
   const tab = usePages((s) => s.addProject)
   const [mode, setMode] = useState<'open' | 'create'>('open')

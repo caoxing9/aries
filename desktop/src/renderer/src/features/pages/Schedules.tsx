@@ -1,4 +1,4 @@
-// Automations (`src/ui/desktop/schedules.rs`): what Sophon does on its own.
+// Automations: what Sophon does on its own.
 // Each is what starts it (a time, or something an integration watches
 // for) and what it does then (a conversation with its instructions, or a
 // command). One made from a plugin keeps the trigger the plugin names, and
@@ -35,7 +35,7 @@ import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { isZh, t, tf, useZh } from '@/i18n'
-import { agentOf, folderName } from '@/lib/model'
+import { agentOf, folderName } from '@sophon/core/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, type NewAgentChoice, notify, onConnected, showPage, useApp } from '@/store/app'
@@ -301,7 +301,7 @@ function GlyphTile({ children }: { children: ReactNode }) {
   )
 }
 
-/** The segmented control as the NSH app draws it: a little larger than the settings' own. */
+/** The segmented control on this page: a little larger than the settings' own. */
 function Seg<T extends string | number | boolean | null>(props: Parameters<typeof Segmented<T>>[0]) {
   return (
     <Segmented<T>

@@ -1,4 +1,4 @@
-// A paired device kept to one folder of this Mac (`src/folder_scope.rs`).
+// A paired device kept to one folder of this Mac.
 // The bridge stands between the device and the service and reads every
 // frame, so for a device with a folder it refuses the requests that name a
 // path outside it (`refuse`: an `rpc_error` the device shows), and leaves
@@ -76,8 +76,8 @@ export function refuse(text: string, folder: string): string | null {
 }
 
 /** The lists of the service's answers and what keeps an item in them. */
-// A project's folder is `projectRootPath` in today's service (the NSH app
-// looks for `rootPath` alone, and so keeps no project at all).
+// A project's folder is `projectRootPath` in today's service (`rootPath`
+// in older ones): looking for `rootPath` alone would keep no project at all.
 const LISTS: [string, string, string[]][] = [
   ['project.list.response', 'projects', ['rootPath', 'projectRootPath']],
   ['fetch_workspaces_response', 'entries', ['workspaceDirectory', 'projectRootPath']],

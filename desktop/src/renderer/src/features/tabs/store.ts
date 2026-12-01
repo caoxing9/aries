@@ -1,5 +1,4 @@
-// What a workspace shows in place of its conversation, as the NSH app's
-// tabs (`store::Tab::File`, `Tab::Diff`): a file opened from the tree or a
+// What a workspace shows in place of its conversation, as tabs: a file opened from the tree or a
 // reply, or the changes' diff (one file's, or all of them). The open files
 // are the files store's (`useFiles().tabs`); this says which one, if any,
 // is shown. Opening a conversation (or a new one) shows it again.

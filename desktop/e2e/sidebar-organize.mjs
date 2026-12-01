@@ -30,7 +30,7 @@ async function pass(lang) {
   try {
     await seedFrame(t.request, t.home)
     await sidebar.getByText('Create the invoice notes').waitFor()
-    check((await page.getByTestId('project-list').getAttribute('data-organize')) === 'project', 'by project at first, as the NSH app')
+    check((await page.getByTestId('project-list').getAttribute('data-organize')) === 'project', 'by project at first')
 
     // In one list: every conversation its own row, none grouped under a workspace.
     await organize(T('Organize sidebar', '整理侧边栏'), T('In one list', '单一列表'))

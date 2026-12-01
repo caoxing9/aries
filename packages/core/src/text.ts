@@ -1,0 +1,287 @@
+// The conversation's words, read: a reply cut where its quotes are, the
+// file paths a reply names, the notes sent ahead of a message, and the
+// short forms of times, sizes and kinds the rows show. Pure, tested on its
+// own.
+
+import { isZh, t, tf } from './i18n'
+import type { Item } from './timeline'
+
+// ---------------------------------------------------------------------------
+// Quotes in a reply
+
+export interface QuotePiece {
+  markdown: string
+  /** A quote's words without its marks, to copy. */
+  quoted?: string
+}
+
+/** `text` cut where its quotes begin and end (runs of lines that start with `>`, outside code blocks). */
+export function quotePieces(text: string): QuotePiece[] {
+  const pieces: QuotePiece[] = []
+  let fence: string | null = null
+  const push = (line: string, quote: boolean) => {
+    let words: string | undefined
+    if (quote) {
+      const rest = line.trimStart().slice(1)
+      words = rest.startsWith(' ') ? rest.slice(1) : rest
+    }
+    const last = pieces[pieces.length - 1]
+    if (last && (last.quoted !== undefined) === quote) {
+      last.markdown += `\n${line}`
+      if (last.quoted !== undefined && words !== undefined) last.quoted += `\n${words}`
+    } else pieces.push({ markdown: line, quoted: words })
+  }
+  for (const line of text.split('\n')) {
+    const lead = line.length - line.trimStart().length
+    const trimmed = line.trimStart()
+    if (fence) {
+      if (lead < 4 && trimmed.startsWith(fence)) fence = null
+      push(line, false)
+      continue
+    }
+    if (lead < 4 && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      fence = trimmed.slice(0, 3)
+      push(line, false)
+      continue
+    }
+    push(line, lead < 4 && trimmed.startsWith('>'))
+  }
+  return pieces
+    .map((p) => ({ markdown: p.markdown.replace(/^\n+|\n+$/g, ''), quoted: p.quoted?.trim() }))
+    .filter((p) => p.markdown.trim())
+}
+
+// ---------------------------------------------------------------------------
+// Files a reply names
+
+/** An absolute path (or one under the home folder): `/a/b`, `~/a`. */
+export function isPath(s: string): boolean {
+  const p = s.trim()
+  return (
+    p.length < 1024 &&
+    !p.includes('\n') &&
+    !p.includes('://') &&
+    ((p.startsWith('/') && !p.startsWith('//') && p.slice(1).includes('/')) || p.startsWith('~/'))
+  )
+}
+
+/** The file of `path:12` or `path:12:4`: the path. */
+export function fileOf(path: string): string {
+  let file = path.trim()
+  for (let i = 0; i < 2; i++) {
+    const m = /^(.*):(\d+)$/.exec(file)
+    if (!m) break
+    file = m[1]
+  }
+  return file
+}
+
+const decode = (s: string): string => {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+/** The file a reply's link points to, when it is a path (`#L12` read as `:12`); a `file://` URL is not. */
+export function fileOfLink(url: string): string | null {
+  let path = decode(url.trim())
+  const at = path.lastIndexOf('#L')
+  if (at >= 0) {
+    const n = /^\d+/.exec(path.slice(at + 2))?.[0]
+    path = n ? `${path.slice(0, at)}:${n}` : path.slice(0, at)
+  }
+  return isPath(path) ? path : null
+}
+
+/** Where a file is, short: `~` for the home folder. */
+export function folderOf(file: string): string {
+  const trimmed = file.replace(/\/+$/, '')
+  const i = trimmed.lastIndexOf('/')
+  const parent = i <= 0 ? '/' : trimmed.slice(0, i)
+  const home = /^\/Users\/[^/]+/.exec(parent)?.[0]
+  return home ? `~${parent.slice(home.length)}` : parent
+}
+
+export const nameOf = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? path
+
+/** A file's extension, lower case ('' for none). */
+export function extOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+export const isPicture = (ext: string): boolean => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'bmp', 'tiff', 'svg'].includes(ext)
+
+/** A kind of file's colour, as the apps that make it use: [light, dark]. */
+export function colorOf(ext: string): [string, string] {
+  if (['ppt', 'pptx', 'key'].includes(ext)) return ['#c4501f', '#f08a5d']
+  if (['doc', 'docx', 'pages', 'rtf'].includes(ext)) return ['#2b5fb8', '#7aa7f0']
+  if (['xls', 'xlsx', 'csv', 'tsv', 'numbers'].includes(ext)) return ['#217346', '#5fc48d']
+  if (ext === 'pdf') return ['#c0392b', '#f07a6e']
+  if (['md', 'txt'].includes(ext)) return ['#5b5b66', '#b4b4be']
+  if (['mp4', 'mov', 'mkv', 'webm', 'mp3', 'wav', 'm4a'].includes(ext)) return ['#7a3fb8', '#b990f0']
+  if (['zip', 'tar', 'gz', 'dmg', '7z', 'rar'].includes(ext)) return ['#8a5e14', '#d9a85c']
+  if (['html', 'htm'].includes(ext)) return ['#d2551e', '#f29a6b']
+  return ['#4a5260', '#a0a8b8']
+}
+
+/** A local file's address for the page: `sophon-file://local/<path>`. */
+export function fileUrl(path: string): string {
+  return `sophon-file://local${path.split('/').map(encodeURIComponent).join('/')}`
+}
+
+/** A file's kind, as its card says it: its icon's name, a tone and a word ("Spreadsheet · XLSX"). */
+export function fileKind(name: string): { icon: string; tone: string; word: string } {
+  const ext = extOf(name)
+  let icon = 'file'
+  let tone = 'var(--muted-foreground)'
+  let word = t('File')
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic'].includes(ext)) [icon, tone, word] = ['image', 'var(--primary)', t('Image')]
+  else if (ext === 'pdf') [icon, tone, word] = ['text', 'light-dark(#c2412d,#f08a74)', 'PDF']
+  else if (['xls', 'xlsx', 'csv', 'numbers'].includes(ext)) [icon, tone, word] = ['text', 'light-dark(#2f7d4a,#7cc994)', t('Spreadsheet')]
+  else if (['ppt', 'pptx', 'key'].includes(ext)) [icon, tone, word] = ['layers', 'light-dark(#c76a1c,#f0a868)', t('Slides')]
+  else if (['doc', 'docx', 'rtf', 'pages', 'epub'].includes(ext)) [icon, tone, word] = ['text', 'light-dark(#2f5fb3,#8fb3f0)', t('Document')]
+  else if (['zip', 'tar', 'gz', 'tgz', '7z', 'dmg'].includes(ext)) [icon, tone, word] = ['archive', 'var(--muted-foreground)', t('Archive')]
+  else if (['mp3', 'wav', 'm4a', 'aac', 'flac', 'mp4', 'mov', 'webm'].includes(ext)) [icon, tone, word] = ['play', 'var(--primary)', t('Media')]
+  else if (['html', 'htm'].includes(ext)) [icon, tone, word] = ['globe', 'var(--primary)', t('Web page')]
+  if (word !== 'PDF' && ext) word = `${word} · ${ext.toUpperCase()}`
+  return { icon, tone, word }
+}
+
+/** A long name cut in its middle, its start and its extension kept. */
+export function middleCut(name: string, max: number): string {
+  const chars = Array.from(name)
+  if (chars.length <= max) return name
+  const tail = Math.floor((max - 1) / 2)
+  const head = max - 1 - tail
+  return `${chars.slice(0, head).join('')}…${chars.slice(chars.length - tail).join('')}`
+}
+
+/** A size as Finder says it: 1.5 kB, 480.1 kB, 2.3 MB. */
+export function fileSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`
+  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} kB`
+  if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`
+  return `${(bytes / 1_000_000_000).toFixed(1)} GB`
+}
+
+/** The two last parts of a file's folder: `proj/src`. */
+export function shortDir(path: string): string {
+  const i = path.lastIndexOf('/')
+  if (i < 0) return ''
+  return path.slice(0, i).split('/').slice(-2).join('/')
+}
+
+// ---------------------------------------------------------------------------
+// Notes sent ahead of a message
+
+export interface Note {
+  quote: string
+  comment: string
+  /** Its card let go with words typed: waits in the composer, not sent. */
+  draft: boolean
+}
+
+const HEAD = 'Notes on your reply:\n\n'
+const END = '\n\n(End of notes)'
+
+/** `message` with `notes` ahead of it (drafts stay behind). */
+export function withNotes(notes: Note[], message: string): string {
+  const sent = notes.filter((n) => !n.draft)
+  if (!sent.length) return message
+  const blocks = sent.map((n) => {
+    const quote = n.quote
+      .trim()
+      .split('\n')
+      .map((l) => (l.trim() ? `> ${l}` : '>'))
+      .join('\n')
+    const comment = n.comment.trim()
+    return comment ? `${quote}\n${comment}` : quote
+  })
+  const body = message.trim()
+  return `${HEAD}${blocks.join('\n\n')}${END}${body ? `\n\n${body}` : ''}`
+}
+
+/** A sent message's notes and the rest of it. */
+export function splitNotes(text: string): [Note[], string] {
+  if (!text.startsWith(HEAD)) return [[], text]
+  const rest = text.slice(HEAD.length)
+  const end = rest.indexOf(END)
+  if (end < 0) return [[], text]
+  const notes: Note[] = []
+  let gap = true
+  for (const line of rest.slice(0, end).split('\n')) {
+    const quoted = line.startsWith('> ') ? line.slice(2) : line === '>' ? '' : null
+    const last = notes[notes.length - 1]
+    if (quoted !== null && last && !gap && !last.comment) last.quote += `\n${quoted}`
+    else if (quoted !== null) notes.push({ quote: quoted, comment: '', draft: false })
+    else if (last && (last.comment || line)) last.comment += last.comment ? `\n${line}` : line
+    gap = line === ''
+  }
+  for (const n of notes) n.comment = n.comment.trim()
+  return [notes, rest.slice(end + END.length).replace(/^\n+/, '')]
+}
+
+/** A message as its words: without the notes ahead of it. */
+export const bodyOf = (text: string): string => splitNotes(text)[1]
+
+/** Where another conversation's words begin in a message that refers to it. */
+export const CONTEXT_MARK = '\n\n--- The conversation "'
+
+/** A user message as shown and copied: its words, without notes or another conversation's words. */
+export function messageWords(text: string): string {
+  const body = bodyOf(text)
+  const at = body.indexOf(CONTEXT_MARK)
+  return at >= 0 ? body.slice(0, at).trimEnd() : body
+}
+
+// ---------------------------------------------------------------------------
+// Times and other short words
+
+/** When a message was sent, short: "8:38" today, "11/20 8:38" this year, else "2024/11/20". */
+export function sentAt(iso: string | undefined, now = new Date()): string {
+  if (!iso) return ''
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return ''
+  const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`
+  if (at.toDateString() === now.toDateString()) return time
+  if (at.getFullYear() === now.getFullYear()) return `${at.getMonth() + 1}/${at.getDate()} ${time}`
+  return `${at.getFullYear()}/${at.getMonth() + 1}/${at.getDate()}`
+}
+
+/** How long a turn has run, as the live line says it ("41s", "2m 41s"). */
+export function runTime(secs: number, zh = isZh()): string {
+  if (zh) {
+    if (secs < 60) return `${secs} 秒`
+    if (secs < 3600) return `${Math.floor(secs / 60)} 分 ${secs % 60} 秒`
+    return `${Math.floor(secs / 3600)} 小时 ${Math.floor(secs / 60) % 60} 分`
+  }
+  if (secs < 60) return `${secs}s`
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ${secs % 60}s`
+  return `${Math.floor(secs / 3600)}h ${Math.floor(secs / 60) % 60}m`
+}
+
+/** What a retry row says: while Claude Code waits, the attempt, of how many, and why; afterwards, how many it took. */
+export function retryWords(item: Extract<Item, { kind: 'retry' }>, waiting: boolean): string {
+  const why = (item.status !== undefined ? `${item.status} ${item.error}` : item.error).trim()
+  if (waiting) return tf('Request failed ({}) · retrying {}/{} in {} s', why, item.attempt, item.max, Math.max(1, Math.ceil(item.delayMs / 1000)))
+  return tf('Request retried {} times ({})', item.attempt, why)
+}
+
+/** A line of a thought: its first (or, while it is thought, its latest), short. */
+export function gist(text: string, latest: boolean, max = 160): string {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const line = (latest ? lines[lines.length - 1] : lines[0]) ?? ''
+  const plain = line.replace(/[#*`_>]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim()
+  const chars = Array.from(plain)
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : plain
+}
+
+/** The words a turn goes by while no step has one, as Claude Code's status line has them. */
+export const VERBS_EN = ['Thinking', 'Pondering', 'Brewing', 'Fermenting', 'Percolating', 'Mulling', 'Simmering', 'Tinkering', 'Crafting', 'Musing', 'Conjuring', 'Noodling', 'Ruminating', 'Whirring', 'Cogitating', 'Marinating']
+export const VERBS_ZH = ['思考中', '琢磨中', '酝酿中', '发酵中', '推敲中', '构思中', '打磨中', '冥想中', '捣鼓中', '盘算中', '斟酌中', '沉吟中']

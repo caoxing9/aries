@@ -1,4 +1,4 @@
-// What stands around the message box, as the NSH app's composer has it:
+// What stands around the message box:
 // the queue over it, the send-as menu and the stop square in it, under it
 // where the agent works and its context, a plan near its limit over it, a
 // session open elsewhere, and a chip's preview.
@@ -10,13 +10,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isZh, t, tf, useZh } from '@/i18n'
-import type { Agent } from '@/lib/model'
+import type { Agent } from '@sophon/core/model'
 import { cn } from '@/lib/utils'
 import { client, onConnected, showPage } from '@/store/app'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { type ProviderUsage, usageOf } from '../pages/records'
 import { removeAttachment, useConversation } from '../conversation/store'
-import type { Queued } from '../conversation/lib'
+import type { Queued } from '@sophon/core/conversation'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { useComposerUi } from './attach'
 import { editQueued, steerQueued, unqueue } from './actions'

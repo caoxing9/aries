@@ -1,5 +1,5 @@
-// The Electron app's bridge, relay and push against the NSH app's own Rust
-// code (`sophon-interop`: `src/daemon/relay.rs` as it is, `crates/sophon-push`),
+// The Electron app's bridge, relay and push against the earlier phone app's
+// Rust code (`sophon-interop`: its `relay.rs` as it was, `crates/sophon-push`),
 // wire to wire:
 //
 // - a phone (Rust) pairs with the bridge (TypeScript), lists projects of a
@@ -47,10 +47,10 @@ process.env.HOME = home
 process.env.SOPHON_DATA_DIR = join(home, '.sophon')
 process.env.SOPHON_SERVICE_HOME = serviceHome
 
-const { b64 } = await import('../../src/main/bridge/channel')
+const { b64 } = await import('@sophon/bridge/channel')
 const { Bridge } = await import('../../src/main/bridge/bridge')
 const { discoverIn } = await import('../../src/main/bridge/config')
-const { formatPairingLink, parsePairingLink, formatRelayOffer } = await import('../../src/main/bridge/links')
+const { formatPairingLink, parsePairingLink, formatRelayOffer } = await import('@sophon/bridge/links')
 const { PushRecord, open, seal } = await import('../../src/main/bridge/push')
 const { connectHost, handshake, RemoteProxy, requestPair } = await import('../../src/main/bridge/remote')
 const { Socket } = await import('../../src/main/bridge/socket')
@@ -193,7 +193,7 @@ afterAll(async () => {
 
 const bridgeFile = () => JSON.parse(readFileSync(join(home, '.sophon', 'bridge.json'), 'utf8'))
 
-describe('a phone (the NSH app, Rust) through this bridge', () => {
+describe('a phone (Rust) through this bridge', () => {
   it('lists the projects over the LAN, registers for push, and is listed while it stays', async () => {
     const link = (await bridge.pairingLink())!
     const phone = interop('phone', link, 'lan', 'Interop Phone')
@@ -307,7 +307,7 @@ describe('a phone (the NSH app, Rust) through this bridge', () => {
   })
 })
 
-describe('this app (TypeScript) reaching a Mac of the NSH app (Rust)', () => {
+describe('this app (TypeScript) reaching a Mac (Rust)', () => {
   it('lists the projects through that Mac’s bridge, and through the proxy the page uses', async () => {
     const { url, credential } = discoverIn(serviceHome)
     const mac = interop('bridge', url, credential!)

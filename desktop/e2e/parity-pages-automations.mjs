@@ -1,5 +1,4 @@
-// The automations page, screen by screen as the NSH app shows it, in
-// English and in Chinese: the ones to begin from, the editor new and from a
+// The automations page, screen by screen, in English and in Chinese: the ones to begin from, the editor new and from a
 // template (each way it repeats, a command and its try), the trigger list,
 // one made (its settings, its runs, paused), one started by an
 // integration's trigger with what it asks, and one a plugin brings.

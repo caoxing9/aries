@@ -6,11 +6,11 @@
 
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@/lib/model'
-import { applyLive, type Item, settled, itemOf } from '@/lib/timeline'
+import { type Agent, isRunning } from '@sophon/core/model'
+import { applyLive, type Item, settled, itemOf } from '@sophon/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { notesOf, takeNotes } from '../timeline/store'
-import { withNotes } from '../timeline/text'
+import { withNotes } from '@sophon/core/text'
 import { client, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
 import {
   backgroundOf,
@@ -34,7 +34,7 @@ import {
   uploadName,
   uniqueBy,
   upsertSubagent,
-} from './lib'
+} from '@sophon/core/conversation'
 
 type Json = Record<string, unknown>
 
@@ -300,7 +300,7 @@ function saveSent(): void {
 async function keepSent(messageId: string, text: string, images: ImageInput[], files: string[]): Promise<void> {
   if (!images.length && !files.length) return
   const whole = images.map((i) => `data:${i.mime};base64,${i.data}`)
-  // On disk too, where the NSH app keeps them (`~/.sophon/sent-pictures`): they show again after a restart.
+  // On disk too (`~/.sophon/sent-pictures`): they show again after a restart.
   if (whole.length) void window.sophon?.pictures?.keep(messageId, text, whole).catch(() => {})
   const entry: Sent = { thumbs: whole, images: whole, imageNames: images.map((i) => i.name), files }
   set((s) => ({ sent: { ...s.sent, [messageId]: entry }, sentByText: { ...s.sentByText, [text]: entry } }))

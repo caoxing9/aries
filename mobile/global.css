@@ -1,0 +1,73 @@
+@import 'tailwindcss';
+@import 'uniwind';
+
+/* Sophon's Ivory & Clay, as the Mac app has it (desktop/src/renderer/src/styles.css). */
+@layer theme {
+  :root {
+    @variant light {
+      --color-background: #faf9f5;
+      --color-foreground: #1f1e1d;
+      --color-card: #fdfcf9;
+      --color-grouped: #f3f1ea;
+      --color-primary: #c96442;
+      --color-primary-foreground: #ffffff;
+      --color-secondary: #f0eee6;
+      --color-muted: #f0eee6;
+      --color-muted-foreground: #6b6960;
+      --color-faint: #9c998e;
+      --color-accent: #e8e6dc;
+      --color-destructive: #b53333;
+      --color-border: #e6e3d9;
+      --color-input: #e6e3d9;
+      --color-bubble: #f0eee6;
+      --color-success: #3f8a5a;
+      --color-warning: #b7791f;
+    }
+    @variant dark {
+      --color-background: #262624;
+      --color-foreground: #f5f4ee;
+      --color-card: #2a2a27;
+      --color-grouped: #1f1e1d;
+      --color-primary: #d97757;
+      --color-primary-foreground: #ffffff;
+      --color-secondary: #30302e;
+      --color-muted: #30302e;
+      --color-muted-foreground: #a6a39a;
+      --color-faint: #78766e;
+      --color-accent: #3a3a37;
+      --color-destructive: #e5675a;
+      --color-border: #3a3936;
+      --color-input: #4a4844;
+      --color-bubble: #30302e;
+      --color-success: #6fbf8a;
+      --color-warning: #e0a84a;
+    }
+  }
+}
+
+@theme {
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 19px;
+  --text-base: 16px;
+  --text-base--line-height: 23px;
+  --text-lg: 18px;
+  --text-lg--line-height: 24px;
+}
+
+@layer theme {
+  :root {
+    @variant ios {
+      --font-mono: 'Menlo';
+    }
+    @variant android {
+      --font-mono: 'monospace';
+    }
+  }
+}

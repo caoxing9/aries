@@ -1,7 +1,6 @@
-// Pull requests as the NSH app reads them (`src/github.rs`,
-// `src/ui/shared/github.rs`): the inbox's items, one pull request, its
-// checks and diff, the prompt that asks an agent to fix failing checks, and
-// the inbox's grouping by repository.
+// Pull requests as the app reads them: the inbox's items, one pull request,
+// its checks and diff, the prompt that asks an agent to fix failing checks,
+// and the inbox's grouping by repository.
 
 import type { DiffFile, DiffHunk } from '../review/diff'
 

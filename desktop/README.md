@@ -206,7 +206,7 @@ and this app, signs and notarizes it when the secrets are set
 | `Sophon-<v>-mac-arm64.zip`, `latest-mac.yml` | This app updating itself (electron-updater) |
 | `latest.json` | Mac apps before 0.2.106: it points them at the tar.gz, which holds this app |
 
-The iOS job builds the phone app (Rust, in `src/`). An app updates itself only when it
+The iOS job builds the phone app (Expo, in `mobile/`). An app updates itself only when it
 is signed with a Developer ID (Squirrel checks the new app's signature
 against its own); an ad hoc build says so in its update state.
 `SOPHON_UPDATE_URL=<folder URL>` points an app at another feed (a `dist/`
@@ -302,14 +302,14 @@ process (`src/main/usageScan.ts`), and a shared
 space's monthly cap (`~/.sophon/space-limits.json`) is measured there too:
 the bridge refuses a capped space's new messages from its devices.
 
-Not yet, of the bridge: peer to peer (iroh) for phones away from home (they
-come through the relay, an old phone's first connection waits up to 8 s for
-it), and the GitHub a phone asks this Mac for. A Mac app before 0.2.106 uses
+No peer to peer (iroh): a phone away from home comes through the relay (an
+old phone's first connection waits up to 8 s for its peer to peer try). A phone's GitHub (its pull requests) is this Mac's `gh`
+(`sophon_github_request`, `src/main/github.ts`). A Mac app before 0.2.106 uses
 the same `~/.sophon/bridge.json`: quit one before opening the other.
 
-### Phones and hosts, tested against the phone app's code
+### Phones and hosts, tested against the earlier phone app's code
 
-`npm run interop` builds `e2e/interop` (the phone app's own `relay.rs` and
+`npm run interop` builds `e2e/interop` (the earlier phone app's `relay.rs`, kept there as it was for phones not updated yet, and
 `sophon-push`, compiled as they are) and `../relay`, then runs them against
 this app's bridge and client with a service and a relay of their own: a phone
 pairing, listing projects over the LAN and through the relay, registering for

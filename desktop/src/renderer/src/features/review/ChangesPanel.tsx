@@ -1,5 +1,4 @@
-// The explorer's Changes page, as the NSH app's (`explorer.rs`
-// `changes_view`): every changed file's diff, live, one under the other in
+// The explorer's Changes page: every changed file's diff, live, one under the other in
 // one scroll, under a slim row with the count and the totals. The whole
 // view, split or with line comments, is a tab away ("Open in a tab").
 
@@ -7,7 +6,7 @@ import { FileDiff, Maximize2, RefreshCw } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { plural, t } from '@/i18n'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { showPane } from '../tabs/store'
 import { totals } from './diff'
 import { DiffFiles } from './DiffFiles'

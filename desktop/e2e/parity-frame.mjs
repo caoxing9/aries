@@ -1,4 +1,4 @@
-// The frame as the NSH app has it, in English and in Chinese: the sidebar
+// The frame, in English and in Chinese: the sidebar
 // (host line and its menu, the pinned, projects and their rows with every
 // mark, the foot and its "…"), Home opening the new conversation, a
 // workspace's header beside the explorer and its launcher, the explorer's
