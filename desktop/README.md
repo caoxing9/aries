@@ -58,6 +58,10 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
 
 - **Window**: `titleBarStyle: 'hidden'` with the traffic lights at
   (10, 14), centred on the 40px title bar row, `vibrancy: 'sidebar'`. The
+  text size scales the whole page (`zoom` on its root) but not the traffic
+  lights: the page tells its zoom (`setZoom`) and they move to stay on the
+  row (`trafficLightsAt`). View › Zoom In / Zoom Out / Actual Size (⌘+ ⌘- ⌘0)
+  change that text size, not Chromium's page zoom. The
   page is transparent where the sidebar is (`html.vibrant` in `styles.css`)
   and `<main>` is opaque. The sidebar toggle (⌘B) sits at the sidebar's
   right edge, or beside the traffic lights while it is hidden

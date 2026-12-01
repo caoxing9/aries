@@ -85,6 +85,7 @@ const bridge: SophonBridge = {
   setAppearance: (appearance) => ipcRenderer.send('app:appearance', appearance),
   setLanguage: (zh) => ipcRenderer.send('app:language', zh),
   setKeepAwake: (mode) => ipcRenderer.send('app:keepAwake', mode),
+  setZoom: (zoom) => ipcRenderer.send('window:zoom', zoom),
   log: (level, target, message) => ipcRenderer.send('applog:write', level, target, message),
   fileIssue: (report) => ipcRenderer.invoke('feedback:file', report),
   quit: () => ipcRenderer.send('app:quit'),

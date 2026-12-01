@@ -121,6 +121,8 @@ export interface SophonBridge {
   setLanguage(zh: boolean): void
   /** Holds this Mac awake while its agents run (`on`: idle sleep held off; `display`: the screen on too), or lets it sleep (`off`). */
   setKeepAwake(mode: 'off' | 'on' | 'display'): void
+  /** How much the page is scaled (the text size): the traffic lights move to stay on the title bar row. */
+  setZoom(zoom: number): void
   /** A line in the app's own log (`~/.sophon/sophon.log`). */
   log(level: 'INFO' | 'WARN' | 'ERROR', target: string, message: string): void
   /** Files an issue through Sophon's relay, no GitHub account needed: its page, or why not. */

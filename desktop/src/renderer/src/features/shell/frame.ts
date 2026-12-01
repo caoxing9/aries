@@ -24,7 +24,7 @@ import {
   showNewWorkspace,
   useApp,
 } from '@/store/app'
-import { useSettings } from '@/store/settings'
+import { updateSettings, useSettings } from '@/store/settings'
 import { openReportIssue } from './Feedback'
 
 const bridge = typeof window !== 'undefined' ? window.sophon : undefined
@@ -270,6 +270,13 @@ function applyFonts(): void {
   // The interface's text, and what is sized with it, scales from 14 points.
   const size = fontSizeOf(fontSize)
   root.setProperty('zoom', size === 14 ? '' : String(size / 14))
+  bridge?.setZoom?.(size / 14)
+}
+
+/** ⌘+, ⌘- and ⌘0 (View › Zoom In, Zoom Out, Actual Size): the text size, a point at a time. */
+const textSize = (by: number | null) => () => {
+  const { fontSize } = useSettings.getState()
+  updateSettings({ fontSize: by === null ? 14 : fontSizeOf(fontSize + by) })
 }
 
 /** The font of code, terminals and numbers, as the settings name it (else Menlo). */
@@ -343,6 +350,9 @@ function start(): void {
 
 registerCommands([
   { id: 'app.quit', label: 'Quit Sophon', group: 'Actions', run: requestQuit },
+  { id: 'text.larger', label: 'Zoom In', group: 'View', keywords: ['text', 'font', 'bigger'], shortcut: '⌘+', run: textSize(1) },
+  { id: 'text.smaller', label: 'Zoom Out', group: 'View', keywords: ['text', 'font', 'smaller'], shortcut: '⌘-', run: textSize(-1) },
+  { id: 'text.reset', label: 'Actual Size', group: 'View', keywords: ['text', 'font', 'zoom'], shortcut: '⌘0', run: textSize(null) },
   { id: 'feedback.open', label: 'Report an issue', group: 'Help', keywords: ['bug', 'feedback', 'issue'], run: openReportIssue },
   {
     id: 'prompt.copyLink',
