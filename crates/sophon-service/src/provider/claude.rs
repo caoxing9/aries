@@ -1036,7 +1036,7 @@ impl Claude {
                 .map(|todo| json!({"text":todo["content"],"completed":todo["status"] == "completed",
                     "status":todo["status"],"activeForm":todo["activeForm"]}))
                 .collect();
-            return self.within(within, json!({"type":"todo","items":items}));
+            return self.within(within, json!({"type":"todo","items":items,"tasks":true}));
         }
         // The agent's own list, not its agents' (theirs are their calls).
         if within.is_none() && matches!(name, "TaskCreate" | "TaskUpdate") {

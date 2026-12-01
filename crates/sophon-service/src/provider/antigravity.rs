@@ -1303,6 +1303,17 @@ fn answered(mode: &str, call: &Value, cwd: &str) -> bool {
     }
 }
 
+fn todo_item(text: &Value, status: Option<&str>) -> Value {
+    let completed = matches!(status, Some("done" | "completed"));
+    let status = match status {
+        Some("done" | "completed") => "completed",
+        Some("in_progress" | "inProgress") => "in_progress",
+        Some(other) => other,
+        None => "pending",
+    };
+    json!({"text": text, "completed": completed, "status": status})
+}
+
 struct Antigravity {
     start: Start,
     emit: Emit,
@@ -1326,6 +1337,9 @@ struct Antigravity {
     /// request to answer and the options it offered.
     asks: HashMap<String, (Value, Value)>,
     calls: HashMap<String, Value>,
+    /// The last checklist sent in this turn, so `tool_call` and
+    /// `tool_call_update` for the same `update_steps` call emit it once.
+    last_todo: Option<Value>,
     message: Option<String>,
     spoke: bool,
     fresh: bool,
@@ -1355,6 +1369,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         prompts: 0,
         asks: HashMap::new(),
         calls: HashMap::new(),
+        last_todo: None,
         message: None,
         spoke: false,
         fresh: false,
@@ -1397,6 +1412,15 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
 impl Antigravity {
     fn item(&mut self, item: Value) {
         (self.emit)(Event::Item(item));
+    }
+
+    fn todo(&mut self, items: Vec<Value>) {
+        let items = Value::Array(items);
+        if self.last_todo.as_ref() == Some(&items) {
+            return;
+        }
+        self.last_todo = Some(items.clone());
+        self.item(json!({"type":"todo","items":items,"tasks":true}));
     }
 
     fn reply(&mut self, text: &str) {
@@ -1471,6 +1495,7 @@ impl Antigravity {
         self.process = None;
         self.sent.clear();
         self.calls.clear();
+        self.last_todo = None;
         self.prompts = 0;
         self.restart = false;
         self.stop_by = None;
@@ -1701,6 +1726,7 @@ impl Antigravity {
         self.stopping = false;
         self.outcome = Outcome::Completed;
         self.message = None;
+        self.last_todo = None;
         (self.emit)(Event::Busy);
     }
 
@@ -1752,6 +1778,7 @@ impl Antigravity {
     /// underway (Antigravity ends that prompt and goes on with this).
     async fn prompt(&mut self, prompt: Value) -> io::Result<()> {
         self.open().await?;
+        self.last_todo = None;
         if !self.busy {
             // A model or thinking level chosen during the last turn.
             self.choose().await?;
@@ -2039,15 +2066,14 @@ impl Antigravity {
                 // plan: shown as one.
                 let call = &self.calls[&id];
                 let title = call["title"].as_str().unwrap_or_default();
-                if title.ends_with("update_steps") && call["rawInput"]["steps"].is_array() {
-                    let items: Vec<_> = call["rawInput"]["steps"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|step| json!({"text":step["title"],
-                            "completed":matches!(step["status"].as_str(), Some("done" | "completed"))}))
-                        .collect();
-                    self.item(json!({"type":"todo","items":items}));
+                if title.ends_with("update_steps") {
+                    if let Some(steps) = call["rawInput"]["steps"].as_array() {
+                        let items: Vec<_> = steps
+                            .iter()
+                            .map(|step| todo_item(&step["title"], step["status"].as_str()))
+                            .collect();
+                        self.todo(items);
+                    }
                     return;
                 }
                 let shown = row(&id, call);
@@ -2059,9 +2085,9 @@ impl Antigravity {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|entry| json!({"text":entry["content"],"completed":entry["status"] == "completed"}))
+                    .map(|entry| todo_item(&entry["content"], entry["status"].as_str()))
                     .collect();
-                self.item(json!({"type":"todo","items":items}));
+                self.todo(items);
             }
             // Its own mode, which this host's stands over.
             Some("current_mode_update") => {
@@ -2371,5 +2397,137 @@ mod tests {
             (models[1]["id"].as_str(), models[1]["isDefault"].as_bool()),
             (Some("m2"), Some(true))
         );
+    }
+
+    #[test]
+    fn update_steps_emits_once_per_change_and_keeps_status() {
+        let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = emitted.clone();
+        let mut agent = Antigravity {
+            start: Start {
+                family: "antigravity",
+                cwd: "/w".into(),
+                settings: json!({}),
+                session: None,
+                model: None,
+                thinking: None,
+                mode: "default".into(),
+                cost: 0.0,
+                env: Vec::new(),
+                plugins: Vec::new(),
+                record: None,
+            },
+            emit: Box::new(move |event| {
+                if let Event::Item(item) = event {
+                    sink.borrow_mut().push(item);
+                }
+            }),
+            process: None,
+            run: None,
+            session: None,
+            busy: true,
+            stopping: false,
+            stop_by: None,
+            restart: false,
+            outcome: Outcome::Completed,
+            next: 0,
+            sent: HashMap::new(),
+            prompts: 1,
+            asks: HashMap::new(),
+            calls: HashMap::new(),
+            last_todo: None,
+            message: None,
+            spoke: false,
+            fresh: false,
+            modes: Vec::new(),
+            model: None,
+            thinking: None,
+            mode: None,
+            agent_mode: String::new(),
+        };
+
+        // `tool_call` before `rawInput` arrives: emits neither a tool row nor an empty todo.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c1",
+            "title": "default_api:update_steps",
+            "status": "pending"
+        }));
+        assert!(emitted.borrow().is_empty());
+
+        // `tool_call_update` carries the steps: emits once with `tasks: true` and `status`.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "in_progress",
+            "rawInput": {"steps": [
+                {"title": "Rebase", "status": "done"},
+                {"title": "Open PR", "status": "in_progress"},
+                {"title": "Merge", "status": "pending"}
+            ]}
+        }));
+        // Completion update for the same call does not emit a duplicate todo.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "OK"}}]
+        }));
+        // A duplicate `plan` notification with the same entries is also ignored.
+        agent.update(&json!({
+            "sessionUpdate": "plan",
+            "entries": [
+                {"content": "Rebase", "status": "completed"},
+                {"content": "Open PR", "status": "in_progress"},
+                {"content": "Merge", "status": "pending"}
+            ]
+        }));
+        assert_eq!(emitted.borrow().len(), 1);
+        assert_eq!(
+            emitted.borrow()[0],
+            json!({
+                "type": "todo",
+                "tasks": true,
+                "items": [
+                    {"text": "Rebase", "completed": true, "status": "completed"},
+                    {"text": "Open PR", "completed": false, "status": "in_progress"},
+                    {"text": "Merge", "completed": false, "status": "pending"}
+                ]
+            })
+        );
+
+        // A later `update_steps` call with changed progress emits once (not twice).
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c2",
+            "title": "default_api:update_steps",
+            "status": "pending",
+            "rawInput": {"steps": [
+                {"title": "Rebase", "status": "done"},
+                {"title": "Open PR", "status": "done"},
+                {"title": "Merge", "status": "done"}
+            ]}
+        }));
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c2",
+            "status": "completed"
+        }));
+        assert_eq!(emitted.borrow().len(), 2);
+        assert_eq!(emitted.borrow()[1]["items"][2]["completed"], true);
+
+        // Next turn clears `last_todo`, so even an identical list emits for the new turn.
+        agent.begin();
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c3",
+            "title": "update_steps",
+            "rawInput": {"steps": [
+                {"title": "Rebase", "status": "done"},
+                {"title": "Open PR", "status": "done"},
+                {"title": "Merge", "status": "done"}
+            ]}
+        }));
+        assert_eq!(emitted.borrow().len(), 3);
     }
 }

@@ -111,6 +111,25 @@ describe('applyLive', () => {
     ])
   })
 
+  it('updates a turn’s todo list in place without overwriting an earlier turn’s', () => {
+    const items = live([
+      { type: 'user_message', text: 'first' },
+      { type: 'todo', tasks: true, items: [{ text: 'a', status: 'in_progress' }] },
+      { type: 'assistant_message', text: 'working' },
+      { type: 'todo', tasks: true, items: [{ text: 'a', status: 'completed' }] },
+      { type: 'user_message', text: 'second' },
+      { type: 'todo', items: [{ text: 'b', completed: false }] },
+      { type: 'todo', items: [{ text: 'b', completed: true }] },
+    ])
+    expect(items).toEqual([
+      { kind: 'user', text: 'first', messageId: undefined, at: undefined },
+      { kind: 'todo', live: true, lines: [{ done: true, text: 'a', doing: undefined }] },
+      { kind: 'assistant', text: 'working', at: undefined },
+      { kind: 'user', text: 'second', messageId: undefined, at: undefined },
+      { kind: 'todo', live: false, lines: [{ done: true, text: 'b', doing: undefined }] },
+    ])
+  })
+
   it('keeps the last of a run of retries', () => {
     const items = live([
       { type: 'notification', message: 'API retry 1/10 · 529 overloaded_error · 1000 ms' },
@@ -121,14 +140,28 @@ describe('applyLive', () => {
 })
 
 describe('settled', () => {
-  it('folds compactions but keeps other rows as they are', () => {
+  it('folds compactions and repeated todos per turn but keeps other rows as they are', () => {
     const rows: Item[] = [
+      { kind: 'user', text: 'first' },
+      { kind: 'todo', live: false, lines: [{ done: false, text: 'step 1' }] },
+      { kind: 'todo', live: false, lines: [{ done: false, text: 'step 1' }] },
       { kind: 'assistant', text: 'a' },
+      { kind: 'todo', live: false, lines: [{ done: true, text: 'step 1' }] },
+      { kind: 'user', text: 'second' },
+      { kind: 'todo', live: false, lines: [{ done: false, text: 'step 2' }] },
       { kind: 'assistant', text: 'b' },
       { kind: 'notice', message: COMPACTING },
       { kind: 'notice', message: COMPACTING },
     ]
-    expect(settled(rows)).toEqual([rows[0], rows[1], { kind: 'notice', message: COMPACTING }])
+    expect(settled(rows)).toEqual([
+      rows[0],
+      rows[4],
+      rows[3],
+      rows[5],
+      rows[6],
+      rows[7],
+      { kind: 'notice', message: COMPACTING },
+    ])
   })
 })
 

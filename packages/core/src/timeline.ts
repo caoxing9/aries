@@ -197,10 +197,10 @@ export function applyLive(items: Item[], incoming: Item): Item[] {
       return out
     }
     case 'todo': {
-      if (!incoming.live) break
       for (let i = out.length - 1; i >= 0; i--) {
         const row = out[i]
-        if (row.kind === 'todo' && row.live) {
+        if (row.kind === 'user') break
+        if (row.kind === 'todo') {
           out[i] = incoming
           return out
         }
@@ -234,13 +234,13 @@ export function applyLive(items: Item[], incoming: Item): Item[] {
   return out
 }
 
-/** A page of the service's rows, each compaction and Claude Code's task list as its one row. */
+/** A page of the service's rows, each compaction and turn's task list as its one row. */
 export function settled(rows: Item[]): Item[] {
   let items: Item[] = []
   for (const row of rows) {
     if (
       (row.kind === 'notice' && (row.message === COMPACTING || row.message === COMPACTED)) ||
-      (row.kind === 'todo' && row.live)
+      row.kind === 'todo'
     ) {
       items = applyLive(items, row)
     } else {

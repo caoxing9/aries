@@ -14,7 +14,7 @@ import {
   type Workspace,
   workspaceOf,
 } from '@sophon/core/model'
-import { applyLive, type Cursor, type Item, itemOf, pageOf } from '@sophon/core/timeline'
+import { applyLive, type Cursor, type Item, itemOf, pageOf, settled } from '@sophon/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
 
 type Json = Record<string, unknown>
@@ -432,7 +432,7 @@ export async function loadOlder(agentId: string): Promise<void> {
     })
     const page = pageOf(payload)
     patchTimeline(agentId, (t) => ({
-      items: [...page.items, ...t.items],
+      items: settled([...page.items, ...t.items]),
       hasOlder: page.hasOlder,
       startCursor: page.startCursor ?? t.startCursor,
       loadingOlder: false,
