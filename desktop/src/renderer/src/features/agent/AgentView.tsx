@@ -115,7 +115,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           <TurnRail agentId={agent.id} items={timeline?.items ?? []} />
         </div>
       </TimelineActionsContext.Provider>
-      <div className="relative mx-auto w-full max-w-[868px] px-6 pb-4">
+      <div className="rail-gutter-6 relative mx-auto w-full max-w-[868px] pb-4">
         <JumpToEnd
           shown={far}
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}

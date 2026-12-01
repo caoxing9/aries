@@ -253,3 +253,15 @@ html.vibrant body {
 @media (prefers-reduced-motion: reduce) {
   .hand-wave { animation: none; }
 }
+
+/* The conversation's column and its composer: in a narrow window, room on
+   the left for the turns' rail (left 4–30px) so it never touches the text;
+   none when the column is centred with room to spare. The same on both,
+   so the composer lines up with the text. */
+.rail-gutter {
+  padding-inline: clamp(0px, calc(20px - (100% - 868px) / 2), 20px);
+}
+/* The same, over a column's own 24px (the composer's). */
+.rail-gutter-6 {
+  padding-inline: calc(24px + clamp(0px, calc(20px - (100% - 868px) / 2), 20px));
+}

@@ -424,7 +424,7 @@ export function Timeline({
         </div>
       )}
       {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}
-      <div className="mx-auto w-full max-w-[868px] pt-4 pb-4">
+      <div className="rail-gutter mx-auto w-full max-w-[868px] pt-4 pb-4">
         {rows.map((row) => {
           const kind = row.kind === 'item' ? items[row.index]?.kind : undefined
           const step = row.kind === 'group' || row.kind === 'work' || kind === 'tool' || kind === 'reasoning'
