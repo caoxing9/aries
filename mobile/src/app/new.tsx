@@ -8,6 +8,7 @@ import { ActivityIndicator, View } from 'react-native'
 import { useNewDraft } from '@/features/projects/store'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
+import { useColors } from '@/lib/theme'
 import { Draft } from '@/features/projects/Draft'
 import { ProjectList } from '@/features/projects/ProjectList'
 import { SearchField } from '@/features/projects/SearchField'
@@ -28,12 +29,25 @@ export default function NewConversation() {
   useEffect(() => {
     if (!place && byPath) setPlace({ projectId: byPath.id })
   }, [place, byPath])
+  // Opened with nowhere given (the compose button): the workspace last worked in, so the keyboard is up at once;
+  // the row over the composer changes it. Once the list was asked for, it stays.
+  const [listing, setListing] = useState(false)
+  const recent = useApp((s) =>
+    Object.values(s.workspaces)
+      .reduce<string | undefined>((best, w) => (!best || w.activityAt > s.workspaces[best].activityAt ? w.id : best), undefined),
+  )
+  useEffect(() => {
+    if (!place && !listing && !params.path && recent) setPlace({ workspaceId: recent })
+  }, [place, listing, params.path, recent])
   const [query, setQuery] = useState('')
   const workspace = useApp((s) => (place && 'workspaceId' in place ? s.workspaces[place.workspaceId] : undefined))
   const project = useApp((s) => (place && 'projectId' in place ? s.projects[place.projectId] : undefined))
   const loaded = useApp((s) => s.loaded)
 
-  const title = <Stack.Screen options={{ title: t('New conversation') }} />
+  const c = useColors()
+  // The bar in the colour of what is under it: the list's grouped backdrop, or the draft's plain one.
+  const choosing = !(workspace || project) && !(place && !loaded)
+  const title = <Stack.Screen options={{ title: t('New conversation'), headerStyle: { backgroundColor: choosing ? c.grouped : c.background } }} />
   // Not here yet: the lists are on their way.
   if (place && !workspace && !project && !loaded) {
     return (
@@ -47,7 +61,15 @@ export default function NewConversation() {
     return (
       <>
         {title}
-        <Draft workspace={workspace} project={project} onChangePlace={() => setPlace(null)} />
+        <Draft
+          workspace={workspace}
+          project={project}
+          onChangePlace={() => {
+            setListing(true)
+            setPlace(null)
+          }}
+          onPickWorkspace={(workspaceId) => setPlace({ workspaceId })}
+        />
       </>
     )
   }
