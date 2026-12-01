@@ -290,8 +290,6 @@ export interface Agent {
   requiresAttention: boolean
   attentionReason?: string
   archived: boolean
-  /** The sidebar section the user put it in (the label `sophon.section`), if any. */
-  section?: string
   pinned: boolean
   /** Its title was given by someone (Rename; the label `sophon.named`), not taken from its first message. */
   named?: boolean
@@ -334,7 +332,6 @@ export function agentOf(v: unknown): Agent | null {
     attentionReason: str(v, 'attentionReason'),
     archived: isSet(v, 'archivedAt'),
     pinned: str(labels, 'sophon.pinned') === '1',
-    section: str(labels, 'sophon.section') || undefined,
     named: str(labels, 'sophon.named') === '1',
     scheduled: isSet(labels, 'paseo.schedule-id'),
     pending: arr(v, 'pendingPermissions')

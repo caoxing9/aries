@@ -27,7 +27,7 @@ interface Layout {
   collapsed: string[]
   /** The projects' order, as dragged (ids). */
   projectOrder: string[]
-  /** How the sidebar lists conversations: grouping, order, agent, sections. */
+  /** How the sidebar lists conversations: grouping, order, agent. */
   organize: Organize
 }
 
@@ -61,7 +61,9 @@ const derive = (l: Layout): string | null => (l.explorerOpen ? l.explorerTab : n
 function load(): Layout {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Layout>
-    const layout = { ...initial, ...saved, organize: { ...DEFAULT_ORGANIZE, ...saved.organize } }
+    // Sections, which there were once, are not carried over.
+    const { sections: _gone, ...organize } = (saved.organize ?? {}) as Partial<Organize> & { sections?: unknown }
+    const layout = { ...initial, ...saved, organize: { ...DEFAULT_ORGANIZE, ...organize } }
     // A layout from before the explorer: its right panel becomes the explorer's tab.
     if (saved.explorerTabs === undefined && saved.right) {
       layout.explorerTabs = [saved.right]
@@ -153,18 +155,3 @@ export function setOrganize(patch: Partial<Organize>): void {
   useLayout.setState((l) => ({ organize: { ...l.organize, ...patch } }))
 }
 
-/** A new section, last; `false` when one has that name already. */
-export function addSection(name: string): boolean {
-  const { sections } = useLayout.getState().organize
-  if (sections.includes(name)) return false
-  setOrganize({ sections: [...sections, name] })
-  return true
-}
-
-export function renameSection(from: string, to: string): void {
-  setOrganize({ sections: useLayout.getState().organize.sections.map((s) => (s === from ? to : s)) })
-}
-
-export function removeSection(name: string): void {
-  setOrganize({ sections: useLayout.getState().organize.sections.filter((s) => s !== name) })
-}

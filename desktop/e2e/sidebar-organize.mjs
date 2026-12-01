@@ -1,5 +1,5 @@
 // Organizing the sidebar, as Claude's: by project, in one list, by agent;
-// sorted; a section of one's own, a conversation moved into it and out.
+// sorted.
 //   npm run build && node e2e/sidebar-organize.mjs [en|zh]
 import { launch } from './harness.mjs'
 import { seedFrame } from './seed-frame.mjs'
@@ -52,43 +52,11 @@ async function pass(lang) {
     const sort = await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.layout') ?? '{}').organize?.sort)
     check(sort === 'created', 'sorted by date created, and kept')
 
-    // A section, and a conversation moved into it.
-    await organize(T('Organize sidebar', '整理侧边栏'), T('In one list', '单一列表'))
-    await organize(T('New section', '新建分组'))
-    await page.getByRole('dialog').locator('input').fill('Later')
-    await page.getByRole('dialog').getByRole('button', { name: T('Create', '创建') }).click()
-    const section = sidebar.locator('[data-section="Later"]')
-    await section.waitFor()
-    check((await section.getByTestId('conversation-row').count()) === 0, 'a new section, empty')
-    const row = sidebar.getByTestId('conversation-row').filter({ hasText: 'List the files of the login flow' }).first()
-    await row.getByRole('button', { name: T('More', '更多') }).focus()
-    await page.keyboard.press('Enter')
-    await page.getByRole('menuitem', { name: T('Move to section', '移到分组') }).focus()
-    await page.keyboard.press('ArrowRight')
-    await page.getByRole('menuitem', { name: 'Later', exact: true }).click()
-    await section.getByText('List the files of the login flow').waitFor()
-    check(true, 'moved into the section')
-    // Kept by the service: the label every client sees.
-    const agents = await t.request('fetch_agents_request', { page: { limit: 50 } })
-    const moved = agents.entries.map((e) => e.agent ?? e).find((a) => a.title?.startsWith('List the files of the login flow'))
-    check(moved?.labels?.['sophon.section'] === 'Later', 'the section is a label on the conversation, in the service')
-    await shot('3-section')
-
-    // By project too, the section stays on top, and the conversation is not in its project twice.
-    await organize(T('Organize sidebar', '整理侧边栏'), T('By project', '按项目'))
-    await page.locator('[data-organize="project"]').waitFor()
-    check((await sidebar.getByText('List the files of the login flow').count()) === 1, 'by project, it is in its section only')
-    await shot('4-project-with-section')
-
-    // Out again.
-    const inSection = section.getByTestId('conversation-row').first()
-    await inSection.getByRole('button', { name: T('More', '更多') }).focus()
-    await page.keyboard.press('Enter')
-    await page.getByRole('menuitem', { name: T('Move to section', '移到分组') }).focus()
-    await page.keyboard.press('ArrowRight')
-    await page.getByRole('menuitem', { name: T('Remove from section', '移出分组') }).click()
-    await section.getByText(T('Move a conversation here from its … menu', '在对话的 … 菜单里把它移到这里')).waitFor()
-    check(true, 'taken out of the section')
+    // No sections of one's own (Claude has none): the organize menu has no New section.
+    await sidebar.getByRole('button', { name: T('Organize sidebar', '整理侧边栏') }).click()
+    await page.getByRole('menuitem', { name: T('Sort by', '排序方式') }).waitFor()
+    check((await page.getByRole('menuitem', { name: T('New section', '新建分组') }).count()) === 0, 'no New section in the organize menu')
+    await page.keyboard.press('Escape')
     if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
     console.log(`sidebar-organize ${lang}: ok`)
   } catch (error) {

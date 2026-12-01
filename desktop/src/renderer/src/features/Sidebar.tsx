@@ -7,8 +7,6 @@ import {
   Activity,
   ArrowDownUp,
   Bot,
-  FolderInput,
-  FolderMinus,
   List,
   PanelLeft,
   SlidersHorizontal,
@@ -66,7 +64,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
@@ -83,7 +80,6 @@ import {
   organizedEntries,
   pinnedConversations,
   projectLists,
-  sectionGroups,
   type SidebarMode,
   rowStatus,
   type RowStatus,
@@ -104,13 +100,12 @@ import {
   openWorkspace,
   pinAgent,
   pinWorkspace,
-  setAgentSection,
   recoverWorkspace,
   showNewWorkspace,
   showPage,
   useApp,
 } from '@/store/app'
-import { addSection, expand, moveProject, removeSection, renameSection, setOrganize, toggleCollapsed, useLayout } from '@/store/layout'
+import { expand, moveProject, setOrganize, toggleCollapsed, useLayout } from '@/store/layout'
 import { useSettings } from '@/store/settings'
 import { useShell } from '@/store/shell'
 import { useHosts } from './hosts/store'
@@ -380,27 +375,18 @@ const MODE_TITLE: Record<SidebarMode, string> = { project: 'Projects', agent: 'C
 /** The heading over the lists: what they are grouped by, the menu that organizes them, and Add project. */
 function ProjectsHeading() {
   const organize = useLayout((l) => l.organize)
-  const [naming, setNaming] = useState(false)
   return (
     <div className="mx-2 flex h-7 shrink-0 items-center gap-0.5 pr-0.5 pl-2">
       <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
-      <OrganizeMenu organize={organize} onNewSection={() => setNaming(true)} />
+      <OrganizeMenu organize={organize} />
       {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
       {organize.mode === 'project' && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
-      <PromptDialog
-        open={naming}
-        onOpenChange={setNaming}
-        title={t('New section')}
-        initial=""
-        confirm={t('Create')}
-        onSubmit={(name) => addSection(name)}
-      />
     </div>
   )
 }
 
-/** As Claude's: how the sidebar groups and orders conversations, whose it shows, and a new section. */
-function OrganizeMenu({ organize, onNewSection }: { organize: Organize; onNewSection: () => void }) {
+/** As Claude's: how the sidebar groups and orders conversations, and whose it shows. */
+function OrganizeMenu({ organize }: { organize: Organize }) {
   const providers = useApp((s) => s.providers)
   const agents = useApp((s) => s.agents)
   const used = useMemo(() => new Set(Object.values(agents).map((a) => a.provider)), [agents])
@@ -452,8 +438,6 @@ function OrganizeMenu({ organize, onNewSection }: { organize: Organize; onNewSec
             {choices.map((p) => pick(p.label, organize.agent === p.id, () => setOrganize({ agent: p.id })))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
-        <DropdownMenuSeparator />
-        <MenuRow icon={<Plus />} label={t('New section')} onSelect={onNewSection} />
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -467,10 +451,9 @@ function ProjectList() {
   const organize = useLayout((l) => l.organize)
   const providers = useApp((s) => s.providers)
   const label = useMemo(() => (id: string) => providers.find((p) => p.id === id)?.label ?? id, [providers])
-  // By project, what a section or the agent filter takes away is not in its project.
+  // By project, what the agent filter takes away is not in its project.
   const lists = useMemo(() => projectLists(all, organize), [all, organize])
   const groups = useMemo(() => groupsOf(lists), [lists])
-  const sections = useMemo(() => sectionGroups(all, organize), [all, organize])
   const rest = useMemo(() => (organize.mode === 'project' ? [] : conversationGroups(all, organize, label)), [all, organize, label])
   const held = useCommandHeld()
   const numbers = useSettings((s) => s.numberShortcuts)
@@ -487,7 +470,7 @@ function ProjectList() {
   useEffect(() => onNewChat((projectId) => expand(projectId)), [])
 
   const nothing = organize.mode === 'project' ? groups.length === 0 : rest.every((g) => g.agents.length === 0) && pinnedConversations(all, organize).length === 0
-  if (nothing && sections.length === 0) {
+  if (nothing) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <ProjectsHeading />
@@ -505,9 +488,6 @@ function ProjectList() {
       {organize.mode !== 'project' && pinnedByConversation.length > 0 && (
         <ConversationSection group={{ key: 'pinned', title: 'Pinned', agents: pinnedByConversation }} folded={collapsed.includes('pinned')} badges={badges} />
       )}
-      {sections.map((g) => (
-        <ConversationSection key={g.key} group={g} folded={collapsed.includes(g.key)} badges={badges} />
-      ))}
       <ProjectsHeading />
       {organize.mode === 'project'
         ? (
@@ -532,11 +512,10 @@ function ProjectList() {
   )
 }
 
-/** A folding group of conversation rows: Pinned (by agent or in one list), a section, an agent. Its own menu when it is a section. */
+/** A folding group of conversation rows: Pinned (by agent or in one list), Recents, an agent. */
 function ConversationSection({ group, folded, badges }: { group: ConversationGroup; folded: boolean; badges: Badges }) {
-  const [renaming, setRenaming] = useState(false)
   return (
-    <div className="mb-3" data-testid="sidebar-section" data-section={group.section}>
+    <div className="mb-3" data-testid="sidebar-section">
       <div className="group mx-2 flex h-7 items-center rounded-lg pr-0.5 hover:bg-sidebar-accent/60">
         <button
           type="button"
@@ -546,57 +525,14 @@ function ConversationSection({ group, folded, badges }: { group: ConversationGro
           className="flex h-7 min-w-0 flex-1 items-center gap-1 px-2"
         >
           <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
-          <span className="truncate text-[12px] font-medium text-muted-foreground">{group.section ? group.title : t(group.title)}</span>
-          {group.section && group.agents.length > 0 && <span className="text-[11px] text-muted-foreground/60">{group.agents.length}</span>}
+          <span className="truncate text-[12px] font-medium text-muted-foreground">{t(group.title)}</span>
         </button>
-        {group.section && (
-          <div data-row-actions className="flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t('Section actions')}
-                  className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07]"
-                >
-                  <Ellipsis className="size-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <MenuRow icon={<Pencil />} label={t('Rename')} onSelect={() => setRenaming(true)} />
-                <MenuRow
-                  icon={<Trash2 />}
-                  danger
-                  label={t('Delete section')}
-                  description={t('Its conversations go back to where they were')}
-                  onSelect={() => {
-                    for (const a of group.agents) setAgentSection(a.id, undefined)
-                    removeSection(group.section!)
-                  }}
-                />
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <PromptDialog
-              open={renaming}
-              onOpenChange={setRenaming}
-              title={t('Rename section')}
-              initial={group.title}
-              onSubmit={(name) => {
-                if (name === group.section) return
-                renameSection(group.section!, name)
-                for (const a of group.agents) setAgentSection(a.id, name)
-              }}
-            />
-          </div>
-        )}
       </div>
       {!folded && (
         <div>
           {group.agents.map((a) => (
             <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
           ))}
-          {group.section && group.agents.length === 0 && (
-            <p className="mx-2 px-6 py-1 text-[12px] text-muted-foreground/70">{t('Move a conversation here from its … menu')}</p>
-          )}
         </div>
       )}
     </div>
@@ -886,47 +822,10 @@ function ConversationRow({ agent, badge }: { agent: Agent; badge?: number }) {
             label={agent.pinned ? t('Unpin') : t('Pin')}
             onSelect={() => pinAgent(agent.id, !agent.pinned)}
           />
-          <SectionMenu agent={agent} />
           <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
         </>
       }
     />
-  )
-}
-
-/** "Move to section": the user's sections, a new one, or out of the one it is in. */
-function SectionMenu({ agent }: { agent: Agent }) {
-  const sections = useLayout((l) => l.organize.sections)
-  const [naming, setNaming] = useState(false)
-  const names = agent.section && !sections.includes(agent.section) ? [...sections, agent.section] : sections
-  return (
-    <>
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-          <FolderInput className="size-4 text-muted-foreground" />
-          {t('Move to section')}
-        </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent className="min-w-44">
-          {names.map((name) => (
-            <MenuRow key={name} label={name} checked={agent.section === name} onSelect={() => setAgentSection(agent.id, name)} />
-          ))}
-          {names.length > 0 && <DropdownMenuSeparator />}
-          <MenuRow icon={<Plus />} label={t('New section…')} onSelect={() => setNaming(true)} />
-          {agent.section && <MenuRow icon={<FolderMinus />} label={t('Remove from section')} onSelect={() => setAgentSection(agent.id, undefined)} />}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
-      <PromptDialog
-        open={naming}
-        onOpenChange={setNaming}
-        title={t('New section')}
-        initial=""
-        confirm={t('Create')}
-        onSubmit={(name) => {
-          addSection(name)
-          setAgentSection(agent.id, name)
-        }}
-      />
-    </>
   )
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent, Workspace } from './model'
-import { conversationGroups, DEFAULT_ORGANIZE, type Lists, organizedEntries, projectLists, sectionGroups } from './sidebar'
+import { conversationGroups, DEFAULT_ORGANIZE, type Lists, organizedEntries, projectLists } from './sidebar'
 
 const ws = (id: string): Workspace =>
   ({ id, projectId: 'p', projectName: 'p', projectRoot: '/p', name: id, directory: `/p/${id}`, kind: 'worktree', status: '', additions: 0, deletions: 0, activityAt: '', pinned: false, archiving: false, scripts: [] }) as unknown as Workspace
@@ -18,29 +18,20 @@ describe('organizing the sidebar', () => {
   const all = [
     agent('a1'),
     agent('a2', { provider: 'codex' }),
-    agent('a3', { section: 'Review' }),
+    agent('a3'),
     agent('a4', { workspaceId: 'w2', pinned: true }),
   ]
 
-  it('lists every conversation on its own, newest first, without the pinned and the sectioned', () => {
+  it('lists every conversation on its own, newest first, without the pinned', () => {
     const [recents] = conversationGroups(lists(all), { ...DEFAULT_ORGANIZE, mode: 'list' }, (id) => id)
-    expect(recents.agents.map((a) => a.id)).toEqual(['a2', 'a1'])
+    expect(recents.agents.map((a) => a.id)).toEqual(['a3', 'a2', 'a1'])
   })
 
   it('groups by agent', () => {
     const groups = conversationGroups(lists(all), { ...DEFAULT_ORGANIZE, mode: 'agent' }, (id) => id.toUpperCase())
     expect(groups.map((g) => [g.title, g.agents.map((a) => a.id)])).toEqual([
+      ['CLAUDE', ['a3', 'a1']],
       ['CODEX', ['a2']],
-      ['CLAUDE', ['a1']],
-    ])
-  })
-
-  it('keeps a section, even an empty one, and what a label puts in one made elsewhere', () => {
-    const sections = sectionGroups(lists([...all, agent('a5', { section: 'Elsewhere' })]), { ...DEFAULT_ORGANIZE, sections: ['Later', 'Review'] })
-    expect(sections.map((g) => [g.title, g.agents.map((a) => a.id)])).toEqual([
-      ['Later', []],
-      ['Review', ['a3']],
-      ['Elsewhere', ['a5']],
     ])
   })
 
@@ -58,8 +49,8 @@ describe('organizing the sidebar', () => {
     expect(byCreation.agents.map((a) => a.id)).toEqual(['a2', 'a1'])
   })
 
-  it('numbers Pinned, then the sections, then the rest', () => {
-    const entries = organizedEntries(lists(all), [], { ...DEFAULT_ORGANIZE, mode: 'list', sections: ['Review'] }, (id) => id)
+  it('numbers Pinned, then the rest', () => {
+    const entries = organizedEntries(lists(all), [], { ...DEFAULT_ORGANIZE, mode: 'list' }, (id) => id)
     expect(entries.map((e) => (e.kind === 'conversation' ? e.agentId : e.workspaceId))).toEqual(['a4', 'a3', 'a2', 'a1'])
   })
 })

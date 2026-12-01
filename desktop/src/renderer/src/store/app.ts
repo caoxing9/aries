@@ -602,15 +602,6 @@ export function renameAgent(agentId: string, name: string): void {
 }
 
 /** Pins a conversation on its own: under "Pinned", not under its workspace. */
-/** Puts a conversation in a section of the sidebar, or takes it out (`undefined`). */
-export function setAgentSection(agentId: string, section: string | undefined): void {
-  const agent = get().agents[agentId]
-  if (agent) upsertAgent({ ...agent, section })
-  client
-    .request('update_agent_request', { agentId, labels: { 'sophon.section': section ?? '' } })
-    .catch(failed('Could not move the conversation'))
-}
-
 export function pinAgent(agentId: string, pinned: boolean): void {
   const agent = get().agents[agentId]
   if (agent) upsertAgent({ ...agent, pinned })
