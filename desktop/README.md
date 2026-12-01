@@ -224,9 +224,18 @@ stops the old one and its reconnect starts the carried one
   first message, in one request
 - Workspace: one tab per conversation, a new conversation tab (⌘T), rename and
   archive
-- Conversation: live streaming (text deltas, tool calls replaced by id, task
-  list, compaction and retries), history paging upwards, Markdown with Shiki
-  highlighting, tool rows that open to their detail, the context meter
+- Conversation (`features/timeline`, as the NSH app's `timeline.rs` and
+  `fold.rs`): live streaming, history paging upwards; a turn's work folded
+  into one line ("Ran 3 commands, edited 2 files", the `toolCalls` setting:
+  Quiet or Full), opened to its steps and each call to its detail; thoughts
+  as one line; the changes and made-file cards; the live line at the end
+  while the agent works; Markdown with Shiki, file paths as chips that open
+  the file, links asked where they open (the browser beside the
+  conversation, a `<webview>`, or the default one); notes on a reply's
+  words; the turns' rail; a message's pictures kept in `~/.sophon/sent-pictures`
+  (shared with the NSH app) or found in the agents' records; conversations
+  that go on outside Sophon read again (`follow`); the Artifacts and Browser
+  pages of the right panel; PDFs and media previewed
 - Permission cards: tool (the service's actions: Allow, Always allow, Deny),
   plan, and questions with options and a free answer
 - Composer (`features/composer`, the NSH app's `composer.rs`): a CodeMirror

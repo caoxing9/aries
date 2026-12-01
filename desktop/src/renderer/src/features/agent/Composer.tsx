@@ -36,6 +36,7 @@ export function Composer({
   controls,
   left,
   above,
+  inside,
   autoFocus,
 }: {
   ctx: SuggestContext
@@ -57,6 +58,8 @@ export function Composer({
   left?: ReactNode
   /** Over the card (the bar of a session open elsewhere). */
   above?: ReactNode
+  /** Inside the card, over the text (the notes on replies waiting for this message). */
+  inside?: ReactNode
   autoFocus?: boolean
 }) {
   const key = ctx.key
@@ -192,6 +195,7 @@ export function Composer({
           viewRef.current?.focus()
         }}
       >
+        {inside}
         <div className="flex w-full items-end gap-1">
           <button
             type="button"

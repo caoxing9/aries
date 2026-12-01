@@ -3,14 +3,14 @@
 // where the agent works and its context, a plan near its limit over it, a
 // session open elsewhere, and a chip's preview.
 
-import { ArrowUp, ChevronDown, ChevronUp, Clock, FileText, Folder, GitBranch, History, ImageIcon, Monitor, Pencil, TerminalSquare, Trash2, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronUp, Clock, FileText, Folder, GitBranch, History, ImageIcon, Monitor, Pencil, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Dialog as D } from 'radix-ui'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isZh, t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning } from '@/lib/model'
+import type { Agent } from '@/lib/model'
 import { useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, onConnected, showPage, useApp } from '@/store/app'
@@ -18,7 +18,7 @@ import { openPanel } from '@/store/layout'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { useHosts } from '../hosts/store'
 import { type ProviderUsage, usageOf } from '../pages/records'
-import { closeElsewhere, removeAttachment, useConversation } from '../conversation/store'
+import { removeAttachment, useConversation } from '../conversation/store'
 import type { Queued } from '../conversation/lib'
 import { useComposerUi } from './attach'
 import { editQueued, steerQueued, unqueue } from './actions'
@@ -147,37 +147,6 @@ export function SendAs({ onSend }: { onSend: (behavior: SendBehavior) => void })
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-/**
- * Over the composer of a conversation whose Claude Code session runs in
- * the background on this Mac: messages from here fail while it does.
- */
-export function ElsewhereBar({ agent }: { agent: Agent }) {
-  const elsewhere = useConversation((s) => !!agent.sessionId && s.elsewhere.includes(agent.sessionId))
-  const [closing, setClosing] = useState(false)
-  useZh()
-  if (!elsewhere || !agent.sessionId || isRunning(agent) || agent.provider !== 'claude') return null
-  const session = agent.sessionId
-  return (
-    <div className="mb-2 flex items-center gap-3 rounded-2xl border bg-card px-3 py-2" data-testid="elsewhere">
-      <TerminalSquare className="size-[15px] shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 text-[13px] text-muted-foreground">
-        {tf('Open in a Claude Code background session ({}): messages sent here fail until it is closed there', session.slice(0, 8))}
-      </span>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={closing}
-        onClick={() => {
-          setClosing(true)
-          void closeElsewhere(session).finally(() => setClosing(false))
-        }}
-      >
-        {t('Close it there')}
-      </Button>
-    </div>
   )
 }
 

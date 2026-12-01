@@ -6,7 +6,8 @@ import { useSettings } from '@/store/settings'
 import { FindBar } from '../conversation/Find'
 import { FIND_EVENT } from '../conversation/lib'
 import { TimelineActionsContext } from '../conversation/MessageActions'
-import { Outline } from '../conversation/Outline'
+import { TurnRail } from '../conversation/Outline'
+import { ComposerNotes } from '../timeline/Notes'
 import {
   clearAttachments,
   closeSubagent,
@@ -18,9 +19,9 @@ import {
   useConversation,
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
-import { JumpToEnd, WorkTracks } from '../conversation/Tracks'
+import { ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
 import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
-import { ChipPreview, ContextBar, ContextMeter, ElsewhereBar, LimitBanner, QueueTrack } from '../composer/bars'
+import { ChipPreview, ContextBar, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
 import { viewOf } from '../composer/editor'
 import { takeHandoff } from '../composer/handoff'
@@ -111,25 +112,18 @@ export function AgentView({ agent }: { agent: Agent }) {
             scroller={scroller}
             version={timeline?.items}
           />
-          <Outline items={timeline?.items ?? []} scroller={scroller} />
+          <TurnRail agentId={agent.id} items={timeline?.items ?? []} />
         </div>
       </TimelineActionsContext.Provider>
-      <div className="relative mx-auto w-full max-w-[760px] px-6 pb-4">
-        {/* The conversation fades out behind the message box. */}
-        <div className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-background to-transparent" />
+      <div className="relative mx-auto w-full max-w-[868px] px-6 pb-4">
         <JumpToEnd
           shown={far}
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}
         />
-        {agent.pending.length > 0 && (
-          <div className="mb-3 flex flex-col gap-3">
-            {agent.pending.map((p) => (
-              <PermissionCard key={p.id} agentId={agent.id} permission={p} />
-            ))}
-          </div>
-        )}
         <WorkTracks agent={agent} />
+        {agent.pending[0] && <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />}
         <QueueTrack agent={agent} />
+        <ElsewhereBar agent={agent} />
         <LimitBanner provider={agent.provider} />
         <Composer
           ctx={{ key: agent.id, cwd, agentId: agent.id }}
@@ -144,7 +138,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           running={running}
           autoFocus
           suggestion={agent.promptSuggestion}
-          above={<ElsewhereBar agent={agent} />}
+          inside={<ComposerNotes agentId={agent.id} />}
           left={<ContextBar agent={agent} />}
           controls={
             <>
@@ -221,10 +215,10 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const hint = error ?? (busy ? t('Starting…') : context && cwd ? tf('Continues from “{}” · runs in {}', context.name, cwd) : null)
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 px-6 pb-8">
-      <div className="mx-auto w-full max-w-[760px] px-2">
-        <h2 className="text-[20px] font-semibold tracking-tight text-foreground">{t('New agent')}</h2>
+      <div className="mx-auto w-full max-w-[820px] px-2">
+        <h2 className="text-[22px] font-semibold">{t('New agent')}</h2>
       </div>
-      <div className="mx-auto w-full max-w-[760px]">
+      <div className="mx-auto w-full max-w-[820px]">
         <Composer
           ctx={{ key, cwd, provider: choice.provider }}
           placeholder={t('What should the agent do?')}

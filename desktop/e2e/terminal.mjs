@@ -76,8 +76,10 @@ try {
   await box.fill('Read the readme, please.')
   await box.press('Enter')
   const readRow = page.getByRole('link', { name: 'README.md' }).first()
-  await readRow.waitFor({ timeout: 60_000 })
   await page.getByText('What is here').waitFor({ timeout: 60_000 })
+  // The turn's work is one line once done: opened, its Read row.
+  await page.getByRole('button', { name: /read 1 file/i }).first().click()
+  await readRow.waitFor({ timeout: 60_000 })
   step('workspace with a Read tool row')
 
   // ---------------------------------------------------------------- Terminal

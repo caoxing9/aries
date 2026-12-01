@@ -95,7 +95,7 @@ function handle(req, res) {
     const hasResult = Array.isArray(last?.content) && last.content.some((b) => b.type === 'tool_result')
     const tools = (json.tools ?? []).map((t) => t.name)
     if (hasResult && process.env.MOCK_LOG) log('result:', JSON.stringify(last.content).slice(0, 600))
-    log(req.method, req.url, `stream=${!!json.stream}`, `tools=${tools.length}`, `result=${hasResult}`, JSON.stringify(textOf(messages.find((m) => m.role === 'user'))).slice(0, 80), JSON.stringify(textOf(last)).slice(0, 80))
+    log(req.method, req.url, `stream=${!!json.stream}`, `tools=${tools.join(",")}`, `result=${hasResult}`, JSON.stringify(textOf(messages.find((m) => m.role === 'user'))).slice(0, 80), JSON.stringify(textOf(last)).slice(0, 80))
     if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ input_tokens: 100 }))
@@ -114,6 +114,14 @@ function handle(req, res) {
     // A sub-agent's own conversation: it reports and is done.
     if (/SUBTASK/.test(textOf(messages.find((m) => m.role === 'user')))) {
       return sse(res, [['message_start', message(id)], ...textBlock(0, SUB_REPLY), ...end('end_turn')])
+    }
+    // The timeline's tour (`e2e/parity-timeline.mjs`): a turn of every kind
+    // of step, one step per request, then a reply naming what it made.
+    const tourOf = textOf([...messages].reverse().find(written))
+    if (tools.includes('Bash') && (/Tour the timeline/.test(tourOf) || /Ask me a question/.test(tourOf) || /Plan the change/.test(tourOf))) {
+      const cwd = /working directory: ([^\n"\\]+)/i.exec(body)?.[1]?.trim() ?? '/tmp'
+      const events = tour(tourOf, tourStep(messages), cwd, tools)
+      return sse(res, [['message_start', message(id)], ...events.blocks(id), ...end(events.stop)])
     }
     if (!tools.includes('Bash') || hasResult) {
       const text = tools.includes('Bash') ? REPLY : 'Listing files'
@@ -157,4 +165,91 @@ function handle(req, res) {
       ...end('tool_use'),
     ])
   })
+}
+
+/** A message the user wrote: words, no tool's result. */
+const written = (m) =>
+  m.role === 'user' && !(Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result')) && !!textOf(m).trim()
+
+/** How many of the agent's requests this turn has made: its replies since the latest message written. */
+function tourStep(messages) {
+  let at = -1
+  messages.forEach((m, i) => {
+    if (written(m)) at = i
+  })
+  return messages.slice(at + 1).filter((m) => m.role === 'assistant').length
+}
+
+const thinkingBlock = (index, text) => [
+  ['content_block_start', { index, content_block: { type: 'thinking', thinking: '' } }],
+  ...text.match(/[\s\S]{1,24}/g).map((chunk) => ['content_block_delta', { index, delta: { type: 'thinking_delta', thinking: chunk } }]),
+  ['content_block_delta', { index, delta: { type: 'signature_delta', signature: 'c2lnbmF0dXJl' } }],
+  ['content_block_stop', { index }],
+]
+
+const toolBlock = (index, id, name, input) => [
+  ['content_block_start', { index, content_block: { type: 'tool_use', id: `toolu_${id}_${index}`, name, input: {} } }],
+  ['content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } }],
+  ['content_block_stop', { index }],
+]
+
+const TODOS = (done) => ({
+  todos: [
+    { content: 'Read the readme', status: done > 0 ? 'completed' : 'in_progress', activeForm: 'Reading the readme' },
+    { content: 'Edit the readme', status: done > 1 ? 'completed' : done === 1 ? 'in_progress' : 'pending', activeForm: 'Editing the readme' },
+    { content: 'Write the report', status: done > 2 ? 'completed' : 'pending', activeForm: 'Writing the report' },
+  ],
+})
+
+const REPORT = '<!doctype html><html><body style="font-family:-apple-system;padding:24px;background:#f5f2ea"><h1>Report</h1><p>The folder holds one file.</p></body></html>'
+
+/** The tour's step `step` (`null`: the usual turn). */
+function tour(latest, step, cwd, tools) {
+  const one = (stop, blocks) => ({ stop, blocks })
+  if (/Ask me a question/.test(latest)) {
+    if (step > 0 || !tools.includes('AskUserQuestion')) return one('end_turn', () => textBlock(0, 'Thanks, noted.'))
+    return one('tool_use', (id) =>
+      toolBlock(0, id, 'AskUserQuestion', {
+        questions: [
+          {
+            question: 'Which file should the report go in?',
+            header: 'Report',
+            multiSelect: false,
+            options: [
+              { label: 'report.html', description: 'A web page beside the readme' },
+              { label: 'REPORT.md', description: 'Markdown, read on GitHub' },
+            ],
+          },
+        ],
+      }),
+    )
+  }
+  if (/Plan the change/.test(latest)) {
+    if (step > 0) return one('end_turn', () => textBlock(0, 'Plan noted.'))
+    return one('tool_use', (id) =>
+      toolBlock(0, id, 'ExitPlanMode', { plan: '## Plan\n\n1. Read `README.md`\n2. Add a line under its heading\n3. Write `report.html`' }),
+    )
+  }
+  const steps = [
+    (id) => [
+      ...thinkingBlock(0, 'The user wants a tour. Read the readme before changing it, then write a report.'),
+      ...textBlock(1, 'I will read the readme first.'),
+      ...toolBlock(2, id, 'Read', { file_path: `${cwd}/README.md` }),
+    ],
+    (id) => toolBlock(0, id, 'Bash', { command: `cd ${cwd} && grep -n A README.md`, description: 'Find the heading' }),
+    (id) => toolBlock(0, id, 'Bash', { command: 'ls -la', description: 'List the files' }),
+    (id) => toolBlock(0, id, 'Bash', { command: 'cat missing.txt', description: 'Read a file that is not there' }),
+    (id) => [
+      ...thinkingBlock(0, 'The readme is one heading. Add a line under it.'),
+      ...toolBlock(1, id, 'Edit', { file_path: `${cwd}/README.md`, old_string: '# A', new_string: '# A\n\nA line added by the tour.' }),
+    ],
+    (id) => toolBlock(0, id, 'Write', { file_path: `${cwd}/report.html`, content: REPORT }),
+  ]
+  if (step < steps.length) return one('tool_use', steps[step])
+  return one('end_turn', () =>
+    textBlock(
+      0,
+      `Done. The readme has a new line, and the report is in \`${cwd}/report.html\`.\n\n> The folder holds one file.\n> It reads well.\n\nSee [the docs](https://example.com/docs) for more, or run:\n\n\`\`\`bash\nopen report.html\n\`\`\``,
+    ),
+  )
 }

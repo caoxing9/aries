@@ -22,6 +22,7 @@ import {
 } from './files'
 import { FileTree } from './FileTree'
 import { formatSize, imageType, nameOf, ROOT } from './paths'
+import { FilePreview, previewType } from '../timeline/Preview'
 
 const EMPTY: string[] = []
 
@@ -212,7 +213,11 @@ function FileView({ cwd, path }: { cwd: string; path: string }) {
           </Button>
         </Note>
       ) : file.kind === 'image' ? (
-        <ImagePreview file={file} />
+        previewType(path) && file.imageUrl ? (
+          <FilePreview url={file.imageUrl} type={previewType(path) as string} name={nameOf(path)} />
+        ) : (
+          <ImagePreview file={file} />
+        )
       ) : file.kind === 'binary' ? (
         <Note icon={<File className="size-5" />} title="This file can’t be shown as text" detail={formatSize(file.size)}>
           <Button size="sm" variant="outline" onClick={() => void downloadFile(cwd, path)}>

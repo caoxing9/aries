@@ -9,6 +9,8 @@ import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
 import { applyLive, type Item, settled, itemOf } from '@/lib/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
+import { notesOf, takeNotes } from '../timeline/store'
+import { withNotes } from '../timeline/text'
 import { client, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
 import {
   backgroundOf,
@@ -298,6 +300,8 @@ function saveSent(): void {
 async function keepSent(messageId: string, text: string, images: ImageInput[], files: string[]): Promise<void> {
   if (!images.length && !files.length) return
   const whole = images.map((i) => `data:${i.mime};base64,${i.data}`)
+  // On disk too, where the NSH app keeps them (`~/.sophon/sent-pictures`): they show again after a restart.
+  if (whole.length) void window.sophon?.pictures?.keep(messageId, text, whole).catch(() => {})
   const entry: Sent = { thumbs: whole, images: whole, imageNames: images.map((i) => i.name), files }
   set((s) => ({ sent: { ...s.sent, [messageId]: entry }, sentByText: { ...s.sentByText, [text]: entry } }))
   const thumbs = await Promise.all(whole.map((url) => thumbnail(url)))
@@ -387,12 +391,16 @@ function native(agent: Agent, text: string): boolean {
 export function sendFromComposer(agent: Agent, text: string): boolean {
   const key = agent.id
   const list = attachmentsOf(key)
-  if (!text.trim() && list.length === 0) return false
+  const noted = notesOf(agent.id).some((n) => !n.draft)
+  if (!text.trim() && list.length === 0 && !noted) return false
   if (uploading(key)) {
     notify(t('Wait for the files to finish uploading'))
     return false
   }
   if (list.length === 0 && native(agent, text)) return true
+  // The notes on replies go ahead of it (`withNotes`).
+  const notes = takeNotes(agent.id)
+  if (notes.length) text = withNotes(notes, text)
   const { images, attachments } = payloadOf(list)
   const behavior = get().sendNextAs ?? useSettings.getState().sendBehavior
   set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
@@ -533,10 +541,10 @@ export function suggestFiles(cwd: string, query: string): void {
 export async function rewind(agentId: string, messageId: string, mode: RewindMode): Promise<boolean> {
   try {
     await client.request('agent.rewind.request', { agentId, messageId, mode }, 120_000)
-    notify(mode === 'files' ? 'Files rewound' : 'Rewound')
+    notify(mode === 'files' ? t('Files rewound') : t('Rewound'))
     return true
   } catch (error) {
-    failed('Rewind failed')(error)
+    failed(t('Rewind failed'))(error)
     return false
   }
 }
@@ -549,7 +557,7 @@ export async function rewind(agentId: string, messageId: string, mode: RewindMod
 export async function editFrom(agent: Agent, item: Extract<Item, { kind: 'user' }>, setText: (text: string) => void): Promise<void> {
   if (!item.messageId) return
   if (isRunning(agent)) {
-    notify('The agent is working: stop it first')
+    notify(t('The agent is working: stop it first'))
     return
   }
   if (!(await rewind(agent.id, item.messageId, 'conversation'))) return
@@ -575,7 +583,7 @@ export async function fork(agent: Agent): Promise<void> {
     const payload = await client.request('agent.fork_context.request', { agentId: agent.id })
     const file = payload.attachment
     if (!file || typeof file !== 'object') {
-      notify('Nothing to fork yet')
+      notify(t('Nothing to fork yet'))
       return
     }
     const key = `new:${agent.workspaceId}`
@@ -594,7 +602,7 @@ export async function fork(agent: Agent): Promise<void> {
     ])
     draftAgent(agent.workspaceId)
   } catch (error) {
-    failed('Fork failed')(error)
+    failed(t('Fork failed'))(error)
   }
 }
 
@@ -632,8 +640,8 @@ onServiceEvent('agent.background_work.update', (payload) => {
 export function stopBackground(agentId: string, itemId: string, stopToken: string): void {
   client
     .request('agent.background_work.stop.request', { agentId, itemId, stopToken })
-    .then(() => notify('Asked to stop'))
-    .catch(failed('Could not stop it'))
+    .then(() => notify(t('Asked to stop')))
+    .catch(failed(t('Could not stop it')))
 }
 
 export function openSubagent(parentId: string, id: string): void {
