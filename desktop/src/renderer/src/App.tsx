@@ -5,7 +5,7 @@
 // quit" over the middle of the window.
 
 import { Plus } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 import { useRegistry } from '@/lib/registry'
@@ -33,17 +33,34 @@ function Page({ id, params }: { id: string; params?: Record<string, string> }) {
 }
 
 /**
- * The main surface with no workspace open: empty until the workspace open
- * last was looked for (then the new conversation opens by itself); not
- * connected, the mark and the one way forward.
+ * The main surface with no workspace open. Loading (the first connection,
+ * then the lists), the mark is cast, after a moment (a quick start shows
+ * nothing); not connected, or nothing to open, the mark and the one way
+ * forward; the lists in with workspaces, empty until the one open last opens.
  */
 function Home() {
-  const settled = useApp((s) => s.conn.status !== 'open' || (s.loaded && Object.keys(s.workspaces).length === 0))
+  const phase = useApp((s) =>
+    (s.conn.status === 'connecting' && s.conn.attempt === 0) || (s.conn.status === 'open' && !s.loaded)
+      ? 'loading'
+      : s.conn.status !== 'open' || Object.keys(s.workspaces).length === 0
+        ? 'settled'
+        : 'opening',
+  )
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), 300)
+    return () => clearTimeout(timer)
+  }, [])
   return (
     <div className="flex h-full flex-col">
       <div className="drag h-10 shrink-0" />
       <div className="flex flex-1 flex-col items-center justify-center gap-6 pb-8">
-        {settled && (
+        {phase === 'loading' && waited && (
+          <div role="status" aria-label={t('Loading…')} className="pb-[52px]">
+            <Mark size={72} animate />
+          </div>
+        )}
+        {phase === 'settled' && (
           <>
             <Mark size={72} />
             <Button onClick={() => showNewWorkspace()}>

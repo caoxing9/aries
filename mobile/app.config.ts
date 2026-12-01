@@ -31,7 +31,8 @@ const config: ExpoConfig = {
   android: {
     package: 'dev.sophon.app',
     versionCode: Number(process.env.BUILD_NUMBER ?? 1),
-    adaptiveIcon: { backgroundColor: '#F0EEE6', foregroundImage: './assets/icon.png' },
+    // The magic circle alone over the dark it is drawn on (the launcher masks the shape).
+    adaptiveIcon: { backgroundColor: '#0D0A0A', foregroundImage: './assets/adaptive-icon.png' },
   },
   plugins: [
     'expo-router',

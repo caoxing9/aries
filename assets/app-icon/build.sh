@@ -1,31 +1,30 @@
 #!/bin/zsh
-# Regenerates every app icon from source: gen_icon.py -> icon-ios.svg -> PNG / .icns / AppIcon.appiconset.
+# Regenerates every app icon from gen_icon.py: the SVGs, their PNGs, the macOS
+# .icns, the iOS appiconset (with its dark and tinted variants) and the phone
+# app's icons (mobile/assets).
 # Needs Google Chrome (headless render), sips and iconutil (built into macOS).
-# icon-ios-tinted.svg and icon-macos.svg are hand-maintained; icon-macos.svg embeds icon-ios.svg.
 set -e
 cd "${0:A:h}"
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 render() { "$CHROME" --headless=new --disable-gpu --hide-scrollbars --default-background-color=00000000 \
   --force-device-scale-factor=1 --window-size=1024,1024 --allow-file-access-from-files \
   --screenshot="$PWD/$2" "file://$PWD/$1" >/dev/null 2>&1; }
-python3 gen_icon.py icon-ios.svg
-render icon-ios.svg icon-ios-1024.png
-render icon-ios-tinted.svg icon-ios-tinted-1024.png
-render icon-macos.svg icon-macos-1024.png
+for kind in macos ios tinted android; do
+  python3 gen_icon.py $kind icon-$kind.svg
+  render icon-$kind.svg icon-$kind-1024.png
+done
+# iOS: the full-bleed icon for light and dark, the white lines for tinted.
 sips -s format png icon-ios-1024.png --out AppIcon.appiconset/AppIcon-1024.png >/dev/null
 cp AppIcon.appiconset/AppIcon-1024.png AppIcon.appiconset/AppIcon-1024-dark.png
-cp icon-ios-tinted-1024.png AppIcon.appiconset/AppIcon-1024-tinted.png
+cp icon-tinted-1024.png AppIcon.appiconset/AppIcon-1024-tinted.png
+# The phone app (Expo): its icon, and Android's adaptive foreground over the dark it is drawn on.
+cp icon-ios-1024.png ../../mobile/assets/icon.png
+cp icon-android-1024.png ../../mobile/assets/adaptive-icon.png
+# macOS.
 rm -rf AppIcon.iconset && mkdir AppIcon.iconset
 for sz in 16 32 128 256 512; do
   sips -z $sz $sz icon-macos-1024.png --out AppIcon.iconset/icon_${sz}x${sz}.png >/dev/null
   sips -z $((sz*2)) $((sz*2)) icon-macos-1024.png --out AppIcon.iconset/icon_${sz}x${sz}@2x.png >/dev/null
 done
 iconutil -c icns AppIcon.iconset -o AppIcon.icns && rm -rf AppIcon.iconset
-# The light pages' versions of the mark's sky and corona.
-for layer in sky corona; do
-  python3 gen_icon.py .light-$layer-light.svg $layer light
-  render .light-$layer-light.svg .light-$layer-light.png
-  sips -z 256 256 .light-$layer-light.png --out ../loader/$layer-light@2x.png >/dev/null
-done
-rm -f .light-*
 echo "icons rebuilt"
