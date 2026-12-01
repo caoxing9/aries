@@ -1,6 +1,6 @@
 {
   "name": "sophon-mobile",
-  "version": "0.2.107",
+  "version": "0.2.108",
   "private": true,
   "description": "Sophon for iPhone and Android: an Expo (React Native) client of sophon-service, reached through the Mac app's LAN bridge or the relay",
   "main": "expo-router/entry",

@@ -27,7 +27,7 @@ import { registerSettings } from './settings'
 // e2e harness, in its throwaway home.
 app.setName('Sophon')
 // `SOPHON_LANG=en|zh`: the page's language whatever the system's (tests,
-// screenshots), as for the NSH app; the page reads it as the system's.
+// screenshots); the page reads it as the system's.
 if (process.env.SOPHON_LANG) {
   app.commandLine.appendSwitch('lang', process.env.SOPHON_LANG.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US')
 }
