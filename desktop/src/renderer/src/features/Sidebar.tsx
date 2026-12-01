@@ -41,7 +41,19 @@ import {
   Trash2,
   Workflow,
 } from 'lucide-react'
-import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  closestCenter,
+  DndContext,
+  type DragEndEvent,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core'
+import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifiers'
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -497,9 +509,13 @@ function ProjectList() {
       ))}
       <ProjectsHeading />
       {organize.mode === 'project'
-        ? projects.map((g) => (
-            <ProjectGroup key={g.project!.id} group={g} folded={collapsed.includes(g.project!.id)} badges={badges} order={order} agents={lists.agents} />
-          ))
+        ? (
+            <SortableProjects order={order}>
+              {projects.map((g) => (
+                <ProjectGroup key={g.project!.id} group={g} folded={collapsed.includes(g.project!.id)} badges={badges} agents={lists.agents} />
+              ))}
+            </SortableProjects>
+          )
         : rest.map((g) =>
             organize.mode === 'list' ? (
               <div key={g.key} data-testid="conversation-list">
@@ -612,67 +628,56 @@ function PinnedGroup({ group, folded, badges, agents }: { group: Group; folded: 
   )
 }
 
-/** How far the pointer goes before a press on a project's header is a drag. */
-const DRAG_SLOP = 5
+/**
+ * The projects, in the order dragged: dnd-kit's sortable list. A drag
+ * starts once the pointer has gone 5px (a press alone folds the project);
+ * Space or Enter on a focused header picks it up for the arrow keys.
+ */
+function SortableProjects({ order, children }: { order: string[]; children: ReactNode }) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return
+    moveProject(order, String(active.id), order.indexOf(String(over.id)))
+  }
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis, restrictToParentElement]} onDragEnd={onDragEnd}>
+      <SortableContext items={order} strategy={verticalListSortingStrategy}>
+        <div>{children}</div>
+      </SortableContext>
+    </DndContext>
+  )
+}
 
-function ProjectGroup({ group, folded, badges, order, agents }: { group: Group; folded: boolean; badges: Badges; order: string[]; agents: Record<string, Agent> }) {
+function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded: boolean; badges: Badges; agents: Record<string, Agent> }) {
   const project = group.project!
-  const [drag, setDrag] = useState<number | null>(null)
-  const start = useRef<{ y: number; moved: boolean } | null>(null)
-
-  const onPointerDown = (e: ReactPointerEvent) => {
-    // Not its actions, nor their menu (whose presses reach the row through React's portal).
-    const target = e.target as HTMLElement
-    if (e.button !== 0 || !e.currentTarget.contains(target) || target.closest('[data-row-actions]')) return
-    start.current = { y: e.clientY, moved: false }
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-  }
-  const onPointerMove = (e: ReactPointerEvent) => {
-    const s = start.current
-    if (!s) return
-    const dy = e.clientY - s.y
-    if (!s.moved && Math.abs(dy) < DRAG_SLOP) return
-    s.moved = true
-    setDrag(dy)
-  }
-  const onPointerUp = (e: ReactPointerEvent) => {
-    const s = start.current
-    start.current = null
-    if (!s) return
-    if (!s.moved) {
-      toggleCollapsed(project.id)
-      return
-    }
-    setDrag(null)
-    // It goes before the first header below where it was let go.
-    const tops = order
-      .filter((id) => id !== project.id)
-      .map((id) => document.querySelector<HTMLElement>(`[data-project-row="${CSS.escape(id)}"]`)?.getBoundingClientRect().top ?? 0)
-    moveProject(order, project.id, tops.filter((top) => top < e.clientY).length)
-  }
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: project.id })
 
   return (
-    <div data-project={project.id}>
+    <div
+      data-project={project.id}
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition, position: 'relative', zIndex: isDragging ? 10 : undefined }}
+    >
       <div
         data-project-row={project.id}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={() => {
-          start.current = null
-          setDrag(null)
-        }}
-        style={drag !== null ? { transform: `translateY(${drag}px)`, position: 'relative', zIndex: 10 } : undefined}
         className={cn(
           'group mx-2 my-0.5 flex h-8 cursor-default items-center gap-2 rounded-lg pr-0.5 pl-1 transition-colors select-none hover:bg-sidebar-accent/60',
-          drag !== null && 'bg-sidebar-accent/60',
+          isDragging && 'bg-sidebar-accent shadow-sm',
         )}
       >
         <div
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
           role="button"
           aria-label={project.name}
           aria-expanded={!folded}
-          className="flex h-8 min-w-0 flex-1 items-center gap-1.5"
+          aria-roledescription={t('Project, can be dragged into another place')}
+          onClick={() => toggleCollapsed(project.id)}
+          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md"
           title={project.rootPath}
         >
           <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />

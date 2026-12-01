@@ -77,7 +77,9 @@ for (const lang of langs) {
     const line = (type, message, k) => JSON.stringify({ type, sessionId: id, cwd: old, uuid: `${id.slice(0, 8)}-${k}`, timestamp: new Date().toISOString(), message })
     writeFileSync(join(kept, `${id}.jsonl`), `${line('user', { role: 'user', content: 'Refactor the parser' }, 1)}\n`)
     await page.keyboard.press('Meta+n')
-    await page.getByRole('button', { name: tr('Import projects', '导入项目') }).first().click()
+    // On the new workspace page, from the project chip under the composer.
+    await page.getByTestId('project-picker').click()
+    await page.getByRole('menuitem', { name: tr('Import projects', '导入项目') }).click()
     await dialog.getByText(tr('From your Claude Code and Codex history', '来自 Claude Code 和 Codex 的历史记录')).waitFor({ timeout: 60_000 })
     await shot('import-projects')
     await dialog.getByRole('button', { name: tr('Review all 1', '查看全部 1 个') }).click()

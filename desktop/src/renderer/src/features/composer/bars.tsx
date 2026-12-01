@@ -3,7 +3,7 @@
 // where the agent works and its context, a plan near its limit over it, a
 // session open elsewhere, and a chip's preview.
 
-import { ArrowUp, ChevronDown, ChevronUp, Clock, FileText, Folder, GitBranch, History, ImageIcon, Monitor, Pencil, Trash2, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronUp, Clock, FileText, History, ImageIcon, Pencil, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Dialog as D } from 'radix-ui'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -11,12 +11,9 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isZh, t, tf, useZh } from '@/i18n'
 import type { Agent } from '@/lib/model'
-import { useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import { client, onConnected, showPage, useApp } from '@/store/app'
-import { openPanel } from '@/store/layout'
+import { client, onConnected, showPage } from '@/store/app'
 import { type SendBehavior, useSettings } from '@/store/settings'
-import { useHosts } from '../hosts/store'
 import { type ProviderUsage, usageOf } from '../pages/records'
 import { removeAttachment, useConversation } from '../conversation/store'
 import type { Queued } from '../conversation/lib'
@@ -147,45 +144,6 @@ export function SendAs({ onSend }: { onSend: (behavior: SendBehavior) => void })
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-/** Where the agent works, under the composer at its left: the computer, the folder, the branch, the changes. */
-export function ContextBar({ agent }: { agent: Agent }) {
-  const ws = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId] : undefined))
-  const conn = useApp((s) => s.conn)
-  const hosts = useHosts((s) => s.state)
-  useZh()
-  const named = hosts ? [...hosts.spaces, ...hosts.hosts].find((h) => h.current && h.id !== null) : undefined
-  const host = named?.name || (conn.status === 'open' && conn.hostname ? conn.hostname : t('This Mac'))
-  const dir = ws?.directory ?? agent.cwd
-  const folder = dir.replace(/\/+$/, '').split('/').pop() ?? ''
-  const item = (Icon: typeof Monitor, label: string) => (
-    <span className="flex min-w-0 shrink items-center gap-1.5" title={label}>
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate text-[13px] text-muted-foreground">{label}</span>
-    </span>
-  )
-  const changed = (ws?.additions ?? 0) + (ws?.deletions ?? 0) > 0
-  // The review area's branch control, when it puts one here; else the branch, plain.
-  const slot = useRegistry((s) => s.headerItems.find((i) => i.slot === 'composer'))
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden px-2" data-testid="context-bar">
-      {item(Monitor, host)}
-      {item(Folder, folder)}
-      {ws && slot ? <slot.component workspace={ws} /> : ws?.branch && item(GitBranch, ws.branch)}
-      {changed && (
-        <button
-          type="button"
-          aria-label={t('Show changes')}
-          onClick={() => openPanel('changes', 'right')}
-          className="flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-success/[0.08] px-2 font-mono text-[13px] hover:bg-success/[0.14]"
-        >
-          <span className="text-success">+{ws?.additions}</span>
-          <span className="text-destructive">−{ws?.deletions}</span>
-        </button>
-      )}
-    </div>
   )
 }
 

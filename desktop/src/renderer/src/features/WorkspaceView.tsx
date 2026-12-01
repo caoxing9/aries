@@ -6,17 +6,19 @@
 
 import { PanelBottom, PanelRight } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import { ResizeHandle } from '@/components/ui/resize'
+import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
+import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { t } from '@/i18n'
 import type { Workspace } from '@/lib/model'
-import { useRegistry } from '@/lib/registry'
+import { type PanelDef, useRegistry } from '@/lib/registry'
 import { conversationTitle } from '@/lib/sidebar'
 import { useApp } from '@/store/app'
-import { toggleExplorer, togglePanel, useLayout } from '@/store/layout'
+import { EXPLORER_MAX, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
 import { TabStrip, useHasTabs, useWorkspacePane } from './tabs'
+import { ChangesChip, TitleMenu } from './TitleMenu'
 
 /** Below this the window has no room for the explorer. */
 const EXPLORER_FITS = 900
@@ -51,28 +53,11 @@ function HeaderButton({ label, onClick, children }: { label: string; onClick: ()
   )
 }
 
-/** The bottom panel (the terminals), under the workspace's column and the explorer. */
-function BottomPanel({ workspace }: { workspace: Workspace }) {
+/** The bottom panel open (the terminals), if any. */
+function useBottomPanel(): PanelDef | undefined {
   const panels = useRegistry((s) => s.panels)
   const bottom = useLayout((l) => l.bottom)
-  const height = useLayout((l) => l.bottomHeight)
-  const panel = panels.find((p) => p.id === bottom && p.placement === 'bottom')
-  if (!panel) return null
-  const Panel = panel.component
-  return (
-    <div className="relative shrink-0 border-t" style={{ height }}>
-      <ResizeHandle
-        axis="y"
-        invert
-        size={height}
-        min={120}
-        max={Math.max(160, window.innerHeight - 220)}
-        onResize={(bottomHeight) => useLayout.setState({ bottomHeight })}
-        className="-top-0.5"
-      />
-      <Panel workspace={workspace} />
-    </div>
-  )
+  return panels.find((p) => p.id === bottom && p.placement === 'bottom')
 }
 
 export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; agentId?: string }) {
@@ -80,9 +65,13 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
   const agent = useApp((s) => (agentId ? s.agents[agentId] : undefined))
   const drafting = useApp((s) => s.drafting === workspaceId)
   const explorerOpen = useLayout((l) => l.explorerOpen)
+  const bottomPanel = useBottomPanel()
+  const Bottom = bottomPanel?.component
   const terminal = useRegistry((s) => s.panels.find((p) => p.placement === 'bottom'))
   const fits = useWindowWidth() >= EXPLORER_FITS
   const showExplorer = fits && explorerOpen
+  const rightWidth = useLayout((l) => l.rightWidth)
+  const bottomHeight = useLayout((l) => l.bottomHeight)
   // A file or a diff, as tabs beside the conversation (`features/tabs`).
   const pane = useWorkspacePane(workspace)
   const hasTabs = useHasTabs(workspace)
@@ -93,39 +82,83 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
 
   return (
     <div className="flex h-full min-w-0 flex-col" data-testid="workspace">
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header
-            className="drag flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+1rem)]"
-            data-testid="workspace-header"
-          >
-            <span className="min-w-0 shrink truncate text-[14px] font-medium">{title}</span>
-            <HeaderItems workspace={workspace} slot="branch" />
-            <div className="flex-1" />
-            {/* The open conversation's state and actions (the NSH app's `agent_tools`). */}
-            {agent && !drafting && <AgentTools agent={agent} />}
-            <div className="no-drag flex items-center gap-1">
-              <HeaderItems workspace={workspace} slot="actions" />
-            </div>
-            {terminal && (
-              <HeaderButton label={t('Toggle terminal  ⌃`')} onClick={() => togglePanel(terminal.id, 'bottom')}>
-                <PanelBottom />
-              </HeaderButton>
+      {/* The panes, in panel groups: the conversation and the explorer side by side, the terminals under both. */}
+      <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1" onLayoutChanged={settlePanes}>
+        <ResizablePanel id="workspace-pane" minSize={200}>
+          <ResizablePanelGroup orientation="horizontal" onLayoutChanged={settlePanes}>
+            <ResizablePanel id="conversation-pane" minSize={360}>
+              <div className="flex h-full min-w-0 flex-col">
+                <header
+                  className="drag flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+1rem)]"
+                  data-testid="workspace-header"
+                >
+                  <TitleMenu title={title} workspace={workspace} agent={!drafting ? agent : undefined} />
+                  <HeaderItems workspace={workspace} slot="branch" />
+                  <div className="flex-1" />
+                  <ChangesChip workspace={workspace} />
+                  {/* The open conversation's state and actions (the NSH app's `agent_tools`). */}
+                  {agent && !drafting && <AgentTools agent={agent} />}
+                  <div className="no-drag flex items-center gap-1">
+                    <HeaderItems workspace={workspace} slot="actions" />
+                  </div>
+                  {terminal && (
+                    <HeaderButton label={t('Toggle terminal  ⌃`')} onClick={() => togglePanel(terminal.id, 'bottom')}>
+                      <PanelBottom />
+                    </HeaderButton>
+                  )}
+                  {fits && !explorerOpen && (
+                    <HeaderButton label={t('Toggle explorer')} onClick={toggleExplorer}>
+                      <PanelRight />
+                    </HeaderButton>
+                  )}
+                </header>
+                <div className="flex min-h-0 flex-1 flex-col">
+                  {hasTabs && <TabStrip workspace={workspace} agentId={agentId} drafting={drafting} />}
+                  {pane ?? (drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />)}
+                </div>
+              </div>
+            </ResizablePanel>
+            {showExplorer && (
+              <>
+                <SplitHandle data-testid="explorer-edge" />
+                {/* Its width kept as the window resizes; dragged 60px past its least, it folds away. */}
+                <OpenPane
+                  id="explorer-pane"
+                  size={rightWidth}
+                  minSize={EXPLORER_MIN}
+                  maxSize={EXPLORER_MAX}
+                  collapsible
+                  collapsedThreshold={60}
+                  groupResizeBehavior="preserve-pixel-size"
+                  onSize={(rightWidth) => useLayout.setState({ rightWidth })}
+                  onClose={toggleExplorer}
+                >
+                  <Explorer workspace={workspace} />
+                </OpenPane>
+              </>
             )}
-            {fits && !explorerOpen && (
-              <HeaderButton label={t('Toggle explorer')} onClick={toggleExplorer}>
-                <PanelRight />
-              </HeaderButton>
-            )}
-          </header>
-          <div className="flex min-h-0 flex-1 flex-col">
-            {hasTabs && <TabStrip workspace={workspace} agentId={agentId} drafting={drafting} />}
-            {pane ?? (drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />)}
-          </div>
-        </div>
-        {showExplorer && <Explorer workspace={workspace} />}
-      </div>
-      <BottomPanel workspace={workspace} />
+          </ResizablePanelGroup>
+        </ResizablePanel>
+        {Bottom && bottomPanel && (
+          <>
+            <SplitHandle data-testid="bottom-edge" />
+            {/* Its height kept as the window resizes; dragged 60px past its least, it closes. */}
+            <OpenPane
+              id="bottom-pane"
+              size={bottomHeight}
+              minSize={120}
+              maxSize="70%"
+              collapsible
+              collapsedThreshold={60}
+              groupResizeBehavior="preserve-pixel-size"
+              onSize={(bottomHeight) => useLayout.setState({ bottomHeight })}
+              onClose={() => togglePanel(bottomPanel.id, 'bottom')}
+            >
+              <Bottom workspace={workspace} />
+            </OpenPane>
+          </>
+        )}
+      </ResizablePanelGroup>
     </div>
   )
 }

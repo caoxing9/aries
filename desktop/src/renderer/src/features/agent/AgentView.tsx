@@ -21,7 +21,7 @@ import {
 import { SubagentView } from '../conversation/SubagentView'
 import { ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
 import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
-import { ChipPreview, ContextBar, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
+import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
 import { viewOf } from '../composer/editor'
 import { takeHandoff } from '../composer/handoff'
@@ -139,7 +139,6 @@ export function AgentView({ agent }: { agent: Agent }) {
           autoFocus
           suggestion={agent.promptSuggestion}
           inside={<ComposerNotes agentId={agent.id} />}
-          left={<ContextBar agent={agent} />}
           controls={
             <>
               <AgentPickers agent={agent} />

@@ -5,12 +5,14 @@
 // quit" over the middle of the window.
 
 import { SquarePen } from 'lucide-react'
-import { type PointerEvent, useEffect, useRef, useState } from 'react'
+import { useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 import { useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import { SIDEBAR_MIN, setSidebarWidth, toggleSidebar, useLayout } from '@/store/layout'
+import { SIDEBAR_MAX, SIDEBAR_MIN, setSidebarWidth, toggleSidebar, useLayout } from '@/store/layout'
+import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
 import { NewWorkspace } from '@/features/NewWorkspace'
 import { Sidebar } from '@/features/Sidebar'
 import { WorkspaceView } from '@/features/WorkspaceView'
@@ -55,45 +57,6 @@ function Home() {
   )
 }
 
-/** The sidebar's edge: dragging it sets the width; dragged far enough in, the sidebar folds away. */
-function SidebarEdge() {
-  const width = useLayout((l) => l.sidebarWidth)
-  const start = useRef<{ x: number; width: number } | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const fold = SIDEBAR_MIN - 60
-  const down = (e: PointerEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    start.current = { x: e.clientX, width }
-    setDragging(true)
-  }
-  const move = (e: PointerEvent<HTMLDivElement>) => {
-    if (!start.current) return
-    const w = start.current.width + (e.clientX - start.current.x)
-    if (w >= fold) setSidebarWidth(w)
-  }
-  const up = (e: PointerEvent<HTMLDivElement>) => {
-    const s = start.current
-    start.current = null
-    setDragging(false)
-    if (s && s.width + (e.clientX - s.x) < fold) {
-      setSidebarWidth(s.width)
-      toggleSidebar()
-    }
-  }
-  return (
-    <div
-      onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      data-testid="sidebar-edge"
-      className="no-drag group absolute top-0 -right-[5px] bottom-0 z-20 flex w-2 cursor-col-resize items-center justify-center"
-    >
-      <div className={cn('h-9 w-0.5 rounded-[1px] transition-colors group-hover:bg-primary/50', dragging && 'bg-primary/90')} />
-    </div>
-  )
-}
-
 function QuitHint() {
   const hint = useQuitHint((s) => s.hint)
   return (
@@ -112,36 +75,54 @@ function QuitHint() {
 
 export function App() {
   const view = useApp((s) => s.view)
-  const sidebarWidth = useLayout((l) => l.sidebarWidth)
   const sidebarHidden = useLayout((l) => l.sidebarHidden)
+  const sidebarWidth = useLayout((l) => l.sidebarWidth)
   const titlebarInset = useTitlebarInset()
   useEffect(startClient, [])
   useShortcuts()
   return (
     // `--titlebar-inset`: what a header at the window's top-left leaves for
     // the traffic lights and the toggle beside them when the sidebar is hidden.
-    <div className="flex h-full" style={{ '--titlebar-inset': `${titlebarInset}px` } as React.CSSProperties}>
-      {!sidebarHidden && (
-        <div className="relative shrink-0 border-r border-sidebar-border/70" style={{ width: sidebarWidth }}>
-          <Sidebar />
-          <SidebarEdge />
-        </div>
-      )}
-      {/* Opaque: the window is translucent only where the sidebar is. */}
-      <main className="relative flex min-w-0 flex-1 flex-col bg-background">
-        <div className="min-h-0 flex-1">
-          {view.kind === 'workspace' ? (
-            <WorkspaceView workspaceId={view.workspaceId} agentId={view.agentId} />
-          ) : view.kind === 'page' ? (
-            <Page id={view.page} params={view.params} />
-          ) : view.kind === 'new' ? (
-            <NewWorkspace projectId={view.projectId} />
-          ) : (
-            <Home />
-          )}
-        </div>
-        <NoticeBar />
-      </main>
+    <div className="h-full" style={{ '--titlebar-inset': `${titlebarInset}px` } as React.CSSProperties}>
+      <ResizablePanelGroup orientation="horizontal" className="h-full" onLayoutChanged={settlePanes}>
+        {!sidebarHidden && (
+          <>
+            {/* Its width kept as the window resizes; dragged 60px past its least, it folds away. */}
+            <OpenPane
+              id="sidebar-pane"
+              size={sidebarWidth}
+              minSize={SIDEBAR_MIN}
+              maxSize={SIDEBAR_MAX}
+              collapsible
+              collapsedThreshold={60}
+              groupResizeBehavior="preserve-pixel-size"
+              onSize={setSidebarWidth}
+              onClose={toggleSidebar}
+              className="relative"
+            >
+              <Sidebar />
+            </OpenPane>
+            <SplitHandle data-testid="sidebar-edge" className="bg-sidebar-border/70" />
+          </>
+        )}
+        <ResizablePanel id="main-pane" minSize={420}>
+          {/* Opaque: the window is translucent only where the sidebar is. */}
+          <main className="relative flex h-full min-w-0 flex-1 flex-col bg-background">
+            <div className="min-h-0 flex-1">
+              {view.kind === 'workspace' ? (
+                <WorkspaceView workspaceId={view.workspaceId} agentId={view.agentId} />
+              ) : view.kind === 'page' ? (
+                <Page id={view.page} params={view.params} />
+              ) : view.kind === 'new' ? (
+                <NewWorkspace projectId={view.projectId} />
+              ) : (
+                <Home />
+              )}
+            </div>
+            <NoticeBar />
+          </main>
+        </ResizablePanel>
+      </ResizablePanelGroup>
       <TitlebarControls />
       <Overlays />
       <FrameDialogs />

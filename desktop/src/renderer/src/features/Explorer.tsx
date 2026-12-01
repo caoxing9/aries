@@ -7,7 +7,7 @@
 // another shows, so each keeps its state and scroll.
 
 import { Check, PanelRight, Plus, SquareTerminal, X } from 'lucide-react'
-import { type PointerEvent, type ReactNode, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,8 +21,6 @@ import { type PanelDef, useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import {
   closeExplorerTab,
-  EXPLORER_MAX,
-  EXPLORER_MIN,
   showExplorerTab,
   toggleExplorer,
   togglePanel,
@@ -43,44 +41,6 @@ export function useRightPanels(): PanelDef[] {
 
 function useTerminalPanel(): PanelDef | undefined {
   return useRegistry((s) => s.panels.find((p) => p.placement === 'bottom'))
-}
-
-/** The explorer's edge: dragging it sets the width; dragged narrower than it may be, the explorer folds away. */
-function EdgeHandle() {
-  const width = useLayout((l) => l.rightWidth)
-  const start = useRef<{ x: number; width: number } | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const fold = EXPLORER_MIN - 60
-  const down = (e: PointerEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    start.current = { x: e.clientX, width }
-    setDragging(true)
-  }
-  const move = (e: PointerEvent<HTMLDivElement>) => {
-    if (!start.current) return
-    const w = start.current.width - (e.clientX - start.current.x)
-    if (w >= fold) useLayout.setState({ rightWidth: Math.max(EXPLORER_MIN, Math.min(EXPLORER_MAX, w)) })
-  }
-  const up = (e: PointerEvent<HTMLDivElement>) => {
-    const s = start.current
-    start.current = null
-    setDragging(false)
-    if (s && s.width - (e.clientX - s.x) < fold) {
-      useLayout.setState({ rightWidth: s.width })
-      toggleExplorer()
-    }
-  }
-  return (
-    <div
-      onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      className="no-drag group absolute top-0 bottom-0 -left-[5px] z-20 flex w-[10px] cursor-col-resize items-center justify-center"
-    >
-      <div className={cn('h-12 w-[3px] rounded-[1px] transition-colors group-hover:bg-primary/50', dragging && 'bg-primary/90')} />
-    </div>
-  )
 }
 
 function PanelTab({ panel, on }: { panel: PanelDef; on: boolean }) {
@@ -198,12 +158,10 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
   const panels = useRightPanels()
   const tabs = useLayout((l) => l.explorerTabs)
   const tab = useLayout((l) => l.explorerTab)
-  const width = useLayout((l) => l.rightWidth)
   const opened = tabs.map((id) => panels.find((p) => p.id === id)).filter((p): p is PanelDef => !!p)
   const shown = opened.find((p) => p.id === tab)
   return (
-    <div className="relative flex h-full shrink-0 flex-col border-l bg-background" style={{ width }} data-testid="explorer">
-      <EdgeHandle />
+    <div className="relative flex h-full flex-col bg-background" data-testid="explorer">
       {/* In the title bar's height, dragging the window: the panels opened, "+" for another, its own toggle. */}
       <div className="drag flex shrink-0 items-center gap-0.5 px-2 pt-2 pb-1">
         <div className="flex min-w-0 shrink items-center gap-0.5">

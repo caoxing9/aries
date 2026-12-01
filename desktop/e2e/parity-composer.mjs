@@ -13,7 +13,7 @@ const langs = process.argv[2] ? [process.argv[2]] : ['en', 'zh']
 const zhDir = new URL('../src/renderer/src/i18n/zh/', import.meta.url)
 const ZH = Object.assign(
   {},
-  ...['nsh.json', 'app.json', 'composer.json'].map((f) => {
+  ...['nsh.json', 'app.json', 'composer.json', 'frame.json'].map((f) => {
     try {
       return JSON.parse(readFileSync(new URL(f, zhDir), 'utf8'))
     } catch {
@@ -179,6 +179,19 @@ for (const lang of langs) {
       await clear()
       await page.waitForTimeout(400)
       await shot('idle')
+    })
+
+    await step('where it works: in the title menu, not under the composer', async () => {
+      expect((await page.locator('[data-testid=context-bar]').count()) === 0, 'nothing at the composer left')
+      await page.getByTestId('title-menu').click()
+      const menu = page.getByTestId('where-menu')
+      await menu.getByText(L('Where it works')).waitFor()
+      await menu.getByText(L('Copy path')).waitFor()
+      await shot('title-menu')
+      await page.keyboard.press('Escape')
+      await menu.waitFor({ state: 'detached' })
+      // The menu gives the focus back to the title: the composer's again.
+      await box().click()
     })
 
     await step('slash commands in a conversation, and /mcp', async () => {
