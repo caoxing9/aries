@@ -377,7 +377,7 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
             size="icon-sm"
             title={isPlugin ? t('Remove plugin') : t('Remove integration')}
             aria-label={isPlugin ? t('Remove plugin') : t('Remove integration')}
-            className="text-muted-foreground"
+            className="-mr-1.5 text-muted-foreground"
             onClick={onRemove}
           >
             <Trash2 />
@@ -436,7 +436,7 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
         status={<Small tone={configured ? 'muted' : 'warning'}>{configured ? t('Filled in') : `${t('To fill in: ')}${needs.join(', ')}`}</Small>}
         action={
           configured && (
-            <Button size="sm" variant="ghost" onClick={() => usePlugins.setState((s) => ({ open: { ...s.open, [plugin.id]: !open } }))}>
+            <Button size="sm" variant="ghost" className="-mr-2.5" onClick={() => usePlugins.setState((s) => ({ open: { ...s.open, [plugin.id]: !open } }))}>
               {open ? t('Close') : t('Change')}
             </Button>
           )
@@ -623,7 +623,8 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
   return (
     <Sheet title={tf('Save “{}” as a file', plugin.name)} width={520} onClose={onClose}>
       <p className="text-[14px] leading-5 text-muted-foreground">{t('One file with all of it, for someone to add on their computer: nothing to host, and no address to give')}</p>
-      <div className="flex flex-col gap-0.5">
+      {/* Its rows' highlights reach past the text's edge; the text stays on it. */}
+      <div className="-mx-2 flex flex-col gap-0.5">
         {packed.length > 0 && <div className="px-2 py-1 text-[12px]">{tf('In the file: {}', packed.join(sep))}</div>}
         {named.length > 0 && (
           <div className="px-2 py-1 text-[12px] text-muted-foreground">{tf('Named, not packed, since it comes with Sophon: {}', named.join(sep))}</div>
@@ -654,6 +655,7 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
         {plugin.params.some((x) => x.filled) && (
           <Button
             variant="ghost"
+            className="-ml-2.5"
             onClick={() => {
               onClose()
               void ask('plugin/export', { pluginId: plugin.id }, t("Could not copy the integration's settings"))

@@ -117,9 +117,12 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
         >
           <Download className="size-4" />
         </Button>
-        <Button size="sm" disabled={!dirty || file.saving} title={t('Save') + ' (⌘S)'} onClick={() => void saveFile(cwd, path)}>
-          {file.saving ? t('Saving…') : t('Save')}
-        </Button>
+        {/* Only what can be edited here has a Save. */}
+        {file.kind === 'text' && (
+          <Button size="sm" disabled={!dirty || file.saving} title={t('Save') + ' (⌘S)'} onClick={() => void saveFile(cwd, path)}>
+            {file.saving ? t('Saving…') : t('Save')}
+          </Button>
+        )}
       </div>
       {file.conflict && (
         <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12.5px]">

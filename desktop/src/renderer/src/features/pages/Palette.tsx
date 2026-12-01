@@ -193,7 +193,7 @@ function Palette() {
                       aria-selected={on}
                       onClick={() => pick(e)}
                       onMouseMove={() => setActive(index)}
-                      className={cn('mx-2 flex h-9 items-center gap-2 rounded-lg px-3', on && 'bg-accent')}
+                      className={cn('mx-2 flex h-9 items-center gap-2 rounded-lg px-2', on && 'bg-accent')}
                     >
                       <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{shown(e)}</span>
                       {e.shortcut && <span className="shrink-0 text-[13px] text-muted-foreground/60">{e.shortcut}</span>}

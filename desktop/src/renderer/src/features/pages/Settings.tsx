@@ -9,7 +9,7 @@
 // (`SettingsConnections.tsx`). Service: how the host's agents behave.
 // Maintenance: storage, diagnostics, logs.
 
-import { Bot, Check, ChevronDown, ChevronsUpDown, Copy, Cpu, Eye, FolderOpen, Minus, Plus, RotateCw, Server, Settings2, Undo2, Wrench } from 'lucide-react'
+import { Bot, Check, ChevronDown, Copy, Cpu, Eye, FolderOpen, Minus, Plus, RotateCw, Server, Settings2, Undo2, Wrench } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -26,7 +26,7 @@ import { Actions, Sheet } from './dialogs'
 import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, THEME_PRESETS } from './look'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
-import { SBlock, SCard, Select, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
+import { SBlock, SCard, Select, SelectTrigger, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
 import { configAt, loadConfig, setConfig, usePages } from './store'
 import { chordLabel } from './keys'
 import { setRecordingKey } from './shortcuts'
@@ -431,16 +431,10 @@ function Appearance() {
             />
           </SRow>
           <SRow title={t('Interface font')} hint={t('Any font installed on this device')}>
-            <Button size="sm" variant="outline" onClick={() => setFonts('ui')}>
-              <ChevronsUpDown />
-              {s.fontFamily || t('System font')}
-            </Button>
+            <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.fontFamily || t('System font')} onClick={() => setFonts('ui')} />
           </SRow>
           <SRow title={t('Code font')} hint={t('For code, terminals and numbers')}>
-            <Button size="sm" variant="outline" onClick={() => setFonts('mono')}>
-              <ChevronsUpDown />
-              {s.monoFontFamily || 'Menlo'}
-            </Button>
+            <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.monoFontFamily || 'Menlo'} onClick={() => setFonts('mono')} />
           </SRow>
           <SRow title={t('Text size')} hint={t("The size of the interface's text, in points")}>
             <div className="flex items-center gap-1.5">
@@ -699,8 +693,10 @@ function Behavior() {
         )
       })}
       <SBlock className="border-t">
-        <div className="text-[14px]">{t('Extra system prompt')}</div>
-        <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
+        <div className="flex flex-col gap-0.5">
+          <div className="text-[14px]">{t('Extra system prompt')}</div>
+          <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
+        </div>
         <Textarea
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}

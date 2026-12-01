@@ -412,6 +412,10 @@ export function Timeline({
   }
 
   const loading = !!timeline?.loading && items.length === 0
+  // The line each row's steps hang from: a turn's work line (a 14px icon) or
+  // a run of calls (a 22px glyph), the thread under its icon.
+  const headers: ('work' | 'group' | undefined)[] = []
+  for (const row of rows) headers.push(row.kind === 'work' || row.kind === 'group' ? row.kind : headers[headers.length - 1])
 
   return (
     <div ref={scroller} onScroll={onScroll} className="timeline scroll-thin relative flex-1 overflow-y-auto" data-testid="timeline">
@@ -427,7 +431,8 @@ export function Timeline({
       )}
       {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}
       <div className="rail-gutter mx-auto w-full max-w-[868px] pt-4 pb-4">
-        {rows.map((row) => {
+        {rows.map((row, i) => {
+          const header = headers[i]
           const kind = row.kind === 'item' ? items[row.index]?.kind : undefined
           const step = row.kind === 'group' || row.kind === 'work' || kind === 'tool' || kind === 'reasoning'
           const grouped = row.kind === 'item' && row.grouped
@@ -438,7 +443,7 @@ export function Timeline({
               className={cn('relative px-6', step ? 'py-px' : 'py-0.5', kind === 'user' && row.kind === 'item' && row.index > 0 && 'pt-5', grouped && 'pl-12')}
             >
               {/* Under an opened line, a turn's steps hang off a thread down its left. */}
-              {grouped && <span className="absolute inset-y-0 left-[34px] w-px bg-border" />}
+              {grouped && <span className={cn('absolute inset-y-0 w-px bg-border', header === 'work' ? 'left-[30px]' : 'left-[34px]')} />}
               <RowView row={row} items={items} agentId={agentId} agent={agent} running={running} display={display} cwd={cwd} readOnly={readOnly} />
             </div>
           )
