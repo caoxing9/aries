@@ -3,25 +3,26 @@
 // selection of lines) opens a comment under them; the comments made show
 // where they were left.
 
-import { FileWarning, MessageSquare, Plus, Trash2 } from 'lucide-react'
+import { FileWarning, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
 import {
   type DiffFile,
   type HunkHeader,
   type LineComment,
   type LineKind,
-  rangeLabel,
   type Side,
+  type Span,
   type SplitCell,
   type SplitRow,
   splitRows,
   type UnifiedRow,
   unifiedRows,
+  wordMarks,
 } from './diff'
 import { type Token, useTokens } from './highlight'
-import { Textarea } from '@/components/ui/textarea'
 
 export interface LineRange {
   side: Side
@@ -37,114 +38,140 @@ interface Anchor {
 const inRange = (r: LineRange | null, a: Anchor | undefined) =>
   !!r && !!a && r.side === a.side && a.line >= r.start && a.line <= r.end
 
+// As the NSH app's diff view (`nsh_base::diff_view`): the changed lines on
+// a wash of their colour, a bar of it between the numbers and the code,
+// the words that changed a shade deeper; no + or − signs.
 const rowTone: Record<LineKind, string> = {
-  add: 'bg-[color-mix(in_oklab,var(--success)_11%,transparent)]',
-  remove: 'bg-[color-mix(in_oklab,var(--destructive)_10%,transparent)]',
+  add: 'bg-[color-mix(in_oklab,var(--success)_12%,var(--background))]',
+  remove: 'bg-[color-mix(in_oklab,var(--destructive)_11%,var(--background))]',
   context: '',
 }
-const gutterTone: Record<LineKind, string> = {
-  add: 'bg-[color-mix(in_oklab,var(--success)_17%,transparent)] text-success/80',
-  remove: 'bg-[color-mix(in_oklab,var(--destructive)_15%,transparent)] text-destructive/80',
-  context: 'text-muted-foreground/55',
+const barTone: Record<LineKind, string> = {
+  add: 'bg-success',
+  remove: 'bg-destructive',
+  context: '',
 }
-const sign: Record<LineKind, string> = { add: '+', remove: '−', context: '' }
+const wordTone: Record<LineKind, string> = {
+  add: 'bg-[color-mix(in_oklab,var(--success)_28%,transparent)]',
+  remove: 'bg-[color-mix(in_oklab,var(--destructive)_26%,transparent)]',
+  context: '',
+}
 
-function Code({ content, tokens }: { content: string; tokens?: Token[] }) {
-  if (!content) return <>{'​'}</>
-  if (!tokens) return <>{content}</>
-  return (
-    <>
-      {tokens.map((t, i) => (
-        <span key={i} style={t.style}>
-          {t.content}
-        </span>
-      ))}
-    </>
-  )
+/** "Line 4", "Lines 9–11". */
+export function linesLabel(r: { start: number; end: number }): string {
+  return r.start === r.end ? tf('Line {}', r.start) : tf('Lines {}–{}', r.start, r.end)
+}
+
+/** A line's text in its colours, the changed words marked. */
+function Code({ content, tokens, marks, kind }: { content: string; tokens?: Token[]; marks?: Span[]; kind: LineKind }) {
+  if (!content) return <>{'\u200b'}</>
+  const pieces: Token[] = tokens ?? [{ content }]
+  if (!marks?.length) {
+    return (
+      <>
+        {pieces.map((tok, i) => (
+          <span key={i} style={tok.style}>
+            {tok.content}
+          </span>
+        ))}
+      </>
+    )
+  }
+  // The tokens cut where a marked span starts or ends.
+  const out: ReactNode[] = []
+  let at = 0
+  let key = 0
+  for (const tok of pieces) {
+    let from = 0
+    while (from < tok.content.length) {
+      const pos = at + from
+      const inside = marks.find(([f, e]) => pos >= f && pos < e)
+      const next = inside ? inside[1] : Math.min(...marks.map(([f]) => (f > pos ? f : Number.POSITIVE_INFINITY)))
+      const to = Math.min(tok.content.length, next - at)
+      out.push(
+        <span key={key++} style={tok.style} className={inside ? cn('rounded-[2px]', wordTone[kind]) : undefined}>
+          {tok.content.slice(from, to)}
+        </span>,
+      )
+      from = to
+    }
+    at += tok.content.length
+  }
+  return <>{out}</>
 }
 
 /** A file's diff could not be shown as lines: why, centered in its place. */
 export function DiffNotice({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-center gap-2 px-4 py-6 text-[12.5px] text-muted-foreground">
+    <div className="flex items-center justify-center gap-2 px-4 py-6 font-sans text-[12.5px] text-muted-foreground">
       {icon ?? <FileWarning className="size-4 opacity-70" />}
       {children}
     </div>
   )
 }
 
+/** A comment kept for the review, under its lines. */
 function CommentCard({ comment, onRemove }: { comment: LineComment; onRemove?: () => void }) {
   return (
-    <div className="group/comment mx-3 my-2 flex max-w-[640px] items-start gap-2.5 rounded-lg border bg-card px-3 py-2.5 font-sans shadow-xs">
-      <span className="mt-px flex size-[22px] shrink-0 items-center justify-center rounded-full bg-primary/12 text-primary">
-        <MessageSquare className="size-3" />
+    <div className="mx-3 my-2 flex max-w-[640px] items-start gap-2 rounded-lg border border-foreground/10 bg-popover/95 p-3">
+      <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+        <Pencil className="size-[11px]" />
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="text-[11px] font-semibold text-muted-foreground">
-          {rangeLabel(comment)}
-          {comment.side === 'old' && ' (old)'}
+          {linesLabel(comment)}
+          {comment.side === 'old' && ` ${t('(old)')}`}
         </div>
-        <div className="selectable text-[13px] leading-[1.5] break-words whitespace-pre-wrap">{comment.text}</div>
+        <div className="selectable text-[12px] break-words whitespace-pre-wrap text-foreground">{comment.text}</div>
       </div>
       {onRemove && (
-        <Button variant="ghost"
-          size="icon-xs"
-          className="text-muted-foreground opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100"
-          title="Delete comment"
-          onClick={onRemove}
-        >
-          <Trash2 className="size-3.5" />
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" title={t('Delete comment')} aria-label={t('Delete comment')} onClick={onRemove}>
+          <Trash2 className="size-4" />
         </Button>
       )}
     </div>
   )
 }
 
+/** A comment being written under its lines. */
 function CommentDraft({ range, onSave, onCancel }: { range: LineRange; onSave: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState('')
-  const ref = useRef<HTMLTextAreaElement>(null)
+  const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
     ref.current?.focus()
   }, [])
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.style.height = '0px'
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 56), 200)}px`
-  }, [text])
   const save = () => text.trim() && onSave(text.trim())
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
       onCancel()
-    } else if (e.key === 'Enter' && !e.shiftKey) {
+    } else if (e.key === 'Enter') {
       e.preventDefault()
       save()
     }
   }
   return (
-    <div className="mx-3 my-2 flex max-w-[640px] flex-col gap-2 rounded-lg border border-primary/35 bg-card p-2.5 font-sans shadow-sm ring-3 ring-primary/8">
-      <div className="px-0.5 text-[11px] font-semibold text-muted-foreground">
-        {rangeLabel(range)}
-        {range.side === 'old' && ' (old)'}
+    <div className="mx-3 my-2 flex max-w-[640px] flex-col gap-2 rounded-lg border border-foreground/10 bg-popover/95 p-3">
+      <div className="text-[11px] font-semibold text-muted-foreground">
+        {linesLabel(range)}
+        {range.side === 'old' && ` ${t('(old)')}`}
       </div>
-      <Textarea
+      <input
         ref={ref}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
-        placeholder="Leave a comment for the agent"
-        className="selectable w-full resize-none rounded-md border bg-background px-2.5 py-2 text-[13px] leading-[1.5] outline-none placeholder:text-muted-foreground/70 focus:ring-2 focus:ring-ring/30"
+        placeholder={t('Leave a comment for the agent')}
+        className="selectable h-8 w-full rounded-md border border-input bg-background px-3 text-[14px] outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-3 focus:ring-ring/25"
       />
-      <div className="flex items-center justify-end gap-1.5">
-        <span className="mr-auto pl-0.5 text-[11px] text-muted-foreground/80">Enter to add · Esc to cancel</span>
+      <div className="flex items-center justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
+          {t('Cancel')}
         </Button>
-        <Button variant="ghost" size="sm" disabled={!text.trim()} onClick={save}>
-          Comment
+        <Button size="sm" className={cn(!text.trim() && 'opacity-50')} onClick={save}>
+          {t('Comment')}
         </Button>
       </div>
     </div>
@@ -156,16 +183,16 @@ function AddButton({ onStart, className }: { onStart: () => void; className?: st
   return (
     <button
       type="button"
-      title="Comment on this line (drag for more)"
-      aria-label="Comment on this line"
+      title={t('Comment on these lines')}
+      aria-label={t('Comment on these lines')}
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.preventDefault()
         onStart()
       }}
       className={cn(
-        'absolute top-1/2 z-10 flex size-[18px] -translate-y-1/2 items-center justify-center rounded-[5px] bg-primary text-primary-foreground shadow-sm',
-        'opacity-0 transition-opacity group-hover/row:opacity-100 hover:scale-110 focus-visible:opacity-100',
+        'absolute top-0.5 z-10 flex size-[18px] items-center justify-center rounded-[5px] bg-primary text-primary-foreground',
+        'opacity-0 transition-opacity group-hover/row:opacity-100 hover:opacity-80 focus-visible:opacity-100',
         className,
       )}
     >
@@ -180,14 +207,18 @@ export function DiffView({
   comments = [],
   onComment,
   onRemoveComment,
+  wrap = true,
 }: {
   file: DiffFile
   layout: 'unified' | 'split'
   comments?: LineComment[]
   onComment?: (range: LineRange, text: string) => void
   onRemoveComment?: (id: string) => void
+  /** Long lines wrap (the explorer's page) or run on (a tab, its split clipping each side). */
+  wrap?: boolean
 }) {
   const tokens = useTokens(file)
+  const marks = useMemo(() => wordMarks(file), [file])
   const [draft, setDraft] = useState<LineRange | null>(null)
   const [drag, setDrag] = useState<{ side: Side; from: number; to: number } | null>(null)
   const [pill, setPill] = useState<(LineRange & { x: number; y: number }) | null>(null)
@@ -268,7 +299,7 @@ export function DiffView({
     if (!here.length && !isDraft) return null
     for (const c of here) placed.add(c.id)
     return (
-      <div className="border-y border-border/60 bg-muted/35 py-0.5">
+      <div className="py-0.5">
         {here.map((c) => (
           <CommentCard key={c.id} comment={c} onRemove={onRemoveComment && (() => onRemoveComment(c.id))} />
         ))}
@@ -286,11 +317,11 @@ export function DiffView({
     )
   }
 
-  if (file.status === 'binary') return <DiffNotice>Binary file not shown</DiffNotice>
+  if (file.status === 'binary') return <DiffNotice>{t('Binary file not shown')}</DiffNotice>
   if (file.status === 'too_large') {
     return (
       <DiffNotice>
-        This diff is too large to show here
+        {t('This diff is too large to show here')}
         {file.additions + file.deletions > 0 && (
           <span className="font-mono text-[11.5px]">
             (<span className="text-success">+{file.additions}</span> <span className="text-destructive">−{file.deletions}</span>)
@@ -300,25 +331,17 @@ export function DiffView({
     )
   }
   if (!file.hunks.length) {
-    return <DiffNotice>{file.isNew ? 'Empty file' : 'No changes to its lines'}</DiffNotice>
+    return <DiffNotice>{file.isNew ? t('Empty file') : t('No changes to its lines')}</DiffNotice>
   }
 
   const maxLine = file.hunks.reduce((m, h) => Math.max(m, h.oldStart + h.oldCount, h.newStart + h.newCount), 0)
-  const numW = `${Math.max(2, String(maxLine).length) + 1.6}ch`
+  const numW = `${Math.max(2, String(maxLine).length) + 1.2}ch`
   const tok = (hunk: number, index: number): Token[] | undefined => tokens?.get(`${hunk}:${index}`)
+  const mark = (hunk: number, index: number): Span[] | undefined => marks.get(`${hunk}:${index}`)
+  const codeClass = cn('shiki selectable pr-3 pl-3', wrap ? 'break-words whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-hidden whitespace-pre')
 
-  // A whole file added or removed: its one hunk says nothing.
-  const wholeFile = (file.isNew || file.isDeleted) && file.hunks.length === 1
-  const hunkRow = (h: HunkHeader) =>
-    wholeFile ? null : (
-    <div
-      key={`h${h.hunk}`}
-      className="flex h-7 items-center border-y border-border/50 bg-muted/45 px-3 text-[11px] text-muted-foreground/80 first:border-t-0"
-    >
-      <span className="truncate">{h.label}</span>
-      {h.hidden > 0 && <span className="ml-auto shrink-0 pl-3 font-sans">{h.hidden} unchanged lines</span>}
-    </div>
-  )
+  // Between hunks, and before the first: a band where the lines not shown are.
+  const hunkRow = (h: HunkHeader) => <div key={`h${h.hunk}`} className="h-5 bg-muted/70" aria-hidden />
 
   const renderUnified = (r: UnifiedRow, i: number) => {
     const anchor: Anchor | undefined =
@@ -330,18 +353,16 @@ export function DiffView({
         <div
           data-anchor={anchor ? `${anchor.side}:${anchor.line}` : undefined}
           onPointerEnter={() => enter(anchor)}
-          className={cn('group/row relative grid', rowTone[r.kind], on && 'bg-primary/12')}
-          style={{ gridTemplateColumns: `${numW} ${numW} 1.25rem minmax(0,1fr)` }}
+          className={cn('group/row relative grid', rowTone[r.kind], on && 'bg-primary/15')}
+          style={{ gridTemplateColumns: `${numW} ${numW} 3px minmax(0,1fr)` }}
         >
-          <span className={cn('pr-2 text-right select-none tabular-nums', gutterTone[r.kind], on && 'bg-primary/18')}>{r.oldLine ?? ''}</span>
-          <span className={cn('pr-2 text-right select-none tabular-nums', gutterTone[r.kind], on && 'bg-primary/18')}>{r.newLine ?? ''}</span>
-          <span className={cn('text-center select-none', r.kind === 'add' ? 'text-success' : 'text-destructive')}>{sign[r.kind]}</span>
-          <span className="shiki selectable pr-3 break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-            <Code content={r.content} tokens={tok(r.hunk, r.index)} />
+          <span className="pr-1.5 text-right text-muted-foreground tabular-nums select-none">{r.oldLine ?? ''}</span>
+          <span className="pr-2 text-right text-muted-foreground tabular-nums select-none">{r.newLine ?? ''}</span>
+          <span className={barTone[r.kind]} />
+          <span className={codeClass}>
+            <Code content={r.content} tokens={tok(r.hunk, r.index)} marks={mark(r.hunk, r.index)} kind={r.kind} />
           </span>
-          {commentable && anchor && (
-            <AddButton onStart={() => start(anchor)} className="left-[calc(var(--w)*2-9px)]" />
-          )}
+          {commentable && anchor && <AddButton onStart={() => start(anchor)} className="left-[calc(var(--w)*2-14px)]" />}
         </div>
         {commentable && commentsAt([anchor])}
       </Fragment>
@@ -357,20 +378,20 @@ export function DiffView({
 
   const renderCell = (cell: SplitCell | undefined, anchor: Anchor | undefined, left: boolean) => {
     const on = inRange(marked, anchor)
-    if (!cell) return <div className={cn('bg-muted/40', left && 'border-r border-border/60')} />
+    if (!cell) return <div className={cn('bg-muted/50', left && 'border-r border-border/70')} />
     return (
       <div
         data-anchor={anchor ? `${anchor.side}:${anchor.line}` : undefined}
         onPointerEnter={() => enter(anchor)}
-        className={cn('group/row relative grid min-w-0', rowTone[cell.kind], on && 'bg-primary/12', left && 'border-r border-border/60')}
-        style={{ gridTemplateColumns: `${numW} 1.25rem minmax(0,1fr)` }}
+        className={cn('group/row relative grid min-w-0', rowTone[cell.kind], on && 'bg-primary/15', left && 'border-r border-border/70')}
+        style={{ gridTemplateColumns: `${numW} 3px minmax(0,1fr)` }}
       >
-        <span className={cn('pr-2 text-right select-none tabular-nums', gutterTone[cell.kind], on && 'bg-primary/18')}>{cell.line}</span>
-        <span className={cn('text-center select-none', cell.kind === 'add' ? 'text-success' : 'text-destructive')}>{sign[cell.kind]}</span>
-        <span className="shiki selectable pr-3 break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-          <Code content={cell.content} tokens={tok(cell.hunk, cell.index)} />
+        <span className="pr-2 text-right text-muted-foreground tabular-nums select-none">{cell.line}</span>
+        <span className={barTone[cell.kind]} />
+        <span className={codeClass}>
+          <Code content={cell.content} tokens={tok(cell.hunk, cell.index)} marks={mark(cell.hunk, cell.index)} kind={cell.kind} />
         </span>
-        {commentable && anchor && <AddButton onStart={() => start(anchor)} className="left-[calc(var(--w)-9px)]" />}
+        {commentable && anchor && <AddButton onStart={() => start(anchor)} className="left-[calc(var(--w)-14px)]" />}
       </div>
     )
   }
@@ -399,13 +420,13 @@ export function DiffView({
     <div
       ref={box}
       onMouseUp={onMouseUp}
-      className={cn('relative font-mono text-[12px] leading-5', drag && 'cursor-ns-resize select-none')}
+      className={cn('relative font-mono leading-[21px]', drag && 'cursor-ns-resize select-none')}
       style={{ ['--w' as string]: numW }}
     >
       {body}
       {strays.length > 0 && (
-        <div className="border-t bg-muted/35 py-0.5">
-          <div className="px-3 pt-2 font-sans text-[11px] text-muted-foreground">On lines no longer in the diff</div>
+        <div className="border-t py-0.5">
+          <div className="px-3 pt-2 font-sans text-[11px] text-muted-foreground">{t('On lines no longer in the diff')}</div>
           {strays.map((c) => (
             <CommentCard key={c.id} comment={c} onRemove={onRemoveComment && (() => onRemoveComment(c.id))} />
           ))}
@@ -423,8 +444,8 @@ export function DiffView({
           className="absolute z-20 flex h-7 items-center gap-1.5 rounded-full border bg-popover px-2.5 font-sans text-[12px] font-medium shadow-md hover:bg-accent"
           style={{ left: Math.max(8, pill.x - 40), top: pill.y }}
         >
-          <MessageSquare className="size-3.5 text-primary" />
-          Comment
+          <Plus className="size-3.5 text-primary" />
+          {t('Comment')}
         </button>
       )}
     </div>

@@ -5,16 +5,17 @@
 
 import { create } from 'zustand'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
-import { openPanel, useLayout } from '@/store/layout'
+import { t, tf } from '@/i18n'
+import { closePane, showPane, usePanes } from '../tabs/store'
 import { Downloads, isFileFrame } from './frames'
-import { ancestorsOf, dirOf, type Entry, imageType, isWithin, nameOf, parentOf, relativeTo, ROOT } from './paths'
+import { ancestorsOf, dirOf, type Entry, imageType, isWithin, nameOf, parentOf, previewType, relativeTo, ROOT } from './paths'
 
 type Json = Record<string, unknown>
 
 export const FILES_PANEL = 'files'
 
-/** Left out of the tree, as editors leave them out: a repository's own files, Finder's. */
-const HIDDEN = new Set(['.git', '.hg', '.svn', '.DS_Store', 'Thumbs.db'])
+/** Left out of the tree: Finder's own files (the NSH app lists the rest, `.git` too). */
+const HIDDEN = new Set(['.DS_Store', 'Thumbs.db'])
 
 export interface Listing {
   entries?: Entry[]
@@ -26,8 +27,8 @@ export interface OpenFile {
   path: string
   status: 'loading' | 'ready' | 'error'
   error?: string
-  /** `text` opens in the editor; an `image` is shown; anything else can be downloaded. */
-  kind: 'text' | 'image' | 'binary'
+  /** `text` opens in the editor; an `image`, a `pdf` or `media` is shown as what it is; anything else can be downloaded. */
+  kind: 'text' | 'image' | 'pdf' | 'media' | 'binary'
   /** The text as it is on disk, as last read or saved. */
   saved: string
   /** The text in the editor. */
@@ -49,15 +50,13 @@ interface Files {
   expanded: Record<string, string[]>
   /** The open files' paths, by workspace directory. */
   tabs: Record<string, string[]>
-  /** The file shown, or `null` for the tree. */
-  active: Record<string, string | null>
   /** The tree row picked last. */
   selected: Record<string, string | undefined>
   /** By `fileKey(cwd, path)`. */
   files: Record<string, OpenFile>
 }
 
-export const useFiles = create<Files>(() => ({ listings: {}, expanded: {}, tabs: {}, active: {}, selected: {}, files: {} }))
+export const useFiles = create<Files>(() => ({ listings: {}, expanded: {}, tabs: {}, selected: {}, files: {} }))
 
 const set = useFiles.setState
 const get = useFiles.getState
@@ -141,7 +140,7 @@ function patchFile(cwd: string, path: string, patch: Partial<OpenFile>): void {
 const blank = (path: string): OpenFile => ({
   path,
   status: 'loading',
-  kind: imageType(path) ? 'image' : 'text',
+  kind: kindOf(path),
   saved: '',
   draft: '',
   modifiedAt: '',
@@ -151,6 +150,13 @@ const blank = (path: string): OpenFile => ({
   version: 0,
 })
 
+/** How a file is shown, by its extension (the NSH app's `preview::kind_of`). */
+function kindOf(path: string): OpenFile['kind'] {
+  if (imageType(path)) return 'image'
+  const type = previewType(path)
+  return type === 'application/pdf' ? 'pdf' : type ? 'media' : 'text'
+}
+
 async function readText(cwd: string, path: string): Promise<Json> {
   const p = await client.request('file_explorer_request', { cwd, path, mode: 'file', maxBytes: 2_000_000 })
   return (p.file as Json | undefined) ?? {}
@@ -158,7 +164,7 @@ async function readText(cwd: string, path: string): Promise<Json> {
 
 /** Reads the file from disk into its tab; `quiet` leaves it as it is while reading. */
 async function readFile(cwd: string, path: string, { quiet = false } = {}): Promise<void> {
-  const type = imageType(path)
+  const type = imageType(path) ?? previewType(path)
   if (!quiet) patchFile(cwd, path, { status: 'loading', error: undefined })
   try {
     if (type) {
@@ -166,7 +172,7 @@ async function readFile(cwd: string, path: string, { quiet = false } = {}): Prom
       const url = URL.createObjectURL(new Blob([bytes], { type }))
       const previous = get().files[fileKey(cwd, path)]?.imageUrl
       if (previous) URL.revokeObjectURL(previous)
-      patchFile(cwd, path, { status: 'ready', kind: 'image', imageUrl: url, size: bytes.length })
+      patchFile(cwd, path, { status: 'ready', kind: kindOf(path), imageUrl: url, size: bytes.length })
       return
     }
     const f = await readText(cwd, path)
@@ -189,7 +195,7 @@ async function readFile(cwd: string, path: string, { quiet = false } = {}): Prom
   }
 }
 
-/** Opens a file in its tab (a tab of its own the first time), the panel showing it. */
+/** Opens a file as a tab of the workspace (a tab of its own the first time), shown in place of the conversation. */
 export function openFile(cwd: string, path: string): void {
   const key = fileKey(cwd, path)
   const fresh = !get().files[key]
@@ -197,24 +203,18 @@ export function openFile(cwd: string, path: string): void {
     const tabs = s.tabs[cwd] ?? []
     return {
       tabs: { ...s.tabs, [cwd]: tabs.includes(path) ? tabs : [...tabs, path] },
-      active: { ...s.active, [cwd]: path },
       selected: { ...s.selected, [cwd]: path },
       files: fresh ? { ...s.files, [key]: blank(path) } : s.files,
     }
   })
   if (fresh) void readFile(cwd, path)
-  openPanel(FILES_PANEL, 'right')
-  // Room to read a file: wider than the tree needs, while the conversation keeps its own.
-  const room = Math.min(680, window.innerWidth - 640)
-  if (useLayout.getState().rightWidth < room) useLayout.setState({ rightWidth: room })
+  showPane(cwd, { kind: 'file', path })
 }
 
-export function showTree(cwd: string): void {
-  set((s) => ({ active: { ...s.active, [cwd]: null } }))
-}
-
-export function showFile(cwd: string, path: string): void {
-  set((s) => ({ active: { ...s.active, [cwd]: path } }))
+/** The file shown in place of the conversation, if one is. */
+export function shownFile(cwd: string): string | undefined {
+  const pane = usePanes.getState().shown[cwd]
+  return pane?.kind === 'file' ? pane.path : undefined
 }
 
 /** Closes a tab, unsaved changes and all (the caller asks first). */
@@ -223,13 +223,12 @@ export function closeFile(cwd: string, path: string): void {
   const url = get().files[key]?.imageUrl
   if (url) URL.revokeObjectURL(url)
   set((s) => {
-    const tabs = s.tabs[cwd] ?? []
-    const at = tabs.indexOf(path)
-    const rest = tabs.filter((p) => p !== path)
+    const rest = (s.tabs[cwd] ?? []).filter((p) => p !== path)
     const { [key]: _gone, ...files } = s.files
-    const active = s.active[cwd] === path ? (rest[Math.min(at, rest.length - 1)] ?? null) : (s.active[cwd] ?? null)
-    return { tabs: { ...s.tabs, [cwd]: rest }, active: { ...s.active, [cwd]: active }, files }
+    return { tabs: { ...s.tabs, [cwd]: rest }, files }
   })
+  // The one shown: back to the conversation, as the NSH app's.
+  if (shownFile(cwd) === path) closePane(cwd)
 }
 
 export function editFile(cwd: string, path: string, draft: string): void {
@@ -283,14 +282,13 @@ export async function saveFile(cwd: string, path: string, { overwrite = false } 
     }
   } catch (error) {
     patchFile(cwd, path, { saving: false })
-    failed(`Could not save ${nameOf(path)}`)(error)
+    failed(tf('Could not save “{}”', nameOf(path)))(error)
   }
 }
 
-/** ⌘S anywhere while the Files panel shows an edited file: saves it. False when there is none. */
+/** ⌘S anywhere while an edited file shows: saves it. False when there is none. */
 export function saveShownFile(cwd: string): boolean {
-  if (useLayout.getState().right !== FILES_PANEL) return false
-  const path = get().active[cwd]
+  const path = shownFile(cwd)
   if (!path || !isDirty(get().files[fileKey(cwd, path)])) return false
   void saveFile(cwd, path)
   return true
@@ -347,7 +345,7 @@ export async function fileOp(cwd: string, action: FileOp): Promise<boolean> {
     }
   } catch (error) {
     const what = { 'create-file': 'create the file', 'create-dir': 'create the folder', rename: 'rename', duplicate: 'duplicate', delete: 'delete' }
-    failed(`Could not ${what[action.op]}`)(error)
+    failed(tf('Could not {}', t(what[action.op])))(error)
     return false
   }
 }
@@ -363,14 +361,14 @@ function retarget(cwd: string, from: string, to: string): void {
       delete files[fileKey(cwd, p)]
       if (f) files[fileKey(cwd, move(p))] = { ...f, path: move(p) }
     }
-    const active = s.active[cwd]
     return {
       files,
       tabs: { ...s.tabs, [cwd]: (s.tabs[cwd] ?? []).map(move) },
-      active: { ...s.active, [cwd]: active ? move(active) : (active ?? null) },
       expanded: { ...s.expanded, [cwd]: (s.expanded[cwd] ?? []).map(move) },
     }
   })
+  const shown = shownFile(cwd)
+  if (shown && isWithin(shown, from)) showPane(cwd, { kind: 'file', path: move(shown) })
 }
 
 // ---------------------------------------------------------------------------
@@ -382,7 +380,7 @@ const downloads = new Downloads()
 export function fetchBytes(cwd: string, path: string): Promise<Uint8Array<ArrayBuffer>> {
   const requestId = crypto.randomUUID()
   const done = downloads.expect(requestId)
-  if (client.state.status !== 'open') downloads.fail(requestId, new Error('Not connected to the service'))
+  if (client.state.status !== 'open') downloads.fail(requestId, new Error(t('Not connected to the service')))
   else client.send('file_explorer_request', { cwd, path, mode: 'file', acceptBinary: true, requestId })
   return done
 }
@@ -403,9 +401,9 @@ export async function downloadFile(cwd: string, path: string): Promise<void> {
   try {
     const bytes = await fetchBytes(cwd, path)
     const saved = await window.sophon.saveDownload(nameOf(path), bytes)
-    if (saved) notify(`Downloaded ${nameOf(path)}`)
+    if (saved) notify(tf('Downloaded “{}”', nameOf(path)))
   } catch (error) {
-    failed(`Could not download ${nameOf(path)}`)(error)
+    notify(tf('Could not download “{}”: {}', nameOf(path), (error as Error).message), 'error')
   }
 }
 
@@ -422,7 +420,7 @@ export function openPathFromConversation(path: string): void {
   if (!rel) {
     // Outside the workspace: the Finder can still show it.
     if (path.startsWith('/')) void window.sophon.revealPath(path)
-    else notify('That file is outside this workspace')
+    else notify(t('That file is outside this workspace'))
     return
   }
   const cwd = workspace.directory
@@ -481,6 +479,6 @@ onServiceEvent('agent_stream', (p) => {
 })
 
 onConnected(() => {
-  downloads.failAll(new Error('The connection to the service closed'))
+  downloads.failAll(new Error(t('The connection to the service closed')))
   for (const cwd of Object.keys(get().listings)) refreshSoon(cwd)
 })

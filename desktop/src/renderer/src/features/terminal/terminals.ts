@@ -5,7 +5,8 @@
 
 import { create } from 'zustand'
 import type { Workspace } from '@/lib/model'
-import { client, failed, onConnected, onServiceEvent } from '@/store/app'
+import { tf } from '@/i18n'
+import { client, notify, onConnected, onServiceEvent } from '@/store/app'
 import { isTerminalFrame, TerminalFrames } from './frames'
 
 type Json = Record<string, unknown>
@@ -104,7 +105,7 @@ export async function createTerminal(workspace: Workspace): Promise<void> {
       set((s) => ({ active: { ...s.active, [cwd]: id } }))
     }
   } catch (error) {
-    failed('Could not open a terminal')(error)
+    notify(tf('Could not open a terminal: {}', (error as Error).message), 'error')
   } finally {
     set((s) => ({ creating: { ...s.creating, [cwd]: false } }))
   }

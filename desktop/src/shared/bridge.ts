@@ -104,8 +104,6 @@ export interface SophonBridge {
   carriedServiceVersion(): Promise<string | null>
   /** Stops this Mac's service the page is connected to, for the carried one to start. */
   stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
-  /** Code review: what the service does not answer. */
-  review: ReviewBridge
   /** Pull requests through this Mac's `gh`. */
   github: GithubBridge
   /** Claude Code sessions running in the background on this Mac (`claude agents --json`). */
@@ -151,7 +149,4 @@ export interface GithubBridge {
   setSeen(seen: Record<string, string>): Promise<void>
 }
 
-export interface ReviewBridge {
-  /** A commit's changed files, as `git diff-tree --numstat -z` prints them. */
-  commitFiles(cwd: string, sha: string): Promise<{ ok: true; numstat: string } | { ok: false; error: string }>
-}
+

@@ -1,15 +1,17 @@
-// Code review and git: the Changes panel (⇧⌘D), git's branch menu, the
-// pull request badge and the scripts menu in the workspace header, and
-// git's commands in the palette.
+// Code review and git, as the NSH app has them: the explorer's Changes page
+// (⇧⌘D), the diff tabs it and ⌘P open, the scripts menu in the workspace's
+// header, and git's commands in the palette (commit, push, pull, switch
+// branch, stash, pull requests).
 
 import { createElement } from 'react'
 import { FileDiff } from 'lucide-react'
 import { registerCommands, registerHeaderItem, registerPanel } from '@/lib/registry'
-import { openPanel, togglePanel } from '@/store/layout'
-import { useApp } from '@/store/app'
+import { togglePanel } from '@/store/layout'
+import { openCwd } from '../tabs/store'
+import { ChangedFiles, openChangedFiles } from './ChangedFiles'
 import { ChangesBadge, ChangesPanel } from './ChangesPanel'
 import { ReviewDialogs } from './dialogs'
-import { BranchMenu, PullRequestBadge, ScriptsMenu } from './GitHeader'
+import { GitRefresh, ScriptsMenu } from './GitHeader'
 import { prIsOpen } from './git'
 import { type GitAction, openDialog, runGit, useReview } from './store'
 
@@ -26,17 +28,11 @@ registerPanel({
   shortcut: '⇧⌘D',
 })
 
-registerHeaderItem({ id: 'review.branch', slot: 'branch', order: 10, component: BranchMenu })
 registerHeaderItem({ id: 'review.scripts', slot: 'actions', order: 10, component: ScriptsMenu })
-registerHeaderItem({ id: 'review.pr', slot: 'actions', order: 20, component: PullRequestBadge })
-// Not a thing in the header: the dialogs git's menus and commands open.
+// Not things in the header: what keeps git's state fresh, and the dialogs git's commands open.
+registerHeaderItem({ id: 'review.refresh', slot: 'actions', order: 999, component: GitRefresh })
 registerHeaderItem({ id: 'review.dialogs', slot: 'actions', order: 1000, component: ReviewDialogs })
-
-/** The open workspace's folder, when one is open. */
-function openCwd(): string | undefined {
-  const { view, workspaces } = useApp.getState()
-  return view.kind === 'workspace' ? workspaces[view.workspaceId]?.directory : undefined
-}
+registerHeaderItem({ id: 'review.changed-files', slot: 'actions', order: 1001, component: ChangedFiles })
 
 const inWorkspace = () => !!openCwd() && useReview.getState().status[openCwd() as string]?.isGit !== false
 const git = (action: GitAction) => () => {
@@ -47,20 +43,31 @@ const hasOpenPr = () => {
   const cwd = openCwd()
   return !!cwd && prIsOpen(useReview.getState().prs[cwd])
 }
+const toggleChanges = () => togglePanel(PANEL, 'right')
 
 registerCommands([
+  // The NSH app's, in its words.
   {
     id: 'review.changes',
     label: 'Show changes',
-    group: 'Git',
+    group: 'Actions',
     shortcut: '⇧⌘D',
-    keywords: ['diff', 'review', 'git'],
-    run: () => openPanel(PANEL, 'right'),
+    keywords: ['diff', 'git'],
+    run: toggleChanges,
+    when: () => !!openCwd(),
+  },
+  {
+    id: 'review.changed-files',
+    label: 'Find a changed file',
+    group: 'Actions',
+    shortcut: '⌘P',
+    keywords: ['diff', 'git'],
+    run: openChangedFiles,
     when: () => !!openCwd(),
   },
   {
     id: 'review.commit',
-    label: 'Commit all changes…',
+    label: 'Commit all changes',
     group: 'Git',
     keywords: ['git'],
     run: () => {
@@ -84,19 +91,20 @@ registerCommands([
   },
   { id: 'review.stash', label: 'Stash changes', group: 'Git', keywords: ['git'], run: git({ kind: 'stash' }), when: inWorkspace },
   { id: 'review.pop', label: 'Pop latest stash', group: 'Git', keywords: ['git', 'stash'], run: git({ kind: 'pop' }), when: inWorkspace },
+  // An open pull request is merged; without one, one is made.
   {
     id: 'review.create-pr',
     label: 'Create pull request',
     group: 'Git',
-    keywords: ['git', 'pr', 'github'],
+    keywords: ['git', 'pr'],
     run: git({ kind: 'create-pr' }),
     when: () => inWorkspace() && !hasOpenPr(),
   },
   {
     id: 'review.squash-pr',
-    label: 'Squash and merge pull request',
+    label: 'Squash and merge',
     group: 'Git',
-    keywords: ['git', 'pr', 'github'],
+    keywords: ['git', 'pr'],
     run: git({ kind: 'merge-pr', method: 'squash' }),
     when: hasOpenPr,
   },
@@ -104,16 +112,21 @@ registerCommands([
     id: 'review.merge-pr',
     label: 'Merge pull request',
     group: 'Git',
-    keywords: ['git', 'pr', 'github'],
+    keywords: ['git', 'pr'],
     run: git({ kind: 'merge-pr', method: 'merge' }),
     when: hasOpenPr,
   },
 ])
 
-// ⇧⌘D: the Changes panel, as in the NSH app.
+// ⇧⌘D shows the Changes page or, shown, closes it; ⌘P finds a changed file.
 window.addEventListener('keydown', (e) => {
-  if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'd') return
-  if (!openCwd()) return
-  e.preventDefault()
-  togglePanel(PANEL, 'right')
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || !openCwd()) return
+  const key = e.key.toLowerCase()
+  if (e.shiftKey && key === 'd') {
+    e.preventDefault()
+    toggleChanges()
+  } else if (!e.shiftKey && key === 'p') {
+    e.preventDefault()
+    openChangedFiles()
+  }
 })

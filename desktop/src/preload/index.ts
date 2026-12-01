@@ -99,9 +99,6 @@ const bridge: SophonBridge = {
     seen: call('github:seen'),
     setSeen: call('github:setSeen'),
   } as SophonBridge['github'],
-  review: {
-    commitFiles: (cwd, sha) => ipcRenderer.invoke('review:commitFiles', cwd, sha),
-  },
   claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
   claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
   hosts,

@@ -99,6 +99,28 @@ export function imageType(path: string): string | undefined {
   return dot > 0 ? IMAGES[name.slice(dot + 1).toLowerCase()] : undefined
 }
 
+const PREVIEWS: Record<string, string> = {
+  pdf: 'application/pdf',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+  aiff: 'audio/aiff',
+  aif: 'audio/aiff',
+}
+
+/** A PDF, a video or a sound, shown as what it is (the NSH app's `preview::kind_of`); images are `imageType`'s. */
+export function previewType(path: string): string | undefined {
+  const name = nameOf(path)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? PREVIEWS[name.slice(dot + 1).toLowerCase()] : undefined
+}
+
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`

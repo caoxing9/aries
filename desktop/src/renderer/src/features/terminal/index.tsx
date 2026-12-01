@@ -1,14 +1,17 @@
-// Terminals, files and the editor: the Terminal panel under the
-// conversation, the Files panel beside it, their commands and keys.
+// Terminals, files and the editor, as the NSH app has them: the terminal
+// panel under the workspace (⌘J, ⌃`), the explorer's Files page (⇧⌘F), a
+// file opened from it as a tab of the workspace (⌘S saves it, ⌘W closes
+// it), their commands and keys.
 
-import { FolderTree, LoaderCircle, SquareTerminal } from 'lucide-react'
+import { Folder, LoaderCircle, SquareTerminal } from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
 import type { Workspace } from '@/lib/model'
 import { registerCommands, registerPanel } from '@/lib/registry'
 import { useApp } from '@/store/app'
-import { openPanel, togglePanel } from '@/store/layout'
-import { FILES_PANEL, saveShownFile } from './files'
-import { createTerminal, TERMINAL_PANEL } from './terminals'
+import { openPanel, togglePanel, useLayout } from '@/store/layout'
+import { closePane, usePanes } from '../tabs/store'
+import { closeFile, FILES_PANEL, fileKey, isDirty, saveShownFile, shownFile, useFiles } from './files'
+import { createTerminal, killTerminal, TERMINAL_PANEL, useTerminals } from './terminals'
 
 /** A panel loaded when first opened: xterm and CodeMirror stay out of the app's first load. */
 function later(load: () => Promise<ComponentType<{ workspace: Workspace }>>): ComponentType<{ workspace: Workspace }> {
@@ -34,11 +37,11 @@ const TerminalPanel = later(() => import('./TerminalPanel').then((m) => m.Termin
 registerPanel({
   id: FILES_PANEL,
   label: 'Files',
-  icon: <FolderTree className="size-4" />,
+  icon: <Folder className="size-4" />,
   placement: 'right',
   order: 40,
   component: FilesPanel,
-  shortcut: '⇧⌘E',
+  shortcut: '⇧⌘F',
 })
 
 registerPanel({
@@ -67,11 +70,35 @@ const newTerminal = () => {
   void createTerminal(workspace)
 }
 
+// The NSH app's, in its words.
 registerCommands([
-  { id: 'terminal.toggle', label: 'Toggle terminal', group: 'View', shortcut: '⌘J', keywords: ['shell', 'console'], run: toggleTerminal, when: inWorkspace },
-  { id: 'terminal.new', label: 'New terminal', group: 'Terminal', shortcut: '⌃⇧`', keywords: ['shell', 'console'], run: newTerminal, when: inWorkspace },
-  { id: 'files.toggle', label: 'Toggle files', group: 'View', shortcut: '⇧⌘E', keywords: ['explorer', 'tree', 'editor'], run: toggleFiles, when: inWorkspace },
+  { id: 'terminal.new', label: 'New terminal', group: 'Actions', shortcut: '⇧⌃`', keywords: ['shell', 'console'], run: newTerminal, when: inWorkspace },
+  { id: 'terminal.toggle', label: 'Toggle terminal', group: 'Actions', shortcut: '⌃`', keywords: ['shell', 'console'], run: toggleTerminal, when: inWorkspace },
+  { id: 'files.toggle', label: 'Show files', group: 'Actions', shortcut: '⇧⌘F', keywords: ['tree', 'explorer'], run: toggleFiles, when: inWorkspace },
 ])
+
+/** ⌘W: the terminal the keyboard is in, else the file or diff shown. False when there is neither. */
+function closeShown(): boolean {
+  const workspace = openWorkspace()
+  if (!workspace) return false
+  const cwd = workspace.directory
+  const el = document.activeElement
+  if (el?.closest('[data-panel="terminal"]')) {
+    const id = useTerminals.getState().active[cwd]
+    if (!id) return false
+    if (useTerminals.getState().lists[cwd]?.length === 1) useLayout.setState({ bottom: null })
+    killTerminal(cwd, id)
+    return true
+  }
+  const pane = usePanes.getState().shown[cwd]
+  if (!pane) return false
+  const file = shownFile(cwd)
+  // Unsaved: the tab's own × asks first; ⌘W leaves it be.
+  if (file && isDirty(useFiles.getState().files[fileKey(cwd, file)])) return false
+  if (file) closeFile(cwd, file)
+  else closePane(cwd)
+  return true
+}
 
 // Caught before anything focused (a terminal, the editor) takes the key.
 window.addEventListener(
@@ -82,7 +109,11 @@ window.addEventListener(
     let run: (() => void) | null = null
     if (e.ctrlKey && !e.metaKey && backquote) run = e.shiftKey ? newTerminal : toggleTerminal
     else if (e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyJ') run = toggleTerminal
-    else if (e.metaKey && !e.ctrlKey && e.shiftKey && e.code === 'KeyE') run = toggleFiles
+    else if (e.metaKey && !e.ctrlKey && e.shiftKey && e.code === 'KeyF') run = toggleFiles
+    else if (e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyW') {
+      if (!closeShown()) return
+      run = () => {}
+    }
     else if (e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyS') {
       const workspace = openWorkspace()
       if (!workspace || !saveShownFile(workspace.directory)) return

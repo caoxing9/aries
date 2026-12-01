@@ -9,7 +9,6 @@ import { setUpMenu } from './menu'
 import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
-import { registerReview } from './review'
 import { registerGithub } from './github'
 import { registerArtifacts } from './artifacts'
 import { registerUpgrade } from './upgrade'
@@ -68,7 +67,6 @@ function start(): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
   registerFiles()
-  registerReview()
   registerGithub()
   registerArtifacts()
   registerUpgrade()

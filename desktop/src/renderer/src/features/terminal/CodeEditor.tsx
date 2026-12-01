@@ -32,6 +32,7 @@ import {
 import { tags as t } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
 import './editor.css'
+import { useFiles } from './files'
 
 const theme = EditorView.theme({
   '&': { height: '100%', fontSize: '12.5px', color: 'var(--foreground)', backgroundColor: 'var(--background)' },
@@ -88,9 +89,10 @@ interface Kept {
 /** Each open file's editor, kept while its tab is: undo history and selection outlive the view. */
 const kept = new Map<string, Kept>()
 
-export function forgetEditor(key: string): void {
-  kept.delete(key)
-}
+// A file's tab closed: its editor goes with it.
+useFiles.subscribe((s) => {
+  for (const key of kept.keys()) if (!s.files[key]) kept.delete(key)
+})
 
 /** The language for a file's name; `null` for plain text. */
 async function languageOf(name: string): Promise<Extension | null> {

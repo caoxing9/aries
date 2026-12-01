@@ -7,6 +7,7 @@ import {
   type LineComment,
   oneSided,
   reviewMessage,
+  wordSpans,
   sideText,
   splitRows,
   unifiedRows,
@@ -140,5 +141,21 @@ describe('defaultCommitMessage', () => {
     expect(defaultCommitMessage([f])).toBe('Update app.ts')
     expect(defaultCommitMessage([{ ...f, isNew: true }, { ...f, path: 'b/c.md', isNew: true }])).toBe('Add app.ts and c.md')
     expect(defaultCommitMessage([f, f, f])).toBe('Update app.ts and 2 more files')
+  })
+})
+
+describe('wordSpans', () => {
+  it('marks the words that changed', () => {
+    const [a, b] = wordSpans("const host = 'localhost'", "const host = '127.0.0.1'")
+    expect(a.map(([f, e]) => "const host = 'localhost'".slice(f, e))).toEqual(['localhost'])
+    expect(b.map(([f, e]) => "const host = '127.0.0.1'".slice(f, e))).toEqual(['127.0.0.1'])
+  })
+  it('marks only what was added', () => {
+    const [a, b] = wordSpans('const port = 3000', 'const port = Number(process.env.PORT ?? 3000)')
+    expect(a).toEqual([])
+    expect(b.map(([f, e]) => 'const port = Number(process.env.PORT ?? 3000)'.slice(f, e))).toEqual(['Number(process.env.PORT ??', ')'])
+  })
+  it('marks nothing when the whole line changed', () => {
+    expect(wordSpans('alpha beta', 'gamma delta')).toEqual([[], []])
   })
 })

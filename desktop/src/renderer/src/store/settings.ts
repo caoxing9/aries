@@ -28,7 +28,8 @@ export const defaultSettings: Settings = {
   notifyOnFinish: true,
   notifyOnAttention: true,
   appearance: 'system',
-  diffLayout: 'unified',
+  // A diff tab opens side by side, as the NSH app's.
+  diffLayout: 'split',
   language: 'auto',
 }
 

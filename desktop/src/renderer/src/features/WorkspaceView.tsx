@@ -17,6 +17,7 @@ import { cn, tildify } from '@/lib/utils'
 import { agentsOfWorkspace, archiveAgent, draftAgent, openAgent, renameAgent, useApp } from '@/store/app'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { StatusDot } from './StatusDot'
+import { TabStrip, useHasTabs, useWorkspacePane } from './tabs'
 
 function agentStatus(agent: Agent): string {
   if (agent.pending.length) return 'needs_input'
@@ -153,6 +154,9 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
   const agents = agentsOfWorkspace(allAgents, workspaceId)
   const agent = agentId ? allAgents[agentId] : undefined
   const hasBranchItem = useRegistry((s) => s.headerItems.some((h) => h.slot === 'branch'))
+  // A file or a diff, as tabs beside the conversation (`features/tabs`).
+  const pane = useWorkspacePane(workspace)
+  const hasTabs = useHasTabs(workspace)
 
   if (!workspace) return null
   const title = workspace.name || workspace.branch || workspace.projectName
@@ -199,7 +203,8 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
         </Button>
       </header>
       <Panels workspace={workspace}>
-        {drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />}
+        {hasTabs && <TabStrip workspace={workspace} agentId={agentId} drafting={drafting} />}
+        {pane ?? (drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />)}
       </Panels>
     </div>
   )

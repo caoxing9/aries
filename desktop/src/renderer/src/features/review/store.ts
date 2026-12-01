@@ -1,12 +1,13 @@
 // Code review's state: each checkout's changes (live while the Changes
-// panel shows them), its git status and pull request, its commits, the
-// git action running, and the review being written.
+// page or a diff tab shows them), its git status and pull request, the git
+// action running, and the review being written.
 
 import { create } from 'zustand'
 import type { Workspace } from '@/lib/model'
+import { t, tf } from '@/i18n'
 import { agentsOfWorkspace, client, notify, onConnected, onServiceEvent, sendMessage, useApp } from '@/store/app'
-import { type DiffFile, diffFileOf, diffSetOf, errorOf, type LineComment, reviewMessage } from './diff'
-import { type Commit, type CommitFile, commitsOf, type GitStatus, gitStatusOf, numstatOf, type PullRequest, pullRequestOf } from './git'
+import { type DiffFile, diffSetOf, errorOf, type LineComment, reviewMessage } from './diff'
+import { type GitStatus, gitStatusOf, type PullRequest, pullRequestOf } from './git'
 
 type Json = Record<string, unknown>
 
@@ -17,16 +18,9 @@ export interface Changes {
   error?: string
 }
 
-export interface Loadable<T> {
-  loading: boolean
-  value?: T
-  error?: string
-}
-
 export type Dialog =
   | { kind: 'commit'; cwd: string }
   | { kind: 'branch'; cwd: string }
-  | { kind: 'confirm'; cwd: string; action: GitAction; title: string; detail: string; confirm: string }
 
 interface ReviewState {
   changes: Record<string, Changes>
@@ -35,13 +29,9 @@ interface ReviewState {
   prs: Record<string, PullRequest | null>
   /** The git action running in a checkout, by its label. */
   busy: Record<string, string>
-  commits: Record<string, Loadable<Commit[]>>
-  /** By `cwd\0sha`. */
-  commitFiles: Record<string, Loadable<CommitFile[]>>
-  /** By `cwd\0sha\0path`. */
-  commitDiffs: Record<string, Loadable<DiffFile>>
-  /** The review being written, by checkout: its line comments and note. */
+  /** The review being written, by checkout: its line comments. */
   comments: Record<string, LineComment[]>
+  /** The note with it, by `noteKey` (a diff tab's own). */
   notes: Record<string, string>
   dialog: Dialog | null
   /** The checkout whose changes are live now (the Changes panel shows them). */
@@ -53,9 +43,6 @@ export const useReview = create<ReviewState>(() => ({
   status: {},
   prs: {},
   busy: {},
-  commits: {},
-  commitFiles: {},
-  commitDiffs: {},
   comments: {},
   notes: {},
   dialog: null,
@@ -81,6 +68,8 @@ async function ask(type: string, body: Json, timeoutMs?: number): Promise<Json> 
 
 /** The checkout whose changes are watched: one at a time, as the service has it. */
 let watched: string | null = null
+/** How many views watch it (the Changes page and a diff tab may both). */
+let watchers = 0
 
 function setChanges(cwd: string, payload: Json): void {
   const d = diffSetOf(payload)
@@ -100,11 +89,15 @@ function subscribe(cwd: string): void {
 
 /** Watches `cwd`'s changes until the returned function is called. */
 export function watchChanges(cwd: string): () => void {
-  watched = cwd
-  set({ watching: cwd })
-  if (client.state.status === 'open') subscribe(cwd)
+  if (watched === cwd) watchers++
+  else {
+    watched = cwd
+    watchers = 1
+    set({ watching: cwd })
+    if (client.state.status === 'open') subscribe(cwd)
+  }
   return () => {
-    if (watched !== cwd) return
+    if (watched !== cwd || --watchers > 0) return
     watched = null
     set({ watching: null })
     client.request('unsubscribe_checkout_diff_request', { subscriptionId: cwd }).catch(() => {})
@@ -185,8 +178,8 @@ export type GitAction =
   | { kind: 'pop' }
   | { kind: 'create-pr' }
   | { kind: 'merge-pr'; method: 'squash' | 'merge' | 'rebase' }
-  | { kind: 'merge-base' }
 
+/** The action's name, as the NSH app's `GitAction::label` (English: `t` it to show it). */
 export function actionLabel(a: GitAction): string {
   switch (a.kind) {
     case 'commit':
@@ -204,40 +197,15 @@ export function actionLabel(a: GitAction): string {
     case 'create-pr':
       return 'Create pull request'
     case 'merge-pr':
-      return a.method === 'squash' ? 'Squash and merge' : 'Merge pull request'
-    case 'merge-base':
-      return 'Merge into base'
-  }
-}
-
-/** What is done, said after it is. */
-function doneLabel(a: GitAction): string {
-  switch (a.kind) {
-    case 'commit':
-      return 'Committed'
-    case 'push':
-      return 'Pushed'
-    case 'pull':
-      return 'Pulled'
-    case 'switch':
-      return `Switched to ${a.branch}`
-    case 'stash':
-      return 'Changes stashed'
-    case 'pop':
-      return 'Stash popped'
-    case 'create-pr':
-      return 'Pull request created'
-    case 'merge-pr':
-      return 'Pull request merged'
-    case 'merge-base':
-      return 'Merged into base'
+      return 'Merge pull request'
   }
 }
 
 function requestOf(cwd: string, a: GitAction): [string, Json] {
   switch (a.kind) {
     case 'commit':
-      return ['checkout_commit_request', { cwd, addAll: true, message: a.message }]
+      // Without a message, the service writes one.
+      return ['checkout_commit_request', a.message.trim() ? { cwd, addAll: true, message: a.message } : { cwd, addAll: true }]
     case 'push':
       return ['checkout_push_request', { cwd }]
     case 'pull':
@@ -252,8 +220,6 @@ function requestOf(cwd: string, a: GitAction): [string, Json] {
       return ['checkout_pr_create_request', { cwd }]
     case 'merge-pr':
       return ['checkout_pr_merge_request', { cwd, mergeMethod: a.method }]
-    case 'merge-base':
-      return ['checkout_merge_request', { cwd, strategy: 'merge' }]
   }
 }
 
@@ -265,10 +231,11 @@ export async function runGit(cwd: string, action: GitAction): Promise<boolean> {
   try {
     const p = await ask(type, body, 150_000)
     const url = typeof p.url === 'string' && /^https?:/.test(p.url) ? p.url : undefined
-    notify(url ? `${doneLabel(action)}: ${url}` : doneLabel(action))
+    // As the NSH app says it.
+    notify(url ? tf('Pull request created: {}', url) : tf('{} done', t(label)))
     return true
   } catch (error) {
-    notify(`${label} failed: ${(error as Error).message}`, 'error')
+    notify(tf('{} failed: {}', t(label), (error as Error).message), 'error')
     return false
   } finally {
     set((s) => {
@@ -276,7 +243,6 @@ export async function runGit(cwd: string, action: GitAction): Promise<boolean> {
       return { busy }
     })
     refreshGit(cwd, true)
-    if (get().commits[cwd]) loadCommits(cwd)
     // The changes as they are now, not at the next look the service takes.
     if (watched === cwd) subscribe(cwd)
   }
@@ -289,45 +255,6 @@ export async function searchBranches(cwd: string, query: string): Promise<string
 
 export function openDialog(dialog: Dialog | null): void {
   set({ dialog })
-}
-
-// ---------------------------------------------------------------------------
-// Commits
-
-export function loadCommits(cwd: string): void {
-  patch('commits', cwd, { ...(get().commits[cwd] ?? {}), loading: true, error: undefined })
-  ask('checkout.commits.list.request', { cwd })
-    .then((p) => {
-      const list = commitsOf(p)
-      patch('commits', cwd, { loading: false, value: list })
-      // Files the list already names need no asking.
-      for (const c of list) if (c.files) patch('commitFiles', `${cwd}\0${c.sha}`, { loading: false, value: c.files })
-    })
-    .catch((error: Error) => patch('commits', cwd, { loading: false, error: error.message }))
-}
-
-export function loadCommitFiles(cwd: string, sha: string): void {
-  const key = `${cwd}\0${sha}`
-  if (get().commitFiles[key]?.value) return
-  patch('commitFiles', key, { loading: true })
-  window.sophon.review
-    .commitFiles(cwd, sha)
-    .then((r) =>
-      patch('commitFiles', key, r.ok ? { loading: false, value: numstatOf(r.numstat) } : { loading: false, error: r.error }),
-    )
-    .catch((error: Error) => patch('commitFiles', key, { loading: false, error: error.message }))
-}
-
-export function loadCommitDiff(cwd: string, sha: string, path: string): void {
-  const key = `${cwd}\0${sha}\0${path}`
-  if (get().commitDiffs[key]?.value) return
-  patch('commitDiffs', key, { loading: true })
-  ask('checkout.commits.file_diff.request', { cwd, sha, path }, 60_000)
-    .then((p) => {
-      const file = diffFileOf(p.file)
-      patch('commitDiffs', key, file ? { loading: false, value: file } : { loading: false, error: 'No diff for this file' })
-    })
-    .catch((error: Error) => patch('commitDiffs', key, { loading: false, error: error.message }))
 }
 
 // ---------------------------------------------------------------------------
@@ -346,13 +273,17 @@ export function editComment(cwd: string, id: string, text: string): void {
   patch('comments', cwd, (get().comments[cwd] ?? []).map((c) => (c.id === id ? { ...c, text } : c)))
 }
 
-export function setNote(cwd: string, note: string): void {
-  patch('notes', cwd, note)
+/** Where a note is kept: a diff tab's own, of one file or of all (`null`). */
+export const noteKey = (cwd: string, path: string | null): string => `${cwd}\0${path ?? ''}`
+
+export function setNote(cwd: string, path: string | null, note: string): void {
+  patch('notes', noteKey(cwd, path), note)
 }
 
-export function clearReview(cwd: string): void {
-  patch('comments', cwd, [])
-  patch('notes', cwd, '')
+/** The comments a diff tab sends: on its file, or all of them. */
+export function commentsFor(cwd: string, path: string | null): LineComment[] {
+  const all = get().comments[cwd] ?? []
+  return path ? all.filter((c) => c.path === path) : all
 }
 
 /** The conversation a review goes to: the one open, else the last spoken to. */
@@ -363,21 +294,23 @@ export function reviewTarget(workspace: Workspace): string | undefined {
   return [...list].sort((a, b) => (b.lastUserMessageAt || b.updatedAt).localeCompare(a.lastUserMessageAt || a.updatedAt))[0]?.id
 }
 
-/** Sends the comments and note as one message; `true` once sent. */
-export async function sendReview(workspace: Workspace): Promise<boolean> {
+/** Sends a diff tab's comments and note as one message (steering a turn underway); `true` once sent. */
+export async function sendReview(workspace: Workspace, path: string | null): Promise<boolean> {
   const cwd = workspace.directory
-  const comments = get().comments[cwd] ?? []
-  const note = get().notes[cwd] ?? ''
+  const comments = commentsFor(cwd, path)
+  const note = get().notes[noteKey(cwd, path)] ?? ''
   if (!comments.length && !note.trim()) return false
   const agentId = reviewTarget(workspace)
   if (!agentId) {
-    notify('Start a conversation in this workspace to send it a review', 'error')
+    notify(t('Start an agent in this workspace to send it a review'), 'error')
     return false
   }
-  const sent = await sendMessage(agentId, reviewMessage(comments, note))
+  const sent = await sendMessage(agentId, reviewMessage(comments, note, path))
   if (sent) {
-    clearReview(cwd)
-    notify(`Review sent to “${useApp.getState().agents[agentId]?.title ?? 'the agent'}”`)
+    const gone = new Set(comments.map((c) => c.id))
+    patch('comments', cwd, (get().comments[cwd] ?? []).filter((c) => !gone.has(c.id)))
+    patch('notes', noteKey(cwd, path), '')
+    notify(tf('Review sent to “{}”', useApp.getState().agents[agentId]?.title ?? ''))
   }
   return sent
 }
