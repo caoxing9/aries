@@ -5,9 +5,12 @@
 // a message keeps its text alone).
 
 import { create } from 'zustand'
+import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
 import { applyLive, type Item, settled, itemOf } from '@/lib/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
+import { notesOf, takeNotes } from '../timeline/store'
+import { withNotes } from '../timeline/text'
 import { client, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
 import {
   backgroundOf,
@@ -29,6 +32,7 @@ import {
   textToSend,
   UPLOAD_LIMIT,
   uploadName,
+  uniqueBy,
   upsertSubagent,
 } from './lib'
 
@@ -178,7 +182,7 @@ export async function addFiles(key: string, files: File[]): Promise<void> {
           { id: crypto.randomUUID(), kind: 'image', name, mime, data: url.slice(url.indexOf(',') + 1), url },
         ])
       } catch (error) {
-        failed(`Could not read “${file.name}”`)(error)
+        notify(tf('Could not upload “{}”: {}', file.name, (error as Error).message), 'error')
       }
       continue
     }
@@ -216,12 +220,12 @@ async function upload(key: string, file: File): Promise<void> {
     patchAttachments(key, (list) => list.map((a) => (a.id === id && a.kind === 'file' ? { ...a, ...patch } : a)))
   if (file.size > UPLOAD_LIMIT) {
     removeAttachment(key, id)
-    notify(`“${name}” is larger than 64 MB`, 'error')
+    notify(tf('“{}” is too large to attach', name), 'error')
     return
   }
   if (client.state.status !== 'open') {
     mark({ status: 'failed' })
-    notify(`Could not upload “${name}”: not connected to the service`, 'error')
+    notify(tf('Could not upload “{}”: {}', name, t('Not connected')), 'error')
     return
   }
   try {
@@ -241,7 +245,7 @@ async function upload(key: string, file: File): Promise<void> {
     // Taken away meanwhile: nothing to say.
     if (!attachmentsOf(key).some((a) => a.id === id)) return
     mark({ status: 'failed' })
-    failed(`Could not upload “${name}”`)(error)
+    notify(tf('Could not upload “{}”: {}', name, (error as Error).message), 'error')
   }
 }
 
@@ -296,6 +300,8 @@ function saveSent(): void {
 async function keepSent(messageId: string, text: string, images: ImageInput[], files: string[]): Promise<void> {
   if (!images.length && !files.length) return
   const whole = images.map((i) => `data:${i.mime};base64,${i.data}`)
+  // On disk too, where the NSH app keeps them (`~/.sophon/sent-pictures`): they show again after a restart.
+  if (whole.length) void window.sophon?.pictures?.keep(messageId, text, whole).catch(() => {})
   const entry: Sent = { thumbs: whole, images: whole, imageNames: images.map((i) => i.name), files }
   set((s) => ({ sent: { ...s.sent, [messageId]: entry }, sentByText: { ...s.sentByText, [text]: entry } }))
   const thumbs = await Promise.all(whole.map((url) => thumbnail(url)))
@@ -349,7 +355,7 @@ export async function firstMessage(
   const list = attachmentsOf(key)
   if (!text.trim() && list.length === 0) return null
   if (uploading(key)) {
-    notify('Wait for the files to finish uploading')
+    notify(t('Wait for the files to finish uploading'))
     return null
   }
   const { images, attachments } = payloadOf(list)
@@ -385,12 +391,16 @@ function native(agent: Agent, text: string): boolean {
 export function sendFromComposer(agent: Agent, text: string): boolean {
   const key = agent.id
   const list = attachmentsOf(key)
-  if (!text.trim() && list.length === 0) return false
+  const noted = notesOf(agent.id).some((n) => !n.draft)
+  if (!text.trim() && list.length === 0 && !noted) return false
   if (uploading(key)) {
-    notify('Wait for the files to finish uploading')
+    notify(t('Wait for the files to finish uploading'))
     return false
   }
   if (list.length === 0 && native(agent, text)) return true
+  // The notes on replies go ahead of it (`withNotes`).
+  const notes = takeNotes(agent.id)
+  if (notes.length) text = withNotes(notes, text)
   const { images, attachments } = payloadOf(list)
   const behavior = get().sendNextAs ?? useSettings.getState().sendBehavior
   set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
@@ -469,8 +479,10 @@ function flushQueues(): void {
     if (isRunning(agent) || agent.pending.length > 0) continue
     const [next, rest] = takeNext(list)
     if (!next) continue
-    set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
+    // Marked before the queue changes: the change runs this again at once,
+    // which would send the next one too.
     flushing.add(agentId)
+    set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
     void deliver(agentId, next.text, next.images, next.attachments).finally(() => flushing.delete(agentId))
   }
 }
@@ -529,10 +541,10 @@ export function suggestFiles(cwd: string, query: string): void {
 export async function rewind(agentId: string, messageId: string, mode: RewindMode): Promise<boolean> {
   try {
     await client.request('agent.rewind.request', { agentId, messageId, mode }, 120_000)
-    notify(mode === 'files' ? 'Files rewound' : 'Rewound')
+    notify(mode === 'files' ? t('Files rewound') : t('Rewound'))
     return true
   } catch (error) {
-    failed('Rewind failed')(error)
+    failed(t('Rewind failed'))(error)
     return false
   }
 }
@@ -545,7 +557,7 @@ export async function rewind(agentId: string, messageId: string, mode: RewindMod
 export async function editFrom(agent: Agent, item: Extract<Item, { kind: 'user' }>, setText: (text: string) => void): Promise<void> {
   if (!item.messageId) return
   if (isRunning(agent)) {
-    notify('The agent is working: stop it first')
+    notify(t('The agent is working: stop it first'))
     return
   }
   if (!(await rewind(agent.id, item.messageId, 'conversation'))) return
@@ -571,7 +583,7 @@ export async function fork(agent: Agent): Promise<void> {
     const payload = await client.request('agent.fork_context.request', { agentId: agent.id })
     const file = payload.attachment
     if (!file || typeof file !== 'object') {
-      notify('Nothing to fork yet')
+      notify(t('Nothing to fork yet'))
       return
     }
     const key = `new:${agent.workspaceId}`
@@ -590,7 +602,7 @@ export async function fork(agent: Agent): Promise<void> {
     ])
     draftAgent(agent.workspaceId)
   } catch (error) {
-    failed('Fork failed')(error)
+    failed(t('Fork failed'))(error)
   }
 }
 
@@ -601,7 +613,7 @@ export function loadAgentWork(agentId: string): void {
   client
     .request('agent.provider_subagents.list.request', { parentAgentId: agentId })
     .then((p) => {
-      const list = Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : []
+      const list = uniqueBy(Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [], (s) => s.id)
       set((s) => ({ subagents: { ...s.subagents, [agentId]: list } }))
     })
     .catch(() => {})
@@ -628,8 +640,8 @@ onServiceEvent('agent.background_work.update', (payload) => {
 export function stopBackground(agentId: string, itemId: string, stopToken: string): void {
   client
     .request('agent.background_work.stop.request', { agentId, itemId, stopToken })
-    .then(() => notify('Asked to stop'))
-    .catch(failed('Could not stop it'))
+    .then(() => notify(t('Asked to stop')))
+    .catch(failed(t('Could not stop it')))
 }
 
 export function openSubagent(parentId: string, id: string): void {
@@ -693,8 +705,8 @@ export async function closeElsewhere(session: string): Promise<void> {
   const result = await window.sophon.claudeStop(session)
   if (result.ok) {
     set((s) => ({ elsewhere: s.elsewhere.filter((x) => x !== session) }))
-    notify('Closed there: the conversation goes on here')
+    notify(t('Closed there: the conversation goes on here'))
   } else {
-    notify(`Could not close it there: ${result.error}`, 'error')
+    notify(tf('Could not close it there: {}', result.error), 'error')
   }
 }

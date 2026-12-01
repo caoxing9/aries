@@ -113,6 +113,36 @@ function optOf(v: unknown): Opt | null {
 }
 const opts = (v: unknown, key: string): Opt[] => arr(v, key).map(optOf).filter((o): o is Opt => !!o)
 
+/** An agent's switch (Claude's fast mode) or choice, as the service lists it. */
+export interface Feature {
+  id: string
+  label: string
+  description: string
+  /** `toggle`: on or off; `select`: one of `options`. */
+  type: 'toggle' | 'select'
+  value: boolean | string | null
+  options: Opt[]
+}
+
+export function featureOf(v: unknown): Feature | null {
+  const id = str(v, 'id')
+  const type = str(v, 'type')
+  if (!id || (type !== 'toggle' && type !== 'select')) return null
+  return {
+    id,
+    label: str(v, 'label') || id,
+    description: str(v, 'description') || str(v, 'tooltip') || '',
+    type,
+    value: type === 'toggle' ? (bool(v, 'value') ?? false) : (str(v, 'value') ?? null),
+    options: opts(v, 'options'),
+  }
+}
+
+export const featuresOf = (v: unknown, key = 'features'): Feature[] =>
+  arr(v, key)
+    .map(featureOf)
+    .filter((f): f is Feature => !!f)
+
 export interface Model {
   id: string
   label: string
@@ -270,6 +300,8 @@ export interface Agent {
   promptSuggestion?: string
   /** The provider's own session (Claude Code's), when it has one. */
   sessionId?: string
+  /** Its switches and choices (fast mode, …). */
+  features?: Feature[]
 }
 
 export function agentOf(v: unknown): Agent | null {
@@ -308,6 +340,7 @@ export function agentOf(v: unknown): Agent | null {
     lastUserMessageAt: str(v, 'lastUserMessageAt') ?? '',
     promptSuggestion: str(v, 'promptSuggestion')?.trim() || undefined,
     sessionId: str(obj(v, 'persistence'), 'sessionId'),
+    features: featuresOf(v),
   }
 }
 

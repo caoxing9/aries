@@ -8,7 +8,8 @@ import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/s
 import { t, tf } from '@/i18n'
 import { closePane, showPane, usePanes } from '../tabs/store'
 import { Downloads, isFileFrame } from './frames'
-import { ancestorsOf, dirOf, type Entry, imageType, isWithin, nameOf, parentOf, previewType, relativeTo, ROOT } from './paths'
+import { previewType } from '../timeline/Preview'
+import { ancestorsOf, dirOf, type Entry, imageType, isWithin, nameOf, parentOf, relativeTo, ROOT } from './paths'
 
 type Json = Record<string, unknown>
 

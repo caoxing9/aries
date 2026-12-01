@@ -79,13 +79,13 @@ try {
 
   await step('a picture pasted into a new workspace, then a sub-agent', async () => {
     // Every tool allowed: auto mode asks a classifier the mock cannot answer.
-    await page.locator('main').getByRole('button', { name: /Auto mode/ }).first().click()
+    await page.locator('main').getByRole('button', { name: 'Mode', exact: true }).first().click()
     await page.getByRole('menuitem', { name: /Bypass/ }).click()
     const box = page.getByPlaceholder('What should the agent do?')
-    await box.click()
+    await box.fill('What is in this folder? ')
     await pasteImage(box, 'Screenshot A')
-    await page.locator('[data-testid=attachments] img').waitFor()
-    await box.fill('What is in this folder?')
+    // The picture, a chip in the text where the caret was.
+    await page.locator('.cm-chip-attachment img').waitFor()
     await shot('new-workspace-with-picture')
     await box.press('Enter')
     // The picture over the user's bubble.
@@ -99,12 +99,13 @@ try {
     const draft = page.getByPlaceholder('What should the agent do?')
     await draft.fill('Delegate a survey of this folder.')
     await draft.press('Enter')
-    await until(page.getByRole('button', { name: /Agent\s*Survey the folder/ }))
+    await until(page.getByTestId('live-row'))
     await page.waitForTimeout(300)
     await shot('sub-agent-running')
     await idle()
-    // The sub-agent's call opens to its conversation.
-    await page.getByRole('button', { name: /Agent\s*Survey the folder/ }).first().click()
+    // The turn's work, one line once done: opened, the sub-agent's call opens to its conversation.
+    await page.getByRole('button', { name: /ran 1 agent/i }).first().click()
+    await page.getByRole('button', { name: /Subagent\s*Survey the folder/ }).first().click()
     await page.getByRole('button', { name: /Open conversation/ }).click()
     await page.locator('[data-testid=subagent-view]').getByText(/README\.md is the only file/).waitFor({ timeout: 30_000 })
     await shot('sub-agent-view')
@@ -123,7 +124,7 @@ try {
     await page.waitForTimeout(150)
     await shot('slash-commands-filtered')
     await box.press('Enter')
-    const value = await box.inputValue()
+    const value = await box.textContent()
     if (!value.startsWith('/comp')) throw new Error(`Slash pick left ${JSON.stringify(value)}`)
     await box.fill('')
   })
@@ -135,8 +136,10 @@ try {
     await page.locator('[data-testid=suggest]').getByText('notes.md').waitFor({ timeout: 15_000 })
     await shot('mention')
     await box.press('Enter')
-    const value = await box.inputValue()
-    if (value !== 'Read @notes.md ') throw new Error(`Mention pick left ${JSON.stringify(value)}`)
+    // The path, a chip in place of its query.
+    await page.locator('.cm-chip-mention').filter({ hasText: 'notes.md' }).waitFor()
+    const value = await box.textContent()
+    if (!value.startsWith('Read notes.md')) throw new Error(`Mention pick left ${JSON.stringify(value)}`)
     await box.fill('')
   })
 
@@ -145,8 +148,9 @@ try {
       .locator('[data-testid=attach-input]')
       .first()
       .setInputFiles({ name: 'requirements.txt', mimeType: 'text/plain', buffer: Buffer.from('react\nzustand\n'.repeat(200)) })
-    await page.getByText('requirements.txt').first().waitFor()
-    await page.getByText(/kB$/).first().waitFor({ timeout: 15_000 })
+    // Its chip in the text, dimmed until the upload is done.
+    await page.locator('.cm-chip-attachment').filter({ hasText: 'requirements.txt' }).waitFor()
+    await page.locator('.cm-chip-uploading').waitFor({ state: 'detached', timeout: 15_000 })
     // A picture dropped on the conversation.
     await page.locator('[data-testid=timeline]').evaluate(async (el) => {
       const c = document.createElement('canvas')
@@ -162,8 +166,10 @@ try {
         el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }))
       }
     })
-    await page.locator('[data-testid=attachments] img[alt="diagram.png"]').waitFor()
-    await composer().fill('Look at these two.')
+    await page.locator('.cm-chip-attachment').filter({ hasText: 'diagram.png' }).waitFor()
+    await composer().click()
+    await page.keyboard.press('Meta+ArrowDown')
+    await page.keyboard.type(' Look at these two.')
     await shot('composer-with-file-and-picture')
     await composer().press('Enter')
     await until(page.locator('[data-prompt]').filter({ hasText: 'requirements.txt' }))
@@ -177,9 +183,9 @@ try {
     await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 30_000 })
     await composer().fill('Tell me a long story about it.')
     await shot('typed-while-working')
-    await page.getByRole('button', { name: /^Steer/ }).click()
+    await page.getByRole('button', { name: 'Send as' }).click()
     await shot('send-as-menu')
-    await page.getByRole('menuitem', { name: /Queue/ }).click()
+    await page.getByRole('menuitem', { name: /^Queue/ }).click()
     await page.locator('[data-testid=queue]').waitFor()
     await shot('queued')
     // Sent by itself once the turn ends.
@@ -193,16 +199,17 @@ try {
     const find = page.getByRole('textbox', { name: 'Find in conversation' })
     await find.waitFor()
     await find.fill('lighthouse')
-    await page.locator('[data-testid=find]').getByText(/of 14/).waitFor()
+    await page.locator('[data-testid=find]').getByText(/\/ 14/).waitFor()
     await find.press('Enter')
     await find.press('Enter')
     await page.waitForTimeout(500)
     await shot('find')
     await find.press('Escape')
-    await page.locator('[data-testid=outline]').hover()
-    await page.getByText(/Your prompts/).waitFor()
+    // The turns' rail down the left: a tick per message, its card under the pointer.
+    await page.getByTestId('turn-rail').getByRole('button', { name: /Delegate a survey/ }).hover()
+    await page.waitForTimeout(300)
     await shot('outline')
-    await page.getByTestId('outline').getByRole('button', { name: /Delegate a survey/ }).click()
+    await page.getByTestId('turn-rail').getByRole('button', { name: /Delegate a survey/ }).click()
     await page.waitForTimeout(700)
     await page.mouse.move(400, 400)
   })
@@ -221,10 +228,10 @@ try {
 
   await step('rewind, edit and fork', async () => {
     const last = page.locator('[data-prompt]').filter({ hasText: 'Run the watcher' }).last()
-    await last.hover()
+    await last.locator('.selectable').first().hover()
     await page.waitForTimeout(250)
     await shot('message-actions')
-    await last.getByRole('button', { name: 'Rewind' }).click()
+    await last.getByRole('button', { name: 'Message actions' }).click()
     await page.getByRole('menuitem', { name: /Conversation only/ }).waitFor()
     await shot('rewind-menu')
     await page.getByRole('menuitem', { name: /Conversation only/ }).click()
@@ -232,20 +239,20 @@ try {
     await page.locator('[data-prompt]').filter({ hasText: 'Run the watcher' }).waitFor({ state: 'detached', timeout: 30_000 })
     // Edit: the message back in the composer, the conversation before it.
     const story = page.locator('[data-prompt]').filter({ hasText: 'long story' }).last()
-    await story.hover()
+    await story.locator('.selectable').first().hover()
     await story.getByRole('button', { name: 'Edit message' }).click()
     await page.waitForFunction(
-      () => document.querySelector('textarea[aria-label="Message"]')?.value.includes('long story'),
+      () => document.querySelector('[role=textbox][aria-label="Message"]')?.textContent.includes('long story'),
       null,
       { timeout: 60_000 },
     )
     await shot('edit-from-here')
     await composer().fill('')
     // Fork: a new conversation that has this one to read.
-    const reply = page.locator('.group').filter({ hasText: 'What is here' }).last()
+    const reply = page.locator('[data-testid=assistant-message]').filter({ hasText: 'What is here' }).last()
     await reply.hover()
-    await reply.getByRole('button', { name: 'Fork' }).click()
-    await page.getByText('Where should this fork go?').waitFor({ timeout: 30_000 })
+    await reply.getByRole('button', { name: 'Fork conversation' }).click()
+    await page.getByText(/Continues from/).waitFor({ timeout: 30_000 })
     await shot('fork-draft')
   })
 

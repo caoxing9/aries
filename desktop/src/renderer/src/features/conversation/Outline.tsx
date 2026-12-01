@@ -1,117 +1,65 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Item } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
-import { oneLine } from './lib'
+import { turns } from '../timeline/fold'
+import { goToRow } from '../timeline/store'
+import { splitNotes } from '../timeline/text'
 
-/** Ticks shown down the rail at most; a longer conversation's are spread over it. */
-const TICKS = 28
+/** The latest turns: a rail longer than the window helps no one. */
+const MOST = 60
 
-interface Prompt {
-  row: number
-  text: string
+/** A message's first line; a message of notes alone, its first comment. */
+function firstLine(text: string): string {
+  const [notes, body] = splitNotes(text)
+  const first = body.split('\n')[0]?.trim()
+  if (first) return first
+  const n = notes[0]
+  return (n ? n.comment || n.quote : '').split('\n')[0] ?? ''
 }
 
 /**
- * The user's prompts down the conversation's right edge, as T3 Code's
- * rail: a tick each (longer for a longer message); under the pointer, the
- * outline of them all; a press goes to one.
+ * The conversation's turns down its left edge, as T3 Code's: a tick per
+ * message of the user's (longer for a longer one); under the pointer, a
+ * card with the message and how the reply begins; a press goes to it.
  */
-export function Outline({ items, scroller }: { items: Item[]; scroller: RefObject<HTMLDivElement | null> }) {
-  const [open, setOpen] = useState(false)
-  const [current, setCurrent] = useState(-1)
-  // Put away a moment after the pointer leaves: a pass over the edge does not close it.
-  const closing = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const cancelClose = () => {
-    if (closing.current) clearTimeout(closing.current)
-    closing.current = null
-  }
-  useEffect(() => cancelClose, [])
-  const prompts = useMemo<Prompt[]>(
-    () => items.flatMap((item, row) => (item.kind === 'user' && item.text.trim() ? [{ row, text: item.text }] : [])),
-    [items],
-  )
-  if (prompts.length < 2) return null
-
-  const rowEl = (row: number) => scroller.current?.querySelector<HTMLElement>(`[data-row="${row}"]`)
-  const go = (row: number) => {
-    const el = rowEl(row)
-    const root = scroller.current
-    if (!el || !root) return
-    root.scrollTo({ top: el.offsetTop - 16, behavior: 'smooth' })
-    setOpen(false)
-  }
-  // The prompt at or above the top of what shows.
-  const whereNow = () => {
-    const root = scroller.current
-    if (!root) return
-    let at = -1
-    for (const p of prompts) {
-      const el = rowEl(p.row)
-      if (el && el.offsetTop <= root.scrollTop + root.clientHeight / 3) at = p.row
-    }
-    setCurrent(at)
-  }
-  const step = Math.max(1, Math.ceil(prompts.length / TICKS))
-  const ticks = prompts.filter((_, i) => i % step === 0)
-
+export function TurnRail({ agentId, items }: { agentId: string; items: Item[] }) {
+  const list = useMemo(() => turns(items, firstLine), [items])
+  const [over, setOver] = useState<number | null>(null)
+  // One message needs no map.
+  if (list.length < 2) return null
   return (
-    <div
-      className="absolute top-1/2 right-2 z-10 -translate-y-1/2"
-      onMouseEnter={() => {
-        cancelClose()
-        if (!open) whereNow()
-        setOpen(true)
-      }}
-      onMouseLeave={() => {
-        cancelClose()
-        closing.current = setTimeout(() => setOpen(false), 180)
-      }}
-      data-testid="outline"
-      data-find-skip
-    >
-      <button
-        type="button"
-        aria-label="Outline of your prompts"
-        onFocus={() => {
-          whereNow()
-          setOpen(true)
-        }}
-        className="flex flex-col items-end gap-[5px] rounded-md px-1.5 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-      >
-        {ticks.map((p) => (
-          <span
-            key={p.row}
-            className={cn('block h-[2px] rounded-full transition-colors', p.row === current ? 'bg-primary' : 'bg-foreground/20')}
-            style={{ width: 8 + Math.min(12, Math.round(p.text.length / 24)) }}
-          />
-        ))}
-      </button>
-      {open && (
-        // Its padding, not a margin, between it and the rail: the pointer stays inside on the way over.
-        <div className="absolute top-1/2 right-full w-80 -translate-y-1/2 pr-1.5">
-          <div className="rounded-xl border bg-popover p-1 shadow-xl">
-            <div className="px-2 pt-1 pb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-              Your prompts · {prompts.length}
+    <div className="pointer-events-none absolute inset-y-0 left-1 z-10 flex flex-col justify-center" data-testid="turn-rail">
+      <div className="pointer-events-auto flex flex-col items-start">
+        {list.slice(-MOST).map((turn) => {
+          const width = 8 + Math.min(Array.from(turn.message).length, 40) * 0.35
+          const on = over === turn.index
+          return (
+            <div key={turn.index} className="relative" onMouseEnter={() => setOver(turn.index)} onMouseLeave={() => setOver((o) => (o === turn.index ? null : o))}>
+              <button
+                type="button"
+                aria-label={turn.message}
+                onClick={() => goToRow(agentId, turn.index)}
+                className="flex h-[9px] w-[26px] items-center"
+              >
+                <span className={cn('h-0.5 rounded-[1px] transition-colors', on ? 'bg-foreground' : 'bg-foreground/12')} style={{ width }} />
+              </button>
+              <div
+                className={cn(
+                  'pointer-events-none absolute top-[-14px] left-[30px] flex w-[320px] flex-col gap-1 rounded-xl border bg-popover/95 p-3 shadow-lg backdrop-blur transition-opacity',
+                  on ? 'opacity-100' : 'opacity-0',
+                )}
+              >
+                <span className="truncate text-[14px] font-semibold text-foreground">{turn.message}</span>
+                {turn.reply && (
+                  <span className="text-[12px] leading-[18px] text-muted-foreground" style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                    {turn.reply}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="scroll-thin max-h-[56vh] overflow-y-auto">
-              {prompts.map((p, i) => (
-                <button
-                  key={p.row}
-                  type="button"
-                  onClick={() => go(p.row)}
-                  className={cn(
-                    'flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] leading-snug hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
-                    p.row === current && 'bg-accent/60',
-                  )}
-                >
-                  <span className="w-5 shrink-0 pt-px text-right text-[11px] text-muted-foreground tabular-nums">{i + 1}</span>
-                  <span className="line-clamp-2 min-w-0 flex-1">{oneLine(p.text, 140)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+          )
+        })}
+      </div>
     </div>
   )
 }

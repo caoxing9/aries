@@ -24,8 +24,13 @@ import { groups } from '@/lib/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import { client, createWorkspace, failed, type NewAgentChoice, rememberChoice, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
-import { Composer } from './agent/Composer'
+import { Composer, ComposerHint } from './agent/Composer'
 import { DraftPickers, initialChoice } from './agent/pickers'
+import { conversationContext, runNative } from './composer/actions'
+import { ChipPreview } from './composer/bars'
+import type { Outgoing } from './composer/doc'
+import { McpDialog } from './composer/Mcp'
+import { native } from './composer/slash'
 import { clearAttachments, firstMessage } from './conversation/store'
 
 /** The form: a narrow, centred column (Claude's new chat). */
@@ -63,10 +68,9 @@ async function chooseFolder(): Promise<Project | null> {
   }
 }
 
-/** A hint under the composer: what is under way, or what the choice makes. */
-function Hint({ text }: { text?: string | null }) {
-  if (!text) return null
-  return <p className="px-2 text-[12px] text-muted-foreground">{text}</p>
+/** A hint under the composer: what is under way, what the choice makes, or what went wrong. */
+function Hint({ text, error }: { text?: string | null; error?: string | null }) {
+  return <ComposerHint message={error ?? text} error={!!error} />
 }
 
 export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped?: boolean }) {
@@ -74,7 +78,6 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
   const projects = useApp((s) => s.projects)
   const providers = useApp((s) => s.providers)
   const lastChoice = useApp((s) => s.lastChoice)
-  const draft = useApp((s) => s.drafts.new ?? '')
 
   const [project, setProject] = useState(projectId ?? list[0]?.id)
   const [worktree, setWorktree] = useState(false)
@@ -83,6 +86,7 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
   const [branches, setBranches] = useState<string[]>([])
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (projectId) setProject(projectId)
@@ -117,11 +121,28 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
     setBaseBranch(undefined)
   }
 
-  const submit = async () => {
-    if (!chosen || !choice.provider) return
-    const first = await firstMessage('new', draft)
-    if (!first) return
+  // The message as the composer makes it: one of Claude Code's interactive
+  // commands is Sophon's to do; the conversations mentioned go with their words.
+  const submit = async (out: Outgoing): Promise<boolean> => {
+    const command = out.attachments.length ? null : native(out.message)
+    if (command) {
+      void runNative(command, undefined, chosen?.rootPath, choice)
+      return true
+    }
+    if (!chosen) {
+      setError(t('Choose a project first: the conversation runs in its folder'))
+      return false
+    }
+    if (!choice.provider || busy) return false
+    let text = out.message
+    for (const id of out.conversations) {
+      const c = conversationContext(id)
+      if (c) text += `\n\n${c}`
+    }
+    const first = await firstMessage('new', text)
+    if (!first) return false
     setBusy(true)
+    setError(null)
     rememberChoice(choice)
     const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree, baseBranch, branchName })
     setBusy(false)
@@ -130,20 +151,23 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
       clearAttachments('new')
       setBranchName('')
     }
+    return ok
   }
 
   const label = chosen?.name ?? t('Choose a project')
   const composer = (
-    <Composer
-      value={draft}
-      onChange={(text) => setDraft('new', text)}
-      onSubmit={() => void submit()}
-      busy={busy || !choice.provider || !chosen}
-      autoFocus
-      placeholder={t('What should the agent do?')}
-      context={{ key: 'new', cwd: chosen?.rootPath, provider: choice.provider }}
-      toolbar={<DraftPickers value={choice} onChange={setChoice} />}
-    />
+    <>
+      <Composer
+        ctx={{ key: 'new', cwd: chosen?.rootPath, provider: choice.provider }}
+        placeholder={t('What should the agent do?')}
+        onSubmit={submit}
+        busy={busy || !choice.provider}
+        autoFocus
+        controls={<DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />}
+      />
+      <ChipPreview />
+      <McpDialog />
+    </>
   )
 
   if (scoped && chosen) {
@@ -160,7 +184,7 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
         </div>
         <div className="flex flex-col gap-1 px-8 pb-4">
           {composer}
-          <Hint text={busy ? t('Creating workspace…') : null} />
+          <Hint error={error} text={busy ? t('Creating workspace…') : null} />
         </div>
       </div>
     )
@@ -270,6 +294,7 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
           {composer}
           <div className="pt-1">
             <Hint
+              error={error}
               text={busy ? t('Creating workspace…') : asWorktree && chosen ? tf('A new worktree branched from {}', tildify(chosen.rootPath)) : null}
             />
           </div>

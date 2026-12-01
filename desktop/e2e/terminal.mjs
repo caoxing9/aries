@@ -76,8 +76,10 @@ try {
   await box.fill('Read the readme, please.')
   await box.press('Enter')
   const readRow = page.getByRole('link', { name: 'README.md' }).first()
-  await readRow.waitFor({ timeout: 60_000 })
   await page.getByText('What is here').waitFor({ timeout: 60_000 })
+  // The turn's work is one line once done: opened, its Read row.
+  await page.getByRole('button', { name: /read 1 file/i }).first().click()
+  await readRow.waitFor({ timeout: 60_000 })
   step('workspace with a Read tool row')
 
   // ---------------------------------------------------------------- Terminal
@@ -139,7 +141,7 @@ try {
   await item('src').focus()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  const editor = page.locator('.cm-content')
+  const editor = page.locator('.cm-content:not([data-testid=composer])')
   await editor.waitFor()
   await page.getByText('A greeting').waitFor()
   step('keyboard opened src/hello.ts in the editor')
@@ -232,7 +234,7 @@ try {
   await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab').first().click()
   await readRow.click()
   await page.getByRole('tab', { name: /README\.md/ }).waitFor()
-  await page.locator('.cm-content').getByText('# A').waitFor()
+  await page.locator('.cm-content:not([data-testid=composer])').getByText('# A').waitFor()
   step("the Read row's path opened README.md")
   await page.keyboard.press('Meta+J')
   await waitFor('the terminal', async () => /héllo 中文 42/.test(await screenText()))

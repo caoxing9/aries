@@ -51,6 +51,8 @@ export interface NewAgentChoice {
   model?: string
   modeId?: string
   thinkingId?: string
+  /** Its switches and choices (`featureValues`), by feature id. */
+  features?: Record<string, unknown>
 }
 
 export interface NewAgent extends NewAgentChoice {
@@ -612,6 +614,7 @@ function agentInput(input: NewAgent, cwd: string): Json {
   if (input.model) config.model = input.model
   if (input.modeId) config.modeId = input.modeId
   if (input.thinkingId) config.thinkingOptionId = input.thinkingId
+  if (input.features && Object.keys(input.features).length) config.featureValues = input.features
   const agent: Json = { config, labels: {} }
   if (input.images?.length) agent.images = input.images
   if (input.attachments?.length) agent.attachments = input.attachments

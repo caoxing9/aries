@@ -8,6 +8,7 @@ import { CircleAlert, Download, File, FileText, LoaderCircle, TriangleAlert } fr
 import { type ReactNode, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
+import { FilePreview, previewType } from '../timeline/Preview'
 import { CodeEditor } from './CodeEditor'
 import { downloadFile, editFile, fileKey, isDirty, type OpenFile, reloadFile, saveFile, useFiles } from './files'
 import { nameOf } from './paths'
@@ -62,16 +63,10 @@ function Body({ cwd, path, file }: { cwd: string; path: string; file: OpenFile }
   }
   if (file.status === 'error') return <Fallback icon={<CircleAlert />} why={file.error ?? t('Could not open it')} cwd={cwd} path={path} />
   if (file.kind === 'image') return <ImagePreview file={file} />
-  if (file.kind === 'pdf') {
-    return <iframe title={nameOf(path)} src={`${file.imageUrl}#toolbar=0`} className="min-h-0 w-full flex-1 border-0" data-preview="pdf" />
-  }
-  if (file.kind === 'media') {
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center bg-black/90 p-4" data-preview="media">
-        {/* biome-ignore lint/a11y/useMediaCaption: the workspace's own file, no captions to give */}
-        <video src={file.imageUrl} controls className="max-h-full max-w-full" />
-      </div>
-    )
+  // A PDF, a video, a sound: shown as the conversation's previews show them.
+  const type = previewType(path)
+  if ((file.kind === 'pdf' || file.kind === 'media') && type && file.imageUrl) {
+    return <FilePreview url={file.imageUrl} type={type} name={nameOf(path)} />
   }
   if (file.kind === 'binary') {
     return <Fallback icon={<File />} why={tf("This {} file can't be shown as text", 'binary')} cwd={cwd} path={path} />

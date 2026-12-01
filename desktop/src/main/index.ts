@@ -12,7 +12,9 @@ import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
 import { registerGithub } from './github'
 import { registerArtifacts } from './artifacts'
+import { registerFileScheme, registerTimeline } from './timeline'
 import { registerUpgrade } from './upgrade'
+import { registerComposer } from './composer'
 import { hostEndpoint, startHosts } from './bridge'
 import { setUpUpdates } from './updates'
 import { createMainWindow, mainWindow, showMainWindow, windowState } from './window'
@@ -49,6 +51,7 @@ if (!app.requestSingleInstanceLock()) {
 function start(): void {
   setUpFrame()
   setUpLinks()
+  registerFileScheme()
 
   // Light, dark or the system's, from before the window opens.
   const appearance = readPrefs().appearance
@@ -72,6 +75,7 @@ function start(): void {
   registerGithub()
   registerArtifacts()
   registerUpgrade()
+  registerComposer()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {
     if (value !== 'system' && value !== 'light' && value !== 'dark') return
@@ -90,6 +94,7 @@ function start(): void {
     startHosts()
     setUpUpdates()
     registerLanguage()
+    registerTimeline()
     setUpMenu()
     createMainWindow()
     // The Dock icon clicked with no window open: open it again.

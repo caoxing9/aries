@@ -77,9 +77,9 @@ export function createMainWindow(): BrowserWindow {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: true,
-      // The explorer's Browser page: a guest page in a <webview>.
+      // The browser beside the conversation, and previews of pages and PDFs.
       webviewTag: true,
-      // Chromium's PDF viewer, for a PDF a conversation made (Artifacts).
+      // Chromium's PDF viewer, for a PDF's preview.
       plugins: true,
     },
   })
@@ -120,6 +120,21 @@ export function createMainWindow(): BrowserWindow {
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+  // The browser beside the conversation (`<webview>`): a page of the web, no
+  // preload, no Node; a link it opens in a new window loads in its place.
+  window.webContents.on('will-attach-webview', (_event, prefs, params) => {
+    delete prefs.preload
+    prefs.nodeIntegration = false
+    prefs.contextIsolation = true
+    prefs.sandbox = true
+    if (!/^(https?|sophon-file|about|data):/.test(params.src)) params.src = 'about:blank'
+  })
+  window.webContents.on('did-attach-webview', (_event, contents) => {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/.test(url)) void contents.loadURL(url)
+      return { action: 'deny' }
+    })
   })
   window.webContents.on('will-navigate', (event, url) => {
     if (url !== window.webContents.getURL()) {
