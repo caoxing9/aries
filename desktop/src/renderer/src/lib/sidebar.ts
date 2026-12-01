@@ -182,21 +182,150 @@ export function workspaceStatus(w: Workspace, agents: Record<string, Agent>): Ro
 /** What a row of the sidebar opens. */
 export type SidebarEntry = { kind: 'conversation'; agentId: string } | { kind: 'workspace'; workspaceId: string }
 
+/** A group's rows that open something, top to bottom. */
+function groupEntries(g: Group, lists: Lists): SidebarEntry[] {
+  const out: SidebarEntry[] = []
+  if (!g.project) out.push(...g.conversations.map((a): SidebarEntry => ({ kind: 'conversation', agentId: a.id })))
+  for (const w of g.workspaces) {
+    const entry = workspaceEntry(w, lists.agents, lists.open)
+    if (entry.kind === 'conversations') {
+      out.push(...entry.agents.slice(0, CONVERSATIONS_SHOWN).map((a): SidebarEntry => ({ kind: 'conversation', agentId: a.id })))
+    } else if (entry.kind === 'workspace') out.push({ kind: 'workspace', workspaceId: w.id })
+  }
+  return out
+}
+
 /** The rows that open a conversation, top to bottom, folded ones left out: what ⌘1–⌘9 open. */
 export function sidebarEntries(lists: Lists, collapsed: string[]): SidebarEntry[] {
-  const out: SidebarEntry[] = []
-  for (const g of groups(lists)) {
-    if (collapsed.includes(groupKey(g))) continue
-    if (!g.project) out.push(...g.conversations.map((a): SidebarEntry => ({ kind: 'conversation', agentId: a.id })))
-    for (const w of g.workspaces) {
-      const entry = workspaceEntry(w, lists.agents, lists.open)
-      if (entry.kind === 'conversations') {
-        out.push(...entry.agents.slice(0, CONVERSATIONS_SHOWN).map((a): SidebarEntry => ({ kind: 'conversation', agentId: a.id })))
-      } else if (entry.kind === 'workspace') out.push({ kind: 'workspace', workspaceId: w.id })
+  return groups(lists)
+    .filter((g) => !collapsed.includes(groupKey(g)))
+    .flatMap((g) => groupEntries(g, lists))
+}
+
+/** The label colours the NSH app has (`kit::label_tone`), light and dark. */
+export const LABEL_COLORS = ['violet', 'sky', 'emerald', 'orange', 'pink', 'indigo', 'teal', 'red', 'amber', 'slate'] as const
+
+// ---------------------------------------------------------------------------
+// Organizing the sidebar, as Claude's: by project (the NSH app's), by agent,
+// or in one list; sorted by last activity or by creation; one agent's
+// conversations only; and sections of the user's own, a conversation in one
+// of them being there alone (the label `sophon.section`, so every client of
+// the service sees it).
+
+export type SidebarMode = 'project' | 'agent' | 'list'
+export type SidebarSort = 'updated' | 'created'
+
+export interface Organize {
+  mode: SidebarMode
+  sort: SidebarSort
+  /** `all`, or one provider's conversations only. */
+  agent: string
+  /** The sections the user made, in their order (one may be empty). */
+  sections: string[]
+}
+
+export const DEFAULT_ORGANIZE: Organize = { mode: 'project', sort: 'updated', agent: 'all', sections: [] }
+
+/** When a conversation last had something happen, or when it began. */
+export const sortStamp = (a: Agent, sort: SidebarSort): string =>
+  sort === 'created' ? a.createdAt : a.lastUserMessageAt > a.updatedAt ? a.lastUserMessageAt : a.updatedAt
+
+const newestFirst = (sort: SidebarSort) => (a: Agent, b: Agent) => sortStamp(b, sort).localeCompare(sortStamp(a, sort))
+
+/** Of the chosen agent. */
+export const ofAgent = (a: Agent, agent: string): boolean => agent === 'all' || a.provider === agent
+
+/** The conversations the lists show at all, each on its own. */
+export function shownConversations(lists: Lists, organize: Organize): Agent[] {
+  const all = Object.values(lists.agents)
+  const hidden = hiddenRuns(all, lists.open)
+  const ids = new Set(Object.values(lists.workspaces).filter((w) => !w.archiving && !hidden.has(w.id)).map((w) => w.id))
+  return all.filter((a) => listed(a, hidden) && !!a.workspaceId && ids.has(a.workspaceId) && ofAgent(a, organize.agent))
+}
+
+export interface ConversationGroup {
+  /** What folds it: `section:<name>`, `agent:<id>`, `recents`. */
+  key: string
+  title: string
+  agents: Agent[]
+  /** A section of the user's (its menu renames and deletes it). */
+  section?: string
+}
+
+/** The sections, in the user's order, then those only a label names (made on another client). */
+export function sectionNames(lists: Lists, organize: Organize): string[] {
+  const named = new Set(organize.sections)
+  const out = [...organize.sections]
+  for (const a of Object.values(lists.agents)) {
+    if (a.section && !a.archived && !named.has(a.section)) {
+      named.add(a.section)
+      out.push(a.section)
     }
   }
   return out
 }
 
-/** The label colours the NSH app has (`kit::label_tone`), light and dark. */
-export const LABEL_COLORS = ['violet', 'sky', 'emerald', 'orange', 'pink', 'indigo', 'teal', 'red', 'amber', 'slate'] as const
+/** Each section with its conversations (pinned ones stay under Pinned). */
+export function sectionGroups(lists: Lists, organize: Organize): ConversationGroup[] {
+  const shown = shownConversations(lists, organize)
+  return sectionNames(lists, organize).map((name) => ({
+    key: `section:${name}`,
+    title: name,
+    section: name,
+    agents: shown.filter((a) => a.section === name && !a.pinned).sort(newestFirst(organize.sort)),
+  }))
+}
+
+/** By agent or in one list: the conversations neither pinned nor in a section. */
+export function conversationGroups(lists: Lists, organize: Organize, providerLabel: (id: string) => string): ConversationGroup[] {
+  const rest = shownConversations(lists, organize)
+    .filter((a) => !a.pinned && !a.section)
+    .sort(newestFirst(organize.sort))
+  if (organize.mode === 'list') return [{ key: 'recents', title: 'Recents', agents: rest }]
+  const byAgent = new Map<string, Agent[]>()
+  for (const a of rest) byAgent.set(a.provider, [...(byAgent.get(a.provider) ?? []), a])
+  return [...byAgent.entries()]
+    .map(([id, agents]) => ({ key: `agent:${id}`, title: providerLabel(id), agents }))
+    .sort((a, b) => sortStamp(b.agents[0], organize.sort).localeCompare(sortStamp(a.agents[0], organize.sort)))
+}
+
+/** The conversations pinned on their own, by agent and in one list (by project, `groups` has them). */
+export function pinnedConversations(lists: Lists, organize: Organize): Agent[] {
+  return shownConversations(lists, organize)
+    .filter((a) => a.pinned)
+    .sort(newestFirst(organize.sort))
+}
+
+/**
+ * By project: the lists without the conversations a section or the agent
+ * filter takes away (a workspace left with none of its own goes too).
+ */
+export function projectLists(lists: Lists, organize: Organize): Lists {
+  if (organize.agent === 'all' && !Object.values(lists.agents).some((a) => a.section)) return lists
+  const agents = Object.fromEntries(Object.entries(lists.agents).filter(([, a]) => !a.section && ofAgent(a, organize.agent)))
+  const keep = new Set(Object.values(agents).map((a) => a.workspaceId))
+  const workspaces = Object.fromEntries(
+    Object.entries(lists.workspaces).filter(([id, w]) => keep.has(id) || (organize.agent === 'all' && !Object.values(lists.agents).some((a) => a.workspaceId === id)) || w.pinned),
+  )
+  return { ...lists, agents, workspaces }
+}
+
+/** ⌘1–⌘9's rows as the sidebar is organized: Pinned, the sections, then the rest. */
+export function organizedEntries(lists: Lists, collapsed: string[], organize: Organize, providerLabel: (id: string) => string): SidebarEntry[] {
+  const conversation = (a: Agent): SidebarEntry => ({ kind: 'conversation', agentId: a.id })
+  const sections = sectionGroups(lists, organize)
+    .filter((g) => !collapsed.includes(g.key))
+    .flatMap((g) => g.agents.map(conversation))
+  if (organize.mode === 'project') {
+    const shown = projectLists(lists, organize)
+    const all = groups(shown).filter((g) => !collapsed.includes(groupKey(g)))
+    const pinned = all.filter((g) => !g.project).flatMap((g) => groupEntries(g, shown))
+    const projects = all.filter((g) => g.project).flatMap((g) => groupEntries(g, shown))
+    return [...pinned, ...sections, ...projects]
+  }
+  const pinned = collapsed.includes('pinned') ? [] : pinnedConversations(lists, organize).map(conversation)
+  const rest = conversationGroups(lists, organize, providerLabel)
+    .filter((g) => !collapsed.includes(g.key))
+    .flatMap((g) => g.agents.map(conversation))
+  return [...pinned, ...sections, ...rest]
+}
