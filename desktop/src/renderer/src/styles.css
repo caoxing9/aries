@@ -281,3 +281,53 @@ html.vibrant body {
   padding-left: calc(24px + clamp(0px, calc(20px - (100% - var(--sb, 0px) - 868px) / 2), 20px));
   padding-right: calc(24px + var(--sb, 0px) + clamp(0px, calc(20px - (100% - var(--sb, 0px) - 868px) / 2), 20px));
 }
+
+/* The mark cast while Sophon loads (features/shell/Mark.tsx): the rings turn,
+ * the runes turn back, the star is drawn in one stroke (8 chords of 2·300·sin 67.5°),
+ * held, and let go. Still where motion is reduced. */
+.mark-cast .mark-turn,
+.mark-cast .mark-turn-back {
+  transform-box: view-box;
+  transform-origin: 512px 512px;
+  animation: mark-turn 14s linear infinite;
+}
+.mark-cast .mark-turn-back {
+  animation-duration: 22s;
+  animation-direction: reverse;
+}
+.mark-cast .mark-turn-back.slow {
+  animation-duration: 30s;
+}
+.mark-cast .mark-star {
+  stroke-dasharray: 4435;
+  stroke-dashoffset: 4435;
+  animation: mark-draw 3.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+@keyframes mark-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes mark-draw {
+  0% {
+    stroke-dashoffset: 4435;
+    opacity: 1;
+  }
+  45%,
+  70% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark-cast .mark-turn,
+  .mark-cast .mark-turn-back,
+  .mark-cast .mark-star {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
