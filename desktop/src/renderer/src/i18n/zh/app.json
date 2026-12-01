@@ -28,5 +28,6 @@
  "The service refused this client": "服务拒绝了此客户端",
  "This computer": "这台电脑",
  "Work in an isolated copy of the repository": "在仓库的独立副本中工作",
- "{} timed out": "{} 超时"
+ "{} timed out": "{} 超时",
+ "New": "新建"
 }

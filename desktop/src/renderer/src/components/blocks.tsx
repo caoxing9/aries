@@ -3,7 +3,7 @@
 // dialogs and the empty, loading and error states. Calm and compact, as
 // Claude's settings are.
 
-import { CircleAlert, Search, X } from 'lucide-react'
+import { ChevronLeft, CircleAlert, Search, X } from 'lucide-react'
 import {
   type ComponentProps,
   forwardRef,
@@ -15,6 +15,7 @@ import {
   useState,
 } from 'react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { t } from '@/i18n'
 import { Badge as UIBadge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card as UICard } from '@/components/ui/card'
@@ -37,6 +38,7 @@ export function Page({
   children,
   width = 760,
   className,
+  onBack,
 }: {
   title: ReactNode
   about?: ReactNode
@@ -44,10 +46,23 @@ export function Page({
   children: ReactNode
   width?: number
   className?: string
+  /** A Back button at the top left, beside the traffic lights when the sidebar is hidden. */
+  onBack?: () => void
 }) {
   return (
     <div className="flex h-full flex-col">
-      <div className="drag h-12 shrink-0" />
+      <div className="drag flex h-12 shrink-0 items-center pl-[calc(var(--titlebar-inset,0px)+0.75rem)]">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="no-drag flex h-7 items-center gap-1 rounded-md pr-2.5 pl-1.5 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <ChevronLeft className="size-4" />
+            {t('Back')}
+          </button>
+        )}
+      </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className={cn('mx-auto w-full px-8 pb-16', className)} style={{ maxWidth: width + 64 }}>
           <PageTitle title={title} about={about} actions={actions} />

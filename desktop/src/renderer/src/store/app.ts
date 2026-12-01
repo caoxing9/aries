@@ -83,6 +83,8 @@ interface State {
   loaded: boolean
   /** Workspace labels' colours, by name (`workspace.label.list`). */
   labelColors: Record<string, string>
+  /** Where a page was opened from: its Back goes there. */
+  returnTo: { view: View; drafting: string | null } | null
 }
 
 export const useApp = create<State>(() => ({
@@ -98,6 +100,7 @@ export const useApp = create<State>(() => ({
   lastChoice: loadChoice(),
   loaded: false,
   labelColors: {},
+  returnTo: null,
 }))
 
 function loadChoice(): NewAgentChoice | null {
@@ -448,7 +451,15 @@ export function showHome(): void {
 }
 
 export function showPage(page: string, params?: Record<string, string>): void {
-  set({ view: { kind: 'page', page, params }, drafting: null })
+  const { view, drafting, returnTo } = useApp.getState()
+  // From one page to another, Back still goes to where the first was opened from.
+  set({ view: { kind: 'page', page, params }, drafting: null, returnTo: view.kind === 'page' ? returnTo : { view, drafting } })
+}
+
+/** A page's Back: to where it was opened from (the home screen, if nothing). */
+export function goBack(): void {
+  const { returnTo } = useApp.getState()
+  set({ view: returnTo?.view ?? { kind: 'home' }, drafting: returnTo?.drafting ?? null, returnTo: null })
 }
 
 export function showNewWorkspace(projectId?: string): void {

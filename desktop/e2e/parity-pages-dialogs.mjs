@@ -35,7 +35,7 @@ for (const lang of langs) {
     step('palette')
     await page.keyboard.press('Meta+k')
     await dialog.getByPlaceholder(tr('Search workspaces, agents and actions…', '搜索对话和操作…')).waitFor()
-    for (const word of zh ? ['操作', '新对话', '设置', '历史', '自动化', '用量', '导入项目', '切换侧边栏'] : ['Actions', 'New workspace', 'Settings', 'History', 'Automations', 'Usage', 'Import projects', 'Toggle sidebar'])
+    for (const word of zh ? ['操作', '新对话', '设置', '历史', '自动化', '用量', '导入项目', '切换侧边栏'] : ['Actions', 'New conversation', 'Settings', 'History', 'Automations', 'Usage', 'Import projects', 'Toggle sidebar'])
       await dialog.getByText(word, { exact: true }).first().waitFor()
     await shot('palette')
     await page.keyboard.type(zh ? '拉取' : 'pull')
@@ -43,7 +43,11 @@ for (const lang of langs) {
     await esc()
 
     step('add project')
-    await aside.getByRole('button', { name: /^(Add project|添加项目)$/ }).first().click()
+    // From the new conversation page (the projects' + opens it, as Claude's): the project chip's New project folder….
+    await page.keyboard.press('Meta+n')
+    await page.getByTestId('project-picker').click()
+    await page.getByRole('menuitem', { name: tr('New project folder…', '新建项目文件夹…') }).click()
+    await dialog.getByRole('radio', { name: tr('Existing folder', '已有文件夹') }).click()
     await dialog.getByText(tr('Pick a folder on this computer; Sophon lists it with your projects', '选择这台电脑上的文件夹，Sophon 会把它列入你的项目')).waitFor()
     await shot('add-project-open')
     await dialog.getByRole('radio', { name: tr('New folder', '新建文件夹') }).click()

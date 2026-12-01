@@ -36,7 +36,7 @@ interface Entry {
  * names it.
  */
 export const NSH_PALETTE: { ids: string[]; label: string; group: Group }[] = [
-  { ids: ['workspace.new'], label: 'New workspace', group: 'Actions' },
+  { ids: ['workspace.new'], label: 'New conversation', group: 'Actions' },
   { ids: ['settings.open'], label: 'Settings', group: 'Actions' },
   { ids: ['page.history'], label: 'History', group: 'Actions' },
   { ids: ['page.schedules'], label: 'Automations', group: 'Actions' },

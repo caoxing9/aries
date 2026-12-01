@@ -44,7 +44,7 @@ const NSH_KEYS: [boolean, string, string[]][] = [
 
 registerCommands([
   { id: 'palette.open', label: 'Command palette', group: 'Actions', shortcut: '⌘K', keywords: ['commands'], run: () => openPalette(true) },
-  { id: 'workspace.new', label: 'New workspace', group: 'Actions', shortcut: '⌘N', keywords: ['create', 'start'], run: () => showNewWorkspace() },
+  { id: 'workspace.new', label: 'New conversation', group: 'Actions', shortcut: '⌘N', keywords: ['create', 'start'], run: () => showNewWorkspace() },
   {
     id: 'conversation.new',
     label: 'New conversation',

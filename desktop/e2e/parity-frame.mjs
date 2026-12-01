@@ -51,7 +51,7 @@ async function pass(lang) {
     check((await sidebar.getByTestId('conversation-row').count()) === 2, "proj-a's folder shows its two conversations as rows")
     check(await sidebar.locator('[data-status="needs-you"]').first().isVisible(), 'the conversation waiting for a permission has its hand')
     check((await sidebar.getByText('notes', { exact: true }).count()) === 1, 'a project with nothing in it shows its row alone')
-    for (const label of [T('Settings', '设置'), T('Usage', '用量'), T('History', '历史'), T('More', '更多'), T('Add project', '添加项目')]) {
+    for (const label of [T('Settings', '设置'), T('Usage', '用量'), T('History', '历史'), T('More', '更多'), T('New conversation', '新对话')]) {
       check((await sidebar.getByRole('button', { name: label, exact: true }).count()) >= 1, `the sidebar has "${label}"`)
     }
 
@@ -113,14 +113,19 @@ async function pass(lang) {
     await page.getByTestId('draft-row').waitFor()
     check((await page.getByTestId('project-picker').innerText()).includes('billing-api'), "the project's + opens a new conversation with the project chosen")
     await shot('08-project-chat')
+    // The projects' +: the new conversation page too, no dialog.
+    await sidebar.getByRole('button', { name: T('New conversation', '新对话'), exact: true }).click()
+    await page.getByTestId('new-workspace').getByText(T('New conversation', '新对话'), { exact: true }).waitFor()
+    check((await page.getByRole('dialog').count()) === 0, "the projects' + opens the new conversation page, not a dialog")
 
-    await sidebar.getByRole('button', { name: T('New workspace', '新对话'), exact: true }).click()
+    await sidebar.getByRole('button', { name: T('New', '新建'), exact: true }).click()
     await page.getByTestId('new-workspace').waitFor()
     await shot('09-new-workspace')
-    // A worktree: the branch it starts from, and no name to type (the service names the branch, as Claude does).
+    // A worktree: no branch to pick or name to type (the service names the branch, as Claude does).
     const worktree = page.getByTestId('new-workspace').getByRole('checkbox', { name: 'Worktree' })
     await worktree.click()
-    await page.getByTestId('new-workspace-where').getByText(T('Default branch', '默认分支')).waitFor()
+    // As Claude's, no branch to pick: the worktree starts from the project's.
+    check((await page.getByTestId('new-workspace-where').getByRole('button', { name: T('Start from', '起始分支') }).count()) === 0, 'no branch to start from to pick')
     check((await page.getByPlaceholder(T('New branch (optional)', '新分支（可选）')).count()) === 0, 'a new worktree asks for no branch name')
     const picker = await page.getByTestId('project-picker').boundingBox()
     const box = await worktree.boundingBox()

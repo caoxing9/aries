@@ -64,7 +64,7 @@ try {
   await prompt.fill('Create a notes file here, then list the files.')
   await prompt.press('Enter')
   await page.locator('main header').waitFor({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'New workspace', exact: true }).first().click()
+  await page.getByRole('button', { name: 'New', exact: true }).first().click()
   await page.getByPlaceholder('What should the agent do?').waitFor()
 
   // Not the open agent: a notification that it needs you, and the badge.

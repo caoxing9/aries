@@ -4,7 +4,7 @@
 // notices, the sidebar toggle over the title bar, and "Press ⌘Q again to
 // quit" over the middle of the window.
 
-import { SquarePen } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
@@ -47,8 +47,8 @@ function Home() {
           <>
             <Mark size={72} />
             <Button onClick={() => showNewWorkspace()}>
-              <SquarePen />
-              {t('New workspace')}
+              <Plus />
+              {t('New conversation')}
             </Button>
           </>
         )}

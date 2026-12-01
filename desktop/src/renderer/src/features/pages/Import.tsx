@@ -2,7 +2,7 @@
 // not have yet, one at a time or by project, each as a conversation in its
 // folder's project.
 
-import { Check, Download, FolderGit2, Folder, MessageSquare } from 'lucide-react'
+import { Check, Download, FolderGit2, Folder, MessageSquare, Minus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
@@ -10,7 +10,7 @@ import { agentOf, folderName } from '@/lib/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn, tildify } from '@/lib/utils'
 import { plural, t, tf } from '@/i18n'
-import { client, failed, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
+import { client, failed, goBack, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
 import { openImportProjects } from './dialogStore'
 import { type ImportProject, importDefaults, importProjectsOf, type RecentSession, sessionOf } from './records'
 import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
@@ -96,13 +96,24 @@ function ProviderMark({ provider }: { provider: string }) {
   )
 }
 
+/** Sessions by folder, the folder of the latest first (each folder's sessions as they came, latest first). */
+function byFolder(sessions: RecentSession[]): { cwd: string; sessions: RecentSession[] }[] {
+  const groups = new Map<string, RecentSession[]>()
+  for (const s of sessions) groups.set(s.cwd, [...(groups.get(s.cwd) ?? []), s])
+  return [...groups.entries()].map(([cwd, list]) => ({ cwd, sessions: list }))
+}
+
 function SessionsTab() {
   const [query, setQuery] = useState('')
   const [sessions, setSessions] = useState<RecentSession[] | null>(null)
   const [error, setError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
+  // The sessions ticked, by handle; a press with ⇧ ticks every one since the last ticked.
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const last = useRef<string | null>(null)
   const busy = useImporting((s) => s.busy)
   const done = useImporting((s) => s.done)
+  const progress = useImporting((s) => s.progress)
   const asked = useRef(0)
 
   useEffect(() => {
@@ -124,7 +135,34 @@ function SessionsTab() {
     return () => clearTimeout(timer)
   }, [query, attempt])
 
-  const shown = sessions?.filter((s) => !done.has(s.handle)) ?? null
+  // A session with no folder cannot come in: it has no project to go to.
+  const shown = useMemo(() => sessions?.filter((s) => !done.has(s.handle)) ?? null, [sessions, done])
+  const importable = useMemo(() => shown?.filter((s) => s.cwd) ?? [], [shown])
+  const groups = useMemo(() => byFolder(shown ?? []), [shown])
+  const chosen = importable.filter((s) => picked.has(s.handle))
+  const order = useMemo(() => groups.flatMap((g) => g.sessions.filter((s) => s.cwd).map((s) => s.handle)), [groups])
+
+  const tick = (handles: string[], on: boolean) =>
+    setPicked((prev) => {
+      const next = new Set(prev)
+      for (const h of handles) {
+        if (on) next.add(h)
+        else next.delete(h)
+      }
+      return next
+    })
+  const tickOne = (handle: string, on: boolean, range: boolean) => {
+    const from = last.current ? order.indexOf(last.current) : -1
+    const to = order.indexOf(handle)
+    if (range && from >= 0 && to >= 0) tick(order.slice(Math.min(from, to), Math.max(from, to) + 1), on)
+    else tick([handle], on)
+    last.current = handle
+  }
+  const state = (handles: string[]): boolean | 'mixed' => {
+    const on = handles.filter((h) => picked.has(h)).length
+    return on === 0 ? false : on === handles.length ? true : 'mixed'
+  }
+  const all = importable.map((s) => s.handle)
 
   return (
     <>
@@ -137,30 +175,73 @@ function SessionsTab() {
         </Empty>
       )}
       {shown && shown.length > 0 && (
-        <div className="flex flex-col gap-px">
-          {shown.map((s) => (
-            <div key={s.handle} className="group flex h-12 items-center gap-3 rounded-lg px-3 hover:bg-accent/60">
-              <ProviderMark provider={s.provider} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px]">{s.title}</div>
-                <div className="truncate text-[11.5px] text-muted-foreground">
-                  {s.providerLabel} · {tildify(s.cwd) || t('No folder')}
-                </div>
-              </div>
-              <span className="shrink-0 text-[11.5px] text-muted-foreground group-hover:hidden">{ago(s.lastActivity)}</span>
-              <Button
-                size="sm"
-                variant="outline"
-                className="hidden group-hover:inline-flex focus-visible:inline-flex"
-                disabled={busy.has(s.handle) || !s.cwd}
-                onClick={() => void importSession(s)}
-              >
-                {busy.has(s.handle) ? <Spinner className="size-3.5" /> : <Download />}
-                {t('Import')}
+        <>
+          <div className="sticky top-0 z-10 mb-2 flex h-10 items-center gap-3 bg-background px-3" data-testid="import-bar">
+            <Tick on={state(all)} onChange={(on) => tick(all, on)} label={t('Select all')} disabled={!all.length} />
+            <span className="text-[12.5px] text-muted-foreground">
+              {chosen.length ? plural(chosen.length, '1 session selected', '{} sessions selected') : plural(shown.length, '1 session', '{} sessions')}
+            </span>
+            <div className="flex-1" />
+            {chosen.length > 0 && !progress && (
+              <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())}>
+                {t('Clear')}
               </Button>
-            </div>
-          ))}
-        </div>
+            )}
+            <Button
+              size="sm"
+              disabled={!chosen.length || !!progress}
+              onClick={() => void importSessions(chosen).then(() => setPicked(new Set()))}
+            >
+              {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
+              {progress ? tf('Importing {} of {}…', progress.done, progress.total) : chosen.length ? plural(chosen.length, 'Import 1 session', 'Import {} sessions') : t('Import')}
+            </Button>
+          </div>
+          <div className="overflow-hidden rounded-xl border bg-card">
+            {groups.map((g) => {
+              const handles = g.sessions.filter((s) => s.cwd).map((s) => s.handle)
+              return (
+                <div key={g.cwd || 'none'} className="border-t first:border-t-0" data-testid="import-folder">
+                  <div className="flex h-9 items-center gap-3 bg-muted/40 px-3 text-[12px] font-medium text-muted-foreground">
+                    <Tick on={state(handles)} onChange={(on) => tick(handles, on)} label={tf('Select every session in {}', folderName(g.cwd) || t('No folder'))} disabled={!handles.length} />
+                    <Folder className="size-3.5 shrink-0" />
+                    <span className="min-w-0 truncate" title={g.cwd}>
+                      {g.cwd ? tildify(g.cwd) : t('No folder')}
+                    </span>
+                    <span className="shrink-0 font-normal">· {plural(g.sessions.length, '1 session', '{} sessions')}</span>
+                  </div>
+                  {g.sessions.map((s) => (
+                    <div
+                      key={s.handle}
+                      className={cn('group flex h-12 items-center gap-3 border-t px-3 hover:bg-accent/40', picked.has(s.handle) && 'bg-accent/30')}
+                      onClick={(e) => s.cwd && tickOne(s.handle, !picked.has(s.handle), e.shiftKey)}
+                    >
+                      <Tick on={picked.has(s.handle)} onChange={(on, range) => tickOne(s.handle, on, range)} label={s.title} disabled={!s.cwd} />
+                      <ProviderMark provider={s.provider} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px]">{s.title}</div>
+                        <div className="truncate text-[11.5px] text-muted-foreground">{s.providerLabel}</div>
+                      </div>
+                      <span className="shrink-0 text-[11.5px] text-muted-foreground group-hover:hidden">{ago(s.lastActivity)}</span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="hidden group-hover:inline-flex focus-visible:inline-flex"
+                        disabled={busy.has(s.handle) || !s.cwd}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void importSession(s)
+                        }}
+                      >
+                        {busy.has(s.handle) ? <Spinner className="size-3.5" /> : <Download />}
+                        {t('Import')}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
+          </div>
+        </>
       )}
     </>
   )
@@ -268,22 +349,36 @@ function ProjectsTab() {
   )
 }
 
-function Tick({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+function Tick({
+  on,
+  onChange,
+  label,
+  disabled,
+}: {
+  on: boolean | 'mixed'
+  onChange: (on: boolean, range: boolean) => void
+  label?: string
+  disabled?: boolean
+}) {
   return (
     <button
       type="button"
       role="checkbox"
       aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
       onClick={(e) => {
         e.preventDefault()
-        onChange(!on)
+        e.stopPropagation()
+        onChange(on !== true, e.shiftKey)
       }}
       className={cn(
-        'flex size-4 shrink-0 items-center justify-center rounded-[4px] border outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        'flex size-4 shrink-0 items-center justify-center rounded-[4px] border outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-40',
         on ? 'border-primary bg-primary text-primary-foreground' : 'bg-background',
       )}
     >
-      {on && <Check className="size-3" strokeWidth={3} />}
+      {on === true && <Check className="size-3" strokeWidth={3} />}
+      {on === 'mixed' && <Minus className="size-3" strokeWidth={3} />}
     </button>
   )
 }
@@ -295,6 +390,7 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
   }, [params?.tab])
   return (
     <Page
+      onBack={goBack}
       title={t('Import')}
       about={t("Claude Code and Codex sessions on this computer that are not in Sophon yet. Each comes in as a conversation, in its folder's project.")}
       actions={

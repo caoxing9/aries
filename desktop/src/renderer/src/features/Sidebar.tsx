@@ -115,7 +115,7 @@ import { useSettings } from '@/store/settings'
 import { useShell } from '@/store/shell'
 import { useHosts } from './hosts/store'
 import { removeProject } from './pages/Projects'
-import { openAddProject, openPalette, openProjectSettings } from './pages/store'
+import { openPalette, openProjectSettings } from './pages/store'
 import { labelTone, openFrameDialog } from './shell/dialogs'
 import { openReportIssue } from './shell/Feedback'
 import { openUpdate } from './pages/dialogStore'
@@ -192,8 +192,8 @@ export function Sidebar() {
       <HostLine />
       <div className="px-2 pb-2">
         <NavItem
-          icon={<SquarePen />}
-          label={t('New workspace')}
+          icon={<Plus />}
+          label={t('New')}
           active={view.kind === 'new' && !view.scoped}
           onClick={() => showNewWorkspace()}
         />
@@ -385,7 +385,8 @@ function ProjectsHeading() {
     <div className="mx-2 flex h-7 shrink-0 items-center gap-0.5 pr-0.5 pl-2">
       <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
       <OrganizeMenu organize={organize} onNewSection={() => setNaming(true)} />
-      {organize.mode === 'project' && <RowButton icon={<Plus />} label={t('Add project')} onClick={() => openAddProject()} />}
+      {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
+      {organize.mode === 'project' && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
       <PromptDialog
         open={naming}
         onOpenChange={setNaming}

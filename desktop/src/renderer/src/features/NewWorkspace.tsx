@@ -8,6 +8,7 @@
 // at the foot.
 
 import { openImportProjects } from './pages/dialogStore'
+import { openAddProject } from './pages/store'
 import { Check, ChevronDown, Download, Folder, FolderOpen, FolderPlus, GitBranch, Laptop, SquareTerminal } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -81,8 +82,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
 
   const [project, setProject] = useState(projectId ?? list[0]?.id)
   const [worktree, setWorktree] = useState(false)
-  const [baseBranch, setBaseBranch] = useState<string | undefined>()
-  const [branches, setBranches] = useState<string[]>([])
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -101,23 +100,9 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const isGit = chosen?.kind === 'git'
   const asWorktree = worktree && isGit
 
-  // A worktree's branches to start from.
-  useEffect(() => {
-    if (!asWorktree || !chosen) return
-    let live = true
-    client
-      .request('branch_suggestions_request', { cwd: chosen.rootPath, query: '', limit: 60 })
-      .then((p) => live && setBranches(Array.isArray(p.branches) ? p.branches.filter((b): b is string => typeof b === 'string') : []))
-      .catch(() => {})
-    return () => {
-      live = false
-    }
-  }, [asWorktree, chosen])
-
   const pick = (id: string) => {
     setProject(id)
     setWorktree(false)
-    setBaseBranch(undefined)
   }
 
   // The message as the composer makes it: one of Claude Code's interactive
@@ -143,7 +128,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     setBusy(true)
     setError(null)
     rememberChoice(choice)
-    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree, baseBranch })
+    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree })
     setBusy(false)
     if (ok) {
       setDraft('new', '')
@@ -180,6 +165,10 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           <FolderOpen />
           {t('Choose folder…')}
         </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openAddProject('create')}>
+          <FolderPlus />
+          {t('New project folder…')}
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={openImportProjects}>
           <Download />
           {t('Import projects')}
@@ -189,6 +178,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   )
 
   // Under the composer, as Claude's: where the agent works (this computer, the folder, a worktree or not).
+  // A worktree starts from the project's branch, as Claude's: no branch to pick here.
   const where = (
     <div className="flex min-w-0 flex-1 items-center gap-0.5" data-testid="new-workspace-where">
       <HostChip />
@@ -196,7 +186,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       {isGit && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <label className={cn(CHIP, 'cursor-default')}>
+            <label className={cn(CHIP, 'shrink-0 cursor-default whitespace-nowrap')}>
               <Checkbox checked={worktree} onCheckedChange={(on) => setWorktree(on === true)} aria-label={t('Worktree')} className="size-3.5" />
               <span>{t('Worktree')}</span>
             </label>
@@ -204,38 +194,13 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           <TooltipContent side="top">{t('Work in an isolated copy of the repository')}</TooltipContent>
         </Tooltip>
       )}
-      {asWorktree && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" aria-label={t('Start from')} className={cn(CHIP, 'text-muted-foreground')}>
-              <GitBranch className="size-[13px] shrink-0" />
-              <span className="truncate font-mono text-[12px]">{baseBranch ?? t('Default branch')}</span>
-              <ChevronDown className="size-3 shrink-0 opacity-70" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top" className="max-h-[360px]">
-            <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{t('Start from')}</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => setBaseBranch(undefined)}>
-              <span className="flex-1">{t('Default branch')}</span>
-              {!baseBranch && <Check className="size-4" />}
-            </DropdownMenuItem>
-            {branches.map((b) => (
-              <DropdownMenuItem key={b} onSelect={() => setBaseBranch(b)}>
-                <GitBranch />
-                <span className="flex-1 truncate">{b}</span>
-                {baseBranch === b && <Check className="size-4" />}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
     </div>
   )
 
   return (
     <div className="flex h-full flex-col" data-testid="new-workspace">
       <div className="drag flex h-10 shrink-0 items-center pr-4 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
-        <span className="text-[13px] text-muted-foreground">{t('New workspace')}</span>
+        <span className="text-[13px] text-muted-foreground">{t('New conversation')}</span>
       </div>
       {/* In the middle, as Claude's: the project it starts in, the others near at hand, and sessions to bring in. */}
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-8">
@@ -284,7 +249,7 @@ function HostChip() {
   const name = !current || current.kind === 'mac' ? t('This computer') : current.name
   if (all.length <= 1) {
     return (
-      <span className={cn(CHIP, 'hover:bg-transparent')}>
+      <span className={cn(CHIP, 'shrink-0 hover:bg-transparent')}>
         <Laptop className="size-[14px] shrink-0 text-muted-foreground" />
         <span className="truncate">{name}</span>
       </span>
@@ -293,7 +258,7 @@ function HostChip() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={t('Host')} className={CHIP}>
+        <button type="button" aria-label={t('Host')} className={cn(CHIP, 'shrink-0')}>
           <Laptop className="size-[14px] shrink-0 text-muted-foreground" />
           <span className="truncate">{name}</span>
           <ChevronDown className="size-3 shrink-0 text-muted-foreground/70" />
