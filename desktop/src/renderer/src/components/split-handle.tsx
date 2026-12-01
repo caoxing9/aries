@@ -5,16 +5,22 @@ import { cn } from '@/lib/utils'
 
 /**
  * The edge between two panes, as Claude's: a hairline, the resize cursor
- * over an 8px grab area, a darker line while pointed at or dragged, the
- * keyboard's arrows when focused, and a double-click to reset.
+ * over an 8px grab area, and, once pointed at for a moment or while dragged
+ * (or focused from the keyboard), a 3px line of the accent color the whole
+ * length of the edge. The keyboard's arrows move it when focused, a
+ * double-click resets it.
  */
 export function SplitHandle({ className, ...props }: ComponentProps<typeof ResizableHandle>) {
   return (
     <ResizableHandle
       className={cn(
         // The line between the panes is the handle itself (the panes have no border of their own).
-        'no-drag z-20 w-px bg-border/80 transition-colors after:w-2 hover:bg-foreground/20 data-[separator=active]:bg-ring/50 data-[separator=hover]:bg-foreground/20',
+        'no-drag z-20 w-px bg-border/80 after:w-2',
+        // The accent line over it: it shows after a short hover (passing across it shows nothing), at once on a drag, and fades out.
+        "before:pointer-events-none before:absolute before:inset-y-0 before:left-1/2 before:w-[3px] before:-translate-x-1/2 before:bg-primary before:opacity-0 before:transition-opacity before:duration-150 before:content-['']",
+        'data-[separator=hover]:before:opacity-100 data-[separator=hover]:before:delay-200 data-[separator=active]:before:opacity-100 data-[separator=active]:before:delay-0 focus-visible:ring-0 focus-visible:before:opacity-100',
         'aria-[orientation=horizontal]:h-px aria-[orientation=horizontal]:after:h-2',
+        'aria-[orientation=horizontal]:before:inset-x-0 aria-[orientation=horizontal]:before:inset-y-auto aria-[orientation=horizontal]:before:top-1/2 aria-[orientation=horizontal]:before:left-0 aria-[orientation=horizontal]:before:h-[3px] aria-[orientation=horizontal]:before:w-full aria-[orientation=horizontal]:before:translate-x-0 aria-[orientation=horizontal]:before:-translate-y-1/2',
         className,
       )}
       {...props}
