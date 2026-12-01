@@ -118,8 +118,9 @@ if (bridge?.onMenu) {
             ? (settings.notifyApproval ?? settings.notifyOnAttention)
             : settings.notifyOnAttention
       if (!wanted) continue
-      const always = alert.kind === 'finished' && settings.notifyFinished === 'always'
-      if (!always && document.hasFocus() && (alert.kind === 'finished' || openAgentId() === alert.agent.id)) continue
+      // A finished turn, unless always: only while Sophon is not in front. An approval: unless it is on screen.
+      if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && document.hasFocus()) continue
+      if (approval && document.hasFocus() && openAgentId() === alert.agent.id) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined
       const name = workspace ? workspace.name || workspace.branch || workspace.projectName : undefined
       void bridge.notify({ ...notificationText(alert, name), agentId: alert.agent.id, tag: alert.agent.id, silent: settings.notifySound === false })

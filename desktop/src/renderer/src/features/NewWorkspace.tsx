@@ -5,6 +5,7 @@
 // conversation in that project: the project named above it, the composer
 // at the foot.
 
+import { openImportProjects } from './pages/dialogStore'
 import { Check, ChevronDown, Download, Folder, FolderOpen, GitBranch, SquarePen } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Segmented } from '@/components/blocks'
@@ -22,7 +23,7 @@ import { t, tf } from '@/i18n'
 import { type Project, projectOf } from '@/lib/model'
 import { groups } from '@/lib/sidebar'
 import { cn, tildify } from '@/lib/utils'
-import { client, createWorkspace, failed, type NewAgentChoice, rememberChoice, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
+import { client, createWorkspace, failed, type NewAgentChoice, rememberChoice, setDraft, showNewWorkspace, useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
 import { Composer } from './agent/Composer'
 import { DraftPickers, initialChoice } from './agent/pickers'
@@ -174,7 +175,7 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
           {/* The title, and beside it the other way to begin: a session started outside Sophon. */}
           <div className="flex items-center pb-2">
             <h1 className="flex-1 px-2 text-[18px] font-[450]">{t('What should we work on?')}</h1>
-            <Button variant="ghost" size="sm" onClick={() => showPage('import', { tab: 'projects' })}>
+            <Button variant="ghost" size="sm" onClick={openImportProjects}>
               <Download />
               {t('Import projects')}
             </Button>
