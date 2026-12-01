@@ -75,7 +75,8 @@ export async function launch({
   await page.setViewportSize({ width, height }).catch(() => {})
   // No animations: a click never lands on a menu still sliding in.
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.getByText(/service \d/).waitFor({ timeout: 30_000 })
+  // Connected: the host line's mark turns from the loader to a dot.
+  await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
 
   /** A request straight to the service, as another client would make it. */
   async function request(type, body = {}) {

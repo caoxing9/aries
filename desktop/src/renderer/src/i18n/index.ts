@@ -67,6 +67,34 @@ export function plural(n: number, one: string, many: string): string {
   return tf(n === 1 ? one : many, n)
 }
 
+/**
+ * A notice in the active language (the NSH app's `tr_notice`): its own
+ * entry, else the template with the most words of its own that it fills
+ * (`Could not load schedules: {}` over `Could not {}: {}`), the words put
+ * in it translated too when they have an entry.
+ */
+export function tn(en: string): string {
+  if (!zh) return en
+  if (en in ZH) return ZH[en]
+  let best: { literal: number; out: string } | null = null
+  for (const [template, cn] of Object.entries(ZH)) {
+    if (!template.includes('{}')) continue
+    const parts = template.split('{}')
+    const pattern = new RegExp(`^${parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*?)')}$`)
+    const m = pattern.exec(en)
+    if (!m) continue
+    const literal = template.length - 2 * (parts.length - 1)
+    if (best && best.literal >= literal) continue
+    const args = m.slice(1)
+    let i = 0
+    best = { literal, out: cn.replace(/\{\}/g, () => {
+      const arg = args[i++] ?? ''
+      return ZH[arg] ?? arg
+    }) }
+  }
+  return best?.out ?? en
+}
+
 /** The strings with no Chinese yet (a check for tests). */
 export function untranslated(strings: string[]): string[] {
   return strings.filter((s) => !(s in ZH))

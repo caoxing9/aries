@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { t } from '@/i18n'
 
 /** Asks for one line of text (a new name). */
 export function PromptDialog({
@@ -40,10 +41,10 @@ export function PromptDialog({
           <Input autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
           <DialogFooter>
             <Button variant="secondary" type="button" onClick={() => onOpenChange(false)}>
-              Cancel
+              {t('Cancel')}
             </Button>
             <Button type="submit" disabled={!value.trim()}>
-              {confirm}
+              {t(confirm)}
             </Button>
           </DialogFooter>
         </form>

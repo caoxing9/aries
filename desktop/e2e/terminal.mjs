@@ -72,7 +72,7 @@ try {
 
   await t.request('project.add.request', { cwd: proj })
   await page.getByText('proj-a').first().waitFor()
-  const box = page.getByPlaceholder('Describe the task…')
+  const box = page.getByPlaceholder('What should the agent do?')
   await box.fill('Read the readme, please.')
   await box.press('Enter')
   const readRow = page.getByRole('link', { name: 'README.md' }).first()

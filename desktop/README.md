@@ -57,12 +57,14 @@ Without these, the program is the one a packaged app carries, else
 What makes it a Mac app, in `src/main/` and `features/shell/`:
 
 - **Window**: `titleBarStyle: 'hidden'` with the traffic lights at
-  (18, 17), `vibrancy: 'sidebar'`. The page is transparent where the sidebar
-  is (`html.vibrant` in `styles.css`) and `<main>` is opaque. Beside the
-  traffic lights, the sidebar toggle (⌘B), Back (⌘[) and Forward (⌘])
-  (`TitlebarControls`, over the views in `useApp().view`, `store/shell.ts`).
-  With the sidebar hidden, a header at the window's top-left leaves
-  `var(--titlebar-inset)` free on its left (`pl-[calc(var(--titlebar-inset,0px)+0.75rem)]`,
+  (10, 14), centred on the 40px title bar row, `vibrancy: 'sidebar'`. The
+  page is transparent where the sidebar is (`html.vibrant` in `styles.css`)
+  and `<main>` is opaque. The sidebar toggle (⌘B) sits at the sidebar's
+  right edge, or beside the traffic lights while it is hidden
+  (`TitlebarControls`); Back (⌘[) and Forward (⌘]) are the menu's and the
+  keys' (`store/shell.ts`), as the NSH app has no buttons for them. With
+  the sidebar hidden, a header at the window's top-left leaves
+  `var(--titlebar-inset)` free on its left (`pl-[calc(var(--titlebar-inset,0px)+1rem)]`,
   as `WorkspaceView`'s does); in full screen the inset is smaller. The
   window's place is kept, one instance runs at a time, and the Dock icon
   opens the window again.
@@ -82,6 +84,8 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
   | `sidebar.toggle` | ⌘B | View › Toggle Sidebar | shell |
   | `navigate.back` / `navigate.forward` | ⌘[ / ⌘] | View › Back / Forward | shell |
   | `diagnostics.copy` | | Help › Copy Diagnostics | shell |
+  | `feedback.open` | | Help › Report an Issue… | shell |
+  | `app.quit` | ⌘Q | Sophon › Quit Sophon (asked twice: "Press ⌘Q again to quit Sophon") | shell |
 
   On macOS a key reaches the page first: a feature that binds the same key
   itself and calls `preventDefault` keeps it, and the menu's item does not
@@ -100,6 +104,54 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
 - **Updates**: `window.sophon.updates` (`state`, `onState`, `check`,
   `install`); the sidebar shows "Update to …" once one has downloaded, and
   Sophon › Check for Updates… looks by hand.
+
+## The frame
+
+As the NSH app's (`src/ui/desktop/mod.rs`, `sidebar.rs`, `workspace.rs`,
+`new_workspace.rs`, `explorer.rs`, `src/ui/shared/projects.rs`), in
+`App.tsx`, `features/Sidebar.tsx`, `features/WorkspaceView.tsx`,
+`features/NewWorkspace.tsx`, `features/Explorer.tsx` and `features/shell/`,
+the lists' logic in `lib/sidebar.ts`:
+
+- **Sidebar**: the host line (the connection's mark, the host's name, its
+  menu: this Mac's spaces, other computers, Add host…, Pair a device…,
+  rename or remove this host), New workspace, Search (⌘K), Automations;
+  Pinned (workspaces and conversations pinned on their own), then Projects
+  with Add project: each project folds and is dragged to reorder (kept in
+  `store/layout.ts`), its + starts a new conversation in it (a draft row
+  first in its list), its "…" has Project settings, Rename, Remove from
+  Sophon. A workspace with several conversations shows each as a row
+  (eight, then "Show N more"); with one, its own row named by its newest
+  conversation, with its labels' dots; a project's bare folder shows none.
+  A row's mark at its end (a raised hand: needs you; Claude Code's working
+  mark; a dot: finished unseen or failed); under the pointer, pin, archive
+  and "…" (Pin, Mark as unread, Labels…, Recover files, Rename, Archive
+  workspace). With ⌘ held, the rows' ⌘1–9. The foot: Settings, Usage,
+  History, "…" (Pull requests, Integrations, Plugins when those pages are
+  registered as `inbox`, `integrations`, `extensions`/`plugins`; Feedback)
+  and, while there is one, the update.
+- **Home**: the workspace open last opens at launch and on switching host;
+  with none, the new conversation opens by itself.
+- **Workspace**: a 40px header (the open conversation's name, the
+  registry's header items, the terminal and explorer toggles) beside the
+  explorer, the terminals under both.
+- **Explorer**: the registry's right panels (`artifacts`, `changes`,
+  `browser`, `files`, in that order) opened as tabs, "+" for another, its
+  toggle; none opened, a launcher with their shortcuts and badges.
+  `openPanel`/`togglePanel` (`store/layout.ts`) show or close a panel there.
+- **Notices** (`notify`, `store/notice.ts`): one at a time at the main
+  surface's top, 8 s, with Undo after archiving; translated as the NSH
+  app's `tr_notice` (`tn` in `i18n`).
+- **Report an issue** (`features/shell/Feedback.tsx`): filed through
+  Sophon's relay (no GitHub account), or opened in GitHub.
+- **`sophon://prompt?text=&workspace=`** opens a draft (never sent);
+  "Copy prompt link" in the palette.
+- **The app's log**: `~/.sophon/sophon.log` (1 MB, then `sophon.log.1`),
+  in the diagnostics too. **Awake**: while an agent runs, as
+  `useSettings().keepAwake` says (`off`, `on`, `display`). **Typing**:
+  macOS's smart quotes, dashes, full stops and capitals off for the app.
+  **Fonts**: `fontFamily`, `monoFontFamily` and `fontSize` (11–20) from
+  `useSettings`, applied app-wide; `fontFamilies()` lists the installed ones.
 
 ## Package
 
