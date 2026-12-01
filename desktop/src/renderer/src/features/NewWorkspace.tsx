@@ -74,7 +74,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const submit = async (out: Outgoing): Promise<boolean> => {
     const command = out.attachments.length ? null : native(out.message)
     if (command) {
-      void runNative(command, undefined, chosen?.rootPath)
+      void runNative(command, undefined, chosen?.rootPath, choice)
       return true
     }
     if (!chosen) {

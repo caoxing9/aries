@@ -16,7 +16,7 @@ import { setDraft, useApp } from '@/store/app'
 import type { SendBehavior } from '@/store/settings'
 import { attachFiles, syncFromDoc, useComposerUi } from '../composer/attach'
 import { SendAs } from '../composer/bars'
-import { isEmpty, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
+import { draftChangeSpec, isEmpty, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
 import { bindView, configure, conversationLabel, session, setHandlers } from '../composer/editor'
 import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
@@ -165,8 +165,8 @@ export function Composer({
   // A change of the draft from elsewhere (the queue taken back, a message given back) replaces the text.
   useEffect(() => {
     const view = viewRef.current
-    if (!view || outgoing(view.state).text === draft) return
-    view.dispatch(setTextSpec(view.state, draft))
+    const change = view ? draftChangeSpec(view.state, draft) : null
+    if (view && change) view.dispatch(change)
   }, [draft])
 
   useEffect(() => {

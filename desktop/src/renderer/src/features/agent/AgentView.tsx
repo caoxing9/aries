@@ -196,7 +196,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     if (!choice.provider || busy) return false
     const command = out.attachments.length ? null : native(out.message)
     if (command) {
-      void runNative(command, undefined, cwd)
+      void runNative(command, undefined, cwd, choice)
       return true
     }
     let text = out.message

@@ -22,9 +22,17 @@ const ZH = Object.assign(
   }),
 )
 
+// Claude Code's model catalog cache, as it keeps one (`~/.claude/cache/model-catalog/*-cc.json`).
+const catalog = JSON.stringify({"fetchedAt":1,"catalog":{"config":{"models":[
+{"id":"claude-opus-5-5","name":"Opus 5.5","section":"main","thinking":{"effort_options":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium","badge":{"message":"Recommended"}},{"id":"high","name":"High"},{"id":"xhigh","name":"Extra high"}]}},
+{"id":"claude-sonnet-5","name":"Sonnet 5","section":"main","thinking":{"effort_options":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium","badge":{"message":"Recommended"}},{"id":"high","name":"High"}]}},
+{"id":"claude-haiku-4-5","name":"Haiku 4.5","section":"main"},
+{"id":"claude-opus-5","name":"Opus 5","section":"overflow"}]}}})
+
 for (const lang of langs) {
   const L = (s) => (lang === 'zh' ? (ZH[s] ?? s) : s)
-  const t = await launch({ env: { SOPHON_LANG: lang } })
+  // Claude Code's model catalog, as it keeps it: the picker lists its models.
+  const t = await launch({ env: { SOPHON_LANG: lang }, files: { '.claude/cache/model-catalog/test-cc.json': catalog } })
   const { page } = t
   let n = 0
   const shot = (name) => t.shot(`parity-composer-${lang}-${String(++n).padStart(2, '0')}-${name}`)
@@ -40,7 +48,7 @@ for (const lang of langs) {
     await page.keyboard.press('Meta+a')
     await page.keyboard.press('Backspace')
   }
-  const text = () => box().evaluate((el) => el.textContent)
+  const text = () => box().evaluate((el) => (el.querySelector('.cm-placeholder') ? '' : el.textContent))
   const expect = (cond, what) => {
     if (!cond) throw new Error(what)
   }
@@ -67,6 +75,9 @@ for (const lang of langs) {
       await page.getByText(L('Reasoning'), { exact: true }).waitFor()
       await page.waitForTimeout(300)
       await shot('model-picker')
+      await page.locator('[data-testid=model-row]').filter({ hasText: 'Sonnet 5' }).getByRole('button').first().click()
+      await page.waitForTimeout(300)
+      await shot('model-picked')
       await page.keyboard.press('Escape')
     })
 
@@ -182,6 +193,43 @@ for (const lang of langs) {
       await page.getByText(L('No MCP servers: add one with claude mcp add, or a plugin')).or(page.locator('[data-testid=mcp] .rounded-xl')).first().waitFor({ timeout: 60_000 }).catch(() => {})
       await shot('mcp')
       await page.getByRole('button', { name: L('Done') }).click()
+    })
+
+    await step('Escape twice takes the last message back', async () => {
+      await box().click()
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await page.waitForFunction((want) => document.querySelector('[role=textbox][data-testid=composer]')?.textContent.includes(want), 'List the files slowly.', { timeout: 60_000 })
+      await page.waitForTimeout(400)
+      await shot('taken-back')
+      await clear()
+    })
+
+    await step('another conversation mentioned, and commands Sophon does', async () => {
+      // The workspace's +, in its own header (its words are the shell's).
+      await page.locator('main').getByRole('button', { name: new RegExp(`New conversation|${L('New conversation')}`) }).first().click()
+      await page.getByText(L('New agent'), { exact: true }).waitFor()
+      await box().click()
+      await page.keyboard.type('Continue from @')
+      await page.locator('[data-testid=suggest]').getByText('List the files slowly.').waitFor({ timeout: 15_000 })
+      await shot('mention-conversation')
+      await page.keyboard.press('Enter')
+      await page.locator('.cm-chip-mention').filter({ hasText: 'List the files slowly.' }).waitFor()
+      await shot('conversation-chip')
+      await clear()
+      // /model opens the picker; /status says where it runs.
+      await page.keyboard.type('/model')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Enter')
+      await page.locator('[data-testid=model-picker]').waitFor()
+      await page.keyboard.press('Escape')
+      await box().click()
+      await page.keyboard.type('/status')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Enter')
+      await page.getByText(new RegExp(`Sophon · ${L('service {}').replace('{}', '\\d')}`)).last().waitFor()
+      await shot('status')
+      expect(!(await text()), 'a command Sophon does leaves the box empty')
     })
 
     // macOS's own dictation starts listening on this Mac: only when asked (PARITY_DICTATE=1).

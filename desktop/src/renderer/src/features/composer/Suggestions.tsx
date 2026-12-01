@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import { ago, cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
-import { filterCommands, relativeTo } from '../conversation/lib'
+import { filterCommands, relativeTo, uniqueBy } from '../conversation/lib'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import { beforeCaret, CONVERSATION, insertMentionSpec, triggerOf } from './doc'
 import { hidden, hint } from './slash'
@@ -81,6 +81,7 @@ export function useSuggestions(state: EditorState | null, ctx: SuggestContext, a
           const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
           return { id: c.name, label: `/${c.name}`, detail, code: true, pick: { kind: 'slash' as const, insert: `/${c.name} ` } }
         })
+        .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i)
     }
     const q = trigger.query.toLowerCase()
     const found = Object.values(agents)
@@ -108,7 +109,8 @@ export function useSuggestions(state: EditorState | null, ctx: SuggestContext, a
         out.push({ id: e.path, icon: e.directory ? 'folder' : 'file', label: rel, detail: '', code: true, pick: { kind: 'mention', path: rel, dir: e.directory } })
       }
     }
-    return out
+    // One row per thing: a path listed twice is shown once.
+    return uniqueBy(out, (r) => r.id)
   }, [trigger?.kind, trigger?.query, commands, files, agents, workspaces, ctx.agentId, ctx.cwd])
 
   const open = !!trigger && triggerId !== closedFor && rows.length > 0

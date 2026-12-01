@@ -10,13 +10,13 @@
 // a draft keeps its chips, caret and undo history while another
 // conversation is open.
 
-import { defaultKeymap, deleteToLineEnd, history, historyKeymap, insertNewline } from '@codemirror/commands'
+import { defaultKeymap, deleteToLineEnd, history, historyKeymap, insertNewline, invertedEffects } from '@codemirror/commands'
 import { Compartment, EditorSelection, type EditorState, type Extension, Prec } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, keymap, placeholder as placeholderExt, WidgetType } from '@codemirror/view'
 import { t } from '@/i18n'
 import { useApp } from '@/store/app'
 import { useConversation } from '../conversation/store'
-import { type ChipData, chipField, chipName, chipsOf, composerKey, CONVERSATION, createState } from './doc'
+import { type ChipData, chipField, chipName, chipsOf, composerKey, CONVERSATION, createState, deletedChips } from './doc'
 
 /** What the composer on screen with a key answers to; the editor's keys call these. */
 export interface Handlers {
@@ -265,6 +265,8 @@ export const attributesSlot = new Compartment()
 
 const base: Extension = [
   history(),
+  // Undo brings a deleted chip back with its character.
+  invertedEffects.of(deletedChips),
   keys,
   keymap.of([...historyKeymap, ...defaultKeymap]),
   events,

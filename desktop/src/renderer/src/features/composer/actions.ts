@@ -26,10 +26,11 @@ import { openMcp } from './Mcp'
 // Commands Sophon does itself
 
 /** `/status`: the computer, its service, and the agent's model and mode. */
-function statusWords(agent: Agent | undefined): string {
+function statusWords(agent: Agent | undefined, draft?: { provider: string; model?: string; modeId?: string }): string {
   const conn = useApp.getState().conn
   const host = conn.status === 'open' ? `${conn.hostname} · ${tf('service {}', conn.version)}` : t('Not connected')
-  return [host, agent?.model ?? agent?.provider ?? '', agent?.modeId ?? ''].filter(Boolean).join(' · ')
+  const c = agent ?? draft
+  return [host, c?.model ?? c?.provider ?? '', c?.modeId ?? ''].filter(Boolean).join(' · ')
 }
 
 function runCommand(id: string): void {
@@ -40,7 +41,12 @@ function runCommand(id: string): void {
 }
 
 /** Runs one of Claude Code's interactive commands Sophon's way. */
-export async function runNative(n: Native, agent: Agent | undefined, cwd: string | undefined): Promise<void> {
+export async function runNative(
+  n: Native,
+  agent: Agent | undefined,
+  cwd: string | undefined,
+  draft?: { provider: string; model?: string; modeId?: string },
+): Promise<void> {
   switch (n.kind) {
     case 'model':
       window.dispatchEvent(new Event(OPEN_MODEL_PICKER))
@@ -58,7 +64,7 @@ export async function runNative(n: Native, agent: Agent | undefined, cwd: string
       showPage('usage')
       return
     case 'status':
-      notify(statusWords(agent))
+      notify(statusWords(agent, draft))
       return
     case 'config':
       runCommand('settings.open')

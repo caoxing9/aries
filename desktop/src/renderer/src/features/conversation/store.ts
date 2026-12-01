@@ -30,6 +30,7 @@ import {
   textToSend,
   UPLOAD_LIMIT,
   uploadName,
+  uniqueBy,
   upsertSubagent,
 } from './lib'
 
@@ -470,8 +471,10 @@ function flushQueues(): void {
     if (isRunning(agent) || agent.pending.length > 0) continue
     const [next, rest] = takeNext(list)
     if (!next) continue
-    set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
+    // Marked before the queue changes: the change runs this again at once,
+    // which would send the next one too.
     flushing.add(agentId)
+    set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
     void deliver(agentId, next.text, next.images, next.attachments).finally(() => flushing.delete(agentId))
   }
 }
@@ -602,7 +605,7 @@ export function loadAgentWork(agentId: string): void {
   client
     .request('agent.provider_subagents.list.request', { parentAgentId: agentId })
     .then((p) => {
-      const list = Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : []
+      const list = uniqueBy(Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [], (s) => s.id)
       set((s) => ({ subagents: { ...s.subagents, [agentId]: list } }))
     })
     .catch(() => {})

@@ -101,12 +101,15 @@ export interface Suggestion {
 export function suggestionsOf(payload: unknown): Suggestion[] {
   const entries = (payload as Json | null)?.entries
   if (Array.isArray(entries) && entries.length) {
-    return entries
-      .map((e): Suggestion | null => {
-        const path = str(e, 'path')
-        return path ? { path, directory: str(e, 'kind') === 'directory' } : null
-      })
-      .filter((e): e is Suggestion => !!e)
+    return uniqueBy(
+      entries
+        .map((e): Suggestion | null => {
+          const path = str(e, 'path')
+          return path ? { path, directory: str(e, 'kind') === 'directory' } : null
+        })
+        .filter((e): e is Suggestion => !!e),
+      (e) => e.path,
+    )
   }
   const dirs = (payload as Json | null)?.directories
   return Array.isArray(dirs) ? dirs.filter((d): d is string => typeof d === 'string').map((path) => ({ path, directory: true })) : []
@@ -138,8 +141,28 @@ export interface Queued {
   attachments: Json[]
 }
 
+/**
+ * A list with one entry per key, in the order each first came, the last
+ * word on each kept: what is rendered keyed by id must not hold one twice
+ * (a record listed twice by the service, a message queued twice).
+ */
+export function uniqueBy<T>(list: T[], key: (item: T) => string): T[] {
+  const at = new Map<string, number>()
+  const out: T[] = []
+  for (const item of list) {
+    const k = key(item)
+    const i = at.get(k)
+    if (i === undefined) {
+      at.set(k, out.length)
+      out.push(item)
+    } else out[i] = item
+  }
+  return out
+}
+
+/** The queue with `item` at its end; one already queued (by id) stays where it is. */
 export function enqueue(list: Queued[] | undefined, item: Queued): Queued[] {
-  return [...(list ?? []), item]
+  return uniqueBy([...(list ?? []), item], (q) => q.id)
 }
 
 export function removeQueued(list: Queued[] | undefined, id: string): Queued[] {
@@ -311,7 +334,7 @@ export interface BackgroundItem {
 export function backgroundOf(payload: unknown): BackgroundItem[] {
   const items = (payload as Json | null)?.items
   if (!Array.isArray(items)) return []
-  return items
+  return uniqueBy(items
     .map((i): BackgroundItem | null => {
       const id = str(i, 'id')
       if (!id) return null
@@ -323,7 +346,7 @@ export function backgroundOf(payload: unknown): BackgroundItem[] {
         stopToken: canStop ? str(i, 'stopToken') : undefined,
       }
     })
-    .filter((i): i is BackgroundItem => !!i)
+    .filter((i): i is BackgroundItem => !!i), (i) => i.id)
 }
 
 // ---------------------------------------------------------------------------

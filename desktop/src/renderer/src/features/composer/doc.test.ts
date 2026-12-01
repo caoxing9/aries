@@ -5,6 +5,7 @@ import {
   chipField,
   chipName,
   chipsOf,
+  draftChangeSpec,
   insertChipsSpec,
   insertMentionSpec,
   isEmpty,
@@ -97,5 +98,35 @@ describe('the composer document', () => {
   it('shortens a long name keeping its start and extension', () => {
     expect(chipName('image.png')).toBe('image.png')
     expect(chipName('21D3845F-4805-4849-AF02-D5B3D4CB18AA.png')).toBe('21D3845F-4805-…B18AA.png')
+  })
+})
+
+describe('a draft changed from elsewhere', () => {
+  it('keeps the chips outside the change', () => {
+    let s = state('look ')
+    s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'a', type: 'image', name: 'a.png', mime: 'image/png' }]))
+    s = apply(s, { changes: { from: s.doc.length, insert: ' here' } })
+    // A quote put at the top.
+    s = apply(s, draftChangeSpec(s, '> said\nlook  here') ?? {})
+    expect(outgoing(s).message).toBe('> said\nlook [a.png] here')
+    // Text given back after it.
+    s = apply(s, draftChangeSpec(s, '> said\nlook  here\n\nagain') ?? {})
+    expect(outgoing(s).message).toBe('> said\nlook [a.png] here\n\nagain')
+    expect(chipsOf(s)).toHaveLength(1)
+  })
+})
+
+describe('undo', () => {
+  it('brings a deleted chip back', async () => {
+    const { history, undo, invertedEffects, isolateHistory } = await import('@codemirror/commands')
+    const { deletedChips } = await import('./doc')
+    let s = EditorState.create({ doc: 'a ', selection: { anchor: 2 }, extensions: [chipField, history(), invertedEffects.of(deletedChips)] })
+    s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'x', type: 'image', name: 'x.png', mime: 'image/png' }]))
+    // Its own step of the history (not joined to the insertion before it).
+    s = apply(s, { changes: { from: 2, to: 3 }, userEvent: 'delete', annotations: isolateHistory.of('before') })
+    expect(chipsOf(s)).toHaveLength(0)
+    let next: EditorState | null = null
+    undo({ state: s, dispatch: (tr) => (next = tr.state) })
+    expect(next && chipsOf(next as EditorState).map((c) => c.data)).toEqual([{ kind: 'attachment', id: 'x', type: 'image', name: 'x.png', mime: 'image/png' }])
   })
 })

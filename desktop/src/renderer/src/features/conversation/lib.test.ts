@@ -214,3 +214,16 @@ describe('rewind and find', () => {
     expect(cycle(0, 0, 1)).toBe(0)
   })
 })
+
+describe('lists rendered by id hold each id once', () => {
+  it('keeps the first place and the last word', async () => {
+    const { uniqueBy, enqueue, backgroundOf, suggestionsOf } = await import('./lib')
+    expect(uniqueBy([{ id: 'a', v: 1 }, { id: 'b', v: 1 }, { id: 'a', v: 2 }], (x) => x.id)).toEqual([{ id: 'a', v: 2 }, { id: 'b', v: 1 }])
+    const q = { id: 'e855d507-b662-4fe8-8e5e-a302d3914b96', text: 'hi', images: [], attachments: [] }
+    expect(enqueue(enqueue([], q), q)).toHaveLength(1)
+    expect(backgroundOf({ items: [{ id: 'w1', description: 'one' }, { id: 'w1', description: 'one, again' }] })).toEqual([
+      { id: 'w1', kind: '', label: 'one, again', stopToken: undefined },
+    ])
+    expect(suggestionsOf({ entries: [{ path: '/p/a.md', kind: 'file' }, { path: '/p/a.md', kind: 'file' }] })).toHaveLength(1)
+  })
+})

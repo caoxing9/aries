@@ -33,7 +33,7 @@ const isChipped = (a: Attachment): boolean => !(a.kind === 'file' && a.context)
 export function syncFromDoc(key: string): void {
   const state = stateOf(key)
   if (!state) return
-  const ids = chipsOf(state).flatMap((c) => (c.data.kind === 'attachment' ? [c.data.id] : []))
+  const ids = [...new Set(chipsOf(state).flatMap((c) => (c.data.kind === 'attachment' ? [c.data.id] : [])))]
   const now = useConversation.getState().attachments[key] ?? []
   now.forEach((a) => kept.set(a.id, a))
   const byId = new Map(now.map((a) => [a.id, a]))

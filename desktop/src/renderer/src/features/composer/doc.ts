@@ -60,6 +60,19 @@ export const chipField = StateField.define<RangeSet<ChipMark>>({
   },
 })
 
+/**
+ * For undo and redo: the chips an edit deletes come back with the text it
+ * took (`invertedEffects` of `@codemirror/commands`).
+ */
+export function deletedChips(tr: Transaction): StateEffect<{ from: number; to: number; data: ChipData }[]>[] {
+  if (!tr.docChanged) return []
+  const gone: { from: number; to: number; data: ChipData }[] = []
+  tr.startState.field(chipField).between(0, tr.startState.doc.length, (from, to, mark) => {
+    if (tr.changes.touchesRange(from, to) === true || tr.changes.mapPos(from, 1) >= tr.changes.mapPos(to, -1)) gone.push({ from, to, data: mark.data })
+  })
+  return gone.length ? [addChips.of(gone)] : []
+}
+
 /** The chips of a state, in order, with where they stand. */
 export function chipsOf(state: EditorState): { from: number; to: number; data: ChipData }[] {
   const out: { from: number; to: number; data: ChipData }[] = []
@@ -290,4 +303,38 @@ export function chipName(name: string): string {
   const chars = Array.from(name)
   if (chars.length <= 14 + 9 + 1) return name
   return `${chars.slice(0, 14).join('')}…${chars.slice(-9).join('')}`
+}
+
+/** Where text position `pos` (of `outgoing().text`) is in the document: before the attachment chips there, or after them. */
+function docPos(state: EditorState, pos: number, after: boolean): number {
+  const doc = state.doc.toString()
+  let text = 0
+  for (let i = 0; i <= doc.length; i++) {
+    if (text === pos) {
+      if (!after) return i
+      let j = i
+      while (doc[j] === OBJECT) j++
+      return j
+    }
+    if (i < doc.length && doc[i] !== OBJECT) text++
+  }
+  return doc.length
+}
+
+/**
+ * The edit that makes the document's text `next` (a draft changed from
+ * elsewhere: a quote put in, the queue or a message given back), as small
+ * as it can be, so the chips outside it stay where they are.
+ */
+export function draftChangeSpec(state: EditorState, next: string) {
+  const cur = outgoing(state).text
+  if (cur === next) return null
+  let a = 0
+  while (a < cur.length && a < next.length && cur[a] === next[a]) a++
+  let b = 0
+  while (b < cur.length - a && b < next.length - a && cur[cur.length - 1 - b] === next[next.length - 1 - b]) b++
+  const from = docPos(state, a, a === cur.length)
+  const to = Math.max(from, docPos(state, cur.length - b, false))
+  const insert = next.slice(a, next.length - b)
+  return { changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length), scrollIntoView: true }
 }

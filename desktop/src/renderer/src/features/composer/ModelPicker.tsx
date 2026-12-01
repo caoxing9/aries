@@ -10,7 +10,7 @@
 // conversation there (a fork); a draft takes any.
 
 import { Check, ListTodo, Lock, PenLine, Search, ShieldOff, Star, TriangleAlert, Workflow, Zap } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -184,6 +184,12 @@ function Panel({ target, close }: { target: ControlTarget; close: () => void }) 
   const [tab, setTab] = useState<Tab>(() => (favorites.length ? { kind: 'favorites' } : { kind: 'agent', id: c.provider }))
   const [query, setQuery] = useState('')
   const searching = !!query.trim()
+  const search = useRef<HTMLInputElement>(null)
+  // The search has the keys as the panel opens.
+  useEffect(() => {
+    const timer = setTimeout(() => search.current?.focus(), 30)
+    return () => clearTimeout(timer)
+  }, [])
   return (
     <div>
       <div className="flex h-[346px]">
@@ -194,13 +200,7 @@ function Panel({ target, close }: { target: ControlTarget; close: () => void }) 
               <label className="flex items-center gap-1 border-b border-border/70 pb-1.5 focus-within:border-primary">
                 <Search className="size-4 text-muted-foreground/55" />
                 <input
-                  ref={(el) => {
-                    // The search has the keys as the panel opens.
-                    if (el && !el.dataset.focused) {
-                      el.dataset.focused = '1'
-                      requestAnimationFrame(() => el.focus())
-                    }
-                  }}
+                  ref={search}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('Search models…')}
