@@ -31,21 +31,14 @@
   }
 }
 
-/* Three dots going one after another, in the accent (Claude Code's). */
-@keyframes going-dot {
-  0%,
-  100% {
-    opacity: 0.3;
-  }
-  30% {
-    opacity: 1;
-  }
-  60% {
-    opacity: 0.3;
+/* The dots of an agent at work going round, as Claude's (`GoingDots`). */
+@keyframes going-orbit {
+  to {
+    transform: rotate(360deg);
   }
 }
-.going-dot {
-  animation: going-dot 1.24s ease-in-out infinite;
+.going-orbit {
+  animation: going-orbit 0.9s linear infinite;
 }
 
 /* A reply's search marks. */

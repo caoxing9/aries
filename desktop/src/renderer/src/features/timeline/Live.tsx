@@ -48,12 +48,33 @@ function turnThought(items: Item[]): string {
   return ''
 }
 
-/** Three dots going one after another, in the accent (Claude Code's). */
+/** The dots, each behind the one before: its size (px) and how clearly it shows. */
+const ORBIT = [
+  [4, 1],
+  [3.25, 0.7],
+  [2.5, 0.4],
+] as const
+
+/**
+ * The agent at work, as Claude's: three dots in the accent going round a
+ * centre, each a little smaller and fainter than the one ahead, a trail.
+ * Held still under "Reduce motion".
+ */
 export function GoingDots() {
   return (
-    <span className="flex shrink-0 items-center gap-[3px]">
-      {[0, 1, 2].map((i) => (
-        <span key={i} className="going-dot size-1 rounded-full bg-primary" style={{ animationDelay: `${i * 160}ms` }} />
+    <span className="going-orbit relative inline-block size-3.5 shrink-0" aria-hidden>
+      {ORBIT.map(([size, opacity], i) => (
+        <span
+          key={i}
+          className="absolute top-1/2 left-1/2 rounded-full bg-primary"
+          style={{
+            width: size,
+            height: size,
+            opacity,
+            // Round the centre, 4.5px out, 70° behind the one ahead.
+            transform: `translate(-50%, -50%) rotate(${-i * 70}deg) translateY(-4.5px)`,
+          }}
+        />
       ))}
     </span>
   )
