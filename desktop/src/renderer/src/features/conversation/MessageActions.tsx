@@ -16,6 +16,7 @@ import { notify, setDraft, useApp } from '@/store/app'
 import { chosenIn } from '../timeline/Notes'
 import { messageWords, sentAt } from '../timeline/text'
 import { type RewindMode, rewindModes } from './lib'
+import { putMessageBack } from '../composer/actions'
 import { editFrom, fork, rewind } from './store'
 
 /** What the rows of a conversation may do: none in a sub-agent's, read-only one. */
@@ -101,7 +102,7 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
               notify(t('The agent is working: stop it first'))
               return
             }
-            void editFrom(agent, item, (text) => addToDraft(agent.id, text)).finally(() => ctx?.focusComposer?.())
+            void editFrom(agent, item, (m) => putMessageBack(agent.id, m)).finally(() => ctx?.focusComposer?.())
           }}
         >
           <Pencil />

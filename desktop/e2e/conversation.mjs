@@ -181,13 +181,25 @@ try {
     await composer().fill('List the files slowly.')
     await composer().press('Enter')
     await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 30_000 })
-    await composer().fill('Tell me a long story about it.')
+    await composer().fill('Tell me a long story about it. ')
+    await pasteImage(composer(), 'Queued picture')
     await shot('typed-while-working')
     await page.getByRole('button', { name: 'Send as' }).click()
     await shot('send-as-menu')
     await page.getByRole('menuitem', { name: /^Queue/ }).click()
-    await page.locator('[data-testid=queue]').waitFor()
+    const queued = page.locator('[data-testid=queue]')
+    await queued.waitFor()
     await shot('queued')
+    // Its picture: shown under the pointer, full size when pressed.
+    const chip = queued.locator('img').first()
+    await chip.hover()
+    await page.getByRole('tooltip').locator('img').waitFor({ timeout: 5000 })
+    await shot('queued-picture-hover')
+    await chip.click()
+    await page.getByRole('dialog').locator('img').waitFor({ timeout: 5000 })
+    await shot('queued-picture-open')
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
     // Sent by itself once the turn ends.
     await until(page.getByText('The lighthouse keeper').first(), 120_000)
     await page.locator('[data-testid=queue]').waitFor({ state: 'detached' })
@@ -248,6 +260,8 @@ try {
       null,
       { timeout: 60_000 },
     )
+    // Its picture back too, a chip beside its words (the words were lost to it before).
+    await page.waitForFunction(() => document.querySelector('[role=textbox][aria-label="Message"]')?.querySelector('img') !== null, null, { timeout: 10_000 })
     await shot('edit-from-here')
     await composer().fill('')
     // Fork: a new conversation that has this one to read.

@@ -1,4 +1,6 @@
 import { Dialog as D } from 'radix-ui'
+import type { ReactNode } from 'react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 
 /** A picture, large, over everything; Esc or a click puts it away. */
@@ -17,5 +19,23 @@ export function ImageViewer({ url, onClose }: { url: string | null; onClose: () 
         </D.Content>
       </D.Portal>
     </D.Root>
+  )
+}
+
+/**
+ * A picture's chip with the picture under the pointer, as Claude's: held
+ * over it a moment, the picture shows above it, as large as fits a card
+ * (pressing the chip shows it full size, as the chip says).
+ */
+export function PictureHover({ url, name, children }: { url?: string; name: string; children: ReactNode }) {
+  if (!url) return <>{children}</>
+  return (
+    <Tooltip delayDuration={250}>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="top" className="flex max-w-none flex-col items-center gap-1.5 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg [&>svg]:hidden">
+        <img src={url} alt={name} className="max-h-[220px] max-w-[320px] rounded-lg object-contain" />
+        <span className="max-w-[300px] truncate px-1 pb-0.5 text-[11.5px] text-muted-foreground">{name}</span>
+      </TooltipContent>
+    </Tooltip>
   )
 }

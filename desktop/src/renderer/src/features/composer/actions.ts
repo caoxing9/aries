@@ -256,6 +256,16 @@ export function editQueued(agentId: string, id: string): void {
   const m = list.find((q) => q.id === id)
   if (!m) return
   useConversation.setState((s) => ({ queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q) => q.id !== id) } }))
+  putMessageBack(agentId, m)
+}
+
+/**
+ * A message back in composer `agentId`, to change and send again (a queued
+ * one taken back, a sent one edited): its words, each picture and file a
+ * chip where its `[name]` stood (any not named, after), before what is
+ * typed there already.
+ */
+export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images' | 'attachments'>): void {
   const chips: Extract<Part, { chip: unknown }>['chip'][] = []
   const made = [
     ...m.images.map((i) => {
