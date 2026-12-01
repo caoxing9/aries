@@ -88,6 +88,13 @@ struct Claude {
     /// nothing more of it, so the process is not let go for being idle
     /// while it lasts, and the list is emptied as the process goes.
     working: bool,
+    /// The command of each command run in the background, by Claude
+    /// Code's id for it (its call's answer says the id): Claude Code's
+    /// list of background work names a command's purpose, not the command.
+    commands: HashMap<String, String>,
+    /// That list as Claude Code last sent it, to send again once a
+    /// command's id is known (the list can come before the call's answer).
+    listed: Vec<Value>,
     /// A rewind of files asked of Claude Code and not answered: the
     /// request, the message, and whether the conversation goes back too.
     rewinding: Option<(String, String, bool)>,
@@ -138,6 +145,8 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         agents: HashSet::new(),
         background: HashSet::new(),
         working: false,
+        commands: HashMap::new(),
+        listed: Vec::new(),
         introduced: None,
         rewinding: None,
         streamed: HashSet::new(),
@@ -440,6 +449,8 @@ impl Claude {
         self.calls.clear();
         self.agents.clear();
         self.background.clear();
+        self.commands.clear();
+        self.listed.clear();
         if std::mem::take(&mut self.working) {
             (self.emit)(Event::Background(json!([])));
         }
@@ -863,21 +874,8 @@ impl Claude {
                 }
             }
             Some("background_tasks_changed") => {
-                let tasks: Vec<Value> = event["tasks"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    // Its agents are its sub-agents, shown as those.
-                    .filter(|task| task["task_type"] != "local_agent")
-                    .filter_map(|task| {
-                        Some(
-                            json!({"id":task["task_id"].as_str()?,"kind":task["task_type"],
-                            "description":task["description"],"command":task["command"]}),
-                        )
-                    })
-                    .collect();
-                self.working = !tasks.is_empty();
-                (self.emit)(Event::Background(json!(tasks)));
+                self.listed = event["tasks"].as_array().cloned().unwrap_or_default();
+                self.background_listed();
             }
             Some("compact_boundary") => {
                 self.compacting = false;
@@ -1123,6 +1121,40 @@ impl Claude {
     }
 
     /// What the agent's calls came back with.
+    /// The background work Claude Code last listed, out: each command
+    /// with its command (from its call, when the list does not say it).
+    fn background_listed(&mut self) {
+        let tasks: Vec<Value> = self
+            .listed
+            .iter()
+            // Its agents are its sub-agents, shown as those.
+            .filter(|task| task["task_type"] != "local_agent")
+            .filter_map(|task| {
+                let id = task["task_id"].as_str()?;
+                let command = task["command"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| self.commands.get(id).cloned());
+                Some(json!({"id":id,"kind":task["task_type"],
+                    "description":task["description"],"command":command}))
+            })
+            .collect();
+        self.working = !tasks.is_empty();
+        (self.emit)(Event::Background(json!(tasks)));
+    }
+
+    /// The id Claude Code gives a command it runs in the background, from
+    /// the call's answer (`backgroundTaskId`, else its words: "Command
+    /// running in background with ID: b4x…").
+    fn background_id(text: &str, result: &Value) -> Option<String> {
+        if let Some(id) = result["backgroundTaskId"].as_str() {
+            return Some(id.to_owned());
+        }
+        let after = text.split("with ID: ").nth(1)?;
+        let id: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+        (!id.is_empty()).then_some(id)
+    }
+
     fn returned(&mut self, event: &Value) {
         for block in event["message"]["content"].as_array().into_iter().flatten() {
             let Some(Call {
@@ -1137,6 +1169,17 @@ impl Claude {
             };
             let text = said(&block["content"]);
             let failed = block["is_error"] == true;
+            // A command sent to the background: its command kept by its id, and the list said again with it.
+            if name == "Bash"
+                && input["run_in_background"] == true
+                && !failed
+                && let (Some(id), Some(command)) = (Self::background_id(&text, &event["tool_use_result"]), input["command"].as_str())
+            {
+                self.commands.insert(id.clone(), command.to_owned());
+                if self.listed.iter().any(|task| task["task_id"] == id.as_str()) {
+                    self.background_listed();
+                }
+            }
             if name == "TaskCreate" {
                 self.task_created(block["tool_use_id"].as_str().unwrap_or_default(), &text, failed);
             }
@@ -1338,6 +1381,14 @@ mod tests {
             answers(input)["answers"],
             json!({"Which one?":"A","Sure?":"Yes"})
         );
+    }
+
+    #[test]
+    fn a_command_in_the_background_is_known_by_the_id_its_answer_says() {
+        let words = "Command running in background with ID: bq5pyot0i. Output is being written to: /tmp/x";
+        assert_eq!(Claude::background_id(words, &Value::Null).as_deref(), Some("bq5pyot0i"));
+        assert_eq!(Claude::background_id("", &json!({"backgroundTaskId":"b1"})).as_deref(), Some("b1"));
+        assert_eq!(Claude::background_id("done", &Value::Null), None);
     }
 
     #[test]

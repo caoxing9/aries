@@ -19,7 +19,7 @@ import {
   useConversation,
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
-import { BackgroundChip, ElsewhereBar, JumpToEnd, SubagentsChip, WorkTracks } from '../conversation/Tracks'
+import { BackgroundWorkLine, ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
 import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
@@ -114,7 +114,7 @@ export function AgentView({ agent }: { agent: Agent }) {
     <div className="relative flex min-h-0 flex-1 flex-col">
       <TimelineActionsContext.Provider value={actions}>
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <Timeline agentId={agent.id} timeline={timeline} running={running} scrollRef={scroller} onFarFromEnd={setFar} />
+          <Timeline agentId={agent.id} timeline={timeline} running={running} scrollRef={scroller} onFarFromEnd={setFar} footer={<BackgroundWorkLine agent={agent} />} />
           <FindBar
             open={finding}
             onClose={() => {
@@ -157,8 +157,6 @@ export function AgentView({ agent }: { agent: Agent }) {
           controls={
             <>
               <AgentPickers agent={agent} />
-              <SubagentsChip agent={agent} />
-              <BackgroundChip agent={agent} />
               <ContextMeter agent={agent} />
             </>
           }

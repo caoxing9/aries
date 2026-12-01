@@ -11,5 +11,18 @@
   "Tool calls: Full": "工具调用：完整",
   "Tool calls: Quiet": "工具调用：精简",
   "Open in the editor": "在编辑器中打开",
-  "{} background tasks": "{} 个后台任务"
+  "{} background tasks": "{} 个后台任务",
+  "Running · {}": "运行中 · {}",
+  "Running {}": "正在运行 {}",
+  "Running a command": "正在运行一条命令",
+  "Running a sub-agent": "正在运行一个子 Agent",
+  "1 command": "{} 条命令",
+  "{} commands": "{} 条命令",
+  "1 sub-agent": "{} 个子 Agent",
+  "{} sub-agents": "{} 个子 Agent",
+  " and ": "和 ",
+  "Background work": "后台工作",
+  "Open sub-agent": "打开子 Agent",
+  "Stop all": "全部停止",
+  "Nothing running in the background": "后台没有在运行的"
 }

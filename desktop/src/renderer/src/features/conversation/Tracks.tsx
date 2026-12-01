@@ -1,26 +1,24 @@
 import {
   ArrowDown,
-  Bot,
   Check,
+  CircleDashed,
   ChevronDown,
   ChevronRight,
   ListTodo,
   Square,
   SquareTerminal,
-  X,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { t, tf } from '@/i18n'
+import { t, tf, useZh } from '@/i18n'
 import { type Agent, isRunning } from '@sophon/core/model'
 import type { Item, TodoLine } from '@sophon/core/timeline'
-import { useTimelineUi } from '../timeline/store'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
-import { StatusDot } from '../StatusDot'
-import { sortSubagents } from '@sophon/core/conversation'
+import { type BackgroundItem, backgroundWork, type Subagent, type WorkPiece } from '@sophon/core/conversation'
+import { runTime } from '@sophon/core/text'
 import {
   closeElsewhere,
   openSubagent,
@@ -45,8 +43,8 @@ function latestTodos(items: Item[] | undefined): TodoLine[] | null {
 /**
  * The agent's todo list over the composer, once a turn has ended with some
  * of it left ("Tasks · 3/7 done"); pressed, the list. Its sub-agents and
- * its background work are small marks under the composer, by the context
- * (`SubagentsChip`, `BackgroundChip`), as Claude's has no line for them.
+ * its background work are one line at the conversation's end
+ * (`BackgroundWorkLine`), as T3 Code has them.
  */
 export function WorkTracks({ agent }: { agent: Agent }) {
   const todos = useApp((s) => latestTodos(s.timelines[agent.id]?.items))
@@ -83,107 +81,114 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   )
 }
 
-/**
- * The agent's sub-agents as a small mark under the composer, by the context:
- * while one runs (or the agent's menu asked for them), a robot and how many
- * run; pressed, the list: each opens its own conversation, a running one
- * has Stop. In the conversation itself each is the call that started it.
- */
-export function SubagentsChip({ agent }: { agent: Agent }) {
-  const subs = useConversation((s) => s.subagents[agent.id])
-  const shownByMenu = useTimelineUi((s) => !!s.subagentsShown[agent.id])
-  const list = sortSubagents(subs ?? [])
-  const running = list.filter((s) => s.status === 'running').length
-  if (!list.length || !(running > 0 || shownByMenu)) return null
-  const label = running > 0 ? tf('Sub-agents {}', list.length) + ' ' + tf('· {} running', running) : tf('Sub-agents {}', list.length)
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          title={label}
-          data-testid="subagents-chip"
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-muted-foreground hover:bg-accent/70 hover:text-foreground data-[state=open]:bg-accent/70"
-        >
-          <Bot className="size-3.5" />
-          <span className="font-mono text-[12px]">{running > 0 ? `${running}/${list.length}` : list.length}</span>
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="max-h-[320px] w-96 overflow-y-auto">
-        <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{label}</DropdownMenuLabel>
-        {list.map((s) => (
-          <DropdownMenuItem key={s.id} onSelect={() => openSubagent(agent.id, s.id)} className="gap-2">
-            <StatusDot status={s.status === 'running' ? 'running' : s.status === 'failed' ? 'failed' : s.status === 'completed' ? 'done' : ''} />
-            <span className="min-w-0 shrink truncate text-[13px]">{s.title}</span>
-            <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">{s.subtitle}</span>
-            {s.stopToken && s.status === 'running' && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                title={t('Stop')}
-                aria-label={`${t('Stop')} ${s.title}`}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  stopBackground(agent.id, s.id, s.stopToken ?? s.id)
-                }}
-              >
-                <X className="size-3.5" />
-              </Button>
-            )}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
+/** When this window first saw each piece of background work: how long it has run, when the service does not say. */
+const firstSeen = new Map<string, number>()
+
+/** Ticks every second while shown (a running time). */
+function useSecondTick(on: boolean): void {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!on) return
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [on])
+}
+
+/** Stops every piece of `pieces` that can be stopped. */
+function stopAll(agentId: string, pieces: WorkPiece[]): void {
+  for (const p of pieces) if (p.stopToken) stopBackground(agentId, p.id, p.stopToken)
 }
 
 /**
- * The agent's background work (a dev server, a long build) as a small mark
- * under the composer, by the context, not a line of its own over it:
- * a terminal glyph and how many; pressed, the list, each with Stop.
+ * What the agent has going outside its turn, as T3 Code has it: one line
+ * at the conversation's end (where the working line is), not a mark of its
+ * own by the composer. A terminal (commands only) or a dashed circle (a
+ * sub-agent among them); what runs ("Running · npm run dev", or "Running 2
+ * commands and 1 sub-agent" and their names under it); how long one has
+ * run; Details (each piece: its command, Open sub-agent, Stop) and Stop
+ * (all of them). Gone when nothing runs.
  */
-export function BackgroundChip({ agent }: { agent: Agent }) {
-  const work = useConversation((s) => s.background[agent.id])
-  if (!work?.length) return null
-  const label = tf('{} background tasks', work.length)
+export function BackgroundWorkLine({ agent }: { agent: Agent }) {
+  useZh()
+  const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
+  const background = useConversation((s) => s.background[agent.id] ?? NO_WORK)
+  const work = useMemo(() => backgroundWork(background, subs), [background, subs])
+  const [details, setDetails] = useState(false)
+  const now = Date.now()
+  for (const p of work?.pieces ?? []) if (!firstSeen.has(p.id)) firstSeen.set(p.id, now)
+  const only = work?.pieces.length === 1 ? work.pieces[0] : undefined
+  useSecondTick(!!only)
+  if (!work) return null
+  const commandsOnly = work.pieces.every((p) => p.kind === 'command')
+  const Icon = commandsOnly ? SquareTerminal : CircleDashed
+  const stoppable = work.pieces.some((p) => p.stopToken)
+  const under = only ? only.detail : work.pieces.map((p) => p.label || (p.kind === 'command' ? t('Command') : t('Sub-agent'))).join(t(', '))
+  const secs = only ? Math.max(1, Math.floor((now - (firstSeen.get(only.id) ?? now)) / 1000)) : 0
+  const link = 'shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          title={label}
-          data-testid="background-chip"
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-muted-foreground hover:bg-accent/70 hover:text-foreground data-[state=open]:bg-accent/70"
-        >
-          <SquareTerminal className="size-3.5" />
-          <span className="font-mono text-[12px]">{work.length}</span>
+    <div className="px-6 pt-1 pb-1" data-find-skip="" data-testid="background-work">
+      <div className="flex min-h-[26px] items-center gap-2">
+        <Icon className="size-[15px] shrink-0 text-muted-foreground" />
+        <span className={cn('min-w-0 truncate text-[13px] text-foreground/85', only?.command && only.label === only.command && 'font-mono text-[12px]')} title={work.title}>
+          {work.title}
+        </span>
+        <span className="flex-1" />
+        {only && <span className="shrink-0 text-[12px] text-(--fg-faint) tabular-nums">{runTime(secs)}</span>}
+        <button type="button" className={link} onClick={() => setDetails(true)}>
+          {t('Details')}
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="w-80">
-        <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{t('Background task')}</DropdownMenuLabel>
-        {work.map((w) => (
-          <div key={w.id} className="flex h-8 items-center gap-2 rounded-lg px-2.5">
-            <StatusDot status="running" />
-            <span className="min-w-0 flex-1 truncate text-[12.5px]" title={w.label}>{w.label || t('Background task')}</span>
-            {w.stopToken && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                title={t('Stop')}
-                aria-label={`${t('Stop')} ${w.label || t('Background task')}`}
-                onClick={() => stopBackground(agent.id, w.id, w.stopToken ?? w.id)}
-              >
-                <X className="size-3.5" />
-              </Button>
-            )}
+        {stoppable && (
+          <button type="button" className={link} onClick={() => stopAll(agent.id, work.pieces)}>
+            {t('Stop')}
+          </button>
+        )}
+      </div>
+      {under && <div className="truncate pl-[23px] text-[12px] text-(--fg-faint)">{under}</div>}
+      <Dialog open={details} onOpenChange={setDetails}>
+        <DialogContent className="sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>{t('Background work')}</DialogTitle>
+            <DialogDescription className="sr-only">{work.title}</DialogDescription>
+          </DialogHeader>
+          <div className="scroll-thin flex max-h-[60vh] flex-col gap-5 overflow-y-auto">
+            {work.pieces.map((p) => (
+              <section key={p.id} className="flex flex-col gap-2">
+                <div className="flex items-baseline gap-3">
+                  <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium">{p.label && p.label !== p.command ? p.label : p.kind === 'command' ? t('Command') : t('Sub-agent')}</h3>
+                  <span className="shrink-0 text-[12px] text-muted-foreground">{t('Running')}</span>
+                </div>
+                {p.command && <pre className="selectable rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap break-words">{p.command}</pre>}
+                {p.detail && <span className="text-[12px] text-muted-foreground">{p.detail}</span>}
+                <div className="flex gap-2">
+                  {p.kind === 'subagent' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setDetails(false)
+                        openSubagent(agent.id, p.id)
+                      }}
+                    >
+                      {t('Open sub-agent')}
+                    </Button>
+                  )}
+                  {p.stopToken && (
+                    <Button size="sm" variant="outline" aria-label={`${t('Stop')} ${p.label}`} onClick={() => stopBackground(agent.id, p.id, p.stopToken!)}>
+                      {t('Stop')}
+                    </Button>
+                  )}
+                </div>
+              </section>
+            ))}
           </div>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </DialogContent>
+      </Dialog>
+    </div>
   )
 }
+
+const NO_SUBS: Subagent[] = []
+const NO_WORK: BackgroundItem[] = []
 
 /** A todo list as Claude Code shows it: three at most when folded (under way first, then to do, then done), the rest one line. */
 function TodoRows({ lines, all, onToggle }: { lines: TodoLine[]; all: boolean; onToggle: () => void }) {
