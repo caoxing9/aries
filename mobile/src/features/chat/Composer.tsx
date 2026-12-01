@@ -32,6 +32,7 @@ import {
   setDraft,
   setSendNextAs,
   steerNow,
+  stopBackground,
   suggestFiles,
   useChat,
 } from './store'
@@ -162,6 +163,60 @@ const BEHAVIORS: [SendBehavior, string, string][] = [
   ['queue', 'Queue', 'After this turn ends'],
 ]
 
+const NO_WORK: never[] = []
+
+/**
+ * What the agent has going besides the turn, as small marks in the
+ * composer's row (as the Mac app has them under its composer), not a line
+ * of its own over it: its sub-agents (how many run) and its background
+ * work (how many); tapped, the list: a sub-agent opens, background work
+ * can be stopped.
+ */
+function WorkMarks({ agent }: { agent: Agent }) {
+  const subs = useChat((s) => s.subagents[agent.id] ?? NO_WORK)
+  const background = useChat((s) => s.background[agent.id] ?? NO_WORK)
+  const working = subs.filter((s) => s.status === 'running').length
+  return (
+    <>
+      {subs.length > 0 && (
+        <Pressable
+          accessibilityLabel={working ? tf('Sub-agents · {} working', working) : tf('Sub-agents · {}', subs.length)}
+          onPress={() =>
+            choose(
+              t('Sub-agents'),
+              subs.map((s) => ({ label: s.title || s.subtitle || s.id, run: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: s.id } }) })),
+            )
+          }
+          className="h-8 flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
+        >
+          <Icon sf="person.2" md="smart-toy" size={13} color="muted-foreground" />
+          <Text className="font-mono text-xs text-muted-foreground">{working ? `${working}/${subs.length}` : subs.length}</Text>
+        </Pressable>
+      )}
+      {background.length > 0 && (
+        <Pressable
+          accessibilityLabel={tf('{} background tasks', background.length)}
+          onPress={() =>
+            choose(
+              t('Background task'),
+              background.map((b) => ({
+                label: b.label || t('Background task'),
+                run: () =>
+                  b.stopToken &&
+                  choose(b.label || t('Background task'), [{ label: t('Stop'), destructive: true, run: () => stopBackground(agent.id, b.id, b.stopToken!) }]),
+              })),
+            )
+          }
+          className="h-8 flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
+        >
+          <Icon sf="terminal" md="terminal" size={13} color="muted-foreground" />
+          <Text className="font-mono text-xs text-muted-foreground">{background.length}</Text>
+        </Pressable>
+      )}
+    </>
+  )
+}
+
 export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const key = agent.id
   const text = useChat((s) => s.drafts[key] ?? '')
@@ -257,6 +312,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
               {chip}
             </Text>
           </Pressable>
+          <WorkMarks agent={agent} />
           <View className="flex-1" />
           {running && canSend && (
             <Pressable onPress={sendAs} className="h-8 items-center justify-center rounded-full px-2 active:bg-accent">
