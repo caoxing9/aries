@@ -85,6 +85,8 @@ import {
   type RowStatus,
   type SidebarEntry,
   workspaceEntry,
+  pinChanges,
+  rowPinned,
   workspaceShownAgent,
   workspaceStatus,
   workspaceTitle,
@@ -690,7 +692,7 @@ function WorkspaceEntry({ workspace, badges, agents }: { workspace: Workspace; b
   return (
     <div>
       {entry.agents.slice(0, limit).map((a) => (
-        <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
+        <ConversationRow key={a.id} agent={a} workspace={workspace} badge={badges.get(`a:${a.id}`)} />
       ))}
       {more > 0 && (
         <button
@@ -804,7 +806,16 @@ function PinActions({ pinned, onPin, onArchive }: { pinned: boolean; onPin: (pin
   )
 }
 
-function ConversationRow({ agent, badge }: { agent: Agent; badge?: number }) {
+/** Pins or unpins a row (`pinChanges`). */
+function pinRow(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean): void {
+  const changes = pinChanges(row, pinned)
+  for (const [id, p] of changes.agents) pinAgent(id, p)
+  for (const [id, p] of changes.workspaces) pinWorkspace(id, p)
+}
+
+/** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
+function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?: Workspace; badge?: number }) {
+  const pinned = rowPinned({ agent, workspace })
   const selected = useApp((s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId)
   const title = conversationTitle(agent)
   return (
@@ -815,15 +826,11 @@ function ConversationRow({ agent, badge }: { agent: Agent; badge?: number }) {
       title={title}
       status={rowStatus(agent)}
       badge={badge}
-      actions={<PinActions pinned={agent.pinned} onPin={(p) => pinAgent(agent.id, p)} onArchive={() => archiveAgent(agent.id)} />}
+      actions={<PinActions pinned={pinned} onPin={(p) => pinRow({ agent, workspace }, p)} onArchive={() => archiveAgent(agent.id)} />}
       menu={
         <>
           <MenuRow icon={<Pencil />} label={t('Rename')} onSelect={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })} />
-          <MenuRow
-            icon={agent.pinned ? <PinOff /> : <Pin />}
-            label={agent.pinned ? t('Unpin') : t('Pin')}
-            onSelect={() => pinAgent(agent.id, !agent.pinned)}
-          />
+          <MenuRow icon={pinned ? <PinOff /> : <Pin />} label={pinned ? t('Unpin') : t('Pin')} onSelect={() => pinRow({ agent, workspace }, !pinned)} />
           <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
         </>
       }
@@ -836,6 +843,9 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
   const colors = useApp((s) => s.labelColors)
   const selected = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id)
   const title = workspaceTitle(w, agents)
+  // The row shows its newest conversation: its pin is that conversation's.
+  const row = { agent: workspaceShownAgent(w, agents), workspace: w }
+  const pinned = rowPinned(row)
   const archive = () => openFrameDialog({ kind: 'archive-workspace', id: w.id, name: w.name || title })
   return (
     <Row
@@ -854,10 +864,10 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
           </span>
         )
       }
-      actions={<PinActions pinned={w.pinned} onPin={(p) => pinWorkspace(w.id, p)} onArchive={archive} />}
+      actions={<PinActions pinned={pinned} onPin={(p) => pinRow(row, p)} onArchive={archive} />}
       menu={
         <>
-          <MenuRow icon={w.pinned ? <PinOff /> : <Pin />} label={w.pinned ? t('Unpin') : t('Pin')} onSelect={() => pinWorkspace(w.id, !w.pinned)} />
+          <MenuRow icon={pinned ? <PinOff /> : <Pin />} label={pinned ? t('Unpin') : t('Pin')} onSelect={() => pinRow(row, !pinned)} />
           <MenuRow icon={<CircleDot />} label={t('Mark as unread')} onSelect={() => markUnread(w.id)} />
           <MenuRow icon={<Layers />} label={t('Labels…')} onSelect={() => openFrameDialog({ kind: 'labels', workspaceId: w.id })} />
           <MenuRow

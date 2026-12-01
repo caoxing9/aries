@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent, Project, Workspace } from './model'
-import { conversationTitle, groups, mostUrgent, rowStatus, sidebarEntries, workspaceEntry, workspaceTitle } from './sidebar'
+import { conversationTitle, groups, mostUrgent, pinChanges, rowPinned, rowStatus, sidebarEntries, workspaceEntry, workspaceShownAgent, workspaceTitle } from './sidebar'
 
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -103,5 +103,35 @@ describe('rows', () => {
     }
     expect(groups(lists)[0].workspaces).toEqual([])
     expect(groups({ ...lists, open: 'w1' })[0].workspaces.map((w) => w.id)).toEqual(['w1'])
+  })
+})
+
+describe('pinning a row', () => {
+  it('pins the conversation a workspace row shows, not the workspace', () => {
+    const a = agent()
+    expect(pinChanges({ agent: a, workspace: ws() }, true)).toEqual({ agents: [['a1', true]], workspaces: [] })
+  })
+
+  it('pins a workspace with no conversation as a workspace', () => {
+    expect(pinChanges({ workspace: ws() }, true)).toEqual({ agents: [], workspaces: [['w1', true]] })
+  })
+
+  it('unpins whatever put the row under Pinned, its workspace included', () => {
+    expect(pinChanges({ agent: agent(), workspace: ws({ pinned: true }) }, false)).toEqual({ agents: [], workspaces: [['w1', false]] })
+    expect(pinChanges({ agent: agent({ pinned: true }), workspace: ws() }, false)).toEqual({ agents: [['a1', false]], workspaces: [] })
+  })
+
+  it('a later conversation in the project folder is not pinned by an earlier one', () => {
+    // The pinned one written to last: the project's row still names the other.
+    const first = agent({ id: 'a1', pinned: true, updatedAt: '2026-01-03T00:00:00Z' })
+    const later = agent({ id: 'a2', title: 'Later', createdAt: '2026-01-02T00:00:00Z' })
+    const g = groups({ projects: by(project()), workspaces: by(ws()), agents: by(first, later), order: [] })
+    expect(g[0].project).toBeUndefined()
+    expect(g[0].conversations.map((a) => a.id)).toEqual(['a1'])
+    expect(g[0].workspaces).toEqual([])
+    expect(workspaceEntry(g[1].workspaces[0], by(first, later))).toMatchObject({ kind: 'workspace' })
+    expect(workspaceShownAgent(g[1].workspaces[0], by(first, later))?.id).toBe('a2')
+    expect(workspaceTitle(g[1].workspaces[0], by(first, later))).toBe('Later')
+    expect(rowPinned({ agent: later, workspace: g[1].workspaces[0] })).toBe(false)
   })
 })
