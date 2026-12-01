@@ -1,7 +1,7 @@
 {
   "name": "sophon-desktop",
   "private": true,
-  "version": "0.2.107",
+  "version": "0.2.108",
   "description": "Sophon desktop: an Electron client for sophon-service",
   "author": "Sophon contributors",
   "main": "out/main/index.js",
