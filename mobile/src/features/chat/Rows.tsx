@@ -271,6 +271,8 @@ export function RowView({
     case 'work':
     case 'group': {
       const words = describe(summarize(items.slice(row.group.start, row.group.end)))
+      // A turn's work that has nothing to say yet: the live line under it already says the agent is at it.
+      if (!words.trim()) return null
       return (
         <Pressable onPress={() => onToggle(row.group.id)} className="flex-row items-center gap-2 py-1.5 active:opacity-60">
           {row.group.live ? <Dots /> : <Icon sf="checkmark.circle" md="check-circle-outline" size={14} color="faint" />}
