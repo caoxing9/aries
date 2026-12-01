@@ -3,6 +3,7 @@
 // pending permission and the composer; its header's menu for the rest
 // (switch agent, files, fork, rename, pin, sub-agents, stop, archive).
 
+import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react-native'
@@ -82,6 +83,75 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
   choose(conversationTitle(agent), actions)
 }
 
+type MenuItem = { type: 'action'; label: string; icon?: { type: 'sfSymbol'; name: SFSymbol }; destructive?: boolean; state?: 'on' | 'off'; onPress: () => void }
+type SubMenu = { type: 'submenu'; label: string; icon?: { type: 'sfSymbol'; name: SFSymbol }; items: MenuItem[]; inline?: boolean }
+const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
+
+/** The same actions as `menu`, as iOS's own pull-down menu from the bar's button: icons, submenus, sections. */
+function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem | SubMenu)[] {
+  const s = session()
+  const go = (id: string) => router.replace({ pathname: '/chat/[agentId]', params: { agentId: id } })
+  const top: (MenuItem | SubMenu)[] = [
+    ...(others.length
+      ? [
+          {
+            type: 'submenu' as const,
+            label: t('Switch agent'),
+            icon: sf('arrow.left.arrow.right'),
+            items: [agent, ...others].map((a) => ({ type: 'action' as const, label: conversationTitle(a), state: a.id === agent.id ? ('on' as const) : ('off' as const), onPress: () => a.id !== agent.id && go(a.id) })),
+          },
+        ]
+      : []),
+    ...(subs.length
+      ? [
+          {
+            type: 'submenu' as const,
+            label: tf('Sub-agents · {}', subs.length),
+            icon: sf('person.2'),
+            items: sortSubagents(subs).map((x) => ({ type: 'action' as const, label: x.title || x.subtitle || x.id, onPress: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: x.id } }) })),
+          },
+        ]
+      : []),
+    ...(agent.workspaceId
+      ? [
+          { type: 'action' as const, label: t('Browse files'), icon: sf('folder'), onPress: () => router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }) },
+          { type: 'action' as const, label: t('New conversation here'), icon: sf('square.and.pencil'), onPress: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }) },
+        ]
+      : []),
+    {
+      type: 'action',
+      label: t('Fork into new agent'),
+      icon: sf('arrow.triangle.branch'),
+      onPress: () =>
+        void fork(agent).then((key) => {
+          if (key && agent.workspaceId) router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+        }),
+    },
+  ]
+  const manage: MenuItem[] = [
+    {
+      type: 'action',
+      label: t('Rename'),
+      icon: sf('pencil'),
+      onPress: () => Alert.prompt(t('Rename'), undefined, (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()), 'plain-text', conversationTitle(agent)),
+    },
+    { type: 'action', label: agent.pinned ? t('Unpin') : t('Pin'), icon: sf(agent.pinned ? 'pin.slash' : 'pin'), onPress: () => s?.pinAgent(agent.id, !agent.pinned) },
+    ...(isRunning(agent) ? [{ type: 'action' as const, label: t('Stop'), icon: sf('stop.circle'), onPress: () => void s?.stopAgent(agent.id) }] : []),
+    {
+      type: 'action',
+      label: t('Archive agent'),
+      icon: sf('archivebox'),
+      destructive: true,
+      onPress: () =>
+        void s?.archiveAgent(agent.id).then((ok) => {
+          if (ok) router.back()
+        }),
+    },
+  ]
+  // Sections, as UIKit draws them: an inline submenu is a group with a divider over it.
+  return [...top, { type: 'submenu', label: '', inline: true, items: manage }]
+}
+
 export default function Chat() {
   useZh()
   const insets = useSafeAreaInsets()
@@ -156,6 +226,20 @@ export default function Chat() {
               )}
             </View>
           ),
+          // iOS: the bar's own button and pull-down menu (UIKit's, with icons and sections).
+          unstable_headerRightItems: () => [
+            ...(agent.workspaceId
+              ? [
+                  {
+                    type: 'button' as const,
+                    label: t('Changes'),
+                    icon: sf('plusminus'),
+                    onPress: () => router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
+                  },
+                ]
+              : []),
+            { type: 'menu' as const, label: t('More'), icon: sf('ellipsis'), menu: { items: nativeMenu(agent, others, subs) as never } },
+          ],
           headerRight: () => (
             <View className="flex-row items-center gap-1">
               {!!agent.workspaceId && (
