@@ -57,7 +57,8 @@ try {
   // A new conversation again: Worktree still on.
   await page.keyboard.press('Meta+n')
   await page.getByTestId('new-workspace').waitFor()
-  await page.waitForTimeout(1000)
+  // The first conversation's updates settled (one arriving re-renders the page and closes an open menu).
+  await page.waitForTimeout(3000)
   assert.equal(await where.getByRole('checkbox', { name: 'Worktree' }).getAttribute('data-state'), 'checked', 'Worktree is kept on')
 
   // Another branch, picked in the folder's menu: main first and ticked, then searched.
