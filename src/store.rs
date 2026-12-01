@@ -7951,7 +7951,7 @@ pub(crate) fn apply(event: Event) {
                 crate::sent_pictures::restore(&mut merged);
                 ask_pictures(&merged, Some(&agent_id));
                 merged.append(&mut t.items);
-                t.items = merged;
+                t.items = crate::daemon::model::settled(merged);
                 t.older = older;
                 t.loading_older = false;
             }

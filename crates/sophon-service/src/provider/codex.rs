@@ -1132,9 +1132,19 @@ impl Codex {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|step| json!({"text":step["step"],"completed":step["status"] == "completed"}))
+                    .map(|step| {
+                        let status = step["status"].as_str();
+                        let completed = status == Some("completed");
+                        let status = match status {
+                            Some("inProgress" | "in_progress") => "in_progress",
+                            Some("completed") => "completed",
+                            Some(other) => other,
+                            None => "pending",
+                        };
+                        json!({"text":step["step"],"completed":completed,"status":status})
+                    })
                     .collect();
-                self.item(json!({"type":"todo","items":items}));
+                self.item(json!({"type":"todo","items":items,"tasks":true}));
             }
             "thread/tokenUsage/updated" => {
                 let usage = &params["tokenUsage"];

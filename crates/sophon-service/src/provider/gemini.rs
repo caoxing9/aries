@@ -841,9 +841,16 @@ impl Gemini {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|entry| json!({"text":entry["content"],"completed":entry["status"] == "completed"}))
+                    .map(|entry| {
+                        let status = entry["status"].as_str();
+                        json!({
+                            "text": entry["content"],
+                            "completed": status == Some("completed"),
+                            "status": status.unwrap_or("pending"),
+                        })
+                    })
                     .collect();
-                self.item(json!({"type":"todo","items":items}));
+                self.item(json!({"type":"todo","items":items,"tasks":true}));
             }
             Some("current_mode_update") => {
                 if let Some(mode) = update["currentModeId"].as_str() {
