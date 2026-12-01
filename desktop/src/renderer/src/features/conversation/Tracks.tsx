@@ -13,12 +13,12 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning } from '@sophon/core/model'
-import type { Item, TodoLine } from '@sophon/core/timeline'
+import { type Agent, isRunning } from '@aries/core/model'
+import type { Item, TodoLine } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
-import { type BackgroundItem, backgroundWork, type Subagent, type WorkPiece } from '@sophon/core/conversation'
-import { runTime } from '@sophon/core/text'
+import { type BackgroundItem, backgroundWork, type Subagent, type WorkPiece } from '@aries/core/conversation'
+import { runTime } from '@aries/core/text'
 import {
   closeElsewhere,
   openSubagent,

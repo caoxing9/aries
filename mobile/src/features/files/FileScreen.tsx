@@ -1,7 +1,7 @@
 // A file of a workspace, shown as what it is: text in monospace (its first
 // 200 KB), Markdown as the document it writes, a picture drawn, a PDF, a
 // video or a sound in a web view from a copy fetched whole; anything else
-// by its name. Its download (into Files › Sophon) and its share sheet are
+// by its name. Its download (into Files › Aries) and its share sheet are
 // in the header.
 
 import { Image } from 'expo-image'
@@ -10,7 +10,7 @@ import { Stack } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, ScrollView, Text, View } from 'react-native'
 import { WebView } from 'react-native-webview'
-import { fileSize } from '@sophon/core/conversation'
+import { fileSize } from '@aries/core/conversation'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
 import { useActive, useApp } from '@/lib/app'

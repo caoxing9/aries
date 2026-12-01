@@ -5,7 +5,7 @@
 
 import { File, Paths } from 'expo-file-system'
 import { create } from 'zustand'
-import { uuid } from '@sophon/core/session'
+import { uuid } from '@aries/core/session'
 import { useHosts } from '@/lib/hosts'
 import { notify } from '@/lib/notice'
 import { hostUsage, planLimits, resetCredits, spendResetCredit, UsageUnavailable } from './api'
@@ -16,7 +16,7 @@ interface UsageState {
   host: string | null
   /** The session logs' report; `null` until it came (or when there is none). */
   report: Report | null
-  /** Whether the computer's Sophon can be asked for it at all. */
+  /** Whether the computer's Aries can be asked for it at all. */
   reportUnavailable: boolean
   reading: boolean
   /** The plan limits; `null` until the service said. */

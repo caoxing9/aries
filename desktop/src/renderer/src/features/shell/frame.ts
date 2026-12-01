@@ -2,7 +2,7 @@
 //
 // - launching (and switching host) opens the workspace open last; with
 //   nothing to open, the new conversation opens by itself
-// - `sophon://prompt?text=&workspace=` links open as a draft, never sent
+// - `aries://prompt?text=&workspace=` links open as a draft, never sent
 //   and the draft on screen can be copied as one
 // - the Mac kept awake while its agents run
 // - the fonts and text size the settings name (`fontFamily`,
@@ -12,7 +12,7 @@
 
 import { create } from 'zustand'
 import { t } from '@/i18n'
-import { isRunning } from '@sophon/core/model'
+import { isRunning } from '@aries/core/model'
 import { registerCommands } from '@/lib/registry'
 import {
   draftAgent,
@@ -26,12 +26,12 @@ import {
 import { updateSettings, useSettings } from '@/store/settings'
 import { openReportIssue } from './Feedback'
 
-const bridge = typeof window !== 'undefined' ? window.sophon : undefined
+const bridge = typeof window !== 'undefined' ? window.aries : undefined
 
 // ---------------------------------------------------------------------------
 // The workspace open last
 
-const LAST_OPEN = 'sophon.lastOpen'
+const LAST_OPEN = 'aries.lastOpen'
 
 interface LastOpen {
   workspace?: string
@@ -133,9 +133,9 @@ function clean(text: string): string {
     .join('')
 }
 
-/** Reads `sophon://prompt?text=…&workspace=…`; `null` when it is not one or has no text. */
+/** Reads `aries://prompt?text=…&workspace=…`; `null` when it is not one or has no text. */
 export function parsePromptLink(url: string): PromptLink | null {
-  const prefix = 'sophon://prompt'
+  const prefix = 'aries://prompt'
   const trimmed = url.trim()
   if (!trimmed.startsWith(prefix)) return null
   let rest = trimmed.slice(prefix.length)
@@ -164,7 +164,7 @@ export function parsePromptLink(url: string): PromptLink | null {
 export function formatPromptLink(text: string, workspace?: string): string | null {
   const t = text.replace(/\r\n/g, '\n')
   if (!t.trim() || [...t].length > MAX_PROMPT_CHARS) return null
-  let link = `sophon://prompt?text=${encode(t)}`
+  let link = `aries://prompt?text=${encode(t)}`
   if (workspace) link += `&workspace=${encode(workspace)}`
   return link.length <= MAX_LINK_BYTES ? link : null
 }

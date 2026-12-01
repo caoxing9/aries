@@ -1,5 +1,5 @@
 // What the renderer may ask about phones, other computers and spaces
-// (`window.sophon.hosts`): pairing a phone with this Mac, the devices that
+// (`window.aries.hosts`): pairing a phone with this Mac, the devices that
 // reach it through its bridge, the hosts this app connects to, and the
 // spaces on this Mac.
 
@@ -56,7 +56,7 @@ export interface DevicesState {
 }
 
 export interface PairingView {
-  /** `sophon://pair?…`: what the QR code carries. */
+  /** `aries://pair?…`: what the QR code carries. */
   link: string | null
   /** The QR code, SVG markup. */
   qrSvg: string | null
@@ -72,7 +72,7 @@ export interface PairRequest {
   code: string
 }
 
-/** A computer running Sophon found on this network. */
+/** A computer running Aries found on this network. */
 export interface NearbyComputer {
   name: string
   key: string

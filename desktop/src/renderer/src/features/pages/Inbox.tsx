@@ -106,8 +106,8 @@ interface InboxState {
   seen: Record<string, string>
 }
 
-const CACHE = 'sophon.github-inbox'
-const SEEN = 'sophon.github-seen'
+const CACHE = 'aries.github-inbox'
+const SEEN = 'aries.github-seen'
 const read = <T,>(key: string, fallback: T): T => {
   try {
     return (JSON.parse(localStorage.getItem(key) ?? 'null') as T) ?? fallback
@@ -132,7 +132,7 @@ const keyOf = (op: GithubOp): string => (op.op === 'inbox' ? `inbox:${op.state}`
 async function fetchOp(op: GithubOp): Promise<void> {
   const key = keyOf(op)
   set((st) => ({ loading: { ...st.loading, [key]: true } }))
-  const answer: Answer = window.sophon?.github ? await window.sophon.github(op) : { ok: false, error: 'GitHub is not available here' }
+  const answer: Answer = window.aries?.github ? await window.aries.github(op) : { ok: false, error: 'GitHub is not available here' }
   set((st) => {
     const data = { ...st.data, [key]: answer.ok || !st.data[key]?.ok || op.op === 'inbox' || op.op === 'view' ? answer : st.data[key] }
     if (!answer.ok && (op.op === 'act' || op.op === 'comment') && st.data[key]?.ok) {
@@ -663,7 +663,7 @@ function Actions({ repo, d, busy }: { repo: string; d: Detail; busy: boolean }) 
         <Outline label={t('Ask')} icon={<MessageSquare />} onClick={() => fixWithAgent(tf('About pull request {} ({}): ', d.url, d.title), localRoot(repo))} />
         <button
           type="button"
-          onClick={() => void window.sophon.openExternal(d.url)}
+          onClick={() => void window.aries.openExternal(d.url)}
           className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-accent"
         >
           <ExternalLink className="size-3.5" />
@@ -856,7 +856,7 @@ function Checks({ repo, d, checks }: { repo: string; d: Detail; checks: CheckRow
               <button
                 key={`${c.workflow}/${c.name}/${i}`}
                 type="button"
-                onClick={() => c.url && void window.sophon.openExternal(c.url)}
+                onClick={() => c.url && void window.aries.openExternal(c.url)}
                 className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent/60 [&+&]:border-t"
               >
                 <span className={cn('[&_svg]:size-[15px]', tone)}>{glyph}</span>

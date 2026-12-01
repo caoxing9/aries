@@ -4,13 +4,13 @@ import { issueBody, issueTitle, issueUrl } from './Feedback'
 
 describe('prompt links', () => {
   it('reads the text and the workspace, and nothing else', () => {
-    expect(parsePromptLink('sophon://prompt?text=Fix%20the%20bug&workspace=w1')).toEqual({ text: 'Fix the bug', workspace: 'w1' })
-    expect(parsePromptLink('sophon://prompt/?text=a+b')).toEqual({ text: 'a b' })
-    expect(parsePromptLink('sophon://prompts?text=x')).toBeNull()
-    expect(parsePromptLink('sophon://prompt?text=%20')).toBeNull()
-    expect(parsePromptLink('sophon://prompt?text=%E4%BD%A0%E5%A5%BD#x')).toEqual({ text: '你好' })
-    expect(parsePromptLink('sophon://prompt?text=%ZZ')).toBeNull()
-    expect(parsePromptLink('sophon://prompt?text=a%07b%0Ac')).toEqual({ text: 'ab\nc' })
+    expect(parsePromptLink('aries://prompt?text=Fix%20the%20bug&workspace=w1')).toEqual({ text: 'Fix the bug', workspace: 'w1' })
+    expect(parsePromptLink('aries://prompt/?text=a+b')).toEqual({ text: 'a b' })
+    expect(parsePromptLink('aries://prompts?text=x')).toBeNull()
+    expect(parsePromptLink('aries://prompt?text=%20')).toBeNull()
+    expect(parsePromptLink('aries://prompt?text=%E4%BD%A0%E5%A5%BD#x')).toEqual({ text: '你好' })
+    expect(parsePromptLink('aries://prompt?text=%ZZ')).toBeNull()
+    expect(parsePromptLink('aries://prompt?text=a%07b%0Ac')).toEqual({ text: 'ab\nc' })
   })
 
   it('writes one that reads back the same', () => {
@@ -41,7 +41,7 @@ describe('reporting an issue', () => {
     expect(body).toContain('## What happened\n\nPressed a link')
     expect(body).toContain('## Expected\n\n_None given_')
     expect(body).toContain('- Aries: 0.2.14')
-    expect(issueUrl('bug', r)).toMatch(/^https:\/\/github\.com\/caoxing9\/sophon\/issues\/new\?title=bug%3A%20Links%20do%20not%20open&body=.*&labels=bug$/)
+    expect(issueUrl('bug', r)).toMatch(/^https:\/\/github\.com\/caoxing9\/aries\/issues\/new\?title=bug%3A%20Links%20do%20not%20open&body=.*&labels=bug$/)
     expect(issueTitle('question', { title: '', what: 'It hangs\nmore', steps: '', expected: '' })).toBe('question: It hangs')
   })
 })

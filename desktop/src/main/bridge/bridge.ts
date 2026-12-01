@@ -1,4 +1,4 @@
-// Sophon's LAN bridge:
+// Aries's LAN bridge:
 // phones on the same network reach this Mac's service directly, and phones
 // away from it through the relay, without exposing the service.
 //
@@ -20,11 +20,11 @@ import { EventEmitter } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { WebSocketServer } from 'ws'
 import { advertise, stopAdvertising } from './bonjour'
-import { b64, type Frame, generateKey, type Receiver, respond, type Sender, unb64 } from '@sophon/bridge/channel'
+import { b64, type Frame, generateKey, type Receiver, respond, type Sender, unb64 } from '@aries/bridge/channel'
 import { discoverIn, relayTarget } from './config'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
 import * as folderScope from './folderScope'
-import { formatPairingLink, formatRelayOffer } from '@sophon/bridge/links'
+import { formatPairingLink, formatRelayOffer } from '@aries/bridge/links'
 import { deviceName, lanIp, tailscaleIp } from './net'
 import * as pictures from './pictures'
 import { eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
@@ -106,7 +106,7 @@ interface State {
 }
 
 const statePath = (): string => dataPath('bridge.json')
-const newRelayId = (): string => `srv_sophon_${simpleUuid()}`
+const newRelayId = (): string => `srv_aries_${simpleUuid()}`
 
 function key32(v: unknown): Uint8Array | null {
   if (typeof v !== 'string') return null
@@ -402,7 +402,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.syncPushes()
   }
 
-  /** A device's `sophon_push_register`: on, or off, the list; the answer names the gateway. */
+  /** A device's `aries_push_register`: on, or off, the list; the answer names the gateway. */
   private pushRegister(v: Record<string, unknown>, pairing: string, space: string | null): string {
     const s = (k: string) => str(v[k]) ?? ''
     const device = s('device')
@@ -425,7 +425,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       if (changed) this.syncPushes()
     }
     const gateway = this.gateway()
-    return JSON.stringify({ type: 'sophon_push_info', gateway: gateway?.endpoint ?? '', tls: gateway?.tls ?? false, id: PushRecord.load().spaceId(space) })
+    return JSON.stringify({ type: 'aries_push_info', gateway: gateway?.endpoint ?? '', tls: gateway?.tls ?? false, id: PushRecord.load().spaceId(space) })
   }
 
   // ------------------------------------------------------------- relay
@@ -562,12 +562,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const saidName = str(first.device)
     const said = saidName && saidName.trim() ? saidName : 'Unknown device'
     const pairing = str(first.token) ?? ''
-    if (first.type === 'sophon_pair_request') {
+    if (first.type === 'aries_pair_request') {
       const reply = await this.pair(said, sender, phone)
       phone.send(sender.seal(reply))
       return
     }
-    if (first.type !== 'sophon_bridge_auth' && first.type !== 'victor_bridge_auth') throw new Error('no pairing token')
+    if (first.type !== 'aries_bridge_auth' && first.type !== 'victor_bridge_auth') throw new Error('no pairing token')
     const who = this.authorize(pairing, said)
     if (!who) throw new Error('wrong pairing token')
     // A device asking how it reaches the bridge peer to peer is told
@@ -591,10 +591,10 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
 
   /** Asks the app whether `device` may pair, and answers the phone: a link with a token of its own, or a refusal. */
   private async pair(device: string, sender: Sender, phone: Socket): Promise<string> {
-    const refused = deniedText('sophon_pair_denied')
+    const refused = deniedText('aries_pair_denied')
     const code = sender.pairingCode()
     if (!code) return refused
-    if (this.asking) return deniedText('sophon_pair_denied', { busy: true })
+    if (this.asking) return deniedText('aries_pair_denied', { busy: true })
     this.asking = true
     const id = this.next++
     let answer: PairAnswer | null = null
@@ -629,7 +629,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const lan = await this.addrs()
     if (!lan) return refused
     const link = formatPairingLink({ addrs: lan, key: this.state.publicKey, token: d.token }, answer.relay, answer.name)
-    return JSON.stringify({ type: 'sophon_pair_ok', link })
+    return JSON.stringify({ type: 'aries_pair_ok', link })
   }
 
   /** Frames both ways between the phone and its space's service, until either side closes or it is cut off. */
@@ -722,7 +722,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'answered'
       }
     }
-    const marked = ['"images"', 'sophon_pictures_request', 'sophon_usage_request', 'sophon_push_register', 'sophon_github_request'].some((m) =>
+    const marked = ['"images"', 'aries_pictures_request', 'aries_usage_request', 'aries_push_register', 'aries_github_request'].some((m) =>
       text.includes(m),
     )
     if (!marked) return 'pass'
@@ -735,28 +735,28 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     if (!isObject(v)) return 'pass'
     const field = (k: string) => str(v[k]) ?? ''
     switch (v.type) {
-      case 'sophon_usage_request':
+      case 'aries_usage_request':
         // This computer's session-log statistics, for a phone (which has no logs).
         void localUsage().then(
-          (report) => toPhone(JSON.stringify({ type: 'sophon_usage', report })),
-          () => toPhone(JSON.stringify({ type: 'sophon_usage' })),
+          (report) => toPhone(JSON.stringify({ type: 'aries_usage', report })),
+          () => toPhone(JSON.stringify({ type: 'aries_usage' })),
         )
         return 'answered'
-      case 'sophon_github_request': {
+      case 'aries_github_request': {
         // GitHub with this computer's `gh`, for a device away from it.
         const key = field('key')
         void runGithub(v.request as GithubOp).then(
-          (data) => toPhone(JSON.stringify({ type: 'sophon_github', key, ok: true, data })),
-          (error: Error) => toPhone(JSON.stringify({ type: 'sophon_github', key, ok: false, error: error.message })),
+          (data) => toPhone(JSON.stringify({ type: 'aries_github', key, ok: true, data })),
+          (error: Error) => toPhone(JSON.stringify({ type: 'aries_github', key, ok: false, error: error.message })),
         )
         return 'answered'
       }
-      case 'sophon_push_register':
+      case 'aries_push_register':
         toPhone(this.pushRegister(v, pairing, space))
         return 'answered'
-      case 'sophon_pictures_request': {
+      case 'aries_pictures_request': {
         const [messageId, words, cwd] = [field('messageId'), field('text'), field('cwd')]
-        const answer = (list: string[]) => JSON.stringify({ type: 'sophon_pictures', messageId, text: words, pictures: list })
+        const answer = (list: string[]) => JSON.stringify({ type: 'aries_pictures', messageId, text: words, pictures: list })
         const kept = pictures.of(messageId, words)
         if (kept.length) toPhone(answer(kept))
         else void pictures.findInRecords(cwd, messageId, words).then((found) => toPhone(answer(found)), () => toPhone(answer([])))

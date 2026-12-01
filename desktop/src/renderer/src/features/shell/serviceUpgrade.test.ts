@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Agent } from '@sophon/core/model'
+import type { Agent } from '@aries/core/model'
 import { newerVersion, upgradeDue } from './serviceUpgrade'
 
 const agent = (patch: Partial<Agent>): Agent =>

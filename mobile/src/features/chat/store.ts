@@ -2,7 +2,7 @@
 // (desktop/src/renderer/src/features/conversation/store.ts): what waits in
 // each composer (pictures, files), the queue for a turn's end, slash
 // commands and `@` suggestions, sub-agents and background work. The rules
-// themselves are @sophon/core/conversation's.
+// themselves are @aries/core/conversation's.
 
 import { create } from 'zustand'
 import {
@@ -26,11 +26,11 @@ import {
   uniqueBy,
   uploadName,
   upsertSubagent,
-} from '@sophon/core/conversation'
-import { type Agent, isRunning } from '@sophon/core/model'
-import type { Session } from '@sophon/core/session'
-import { uuid } from '@sophon/core/session'
-import { applyLive, type Item, itemOf, settled } from '@sophon/core/timeline'
+} from '@aries/core/conversation'
+import { type Agent, isRunning } from '@aries/core/model'
+import type { Session } from '@aries/core/session'
+import { uuid } from '@aries/core/session'
+import { applyLive, type Item, itemOf, settled } from '@aries/core/timeline'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { keepPictures } from '@/lib/pictures'

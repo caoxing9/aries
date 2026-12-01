@@ -12,7 +12,7 @@ const repo = join(fileURLToPath(import.meta.url), '..', '..', '..')
 for (const lang of ['en', 'zh']) {
   const zh = lang === 'zh'
   const w = (en, cn) => (zh ? cn : en)
-  const t = await launch({ env: { SOPHON_LANG: lang } })
+  const t = await launch({ env: { ARIES_LANG: lang } })
   const { page } = t
   const main = page.locator('main')
   const step = (name) => console.log(`automations ${lang}: ${name}`)

@@ -1,18 +1,16 @@
 # Packaging the desktop app (electron-builder): `npm run dist`; a release
 # is `.github/workflows/release.yml`.
 #
-# This is Aries (once Sophon) for the Mac. It keeps the bundle id (`dev.sophon.app`) and
-# executable (`Contents/MacOS/Sophon`) of the Mac app before 0.2.106: an
-# installed one takes it as its next version from the release's
-# `latest.json`, and from then on it updates itself with electron-updater.
-# Its own data folder is `~/Library/Application Support/dev.sophon.desktop`
-# (the earlier `…/Sophon` is left alone); what both share is `~/.sophon`.
+# This is Aries for the Mac. The bundle id is the one the app has always
+# had, so an installed one updates itself to this one (electron-updater
+# checks the id and the signing team, not the bundle's name).
+# Its own data folder is `~/Library/Application Support/dev.aries.desktop`;
+# what it shares with the service is `~/.aries`.
 appId: dev.sophon.app
-# The bundle, its executable and the release files keep Sophon's name: the
-# installer, the Homebrew cask and the updaters find them by it. What people
-# read is Aries: the bundle's name and display name below, localized (so
-# Finder, the Dock and Launchpad show it whatever the folder is called).
-productName: Sophon
+# Aries.app, Contents/MacOS/Aries and the release files' names. The bundle's
+# name and display name are localized too (see extendInfo), so Finder, the
+# Dock and Launchpad say Aries in every language.
+productName: Aries
 copyright: Copyright © 2026 Aries contributors
 
 directories:
@@ -31,9 +29,6 @@ asar: true
 extraResources:
   - from: build/service
     to: service
-  # A Mac app before 0.2.106 reads the id here (see stage-service.sh).
-  - from: build/nsh
-    to: nsh
   # The name people read, in each language the bundle has (see extendInfo).
   - from: build/lproj/en.lproj
     to: en.lproj
@@ -44,14 +39,14 @@ extraResources:
 
 protocols:
   - name: Aries
-    schemes: [sophon]
+    schemes: [aries]
 
 mac:
   target:
     # The disk image to install from, the zip that updates download.
     - target: dmg
     - target: zip
-  artifactName: Sophon-${version}-mac-${arch}.${ext}
+  artifactName: Aries-${version}-mac-${arch}.${ext}
   icon: ../assets/app-icon/AppIcon.icns
   category: public.app-category.developer-tools
   minimumSystemVersion: "14.0"
@@ -72,16 +67,15 @@ mac:
     LSHasLocalizedDisplayName: true
     NSMicrophoneUsageDescription: Aries listens to the microphone only while you dictate.
     NSLocalNetworkUsageDescription: Aries lets your phone find this Mac on the local network, and finds other computers running Aries.
-    NSBonjourServices: [_sophon._tcp]
+    NSBonjourServices: [_aries._tcp]
 
 dmg:
   title: Aries ${version}
 
 # Where a packaged app looks for its updates (written into its
 # `app-update.yml`): the newest release, where the release workflow puts
-# `latest-mac.yml` and the zip beside the `latest.json` that Mac apps before
-# 0.2.106 read.
+# `latest-mac.yml` and the zip.
 publish:
   provider: generic
-  url: https://github.com/caoxing9/sophon/releases/latest/download
+  url: https://github.com/caoxing9/aries/releases/latest/download
   channel: latest

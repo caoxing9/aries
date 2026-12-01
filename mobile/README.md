@@ -1,10 +1,10 @@
-# Sophon for iPhone and Android (Expo)
+# Aries for iPhone and Android (Expo)
 
-The phone app: an Expo (React Native) client of `sophon-service`, reached
+The phone app: an Expo (React Native) client of `aries-service`, reached
 through the Mac app's LAN bridge or the relay. It shares the Mac app's
-logic through the npm workspace: `@sophon/core` (the service's model, the
+logic through the npm workspace: `@aries/core` (the service's model, the
 timeline and its folding, the sidebar's rules, the session, the strings)
-and `@sophon/bridge` (the encrypted channel, pairing links, reaching a
+and `@aries/bridge` (the encrypted channel, pairing links, reaching a
 host).
 
 ## Develop
@@ -20,7 +20,7 @@ npm run typecheck
 
 A computer to try it against, on a throwaway home: `node desktop/e2e/phone-host.mjs`
 (after `npm run build` in `desktop/`) writes its pairing link to
-`/tmp/sophon-phone-host.link`; `xcrun simctl openurl booted "$(cat /tmp/sophon-phone-host.link)"`
+`/tmp/aries-phone-host.link`; `xcrun simctl openurl booted "$(cat /tmp/aries-phone-host.link)"`
 pairs the Simulator with it.
 
 ## How it is written

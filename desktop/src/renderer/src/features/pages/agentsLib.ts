@@ -1,14 +1,14 @@
 // The Agents settings' rules: which agent an entry extends, whether it is on,
-// whether Sophon added it, its colour; another account's id and folder and
+// whether Aries added it, its colour; another account's id and folder and
 // its config patch; an endpoint's patch; the models a provider offers and
 // their order; versions.
 
-import type { Provider } from '@sophon/core/model'
+import type { Provider } from '@aries/core/model'
 import type { LocalModel } from '../../../../shared/models'
 
 type Json = Record<string, unknown>
 
-export const SOPHON_MARK = 'Added by Sophon'
+export const ARIES_MARK = 'Added by Aries'
 /** Providers the service has built in: their entries are never removed. */
 export const BUILTIN = ['claude', 'codex', 'antigravity', 'copilot', 'opencode', 'pi', 'omp']
 /** Families whose own model ids are `provider/model`. */
@@ -32,10 +32,10 @@ export function enabledOf(config: Json | null, p: Provider): boolean {
   return typeof on === 'boolean' ? on : p.enabled
 }
 
-/** An instance Sophon added: Sophon may remove it. */
-export function createdBySophon(config: Json | null, id: string): boolean {
+/** An instance Aries added: Aries may remove it. */
+export function createdByAries(config: Json | null, id: string): boolean {
   const e = entryOf(config, id)
-  return !BUILTIN.includes(id) && !!e && e.extends !== undefined && e.description === SOPHON_MARK
+  return !BUILTIN.includes(id) && !!e && e.extends !== undefined && e.description === ARIES_MARK
 }
 
 /** Claude Code on the user's own account: it must run natively. */
@@ -90,9 +90,9 @@ export function defaultDir(base: Base, slug: string): string {
     case 'codex':
       return `~/.codex-${slug}`
     case 'antigravity':
-      return `~/.sophon/providers/antigravity/${slug}`
+      return `~/.aries/providers/antigravity/${slug}`
     case 'gemini':
-      return `~/.sophon/providers/gemini/${slug}`
+      return `~/.aries/providers/gemini/${slug}`
   }
 }
 
@@ -122,7 +122,7 @@ export function agyPatch(id: string, label: string, dir: string, auth: AgyAuth, 
   const env: Json = { GEMINI_HOME: dir }
   if (auth === 'gemini-api-key' && key.trim()) env.GEMINI_API_KEY = key.trim()
   if (auth === 'agent-platform' && key.trim()) env.GOOGLE_API_KEY = key.trim()
-  const provider: Json = { extends: 'antigravity', label: label.trim(), description: SOPHON_MARK, env, authMethod: auth }
+  const provider: Json = { extends: 'antigravity', label: label.trim(), description: ARIES_MARK, env, authMethod: auth }
   if (project.trim() && (auth === 'oauth-business' || auth === 'agent-platform'))
     provider.gcp = { project: project.trim(), location: location.trim() || 'us-central1' }
   return { providers: { [id]: provider } }
@@ -175,7 +175,7 @@ export function accountIdAndDir(base: Base, name: string, taken: string[], confi
 }
 
 export const accountPatch = (id: string, base: Base, label: string, dir: string): Json => ({
-  providers: { [id]: { extends: base, label: label.trim(), description: SOPHON_MARK, env: { [HOME_VAR[base]]: dir } } },
+  providers: { [id]: { extends: base, label: label.trim(), description: ARIES_MARK, env: { [HOME_VAR[base]]: dir } } },
 })
 
 const shellQuote = (v: string): string => (/^[A-Za-z0-9/._\-~+]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`)
@@ -278,7 +278,7 @@ export function keyInstancePatch(id: string, k: KeyInstance): Json {
   }
   for (const [name, value] of k.extraEnv) env[name] = value
   const models = k.models.map(([mid, label], i) => (i === 0 ? { id: mid, label, isDefault: true } : { id: mid, label }))
-  const provider: Json = { extends: k.base, label: k.label.trim(), description: SOPHON_MARK, env, models }
+  const provider: Json = { extends: k.base, label: k.label.trim(), description: ARIES_MARK, env, models }
   if (k.base === 'claude') provider.disallowedTools = ['WebSearch']
   return { providers: { [id]: provider } }
 }
@@ -387,5 +387,5 @@ export function newer(installed: string, latest: string): boolean {
   return false
 }
 
-/** Sophon installs these two itself, on this Mac. */
+/** Aries installs these two itself, on this Mac. */
 export const installable = (provider: string): boolean => provider === 'claude' || provider === 'codex'

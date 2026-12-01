@@ -2,7 +2,7 @@
 // sessions to import, provider diagnostics), read leniently from the JSON
 // as `lib/model.ts` reads the rest.
 
-import { folderName, type Project, type Workspace } from '@sophon/core/model'
+import { folderName, type Project, type Workspace } from '@aries/core/model'
 import { describe as cadenceWords, intervalWords } from './cadence'
 
 type Json = Record<string, unknown>
@@ -222,7 +222,7 @@ export interface Plugin {
   version: string
   /** Installed from a git address, so it can be updated from there. */
   git: boolean
-  /** It comes with Sophon: there without being installed. */
+  /** It comes with Aries: there without being installed. */
   builtin: boolean
   /** An integration a plugin brought: that plugin's id. */
   from: string
@@ -341,7 +341,7 @@ export function pluginOf(v: unknown): Plugin | null {
   }
 }
 
-/** The ones that come with Sophon and were put away: they can come back. */
+/** The ones that come with Aries and were put away: they can come back. */
 export function awayOf(payload: unknown): { id: string; name: string; kind: Plugin['kind'] }[] {
   return list(payload, 'away')
     .map((a) => {
@@ -351,7 +351,7 @@ export function awayOf(payload: unknown): { id: string; name: string; kind: Plug
     .filter(present)
 }
 
-/** What a file someone handed on holds (a `.sophon`), as the service read it (`plugin/unpack`). */
+/** What a file someone handed on holds (a `.aries`), as the service read it (`plugin/unpack`). */
 export interface HandedFile {
   /** What it is installed by, once that is asked. */
   token: string
@@ -363,7 +363,7 @@ export interface HandedFile {
     description: string
     /** Its folder is in the file: installing puts it here. */
     included: boolean
-    /** One of its id is here already; and whether that one comes with Sophon. */
+    /** One of its id is here already; and whether that one comes with Aries. */
     here: boolean
     builtin: boolean
   }[]
@@ -521,8 +521,8 @@ export function importProjectsOf(payload: unknown): ImportProject[] {
 }
 
 /**
- * What is picked to begin with: the folders not yet in Sophon used in the
- * last two weeks; else all those not in Sophon; else all.
+ * What is picked to begin with: the folders not yet in Aries used in the
+ * last two weeks; else all those not in Aries; else all.
  */
 export function importDefaults(projects: ImportProject[], known: string[], now = Date.now()): Set<string> {
   const fresh = projects.filter((p) => !known.includes(p.path))

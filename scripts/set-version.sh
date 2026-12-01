@@ -9,7 +9,7 @@ case "$V" in refs/tags/*) V="${V#refs/tags/v}" ;; esac
 python3 - "$ROOT" "$V" <<'PY'
 import json, re, sys
 root, v = sys.argv[1], sys.argv[2]
-for manifest in ("crates/sophon-service/Cargo.toml",):
+for manifest in ("crates/aries-service/Cargo.toml",):
     p = f"{root}/{manifest}"
     s = open(p).read()
     s = re.sub(r'(?m)^version = "[^"]*"', f'version = "{v}"', s, count=1)
@@ -28,7 +28,7 @@ for key in ("", "desktop", "mobile"):
 open(p, "w").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
 p = f"{root}/Cargo.lock"
 s = open(p).read()
-s = re.sub(r'(?m)^(name = "sophon-service"\n)version = "[^"]*"', lambda m: m[1] + f'version = "{v}"', s)
+s = re.sub(r'(?m)^(name = "aries-service"\n)version = "[^"]*"', lambda m: m[1] + f'version = "{v}"', s)
 open(p, "w").write(s)
 PY
 echo "version $V"

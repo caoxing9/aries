@@ -1,11 +1,11 @@
-// GitHub, through the computer's `gh` (its own sign-in: Sophon keeps no
+// GitHub, through the computer's `gh` (its own sign-in: Aries keeps no
 // token). The service has no GitHub requests: the old phone asked the
-// computer's Sophon itself, with a bridge frame of its own, beside the
+// computer's Aries itself, with a bridge frame of its own, beside the
 // session's (`src/daemon/connection.rs`, answered in `src/daemon/bridge.rs`):
 //
-//   phone → computer  {"type":"sophon_github_request","key":"<op key>","request":<op>}
-//   computer → phone  {"type":"sophon_github","key":"<op key>","ok":true,"data":<answer>}
-//                     {"type":"sophon_github","key":"<op key>","ok":false,"error":"…"}
+//   phone → computer  {"type":"aries_github_request","key":"<op key>","request":<op>}
+//   computer → phone  {"type":"aries_github","key":"<op key>","ok":true,"data":<answer>}
+//                     {"type":"aries_github","key":"<op key>","ok":false,"error":"…"}
 //
 // `<op>` and `<answer>` are `src/github.rs`'s (`Op::to_json`, `run`), the Mac
 // app's `desktop/src/shared/github.ts` and `main/github.ts`. The phone's

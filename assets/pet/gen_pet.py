@@ -1,4 +1,4 @@
-"""Sophon's pet, drawn in pixels: the app's eclipse as a small creature (a
+"""Aries's pet, drawn in pixels: the app's eclipse as a small creature (a
 dark disc with a warm corona, two glowing eyes), in four moods the
 conversation shows above its composer.
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Turns on peer to peer's relay (iroh's) in sophon-relay on a server that
+# Turns on peer to peer's relay (iroh's) in aries-relay on a server that
 # runs it already (deploy.sh), with a Let's Encrypt certificate for the
 # server's IP address: no domain, no ICP filing.
 #
@@ -30,42 +30,42 @@ if [ ! -x dist/lego ]; then
   install -m 755 "$tmp/lego" dist/lego
   rm -rf "$tmp"
 fi
-scp "$@" dist/lego "$HOST:/tmp/sophon-relay-lego"
+scp "$@" dist/lego "$HOST:/tmp/aries-relay-lego"
 ssh "$@" "$HOST" "IP='$IP' sh -se" <<'SETUP'
   set -eu
-  sudo install -m 755 /tmp/sophon-relay-lego /usr/local/bin/lego && rm -f /tmp/sophon-relay-lego
+  sudo install -m 755 /tmp/aries-relay-lego /usr/local/bin/lego && rm -f /tmp/aries-relay-lego
   # Hands a new certificate to the service: into its own state directory
   # (it runs as a user of its own, which cannot read root's files).
-  sudo tee /usr/local/sbin/sophon-relay-cert-deploy >/dev/null <<HOOK
+  sudo tee /usr/local/sbin/aries-relay-cert-deploy >/dev/null <<HOOK
 #!/bin/sh
 set -eu
-dir=/var/lib/sophon-relay/tls
-owner=\$(stat -c %U:%G /var/lib/sophon-relay/.)
+dir=/var/lib/aries-relay/tls
+owner=\$(stat -c %U:%G /var/lib/aries-relay/.)
 install -d -m 700 -o "\${owner%:*}" -g "\${owner#*:}" "\$dir"
-install -m 644 -o "\${owner%:*}" -g "\${owner#*:}" /etc/sophon-relay/lego/certificates/$IP.crt "\$dir/cert.pem"
-install -m 600 -o "\${owner%:*}" -g "\${owner#*:}" /etc/sophon-relay/lego/certificates/$IP.key "\$dir/key.pem"
+install -m 644 -o "\${owner%:*}" -g "\${owner#*:}" /etc/aries-relay/lego/certificates/$IP.crt "\$dir/cert.pem"
+install -m 600 -o "\${owner%:*}" -g "\${owner#*:}" /etc/aries-relay/lego/certificates/$IP.key "\$dir/key.pem"
 HOOK
-  sudo chmod 755 /usr/local/sbin/sophon-relay-cert-deploy
+  sudo chmod 755 /usr/local/sbin/aries-relay-cert-deploy
   # Gets the certificate, or renews it when due; then hands it over.
-  sudo tee /usr/local/sbin/sophon-relay-cert >/dev/null <<CERT
+  sudo tee /usr/local/sbin/aries-relay-cert >/dev/null <<CERT
 #!/bin/sh
-exec /usr/local/bin/lego run --accept-tos --path /etc/sophon-relay/lego --domains $IP --http --profile shortlived --deploy-hook /usr/local/sbin/sophon-relay-cert-deploy "\$@"
+exec /usr/local/bin/lego run --accept-tos --path /etc/aries-relay/lego --domains $IP --http --profile shortlived --deploy-hook /usr/local/sbin/aries-relay-cert-deploy "\$@"
 CERT
-  sudo chmod 755 /usr/local/sbin/sophon-relay-cert
-  sudo install -d -m 700 /etc/sophon-relay
-  sudo /usr/local/sbin/sophon-relay-cert --no-random-sleep
-  sudo /usr/local/sbin/sophon-relay-cert-deploy
-  sudo tee /etc/systemd/system/sophon-relay-cert.service >/dev/null <<UNIT
+  sudo chmod 755 /usr/local/sbin/aries-relay-cert
+  sudo install -d -m 700 /etc/aries-relay
+  sudo /usr/local/sbin/aries-relay-cert --no-random-sleep
+  sudo /usr/local/sbin/aries-relay-cert-deploy
+  sudo tee /etc/systemd/system/aries-relay-cert.service >/dev/null <<UNIT
 [Unit]
-Description=Renew sophon-relay's peer to peer certificate when due
+Description=Renew aries-relay's peer to peer certificate when due
 After=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/sophon-relay-cert
+ExecStart=/usr/local/sbin/aries-relay-cert
 UNIT
-  sudo tee /etc/systemd/system/sophon-relay-cert.timer >/dev/null <<UNIT
+  sudo tee /etc/systemd/system/aries-relay-cert.timer >/dev/null <<UNIT
 [Unit]
-Description=Renew sophon-relay's peer to peer certificate when due
+Description=Renew aries-relay's peer to peer certificate when due
 [Timer]
 OnCalendar=*-*-* 04:00:00
 RandomizedDelaySec=1h
@@ -74,11 +74,11 @@ Persistent=true
 WantedBy=timers.target
 UNIT
   # The service's settings for peer to peer, kept beside the others.
-  touch /etc/sophon-relay.env && chmod 600 /etc/sophon-relay.env
-  sed -i '/^P2P_/d' /etc/sophon-relay.env
-  printf 'P2P_RELAY_URL=https://%s:3443\nP2P_TLS_CERT=/var/lib/sophon-relay/tls/cert.pem\nP2P_TLS_KEY=/var/lib/sophon-relay/tls/key.pem\n' "$IP" >> /etc/sophon-relay.env
+  touch /etc/aries-relay.env && chmod 600 /etc/aries-relay.env
+  sed -i '/^P2P_/d' /etc/aries-relay.env
+  printf 'P2P_RELAY_URL=https://%s:3443\nP2P_TLS_CERT=/var/lib/aries-relay/tls/cert.pem\nP2P_TLS_KEY=/var/lib/aries-relay/tls/key.pem\n' "$IP" >> /etc/aries-relay.env
   sudo systemctl daemon-reload
-  sudo systemctl enable --now sophon-relay-cert.timer
-  sudo systemctl restart sophon-relay
-  sleep 2; journalctl -u sophon-relay --no-pager -n 5 | grep -i "p2p relay" || true
+  sudo systemctl enable --now aries-relay-cert.timer
+  sudo systemctl restart aries-relay
+  sleep 2; journalctl -u aries-relay --no-pager -n 5 | grep -i "p2p relay" || true
 SETUP

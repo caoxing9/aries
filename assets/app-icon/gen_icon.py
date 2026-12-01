@@ -1,4 +1,4 @@
-"""Sophon's icon: a magic circle of stars, drawn in warm neon on near-black.
+"""Aries's icon: a magic circle of stars, drawn in warm neon on near-black.
 
 Two rings, between them a ring of runes that are code (`</> { } λ ⌘ 0 1`),
 inside them an eight-pointed star of one stroke ({8/3}: every third point,

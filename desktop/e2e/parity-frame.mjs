@@ -26,7 +26,7 @@ const check = (ok, what) => {
 async function pass(lang) {
   const zh = lang === 'zh'
   const T = (en, cn) => (zh ? cn : en)
-  const t = await launch({ env: { SOPHON_LANG: lang } })
+  const t = await launch({ env: { ARIES_LANG: lang } })
   const { page, app } = t
   const shot = (name) => t.shot(`parity-frame-${lang}-${name}`)
   const sidebar = page.getByTestId('sidebar')
@@ -195,7 +195,7 @@ async function pass(lang) {
     )
 
     // A prompt link: a draft in the open workspace, never sent.
-    await app.evaluate(({ app }) => app.emit('open-url', { preventDefault() {} }, 'sophon://prompt?text=Summarize%20the%20README&workspace=nope'))
+    await app.evaluate(({ app }) => app.emit('open-url', { preventDefault() {} }, 'aries://prompt?text=Summarize%20the%20README&workspace=nope'))
     await page.getByText(T('Opened a prompt link as a draft. Review it, then send', '已把提示词链接打开为草稿，请检查后再发送')).waitFor()
     // The draft's text comes into the editor a moment after the notice.
     let drafted = ''
@@ -213,7 +213,7 @@ async function pass(lang) {
 
     if (lang === 'en') {
       // Awake while an agent runs (one waits for a permission now), as the setting says; asleep once none does.
-      const awake = () => app.evaluate(() => globalThis.sophonAwake?.() ?? null)
+      const awake = () => app.evaluate(() => globalThis.ariesAwake?.() ?? null)
       const until = async (want) => {
         let now
         for (let i = 0; i < 60; i++) {

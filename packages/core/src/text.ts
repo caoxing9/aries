@@ -127,9 +127,9 @@ export function colorOf(ext: string): [string, string] {
   return ['#4a5260', '#a0a8b8']
 }
 
-/** A local file's address for the page: `sophon-file://local/<path>`. */
+/** A local file's address for the page: `aries-file://local/<path>`. */
 export function fileUrl(path: string): string {
-  return `sophon-file://local${path.split('/').map(encodeURIComponent).join('/')}`
+  return `aries-file://local${path.split('/').map(encodeURIComponent).join('/')}`
 }
 
 /** A file's kind, as its card says it: its icon's name, a tone and a word ("Spreadsheet · XLSX"). */

@@ -71,7 +71,7 @@ export function refuse(text: string, folder: string): string | null {
     const id = isObject(message) && message.requestId !== undefined ? message.requestId : null
     return JSON.stringify({ type: 'session', message: { type: 'rpc_error', payload: { requestId: id, error } } })
   }
-  // One of Sophon's own requests (`sophon_…`): no answer to wait on.
+  // One of Aries's own requests (`aries_…`): no answer to wait on.
   return JSON.stringify({ type: 'session', message: { type: 'rpc_error', payload: { error } } })
 }
 

@@ -158,9 +158,9 @@ function styleElement(id: string): HTMLStyleElement {
 export function applyLook(s: Settings): void {
   if (typeof document === 'undefined') return
   const theme = themeCss(s.colorTheme)
-  styleElement('sophon-theme').textContent = theme.css
+  styleElement('aries-theme').textContent = theme.css
   // A background of one's own decides light or dark while it is there.
-  window.sophon?.setAppearance?.(theme.scheme ?? s.appearance)
+  window.aries?.setAppearance?.(theme.scheme ?? s.appearance)
   const root = document.documentElement
   root.style.setProperty('--spacing', s.compact ? 'calc(0.25rem * 0.82)' : '')
   if (!s.compact) root.style.removeProperty('--spacing')
@@ -188,7 +188,7 @@ function fromFile(v: Record<string, unknown>): Partial<Settings> {
 let fileRead = false
 
 function startLook(): void {
-  if (typeof window === 'undefined' || !window.sophon) return
+  if (typeof window === 'undefined' || !window.aries) return
   // After the shell's own start, which sets the appearance too.
   setTimeout(() => applyLook(useSettings.getState()), 0)
   useSettings.subscribe((s, before) => {
@@ -201,13 +201,13 @@ function startLook(): void {
       // After every other listener (the shell sets the appearance too).
       queueMicrotask(() => applyLook(useSettings.getState()))
     if (fileRead && FILE_KEYS.some((k) => s[k] !== before[k])) {
-      void window.sophon.settings?.writeFile(
+      void window.aries.settings?.writeFile(
         Object.fromEntries(FILE_KEYS.map((k) => [k, (k === 'fontSize' && s.fontSize === 14) || s[k] === '' ? null : s[k]])),
       )
     }
   })
   // What the file says, read once as the app starts, wins.
-  void window.sophon.settings
+  void window.aries.settings
     ?.file()
     .then((v) => {
       const patch = fromFile(v)

@@ -50,7 +50,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - run: npm ci -w sophon-mobile
+      - run: npm ci -w aries-mobile
       # The Expo app (mobile/): its native project from app.config.ts, built
       # for release. The version code, which has to go up for an APK to
       # install over the last, is this workflow's run, counted from above
@@ -74,7 +74,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          OUT="build/Sophon-$(../scripts/version.sh)-$(git rev-parse --short HEAD)-android.apk"
+          OUT="build/Aries-$(../scripts/version.sh)-$(git rev-parse --short HEAD)-android.apk"
           if [ "$HAS_KEYSTORE" = true ]; then
             echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.jks"
             APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner"
@@ -84,5 +84,5 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Sophon-android
+          name: Aries-android
           path: mobile/build/*.apk

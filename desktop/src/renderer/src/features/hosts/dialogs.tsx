@@ -69,13 +69,13 @@ export function PairingRequestDialog() {
   )
 }
 
-/** The computers running Sophon on this network: paired ones connected to, others asked to pair. */
+/** The computers running Aries on this network: paired ones connected to, others asked to pair. */
 function NearbyList({ onConnected }: { onConnected: () => void }) {
   const [nearby, setNearby] = useState<NearbyComputer[] | null>(null)
   const [searching, setSearching] = useState(false)
   const search = () => {
     setSearching(true)
-    void window.sophon.hosts
+    void window.aries.hosts
       .nearby()
       .then(setNearby)
       .finally(() => setSearching(false))
@@ -102,7 +102,7 @@ function NearbyList({ onConnected }: { onConnected: () => void }) {
               key={c.key}
               type="button"
               onClick={() => {
-                void window.sophon.hosts.pairNearby(c)
+                void window.aries.hosts.pairNearby(c)
                 if (c.hostId) onConnected()
               }}
               className="flex h-[52px] w-full items-center gap-3 px-4 text-left hover:bg-accent/60 [&+&]:border-t"
@@ -134,7 +134,7 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
   if (pairing) {
     const close = () => {
-      void window.sophon.hosts.cancelPairNearby()
+      void window.aries.hosts.cancelPairNearby()
       useHosts.setState({ pairing: null })
       if (!pairing.error) onOpenChange(false)
     }
@@ -161,7 +161,7 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
   const connect = () => {
     if (!url.trim()) return
-    void window.sophon.hosts.add(name, url, password)
+    void window.aries.hosts.add(name, url, password)
     onOpenChange(false)
   }
   return (

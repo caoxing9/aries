@@ -4,7 +4,7 @@
 // through the service and read back from its answers.
 
 import { create } from 'zustand'
-import type { Project } from '@sophon/core/model'
+import type { Project } from '@aries/core/model'
 import { t, tf } from '@/i18n'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
 import { type Diagnostic, parseDiagnostic } from './records'
@@ -32,7 +32,7 @@ interface PagesState {
   signIns: Record<string, SignIn>
   /** A local CLI's update, by the program the service runs: how it was installed, its newest version, an update under way or failed. */
   agentUpdates: Record<string, AgentUpdate>
-  /** Installing an agent Sophon installs itself (Claude Code, Codex), by provider. */
+  /** Installing an agent Aries installs itself (Claude Code, Codex), by provider. */
   agentInstalls: Record<string, { running: boolean; error?: string }>
 }
 
@@ -165,7 +165,7 @@ export async function signIn(provider: string, device = false): Promise<void> {
     if (url) {
       const code = str('authUrl') ? undefined : str('userCode')
       setSignIn(provider, { step: 'open', url, code, paste, codeLogin: p.codeLogin === true })
-      if (!code) void window.sophon.openExternal(url)
+      if (!code) void window.aries.openExternal(url)
     } else if (paste) {
       setSignIn(provider, { step: 'verifying' })
     } else {
@@ -221,19 +221,19 @@ export async function signOut(provider: string): Promise<void> {
 /** Whether the computer connected to is this Mac (a space of it). */
 function onThisMac(): boolean {
   const conn = useApp.getState().conn
-  return conn.status === 'open' && !!window.sophon?.settings && localHost
+  return conn.status === 'open' && !!window.aries?.settings && localHost
 }
 let localHost = true
-if (typeof window !== 'undefined' && window.sophon?.hosts) {
+if (typeof window !== 'undefined' && window.aries?.hosts) {
   const check = () =>
-    void window.sophon.hosts
+    void window.aries.hosts
       .state()
       .then((st) => {
         localHost = !st.current || st.spaces.some((x) => x.id === st.current)
       })
       .catch(() => {})
   check()
-  window.sophon.hosts.onEvent((e) => e.type === 'hosts' && check())
+  window.aries.hosts.onEvent((e) => e.type === 'hosts' && check())
 }
 export const isThisMac = (): boolean => onThisMac()
 
@@ -242,7 +242,7 @@ export async function loadAgentUpdate(path: string): Promise<void> {
   if (!onThisMac() || usePages.getState().agentUpdates[path]) return
   set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { command: null, install: false, latest: null, updating: false } } }))
   try {
-    const a = await window.sophon.settings.agentCli(path)
+    const a = await window.aries.settings.agentCli(path)
     set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { ...st.agentUpdates[path], command: a.command, install: !!a.install, latest: a.latest } } }))
   } catch {
     // nothing to offer
@@ -255,7 +255,7 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
   if (!now?.install || now.updating) return
   const put = (patch: Partial<AgentUpdate>) => set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { ...st.agentUpdates[path], ...patch } } }))
   put({ updating: true, error: undefined })
-  const r = await window.sophon.settings.updateAgent(path)
+  const r = await window.aries.settings.updateAgent(path)
   put(r.ok ? { updating: false, latest: null } : { updating: false, error: r.error })
   if (r.ok) refreshProviders(providers)
 }
@@ -264,7 +264,7 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
 export async function installAgent(provider: string): Promise<void> {
   if (usePages.getState().agentInstalls[provider]?.running) return
   set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: true } } }))
-  const r = await window.sophon.settings.installAgent(provider)
+  const r = await window.aries.settings.installAgent(provider)
   set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: r.ok ? { running: false } : { running: false, error: r.error } } }))
   if (r.ok) refreshProviders([provider])
 }
@@ -286,7 +286,7 @@ async function useBundledClis(): Promise<void> {
     if (!p) continue
     const unavailable = p.enabled && p.status === 'unavailable'
     const command = configAt(config, `/providers/${id}/command`)
-    const found = await window.sophon.settings.cliPatch(id, unavailable, command).catch(() => null)
+    const found = await window.aries.settings.cliPatch(id, unavailable, command).catch(() => null)
     if (!found) continue
     const key = JSON.stringify(found.patch)
     if (bundledSent.has(key)) continue

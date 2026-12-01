@@ -1,29 +1,29 @@
 // What the composer does besides typing:
-// Claude Code's interactive commands done Sophon's way, another
+// Claude Code's interactive commands done Aries's way, another
 // conversation's words for a message that mentions it, Escape (stop, hold
 // the queue, take it back, take the last message back), a queued message
 // edited or sent now, dictation, and the keyboard to the composer on
 // screen.
 
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@sophon/core/model'
-import type { Item } from '@sophon/core/timeline'
+import { type Agent, isRunning } from '@aries/core/model'
+import type { Item } from '@aries/core/timeline'
 import { useRegistry } from '@/lib/registry'
 import { client, draftAgent, notify, setDraft, showPage, stopAgent, useApp } from '@/store/app'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { openFile } from '../terminal/files'
 import { createTerminal, sendInput, useTerminals } from '../terminal/terminals'
 import { attachmentsOf, deliver, holdQueue, putAttachments, rewind, useConversation } from '../conversation/store'
-import type { Queued } from '@sophon/core/conversation'
+import type { Queued } from '@aries/core/conversation'
 import { onThisMac, useComposerUi } from './attach'
 import { CONVERSATION, isImageName, type Part, prependPartsSpec, segments, setTextSpec } from './doc'
 import { edit, stateOf, viewOf } from './editor'
 import { OPEN_MODE_MENU, OPEN_MODEL_PICKER } from './ModelPicker'
-import { type Native, terminalLine } from '@sophon/core/slash'
+import { type Native, terminalLine } from '@aries/core/slash'
 import { openMcp } from './Mcp'
 
 // ---------------------------------------------------------------------------
-// Commands Sophon does itself
+// Commands Aries does itself
 
 /** `/status`: the computer, its service, and the agent's model and mode. */
 function statusWords(agent: Agent | undefined, draft?: { provider: string; model?: string; modeId?: string }): string {
@@ -40,7 +40,7 @@ function runCommand(id: string): void {
     ?.run()
 }
 
-/** Runs one of Claude Code's interactive commands Sophon's way. */
+/** Runs one of Claude Code's interactive commands Aries's way. */
 export async function runNative(
   n: Native,
   agent: Agent | undefined,
@@ -94,9 +94,9 @@ export async function runNative(
     case 'terminal': {
       const workspace = agent?.workspaceId ? useApp.getState().workspaces[agent.workspaceId] : undefined
       // This Mac's: a Terminal window in the project. Another computer's: a terminal of its service.
-      if (onThisMac() && window.sophon.composer) {
+      if (onThisMac() && window.aries.composer) {
         if (!cwd) notify(t('Open a workspace to run it in a terminal'))
-        else void window.sophon.composer.runInTerminal(cwd, n.command)
+        else void window.aries.composer.runInTerminal(cwd, n.command)
         return
       }
       if (!workspace) {

@@ -23,4 +23,4 @@ export const openUpdate = (): void => openDialog({ kind: 'update' })
 export const openChooseFolder = (onPick: (path: string) => void): void => openDialog({ kind: 'chooseFolder', onPick })
 
 // The e2e opens the dialogs no button of this area leads to (an update) by this.
-if (typeof window !== 'undefined') Object.assign(window, { sophonDialogs: { open: openDialog, close: closeDialog } })
+if (typeof window !== 'undefined') Object.assign(window, { ariesDialogs: { open: openDialog, close: closeDialog } })

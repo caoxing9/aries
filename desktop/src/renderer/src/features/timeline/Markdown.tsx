@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm'
 import type { BundledLanguage, HighlighterGeneric, BundledTheme } from 'shiki'
 import { cn } from '@/lib/utils'
 import { openPath, openWebLink, previewPath, statPaths, useTimelineUi } from './store'
-import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@sophon/core/text'
+import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 
 // One highlighter for the app, loaded on first use; a language is loaded
 // the first time a block in it is shown.
@@ -147,7 +147,7 @@ export function pressLink(href: string, cmd: boolean): void {
     else previewPath(path)
   }
   else if (/^https?:\/\//.test(url)) openWebLink(url, cmd)
-  else if (!url.startsWith('#') && url.includes(':')) void window.sophon.openExternal(url)
+  else if (!url.startsWith('#') && url.includes(':')) void window.aries.openExternal(url)
 }
 
 const components: Components = {

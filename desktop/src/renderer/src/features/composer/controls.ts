@@ -7,7 +7,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { t } from '@/i18n'
-import { type Agent, type Feature, featuresOf, type Opt, type Provider } from '@sophon/core/model'
+import { type Agent, type Feature, featuresOf, type Opt, type Provider } from '@aries/core/model'
 import { client, type NewAgentChoice, notify, upsertAgent, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
 import type { LocalModel } from '../../../../shared/models'
@@ -47,7 +47,7 @@ export const useLocal = create<LocalState>(() => ({ models: {}, codexCatalog: nu
 
 /** Reads the agents' own model lists again (a provider switcher may have rewritten them). */
 export function loadLocalModels(): void {
-  const api = window.sophon?.composer
+  const api = window.aries?.composer
   if (!api) return
   for (const provider of ['claude', 'codex']) {
     api

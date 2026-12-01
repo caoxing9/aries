@@ -1,7 +1,7 @@
 // The hosts this app connects to: `hosts.json` in the data folder,
 // `{current, hosts: [{id, name, url, password}]}`. `current` is the one in use; none, this
 // Mac's first space. A host's `url` is an address (`ws://…`, `host:port`), a
-// pairing link (`sophon://pair?…`), or another space on this Mac
+// pairing link (`aries://pair?…`), or another space on this Mac
 // (`space:<its service home>`): switching spaces is
 // switching hosts.
 
@@ -9,7 +9,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
 
 export interface HostProfile {
   id: string
@@ -62,9 +62,9 @@ const isAddress = (text: string): boolean => {
 export function hostLabel(h: HostProfile): string {
   if (h.name.trim() && !isAddress(h.name)) return h.name.trim()
   const url = h.url.trim()
-  if (url.startsWith('sophon://pair?')) {
+  if (url.startsWith('aries://pair?')) {
     const lan = url
-      .slice('sophon://pair?'.length)
+      .slice('aries://pair?'.length)
       .split('&')
       .find((kv) => kv.startsWith('lan='))
       ?.slice(4)
@@ -142,9 +142,9 @@ export function portOf(home: string): number | null {
   return Number.isInteger(port) ? port : null
 }
 
-/** Whether the service of the space in `home` runs: the process its `sophon.pid` names is alive. */
+/** Whether the service of the space in `home` runs: the process its `aries.pid` names is alive. */
 export function running(home: string): boolean {
-  const v = readJson(join(home, 'sophon.pid'))
+  const v = readJson(join(home, 'aries.pid'))
   const pid = isObject(v) && typeof v.pid === 'number' ? v.pid : 0
   if (!pid) return false
   try {

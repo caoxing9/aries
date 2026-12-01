@@ -18,7 +18,7 @@
    actions. */
 @custom-variant hover (&:hover);
 
-/* Sophon Ivory & Clay. */
+/* Aries Ivory & Clay. */
 :root {
   --radius: 8px;
   --background: #faf9f5;
@@ -282,7 +282,7 @@ html.vibrant body {
   padding-right: calc(24px + var(--sb, 0px) + clamp(0px, calc(20px - (100% - var(--sb, 0px) - 868px) / 2), 20px));
 }
 
-/* The mark cast while Sophon loads (features/shell/Mark.tsx): the rings turn,
+/* The mark cast while Aries loads (features/shell/Mark.tsx): the rings turn,
  * the runes turn back, the star is drawn in one stroke (8 chords of 2·300·sin 67.5°),
  * held, and let go. Still where motion is reduced. */
 .mark-cast .mark-turn,

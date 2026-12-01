@@ -64,7 +64,7 @@ describe('alertsBetween', () => {
 describe('notificationText', () => {
   it('words each kind', () => {
     const a = agent()
-    expect(notificationText({ kind: 'finished', agent: a }, 'sophon')).toEqual({ title: 'Fix the tests', body: 'Finished · sophon' })
+    expect(notificationText({ kind: 'finished', agent: a }, 'aries')).toEqual({ title: 'Fix the tests', body: 'Finished · aries' })
     expect(notificationText({ kind: 'needs-you', agent: a, permission: permission({ kind: 'question' }) }).body).toBe(
       'Has a question for you',
     )

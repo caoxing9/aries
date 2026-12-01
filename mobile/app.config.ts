@@ -1,17 +1,16 @@
-// Sophon for iPhone and Android. The bundle id and URL scheme are the
-// earlier phone app's, so an installed one takes this as an update and
-// `sophon://` pairing links keep working.
+// Aries for iPhone and Android. The bundle id is the one the phone app has
+// always had, so an installed one takes this as an update.
 import type { ExpoConfig } from 'expo/config'
 
 import pkg from './package.json'
 
 const config: ExpoConfig = {
   name: 'Aries',
-  slug: 'sophon',
+  slug: 'aries',
   version: pkg.version,
   orientation: 'portrait',
   icon: './assets/icon.png',
-  scheme: 'sophon',
+  scheme: 'aries',
   userInterfaceStyle: 'automatic',
   ios: {
     bundleIdentifier: 'dev.sophon.app',
@@ -21,7 +20,7 @@ const config: ExpoConfig = {
     infoPlist: {
       NSCameraUsageDescription: 'Aries uses the camera to scan the pairing QR code your computer shows.',
       NSLocalNetworkUsageDescription: 'Aries finds and connects to the computers your agents run on over the local network.',
-      NSBonjourServices: ['_sophon._tcp'],
+      NSBonjourServices: ['_aries._tcp'],
       NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
       UIFileSharingEnabled: true,
       LSSupportsOpeningDocumentsInPlace: true,

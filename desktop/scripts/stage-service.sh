@@ -1,5 +1,5 @@
 #!/bin/sh
-# Puts the release `sophon-service`, and the plugins that come with it,
+# Puts the release `aries-service`, and the plugins that come with it,
 # into build/service/: electron-builder carries that folder into the app as
 # Contents/Resources/service/, where the main process looks first and the
 # service finds its plugins beside itself. No Node is carried: the service
@@ -8,7 +8,7 @@
 #   scripts/stage-service.sh              # this Mac's architecture
 #   scripts/stage-service.sh --universal  # arm64 and x86_64 in one binary
 #
-# SOPHON_SERVICE_BIN=path/to/sophon-service uses a build made elsewhere.
+# ARIES_SERVICE_BIN=path/to/aries-service uses a build made elsewhere.
 set -eu
 DESKTOP="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$DESKTOP/.." && pwd)"
@@ -18,42 +18,30 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 rm -rf "$DEST"
 mkdir -p "$DEST"
 
-if [ -n "${SOPHON_SERVICE_BIN:-}" ]; then
-    install -m 755 "$SOPHON_SERVICE_BIN" "$DEST/sophon-service"
+if [ -n "${ARIES_SERVICE_BIN:-}" ]; then
+    install -m 755 "$ARIES_SERVICE_BIN" "$DEST/aries-service"
 elif [ "${1:-}" = "--universal" ]; then
     for triple in aarch64-apple-darwin x86_64-apple-darwin; do
-        cargo build --locked --release --manifest-path "$ROOT/Cargo.toml" -p sophon-service --target "$triple"
+        cargo build --locked --release --manifest-path "$ROOT/Cargo.toml" -p aries-service --target "$triple"
     done
-    lipo -create -output "$DEST/sophon-service" \
-        "$TARGET_DIR/aarch64-apple-darwin/release/sophon-service" \
-        "$TARGET_DIR/x86_64-apple-darwin/release/sophon-service"
-    chmod 755 "$DEST/sophon-service"
+    lipo -create -output "$DEST/aries-service" \
+        "$TARGET_DIR/aarch64-apple-darwin/release/aries-service" \
+        "$TARGET_DIR/x86_64-apple-darwin/release/aries-service"
+    chmod 755 "$DEST/aries-service"
 else
-    cargo build --locked --release --manifest-path "$ROOT/Cargo.toml" -p sophon-service
-    install -m 755 "$TARGET_DIR/release/sophon-service" "$DEST/sophon-service"
+    cargo build --locked --release --manifest-path "$ROOT/Cargo.toml" -p aries-service
+    install -m 755 "$TARGET_DIR/release/aries-service" "$DEST/aries-service"
 fi
 
-# The integrations and plugins that come with Sophon: a folder is one by
+# The integrations and plugins that come with Aries: a folder is one by
 # the manifest in it.
 mkdir -p "$DEST/plugins"
 for plugin in "$ROOT"/plugins/*/; do
-    [ -f "$plugin/.sophon-plugin/integration.json" ] || [ -f "$plugin/.sophon-plugin/plugin.json" ] || continue
+    [ -f "$plugin/.aries-plugin/integration.json" ] || [ -f "$plugin/.aries-plugin/plugin.json" ] || continue
     cp -Rp "$plugin" "$DEST/plugins/$(basename "$plugin")"
 done
 find "$DEST/plugins" -name '__pycache__' -prune -exec rm -rf {} +
 find "$DEST/plugins" -name 'test_*' -delete
 
-# What the updater of a Mac app before 0.2.106 reads to take this app as
-# its next version: Contents/Resources/nsh/app.json (that app's own path for
-# it), the same id, so an installed one moves itself over to this one.
-OLD_DIR="$(dirname "$DEST")/nsh"
-mkdir -p "$OLD_DIR"
-python3 - "$ROOT/package.json" "$OLD_DIR/app.json" <<'PY2'
-import json, sys
-version = json.load(open(sys.argv[1]))["version"]
-info = {"name": "Sophon", "id": "dev.sophon.app", "version": version, "schemes": ["sophon"]}
-open(sys.argv[2], "w").write(json.dumps(info, separators=(",", ":")))
-PY2
-
-"$DEST/sophon-service" --version >/dev/null
-echo "staged $("$DEST/sophon-service" --version) ($(lipo -archs "$DEST/sophon-service" 2>/dev/null || uname -m)) and $(ls "$DEST/plugins" | wc -l | tr -d ' ') plugins in $DEST"
+"$DEST/aries-service" --version >/dev/null
+echo "staged $("$DEST/aries-service" --version) ($(lipo -archs "$DEST/aries-service" 2>/dev/null || uname -m)) and $(ls "$DEST/plugins" | wc -l | tr -d ' ') plugins in $DEST"

@@ -18,7 +18,7 @@ export const recorded: SystemNotification[] = []
 
 function show({ title, body, agentId, tag, silent }: SystemNotification): void {
   if (typeof title !== 'string') return
-  if (process.env.SOPHON_E2E) {
+  if (process.env.ARIES_E2E) {
     recorded.push({ title, body, agentId, tag })
     return
   }
@@ -44,7 +44,7 @@ export function openFromNotification(agentId?: string): void {
 }
 
 export function setUpNotifications(): void {
-  if (process.env.SOPHON_E2E) Object.assign(globalThis, { sophonE2E: { notifications: recorded, openFromNotification } })
+  if (process.env.ARIES_E2E) Object.assign(globalThis, { ariesE2E: { notifications: recorded, openFromNotification } })
   ipcMain.handle('notify:show', (_event, notification: SystemNotification) => show(notification))
   ipcMain.on('app:badge', (_event, count: unknown) => {
     const n = typeof count === 'number' && Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0

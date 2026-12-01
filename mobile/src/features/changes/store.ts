@@ -5,7 +5,7 @@
 
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import type { ServiceClient } from '@sophon/core/client'
+import type { ServiceClient } from '@aries/core/client'
 import { session, useActive } from '@/lib/app'
 import { type DiffFile, diffSetOf } from './diff'
 

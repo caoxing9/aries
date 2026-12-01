@@ -172,14 +172,14 @@ function General() {
               onChange={(linkOpen) => updateSettings({ linkOpen })}
               options={[
                 { id: 'ask', label: t('Ask') },
-                { id: 'sophon', label: t('In Aries') },
+                { id: 'aries', label: t('In Aries') },
                 { id: 'system', label: t('Default browser') },
               ]}
             />
           </SRow>
         </SCard>
       </SSection>
-      {window.sophon?.platform === 'darwin' && (
+      {window.aries?.platform === 'darwin' && (
         <SSection title={t('Dictation')}>
           <DictationCard />
         </SSection>
@@ -298,7 +298,7 @@ function Notifications() {
           </Button>
         )}
         {permission === 'denied' && (
-          <Button size="sm" variant="outline" onClick={() => void window.sophon.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')}>
+          <Button size="sm" variant="outline" onClick={() => void window.aries.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')}>
             {t('Open System Settings')}
           </Button>
         )}
@@ -332,16 +332,16 @@ function Notifications() {
   )
 }
 
-/** The running version and a check for a newer one now: Sophon looks every hour by itself. */
+/** The running version and a check for a newer one now: Aries looks every hour by itself. */
 function Updates() {
   const [state, setState] = useState<UpdateState | null>(null)
   const [version, setVersion] = useState('')
   const [checked, setChecked] = useState<string | null>(null)
   useEffect(() => {
-    const u = window.sophon?.updates
+    const u = window.aries?.updates
     if (!u) return
     void u.state().then(setState)
-    void window.sophon.appInfo().then((i) => setVersion(i.version))
+    void window.aries.appInfo().then((i) => setVersion(i.version))
     return u.onState((next) => {
       setState((before) => {
         if (before?.status === 'checking' && next.status === 'idle') setChecked('ok')
@@ -370,7 +370,7 @@ function Updates() {
     <SSection title={t('Updates')}>
       <SCard>
         <SRow title={tf('Aries {}', version)} hint={hint}>
-          <Button size="sm" variant="outline" disabled={checking || state.status !== 'idle'} onClick={() => void window.sophon.updates.check()}>
+          <Button size="sm" variant="outline" disabled={checking || state.status !== 'idle'} onClick={() => void window.aries.updates.check()}>
             <RotateCw />
             {t('Check for updates')}
           </Button>
@@ -477,7 +477,7 @@ function Appearance() {
       <SSectionAbout title={t('Settings file')} about={t('fontFamily, monoFontFamily, fontSize and compact can be set there too; Aries reads it when it starts')}>
         <SCard>
           <SRow title={t('settings.json')} hint={t("In Aries's folder")}>
-            <Button size="sm" variant="outline" onClick={() => void window.sophon.settings.openFile()}>
+            <Button size="sm" variant="outline" onClick={() => void window.aries.settings.openFile()}>
               {t('Open settings.json')}
             </Button>
           </SRow>
@@ -635,7 +635,7 @@ function FontsDialog({ mono, onClose }: { mono: boolean; onClose: () => void }) 
 
 /** The font families installed here, the fixed-width ones for code. */
 async function installedFonts(mono: boolean): Promise<string[]> {
-  let all = await (window.sophon.settings?.fonts() ?? Promise.resolve([])).catch(() => [])
+  let all = await (window.aries.settings?.fonts() ?? Promise.resolve([])).catch(() => [])
   if (!all.length) all = await fontFamilies().catch(() => [])
   return all.filter((f) => !mono || f.fixed || isFixedWidth(f.name)).map((f) => f.name)
 }
@@ -750,7 +750,7 @@ const size = (bytes: number): string => (bytes >= 1_048_576 ? `${(bytes / 1_048_
 
 function Maintenance() {
   const [pictures, setPictures] = useState<{ count: number; bytes: number } | null>(null)
-  const read = () => void window.sophon.settings?.storage().then(setPictures)
+  const read = () => void window.aries.settings?.storage().then(setPictures)
   useEffect(read, [])
   return (
     <>
@@ -760,7 +760,7 @@ function Maintenance() {
             title={t('Sent pictures')}
             hint={!pictures || pictures.count === 0 ? t('Nothing kept yet') : tf('{} messages · {} on this device', pictures.count, size(pictures.bytes))}
           >
-            <Button size="sm" variant="outline" onClick={() => void window.sophon.settings.clearPictures().then(read)}>
+            <Button size="sm" variant="outline" onClick={() => void window.aries.settings.clearPictures().then(read)}>
               {t('Clear')}
             </Button>
           </SRow>
@@ -776,7 +776,7 @@ function Maintenance() {
               size="sm"
               variant="outline"
               onClick={() =>
-                void window.sophon
+                void window.aries
                   .copyDiagnostics()
                   .then(() => notify(t('Diagnostics copied: paste them where you report the problem')))
                   .catch(() => {})
@@ -787,7 +787,7 @@ function Maintenance() {
             </Button>
           </SRow>
           <SRow title={t('Logs')} hint={t("The service's log, service.log, in its folder")}>
-            <Button size="sm" variant="outline" onClick={() => void window.sophon.settings.openLogs()}>
+            <Button size="sm" variant="outline" onClick={() => void window.aries.settings.openLogs()}>
               <FolderOpen />
               {t('Show in Finder')}
             </Button>

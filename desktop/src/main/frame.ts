@@ -1,14 +1,14 @@
 // What the main process does for the whole app:
 //
-// - its own log: `~/.sophon/sophon.log` (the one before
-//   it, `sophon.log.1`), the app's lines at info and above and the page's
-//   errors, keys and tokens blanked; a Sophon opened from the Finder has no
+// - its own log: `~/.aries/aries.log` (the one before
+//   it, `aries.log.1`), the app's lines at info and above and the page's
+//   errors, keys and tokens blanked; a Aries opened from the Finder has no
 //   terminal, so without it what went wrong was said to nobody.
 // - keeping the Mac awake while its agents work: idle
 //   sleep held off, and the display too when asked.
 // - text as it was typed: no smart quotes,
 //   dashes, full stops or capitals put in by macOS.
-// - reporting an issue: filed by Sophon's relay, which
+// - reporting an issue: filed by Aries's relay, which
 //   holds the token, so no GitHub account is needed.
 // - ⌘Q asks twice: the first press shows a hint.
 
@@ -23,10 +23,10 @@ import { redact } from './logtail'
 // ---------------------------------------------------------------------------
 // The log
 
-/** Past this, the log moves to `sophon.log.1` and starts again. */
+/** Past this, the log moves to `aries.log.1` and starts again. */
 const MAX_BYTES = 1024 * 1024
 
-export const appLogPath = (): string => join(dataDir(), 'sophon.log')
+export const appLogPath = (): string => join(dataDir(), 'aries.log')
 
 function stamp(): string {
   const d = new Date()
@@ -111,7 +111,7 @@ function keepAsTyped(): void {
 // ---------------------------------------------------------------------------
 // Reporting an issue
 
-/** Sophon's relay, which files reports for people without a GitHub account (`relay/src/feedback.rs`). */
+/** Aries's relay, which files reports for people without a GitHub account (`relay/src/feedback.rs`). */
 const FILER = 'ws://47.119.154.134:8443/feedback'
 
 export interface IssueReport {
@@ -121,7 +121,7 @@ export interface IssueReport {
 }
 
 /** Files the issue through the relay: its page on GitHub, or why not (`NotConfigured`, `BadRequest`, `RateLimited`, `Unreachable`). */
-export function fileIssue(report: IssueReport, url = process.env.SOPHON_FEEDBACK_URL || FILER): Promise<{ ok: true; url: string } | { ok: false; reason: string }> {
+export function fileIssue(report: IssueReport, url = process.env.ARIES_FEEDBACK_URL || FILER): Promise<{ ok: true; url: string } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
     let done = false
     const finish = (result: { ok: true; url: string } | { ok: false; reason: string }) => {
@@ -171,5 +171,5 @@ export function setUpFrame(): void {
   })
   ipcMain.on('app:quit', () => app.quit())
   // For the e2e tests: whether the Mac is held awake now.
-  if (process.env.SOPHON_E2E) (globalThis as Record<string, unknown>).sophonAwake = awakeState
+  if (process.env.ARIES_E2E) (globalThis as Record<string, unknown>).ariesAwake = awakeState
 }

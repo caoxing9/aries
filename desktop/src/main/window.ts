@@ -105,7 +105,7 @@ export function createMainWindow(): BrowserWindow {
     // Under the e2e harness the window shows without taking the keyboard:
     // what the person at the Mac types meanwhile goes on going to their own
     // window, not into a test's (the tests type through the page).
-    if (process.env.SOPHON_E2E) showForTests(window)
+    if (process.env.ARIES_E2E) showForTests(window)
     else window.show()
     if (bounds.fullScreen) window.setFullScreen(true)
   })
@@ -147,7 +147,7 @@ export function createMainWindow(): BrowserWindow {
     prefs.nodeIntegration = false
     prefs.contextIsolation = true
     prefs.sandbox = true
-    if (!/^(https?|sophon-file|about|data):/.test(params.src)) params.src = 'about:blank'
+    if (!/^(https?|aries-file|about|data):/.test(params.src)) params.src = 'about:blank'
   })
   window.webContents.on('did-attach-webview', (_event, contents) => {
     contents.setWindowOpenHandler(({ url }) => {
@@ -197,11 +197,11 @@ export function createMainWindow(): BrowserWindow {
  * paints and its screenshots are real) without taking the keyboard, but
  * see-through and letting the pointer through, so it is neither seen nor
  * clicked into by accident (the tests drive the page itself, not the
- * screen). `SOPHON_E2E_VISIBLE=1` shows it, to watch a test.
+ * screen). `ARIES_E2E_VISIBLE=1` shows it, to watch a test.
  */
 function showForTests(window: BrowserWindow): void {
   window.showInactive()
-  if (process.env.SOPHON_E2E_VISIBLE) return
+  if (process.env.ARIES_E2E_VISIBLE) return
   window.setOpacity(0)
   window.setIgnoreMouseEvents(true)
 }
@@ -211,7 +211,7 @@ export function showMainWindow(): BrowserWindow {
   // A new one shows itself once it has something to show.
   if (!window) return createMainWindow()
   if (window.isMinimized()) window.restore()
-  if (process.env.SOPHON_E2E) {
+  if (process.env.ARIES_E2E) {
     showForTests(window)
     return window
   }

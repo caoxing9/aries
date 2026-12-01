@@ -3,7 +3,7 @@
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useEffect, useMemo } from 'react'
 import { ActivityIndicator, FlatList, View } from 'react-native'
-import { foldAs, rowKey } from '@sophon/core/fold'
+import { foldAs, rowKey } from '@aries/core/fold'
 import { RowView } from '@/features/chat/Rows'
 import { loadSubTimeline, useChat } from '@/features/chat/store'
 import { useApp } from '@/lib/app'

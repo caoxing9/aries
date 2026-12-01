@@ -50,8 +50,8 @@ git rev-parse -q --verify "refs/tags/v$NEXT" >/dev/null && { echo "v$NEXT is tag
 [ "$DIRECT" = 1 ] || git checkout --quiet -b "release-$NEXT"
 scripts/set-version.sh "$NEXT"
 # Cargo.lock names the crate's version too.
-cargo update --quiet --offline --package sophon 2>/dev/null || cargo check --quiet
-git add package.json package-lock.json desktop/package.json mobile/package.json crates/sophon-service/Cargo.toml Cargo.lock
+cargo update --quiet --offline --package aries 2>/dev/null || cargo check --quiet
+git add package.json package-lock.json desktop/package.json mobile/package.json crates/aries-service/Cargo.toml Cargo.lock
 git commit --quiet -m "chore(release): $NEXT"
 
 if [ "$DIRECT" = 0 ]; then

@@ -1,6 +1,6 @@
-# The Rust side of Sophon: the service each computer runs, and the push
+# The Rust side of Aries: the service each computer runs, and the push
 # notifications' shared part. The relay (relay/) is a workspace of its own;
 # the apps are TypeScript (desktop/, mobile/, packages/).
 [workspace]
 resolver = "3"
-members = ["crates/sophon-service", "crates/sophon-push"]
+members = ["crates/aries-service", "crates/aries-push"]

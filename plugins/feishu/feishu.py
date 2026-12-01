@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""飞书：Sophon 的集成。用你本人的飞书身份登录一次，之后自动化的脚本和
+"""飞书：Aries 的集成。用你本人的飞书身份登录一次，之后自动化的脚本和
 自动化里的 AI 可以通过它发消息：
 
-    sophon use feishu send --email someone@company.com --text "…"
-    sophon use feishu send --open-id ou_xxx --text "…"
-    sophon use feishu send --chat oc_xxx --text "…"
-    sophon use feishu find 名字            按名字在飞书里找同事：每行一个人的名字和 open_id
+    aries use feishu send --email someone@company.com --text "…"
+    aries use feishu send --open-id ou_xxx --text "…"
+    aries use feishu send --chat oc_xxx --text "…"
+    aries use feishu find 名字            按名字在飞书里找同事：每行一个人的名字和 open_id
 
-    feishu.py login    用你的飞书账号授权一次（Sophon 的插件页里点「授权」）
+    feishu.py login    用你的飞书账号授权一次（Aries 的插件页里点「授权」）
     feishu.py status   授权的是谁；还没有授权就失败
 
 凭据和令牌只留在这个插件自己的数据目录里。只用 Python 标准库。
@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-DATA = os.environ.get("SOPHON_PLUGIN_DATA") or os.path.expanduser("~/.sophon-feishu")
+DATA = os.environ.get("ARIES_PLUGIN_DATA") or os.path.expanduser("~/.aries-feishu")
 PORT = int(os.environ.get("FEISHU_REDIRECT_PORT") or 17635)
 REDIRECT = "http://127.0.0.1:%d/feishu/oauth" % PORT
 # 应用里要作为「用户身份权限」开通的权限。
@@ -89,11 +89,11 @@ def settings(complete=True):
     没有参数时用 login 存下的。"""
     config = load("config.json") or {}
     for name in ("app_id", "app_secret", "domain"):
-        value = (os.environ.get("SOPHON_PARAM_" + name.upper()) or "").strip()
+        value = (os.environ.get("ARIES_PARAM_" + name.upper()) or "").strip()
         if value:
             config[name] = value
     if complete and (not config.get("app_id") or not config.get("app_secret")):
-        raise Fail("还没有飞书应用的 App ID 和 App Secret：在 Sophon 的「集成」页里填写")
+        raise Fail("还没有飞书应用的 App ID 和 App Secret：在 Aries 的「集成」页里填写")
     return config
 
 
@@ -178,18 +178,18 @@ def signed_in():
     with Locked():
         user = load("user.json")
         if not user or not user.get("access_token"):
-            raise Fail("还没有授权：在 Sophon 的「集成」页里点「授权」")
+            raise Fail("还没有授权：在 Aries 的「集成」页里点「授权」")
         if user.get("expires_at", 0) - time.time() > 300:
             return user
         if not user.get("refresh_token"):
-            raise Fail("授权过期了：在 Sophon 的「集成」页里重新点「授权」")
+            raise Fail("授权过期了：在 Aries 的「集成」页里重新点「授权」")
         return exchange(config, {"grant_type": "refresh_token", "refresh_token": user["refresh_token"]}, user)
 
 
 # ---------------------------------------------------------------- login
 
 
-# 授权回调页：浏览器里只出现这一次。颜色跟 Sophon 的主题（theme.json）一致；
+# 授权回调页：浏览器里只出现这一次。颜色跟 Aries 的主题（theme.json）一致；
 # 成功时头像方块落下、对勾徽章弹出，倒数几秒后页面自己关（浏览器不让关就改口
 # 请人手动关）。样式和唯一的一段脚本都内联，脚本带 nonce，名字和错误信息一律
 # 转义后再放进去。
@@ -201,7 +201,7 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sophon · 飞书</title>
+<title>Aries · 飞书</title>
 <style>
 :root{color-scheme:light dark;--bg:#faf9f5;--card:#fdfcf9;--fg:#1f1e1d;--muted:#6b6960;--border:#e6e3d9;--tile:#f0eee6;--ok:#c96442;--bad:#b53333;--bad-soft:#f6dfdc}
 @media (prefers-color-scheme:dark){:root{--bg:#262624;--card:#2a2a27;--fg:#f5f4ee;--muted:#a6a39a;--border:#3a3a37;--tile:#30302e;--ok:#d97757;--bad:#e0705f;--bad-soft:#4a2420}}
@@ -265,7 +265,7 @@ def callback_page(user=None, error=None, nonce=""):
             '<div class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div></div></div>'
             % html.escape(name.strip()[:1].upper()),
             "__TITLE__": "飞书已连接",
-            "__MESSAGE__": "Sophon 现在可以用 <b>%s</b> 的身份发消息了。" % html.escape(name),
+            "__MESSAGE__": "Aries 现在可以用 <b>%s</b> 的身份发消息了。" % html.escape(name),
             "__HINT__": "这个页面可以关掉。",
             "__BAR__": '<div class="bar"></div>',
             "__SCRIPT__": '<script nonce="%s">%s</script>' % (html.escape(nonce, quote=True), COUNTDOWN),
@@ -276,7 +276,7 @@ def callback_page(user=None, error=None, nonce=""):
             "__MARK__": '<div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></div>',
             "__TITLE__": "授权没有完成",
             "__MESSAGE__": "飞书：%s" % html.escape(str(error)),
-            "__HINT__": "关掉这个页面，回到 Sophon 再授权一次。",
+            "__HINT__": "关掉这个页面，回到 Aries 再授权一次。",
             "__BAR__": "",
             "__SCRIPT__": "",
         }
@@ -305,7 +305,7 @@ def login(args):
         save("config.json", stored)
     config = settings(complete=False)
     if not config.get("app_id"):
-        raise Fail("还没有飞书应用的 App ID：在 Sophon 的「集成」页里填写")
+        raise Fail("还没有飞书应用的 App ID：在 Aries 的「集成」页里填写")
     if not config.get("app_secret") and sys.stdin.isatty():
         # 不写在命令行里，免得留在 shell 历史。
         import getpass
@@ -313,7 +313,7 @@ def login(args):
         stored["app_secret"] = config["app_secret"] = getpass.getpass("App Secret: ").strip()
         save("config.json", stored)
     if not config.get("app_secret"):
-        raise Fail("还没有飞书应用的 App Secret：在 Sophon 的「集成」页里填写")
+        raise Fail("还没有飞书应用的 App Secret：在 Aries 的「集成」页里填写")
 
     state = secrets.token_urlsafe(16)
     result = {}
@@ -414,7 +414,7 @@ def find(args):
         if "99991679" in str(error) or "99991672" in str(error):
             raise Fail(
                 "还不能在飞书里找人：先在飞书开放平台给应用开通用户身份权限「搜索用户」（contact:user:search），"
-                "再到 Sophon 的「集成」页里重新授权一次"
+                "再到 Aries 的「集成」页里重新授权一次"
             )
         raise
     users = [user for user in found.get("users") or [] if user.get("open_id")]

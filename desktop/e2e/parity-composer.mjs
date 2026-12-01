@@ -31,7 +31,7 @@ const catalog = JSON.stringify({"fetchedAt":1,"catalog":{"config":{"models":[
 for (const lang of langs) {
   const L = (s) => (lang === 'zh' ? (ZH[s] ?? s) : s)
   // Claude Code's model catalog, as it keeps it: the picker lists its models.
-  const t = await launch({ env: { SOPHON_LANG: lang }, files: { '.claude/cache/model-catalog/test-cc.json': catalog } })
+  const t = await launch({ env: { ARIES_LANG: lang }, files: { '.claude/cache/model-catalog/test-cc.json': catalog } })
   const { page } = t
   let n = 0
   const shot = (name) => t.shot(`parity-composer-${lang}-${String(++n).padStart(2, '0')}-${name}`)

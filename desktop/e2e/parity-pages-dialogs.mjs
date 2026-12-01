@@ -13,7 +13,7 @@ for (const lang of langs) {
   const zh = lang === 'zh'
   const tr = (en, cn) => (zh ? cn : en)
   // No GitHub account of the person running it.
-  const t = await launch({ env: { SOPHON_LANG: lang, GH_TOKEN: '', GITHUB_TOKEN: '', GH_CONFIG_DIR: '/nonexistent' } })
+  const t = await launch({ env: { ARIES_LANG: lang, GH_TOKEN: '', GITHUB_TOKEN: '', GH_CONFIG_DIR: '/nonexistent' } })
   const { page } = t
   const aside = page.locator('aside')
   const dialog = page.getByRole('dialog')
@@ -93,7 +93,7 @@ for (const lang of langs) {
     await esc()
 
     step('update')
-    await page.evaluate(() => window.sophonDialogs.open({ kind: 'update' }))
+    await page.evaluate(() => window.ariesDialogs.open({ kind: 'update' }))
     await dialog.getByRole('button', { name: tr('Later', '稍后') }).waitFor()
     await shot('update')
     await esc()

@@ -1,5 +1,5 @@
 //! `/feedback` (WebSocket, JSON text frames): an issue reported from
-//! Sophon by someone with no GitHub account. The relay files it in the
+//! Aries by someone with no GitHub account. The relay files it in the
 //! repository with its own token, so the app keeps none.
 //!
 //! The app sends one frame and gets one back, then the socket closes:
@@ -16,7 +16,7 @@
 //!
 //! Configuration (environment): `FEEDBACK_GITHUB_TOKEN` (a fine-grained
 //! token with Issues: write on the repository alone), `FEEDBACK_REPO`
-//! (default `caoxing9/sophon`). Without a token every report is answered
+//! (default `caoxing9/aries`). Without a token every report is answered
 //! `NotConfigured`.
 
 use std::{
@@ -99,7 +99,7 @@ pub struct Desk {
 impl Desk {
     pub fn from_env() -> Self {
         let token = std::env::var("FEEDBACK_GITHUB_TOKEN").ok().filter(|t| !t.trim().is_empty());
-        let repo = std::env::var("FEEDBACK_REPO").ok().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "caoxing9/sophon".into());
+        let repo = std::env::var("FEEDBACK_REPO").ok().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "caoxing9/aries".into());
         if token.is_none() {
             log::info!("feedback: no FEEDBACK_GITHUB_TOKEN: reports are answered NotConfigured");
         }
@@ -132,7 +132,7 @@ impl Desk {
     /// Files `report`: the issue's page.
     async fn file(&self, report: &Report) -> Result<String, &'static str> {
         let gh = self.github.as_ref().ok_or("NotConfigured")?;
-        let body = format!("{}\n\n_Filed by Sophon's relay for someone without a GitHub account._\n", report.body);
+        let body = format!("{}\n\n_Filed by Aries's relay for someone without a GitHub account._\n", report.body);
         let payload = json!({ "title": report.title, "body": body, "labels": [report.label] });
         let answer = gh
             .client
@@ -140,7 +140,7 @@ impl Desk {
             .header("authorization", format!("Bearer {}", gh.token))
             .header("accept", "application/vnd.github+json")
             .header("x-github-api-version", "2022-11-28")
-            .header("user-agent", "sophon-relay")
+            .header("user-agent", "aries-relay")
             .header("content-type", "application/json")
             .body(payload.to_string())
             .send()

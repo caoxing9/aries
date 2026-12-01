@@ -1,5 +1,5 @@
 {
-  "name": "@sophon/bridge",
+  "name": "@aries/bridge",
   "version": "0.0.0",
   "private": true,
   "description": "The encrypted channel between a phone and a computer: Noise NK, the relay's records, pairing links. Pure TypeScript, runs in Node and in Hermes.",

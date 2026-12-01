@@ -497,7 +497,7 @@ mod tests {
         let id = "ae58ff8833241ac82d6ff7611046ed67b5072d142c588d0063e942d9a75502b6";
         let offer = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(json!({ "v": 2, "serverId": "srv_1", "daemonPublicKeyB64": B64.encode(key), "relay": { "endpoint": "r:1", "useTls": false } }).to_string());
-        let relay = format!("sophon://relay/#offer={offer}");
+        let relay = format!("aries://relay/#offer={offer}");
         let own = "https://47.119.154.134:3443";
         let link = PairingLink::format_named(Some(("10.0.0.2:1", &key, "tok")), Some(&relay), Some("Mac"), Some((id, Some(own))));
         let parsed = PairingLink::parse(&link).unwrap();
@@ -524,7 +524,7 @@ mod tests {
 }
 
 
-/// The responder's half: Sophon's LAN bridge answers phones itself, with
+/// The responder's half: Aries's LAN bridge answers phones itself, with
 /// its own static key.
 pub fn respond(local_private: &[u8; 32], hello_text: &str) -> Result<(String, Sender, Receiver), String> {
     let v: Value = serde_json::from_str(hello_text).map_err(|_| "not a hello".to_owned())?;
@@ -566,11 +566,11 @@ pub fn generate_key() -> ([u8; 32], [u8; 32]) {
 }
 
 /// The relay for peer to peer when the relay server set has none (none
-/// set, or one too old to host it): Sophon's own, in China, so every
-/// Sophon gets there fast with nothing to set up.
+/// set, or one too old to host it): Aries's own, in China, so every
+/// Aries gets there fast with nothing to set up.
 pub const DEFAULT_P2P_RELAY: &str = "https://47.119.154.134:3443";
 
-/// A Sophon pairing link: the LAN bridge (address, key, token) and the
+/// A Aries pairing link: the LAN bridge (address, key, token) and the
 /// daemon's relay offer, so a phone tries the LAN first and the relay after.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairingLink {
@@ -584,7 +584,7 @@ pub struct PairingLink {
     /// it.
     pub p2p: Option<String>,
     /// The relay it is found through (`p2pRelay=`): the self-hosted one of
-    /// the server Sophon uses; none, n0's.
+    /// the server Aries uses; none, n0's.
     pub p2p_relay: Option<String>,
 }
 
@@ -593,7 +593,7 @@ impl PairingLink {
         let s = input.trim();
         let relay = RelayOffer::parse(s);
         let query = s
-            .strip_prefix("sophon://pair")
+            .strip_prefix("aries://pair")
             .or_else(|| s.strip_prefix("victor://pair"))
             .and_then(|rest| rest.trim_start_matches('/').strip_prefix('?'))
             .map(|q| q.split('#').next().unwrap_or_default());
@@ -626,7 +626,7 @@ impl PairingLink {
                 })
                 .collect::<String>()
         };
-        let mut s = "sophon://pair".to_owned();
+        let mut s = "aries://pair".to_owned();
         let mut params: Vec<String> = Vec::new();
         if let Some((addr, key, token)) = lan {
             params.push(format!("lan={addr}&lanKey={}&token={token}", enc(&B64.encode(key))));

@@ -22,25 +22,23 @@ import './usage'
 import { registerSettings } from './settings'
 
 // The app's own data (window place, the page's storage) in a folder of its
-// own: `~/Library/Application Support/Sophon` belongs to earlier versions.
-// Under the
-// e2e harness, in its throwaway home.
+// own; under the e2e harness, in its throwaway home.
 // The name in its menus and dialogs (the data folder is set by path below, not by it).
 app.setName('Aries')
-// `SOPHON_LANG=en|zh`: the page's language whatever the system's (tests,
+// `ARIES_LANG=en|zh`: the page's language whatever the system's (tests,
 // screenshots); the page reads it as the system's.
-if (process.env.SOPHON_LANG) {
-  app.commandLine.appendSwitch('lang', process.env.SOPHON_LANG.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US')
+if (process.env.ARIES_LANG) {
+  app.commandLine.appendSwitch('lang', process.env.ARIES_LANG.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US')
 }
-if (process.env.SOPHON_USER_DATA) {
-  app.setPath('userData', process.env.SOPHON_USER_DATA)
-} else if (process.env.SOPHON_E2E) {
-  app.setPath('userData', join(homedir(), 'Library', 'Application Support', 'dev.sophon.desktop'))
+if (process.env.ARIES_USER_DATA) {
+  app.setPath('userData', process.env.ARIES_USER_DATA)
+} else if (process.env.ARIES_E2E) {
+  app.setPath('userData', join(homedir(), 'Library', 'Application Support', 'dev.aries.desktop'))
 } else {
-  app.setPath('userData', join(app.getPath('appData'), app.isPackaged ? 'dev.sophon.desktop' : 'dev.sophon.desktop.dev'))
+  app.setPath('userData', join(app.getPath('appData'), app.isPackaged ? 'dev.aries.desktop' : 'dev.aries.desktop.dev'))
 }
 
-// One Sophon at a time: a second one hands its links to the first and quits.
+// One Aries at a time: a second one hands its links to the first and quits.
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {

@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
-import { LABEL_COLORS } from '@sophon/core/sidebar'
+import { LABEL_COLORS } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { archiveWorkspace, notify, renameAgent, renameWorkspace, setLabel, useApp } from '@/store/app'
 import { AddHostDialog } from '../hosts/dialogs'
@@ -77,7 +77,7 @@ export function FrameDialogs() {
         if (dialog.kind === 'rename-agent') renameAgent(dialog.id, value)
         else if (dialog.kind === 'rename-workspace') renameWorkspace(dialog.id, value)
         else if (dialog.kind === 'rename-project') renameProject(dialog.id, value)
-        else void window.sophon.hosts.rename(dialog.id, value)
+        else void window.aries.hosts.rename(dialog.id, value)
       }
       return <PromptDialog open title={t(title)} initial={dialog.name} confirm={t('Save')} onSubmit={apply} onOpenChange={onOpenChange} />
     }
@@ -205,7 +205,7 @@ function NewSpaceDialog() {
   const create = async () => {
     if (!name.trim() || busy) return
     setBusy(true)
-    const result = await window.sophon.hosts.createSpace(name.trim())
+    const result = await window.aries.hosts.createSpace(name.trim())
     setBusy(false)
     if (result.ok) close()
     else notify(result.error, 'error')

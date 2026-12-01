@@ -6,13 +6,13 @@ import { File, Paths } from 'expo-file-system'
 import * as SecureStore from 'expo-secure-store'
 import { Platform } from 'react-native'
 import { create } from 'zustand'
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
 
 export interface Host {
   id: string
   /** As the person named it, else the computer's own name from its pairing link. */
   name: string
-  /** A pairing link (`sophon://pair?…`), or an address (`host:port`, `ws://…`). */
+  /** A pairing link (`aries://pair?…`), or an address (`host:port`, `ws://…`). */
   url: string
   /** For an address: the service's password. */
   password?: string
@@ -28,7 +28,7 @@ interface HostsState {
   ready: boolean
 }
 
-const KEY = 'sophon.hosts'
+const KEY = 'aries.hosts'
 
 export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, ready: false }))
 
@@ -41,8 +41,8 @@ async function earlierApp(): Promise<Partial<HostsState> | null> {
   try {
     const file =
       Platform.OS === 'ios'
-        ? new File(Paths.document.parentDirectory, 'Library', 'Application Support', 'Sophon', 'hosts.json')
-        : new File(Paths.document, '.sophon', 'hosts.json')
+        ? new File(Paths.document.parentDirectory, 'Library', 'Application Support', 'Aries', 'hosts.json')
+        : new File(Paths.document, '.aries', 'hosts.json')
     if (!file.exists) return null
     const v = JSON.parse(await file.text()) as { current?: string | null; hosts?: { id?: string; name?: string; url?: string; password?: string | null }[] }
     const hosts: Host[] = (v.hosts ?? []).flatMap((h) =>

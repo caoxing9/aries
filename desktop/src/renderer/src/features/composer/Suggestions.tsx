@@ -1,5 +1,5 @@
 // The slash-command and `@` list over the composer: a `/command` the text starts with lists the agent's
-// commands (those Sophon does itself say where they open); an `@query`
+// commands (those Aries does itself say where they open); an `@query`
 // lists other conversations first (named as the sidebar names them, with
 // their project and when they last moved), then the folder's files. Eight
 // rows show, the rest scroll; the arrows move, Return or Tab chooses,
@@ -11,10 +11,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import { ago, cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
-import { filterCommands, relativeTo, uniqueBy } from '@sophon/core/conversation'
+import { filterCommands, relativeTo, uniqueBy } from '@aries/core/conversation'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import { beforeCaret, CONVERSATION, insertMentionSpec, triggerOf } from './doc'
-import { hidden, hint } from '@sophon/core/slash'
+import { hidden, hint } from '@aries/core/slash'
 
 export interface SuggestContext {
   key: string

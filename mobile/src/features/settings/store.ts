@@ -15,7 +15,7 @@ export type ToolDisplay = 'quiet' | 'stream'
 /** What Send does while the agent runs: into the turn, stopping it first, or held until it ends. */
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 
-/** Which kinds of news the phone wants pushed (the keys `sophon_push_register` sends). */
+/** Which kinds of news the phone wants pushed (the keys `aries_push_register` sends). */
 export interface PushEvents {
   /** An agent finished its turn. */
   finished: boolean
@@ -63,7 +63,7 @@ interface SettingsState extends Settings {
   ready: boolean
 }
 
-const KEY = 'sophon.settings'
+const KEY = 'aries.settings'
 
 export const useSettings = create<SettingsState>(() => ({ ...DEFAULTS, ready: false }))
 

@@ -16,7 +16,7 @@ import { nameOf } from './paths'
 
 /** Opens the workspace's file in the app the system picks for it (this Mac's files). */
 async function openInItsApp(cwd: string, path: string) {
-  const error = await window.sophon.files.open(`${cwd.replace(/\/+$/, '')}/${path}`)
+  const error = await window.aries.files.open(`${cwd.replace(/\/+$/, '')}/${path}`)
   if (error) notify(t(error), 'error')
 }
 

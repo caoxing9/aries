@@ -112,7 +112,7 @@ fn test_p8() -> (String, VerifyingKey) {
 
 fn test_apns(production: &str, development: &str) -> (Apns, VerifyingKey) {
     let (pem, public) = test_p8();
-    (Apns::new(&pem, "KEYID12345", "TEAMID6789", "dev.sophon.test", production, development).unwrap(), public)
+    (Apns::new(&pem, "KEYID12345", "TEAMID6789", "dev.aries.test", production, development).unwrap(), public)
 }
 
 /// Checks a provider token: its header, its claims, and its signature.
@@ -168,7 +168,7 @@ fn notification(token: &str, category: &str) -> Value {
     json!({
         "token": token,
         "env": "production",
-        "title": "sophon · main",
+        "title": "aries · main",
         "body": "Waiting for your approval: npm test",
         "category": category,
         "thread": "agent-1",
@@ -185,7 +185,7 @@ async fn push(ws: &mut Ws, key: &PublicKey, r#ref: u64, sealed: &Value) {
 #[test]
 fn the_key_is_made_then_loaded_again() {
     let root = temp_dir("key");
-    let dir = root.join("state").join("sophon-relay");
+    let dir = root.join("state").join("aries-relay");
     let first = Gateway::new(&dir, None);
     let path = dir.join("push.key");
     assert_eq!(std::fs::read(&path).unwrap().len(), 32);
@@ -269,7 +269,7 @@ async fn a_sealed_push_becomes_the_apns_request() {
     assert!(development.seen().is_empty());
     let request = &seen[0];
     assert_eq!(request.line, format!("POST /3/device/{TOKEN} HTTP/1.1"));
-    assert_eq!(request.headers["apns-topic"], "dev.sophon.test");
+    assert_eq!(request.headers["apns-topic"], "dev.aries.test");
     assert_eq!(request.headers["apns-push-type"], "alert");
     assert_eq!(request.headers["apns-priority"], "10");
     assert_eq!(request.headers["apns-collapse-id"], "agent-1-perm");
@@ -279,13 +279,13 @@ async fn a_sealed_push_becomes_the_apns_request() {
         request.body,
         json!({
             "aps": {
-                "alert": { "title": "sophon · main", "body": "Waiting for your approval: npm test" },
+                "alert": { "title": "aries · main", "body": "Waiting for your approval: npm test" },
                 "sound": "default",
                 "category": "PERMISSION",
                 "thread-id": "agent-1",
                 "interruption-level": "time-sensitive",
             },
-            "sophon": { "host": COMPUTER, "agent": "agent-1", "permission": "perm-1" },
+            "aries": { "host": COMPUTER, "agent": "agent-1", "permission": "perm-1" },
         })
     );
 
@@ -301,7 +301,7 @@ async fn a_sealed_push_becomes_the_apns_request() {
     assert_eq!(seen.len(), 1);
     let request = &seen[0];
     assert_eq!(request.line, format!("POST /3/device/{TOKEN} HTTP/1.1"));
-    assert_eq!(request.headers["apns-topic"], "dev.sophon.test");
+    assert_eq!(request.headers["apns-topic"], "dev.aries.test");
     assert_eq!(request.headers["apns-push-type"], "alert");
     assert!(!request.headers.contains_key("apns-collapse-id"));
     // The provider token is the one made before.
@@ -310,12 +310,12 @@ async fn a_sealed_push_becomes_the_apns_request() {
         request.body,
         json!({
             "aps": {
-                "alert": { "title": "sophon · main", "body": "Waiting for your approval: npm test" },
+                "alert": { "title": "aries · main", "body": "Waiting for your approval: npm test" },
                 "sound": "default",
                 "category": "FINISHED",
                 "thread-id": "agent-1",
             },
-            "sophon": { "host": COMPUTER, "agent": "agent-1" },
+            "aries": { "host": COMPUTER, "agent": "agent-1" },
         })
     );
 

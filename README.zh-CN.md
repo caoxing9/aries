@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/caoxing9/sophon/actions/workflows/ci.yml"><img src="https://github.com/caoxing9/sophon/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/caoxing9/sophon/releases/latest"><img src="https://img.shields.io/github/v/release/caoxing9/sophon" alt="Release"></a>
+  <a href="https://github.com/caoxing9/aries/actions/workflows/ci.yml"><img src="https://github.com/caoxing9/aries/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/caoxing9/aries/releases/latest"><img src="https://img.shields.io/github/v/release/caoxing9/aries" alt="Release"></a>
   <a href="README.md">English</a>
 </p>
 
@@ -18,11 +18,10 @@
 
 Aries 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
-服务用 Rust 编写（[`crates/sophon-service/`](crates/sophon-service)），Mac 应用用 Electron 和 React 编写（[`desktop/`](desktop/README.md)），手机应用（iPhone 和 Android）用 Expo 和 React Native 编写（[`mobile/`](mobile/README.md)），两端共用的代码在 [`packages/`](packages)。
+服务用 Rust 编写（[`crates/aries-service/`](crates/aries-service)），Mac 应用用 Electron 和 React 编写（[`desktop/`](desktop/README.md)），手机应用（iPhone 和 Android）用 Expo 和 React Native 编写（[`mobile/`](mobile/README.md)），两端共用的代码在 [`packages/`](packages)。
 
 > **名字的由来。** Aries 是白羊座：黄道十二宫的第一宫，火象星座。春分点也叫「白羊点」（♈），是天球坐标的原点，
 > 每一颗星的位置都从这里量起。图标是一座用火焰般的光画成的星辰魔法阵，正中留空：那里就是这个原点，智能体围着它转。
-> Aries 在 2026 年 12 月之前叫 Sophon（智子），仓库名、应用 ID 和 `~/.sophon` 都沿用这个名字。
 
 ## 功能
 
@@ -40,17 +39,17 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你�
 
 ## 安装
 
-macOS 应用包自带 `sophon-service`，按需启动。源码开发时先运行 `cargo build -p sophon-service`，在存放代码的电脑上安装并登录要使用的 Agent CLI。智能体使用 CLI 自己的登录和配置，和在终端里直接运行 `claude`、`codex` 一致。
+macOS 应用包自带 `aries-service`，按需启动。源码开发时先运行 `cargo build -p aries-service`，在存放代码的电脑上安装并登录要使用的 Agent CLI。智能体使用 CLI 自己的登录和配置，和在终端里直接运行 `claude`、`codex` 一致。
 
 ### 会话存在哪里？
 
-项目、工作区和对话时间线保存在运行 `sophon-service` 的 Mac 上。iPhone 显示当前所选宿主的会话。切换宿主后，侧边栏会显示另一份列表；切回原宿主即可继续查看原来的对话。局域网直连和中继只是到达同一宿主的两条路径。
+项目、工作区和对话时间线保存在运行 `aries-service` 的 Mac 上。iPhone 显示当前所选宿主的会话。切换宿主后，侧边栏会显示另一份列表；切回原宿主即可继续查看原来的对话。局域网直连和中继只是到达同一宿主的两条路径。
 
 | 宿主 | Mac 上的数据目录 |
 |---|---|
 | 使用 Paseo 的旧版 | `~/.paseo/` |
-| Rust 服务 | 默认 `~/.sophon/service/` |
-| 单独安装的本地测试版 | 可用 `SOPHON_SERVICE_HOME` 指定独立目录，例如 `~/.sophon-beta/service/` |
+| Rust 服务 | 默认 `~/.aries/service/` |
+| 单独安装的本地测试版 | 可用 `ARIES_SERVICE_HOME` 指定独立目录，例如 `~/.aries-beta/service/` |
 
 **从 Paseo 迁移。** 先保留旧目录，再将项目、工作区和会话 ID 导入空的目标服务。提供商的本地会话仍在时，可以接着聊。迁移前的逐条消息和定时任务仍需通过旧宿主查看。[导入步骤](docs/native-service.md#导入旧数据)
 
@@ -59,26 +58,26 @@ macOS 应用包自带 `sophon-service`，按需启动。源码开发时先运行
 **Homebrew**
 
 ```sh
-brew tap caoxing9/sophon https://github.com/caoxing9/sophon
-brew install --cask sophon
+brew tap caoxing9/aries https://github.com/caoxing9/aries
+brew install --cask aries
 ```
 
 **一行命令**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/caoxing9/sophon/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh
 ```
 
-默认装到 `/Applications`（没有写权限时装到 `~/Applications`）。可选环境变量：`SOPHON_VERSION=0.1.0` 指定版本，
-`SOPHON_DIR=…` 指定目录，`SOPHON_NO_OPEN=1` 装完不自动打开。
+默认装到 `/Applications`（没有写权限时装到 `~/Applications`）。可选环境变量：`ARIES_VERSION=0.1.0` 指定版本，
+`ARIES_DIR=…` 指定目录，`ARIES_NO_OPEN=1` 装完不自动打开。
 
-**手动安装**：在 [Releases](https://github.com/caoxing9/sophon/releases/latest) 下载
-`Sophon-<版本>-macos-aarch64.dmg`。
+**手动安装**：在 [Releases](https://github.com/caoxing9/aries/releases/latest) 下载
+`Aries-<版本>-macos-aarch64.dmg`。
 
 > Aries 用 Developer ID 签名，并通过了 Apple 公证：下载后双击即可打开，不需要先在系统设置里放行。
 
 **更新**：Aries 启动后不久以及之后每 6 小时检查一次 GitHub Releases。有新版本时，侧边栏底部会出现
-*Update to x.y.z* 按钮，点一下即可下载、校验、替换并重启。Homebrew cask 安装的始终是最新版本，之后由应用自己更新（想从 Homebrew 更新可以用 `brew upgrade --cask --greedy sophon`）。
+*Update to x.y.z* 按钮，点一下即可下载、校验、替换并重启。Homebrew cask 安装的始终是最新版本，之后由应用自己更新（想从 Homebrew 更新可以用 `brew upgrade --cask --greedy aries`）。
 
 ### iPhone 和 Android
 
@@ -97,7 +96,7 @@ Android 上，安装 Android 工作流构建的 APK（Actions → Android → Ru
 
 **连接 Mac。** 在要连接的 Mac 应用中打开 *设置 → 配对设备*，用 iPhone 扫描二维码。正式版与 Beta 并排运行时，请扫对应版本的码。之后轻点手机首页的主机名称，即可从底部列表切换已配对的电脑。
 
-同一局域网可以直连。要从其他网络访问，请先在对应 Mac 应用的设置里填入自托管 `sophon-relay` 地址，再扫码，让配对链接带上中继信息。已有的 v2 中继可以继续使用。
+同一局域网可以直连。要从其他网络访问，请先在对应 Mac 应用的设置里填入自托管 `aries-relay` 地址，再扫码，让配对链接带上中继信息。已有的 v2 中继可以继续使用。
 
 ## 从源码构建
 
@@ -106,12 +105,12 @@ Android 上，安装 Android 工作流构建的 APK（Actions → Android → Ru
 ### Mac 应用
 
 ```sh
-cargo build -p sophon-service    # 先构建服务，一次即可
+cargo build -p aries-service    # 先构建服务，一次即可
 cd desktop
 npm install
-SOPHON_SERVICE_HOME=~/.sophon-dev/service npm run dev   # 热重载，用单独的服务目录
+ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev   # 热重载，用单独的服务目录
 npm run typecheck && npm test    # 类型检查和单元测试
-npm run dist                     # 打包为 dist/Sophon-<版本>-mac-arm64.dmg
+npm run dist                     # 打包为 dist/Aries-<版本>-mac-arm64.dmg
 ```
 
 开发时请用单独的服务目录，默认目录是已安装应用在用的。更多见 [`desktop/README.md`](desktop/README.md)。
@@ -138,13 +137,13 @@ cargo test --workspace --locked  # 服务和推送
 
 | 路径 | 内容 |
 |---|---|
-| `crates/sophon-service/` | 宿主服务（守护进程）：运行 Claude Code 和 Codex，保存会话，操作文件、Git 和终端 |
+| `crates/aries-service/` | 宿主服务（守护进程）：运行 Claude Code 和 Codex，保存会话，操作文件、Git 和终端 |
 | `desktop/` | Mac 应用：Electron 主进程（`src/main/`，负责服务、窗口、供手机连接的局域网桥）和 React 界面（`src/renderer/`） |
 | `mobile/` | 手机应用（iPhone 和 Android）：Expo、React Native、expo-router；界面在 `src/app/`，功能在 `src/features/` |
 | `packages/core/` | 两端共用：服务的数据模型和客户端、对话流和折叠、会话、中英文文案 |
 | `packages/bridge/` | 手机和电脑之间的加密通道（Noise NK）、配对链接、连接电脑、加密封装 |
 | `relay/` | 中继服务：在手机和电脑之间转发端到端加密的连接，可自托管 |
-| `crates/sophon-push/` | 推送通知的共用部分（加密封装、网关连接），服务和中继都用 |
+| `crates/aries-push/` | 推送通知的共用部分（加密封装、网关连接），服务和中继都用 |
 | `assets/app-icon/` | 应用图标：SVG 源文件，`build.sh` 重新生成所有尺寸 |
 | `package.json` | npm workspace，以及各端共用的版本号 |
 | `Casks/`、`install.sh`、`scripts/` | Homebrew cask、安装脚本、版本与发布辅助脚本 |
@@ -163,11 +162,10 @@ Auto release → Run workflow。
 
 | 文件 | 用途 |
 |---|---|
-| `Sophon-<v>-macos-aarch64.dmg` | 手动安装 |
-| `Sophon-<v>-macos-aarch64.tar.gz` | 安装脚本 |
-| `Sophon-macos-aarch64.tar.gz` | 同一个安装包，供 Homebrew cask 下载 |
-| `Sophon-<v>-mac-arm64.zip`、`latest-mac.yml` | Mac 应用自动更新 |
-| `latest.json` | 0.2.106 之前的 Mac 应用由此更新到新版 |
+| `Aries-<v>-macos-aarch64.dmg` | 手动安装 |
+| `Aries-<v>-macos-aarch64.tar.gz` | 安装脚本 |
+| `Aries-macos-aarch64.tar.gz` | 同一个安装包，供 Homebrew cask 下载 |
+| `Aries-<v>-mac-arm64.zip`、`latest-mac.yml` | Mac 应用自动更新 |
 
 配置了 App Store 签名密钥（`IOS_CERT_P12`、`IOS_CERT_PASSWORD`、`IOS_PROFILE`、`ASC_APP_ID`、`ASC_ISSUER_ID`、
 `ASC_KEY_ID`、`ASC_KEY_P8`）后，还会构建手机应用的签名 `Aries.ipa`（[`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)）并上传到 TestFlight。Android 的 APK 手动构建：Actions → Android → Run workflow。
@@ -177,4 +175,3 @@ Auto release → Run workflow。
 ## 致谢
 
 - Mac 应用基于 [Electron](https://www.electronjs.org)、[React](https://react.dev) 和 [shadcn/ui](https://ui.shadcn.com)；手机应用基于 [Expo](https://expo.dev)、[React Native](https://reactnative.dev) 和 [Uniwind](https://uniwind.dev)。
-- Aries 曾叫 Sophon（智子），取自刘慈欣的《三体》：爱好者项目，与原著版权方无关联。

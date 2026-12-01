@@ -1,12 +1,12 @@
-// `sophon://` links (pairing a phone, …): macOS hands them to `open-url`,
+// `aries://` links (pairing a phone, …): macOS hands them to `open-url`,
 // Windows and Linux to a second instance's command line. Each goes to the
-// renderer (`window.sophon.onOpenUrl`); those that come before the page
+// renderer (`window.aries.onOpenUrl`); those that come before the page
 // has loaded wait here until its preload asks for them.
 
 import { app, ipcMain } from 'electron'
 import { sendToRenderer, showMainWindow } from './window'
 
-export const SCHEME = 'sophon'
+export const SCHEME = 'aries'
 
 const pending: string[] = []
 let listening = false
@@ -49,9 +49,9 @@ export function setUpLinks(): void {
   })
 
   // Only a packaged app becomes the handler: the development build would
-  // take the links from the installed Sophon. (The scheme itself is in the
+  // take the links from the installed Aries. (The scheme itself is in the
   // app's Info.plist, from `electron-builder.yml`.)
-  if (app.isPackaged && !process.env.SOPHON_E2E) {
+  if (app.isPackaged && !process.env.ARIES_E2E) {
     if (!app.isDefaultProtocolClient(SCHEME)) app.setAsDefaultProtocolClient(SCHEME)
   }
 }

@@ -3,7 +3,7 @@
 
 import { create } from 'zustand'
 import type { UpdateState, WindowState } from '../../../shared/bridge'
-import { type History, startHistory, step, visit } from '@sophon/core/history'
+import { type History, startHistory, step, visit } from '@aries/core/history'
 import { useRegistry } from '@/lib/registry'
 import {
   draftAgent,
@@ -90,10 +90,10 @@ useApp.subscribe((state, before) => {
 let started = false
 
 export function startShell(): void {
-  if (started || !window.sophon?.onWindowState) return
+  if (started || !window.aries?.onWindowState) return
   started = true
-  window.sophon.onWindowState((state) => useShell.setState({ window: state }))
-  void window.sophon.windowState().then((state) => useShell.setState({ window: state }))
-  window.sophon.updates.onState((update) => useShell.setState({ update }))
-  void window.sophon.updates.state().then((update) => useShell.setState({ update }))
+  window.aries.onWindowState((state) => useShell.setState({ window: state }))
+  void window.aries.windowState().then((state) => useShell.setState({ window: state }))
+  window.aries.updates.onState((update) => useShell.setState({ update }))
+  void window.aries.updates.state().then((update) => useShell.setState({ update }))
 }

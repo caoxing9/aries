@@ -3,13 +3,13 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 're
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { cycle, matchOffsets } from '@sophon/core/conversation'
+import { cycle, matchOffsets } from '@aries/core/conversation'
 
 // The matches are painted with the CSS Custom Highlight API: ranges over
 // the conversation's text nodes, nothing in the DOM changed, so Markdown,
 // code blocks and selection stay as they are.
-const ALL = 'sophon-find'
-const CURRENT = 'sophon-find-current'
+const ALL = 'aries-find'
+const CURRENT = 'aries-find-current'
 
 const highlights = (): HighlightRegistry | undefined => (typeof CSS !== 'undefined' ? CSS.highlights : undefined)
 

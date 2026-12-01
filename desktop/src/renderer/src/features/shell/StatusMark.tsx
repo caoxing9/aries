@@ -1,7 +1,7 @@
 import { Hand } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { t } from '@/i18n'
-import { type RowStatus, STATUS_LABEL } from '@sophon/core/sidebar'
+import { type RowStatus, STATUS_LABEL } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 
 const DOT: Record<RowStatus, string> = {

@@ -20,14 +20,14 @@ import {
 } from 'lucide-react'
 import { memo, useContext, useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
-import type { Item } from '@sophon/core/timeline'
+import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { openPathFromConversation } from '@/features/terminal/files'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { openSubagent, useConversation } from '../conversation/store'
-import { linesOf, targetShown } from '@sophon/core/fold'
-import { hasBody, toolVerb } from '@sophon/core/tools'
+import { linesOf, targetShown } from '@aries/core/fold'
+import { hasBody, toolVerb } from '@aries/core/tools'
 import { toggleTool, useTimelineUi } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -56,7 +56,7 @@ export function ToolGlyph({ kind, name = '', size = 22 }: { kind: string; name?:
   )
 }
 
-export { hasBody, toolVerb } from '@sophon/core/tools'
+export { hasBody, toolVerb } from '@aries/core/tools'
 
 /** Long outputs are cut here: the agent has the whole of it. */
 const MAX_CHARS = 20_000

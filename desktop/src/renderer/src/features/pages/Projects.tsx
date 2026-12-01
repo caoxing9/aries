@@ -1,6 +1,6 @@
 // Projects: adding one (an existing folder, or a new one made for it), and
-// each project's menu in the sidebar: settings (its `sophon.json`), rename,
-// show in Finder, remove from Sophon.
+// each project's menu in the sidebar: settings (its `aries.json`), rename,
+// show in Finder, remove from Aries.
 
 import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Settings2, Trash2 } from 'lucide-react'
 import { type FormEvent, useEffect, useState } from 'react'
@@ -13,7 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { type Project, projectOf } from '@sophon/core/model'
+import { type Project, projectOf } from '@aries/core/model'
 import { registerCommands } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { addProject, client, failed, showNewWorkspace, useApp } from '@/store/app'
@@ -66,7 +66,7 @@ export async function createProjectFolder(parent: string, name: string): Promise
 
 // ---------------------------------------------------------------------------
 
-/** The menu on a project's row in the sidebar: its settings, a new name, and leaving Sophon. */
+/** The menu on a project's row in the sidebar: its settings, a new name, and leaving Aries. */
 export function ProjectMenu({ project, className }: { project: Project; className?: string }) {
   return (
     <DropdownMenu>
@@ -100,10 +100,10 @@ export function ProjectMenu({ project, className }: { project: Project; classNam
   )
 }
 
-/** The home folder on this Mac: where the service keeps its home (`~/.sophon/service`), else as the projects' paths show it. */
+/** The home folder on this Mac: where the service keeps its home (`~/.aries/service`), else as the projects' paths show it. */
 async function localHome(): Promise<string> {
-  const e = await window.sophon.endpoint().catch(() => null)
-  const kept = e?.ok ? /^(.+)\/\.sophon\/service\/?$/.exec(e.endpoint.home)?.[1] : undefined
+  const e = await window.aries.endpoint().catch(() => null)
+  const kept = e?.ok ? /^(.+)\/\.aries\/service\/?$/.exec(e.endpoint.home)?.[1] : undefined
   if (kept) return kept
   for (const p of Object.values(useApp.getState().projects)) {
     const h = /^\/(Users|home)\/[^/]+/.exec(p.rootPath)?.[0]
@@ -146,7 +146,7 @@ function AddProjectDialog() {
   }
   const pickParent = async () => {
     if (!local) return setChoosing(true)
-    const folder = await window.sophon.pickFolder()
+    const folder = await window.aries.pickFolder()
     if (folder) setParent(folder)
   }
   const create = () => {
@@ -224,7 +224,7 @@ function AddProjectDialog() {
   )
 }
 
-/** A project's settings: its `sophon.json`, edited as JSON and saved only if no one changed it meanwhile. */
+/** A project's settings: its `aries.json`, edited as JSON and saved only if no one changed it meanwhile. */
 function ProjectSettingsDialog() {
   const project = usePages((s) => s.projectSettings)
   const [text, setText] = useState<string | null>(null)
@@ -268,7 +268,7 @@ function ProjectSettingsDialog() {
   }
 
   return (
-    <Sheet open={!!project} onOpenChange={(open) => !open && close()} title={project ? `${project.name} · sophon.json` : ''} width={680}>
+    <Sheet open={!!project} onOpenChange={(open) => !open && close()} title={project ? `${project.name} · aries.json` : ''} width={680}>
       <p className="text-[13px] text-muted-foreground">{t('Setup and teardown scripts, services and other project settings, saved in the project')}</p>
       {text === null && !error ? (
         <div className="flex h-[360px] items-center justify-center">

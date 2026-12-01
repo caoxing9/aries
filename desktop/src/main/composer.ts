@@ -91,7 +91,7 @@ function agentSdk(): string | null {
 
 /** Opens a Terminal window running `command`. */
 export function runInTerminal(command: string): void {
-  const path = join(tmpdir(), 'sophon-sign-in.command')
+  const path = join(tmpdir(), 'aries-sign-in.command')
   const script = `#!/bin/bash\nclear\necho '${command.replace(/'/g, '')}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Aries.'\n`
   writeFileSync(path, script)
   chmodSync(path, 0o700)
@@ -149,7 +149,7 @@ try {
 
 /** Runs the SDK script with Electron's own Node: each line it prints, as JSON, to `line`. */
 function runScript(sdk: string, claude: string, args: string[], line: (v: Record<string, unknown>) => void): Promise<void> {
-  const path = join(app.getPath('userData'), 'sophon-mcp.mjs')
+  const path = join(app.getPath('userData'), 'aries-mcp.mjs')
   writeFileSync(path, SCRIPT)
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [path, sdk, claude, ...args], {
@@ -230,7 +230,7 @@ export function registerComposer(): void {
   })
   ipcMain.handle('composer:runInTerminal', (_e, dir: unknown, command: unknown) => {
     if (typeof dir !== 'string' || typeof command !== 'string' || !/^[a-z][a-z0-9-]*$/.test(command)) return false
-    if (process.env.SOPHON_E2E) return true
+    if (process.env.ARIES_E2E) return true
     runInTerminal(terminalCommand(dir, command))
     return true
   })

@@ -1,4 +1,4 @@
-// Automations: what Sophon does on its own.
+// Automations: what Aries does on its own.
 // Each is what starts it (a time, or something an integration watches
 // for) and what it does then (a conversation with its instructions, or a
 // command). One made from a plugin keeps the trigger the plugin names, and
@@ -35,7 +35,7 @@ import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { isZh, t, tf, useZh } from '@/i18n'
-import { agentOf, folderName } from '@sophon/core/model'
+import { agentOf, folderName } from '@aries/core/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, type NewAgentChoice, notify, onConnected, showPage, useApp } from '@/store/app'
@@ -202,7 +202,7 @@ export function openHandedAutomation(v: unknown): void {
 // ---------------------------------------------------------------------------
 // The ones to begin from
 
-/** The ones that come with Sophon, and each automation an installed plugin brings. */
+/** The ones that come with Aries, and each automation an installed plugin brings. */
 function templates(plugins: Plugin[]): Template[] {
   const zh = isZh()
   const pick = (words: [string, string]) => (zh ? words[1] : words[0])
@@ -1001,7 +1001,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             {/* What it can count on, said where it is written. */}
             <p className={cn(said, 'px-4 pb-3')}>
               {t(
-                "Run by sh in the project's folder, ten minutes at most. $SOPHON_PROJECT_DIR is that folder; when a trigger starts it, what the event carries is in $SOPHON_VAR_<NAME> and its id in $SOPHON_EVENT_ID",
+                "Run by sh in the project's folder, ten minutes at most. $ARIES_PROJECT_DIR is that folder; when a trigger starts it, what the event carries is in $ARIES_VAR_<NAME> and its id in $ARIES_EVENT_ID",
               )}
             </p>
             <div className={foot}>

@@ -3,7 +3,7 @@
 // nothing has changed for a while, it is stopped and the carried one
 // started (the reconnect starts it). Once a run.
 
-import type { Agent } from '@sophon/core/model'
+import type { Agent } from '@aries/core/model'
 import { client, notify, onConnected, useApp } from '@/store/app'
 
 /** How long the service stays still before it is replaced: a message sent as a turn ends is a turn a moment later. */
@@ -38,7 +38,7 @@ function look(): void {
     timer = null
     const conn = useApp.getState().conn
     if (conn.status !== 'open') return
-    const carried = await window.sophon.carriedServiceVersion?.()
+    const carried = await window.aries.carriedServiceVersion?.()
     if (!upgradeDue(conn.version, carried ?? null, Object.values(useApp.getState().agents), Date.now())) {
       // Still older but busy: looked at again in a while.
       if (carried && newerVersion(carried, conn.version)) look()
@@ -46,7 +46,7 @@ function look(): void {
     }
     done = true
     notify(`Updating the service to ${carried}…`)
-    const stopped = await window.sophon.stopServiceForUpgrade()
+    const stopped = await window.aries.stopServiceForUpgrade()
     if (!stopped.ok) {
       notify(`The service was not updated: ${stopped.error}`, 'error')
       return

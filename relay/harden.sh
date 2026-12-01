@@ -14,7 +14,7 @@ HOST=$1; shift
 ssh "$@" "$HOST" 'sh -se' <<'HARDEN'
   set -eu
   # SSH: keys only (this file comes before cloud-init's, so it wins).
-  sudo tee /etc/ssh/sshd_config.d/10-sophon-keys-only.conf >/dev/null <<SSHD
+  sudo tee /etc/ssh/sshd_config.d/10-aries-keys-only.conf >/dev/null <<SSHD
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password

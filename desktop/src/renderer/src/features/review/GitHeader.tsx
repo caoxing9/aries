@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, tf } from '@/i18n'
-import type { Workspace } from '@sophon/core/model'
+import type { Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { client, failed, onServiceEvent } from '@/store/app'
 import { openInBrowser } from '../timeline/store'

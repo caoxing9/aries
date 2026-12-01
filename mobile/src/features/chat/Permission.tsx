@@ -5,7 +5,7 @@
 import * as Haptics from 'expo-haptics'
 import { useState } from 'react'
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
-import { type Permission, questionsOf } from '@sophon/core/model'
+import { type Permission, questionsOf } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
 import { session } from '@/lib/app'

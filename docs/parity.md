@@ -1,6 +1,6 @@
 # Feature checklist
 
-Sophon's **client** feature checklist against the daemon's protocol. See the [native host](native-service.md) for the service implementation status.
+Aries's **client** feature checklist against the daemon's protocol. See the [native host](native-service.md) for the service implementation status.
 Each line: feature — daemon messages — priority/size. `[x]` done, `[~]` partial, `[ ]` todo.
 
 ## Navigation
@@ -60,7 +60,7 @@ Each line: feature — daemon messages — priority/size. `[x]` done, `[~]` part
 - [x] Host: status, version, update and restart daemon — `daemon.update.request`, `restart_server_request`
 - [x] Usage: per-provider plan windows (used %, resets) — `provider.usage.list.request`
 - [~] Dictation into the composer with the system speech recognizer (mic button) — daemon realtime voice mode todo
-- [x] Multi-host + pairing: host switcher; relay E2EE (Noise NK protected + legacy NaCl box); pairing QR (`sophon://pair`, camera scan via URL scheme); Sophon LAN bridge (Noise NK + token) with relay fallback; direct LAN / Tailscale / wss addresses with password
+- [x] Multi-host + pairing: host switcher; relay E2EE (Noise NK protected + legacy NaCl box); pairing QR (`aries://pair`, camera scan via URL scheme); Aries LAN bridge (Noise NK + token) with relay fallback; direct LAN / Tailscale / wss addresses with password
 - [~] Notifications: desktop system notifications on attention / approval / finish (press opens the agent) — workspace recovery and labels done
 - [ ] Plugins — JS bundles; likely partial parity only (L)
 - Out of scope: Electron browser pane.

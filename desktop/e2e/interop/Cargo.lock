@@ -623,7 +623,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sophon-interop"
+name = "aries-interop"
 version = "0.0.0"
 dependencies = [
  "base64",
@@ -631,13 +631,13 @@ dependencies = [
  "futures-util",
  "serde_json",
  "snow",
- "sophon-push",
+ "aries-push",
  "tokio",
  "tokio-tungstenite",
 ]
 
 [[package]]
-name = "sophon-push"
+name = "aries-push"
 version = "0.2.86"
 dependencies = [
  "base64",

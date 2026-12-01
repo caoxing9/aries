@@ -1,12 +1,12 @@
 // The Mac app's connection to its service: a WebSocket on the loopback
 // address, its hello carrying the local credential (or, for another
 // computer, the main process's proxy's). The client itself is shared with
-// the phone app (`@sophon/core/client`).
+// the phone app (`@aries/core/client`).
 
-import type { Opener } from '@sophon/core/client'
+import type { Opener } from '@aries/core/client'
 import type { EndpointResult } from '../../../shared/bridge'
 
-export { type ConnState, type EventListener, ServiceClient, ServiceError } from '@sophon/core/client'
+export { type ConnState, type EventListener, ServiceClient, ServiceError } from '@aries/core/client'
 
 /** Opens the WebSocket `endpoint` names, and says hello with its token. */
 export function loopback(endpoint: () => Promise<EndpointResult>): Opener {

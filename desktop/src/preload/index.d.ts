@@ -1,8 +1,8 @@
-import type { SophonBridge } from '../shared/bridge'
+import type { AriesBridge } from '../shared/bridge'
 
 declare global {
   interface Window {
-    sophon: SophonBridge
+    aries: AriesBridge
   }
 }
 

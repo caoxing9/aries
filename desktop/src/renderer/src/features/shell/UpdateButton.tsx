@@ -13,7 +13,7 @@ export function UpdateButton() {
     <div className="shrink-0 px-2 pb-2">
       <button
         type="button"
-        onClick={() => window.sophon.updates.install()}
+        onClick={() => window.aries.updates.install()}
         title={`Restart to update to Aries ${update.version}`}
         className="flex h-8 w-full items-center gap-2 rounded-md bg-primary/10 px-2.5 text-[12.5px] font-medium text-primary transition-colors hover:bg-primary/15"
       >

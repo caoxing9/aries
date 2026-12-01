@@ -4,7 +4,7 @@ import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'r
 import { Button } from '@/components/ui/button'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
-import type { Workspace } from '@sophon/core/model'
+import type { Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { usePanes } from '../tabs/store'

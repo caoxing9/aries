@@ -1,4 +1,4 @@
-// The connection to `sophon-service`, whichever way it is reached (the Mac
+// The connection to `aries-service`, whichever way it is reached (the Mac
 // app's loopback WebSocket, the phone's encrypted channel through a LAN
 // bridge or the relay; an `Opener` makes it): a hello first, then
 // `{type: "session", message}` frames both ways. A request carries a
@@ -119,13 +119,13 @@ export class ServiceClient {
     return () => this.binaryListeners.delete(listener)
   }
 
-  /** Frames that are not the service's (a bridge's answers: `sophon_push_info`, `sophon_usage`…). */
+  /** Frames that are not the service's (a bridge's answers: `aries_push_info`, `aries_usage`…). */
   onFrame(listener: (frame: Json) => void): () => void {
     this.frameListeners.add(listener)
     return () => this.frameListeners.delete(listener)
   }
 
-  /** Sends a frame of its own, past the service (to a bridge: `sophon_push_register`…). Whether it went. */
+  /** Sends a frame of its own, past the service (to a bridge: `aries_push_register`…). Whether it went. */
   sendFrame(frame: Json): boolean {
     if (!this.isOpen()) return false
     this.link?.send(JSON.stringify(frame))
@@ -238,7 +238,7 @@ export class ServiceClient {
         return
       }
       if (parsed.type !== 'session') {
-        // The bridge's own frames (`sophon_push_info`, `sophon_usage`…), and pongs.
+        // The bridge's own frames (`aries_push_info`, `aries_usage`…), and pongs.
         for (const listener of this.frameListeners) listener(parsed)
         return
       }

@@ -1,4 +1,4 @@
-// Integrations and plugins, a page each. An integration is a service Sophon
+// Integrations and plugins, a page each. An integration is a service Aries
 // is connected to: its card says how it stands and takes it the steps to
 // connected (what it asks to be told, its sign-in), and names what it watches
 // for. A plugin is what someone made of integrations to hand on: its card
@@ -66,7 +66,7 @@ function take(payload: Json): void {
     const name = payload.fileName
     try {
       const bytes = Uint8Array.from(atob(payload.archive), (c) => c.charCodeAt(0))
-      void window.sophon.saveDownload(name, bytes).then(
+      void window.aries.saveDownload(name, bytes).then(
         (path) => path && notify(tf('Saved “{}”', path.split('/').pop() ?? name)),
         (e: Error) => notify(tf('Could not download “{}”: {}', name, e.message), 'error'),
       )
@@ -151,7 +151,7 @@ async function addOrImport(typed: string): Promise<boolean> {
   const text = typed.trim()
   if (!text) return false
   return working('add', () =>
-    text.includes('sophon-integration:')
+    text.includes('aries-integration:')
       ? ask('plugin/import', { config: text }, t("Could not take in the integration's settings"))
       : ask('plugin/add', { source: text }, t('Could not install the plugin'), 300_000),
   )

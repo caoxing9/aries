@@ -1,4 +1,4 @@
-// Where Sophon keeps its own files: `~/.sophon` (`SOPHON_DATA_DIR` points
+// Where Aries keeps its own files: `~/.aries` (`ARIES_DATA_DIR` points
 // it elsewhere): the bridge's
 // keys and devices (`bridge.json`), who wants push notifications
 // (`push.json`), the saved hosts (`hosts.json`), the settings
@@ -11,21 +11,21 @@ import { basename, dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 export function dataDir(): string {
-  if (process.env.SOPHON_DATA_DIR) return process.env.SOPHON_DATA_DIR
-  // A service home of its own (a dev run's `~/.sophon-dev/service`): the
+  if (process.env.ARIES_DATA_DIR) return process.env.ARIES_DATA_DIR
+  // A service home of its own (a dev run's `~/.aries-dev/service`): the
   // folder beside it, not the installed app's keys and paired phones.
-  const service = process.env.SOPHON_SERVICE_HOME
+  const service = process.env.ARIES_SERVICE_HOME
   if (service && basename(service) === 'service') return dirname(service)
-  return join(homedir(), '.sophon')
+  return join(homedir(), '.aries')
 }
 
 export function dataPath(name: string): string {
   return join(dataDir(), name)
 }
 
-/** The first space's service home: `SOPHON_SERVICE_HOME`, else `~/.sophon/service`. */
+/** The first space's service home: `ARIES_SERVICE_HOME`, else `~/.aries/service`. */
 export function firstSpaceHome(): string {
-  return process.env.SOPHON_SERVICE_HOME || join(homedir(), '.sophon', 'service')
+  return process.env.ARIES_SERVICE_HOME || join(homedir(), '.aries', 'service')
 }
 
 export function readJson(path: string): unknown {

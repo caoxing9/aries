@@ -29,7 +29,7 @@ useHosts.subscribe((s, before) => {
         const found = now && [...now.spaces, ...now.hosts].find((x) => x.id === h.id)
         return !!found && !found.current
       },
-      run: () => void window.sophon.hosts.switchTo(h.id),
+      run: () => void window.aries.hosts.switchTo(h.id),
     })),
   )
 })
@@ -39,14 +39,14 @@ useHosts.subscribe((s, before) => {
  * that computer is connected to, saved first when it is new.
  */
 function openPairingLink(url: string): void {
-  if (!/^(sophon|victor):\/\/(pair|relay)/.test(url)) return
-  void window.sophon.hosts.add('', url, '').then(() => notify(t('Paired')))
+  if (!/^(aries|victor):\/\/(pair|relay)/.test(url)) return
+  void window.aries.hosts.add('', url, '').then(() => notify(t('Paired')))
 }
 
-if (typeof document !== 'undefined' && window.sophon?.hosts) {
-  window.sophon.onOpenUrl?.(openPairingLink)
+if (typeof document !== 'undefined' && window.aries?.hosts) {
+  window.aries.onOpenUrl?.(openPairingLink)
   const mount = document.createElement('div')
-  mount.id = 'sophon-hosts-overlay'
+  mount.id = 'aries-hosts-overlay'
   document.body.appendChild(mount)
   createRoot(mount).render(<PairingRequestDialog />)
   startHostsClient()

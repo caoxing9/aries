@@ -1,5 +1,5 @@
 // A workspace's file on the phone: saved into the app's documents (the Files
-// app shows them as "Sophon"), or handed to the share sheet; and a copy in
+// app shows them as "Aries"), or handed to the share sheet; and a copy in
 // the cache, which the previews draw from.
 
 import { Directory, File, Paths } from 'expo-file-system'
@@ -26,7 +26,7 @@ function hash(s: string): string {
 
 /** `bytes` as a file named as `path` in the cache (a folder per workspace and path, so two files of one name do not meet). */
 export function cacheCopy(cwd: string, path: string, bytes: Uint8Array): File {
-  const dir = new Directory(Paths.cache, 'sophon-files', hash(`${cwd}\0${path}`))
+  const dir = new Directory(Paths.cache, 'aries-files', hash(`${cwd}\0${path}`))
   if (!dir.exists) dir.create({ intermediates: true })
   const file = new File(dir, nameOf(path))
   if (file.exists) file.delete()

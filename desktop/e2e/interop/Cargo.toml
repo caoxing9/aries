@@ -1,5 +1,5 @@
 [package]
-name = "sophon-interop"
+name = "aries-interop"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -18,4 +18,4 @@ tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync"] }
 tokio-tungstenite = "0.28"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Push's shared part, as the app and the service build it.
-sophon-push = { path = "../../../crates/sophon-push" }
+aries-push = { path = "../../../crates/aries-push" }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { generateKey, Handshake, respond } from '@sophon/bridge/channel'
+import { generateKey, Handshake, respond } from '@aries/bridge/channel'
 import { inside, refuse, scope } from './folderScope'
-import { formatPairingLink, formatRelayOffer, offerUrl, parsePairingLink, parseRelayOffer, percentDecode } from '@sophon/bridge/links'
+import { formatPairingLink, formatRelayOffer, offerUrl, parsePairingLink, parseRelayOffer, percentDecode } from '@aries/bridge/links'
 
 describe('the channel', () => {
   it('runs the handshake both ways and carries text and binary, a large frame in chunks', () => {
@@ -47,14 +47,14 @@ describe('the channel', () => {
 describe('pairing links', () => {
   const key = new Uint8Array(32).fill(5)
   it('round-trip, naming the computer', () => {
-    const relay = formatRelayOffer('srv_sophon_1', key, 'relay.example:443', true)
+    const relay = formatRelayOffer('srv_aries_1', key, 'relay.example:443', true)
     const link = formatPairingLink({ addrs: '10.0.0.2:61034,100.64.0.9:61034', key, token: 'tok' }, relay, 'MacBook Pro · 林')
     const parsed = parsePairingLink(link)!
     expect(parsed.name).toBe('MacBook Pro · 林')
     expect(parsed.lan?.addrs).toBe('10.0.0.2:61034,100.64.0.9:61034')
     expect(parsed.lan?.token).toBe('tok')
-    expect(parsed.relay?.serverId).toBe('srv_sophon_1')
-    expect(offerUrl(parsed.relay!)).toBe('wss://relay.example:443/ws?serverId=srv_sophon_1&role=client&v=2')
+    expect(parsed.relay?.serverId).toBe('srv_aries_1')
+    expect(offerUrl(parsed.relay!)).toBe('wss://relay.example:443/ws?serverId=srv_aries_1&role=client&v=2')
   })
 
   it('reads relay:// offers and percent escapes as the Rust side does', () => {
@@ -81,7 +81,7 @@ describe('a device kept to a folder', () => {
     expect(answer.message.payload).toEqual({ requestId: 'r1', error: `This device can only use ${F}` })
     expect(refuse(req({ type: 'read_file_request', cwd: F, path: 'src/a.rs' }), F)).toBeNull()
     expect(refuse(req({ type: 'read_file_request', cwd: F, path: '../../.ssh/id_rsa' }), F)).not.toBeNull()
-    expect(refuse(JSON.stringify({ type: 'sophon_pictures_request', cwd: '/etc' }), F)).not.toBeNull()
+    expect(refuse(JSON.stringify({ type: 'aries_pictures_request', cwd: '/etc' }), F)).not.toBeNull()
     const frame = (type: string, payload: unknown) => JSON.stringify({ type: 'session', message: { type, payload } })
     const agents = JSON.parse(
       scope(

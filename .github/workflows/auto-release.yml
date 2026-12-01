@@ -98,16 +98,9 @@ jobs:
             minor) NEXT="$MAJOR.$((MINOR + 1)).0" ;;
             *) NEXT="$MAJOR.$MINOR.$((PATCH + 1))" ;;
           esac
+          # The version in every manifest and lock file (Cargo.lock's
+          # aries-service too).
           scripts/set-version.sh "$NEXT"
-          # Cargo.lock names the crate's version too: the one line, without
-          # resolving anything.
-          python3 - "$NEXT" <<'PY'
-          import re, sys
-          s = open("Cargo.lock").read()
-          s, n = re.subn(r'(\[\[package\]\]\nname = "sophon"\nversion = )"[^"]*"', rf'\1"{sys.argv[1]}"', s, count=1)
-          assert n == 1, "sophon is not in Cargo.lock"
-          open("Cargo.lock", "w").write(s)
-          PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -qam "chore(release): $NEXT"

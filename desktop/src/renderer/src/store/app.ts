@@ -13,8 +13,8 @@ import {
   providerOf,
   type Workspace,
   workspaceOf,
-} from '@sophon/core/model'
-import { applyLive, type Cursor, type Item, itemOf, pageOf, settled } from '@sophon/core/timeline'
+} from '@aries/core/model'
+import { applyLive, type Cursor, type Item, itemOf, pageOf, settled } from '@aries/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
 
 type Json = Record<string, unknown>
@@ -105,7 +105,7 @@ export const useApp = create<State>(() => ({
 
 function loadChoice(): NewAgentChoice | null {
   try {
-    const saved = JSON.parse(localStorage.getItem('sophon.lastChoice') ?? 'null') as NewAgentChoice | null
+    const saved = JSON.parse(localStorage.getItem('aries.lastChoice') ?? 'null') as NewAgentChoice | null
     return saved?.provider ? saved : null
   } catch {
     return null
@@ -117,14 +117,14 @@ export function setDraft(key: string, text: string): void {
 }
 
 export function rememberChoice(choice: NewAgentChoice): void {
-  localStorage.setItem('sophon.lastChoice', JSON.stringify(choice))
+  localStorage.setItem('aries.lastChoice', JSON.stringify(choice))
   useApp.setState({ lastChoice: choice })
 }
 
 const set = useApp.setState
 const get = useApp.getState
 
-export const client = new ServiceClient(loopback(() => window.sophon.endpoint()))
+export const client = new ServiceClient(loopback(() => window.aries.endpoint()))
 
 // ---------------------------------------------------------------------------
 // Notices
@@ -597,7 +597,7 @@ export function setAgentThinking(agentId: string, thinkingOptionId: string): voi
 
 export function renameAgent(agentId: string, name: string): void {
   client
-    .request('update_agent_request', { agentId, name, labels: { 'sophon.named': '1' } })
+    .request('update_agent_request', { agentId, name, labels: { 'aries.named': '1' } })
     .catch(failed('Could not rename'))
 }
 
@@ -606,7 +606,7 @@ export function pinAgent(agentId: string, pinned: boolean): void {
   const agent = get().agents[agentId]
   if (agent) upsertAgent({ ...agent, pinned })
   client
-    .request('update_agent_request', { agentId, labels: { 'sophon.pinned': pinned ? '1' : '0' } })
+    .request('update_agent_request', { agentId, labels: { 'aries.pinned': pinned ? '1' : '0' } })
     .catch(failed('Could not pin'))
 }
 
@@ -736,7 +736,7 @@ export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
 // Projects and workspaces
 
 export async function addProject(): Promise<void> {
-  const cwd = await window.sophon.pickFolder()
+  const cwd = await window.aries.pickFolder()
   if (!cwd) return
   try {
     const payload = await client.request('project.add.request', { cwd })

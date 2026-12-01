@@ -1,5 +1,5 @@
 // Bonjour: the bridge advertises
-// `_sophon._tcp` named after this computer, its TXT record `v=1` and
+// `_aries._tcp` named after this computer, its TXT record `v=1` and
 // `pk=<the bridge's public key, base64>`; phones (and other Macs) find it on
 // the LAN by that key, whatever its address now.
 //
@@ -12,7 +12,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { Bonjour, type Service } from 'bonjour-service'
 
-export const SERVICE_TYPE = 'sophon'
+export const SERVICE_TYPE = 'aries'
 
 /** A service instance name: at most 63 bytes, cut at a character. */
 export function instanceName(name: string): string {
@@ -31,7 +31,7 @@ export function advertise(name: string, port: number, publicKeyB64: string): voi
   stopAdvertising()
   const instance = instanceName(name)
   if (process.platform === 'darwin' && existsSync('/usr/bin/dns-sd')) {
-    const child: ChildProcess = spawn('/usr/bin/dns-sd', ['-R', instance, '_sophon._tcp', 'local', String(port), 'v=1', `pk=${publicKeyB64}`], {
+    const child: ChildProcess = spawn('/usr/bin/dns-sd', ['-R', instance, '_aries._tcp', 'local', String(port), 'v=1', `pk=${publicKeyB64}`], {
       stdio: 'ignore',
     })
     child.on('error', () => {})

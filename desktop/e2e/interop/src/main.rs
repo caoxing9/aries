@@ -1,7 +1,7 @@
 //! The Rust side of the bridge, as the earlier phone app speaks it, run
 //! against the Electron app's TypeScript (`desktop/src/main/bridge`). The
 //! channel (Noise NK, its records, the legacy box) and the pairing links are
-//! `relay.rs` beside this file; push is `crates/sophon-push`. What runs
+//! `relay.rs` beside this file; push is `crates/aries-push`. What runs
 //! around them (a phone's session, a bridge's serving, a pairing request)
 //! goes step for step as the earlier app's did.
 //!
@@ -101,19 +101,19 @@ async fn main() {
         }
         "push-read" => {
             let home = std::path::PathBuf::from(arg(1));
-            let file = sophon_push::ServiceFile::load(&home);
-            let record = sophon_push::Record::from_json(&serde_json::from_str(&std::fs::read_to_string(arg(2)).unwrap_or_default()).unwrap_or(Value::Null));
+            let file = aries_push::ServiceFile::load(&home);
+            let record = aries_push::Record::from_json(&serde_json::from_str(&std::fs::read_to_string(arg(2)).unwrap_or_default()).unwrap_or(Value::Null));
             let space = Some(arg(3)).filter(|s| !s.is_empty());
             say(json!({ "event": "push", "service": file.to_json(), "record": record.to_json(), "spaceId": record.space_id(space.as_deref()), "wanting": record.wanting(space.as_deref()).len() }));
             Ok(())
         }
         "push-open" => {
-            let opened = sophon_push::open(&key(&arg(1)), &arg(2)).map(|b| String::from_utf8_lossy(&b).into_owned());
+            let opened = aries_push::open(&key(&arg(1)), &arg(2)).map(|b| String::from_utf8_lossy(&b).into_owned());
             say(json!({ "event": "opened", "text": opened }));
             Ok(())
         }
         "push-seal" => {
-            say(json!({ "event": "sealed", "sealed": sophon_push::seal(&key(&arg(1)), arg(2).as_bytes()) }));
+            say(json!({ "event": "sealed", "sealed": aries_push::seal(&key(&arg(1)), arg(2).as_bytes()) }));
             Ok(())
         }
         other => Err(format!("unknown command {other:?}")),
@@ -205,8 +205,8 @@ async fn phone(input: &str, via: &str, device: &str) -> Result<(), String> {
     let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.map_err(|e| e.to_string())?;
     let (mut seal, mut unseal) = handshake(&mut ws, &offer).await?;
     say(json!({ "event": "secured", "protected": seal.protected(), "code": seal.pairing_code() }));
-    send(&mut ws, &mut seal, json!({ "type": "sophon_bridge_auth", "token": token, "device": device, "p2p": true })).await?;
-    send(&mut ws, &mut seal, json!({ "type": "hello", "clientId": "cid_interop", "clientType": "mobile", "protocolVersion": 1, "appVersion": "sophon/interop" })).await?;
+    send(&mut ws, &mut seal, json!({ "type": "aries_bridge_auth", "token": token, "device": device, "p2p": true })).await?;
+    send(&mut ws, &mut seal, json!({ "type": "hello", "clientId": "cid_interop", "clientType": "mobile", "protocolVersion": 1, "appVersion": "aries/interop" })).await?;
     let info = wait_for(&mut ws, &mut unseal, |v| v.pointer("/message/payload/status") == Some(&json!("server_info"))).await?;
     say(json!({ "event": "server_info", "hostname": info.pointer("/message/payload/hostname") }));
     // A frame several records long (chunks of 65513 bytes), to the service.
@@ -215,12 +215,12 @@ async fn phone(input: &str, via: &str, device: &str) -> Result<(), String> {
     let projects = wait_for(&mut ws, &mut unseal, |v| v.pointer("/message/payload/requestId") == Some(&json!("interop-1"))).await?;
     say(json!({ "event": "projects", "type": projects.pointer("/message/type"), "payload": projects.pointer("/message/payload") }));
     // Push: on the list, told where actions go.
-    send(&mut ws, &mut seal, json!({ "type": "sophon_push_register", "device": "dev-interop", "token": "a1b2c3", "env": "development", "lang": "en", "hide": false, "events": { "finished": false } })).await?;
-    let push = wait_for(&mut ws, &mut unseal, |v| v.get("type") == Some(&json!("sophon_push_info"))).await?;
+    send(&mut ws, &mut seal, json!({ "type": "aries_push_register", "device": "dev-interop", "token": "a1b2c3", "env": "development", "lang": "en", "hide": false, "events": { "finished": false } })).await?;
+    let push = wait_for(&mut ws, &mut unseal, |v| v.get("type") == Some(&json!("aries_push_info"))).await?;
     say(json!({ "event": "push_info", "info": push }));
     // The bridge's own answers.
-    send(&mut ws, &mut seal, json!({ "type": "sophon_pictures_request", "messageId": "m-none", "text": "nothing kept", "cwd": "" })).await?;
-    let pictures = wait_for(&mut ws, &mut unseal, |v| v.get("type") == Some(&json!("sophon_pictures"))).await?;
+    send(&mut ws, &mut seal, json!({ "type": "aries_pictures_request", "messageId": "m-none", "text": "nothing kept", "cwd": "" })).await?;
+    let pictures = wait_for(&mut ws, &mut unseal, |v| v.get("type") == Some(&json!("aries_pictures"))).await?;
     say(json!({ "event": "pictures", "answer": pictures }));
     // A ping, as the phone sends every 10 s, answered by the service.
     send(&mut ws, &mut seal, json!({ "type": "ping" })).await?;
@@ -245,7 +245,7 @@ async fn pair(addr: &str, key: [u8; 32], device: &str) -> Result<(), String> {
     let offer = relay::RelayOffer { server_id: "bridge".into(), daemon_key: key, endpoint: addr.to_owned(), use_tls: false, password: None };
     let (mut seal, mut unseal) = handshake(&mut ws, &offer).await?;
     say(json!({ "event": "code", "code": seal.pairing_code() }));
-    send(&mut ws, &mut seal, json!({ "type": "sophon_pair_request", "device": device })).await?;
+    send(&mut ws, &mut seal, json!({ "type": "aries_pair_request", "device": device })).await?;
     let answer = tokio::time::timeout(Duration::from_secs(60), async {
         while let Some(frame) = ws.next().await {
             if let Some(Message::Text(t)) = unseal.open(from_ws(frame.map_err(|e| e.to_string())?))? {
@@ -296,7 +296,7 @@ async fn bridge(service_url: &str, credential: &str) -> Result<(), String> {
                         Some(_) => return Err("unexpected frame".to_owned()),
                     }
                 };
-                if first.get("type") != Some(&json!("sophon_bridge_auth")) || first.get("token") != Some(&json!(token)) {
+                if first.get("type") != Some(&json!("aries_bridge_auth")) || first.get("token") != Some(&json!(token)) {
                     return Err("wrong pairing token".to_owned());
                 }
                 say(json!({ "event": "device", "device": first.get("device") }));

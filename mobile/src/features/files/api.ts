@@ -4,8 +4,8 @@
 // id (a PDF, a picture, a video, a download). As the Mac app's
 // `features/terminal/files.ts` and `frames.ts`.
 
-import type { ServiceClient } from '@sophon/core/client'
-import { uuid } from '@sophon/core/session'
+import type { ServiceClient } from '@aries/core/client'
+import { uuid } from '@aries/core/session'
 import { t } from '@/lib/i18n'
 import { session } from '@/lib/app'
 

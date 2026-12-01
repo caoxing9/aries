@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf, useZh } from '@/i18n'
-import { type Provider, providerAvailable } from '@sophon/core/model'
+import { type Provider, providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
@@ -36,9 +36,9 @@ import {
 import { family, Mark } from './marks'
 
 /** Asks the picker on screen to open (`/model`). */
-export const OPEN_MODEL_PICKER = 'sophon:open-model-picker'
+export const OPEN_MODEL_PICKER = 'aries:open-model-picker'
 /** Asks the access mode's menu on screen to open (`/permissions`). */
-export const OPEN_MODE_MENU = 'sophon:open-mode-menu'
+export const OPEN_MODE_MENU = 'aries:open-mode-menu'
 
 interface Row {
   provider: string

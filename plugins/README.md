@@ -1,11 +1,11 @@
-# 随 Sophon 自带的集成和插件
+# 随 Aries 自带的集成和插件
 
-这里的每个文件夹是一个集成或一个插件，看它的 `.sophon-plugin/` 里放的是哪份清单：
+这里的每个文件夹是一个集成或一个插件，看它的 `.aries-plugin/` 里放的是哪份清单：
 
-- `.sophon-plugin/integration.json`：**集成**，连上一个平台。管授权、能调用的命令和能盯着的事（触发器），不关心拿来做什么。
-- `.sophon-plugin/plugin.json`：**插件**，别人做好的自动化。清单只写名字、依赖和它自己的设置；内容按文件夹放：`automations/<id>/`（`automation.json` 加 `prompt.md`）、`skills/<名字>/SKILL.md`、`.mcp.json`。
+- `.aries-plugin/integration.json`：**集成**，连上一个平台。管授权、能调用的命令和能盯着的事（触发器），不关心拿来做什么。
+- `.aries-plugin/plugin.json`：**插件**，别人做好的自动化。清单只写名字、依赖和它自己的设置；内容按文件夹放：`automations/<id>/`（`automation.json` 加 `prompt.md`）、`skills/<名字>/SKILL.md`、`.mcp.json`。
 
-清单放在 `.sophon-plugin/` 下，和 Claude Code 的 `.claude-plugin/`、Codex 的 `.codex-plugin/` 并排，技能和 `.mcp.json` 也是它们的格式，所以同一个文件夹可以同时是三家的插件。
+清单放在 `.aries-plugin/` 下，和 Claude Code 的 `.claude-plugin/`、Codex 的 `.codex-plugin/` 并排，技能和 `.mcp.json` 也是它们的格式，所以同一个文件夹可以同时是三家的插件。
 
 打包时它们被放到服务程序旁边，服务启动后直接可用，不需要安装。
 
@@ -17,6 +17,6 @@
 
 清单的写法见 [服务指南](../docs/native-service.md#集成与插件)。在「集成」页里安装一个同 id 的包会替换这里自带的那个。
 
-要把配好的东西交给同事，不用替换自带的包：在卡片上点「存为文件用于分享」得到一个 `.sophon` 文件，里面是设置（可以不带密钥）和一条配好的自动化；自带的包只记名字，不重复打包。对方在同一页点「选择文件…」导入。
+要把配好的东西交给同事，不用替换自带的包：在卡片上点「存为文件用于分享」得到一个 `.aries` 文件，里面是设置（可以不带密钥）和一条配好的自动化；自带的包只记名字，不重复打包。对方在同一页点「选择文件…」导入。
 
 各自的测试：`python3 plugins/feishu/test_feishu.py`、`sh plugins/github-pr-watch/test_notify.sh`。

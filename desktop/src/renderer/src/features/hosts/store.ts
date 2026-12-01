@@ -19,7 +19,7 @@ interface Hosts {
 
 export const useHosts = create<Hosts>(() => ({ state: null, devices: null, request: null, pairing: null, linkTick: 0 }))
 
-const api = () => window.sophon.hosts
+const api = () => window.aries.hosts
 
 /** The same empty list each time: a selector's new `[]` would render forever. */
 export const NO_SPACES: HostsState['spaces'] = []
@@ -85,7 +85,7 @@ function onEvent(e: HostsEvent): void {
 let started = false
 
 export function startHostsClient(): void {
-  if (started || !window.sophon?.hosts) return
+  if (started || !window.aries?.hosts) return
   started = true
   api().onEvent(onEvent)
   void refreshHosts()

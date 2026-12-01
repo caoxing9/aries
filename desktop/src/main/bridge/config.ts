@@ -9,17 +9,17 @@ import { firstSpaceHome, isObject, readJson } from './files'
 
 export interface LocalEndpoint {
   url: string
-  /** Only offered to the address `sophon.pid` names, as the service's CLI does. */
+  /** Only offered to the address `aries.pid` names, as the service's CLI does. */
   credential: string | null
 }
 
 /** The service of the space in `home` on this machine. */
 export function discoverIn(home: string): LocalEndpoint {
-  const pid = readJson(join(home, 'sophon.pid'))
+  const pid = readJson(join(home, 'aries.pid'))
   const pidListen = isObject(pid) && typeof pid.listen === 'string' && !pid.listen.startsWith('/') && !pid.listen.startsWith('unix:') ? pid.listen : null
   const config = readJson(join(home, 'config.json'))
   const configured = isObject(config) && isObject(config.daemon) && typeof config.daemon.listen === 'string' ? config.daemon.listen : null
-  const listen = pidListen ?? process.env.SOPHON_SERVICE_LISTEN ?? configured ?? '127.0.0.1:0'
+  const listen = pidListen ?? process.env.ARIES_SERVICE_LISTEN ?? configured ?? '127.0.0.1:0'
   let credential: string | null = null
   if (pidListen === listen) {
     try {

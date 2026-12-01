@@ -1,4 +1,4 @@
-// What Settings asks of the main process: Sophon's folder and the
+// What Settings asks of the main process: Aries's folder and the
 // service's log, the settings file (`settings.json`: `fontFamily`, `monoFontFamily`,
 // `fontSize`, `compact`), the pictures of sent messages kept for phones,
 // the agents' CLIs (how each was installed, its newest version, updating
@@ -13,7 +13,7 @@ import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
 
 // ---------------------------------------------------------------------------
-// The settings file: `~/.sophon/settings.json`, whose other keys stay as they are.
+// The settings file: `~/.aries/settings.json`, whose other keys stay as they are.
 
 const SETTINGS_KEYS = ['fontFamily', 'monoFontFamily', 'fontSize', 'compact'] as const
 const settingsFile = (): string => dataPath('settings.json')
@@ -162,7 +162,7 @@ async function agentCli(path: unknown): Promise<AgentCli> {
   }
   const install = installOf(real)
   // No network under the e2e harness: what it says it is, nothing newer.
-  const newest = install && !process.env.SOPHON_E2E ? await latest(install).catch(() => null) : null
+  const newest = install && !process.env.ARIES_E2E ? await latest(install).catch(() => null) : null
   return { install, command: install ? commandLine(install) : null, latest: newest }
 }
 

@@ -1,7 +1,7 @@
 //! The relay for peer to peer (iroh's, `iroh-relay`): a computer and its
 //! phones find each other through it and punch through their NATs; what
 //! cannot go direct goes through it, end-to-end encrypted. With it here a
-//! Sophon that names this relay needs no one else's servers.
+//! Aries that names this relay needs no one else's servers.
 //!
 //! On when a certificate is given (`P2P_TLS_CERT`, `P2P_TLS_KEY`: PEM
 //! files; an IP's certificate does, no domain needed): iroh's address
@@ -216,7 +216,7 @@ mod tests {
     /// a renewed certificate is shown once read again, with no restart.
     #[tokio::test]
     async fn it_serves_with_the_certificate_and_takes_a_renewed_one() {
-        let dir = std::env::temp_dir().join(format!("sophon-p2p-relay-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("aries-p2p-relay-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let first = self_signed(&dir);
         let settings = Settings {

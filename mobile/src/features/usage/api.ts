@@ -1,8 +1,8 @@
 // What the Usage tab asks the computer: its session-log statistics (the
-// computer's Sophon reads them; the phone has no logs), the plan limits
+// computer's Aries reads them; the phone has no logs), the plan limits
 // the service reports, a provider's reset credits, and spending one.
 
-import { parsePairingLink } from '@sophon/bridge/links'
+import { parsePairingLink } from '@aries/bridge/links'
 import { session } from '@/lib/app'
 import { currentHost } from '@/lib/hosts'
 import { creditsOf, type ProviderUsage, type Report, type ResetCredits, reportFromJson, usageOf } from './report'
@@ -10,17 +10,17 @@ import { creditsOf, type ProviderUsage, type Report, type ResetCredits, reportFr
 // ---------------------------------------------------------------------------
 // The computer's session logs
 //
-// The computer's Sophon (its bridge: `desktop/src/main/bridge/bridge.ts`
+// The computer's Aries (its bridge: `desktop/src/main/bridge/bridge.ts`
 // `ownAnswer`) answers a frame of its
 // own, not a session message:
 //
-//   phone → bridge   {"type":"sophon_usage_request"}
-//   bridge → phone   {"type":"sophon_usage","report":{…}}   (`report` left out when it could not read the logs)
+//   phone → bridge   {"type":"aries_usage_request"}
+//   bridge → phone   {"type":"aries_usage","report":{…}}   (`report` left out when it could not read the logs)
 //
 // A service reached by its address alone (no pairing link, so no bridge)
 // has no one to answer it: `UsageUnavailable` at once.
 
-/** No one to ask: the computer is reached without its Sophon (a service by its address). */
+/** No one to ask: the computer is reached without its Aries (a service by its address). */
 export class UsageUnavailable extends Error {}
 
 /** The computer's session-log report; `null` when it has none to give. */
@@ -28,7 +28,7 @@ export async function hostUsage(): Promise<Report | null> {
   const s = session()
   const host = currentHost()
   if (!s || !host || !parsePairingLink(host.url)) throw new UsageUnavailable('Session statistics come from Aries on the computer')
-  const reply = await s.client.ask({ type: 'sophon_usage_request' }, 'sophon_usage', () => true, 60_000)
+  const reply = await s.client.ask({ type: 'aries_usage_request' }, 'aries_usage', () => true, 60_000)
   return reportFromJson(reply.report)
 }
 

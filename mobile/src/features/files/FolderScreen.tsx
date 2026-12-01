@@ -5,7 +5,7 @@
 import { router, Stack } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from 'react-native'
-import { fileSize } from '@sophon/core/conversation'
+import { fileSize } from '@aries/core/conversation'
 import { Icon } from '@/components/Icon'
 import { useActive, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'

@@ -94,7 +94,7 @@ async function viaBridge(env: HostEnv, url: string, key: Uint8Array, token: stri
   const socket = await Socket.connect(env.webSocket, url, connectMs)
   try {
     const channel = await handshake(socket, key, via === 'lan' ? 10_000 : 20_000)
-    if (token) socket.send(channel.sender.seal(JSON.stringify({ type: 'sophon_bridge_auth', token, device: env.deviceName() })))
+    if (token) socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token, device: env.deviceName() })))
     return sealed(socket, channel, via)
   } catch (error) {
     socket.close()
@@ -145,7 +145,7 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
     // Away from its LAN: its place at the relay.
     if (link.relay) {
       const offer: RelayOffer = link.relay
-      // Sophon's own place at the relay (the LAN bridge's key): the device
+      // Aries's own place at the relay (the LAN bridge's key): the device
       // authenticates to it as on the LAN.
       const token = link.lan && b64(link.lan.key) === b64(offer.daemonKey) ? link.lan.token : null
       return viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000)
@@ -202,7 +202,7 @@ export async function requestPair(
     const code = channel.sender.pairingCode()
     if (!code) throw fail("The computer's Aries is too old to pair this way")
     onCode(code)
-    socket.send(channel.sender.seal(JSON.stringify({ type: 'sophon_pair_request', device })))
+    socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_pair_request', device })))
     // As long as the computer's own wait, and a little more.
     for (;;) {
       const frame = await socket.recv(200_000).catch(() => null)
@@ -210,7 +210,7 @@ export async function requestPair(
       const plain = channel.receiver.open(frame)
       if (typeof plain !== 'string') continue
       const answer = JSON.parse(plain) as Record<string, unknown>
-      if (answer.type === 'sophon_pair_ok' && typeof answer.link === 'string') return answer.link
+      if (answer.type === 'aries_pair_ok' && typeof answer.link === 'string') return answer.link
       throw new PairError(answer.busy === true ? { kind: 'busy' } : { kind: 'refused' })
     }
   } finally {

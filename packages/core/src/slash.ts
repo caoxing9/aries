@@ -1,8 +1,8 @@
-// Claude Code's own slash commands in Sophon.
+// Claude Code's own slash commands in Aries.
 // An agent runs headless: the commands that print something (`/compact`,
 // `/context`, `/cost`, the user's own commands and skills) go to it as they
 // are; the ones that open Claude Code's interactive screens (`/model`,
-// `/mcp`, `/permissions`…) are Sophon's to do: its own screens where it has
+// `/mcp`, `/permissions`…) are Aries's to do: its own screens where it has
 // them, else a terminal running `claude` with the command; the few with no
 // place here leave the suggestions.
 
@@ -24,7 +24,7 @@ export const LIMIT_RESET = 'limit-reset'
 /** The commands that open Claude Code's own screens, done in a terminal. */
 const IN_TERMINAL = ['agents', 'hooks', 'plugin', 'plugins', 'login', 'logout', 'doctor', 'install-github-app', LIMIT_RESET]
 
-/** The commands with no place in Sophon (its own terminal, editor and window take care of them). */
+/** The commands with no place in Aries (its own terminal, editor and window take care of them). */
 const HIDDEN = ['vim', 'terminal-setup', 'ide', 'exit', 'quit', 'theme', 'statusline', 'output-style', 'upgrade']
 
 /** The command a message is, alone: `/name` and nothing else but spaces. */
@@ -35,7 +35,7 @@ function commandOf(text: string): string | null {
   return name && /^[A-Za-z0-9:-]+$/.test(name) ? name : null
 }
 
-/** What Sophon does for message `text` when it is one of the commands it takes; null: it goes to the agent. */
+/** What Aries does for message `text` when it is one of the commands it takes; null: it goes to the agent. */
 export function native(text: string): Native | null {
   const name = commandOf(text)?.toLowerCase()
   if (!name) return null

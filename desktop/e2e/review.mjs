@@ -12,7 +12,7 @@ import { launch } from './harness.mjs'
 
 // `gh`, as far as the service asks it: no pull request until one is
 // created, then an open one with checks, merged once merged.
-const bin = mkdtempSync(join(tmpdir(), 'sophon-e2e-gh-'))
+const bin = mkdtempSync(join(tmpdir(), 'aries-e2e-gh-'))
 const prState = join(bin, 'pr-state')
 writeFileSync(
   join(bin, 'gh'),
@@ -35,7 +35,7 @@ chmodSync(join(bin, 'gh'), 0o755)
 const profile = `export PATH="${bin}:$PATH"\n`
 const t = await launch({ env: { PATH: `${bin}:${process.env.PATH}` }, files: { '.zshrc': profile, '.bash_profile': profile } })
 const { page } = t
-const git = (...args) => execFileSync('git', ['-c', 'user.email=e2e@sophon', '-c', 'user.name=e2e', ...args], { cwd: t.project, stdio: 'pipe' }).toString()
+const git = (...args) => execFileSync('git', ['-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', ...args], { cwd: t.project, stdio: 'pipe' }).toString()
 const write = (path, text) => {
   mkdirSync(join(t.project, path, '..'), { recursive: true })
   writeFileSync(join(t.project, path), text)

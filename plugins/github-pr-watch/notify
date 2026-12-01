@@ -1,13 +1,13 @@
 #!/bin/sh
-# GitHub PR 值守：Sophon 的插件。触发它的是「GitHub」集成的「有人请求我 review」，
+# GitHub PR 值守：Aries 的插件。触发它的是「GitHub」集成的「有人请求我 review」，
 # 这里只管 review 完之后的事：
 #
 #   notify reply    开始 review 时，在飞书告诉请求你 review 的人；AI 说了结论后，
 #                   在飞书通知 PR 作者（都通过「飞书」集成）
-#   notify use pair 记下一个 GitHub 账号在飞书里是谁（sophon use github-pr-watch pair …）
+#   notify use pair 记下一个 GitHub 账号在飞书里是谁（aries use github-pr-watch pair …）
 set -eu
 
-# Sophon 的服务不一定带着你终端里的 PATH。
+# Aries 的服务不一定带着你终端里的 PATH。
 gh=$(command -v gh 2>/dev/null || true)
 for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh"; do
     [ -n "$gh" ] && break
@@ -19,7 +19,7 @@ lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 
 # 「GitHub 账号对应的飞书账号」里的每一条，一行一条：账号=邮箱，或 账号=open_id:名字。
 pairs() {
-    printf '%s\n' "${SOPHON_PARAM_PEOPLE:-}" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true
+    printf '%s\n' "${ARIES_PARAM_PEOPLE:-}" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true
 }
 
 # 这个账号（小写）对应的那一条里等号后面的部分；没有就什么也不输出。
@@ -37,8 +37,8 @@ remember() {
     kept=$(pairs | while IFS= read -r pair; do
         [ "$(lower "${pair%%=*}")" = "$login" ] || printf '%s,' "$pair"
     done)
-    plugin=$(basename "${SOPHON_PLUGIN_DATA:-github-pr-watch}")
-    sophon plugin set "$plugin" "people=${kept}${login}=$2${3:+:$3}" >/dev/null 2>&1 || true
+    plugin=$(basename "${ARIES_PLUGIN_DATA:-github-pr-watch}")
+    aries plugin set "$plugin" "people=${kept}${login}=$2${3:+:$3}" >/dev/null 2>&1 || true
 }
 
 # 一个 GitHub 账号在飞书里是谁，输出「--open-id ID」或「--email 邮箱」；找不到就什么也不输出。
@@ -52,12 +52,12 @@ feishu_of() {
     ou_*) echo "--open-id $to"; return ;;
     *@*) echo "--email $to"; return ;;
     esac
-    email=$("$gh" api "repos/${SOPHON_VAR_REPO}/pulls/${SOPHON_VAR_NUMBER}/commits" \
+    email=$("$gh" api "repos/${ARIES_VAR_REPO}/pulls/${ARIES_VAR_NUMBER}/commits" \
         --jq '[.[] | select(.author.login == "'"$login"'") | .commit.author.email | select(test("noreply") | not)] | last // empty' 2>/dev/null || true)
     name=$("$gh" api "users/$login" --jq '.name // empty' 2>/dev/null || true)
     for words in "$name" "$login"; do
         [ -n "$words" ] || continue
-        found=$(sophon use feishu find "$words" 2>/dev/null || true)
+        found=$(aries use feishu find "$words" 2>/dev/null || true)
         [ "$(printf '%s\n' "$found" | grep -c open_id)" = 1 ] || continue
         id=$(printf '%s' "$found" | sed -n 's/.*"open_id": *"\(ou_[A-Za-z0-9_]*\)".*/\1/p')
         who=$(printf '%s' "$found" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' | tr -d ',=:')
@@ -74,49 +74,49 @@ feishu_of() {
 # 在 PR 里 @我时只告诉我自己。也告诉我自己 AI 开始替我看哪个 PR 了。找不到对方是谁
 # 不打扰对方（AI 说结论前会先配对）。
 started() {
-    kind=${SOPHON_VAR_KIND:-review}
-    title=$("$gh" pr view "${SOPHON_VAR_URL}" --json title --jq .title 2>/dev/null || true)
-    if on "${SOPHON_PARAM_NOTIFY_ME:-yes}"; then
-        case "$kind:${SOPHON_FOLLOW_UP:-}" in
-        mention:*) mine="🤖 @${SOPHON_VAR_WHO:-有人} 在 PR #${SOPHON_VAR_NUMBER}${title:+「$title」}里 @了你，AI 助手在看" ;;
-        *:1) mine="🤖 PR #${SOPHON_VAR_NUMBER}${title:+「$title」}又请求你 review 了，AI 助手接着上次的对话在看" ;;
-        *) mine="🤖 AI 助手开始替你 review PR #${SOPHON_VAR_NUMBER}${title:+「$title」}（@${SOPHON_VAR_AUTHOR:-}）" ;;
+    kind=${ARIES_VAR_KIND:-review}
+    title=$("$gh" pr view "${ARIES_VAR_URL}" --json title --jq .title 2>/dev/null || true)
+    if on "${ARIES_PARAM_NOTIFY_ME:-yes}"; then
+        case "$kind:${ARIES_FOLLOW_UP:-}" in
+        mention:*) mine="🤖 @${ARIES_VAR_WHO:-有人} 在 PR #${ARIES_VAR_NUMBER}${title:+「$title」}里 @了你，AI 助手在看" ;;
+        *:1) mine="🤖 PR #${ARIES_VAR_NUMBER}${title:+「$title」}又请求你 review 了，AI 助手接着上次的对话在看" ;;
+        *) mine="🤖 AI 助手开始替你 review PR #${ARIES_VAR_NUMBER}${title:+「$title」}（@${ARIES_VAR_AUTHOR:-}）" ;;
         esac
-        sophon use feishu send --me --text "$mine
-${SOPHON_VAR_URL}" >/dev/null 2>&1 || echo "没能在飞书告诉你自己开始了" >&2
+        aries use feishu send --me --text "$mine
+${ARIES_VAR_URL}" >/dev/null 2>&1 || echo "没能在飞书告诉你自己开始了" >&2
     fi
     [ "$kind" = review ] || exit 0
-    on "${SOPHON_PARAM_NOTIFY_START:-yes}" || exit 0
+    on "${ARIES_PARAM_NOTIFY_START:-yes}" || exit 0
     me=$("$gh" api user --jq .login 2>/dev/null || true)
-    who=${SOPHON_VAR_WHO:-}
-    [ -n "$who" ] || who=$("$gh" api --paginate "repos/${SOPHON_VAR_REPO}/issues/${SOPHON_VAR_NUMBER}/timeline" \
+    who=${ARIES_VAR_WHO:-}
+    [ -n "$who" ] || who=$("$gh" api --paginate "repos/${ARIES_VAR_REPO}/issues/${ARIES_VAR_NUMBER}/timeline" \
         --jq '.[] | select(.event == "review_requested" and .requested_reviewer.login == "'"$me"'") | .actor.login' 2>/dev/null | tail -1 || true)
-    [ -n "$who" ] && [ "$(lower "$who")" != "$(lower "$me")" ] || who=${SOPHON_VAR_AUTHOR:-}
+    [ -n "$who" ] && [ "$(lower "$who")" != "$(lower "$me")" ] || who=${ARIES_VAR_AUTHOR:-}
     [ -n "$who" ] || exit 0
     target=$(feishu_of "$who")
     [ -n "$target" ] || { echo "不知道 @$who 在飞书里是谁，没有告诉对方我在 review" >&2; exit 0; }
-    if [ "${SOPHON_FOLLOW_UP:-}" = 1 ]; then
-        words="👀 收到，我在重新看你的 PR #${SOPHON_VAR_NUMBER} 了（AI 助手在帮我看），有结论会告诉你"
+    if [ "${ARIES_FOLLOW_UP:-}" = 1 ]; then
+        words="👀 收到，我在重新看你的 PR #${ARIES_VAR_NUMBER} 了（AI 助手在帮我看），有结论会告诉你"
     else
-        words="👀 我在 review 你的 PR #${SOPHON_VAR_NUMBER} 了（AI 助手在帮我看），有结论会告诉你"
+        words="👀 我在 review 你的 PR #${ARIES_VAR_NUMBER} 了（AI 助手在帮我看），有结论会告诉你"
     fi
     # shellcheck disable=SC2086 # 「--open-id ID」是两个参数
-    sophon use feishu send $target --text "$words
-${SOPHON_VAR_URL}" >/dev/null 2>&1 || echo "没能在飞书告诉 @$who 我在 review" >&2
+    aries use feishu send $target --text "$words
+${ARIES_VAR_URL}" >/dev/null 2>&1 || echo "没能在飞书告诉 @$who 我在 review" >&2
 }
 
 case "${1:-}" in
 reply)
-    # 接手时告诉对方我在看；AI 说了结论（sophon reply）时通知作者；结束、失败不打扰对方。
-    if [ "${SOPHON_ACTION:-}" = ack ]; then
+    # 接手时告诉对方我在看；AI 说了结论（aries reply）时通知作者；结束、失败不打扰对方。
+    if [ "${ARIES_ACTION:-}" = ack ]; then
         started
         exit 0
     fi
-    [ "${SOPHON_ACTION:-}" = reply ] || exit 0
-    on "${SOPHON_PARAM_NOTIFY:-yes}" || exit 0
-    author=${SOPHON_VAR_AUTHOR:-}
+    [ "${ARIES_ACTION:-}" = reply ] || exit 0
+    on "${ARIES_PARAM_NOTIFY:-yes}" || exit 0
+    author=${ARIES_VAR_AUTHOR:-}
     # 有人在 PR 里 @我：结论告诉 @我的那个人。
-    [ "${SOPHON_VAR_KIND:-review}" = mention ] && [ -n "${SOPHON_VAR_WHO:-}" ] && author=$SOPHON_VAR_WHO
+    [ "${ARIES_VAR_KIND:-review}" = mention ] && [ -n "${ARIES_VAR_WHO:-}" ] && author=$ARIES_VAR_WHO
     [ -n "$author" ] || { echo "不知道这个 PR 的作者是谁，没有通知" >&2; exit 1; }
     # 作者在飞书里是谁：先看记下的对应关系（你写的，或 AI 配对后记的），
     # 没有就试 PR 提交记录里的邮箱。
@@ -124,13 +124,13 @@ reply)
     to=${to%%:*}
     guessed=""
     if [ -z "$to" ]; then
-        to=$("$gh" api "repos/${SOPHON_VAR_REPO}/pulls/${SOPHON_VAR_NUMBER}/commits" \
+        to=$("$gh" api "repos/${ARIES_VAR_REPO}/pulls/${ARIES_VAR_NUMBER}/commits" \
             --jq '[.[] | select(.author.login == "'"$author"'") | .commit.author.email | select(test("noreply") | not)] | last // empty' 2>/dev/null || true)
         guessed=$to
     fi
     # 不知道是谁：交给对话里的 AI 去配对（提示词里写了怎么做），配好再来一次。
     unknown() {
-        echo "不知道 @$author 在飞书里是谁${guessed:+（提交记录里的邮箱 $guessed 在飞书里查不到）}。先配对（sophon use github-pr-watch pair $author <飞书 open_id> \"<飞书名字>\"），再重新运行一次 sophon reply" >&2
+        echo "不知道 @$author 在飞书里是谁${guessed:+（提交记录里的邮箱 $guessed 在飞书里查不到）}。先配对（aries use github-pr-watch pair $author <飞书 open_id> \"<飞书名字>\"），再重新运行一次 aries reply" >&2
         exit 1
     }
     case "$to" in
@@ -142,12 +142,12 @@ reply)
         exit 1
         ;;
     esac
-    case "${SOPHON_VAR_KIND:-review}" in
-    mention) head="🤖 关于你在 PR #${SOPHON_VAR_NUMBER} 里 @我的：" ;;
-    *) head="🤖 我的 AI 助手 review 了你的 PR #${SOPHON_VAR_NUMBER}：" ;;
+    case "${ARIES_VAR_KIND:-review}" in
+    mention) head="🤖 关于你在 PR #${ARIES_VAR_NUMBER} 里 @我的：" ;;
+    *) head="🤖 我的 AI 助手 review 了你的 PR #${ARIES_VAR_NUMBER}：" ;;
     esac
-    said=$(sophon use feishu send "$kind" "$to" --text "${head}${SOPHON_TEXT}
-${SOPHON_VAR_URL}" 2>&1) || {
+    said=$(aries use feishu send "$kind" "$to" --text "${head}${ARIES_TEXT}
+${ARIES_VAR_URL}" 2>&1) || {
         # 飞书不认这个人：提交代码用的邮箱多半不是飞书账号的邮箱（企业邮箱也不行）。
         case "$said" in
         *230001* | *"invalid receive_id"*) unknown ;;
@@ -158,9 +158,9 @@ ${SOPHON_VAR_URL}" 2>&1) || {
     printf '%s\n' "$said"
     ;;
 use)
-    # 给自动化里的 AI 用的：sophon use github-pr-watch pair <GitHub 账号> <飞书 open_id> [飞书名字]
+    # 给自动化里的 AI 用的：aries use github-pr-watch pair <GitHub 账号> <飞书 open_id> [飞书名字]
     # 记下这个账号在飞书里是谁，写进「GitHub 账号对应的飞书账号」，以后直接通知。
-    usage() { echo "用法：sophon use github-pr-watch pair <GitHub 账号> <飞书 open_id> [飞书名字]" >&2; exit 2; }
+    usage() { echo "用法：aries use github-pr-watch pair <GitHub 账号> <飞书 open_id> [飞书名字]" >&2; exit 2; }
     [ "${2:-}" = pair ] || usage
     login=$(lower "${3:-}")
     id=${4:-}
@@ -171,8 +171,8 @@ use)
     kept=$(pairs | while IFS= read -r pair; do
         [ "$(lower "${pair%%=*}")" = "$login" ] || printf '%s,' "$pair"
     done)
-    plugin=$(basename "${SOPHON_PLUGIN_DATA:-github-pr-watch}")
-    sophon plugin set "$plugin" "people=${kept}${login}=${id}${name:+:$name}" >/dev/null
+    plugin=$(basename "${ARIES_PLUGIN_DATA:-github-pr-watch}")
+    aries plugin set "$plugin" "people=${kept}${login}=${id}${name:+:$name}" >/dev/null
     echo "记下了：@$login 是飞书上的 ${name:-$id}"
     ;;
 *)

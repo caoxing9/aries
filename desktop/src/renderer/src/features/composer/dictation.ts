@@ -14,7 +14,7 @@ import { viewOf } from './editor'
 /** Starts dictating into composer `key` at its caret, or stops. */
 export function dictate(key?: string | null): void {
   const target = key ?? useComposerUi.getState().shown
-  const api = window.sophon?.composer
+  const api = window.aries?.composer
   if (!target || !api) return
   const view = viewOf(target)
   view?.focus()

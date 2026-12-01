@@ -4,9 +4,9 @@
 
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native'
-import { PairError, requestPair } from '@sophon/bridge/host'
-import { parsePairingLink } from '@sophon/bridge/links'
-import { b64, unb64 } from '@sophon/bridge/bytes'
+import { PairError, requestPair } from '@aries/bridge/host'
+import { parsePairingLink } from '@aries/bridge/links'
+import { b64, unb64 } from '@aries/bridge/bytes'
 import { Icon } from '@/components/Icon'
 import { deviceName, env } from '@/lib/connection'
 import { addHost, switchHost, useHosts } from '@/lib/hosts'

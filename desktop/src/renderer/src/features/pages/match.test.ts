@@ -3,9 +3,9 @@ import { rank, score } from './match'
 
 describe('match', () => {
   it('finds every word somewhere', () => {
-    expect(score('fix', ['Fix the login bug', 'sophon'])).toBeGreaterThan(0)
-    expect(score('login sophon', ['Fix the login bug', 'sophon'])).toBeGreaterThan(0)
-    expect(score('login teable', ['Fix the login bug', 'sophon'])).toBe(0)
+    expect(score('fix', ['Fix the login bug', 'aries'])).toBeGreaterThan(0)
+    expect(score('login aries', ['Fix the login bug', 'aries'])).toBeGreaterThan(0)
+    expect(score('login teable', ['Fix the login bug', 'aries'])).toBe(0)
     expect(score('', ['anything'])).toBe(1)
   })
 

@@ -15,7 +15,7 @@ const tables = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'packag
 const ZH = Object.assign({}, ...readdirSync(tables).map((f) => JSON.parse(readFileSync(join(tables, f), 'utf8'))))
 
 async function run(lang) {
-  const t = await launch({ width: 1200, height: 900, env: { SOPHON_LANG: lang } })
+  const t = await launch({ width: 1200, height: 900, env: { ARIES_LANG: lang } })
   const { page } = t
   const zh = lang === 'zh'
   const tr = (en) => (zh ? (ZH[en] ?? en) : en)
@@ -57,13 +57,13 @@ async function run(lang) {
     await shot('general-end')
     // The ⌘1–9 switch takes.
     await main.getByRole('switch', { name: tr('Number shortcuts') }).click()
-    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.settings')).numberShortcuts), false)
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('aries.settings')).numberShortcuts), false)
     await main.getByRole('switch', { name: tr('Number shortcuts') }).click()
     // Turn finished: never, only when unfocused, always.
     await main.getByRole('button', { name: tr('Turn finished') }).click()
     await shot('turn-finished-menu')
     await page.getByRole('menuitem', { name: tr('Always') }).click()
-    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sophon.settings')).notifyFinished), 'always')
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('aries.settings')).notifyFinished), 'always')
 
     // Appearance
     await tab('Appearance')

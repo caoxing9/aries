@@ -8,7 +8,7 @@ import './conversation.css'
 import { registerCommands } from '@/lib/registry'
 import { openAgentId, useApp } from '@/store/app'
 import { type SendBehavior, updateSettings, useSettings } from '@/store/settings'
-import { FIND_EVENT } from '@sophon/core/conversation'
+import { FIND_EVENT } from '@aries/core/conversation'
 import { fork, watchElsewhere } from './store'
 
 

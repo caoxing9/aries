@@ -11,7 +11,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
 
-const t = await launch({ width: 1100, height: 760, env: { SOPHON_LANG: 'zh' } })
+const t = await launch({ width: 1100, height: 760, env: { ARIES_LANG: 'zh' } })
 const { page } = t
 const shot = (name) => t.shot(`new-workspace-branch-${name}`)
 const git = (...args) => execFileSync('git', args, { cwd: t.project, stdio: 'ignore' })
@@ -19,7 +19,7 @@ const commitFile = (branch, file) => {
   git('checkout', '-q', '-b', branch, 'main')
   writeFileSync(join(t.project, file), `${branch}\n`)
   git('add', '.')
-  git('-c', 'user.email=e2e@sophon', '-c', 'user.name=e2e', 'commit', '-qm', branch)
+  git('-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', 'commit', '-qm', branch)
 }
 const where = page.getByTestId('new-workspace-where')
 
