@@ -4,6 +4,7 @@
 // `requestId`; its answer (`…_response` / `….response`, or `rpc_error`)
 // carries it back. Everything else that comes is an event.
 
+import { t, tf } from '@/i18n'
 import type { EndpointResult } from '../../../shared/bridge'
 
 type Json = Record<string, unknown>
@@ -87,12 +88,12 @@ export class ServiceClient {
     const requestId = newId()
     return new Promise<T>((resolve, reject) => {
       if (!this.isOpen()) {
-        reject(new ServiceError('Not connected to the service'))
+        reject(new ServiceError(t('Not connected to the service')))
         return
       }
       const timer = setTimeout(() => {
         this.pending.delete(requestId)
-        reject(new ServiceError(`${type} timed out`))
+        reject(new ServiceError(`${type}`))
       }, timeoutMs)
       this.pending.set(requestId, { resolve: resolve as (p: Json) => void, reject, timer })
       this.sendMessage({ ...body, type, requestId })
@@ -156,7 +157,7 @@ export class ServiceClient {
         return
       }
       if (frame.type === 'hello.rejected') {
-        said = typeof frame.reason === 'string' ? frame.reason : 'The service refused this client'
+        said = typeof frame.reason === 'string' ? frame.reason : t('The service refused this client')
         socket.close()
         return
       }
@@ -167,16 +168,16 @@ export class ServiceClient {
       this.dispatch(type, payload)
     }
     socket.onerror = () => {
-      said ??= 'Could not reach the service'
+      said ??= t('Could not reach the service')
     }
     socket.onclose = () => {
       if (this.socket === socket) this.socket = null
       for (const [id, pending] of this.pending) {
         clearTimeout(pending.timer)
-        pending.reject(new ServiceError('The connection to the service closed'))
+        pending.reject(new ServiceError(t('The connection to the service closed')))
         this.pending.delete(id)
       }
-      if (!this.stopped) this.retry(said ?? 'The connection to the service closed')
+      if (!this.stopped) this.retry(said ?? t('The connection to the service closed'))
     }
   }
 
@@ -204,9 +205,9 @@ export class ServiceClient {
       this.pending.delete(requestId)
       clearTimeout(pending.timer)
       if (type === 'rpc_error') {
-        pending.reject(new ServiceError(typeof payload.error === 'string' ? payload.error : 'The service refused'))
+        pending.reject(new ServiceError(typeof payload.error === 'string' ? payload.error : t('The service refused')))
       } else if (typeof payload.error === 'string' || payload.status === 'agent_create_failed') {
-        pending.reject(new ServiceError(typeof payload.error === 'string' ? payload.error : 'Could not start the agent'))
+        pending.reject(new ServiceError(typeof payload.error === 'string' ? payload.error : t('Could not start the agent')))
       } else {
         pending.resolve(payload)
       }

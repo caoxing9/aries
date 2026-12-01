@@ -1,1 +1,7 @@
-{}
+{
+ "Could not reach the service": "无法连接到服务",
+ "The connection to the service closed": "与服务的连接已断开",
+ "The service refused": "服务拒绝了请求",
+ "The service refused this client": "服务拒绝了此客户端",
+ "{} timed out": "{} 超时"
+}
