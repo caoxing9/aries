@@ -17,10 +17,18 @@ function Root() {
   return <App key={zh ? 'zh' : 'en'} />
 }
 
-createRoot(document.getElementById('root') as HTMLElement).render(
-  <StrictMode>
-    <TooltipProvider delayDuration={400}>
-      <Root />
-    </TooltipProvider>
-  </StrictMode>,
-)
+// Run a second time (in development, an update that reaches this module), it
+// reloads the page: mounted again, a second app would sit over the first, two
+// of everything, one of them no longer shown.
+const mounted = window as unknown as { __sophonMounted?: boolean }
+if (mounted.__sophonMounted) location.reload()
+else {
+  mounted.__sophonMounted = true
+  createRoot(document.getElementById('root') as HTMLElement).render(
+    <StrictMode>
+      <TooltipProvider delayDuration={400}>
+        <Root />
+      </TooltipProvider>
+    </StrictMode>,
+  )
+}
