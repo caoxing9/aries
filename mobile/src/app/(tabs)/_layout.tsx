@@ -14,7 +14,7 @@ export default function TabsLayout() {
   return (
     // The selected tab in clay, as the rest of the app's accents; not the system's blue.
     <NativeTabs tintColor={c.primary}>
-      <NativeTabs.Trigger name="index">
+      <NativeTabs.Trigger name="(chats)">
         <NativeTabs.Trigger.Icon sf="bubble.left.and.bubble.right" md="chat" />
         <NativeTabs.Trigger.Label>{t('Chats')}</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>

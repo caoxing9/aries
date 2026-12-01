@@ -1,14 +1,13 @@
 // Chats: every conversation on the computer, pinned first, newest first;
 // a search over their titles and workspaces.
 
-import { router } from 'expo-router'
+import { router, Stack } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { ActivityIndicator, Pressable, SectionList, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Pressable, SectionList, Text, View } from 'react-native'
 import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
-import { LargeHeader } from '@/components/Header'
-import { HostChip } from '@/components/HostChip'
+import { withHostChip } from '@/components/TabStack'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { useApp } from '@/lib/app'
 import { NewConversationButton } from '@/features/projects/NewButton'
@@ -44,27 +43,27 @@ export default function Chats() {
 
   return (
     <View className="flex-1 bg-grouped">
+      <Stack.Screen
+        options={{
+          title: t('Chats'),
+          ...withHostChip(),
+          // The system's search field, under the large title (as Mail and Messages have it).
+          headerSearchBarOptions: {
+            placeholder: t('Search'),
+            placement: 'stacked',
+            hideWhenScrolling: true,
+            onChangeText: (e) => setQuery(e.nativeEvent.text),
+            onCancelButtonPress: () => setQuery(''),
+          },
+        }}
+      />
       <SectionList
+        contentInsetAdjustmentBehavior="automatic"
         sections={sections}
         keyExtractor={(a) => a.id}
         keyboardDismissMode="on-drag"
         stickySectionHeadersEnabled={false}
         contentContainerClassName="pb-32"
-        ListHeaderComponent={
-          <View>
-            <LargeHeader title={t('Chats')} trailing={<HostChip />} />
-            <View className="mx-4 mb-2 flex-row items-center rounded-xl bg-secondary px-3">
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder={t('Search')}
-                placeholderTextColorClassName="accent-faint"
-                className="h-10 flex-1 text-base text-foreground"
-                clearButtonMode="while-editing"
-              />
-            </View>
-          </View>
-        }
         renderSectionHeader={({ section }) => <Text className="px-6 pt-4 pb-1.5 text-xs font-medium text-muted-foreground uppercase">{section.title}</Text>}
         renderItem={({ item, index, section }) => (
           <Row agent={item} first={index === 0} last={index === section.data.length - 1} workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''} />
