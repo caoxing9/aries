@@ -130,11 +130,6 @@ const bridge: SophonBridge = {
   },
   followStamps: (list) => ipcRenderer.invoke('follow:stamps', list),
   hosts,
-  artifacts: {
-    read: (path) => ipcRenderer.invoke('artifacts:read', path),
-    open: (path) => ipcRenderer.invoke('artifacts:open', path),
-    reveal: (path) => ipcRenderer.invoke('artifacts:reveal', path),
-  },
 }
 
 contextBridge.exposeInMainWorld('sophon', bridge)

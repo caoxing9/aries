@@ -118,10 +118,10 @@ async function run(lang) {
     await pr7.getByRole('tab', { name: w('Checks', '检查') }).click()
     await pr7.getByRole('button', { name: w('Fix with agent', '让 AI 修复') }).click()
     // A new conversation in the project, the prompt in its composer to read and send.
-    const box = page.locator('textarea[aria-label="Message"]').first()
+    const box = page.getByTestId('composer').first()
     await box.waitFor({ timeout: 15_000 })
-    for (let i = 0; i < 50 && !/failing CI checks of example\/proj-a#7/.test(await box.inputValue()); i++) await page.waitForTimeout(100)
-    if (!/failing CI checks of example\/proj-a#7/.test(await box.inputValue())) throw new Error('the fix prompt is not in the composer')
+    for (let i = 0; i < 50 && !/failing CI checks of example\/proj-a#7/.test(await box.innerText()); i++) await page.waitForTimeout(100)
+    if (!/failing CI checks of example\/proj-a#7/.test(await box.innerText())) throw new Error('the fix prompt is not in the composer')
     await page.waitForTimeout(300)
     await shot('10-fix-with-agent')
 

@@ -8,12 +8,19 @@ import { CircleAlert, Download, File, FileText, LoaderCircle, TriangleAlert } fr
 import { type ReactNode, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
+import { notify } from '@/store/app'
 import { FilePreview, previewType } from '../timeline/Preview'
 import { CodeEditor } from './CodeEditor'
 import { downloadFile, editFile, fileKey, isDirty, type OpenFile, reloadFile, saveFile, useFiles } from './files'
 import { nameOf } from './paths'
 
-/** Shown by its name only: why, and its download. */
+/** Opens the workspace's file in the app the system picks for it (this Mac's files). */
+async function openInItsApp(cwd: string, path: string) {
+  const error = await window.sophon.files.open(`${cwd.replace(/\/+$/, '')}/${path}`)
+  if (error) notify(t(error), 'error')
+}
+
+/** Shown by its name only: why, its download, and its own app. */
 function Fallback({ icon, why, cwd, path }: { icon: ReactNode; why: string; cwd: string; path: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
@@ -23,6 +30,9 @@ function Fallback({ icon, why, cwd, path }: { icon: ReactNode; why: string; cwd:
         <Button onClick={() => void downloadFile(cwd, path)}>
           <Download />
           {t('Download')}
+        </Button>
+        <Button variant="secondary" onClick={() => void openInItsApp(cwd, path)}>
+          {t('Open in its app')}
         </Button>
       </div>
     </div>

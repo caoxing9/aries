@@ -16,7 +16,7 @@ import { t, tf } from '@/i18n'
 import type { Workspace } from '@/lib/model'
 import { cn } from '@/lib/utils'
 import { client, failed, onServiceEvent } from '@/store/app'
-import { openInBrowser } from '../browser/store'
+import { openInBrowser } from '../timeline/store'
 import { scriptsOf } from './git'
 import { refreshGit, refreshStatus } from './store'
 

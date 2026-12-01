@@ -153,20 +153,8 @@ export interface SophonBridge {
   }
   /** The size and time of each conversation's record in its agent's folder (`null`: not found). */
   followStamps(list: { provider: string; cwd: string; session: string }[]): Promise<({ size: number; modified: number } | null)[]>
-  /** The files a conversation made, on this Mac (the Artifacts page). */
-  artifacts: ArtifactsBridge
 }
 
-export type ArtifactResult<T = unknown> = ({ ok: true } & T) | { ok: false; error: string }
-
-export interface ArtifactsBridge {
-  /** A file's bytes, to show it (64 MB at most). */
-  read(path: string): Promise<ArtifactResult<{ data: Uint8Array }>>
-  /** Opens a file in its own app. */
-  open(path: string): Promise<ArtifactResult>
-  /** Shows a file in the Finder. */
-  reveal(path: string): Promise<ArtifactResult>
-}
 
 /** What is asked of GitHub (`src/main/github.ts`, the NSH app's `src/github.rs`). */
 export type GithubOp =

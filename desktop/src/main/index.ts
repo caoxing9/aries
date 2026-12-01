@@ -11,7 +11,6 @@ import { setUpNotifications } from './notifications'
 import { readPrefs, writePrefs } from './prefs'
 import { registerFiles } from './files'
 import { registerGithub } from './github'
-import { registerArtifacts } from './artifacts'
 import { registerFileScheme, registerTimeline } from './timeline'
 import { registerUpgrade } from './upgrade'
 import { registerComposer } from './composer'
@@ -73,7 +72,6 @@ function start(): void {
   })
   registerFiles()
   registerGithub()
-  registerArtifacts()
   registerUpgrade()
   registerComposer()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))

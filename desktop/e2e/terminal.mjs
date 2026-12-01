@@ -94,8 +94,10 @@ try {
     throw new Error(`timed out waiting for ${what}`)
   }
 
+  // The terminals' tabs, named as the NSH app names them ("Terminal", or the shell's title).
+  const termTabs = page.getByRole('tablist', { name: 'Terminal' }).getByRole('tab')
   await page.keyboard.press('Meta+J')
-  await page.getByRole('tab', { name: /Terminal 1/ }).waitFor()
+  await termTabs.first().waitFor()
   await waitFor('a prompt', async () => /%/.test(await screenText()))
   step('⌘J opens the panel with a shell')
   await page.locator('[data-terminal][aria-hidden="false"] .xterm-screen').click()
@@ -108,18 +110,18 @@ try {
   await t.shot('terminal-1-shell')
 
   await page.getByRole('button', { name: 'New terminal' }).click()
-  await page.getByRole('tab', { name: /Terminal 2/ }).waitFor()
+  await termTabs.nth(1).waitFor()
   await waitFor('a second prompt', async () => /%/.test(await screenText()))
   await page.keyboard.type('echo second-$((1+1))')
   await page.keyboard.press('Enter')
   await waitFor('the second echo', async () => /second-2/.test(await screenText()))
-  await page.getByRole('tab', { name: /Terminal 1/ }).click()
+  await termTabs.nth(0).click()
   await waitFor('the first screen back', async () => /héllo 中文 42/.test(await screenText()))
   step('two terminals as tabs, each its own screen')
   await t.shot('terminal-2-tabs')
 
-  await page.getByRole('tab', { name: /Terminal 2/ }).getByRole('button', { name: 'Close terminal' }).click()
-  await page.getByRole('tab', { name: /Terminal 2/ }).waitFor({ state: 'detached' })
+  await termTabs.nth(1).getByRole('button', { name: 'Close terminal' }).click()
+  await termTabs.nth(1).waitFor({ state: 'detached' })
   await page.keyboard.press('Control+Backquote')
   await page.locator('[data-panel="terminal"]').waitFor({ state: 'detached' })
   await page.keyboard.press('Meta+J')

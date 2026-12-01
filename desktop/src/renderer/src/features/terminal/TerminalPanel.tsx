@@ -125,7 +125,7 @@ function Tab({ cwd, terminal, active, onClose }: { cwd: string; terminal: Termin
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active])
-  const label = terminal.title ?? terminal.label
+  const label = terminal.title ?? t(terminal.label)
   return (
     <div
       ref={ref}

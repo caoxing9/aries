@@ -8,6 +8,7 @@ import { FileDiff, FileText, Plus, SquarePen, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
 import { t } from '@/i18n'
 import type { Agent, Workspace } from '@/lib/model'
+import { conversationTitle } from '@/lib/sidebar'
 import { cn } from '@/lib/utils'
 import { agentsOfWorkspace, draftAgent, openAgent, useApp } from '@/store/app'
 import { StatusDot } from '../StatusDot'
@@ -129,14 +130,14 @@ export function TabStrip({
       {agent && (
         <Shell
           on={onAgent}
-          title={agent.title}
+          title={conversationTitle(agent)}
           onClick={() => {
             closePane(cwd)
             openAgent(agent.id)
           }}
         >
           <StatusDot status={agentStatus(agent)} className={cn(!agentStatus(agent) && 'rounded-full bg-muted-foreground/45')} />
-          <Label on={onAgent}>{agent.title}</Label>
+          <Label on={onAgent}>{conversationTitle(agent)}</Label>
         </Shell>
       )}
       {files.map((path) => (

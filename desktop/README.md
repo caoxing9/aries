@@ -263,13 +263,20 @@ stops the old one and its reconnect starts the carried one
   pairing link, an address), the page's client reaching them through a
   loopback proxy that holds their keys
 
-- Review (`features/review`): the Changes panel (⇧⌘D) with live unified or
-  split diffs, line and selection comments sent to the agent as one review,
-  commits and their diffs; the branch menu (commit, push, pull, switch,
-  stash, merge into base), pull requests with their badge and merge
-- Terminals and files (`features/terminal`): xterm.js terminals in the bottom
-  panel (⌘J, ⌃`), the file tree (⇧⌘E) with its menu, a CodeMirror editor
-  with a conflict-checked save (⌘S), image previews, downloads
+- Review (`features/review`), as the NSH app's: the explorer's Changes page
+  (⇧⌘D), every changed file's diff live in one scroll; a diff tab (all
+  changes, or one file from ⌘P) with Unified / Split, line and selection
+  comments and a note sent to the agent as one review; git's commands in
+  the palette (commit all, push, pull, switch branch, stash and pop, create
+  or merge a pull request) and its sheets; the scripts menu in the header
+- Tabs (`features/tabs`): the workspace's tab strip, shown while a file or a
+  diff is open (the conversation last open, the files, the diff, a new
+  chat, +), and the file or diff shown in place of the conversation
+- Terminals and files (`features/terminal`): xterm.js terminals in the
+  bottom panel (⌘J, ⌃`, ⇧⌃` a new one), the explorer's Files page (⇧⌘F)
+  with its menu, a file as a tab: CodeMirror with a conflict-checked save
+  (⌘S), pictures, PDFs, video and sound shown as they are, downloads; ⌘W
+  closes the file, diff or terminal the keyboard is in
 - Conversation (`features/conversation`): copy, edit, rewind and fork; sub-agents and
   background work; find (⌘F) and the outline of prompts; the bar for a
   session open elsewhere
