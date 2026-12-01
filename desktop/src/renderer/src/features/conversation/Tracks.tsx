@@ -1,5 +1,6 @@
 import {
   ArrowDown,
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -10,7 +11,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
@@ -29,7 +30,7 @@ import {
 
 const TODO_SHOWN = 3
 
-type Part = 'todo' | 'subagents'
+type Part = 'todo'
 
 /** The latest task list in the conversation. */
 function latestTodos(items: Item[] | undefined): TodoLine[] | null {
@@ -42,27 +43,20 @@ function latestTodos(items: Item[] | undefined): TodoLine[] | null {
 }
 
 /**
- * The agent's todo list and its sub-agents, as one line over the composer
- * (the NSH app's `tracks`): a part for each there is ("Tasks · 3/7 done",
- * "Sub-agents 2 · 1 running"). A press on a part opens its list under the
- * line, one at a time. Its background work is under the composer, by the
- * context (`BackgroundChip`).
+ * The agent's todo list over the composer, once a turn has ended with some
+ * of it left ("Tasks · 3/7 done"); pressed, the list. Its sub-agents and
+ * its background work are small marks under the composer, by the context
+ * (`SubagentsChip`, `BackgroundChip`), as Claude's has no line for them.
  */
 export function WorkTracks({ agent }: { agent: Agent }) {
-  const subs = useConversation((s) => s.subagents[agent.id])
   const todos = useApp((s) => latestTodos(s.timelines[agent.id]?.items))
-  const shownByMenu = useTimelineUi((s) => !!s.subagentsShown[agent.id])
   const [chosen, setChosen] = useState<Part | null | undefined>(undefined)
   const [allTodos, setAllTodos] = useState(false)
-  const list = sortSubagents(subs ?? [])
-  const running = list.filter((s) => s.status === 'running').length
   const parts: Part[] = []
   // While the agent works, the conversation shows the list itself, ticked off in place: here once the turn is over and some are left.
   if (!isRunning(agent) && todos?.length && !todos.every((l) => l.done)) parts.push('todo')
-  // Over the composer while one runs; once all have ended, the agent's menu lists them again.
-  if (list.length > 0 && (running > 0 || shownByMenu)) parts.push('subagents')
   if (!parts.length) return null
-  const want = chosen === undefined ? (running > 0 ? 'subagents' : null) : chosen
+  const want = chosen === undefined ? null : chosen
   const open = want && parts.includes(want) ? want : null
   const toggle = (part: Part) => setChosen(open === part ? null : part)
   return (
@@ -79,46 +73,68 @@ export function WorkTracks({ agent }: { agent: Agent }) {
             </span>
           </TrackTab>
         )}
-        {parts.includes('subagents') && (
-          <TrackTab open={open === 'subagents'} onClick={() => toggle('subagents')}>
-            <StatusDot status={running ? 'running' : 'done'} />
-            <span className="font-medium text-foreground/80">{tf('Sub-agents {}', list.length)}</span>
-            {running > 0 && <span className="text-muted-foreground">{tf('· {} running', running)}</span>}
-          </TrackTab>
-        )}
       </div>
       {open && (
         <div className="scroll-thin mt-0.5 max-h-[120px] overflow-y-auto rounded-xl border bg-card p-1 shadow-sm">
           {open === 'todo' && todos && <TodoRows lines={todos} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />}
-          {open === 'subagents' &&
-            list.map((s) => (
-              <div key={s.id} className="flex items-center">
-                <button
-                  type="button"
-                  onClick={() => openSubagent(agent.id, s.id)}
-                  className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left hover:bg-(--hl)"
-                >
-                  <StatusDot status={s.status === 'running' ? 'running' : s.status === 'failed' ? 'failed' : s.status === 'completed' ? 'done' : ''} />
-                  <span className="min-w-0 shrink truncate text-[14px]">{s.title}</span>
-                  <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{s.subtitle}</span>
-                </button>
-                {s.stopToken && s.status === 'running' && (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="mr-1"
-                    title={t('Stop')}
-                    aria-label={`${t('Stop')} ${s.title}`}
-                    onClick={() => stopBackground(agent.id, s.id, s.stopToken ?? s.id)}
-                  >
-                    <X className="size-3.5" />
-                  </Button>
-                )}
-              </div>
-            ))}
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * The agent's sub-agents as a small mark under the composer, by the context:
+ * while one runs (or the agent's menu asked for them), a robot and how many
+ * run; pressed, the list: each opens its own conversation, a running one
+ * has Stop. In the conversation itself each is the call that started it.
+ */
+export function SubagentsChip({ agent }: { agent: Agent }) {
+  const subs = useConversation((s) => s.subagents[agent.id])
+  const shownByMenu = useTimelineUi((s) => !!s.subagentsShown[agent.id])
+  const list = sortSubagents(subs ?? [])
+  const running = list.filter((s) => s.status === 'running').length
+  if (!list.length || !(running > 0 || shownByMenu)) return null
+  const label = running > 0 ? tf('Sub-agents {}', list.length) + ' ' + tf('· {} running', running) : tf('Sub-agents {}', list.length)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          data-testid="subagents-chip"
+          className="flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-muted-foreground hover:bg-accent/70 hover:text-foreground data-[state=open]:bg-accent/70"
+        >
+          <Bot className="size-3.5" />
+          <span className="font-mono text-[12px]">{running > 0 ? `${running}/${list.length}` : list.length}</span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="max-h-[320px] w-96 overflow-y-auto">
+        <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{label}</DropdownMenuLabel>
+        {list.map((s) => (
+          <DropdownMenuItem key={s.id} onSelect={() => openSubagent(agent.id, s.id)} className="gap-2">
+            <StatusDot status={s.status === 'running' ? 'running' : s.status === 'failed' ? 'failed' : s.status === 'completed' ? 'done' : ''} />
+            <span className="min-w-0 shrink truncate text-[13px]">{s.title}</span>
+            <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">{s.subtitle}</span>
+            {s.stopToken && s.status === 'running' && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                title={t('Stop')}
+                aria-label={`${t('Stop')} ${s.title}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  stopBackground(agent.id, s.id, s.stopToken ?? s.id)
+                }}
+              >
+                <X className="size-3.5" />
+              </Button>
+            )}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
