@@ -10,10 +10,10 @@ import { join } from 'node:path'
 import { launch } from './harness.mjs'
 
 const langs = process.argv[2] ? [process.argv[2]] : ['en', 'zh']
-const zhDir = new URL('../src/renderer/src/i18n/zh/', import.meta.url)
+const zhDir = new URL('../../packages/core/src/i18n/zh/', import.meta.url)
 const ZH = Object.assign(
   {},
-  ...['nsh.json', 'app.json', 'composer.json', 'frame.json'].map((f) => {
+  ...['common.json', 'app.json', 'composer.json', 'frame.json'].map((f) => {
     try {
       return JSON.parse(readFileSync(new URL(f, zhDir), 'utf8'))
     } catch {

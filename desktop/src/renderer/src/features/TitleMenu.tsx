@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, useZh } from '@/i18n'
-import type { Agent, Workspace } from '@/lib/model'
+import type { Agent, Workspace } from '@sophon/core/model'
 import { tildify } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { openPanel } from '@/store/layout'

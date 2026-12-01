@@ -2,7 +2,7 @@
 // picker (with its reasoning and features) and the access mode beside it.
 
 import { useMemo } from 'react'
-import { type Agent, type Provider, providerAvailable } from '@/lib/model'
+import { type Agent, type Provider, providerAvailable } from '@sophon/core/model'
 import { type NewAgentChoice, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { choiceFor, draftTarget, liveTarget, localModels, useDraftFeatureList } from '../composer/controls'

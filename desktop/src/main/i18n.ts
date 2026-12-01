@@ -1,11 +1,12 @@
 // The menu bar's and the main process's words in the page's language: the
-// same tables (`renderer/src/i18n/zh/*.json`), the language the page tells
+// same tables (`@sophon/core/i18n`), the language the page tells
 // (`app:language`) once it has resolved the user's choice.
 
 import { ipcMain } from 'electron'
 
-const files = import.meta.glob<Record<string, string>>('../renderer/src/i18n/zh/*.json', { eager: true, import: 'default' })
-const ZH: Record<string, string> = Object.assign({}, ...Object.values(files))
+import { zhTable } from '@sophon/core/i18n'
+
+const ZH = zhTable()
 
 let zh = false
 const listeners = new Set<() => void>()

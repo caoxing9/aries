@@ -38,12 +38,17 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
+          cache-dependency-path: package-lock.json
+      # The workspace (desktop, mobile, packages) has one lock; only the Mac
+      # app's part is installed here.
+      - run: npm ci -w sophon-desktop
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: npm run typecheck
       - run: npm test
+      # What the Mac app and the phone app share (packages/).
+      - run: npm run typecheck:packages && npm run test:packages
+        working-directory: .
       - run: npm run build
 
   nsh:
@@ -128,10 +133,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: The service
         run: cargo build -p sophon-service --locked
-      - run: npm ci
+      # The workspace (desktop, mobile, packages) has one lock; only the Mac
+      # app's part is installed here.
+      - run: npm ci -w sophon-desktop
       # The agent the tests run (it talks to the mock, never to Anthropic).
       - name: Claude Code
         run: npm install -g @anthropic-ai/claude-code
@@ -178,8 +185,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
+          cache-dependency-path: package-lock.json
+      # The workspace (desktop, mobile, packages) has one lock; only the Mac
+      # app's part is installed here.
+      - run: npm ci -w sophon-desktop
       - run: scripts/stage-service.sh
       - name: Package (ad hoc signed)
         env:

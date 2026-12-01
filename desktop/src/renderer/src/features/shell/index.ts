@@ -4,7 +4,7 @@
 
 import './serviceUpgrade'
 import './frame'
-import { alertsBetween, notificationText, waitingCount } from '@/lib/attention'
+import { alertsBetween, notificationText, waitingCount } from '@sophon/core/attention'
 import { registerCommands, useRegistry } from '@/lib/registry'
 import {
   addProject,

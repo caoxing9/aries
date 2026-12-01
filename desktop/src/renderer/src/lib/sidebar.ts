@@ -5,8 +5,8 @@
 // shows each as a row of its own; with one, its own row; the project's own
 // folder with none in it, no row at all.
 
-import type { Agent, Project, Workspace } from './model'
-import { folderName } from './model'
+import type { Agent, Project, Workspace } from '@sophon/core/model'
+import { folderName } from '@sophon/core/model'
 
 /** How many of a workspace's conversations show before "Show more". */
 export const CONVERSATIONS_SHOWN = 8

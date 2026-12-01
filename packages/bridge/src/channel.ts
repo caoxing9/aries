@@ -11,11 +11,11 @@
 // - The legacy channel (daemons before the protected one): NaCl box with
 //   a separate ephemeral key, which only the client side speaks.
 
-import { randomBytes } from 'node:crypto'
 import nacl from 'tweetnacl'
+import { b64 as toB64, concat, fromUtf8, randomBytes, unb64 as fromB64, utf8 as toUtf8 } from './bytes'
 import { type Cipher, generateKeyPair, Initiator, NOISE_MAX, Responder } from './noise'
 
-const PROLOGUE = new TextEncoder().encode('paseo-relay-e2ee/1')
+const PROLOGUE = toUtf8('paseo-relay-e2ee/1')
 const TAG = 16
 const HEADER = 6
 const CHUNK_DATA = NOISE_MAX - TAG - HEADER
@@ -27,10 +27,9 @@ const FINAL = 0x02
 /** A WebSocket frame: text, or binary. */
 export type Frame = string | Uint8Array
 
-export const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64')
-export const unb64 = (text: string): Uint8Array => new Uint8Array(Buffer.from(text.trim(), 'base64'))
-const utf8 = new TextEncoder()
-const fromUtf8 = new TextDecoder('utf-8', { fatal: true })
+export const b64 = toB64
+export const unb64 = (text: string): Uint8Array => fromB64(text.trim())
+const utf8 = { encode: toUtf8 }
 
 /** Strict base64 (as Rust's decoder): the alphabet, padded right. */
 function strictB64(text: string): Uint8Array | null {
@@ -72,7 +71,7 @@ export class Sender {
     const data = typeof frame === 'string' ? utf8.encode(frame) : frame
     let wire: Uint8Array
     if (this.mode.kind === 'legacy') {
-      const nonce = new Uint8Array(randomBytes(24))
+      const nonce = randomBytes(24)
       const box = nacl.box.after(data, nonce, this.mode.shared)
       wire = new Uint8Array(24 + box.length)
       wire.set(nonce)
@@ -93,7 +92,7 @@ export class Sender {
         new DataView(len.buffer).setUint16(0, sealed.length, false)
         parts.push(len, sealed)
       }
-      wire = Buffer.concat(parts)
+      wire = concat(parts)
     }
     return this.binary && kind === KIND_BINARY ? wire : b64(wire)
   }
@@ -131,7 +130,7 @@ export class Receiver {
       // plaintext is text unless it is not UTF-8.
       if (this.binary && wasBinary) return plain
       try {
-        return fromUtf8.decode(plain)
+        return fromUtf8(plain, true)
       } catch {
         return plain
       }
@@ -171,10 +170,10 @@ export class Receiver {
       done = (flags & FINAL) !== 0
     }
     if (!done || size !== total) throw new Error('Incomplete relay record')
-    const all = Buffer.concat(data)
-    if (kind === KIND_BINARY) return new Uint8Array(all)
+    const all = concat(data)
+    if (kind === KIND_BINARY) return all
     try {
-      return fromUtf8.decode(all)
+      return fromUtf8(all, true)
     } catch {
       throw new Error('Relay text is not UTF-8')
     }

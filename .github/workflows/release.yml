@@ -47,12 +47,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Version
         run: scripts/set-version.sh "${{ inputs.version || github.ref_name }}"
       - name: Dependencies
         working-directory: desktop
-        run: npm ci
+        run: npm ci -w sophon-desktop
       # What this release changes, for the update dialog when it cannot read
       # GitHub itself: electron-builder puts build/release-notes.md in
       # `latest-mac.yml` as its releaseNotes.

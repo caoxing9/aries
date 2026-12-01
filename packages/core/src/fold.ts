@@ -2,8 +2,8 @@
 // them: "Ran 3 commands, edited 2 files". Pure: items in, display rows out.
 // Ported from `src/fold.rs` and the turn helpers of `src/store.rs`.
 
-import { t, tf } from '@/i18n'
-import type { Item } from '@/lib/timeline'
+import { t, tf } from './i18n'
+import type { Item } from './timeline'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 

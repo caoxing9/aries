@@ -67,7 +67,7 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
-import type { Agent, Project, Workspace } from '@/lib/model'
+import type { Agent, Project, Workspace } from '@sophon/core/model'
 import { useRegistry } from '@/lib/registry'
 import {
   CONVERSATIONS_SHOWN,

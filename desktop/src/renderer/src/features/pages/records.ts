@@ -3,7 +3,7 @@
 // as `lib/model.ts` reads the rest. Ported from `src/daemon/connection.rs`
 // and `src/daemon/agents.rs`.
 
-import { folderName, type Project, type Workspace } from '@/lib/model'
+import { folderName, type Project, type Workspace } from '@sophon/core/model'
 import { describe as cadenceWords, intervalWords } from './cadence'
 
 type Json = Record<string, unknown>

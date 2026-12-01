@@ -4,8 +4,8 @@
 // own. Ported from `src/ui/shared/timeline.rs`, `file_links.rs` and
 // `src/notes.rs`.
 
-import { isZh, t, tf } from '@/i18n'
-import type { Item } from '@/lib/timeline'
+import { isZh, t, tf } from './i18n'
+import type { Item } from './timeline'
 
 // ---------------------------------------------------------------------------
 // Quotes in a reply

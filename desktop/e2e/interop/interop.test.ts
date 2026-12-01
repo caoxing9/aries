@@ -47,10 +47,10 @@ process.env.HOME = home
 process.env.SOPHON_DATA_DIR = join(home, '.sophon')
 process.env.SOPHON_SERVICE_HOME = serviceHome
 
-const { b64 } = await import('../../src/main/bridge/channel')
+const { b64 } = await import('@sophon/bridge/channel')
 const { Bridge } = await import('../../src/main/bridge/bridge')
 const { discoverIn } = await import('../../src/main/bridge/config')
-const { formatPairingLink, parsePairingLink, formatRelayOffer } = await import('../../src/main/bridge/links')
+const { formatPairingLink, parsePairingLink, formatRelayOffer } = await import('@sophon/bridge/links')
 const { PushRecord, open, seal } = await import('../../src/main/bridge/push')
 const { connectHost, handshake, RemoteProxy, requestPair } = await import('../../src/main/bridge/remote')
 const { Socket } = await import('../../src/main/bridge/socket')

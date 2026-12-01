@@ -1,11 +1,11 @@
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { t } from '@/i18n'
-import type { Agent } from '@/lib/model'
-import type { Item } from '@/lib/timeline'
+import type { Agent } from '@sophon/core/model'
+import type { Item } from '@sophon/core/timeline'
 import { cn } from '@/lib/utils'
-import { targetShown } from './fold'
-import { runTime } from './text'
+import { targetShown } from '@sophon/core/fold'
+import { runTime } from '@sophon/core/text'
 import { toolVerb } from './ToolRow'
 
 /** What the agent does now: its step's kind, a word for it and its detail (`activity::now_doing`). */

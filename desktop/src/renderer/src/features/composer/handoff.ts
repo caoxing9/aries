@@ -3,7 +3,7 @@
 // opens on that agent and model with the conversation attached, as the
 // NSH app's `continue_in`.
 
-import type { Agent } from '@/lib/model'
+import type { Agent } from '@sophon/core/model'
 import type { NewAgentChoice } from '@/store/app'
 import { useApp } from '@/store/app'
 import { fork } from '../conversation/store'

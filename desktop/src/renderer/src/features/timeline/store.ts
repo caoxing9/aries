@@ -9,7 +9,7 @@ import { t } from '@/i18n'
 import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
 import { openPanel } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
-import { extOf, fileOf, isPicture, nameOf, type Note } from './text'
+import { extOf, fileOf, isPicture, nameOf, type Note } from '@sophon/core/text'
 
 type Json = Record<string, unknown>
 

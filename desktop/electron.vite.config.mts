@@ -19,6 +19,9 @@ export default defineConfig({
           'bonjour-service',
           'qrcode',
           'tweetnacl',
+          // The workspace's own packages, TypeScript sources.
+          '@sophon/core',
+          '@sophon/bridge',
         ],
       },
     },

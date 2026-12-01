@@ -13,7 +13,7 @@
 
 import { create } from 'zustand'
 import { t } from '@/i18n'
-import { isRunning } from '@/lib/model'
+import { isRunning } from '@sophon/core/model'
 import { registerCommands } from '@/lib/registry'
 import {
   draftAgent,

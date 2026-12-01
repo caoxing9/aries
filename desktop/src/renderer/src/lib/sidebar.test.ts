@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Agent, Project, Workspace } from './model'
+import type { Agent, Project, Workspace } from '@sophon/core/model'
 import { conversationTitle, groups, mostUrgent, pinChanges, rowPinned, rowStatus, sidebarEntries, workspaceEntry, workspaceShownAgent, workspaceTitle } from './sidebar'
 
 const agent = (over: Partial<Agent> = {}): Agent => ({

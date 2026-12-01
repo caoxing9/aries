@@ -15,7 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf, useZh } from '@/i18n'
-import { type Provider, providerAvailable } from '@/lib/model'
+import { type Provider, providerAvailable } from '@sophon/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'

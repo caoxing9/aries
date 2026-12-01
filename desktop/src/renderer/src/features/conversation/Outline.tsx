@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
-import type { Item } from '@/lib/timeline'
+import type { Item } from '@sophon/core/timeline'
 import { cn } from '@/lib/utils'
-import { turns } from '../timeline/fold'
+import { turns } from '@sophon/core/fold'
 import { goToRow } from '../timeline/store'
-import { splitNotes } from '../timeline/text'
+import { splitNotes } from '@sophon/core/text'
 
 /** The latest turns: a rail longer than the window helps no one. */
 const MOST = 60

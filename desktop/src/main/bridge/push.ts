@@ -7,7 +7,7 @@
 
 import { join } from 'node:path'
 import nacl from 'tweetnacl'
-import { b64, unb64 } from './channel'
+import { b64, unb64 } from '@sophon/bridge/channel'
 import { dataPath, isObject, readJson, removeFile, sameJson, simpleUuid, str, writePrivate } from './files'
 
 export interface Events {

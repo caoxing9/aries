@@ -12,10 +12,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import { ago, cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
-import { filterCommands, relativeTo, uniqueBy } from '../conversation/lib'
+import { filterCommands, relativeTo, uniqueBy } from '@sophon/core/conversation'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import { beforeCaret, CONVERSATION, insertMentionSpec, triggerOf } from './doc'
-import { hidden, hint } from './slash'
+import { hidden, hint } from '@sophon/core/slash'
 
 export interface SuggestContext {
   key: string

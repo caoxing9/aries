@@ -4,7 +4,7 @@
 // as it comes; after a reconnect every screen is attached again.
 
 import { create } from 'zustand'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { tf } from '@/i18n'
 import { client, notify, onConnected, onServiceEvent } from '@/store/app'
 import { isTerminalFrame, TerminalFrames } from './frames'

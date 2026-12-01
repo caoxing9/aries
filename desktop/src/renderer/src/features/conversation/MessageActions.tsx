@@ -9,13 +9,13 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
-import { isRunning } from '@/lib/model'
-import type { Item } from '@/lib/timeline'
+import { isRunning } from '@sophon/core/model'
+import type { Item } from '@sophon/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify, setDraft, useApp } from '@/store/app'
 import { chosenIn } from '../timeline/Notes'
-import { messageWords, sentAt } from '../timeline/text'
-import { type RewindMode, rewindModes } from './lib'
+import { messageWords, sentAt } from '@sophon/core/text'
+import { type RewindMode, rewindModes } from '@sophon/core/conversation'
 import { editFrom, fork, rewind } from './store'
 
 /** What the rows of a conversation may do: none in a sub-agent's, read-only one. */

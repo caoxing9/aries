@@ -6,20 +6,20 @@
 // screen.
 
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@/lib/model'
-import type { Item } from '@/lib/timeline'
+import { type Agent, isRunning } from '@sophon/core/model'
+import type { Item } from '@sophon/core/timeline'
 import { useRegistry } from '@/lib/registry'
 import { client, draftAgent, notify, setDraft, showPage, stopAgent, useApp } from '@/store/app'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { openFile } from '../terminal/files'
 import { createTerminal, sendInput, useTerminals } from '../terminal/terminals'
 import { attachmentsOf, deliver, holdQueue, putAttachments, rewind, useConversation } from '../conversation/store'
-import type { Queued } from '../conversation/lib'
+import type { Queued } from '@sophon/core/conversation'
 import { onThisMac, useComposerUi } from './attach'
 import { CONVERSATION, isImageName, type Part, prependPartsSpec, segments, setTextSpec } from './doc'
 import { edit, stateOf, viewOf } from './editor'
 import { OPEN_MODE_MENU, OPEN_MODEL_PICKER } from './ModelPicker'
-import { type Native, terminalLine } from './slash'
+import { type Native, terminalLine } from '@sophon/core/slash'
 import { openMcp } from './Mcp'
 
 // ---------------------------------------------------------------------------

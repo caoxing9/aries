@@ -13,8 +13,8 @@ import {
   providerOf,
   type Workspace,
   workspaceOf,
-} from '@/lib/model'
-import { applyLive, type Cursor, type Item, itemOf, pageOf } from '@/lib/timeline'
+} from '@sophon/core/model'
+import { applyLive, type Cursor, type Item, itemOf, pageOf } from '@sophon/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
 
 type Json = Record<string, unknown>

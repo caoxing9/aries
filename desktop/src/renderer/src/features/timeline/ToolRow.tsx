@@ -20,13 +20,13 @@ import {
 } from 'lucide-react'
 import { memo, useContext, useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
-import type { Item } from '@/lib/timeline'
+import type { Item } from '@sophon/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { openPathFromConversation } from '@/features/terminal/files'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { openSubagent, useConversation } from '../conversation/store'
-import { linesOf, targetShown } from './fold'
+import { linesOf, targetShown } from '@sophon/core/fold'
 import { toggleTool, useTimelineUi } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>

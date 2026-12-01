@@ -6,7 +6,7 @@ import { Check, Download, FolderGit2, Folder, MessageSquare, Minus } from 'lucid
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
-import { agentOf, folderName } from '@/lib/model'
+import { agentOf, folderName } from '@sophon/core/model'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { ago, cn, tildify } from '@/lib/utils'
 import { plural, t, tf } from '@/i18n'

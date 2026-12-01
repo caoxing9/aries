@@ -1,6 +1,6 @@
 // The Agents settings' rules, as the NSH app's tests have them (`src/daemon/agents.rs`).
 import { describe, expect, it } from 'vitest'
-import type { Provider } from '@/lib/model'
+import type { Provider } from '@sophon/core/model'
 import {
   absoluteDir,
   accentOf,

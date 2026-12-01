@@ -6,6 +6,7 @@
 // - Sophon's pairing link: `sophon://pair?lan=…&lanKey=…&token=…[&p2p=…]
 //   [&p2pRelay=…][&name=…]#offer=…`: the LAN bridge first, the relay after.
 
+import { b64url, fromUtf8, unb64 as fromB64, utf8 } from './bytes'
 import { b64, unb64 } from './channel'
 
 export interface RelayOffer {
@@ -37,11 +38,11 @@ function key(text: string): Uint8Array | null {
 
 /** `%XX` and `+` as Rust's `percent_decode` reads them (lossy UTF-8). */
 export function percentDecode(s: string): string {
-  const b = Buffer.from(s, 'utf8')
+  const b = utf8(s)
   const out: number[] = []
   for (let i = 0; i < b.length; ) {
     if (b[i] === 0x25 && i + 2 < b.length) {
-      const hex = b.subarray(i + 1, i + 3).toString('latin1')
+      const hex = String.fromCharCode(b[i + 1], b[i + 2])
       // Rust's `u8::from_str_radix` takes a leading `+` too.
       if (/^\+?[0-9A-Fa-f]+$/.test(hex)) {
         out.push(Number.parseInt(hex, 16))
@@ -52,7 +53,7 @@ export function percentDecode(s: string): string {
     out.push(b[i] === 0x2b ? 0x20 : b[i])
     i += 1
   }
-  return Buffer.from(out).toString('utf8')
+  return fromUtf8(new Uint8Array(out))
 }
 
 /** Reads a relay offer: the `#offer=` URL or a `relay://` URI. */
@@ -64,7 +65,7 @@ export function parseRelayOffer(input: string): RelayOffer | null {
     const padded = enc + '='.repeat((4 - (enc.length % 4)) % 4)
     try {
       if (!/^[A-Za-z0-9+/]*={0,2}$/.test(padded)) return null
-      const json = JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as Record<string, unknown>
+      const json = JSON.parse(fromUtf8(fromB64(padded))) as Record<string, unknown>
       const relay = json.relay as { endpoint?: unknown; useTls?: unknown } | undefined
       if (typeof relay?.endpoint !== 'string' || typeof json.serverId !== 'string') return null
       const daemonKey = typeof json.daemonPublicKeyB64 === 'string' ? key(json.daemonPublicKeyB64) : null
@@ -154,7 +155,7 @@ export function parsePairingLink(input: string): PairingLink | null {
 /** A query value as Rust's `format_named` encodes it. */
 function enc(v: string): string {
   let out = ''
-  for (const b of Buffer.from(v, 'utf8')) {
+  for (const b of utf8(v)) {
     const c = String.fromCharCode(b)
     out += /[A-Za-z0-9\-._~:,]/.test(c) ? c : `%${b.toString(16).toUpperCase().padStart(2, '0')}`
   }
@@ -190,5 +191,5 @@ export function formatPairingLink(
 /** The relay half of a pairing link: Paseo's offer format, Sophon's scheme. */
 export function formatRelayOffer(serverId: string, publicKey: Uint8Array, endpoint: string, useTls: boolean): string {
   const offer = JSON.stringify({ v: 2, serverId, daemonPublicKeyB64: b64(publicKey), relay: { endpoint, useTls } })
-  return `sophon://relay/#offer=${Buffer.from(offer, 'utf8').toString('base64url')}`
+  return `sophon://relay/#offer=${b64url(utf8(offer))}`
 }

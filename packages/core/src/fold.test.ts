@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Item } from '@/lib/timeline'
+import type { Item } from './timeline'
 import { changes, commandShown, describe as describeSummary, foldAs, made, rowKey, rowOf, shortPath, summarize, workChanges } from './fold'
 
 const tool = (id: string, kind: string, status: string, path: string, detail: Record<string, unknown> = {}): Item => ({

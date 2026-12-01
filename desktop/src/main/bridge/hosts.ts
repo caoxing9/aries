@@ -10,7 +10,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
-import { parsePairingLink } from './links'
+import { parsePairingLink } from '@sophon/bridge/links'
 
 export interface HostProfile {
   id: string

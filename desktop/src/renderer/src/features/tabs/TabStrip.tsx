@@ -7,7 +7,7 @@
 import { FileDiff, FileText, Plus, SquarePen, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
 import { t } from '@/i18n'
-import type { Agent, Workspace } from '@/lib/model'
+import type { Agent, Workspace } from '@sophon/core/model'
 import { conversationTitle } from '@/lib/sidebar'
 import { cn } from '@/lib/utils'
 import { agentsOfWorkspace, draftAgent, openAgent, useApp } from '@/store/app'

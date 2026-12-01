@@ -12,7 +12,7 @@
 import { LoaderCircle } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { t, tf } from '@/i18n'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { DiffPane } from '../review/DiffPane'
 import { ConfirmDialog } from '../terminal/ConfirmDialog'
 import { closeFile, fileKey, isDirty, useFiles } from '../terminal/files'

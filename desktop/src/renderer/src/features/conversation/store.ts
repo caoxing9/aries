@@ -6,11 +6,11 @@
 
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@/lib/model'
-import { applyLive, type Item, settled, itemOf } from '@/lib/timeline'
+import { type Agent, isRunning } from '@sophon/core/model'
+import { applyLive, type Item, settled, itemOf } from '@sophon/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { notesOf, takeNotes } from '../timeline/store'
-import { withNotes } from '../timeline/text'
+import { withNotes } from '@sophon/core/text'
 import { client, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
 import {
   backgroundOf,
@@ -34,7 +34,7 @@ import {
   uploadName,
   uniqueBy,
   upsertSubagent,
-} from './lib'
+} from '@sophon/core/conversation'
 
 type Json = Record<string, unknown>
 

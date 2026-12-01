@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Project, Workspace } from '@/lib/model'
+import type { Project, Workspace } from '@sophon/core/model'
 import {
   dateGroup,
   importDefaults,

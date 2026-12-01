@@ -3,7 +3,7 @@
 // reads like the steps it is.
 
 import WebSocket from 'ws'
-import type { Frame } from './channel'
+import type { Frame } from '@sophon/bridge/channel'
 
 export class TimeoutError extends Error {}
 

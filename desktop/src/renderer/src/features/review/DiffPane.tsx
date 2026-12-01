@@ -7,7 +7,7 @@
 import { ArrowUp, FileDiff, Loader2, Pencil } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useMemo, useState } from 'react'
 import { t, tf } from '@/i18n'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { cn } from '@/lib/utils'
 import { updateSettings, useSettings } from '@/store/settings'
 import { oneSided, splitPath, totals } from './diff'

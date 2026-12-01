@@ -1,0 +1,16 @@
+{
+  "name": "sophon",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "desktop"
+  ],
+  "scripts": {
+    "test:packages": "vitest run --dir packages",
+    "typecheck:packages": "tsc --noEmit -p packages/core && tsc --noEmit -p packages/bridge"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}

@@ -4,7 +4,7 @@
 
 import type { ComponentType, ReactNode } from 'react'
 import { create } from 'zustand'
-import type { Workspace } from './model'
+import type { Workspace } from '@sophon/core/model'
 
 export interface PageDef {
   id: string

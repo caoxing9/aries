@@ -41,7 +41,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { isZh, plural, t, tf } from '@/i18n'
-import type { Item, TodoLine } from '@/lib/timeline'
+import type { Item, TodoLine } from '@sophon/core/timeline'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { openPanel } from '@/store/layout'
@@ -60,9 +60,9 @@ import {
   workChanges,
   workSummary,
   workTally,
-} from './fold'
+} from '@sophon/core/fold'
 import { openPath, previewPath, setFold, statPaths, useTimelineUi } from './store'
-import { extOf, fileKind, fileSize, fileUrl, gist, middleCut, nameOf, shortDir } from './text'
+import { extOf, fileKind, fileSize, fileUrl, gist, middleCut, nameOf, shortDir } from '@sophon/core/text'
 import { Lines, ToolGlyph, toolVerb } from './ToolRow'
 
 const KIND_ICONS: Record<string, typeof File> = {

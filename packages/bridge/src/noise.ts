@@ -13,7 +13,7 @@ import { chacha20poly1305 } from '@noble/ciphers/chacha.js'
 import { x25519 } from '@noble/curves/ed25519.js'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, utf8 } from './bytes'
 
 const PROTOCOL = 'Noise_NK_25519_ChaChaPoly_SHA256'
 const DHLEN = 32
@@ -34,7 +34,10 @@ const concat = (...parts: Uint8Array[]): Uint8Array => {
 /** ChaChaPoly's nonce: four zero bytes, then the counter little-endian. */
 function nonceOf(n: bigint): Uint8Array {
   const out = new Uint8Array(12)
-  new DataView(out.buffer).setBigUint64(4, n, true)
+  // Two 32-bit halves: not every engine has `setBigUint64`.
+  const view = new DataView(out.buffer)
+  view.setUint32(4, Number(n & 0xffffffffn), true)
+  view.setUint32(8, Number((n >> 32n) & 0xffffffffn), true)
   return out
 }
 
@@ -62,7 +65,7 @@ function hkdf2(ck: Uint8Array, ikm: Uint8Array): [Uint8Array, Uint8Array] {
 
 /** A fresh X25519 key pair: (private, public). */
 export function generateKeyPair(): { privateKey: Uint8Array; publicKey: Uint8Array } {
-  const privateKey = new Uint8Array(randomBytes(32))
+  const privateKey = randomBytes(32)
   return { privateKey, publicKey: x25519.getPublicKey(privateKey) }
 }
 
@@ -76,7 +79,7 @@ class Symmetric {
   private n = 0n
 
   constructor() {
-    const name = new TextEncoder().encode(PROTOCOL)
+    const name = utf8(PROTOCOL)
     // The name is exactly 32 bytes: it is the first hash as it is.
     this.h = name.length === 32 ? name : sha256(name)
     this.ck = this.h

@@ -25,7 +25,7 @@ import {
   textToSend,
   triggerAt,
   upsertSubagent,
-} from './lib'
+} from './conversation'
 
 describe('triggers', () => {
   it('reads a slash command only at the start, before any space', () => {
@@ -217,7 +217,7 @@ describe('rewind and find', () => {
 
 describe('lists rendered by id hold each id once', () => {
   it('keeps the first place and the last word', async () => {
-    const { uniqueBy, enqueue, backgroundOf, suggestionsOf } = await import('./lib')
+    const { uniqueBy, enqueue, backgroundOf, suggestionsOf } = await import('./conversation')
     expect(uniqueBy([{ id: 'a', v: 1 }, { id: 'b', v: 1 }, { id: 'a', v: 2 }], (x) => x.id)).toEqual([{ id: 'a', v: 2 }, { id: 'b', v: 1 }])
     const q = { id: 'e855d507-b662-4fe8-8e5e-a302d3914b96', text: 'hi', images: [], attachments: [] }
     expect(enqueue(enqueue([], q), q)).toHaveLength(1)

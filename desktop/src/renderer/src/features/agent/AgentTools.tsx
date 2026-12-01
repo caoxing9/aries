@@ -9,9 +9,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@/lib/model'
+import { type Agent, isRunning } from '@sophon/core/model'
 import { archiveAgent, renameAgent, stopAgent } from '@/store/app'
-import { FIND_EVENT } from '../conversation/lib'
+import { FIND_EVENT } from '@sophon/core/conversation'
 import { fork, useConversation } from '../conversation/store'
 import { toggleSubagentsShown, useTimelineUi } from '../timeline/store'
 

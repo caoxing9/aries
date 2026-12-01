@@ -13,7 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { type Project, projectOf } from '@/lib/model'
+import { type Project, projectOf } from '@sophon/core/model'
 import { registerCommands } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { addProject, client, failed, showNewWorkspace, useApp } from '@/store/app'

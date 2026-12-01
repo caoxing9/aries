@@ -4,7 +4,7 @@
 // through the service and read back from its answers.
 
 import { create } from 'zustand'
-import type { Project } from '@/lib/model'
+import type { Project } from '@sophon/core/model'
 import { t, tf } from '@/i18n'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
 import { type Diagnostic, parseDiagnostic } from './records'

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { generateKey, Handshake, respond } from './channel'
+import { generateKey, Handshake, respond } from '@sophon/bridge/channel'
 import { inside, refuse, scope } from './folderScope'
-import { formatPairingLink, formatRelayOffer, offerUrl, parsePairingLink, parseRelayOffer, percentDecode } from './links'
+import { formatPairingLink, formatRelayOffer, offerUrl, parsePairingLink, parseRelayOffer, percentDecode } from '@sophon/bridge/links'
 
 describe('the channel', () => {
   it('runs the handshake both ways and carries text and binary, a large frame in chunks', () => {

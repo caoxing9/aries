@@ -3,7 +3,7 @@
 
 import { create } from 'zustand'
 import type { UpdateState, WindowState } from '../../../shared/bridge'
-import { type History, startHistory, step, visit } from '@/lib/history'
+import { type History, startHistory, step, visit } from '@sophon/core/history'
 import { useRegistry } from '@/lib/registry'
 import {
   draftAgent,

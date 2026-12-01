@@ -1,0 +1,10 @@
+{
+  "name": "@sophon/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What the Mac app and the phone app share: the service's model, the timeline and its folding, conversation helpers, slash commands and the Chinese strings. Pure TypeScript, no DOM, no Node.",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  }
+}

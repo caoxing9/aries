@@ -7,7 +7,7 @@ import { t } from '@/i18n'
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Empty as UIEmpty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { cn } from '@/lib/utils'
 import { useLayout } from '@/store/layout'
 import {

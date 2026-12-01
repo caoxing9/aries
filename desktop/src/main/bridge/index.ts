@@ -12,9 +12,9 @@ import type { DevicesState, HostsEvent, HostsState, HostView, NearbyComputer, Pa
 import { daemon, endpoint, endpointIn, serviceHome } from '../service'
 import { browse } from './bonjour'
 import { Bridge, type BridgeEvent } from './bridge'
-import { b64, unb64 } from './channel'
+import { b64, unb64 } from '@sophon/bridge/channel'
 import { relayEndpoint, setRelayEndpoint } from './config'
-import { parsePairingLink } from './links'
+import { parsePairingLink } from '@sophon/bridge/links'
 import { firstSpaceHome } from './files'
 import {
   addHost,

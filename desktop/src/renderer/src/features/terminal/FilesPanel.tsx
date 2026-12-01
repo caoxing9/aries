@@ -3,7 +3,7 @@
 // as a tab of the workspace (`FilePane`), not in here.
 
 import { useEffect } from 'react'
-import type { Workspace } from '@/lib/model'
+import type { Workspace } from '@sophon/core/model'
 import { FileTree } from './FileTree'
 import { loadDir, refreshTree, useFiles } from './files'
 import { ROOT } from './paths'

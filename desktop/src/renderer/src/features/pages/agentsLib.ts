@@ -4,7 +4,7 @@
 // id and folder and its config patch; an endpoint's patch; the models a
 // provider offers and their order; versions.
 
-import type { Provider } from '@/lib/model'
+import type { Provider } from '@sophon/core/model'
 import type { LocalModel } from '../../../../shared/models'
 
 type Json = Record<string, unknown>
