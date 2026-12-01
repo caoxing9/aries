@@ -1,0 +1,9 @@
+{
+  "settings.json": "settings.json",
+  "The service's log, service.log, in its folder": "服务的日志 service.log，在它的文件夹里",
+  "Could not save the setting": "无法保存设置",
+  "Update failed": "更新失败",
+  "Could not hand on the sign-in": "无法转交登录",
+  "Could not sign out": "无法退出登录",
+  "{} on": "{} 开关"
+}

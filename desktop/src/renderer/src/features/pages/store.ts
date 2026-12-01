@@ -257,10 +257,7 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
   put({ updating: true, error: undefined })
   const r = await window.sophon.settings.updateAgent(path)
   put(r.ok ? { updating: false, latest: null } : { updating: false, error: r.error })
-  if (r.ok) {
-    notify(t('Updated'))
-    refreshProviders(providers)
-  }
+  if (r.ok) refreshProviders(providers)
 }
 
 /** Installs Claude Code or Codex with its own installer, then asks the providers again. */
