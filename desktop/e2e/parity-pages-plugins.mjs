@@ -183,11 +183,13 @@ async function run(lang) {
     if (!made.ok) throw new Error(`space: ${made.error}`)
     const state = await page.evaluate(() => window.sophon.hosts.state())
     space = state.spaces.find((s) => s.kind === 'space')?.home ?? null
+    // Settings › Connections (Pair a device opens it, with its pairing dialog, put away), the space's row.
     await command('hosts.pair')
+    await page.getByRole('dialog').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
     await main.getByText('Team', { exact: true }).first().waitFor({ timeout: 30_000 })
-    // This Mac's first space's row, then the new one's.
-    await main.getByRole('button', { name: 'More' }).nth(1).click()
-    await page.getByRole('menuitem', { name: tr('Monthly limit', '每月限额') }).click()
+    await main.getByRole('button', { name: tr('Monthly limit', '每月限额') }).first().click()
     await page.getByRole('dialog').waitFor()
     await page.getByRole('dialog').getByRole('textbox').fill('50')
     await page.waitForTimeout(200)

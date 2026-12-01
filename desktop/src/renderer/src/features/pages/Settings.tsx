@@ -105,7 +105,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
                   </SSection>
                 </>
               )}
-              {tab === 'connections' && <ConnectionsSections />}
+              {tab === 'connections' && <ConnectionsSections pair={params?.pair} />}
               {tab === 'service' && (
                 <SSection title={t('Host behavior')}>
                   <Behavior />

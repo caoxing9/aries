@@ -4,13 +4,14 @@
 // are in Settings › Connections, as in the NSH app.
 
 import { createRoot } from 'react-dom/client'
+import { t } from '@/i18n'
 import { registerCommands } from '@/lib/registry'
 import { notify, showPage } from '@/store/app'
 import { PairingRequestDialog } from './dialogs'
 import { startHostsClient, useHosts } from './store'
 
 registerCommands([
-  { id: 'hosts.pair', label: 'Pair a device', group: 'Settings', keywords: ['qr', 'iphone', 'phone', 'pair'], run: () => showPage('settings', { tab: 'connections' }) },
+  { id: 'hosts.pair', label: 'Pair a device', group: 'Settings', keywords: ['qr', 'iphone', 'phone', 'pair'], run: () => showPage('settings', { tab: 'connections', pair: String(Date.now()) }) },
 ])
 
 // Switching to each host from the palette, as the list of hosts changes.
@@ -39,7 +40,7 @@ useHosts.subscribe((s, before) => {
  */
 function openPairingLink(url: string): void {
   if (!/^(sophon|victor):\/\/(pair|relay)/.test(url)) return
-  void window.sophon.hosts.add('', url, '').then(() => notify('Paired'))
+  void window.sophon.hosts.add('', url, '').then(() => notify(t('Paired')))
 }
 
 if (typeof document !== 'undefined' && window.sophon?.hosts) {
