@@ -19,6 +19,16 @@ export interface Settings {
   diffLayout: 'split' | 'unified'
   /** The UI's language: the system's, English or Chinese. */
   language: Lang
+  /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too (`src/awake.rs`). */
+  keepAwake: 'off' | 'on' | 'display'
+  /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
+  numberShortcuts: boolean
+  /** The interface's font family (`fontFamily`); empty, the system's. */
+  fontFamily: string
+  /** The font of code, terminals and numbers (`monoFontFamily`); empty, Menlo. */
+  monoFontFamily: string
+  /** The interface's base text size in points, 11 to 20 (`fontSize`). */
+  fontSize: number
 }
 
 const KEY = 'sophon.settings'
@@ -31,6 +41,11 @@ export const defaultSettings: Settings = {
   // A diff tab opens side by side, as the NSH app's.
   diffLayout: 'split',
   language: 'auto',
+  keepAwake: 'on',
+  numberShortcuts: true,
+  fontFamily: '',
+  monoFontFamily: '',
+  fontSize: 14,
 }
 
 function load(): Settings {

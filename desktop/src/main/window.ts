@@ -10,10 +10,10 @@ import { readPrefs, type WindowBounds, writePrefs } from './prefs'
 const mac = process.platform === 'darwin'
 
 /**
- * The traffic lights' top-left corner: centred on the 48px header row the
- * renderer draws (`h-12`), with the sidebar's own left inset.
+ * The traffic lights' top-left corner: centred on the 40px title bar row the
+ * renderer draws (`h-10`), as the NSH app has them.
  */
-export const TRAFFIC_LIGHTS = { x: 18, y: 17 }
+export const TRAFFIC_LIGHTS = { x: 10, y: 14 }
 
 const DEFAULT_SIZE = { width: 1280, height: 820 }
 const MIN_SIZE = { width: 760, height: 520 }
