@@ -57,6 +57,15 @@ describe('pairing links', () => {
     expect(offerUrl(parsed.relay!)).toBe('wss://relay.example:443/ws?serverId=srv_aries_1&role=client&v=2')
   })
 
+  it('reads a link kept from before the name, its LAN part (the token) too', () => {
+    const relay = formatRelayOffer('srv_sophon_1', key, 'relay.example:8443', false)
+    const link = formatPairingLink({ addrs: '10.0.0.2:61034', key, token: 'tok' }, relay, 'Mac').replace('aries://', 'sophon://')
+    const parsed = parsePairingLink(link)!
+    expect(parsed.lan?.token).toBe('tok')
+    expect(parsed.relay?.serverId).toBe('srv_sophon_1')
+    expect(parsed.name).toBe('Mac')
+  })
+
   it('reads relay:// offers and percent escapes as the Rust side does', () => {
     const k = Buffer.from(new Uint8Array(32).fill(3)).toString('base64')
     const r = parseRelayOffer(`relay://relay.example.com:443/srv_2?key=${encodeURIComponent(k)}&ssl=true&password=pw`)!

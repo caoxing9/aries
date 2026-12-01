@@ -5,6 +5,10 @@
 //   own: `aries://relay/#offer=…`) or `relay://host:port/<serverId>?key=…`;
 // - Aries's pairing link: `aries://pair?lan=…&lanKey=…&token=…[&p2p=…]
 //   [&p2pRelay=…][&name=…]#offer=…`: the LAN bridge first, the relay after.
+//   Read under the names it had before too (`sophon://pair` until 0.2.110,
+//   `victor://pair` before that): phones and computers keep the link they
+//   paired with, and without its LAN part there is no token to say hello
+//   with, through the relay either.
 
 import { b64url, fromUtf8, unb64 as fromB64, utf8 } from './bytes'
 import { b64, unb64 } from './channel'
@@ -119,7 +123,7 @@ export function parsePairingLink(input: string): PairingLink | null {
   const s = input.trim()
   const relay = parseRelayOffer(s)
   let query: string | null = null
-  for (const prefix of ['aries://pair', 'victor://pair']) {
+  for (const prefix of ['aries://pair', 'sophon://pair', 'victor://pair']) {
     if (s.startsWith(prefix)) {
       const rest = s.slice(prefix.length).replace(/^\/+/, '')
       if (rest.startsWith('?')) query = rest.slice(1).split('#')[0] ?? ''
