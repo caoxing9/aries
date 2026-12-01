@@ -1,13 +1,14 @@
 // A conversation: its timeline (the agent's work folded into lines), the
-// first pending permission and the composer (with marks for what the agent
-// does in the background); its header's menu for the rest (switch agent, files, fork,
-// rename, pin, stop, archive).
+// line of what the agent does outside its turn at its end, the first
+// pending permission and the composer; its header's menu for the rest
+// (switch agent, files, fork, rename, pin, sub-agents, stop, archive).
 
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react-native'
 import { KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { type Subagent, sortSubagents } from '@sophon/core/conversation'
 import { foldAs, rowKey } from '@sophon/core/fold'
 import { type Agent, isRunning } from '@sophon/core/model'
 import { agentsOfWorkspace } from '@sophon/core/session'
@@ -15,6 +16,7 @@ import { conversationTitle } from '@sophon/core/sidebar'
 import type { Item } from '@sophon/core/timeline'
 import { Icon } from '@/components/Icon'
 import { useToolDisplay } from '@/features/settings/store'
+import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
@@ -24,8 +26,9 @@ import { t, tf, useZh } from '@/lib/i18n'
 import { useCSSVariable } from 'uniwind'
 
 const NO_ITEMS: Item[] = []
+const NO_SUBS: Subagent[] = []
 
-function menu(agent: Agent, others: Agent[], subCount: number): void {
+function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
   const s = session()
   const actions = [
     ...(others.length
@@ -54,7 +57,18 @@ function menu(agent: Agent, others: Agent[], subCount: number): void {
       run: () => Alert.prompt(t('Rename'), undefined, (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()), 'plain-text', conversationTitle(agent)),
     },
     { label: agent.pinned ? t('Unpin') : t('Pin'), run: () => s?.pinAgent(agent.id, !agent.pinned) },
-    ...(subCount ? [{ label: tf('Sub-agents · {}', subCount), run: () => {} }] : []),
+    ...(subs.length
+      ? [
+          {
+            label: tf('Sub-agents · {}', subs.length),
+            run: () =>
+              choose(
+                t('Sub-agents'),
+                sortSubagents(subs).map((s) => ({ label: s.title || s.subtitle || s.id, run: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: s.id } }) })),
+              ),
+          },
+        ]
+      : []),
     ...(isRunning(agent) ? [{ label: t('Stop'), run: () => s?.stopAgent(agent.id) }] : []),
     {
       label: t('Archive agent'),
@@ -80,7 +94,7 @@ export default function Chat() {
   const workspace = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId] : undefined))
   const agents = useApp((s) => s.agents)
   const timeline = useApp((s) => s.timelines[agentId])
-  const subCount = useChat((s) => s.subagents[agentId]?.length ?? 0)
+  const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
   const items = timeline?.items ?? NO_ITEMS
   const running = agent ? isRunning(agent) : false
   const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -143,7 +157,7 @@ export default function Chat() {
                   <Icon sf="plusminus" md="difference" size={18} />
                 </Pressable>
               )}
-              <Pressable hitSlop={6} onPress={() => menu(agent, others, subCount)} className="size-9 items-center justify-center">
+              <Pressable hitSlop={6} onPress={() => menu(agent, others, subs)} className="size-9 items-center justify-center">
                 <Icon sf="ellipsis" md="more-horiz" size={18} />
               </Pressable>
             </View>
@@ -165,6 +179,8 @@ export default function Chat() {
           onEndReached={() => void session()?.loadOlder(agentId)}
           onEndReachedThreshold={0.6}
           ListFooterComponent={timeline?.loadingOlder ? <ActivityIndicator className="py-4" /> : undefined}
+          // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
+          ListHeaderComponent={<BackgroundWorkLine agent={agent} />}
           renderItem={({ item }) => <RowView row={item} items={items} agent={agent} onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))} onAttach={attach} />}
         />
       )}

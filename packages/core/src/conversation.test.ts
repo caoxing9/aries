@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { setZh } from './i18n'
 import {
   applyPick,
   backgroundOf,
+  backgroundWork,
   commandOf,
   commandsOf,
   cycle,
@@ -192,9 +194,41 @@ describe('sub-agents and background work', () => {
         ],
       }),
     ).toEqual([
-      { id: '1', kind: 'shell', label: 'Dev server', stopToken: '1' },
-      { id: '2', kind: '', label: '', stopToken: undefined },
+      { id: '1', kind: 'shell', label: 'Dev server', command: undefined, stopToken: '1' },
+      { id: '2', kind: '', label: '', command: undefined, stopToken: undefined },
     ])
+    expect(backgroundOf({ items: [{ id: '3', command: ' npm run dev ' }] })[0].command).toBe('npm run dev')
+  })
+
+  it("says the work outside the turn in one line, as T3 Code's end of the conversation", () => {
+    setZh(false)
+    const sub = (id: string, status: string) => subagentOf({ id, description: `Survey ${id}`, subtitle: 'general-purpose', status, stopToken: id })!
+    expect(backgroundWork([], [sub('a', 'completed')])).toBeNull()
+    // One: named, by the agent's words, else its command.
+    expect(backgroundWork([{ id: '1', kind: 'shell', label: 'Dev server', command: 'npm run dev', stopToken: '1' }], [])?.title).toBe('Running · Dev server')
+    expect(backgroundWork([{ id: '1', kind: 'shell', label: '', command: 'npm run dev' }], [])?.title).toBe('Running · npm run dev')
+    expect(backgroundWork([{ id: '1', kind: 'shell', label: '' }], [])?.title).toBe('Running a command')
+    // Several: counted, commands first; only the sub-agents still at work.
+    const many = backgroundWork(
+      [
+        { id: '1', kind: 'shell', label: 'Dev server', command: 'npm run dev', stopToken: '1' },
+        { id: '2', kind: 'shell', label: '', command: 'tail -f log' },
+      ],
+      [sub('a', 'running'), sub('b', 'completed')],
+    )!
+    expect(many.title).toBe('Running 2 commands and 1 sub-agent')
+    expect(many.pieces.map((p) => [p.kind, p.label])).toEqual([
+      ['command', 'Dev server'],
+      ['command', 'tail -f log'],
+      ['subagent', 'Survey a'],
+    ])
+    expect(many.pieces[2]).toMatchObject({ detail: 'general-purpose', stopToken: 'a' })
+    setZh(true)
+    expect(backgroundWork([], [sub('a', 'running'), sub('c', 'running')])?.title).toBe('正在运行 2 个子 Agent')
+    expect(backgroundWork([{ id: '1', kind: 'shell', label: '', command: 'ls' }, { id: '2', kind: 'shell', label: '' }], [sub('a', 'running')])?.title).toBe(
+      '正在运行 2 条命令和 1 个子 Agent',
+    )
+    setZh(false)
   })
 })
 

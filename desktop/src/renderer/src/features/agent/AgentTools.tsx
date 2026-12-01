@@ -5,15 +5,18 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { PromptDialog } from '@/components/ui/prompt-dialog'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@sophon/core/model'
 import { archiveAgent, renameAgent, stopAgent } from '@/store/app'
-import { FIND_EVENT } from '@sophon/core/conversation'
-import { fork, useConversation } from '../conversation/store'
-import { toggleSubagentsShown, useTimelineUi } from '../timeline/store'
+import { FIND_EVENT, type Subagent, sortSubagents } from '@sophon/core/conversation'
+import { fork, openSubagent, useConversation } from '../conversation/store'
+import { StatusDot } from '../StatusDot'
 
 /**
  * The open agent's actions in a row, at the end of the tab strip: find,
@@ -21,9 +24,10 @@ import { toggleSubagentsShown, useTimelineUi } from '../timeline/store'
  * stop, archive). Not its provider and state in words, as Claude's: the
  * model shows under the composer, the state on its row in the sidebar.
  */
+const NO_SUBS: Subagent[] = []
+
 export function AgentTools({ agent }: { agent: Agent }) {
-  const subs = useConversation((s) => s.subagents[agent.id]?.length ?? 0)
-  const shown = useTimelineUi((s) => !!s.subagentsShown[agent.id])
+  const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const [renaming, setRenaming] = useState(false)
   return (
     <div className="no-drag flex min-w-0 items-center gap-2" data-testid="agent-tools">
@@ -55,11 +59,22 @@ export function AgentTools({ agent }: { agent: Agent }) {
             <Pencil />
             {t('Rename')}
           </DropdownMenuItem>
-          {subs > 0 && (
-            <DropdownMenuItem onSelect={() => toggleSubagentsShown(agent.id)}>
-              <Bot />
-              {shown ? tf('Hide sub-agents · {}', subs) : tf('Show sub-agents · {}', subs)}
-            </DropdownMenuItem>
+          {/* Every sub-agent, done ones too, each opening its conversation (the ones at work are also the line at the conversation's end). */}
+          {subs.length > 0 && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Bot />
+                {tf('Sub-agents · {}', subs.length)}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-[360px] w-80 overflow-y-auto">
+                {sortSubagents(subs).map((s) => (
+                  <DropdownMenuItem key={s.id} onSelect={() => openSubagent(agent.id, s.id)}>
+                    <StatusDot status={s.status === 'running' ? 'running' : s.status === 'failed' ? 'failed' : s.status === 'completed' ? 'done' : ''} />
+                    <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           )}
           {isRunning(agent) && (
             <DropdownMenuItem onSelect={() => stopAgent(agent.id)}>

@@ -64,8 +64,6 @@ interface TimelineUi {
   artifactsKind: string | null
   pickedArtifact: string | null
   viewing: { list: Artifact[]; at: number } | null
-  /** Ended sub-agents listed over the composer again, by agent (its menu's "Show sub-agents"). */
-  subagentsShown: Record<string, boolean>
   /** A message's pictures found on this Mac, by `messageId|text`. */
   pictures: Record<string, string[]>
   /** The row asked to be gone to (the rail, the outline). */
@@ -85,7 +83,6 @@ export const useTimelineUi = create<TimelineUi>(() => ({
   artifactsKind: null,
   pickedArtifact: null,
   viewing: null,
-  subagentsShown: {},
   pictures: {},
   goTo: null,
 }))
@@ -309,12 +306,6 @@ export function closeArtifacts(): void {
   set({ viewing: null })
 }
 
-// ---------------------------------------------------------------------------
-// Sub-agents over the composer
-
-export function toggleSubagentsShown(agentId: string): void {
-  set((s) => ({ subagentsShown: { ...s.subagentsShown, [agentId]: !s.subagentsShown[agentId] } }))
-}
 
 // ---------------------------------------------------------------------------
 // A message's pictures, found on this Mac

@@ -4,6 +4,8 @@
 // for sub-agents and background work. Kept free of React and the store so
 // it can be tested on its own.
 
+import { plural, t, tf } from './i18n'
+
 type Json = Record<string, unknown>
 
 const str = (v: unknown, key: string): string | undefined => {
@@ -328,7 +330,53 @@ export interface BackgroundItem {
   kind: string
   /** What it is for, as the agent said (empty when it did not). */
   label: string
+  /** The shell command, for a command in the background. */
+  command?: string
   stopToken?: string
+}
+
+/** A piece of the agent's work outside its turn: a command in the background, or a sub-agent at work. */
+export interface WorkPiece {
+  id: string
+  kind: 'command' | 'subagent'
+  /** What it is for: the agent's words for it, else its command, else empty. */
+  label: string
+  /** The command, when it runs one (shown as code). */
+  command?: string
+  /** For a sub-agent: what it is (its type). */
+  detail?: string
+  /** What stops it, if it can be stopped. */
+  stopToken?: string
+}
+
+/**
+ * What the agent has going outside its turn, as T3 Code says it in one line
+ * at the conversation's end: its background commands and the sub-agents
+ * still at work, commands first, and the line's words in the app's
+ * language: one piece is named ("Running · npm run dev"), several are
+ * counted ("Running 2 commands and 1 sub-agent"). `null` when there is
+ * nothing.
+ */
+export function backgroundWork(background: BackgroundItem[], subagents: Subagent[]): { pieces: WorkPiece[]; title: string } | null {
+  const pieces: WorkPiece[] = [
+    ...background.map((b): WorkPiece => ({ id: b.id, kind: 'command', label: b.label || b.command || '', command: b.command, stopToken: b.stopToken })),
+    ...subagents
+      .filter((s) => s.status === 'running')
+      .map((s): WorkPiece => ({ id: s.id, kind: 'subagent', label: s.title, detail: s.subtitle && s.subtitle !== s.title ? s.subtitle : undefined, stopToken: s.stopToken })),
+  ]
+  if (!pieces.length) return null
+  const [only] = pieces
+  if (pieces.length === 1 && only) {
+    const title = only.label ? tf('Running · {}', only.label) : t(only.kind === 'command' ? 'Running a command' : 'Running a sub-agent')
+    return { pieces, title }
+  }
+  const commands = pieces.filter((p) => p.kind === 'command').length
+  const subs = pieces.length - commands
+  const counted = [
+    ...(commands ? [plural(commands, '1 command', '{} commands')] : []),
+    ...(subs ? [plural(subs, '1 sub-agent', '{} sub-agents')] : []),
+  ]
+  return { pieces, title: tf('Running {}', counted.join(t(' and '))) }
 }
 
 export function backgroundOf(payload: unknown): BackgroundItem[] {
@@ -343,6 +391,7 @@ export function backgroundOf(payload: unknown): BackgroundItem[] {
         id,
         kind: str(i, 'kind') ?? '',
         label: str(i, 'description')?.trim() ?? '',
+        command: str(i, 'command')?.trim() || undefined,
         stopToken: canStop ? str(i, 'stopToken') : undefined,
       }
     })

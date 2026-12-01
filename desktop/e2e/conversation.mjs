@@ -229,15 +229,20 @@ try {
   await step('background work and its stop', async () => {
     await composer().fill('Run the watcher in the background.')
     await composer().press('Enter')
-    // Under the composer, by the context: a terminal mark and how many; pressed, the list with Stop.
-    const chip = page.getByTestId('background-chip')
-    await until(chip, 90_000)
+    // One line at the conversation's end, as T3 Code's: what runs, how long, Details and Stop.
+    const line = page.getByTestId('background-work')
+    await until(line, 90_000)
     await idle()
-    await chip.click()
-    await page.getByRole('button', { name: /^Stop Watch the build$/ }).waitFor()
+    await line.getByText('Running · Watch the build').waitFor()
     await shot('background-work')
-    await page.getByRole('button', { name: /^Stop Watch the build$/ }).click()
-    await chip.waitFor({ state: 'detached', timeout: 30_000 })
+    // Details: each piece, its command, its own Stop.
+    await line.getByRole('button', { name: 'Details' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('sleep 120').waitFor()
+    await shot('background-work-details')
+    await dialog.getByRole('button', { name: /^Stop Watch the build$/ }).click()
+    await line.waitFor({ state: 'detached', timeout: 30_000 })
+    await page.keyboard.press('Escape')
   })
 
   await step('rewind, edit and fork', async () => {

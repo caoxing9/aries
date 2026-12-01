@@ -55,6 +55,7 @@ export default function RootLayout() {
           <Stack.Screen name="tool" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 1], headerShown: true, title: '' }} />
           <Stack.Screen name="agent-options" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 1], headerShown: true, title: t('Model') }} />
           <Stack.Screen name="hosts" options={{ presentation: 'formSheet', title: t('Computers'), sheetAllowedDetents: [0.5, 1], headerShown: true }} />
+          <Stack.Screen name="background" options={{ presentation: 'formSheet', title: t('Background work'), sheetAllowedDetents: [0.5, 1], headerShown: true }} />
         </Stack>
         <NoticeView />
         <StatusBar style="auto" />
