@@ -514,22 +514,36 @@ function ProjectList() {
   )
 }
 
+/**
+ * A group's heading, as Claude's: a label, not a row. No background under
+ * the pointer; the label darkens and a chevron after it shows (always, when
+ * folded). A press folds or unfolds the group.
+ */
+function SectionHeading({ title, folded, onToggle }: { title: string; folded: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={title}
+      aria-expanded={!folded}
+      onClick={onToggle}
+      className="group/heading mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+    >
+      <span className="truncate text-[12px] font-medium text-muted-foreground transition-colors group-hover/heading:text-foreground">{title}</span>
+      <ChevronDown
+        className={cn(
+          'size-[13px] shrink-0 text-muted-foreground transition-[opacity,transform]',
+          folded ? '-rotate-90 opacity-100' : 'opacity-0 group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100',
+        )}
+      />
+    </button>
+  )
+}
+
 /** A folding group of conversation rows: Pinned (by agent or in one list), Recents, an agent. */
 function ConversationSection({ group, folded, badges }: { group: ConversationGroup; folded: boolean; badges: Badges }) {
   return (
     <div className="mb-3" data-testid="sidebar-section">
-      <div className="group mx-2 mb-0.5 flex h-8 items-center rounded-lg pr-0.5 hover:bg-sidebar-accent/60">
-        <button
-          type="button"
-          aria-label={t(group.title)}
-          aria-expanded={!folded}
-          onClick={() => toggleCollapsed(group.key)}
-          className="flex h-8 min-w-0 flex-1 items-center gap-1 px-2"
-        >
-          <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
-          <span className="truncate text-[12px] font-medium text-muted-foreground">{t(group.title)}</span>
-        </button>
-      </div>
+      <SectionHeading title={t(group.title)} folded={folded} onToggle={() => toggleCollapsed(group.key)} />
       {!folded && (
         <div>
           {group.agents.map((a) => (
@@ -544,17 +558,7 @@ function ConversationSection({ group, folded, badges }: { group: ConversationGro
 function PinnedGroup({ group, folded, badges, agents }: { group: Group; folded: boolean; badges: Badges; agents: Record<string, Agent> }) {
   return (
     <div className="mb-3">
-      {/* As every group's heading: inset, rounded under the pointer, as the rows under it. */}
-      <button
-        type="button"
-        aria-label={t('Pinned')}
-        aria-expanded={!folded}
-        onClick={() => toggleCollapsed('pinned')}
-        className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 hover:bg-sidebar-accent/60"
-      >
-        <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
-        <span className="text-[12px] font-medium text-muted-foreground">{t('Pinned')}</span>
-      </button>
+      <SectionHeading title={t('Pinned')} folded={folded} onToggle={() => toggleCollapsed('pinned')} />
       {!folded && (
         <div>
           {group.conversations.map((a) => (
