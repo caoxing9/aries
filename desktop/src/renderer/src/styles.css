@@ -213,3 +213,37 @@ html.vibrant body {
     scroll-behavior: auto !important;
   }
 }
+
+/* The frame's marks (`features/shell/StatusMark.tsx`), as the NSH app's
+   (`kit::status_dot`, `raised_hand`, `spark`): its dots' colours, a hand
+   raised and waving now and then, Claude Code's working mark. */
+:root {
+  --dot-running: #3b82f6;
+  --dot-warning: #d48a1f;
+  --dot-success: #23a55a;
+  --dot-danger: #e5484d;
+  --dot-idle: #b4b4be;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --dot-running: #60a5fa;
+    --dot-warning: #f0a53a;
+    --dot-success: #3ccf74;
+    --dot-danger: #ff6b6b;
+    --dot-idle: #55555f;
+  }
+}
+@keyframes hand-wave {
+  0% { transform: rotate(0deg); }
+  6% { transform: rotate(-14deg); }
+  14% { transform: rotate(12deg); }
+  21% { transform: rotate(-10deg); }
+  27%, 100% { transform: rotate(0deg); }
+}
+.hand-wave {
+  transform-origin: 50% 100%;
+  animation: hand-wave 2.14s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hand-wave { animation: none; }
+}

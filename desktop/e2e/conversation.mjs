@@ -81,7 +81,7 @@ try {
     // Every tool allowed: auto mode asks a classifier the mock cannot answer.
     await page.locator('main').getByRole('button', { name: /Auto mode/ }).first().click()
     await page.getByRole('menuitem', { name: /Bypass/ }).click()
-    const box = page.getByPlaceholder('Describe the task…')
+    const box = page.getByPlaceholder('What should the agent do?')
     await box.click()
     await pasteImage(box, 'Screenshot A')
     await page.locator('[data-testid=attachments] img').waitFor()
@@ -93,9 +93,10 @@ try {
     await until(page.getByText('What is here'), 120_000)
     await idle()
     await shot('reply-with-picture')
-    // A new conversation in the workspace, from its own draft.
-    await page.getByRole('button', { name: /New conversation/ }).first().click()
-    const draft = page.getByPlaceholder('Describe the task…')
+    // A new conversation in the project (⌘T), its draft row in the sidebar.
+    await page.keyboard.press('Meta+t')
+    await page.getByTestId('project-chat').waitFor()
+    const draft = page.getByPlaceholder('What should the agent do?')
     await draft.fill('Delegate a survey of this folder.')
     await draft.press('Enter')
     await until(page.getByRole('button', { name: /Agent\s*Survey the folder/ }))
