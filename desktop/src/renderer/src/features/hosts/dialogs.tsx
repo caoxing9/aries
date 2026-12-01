@@ -1,78 +1,36 @@
-// The dialogs of phones and hosts: a phone asking to pair (shown wherever
-// the app is), adding a computer (nearby ones found on the LAN, or an
-// address or pairing link), and confirming what cannot be undone.
+// The dialogs of phones and hosts, as the NSH app's (`src/ui/shared/modals.rs`):
+// a phone nearby asking to pair (shown wherever the app is), adding a host
+// (computers on this network, or a pairing link or an address), and
+// pairing with one nearby as it goes.
 
-import { Segmented as SharedSegmented } from '@/components/blocks'
-import { ConfirmDialog as SharedConfirm } from '@/components/confirm-dialog'
-import { Check, Loader2, Monitor, RotateCw, Smartphone } from 'lucide-react'
-import { Dialog as D } from 'radix-ui'
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
+import { Check, Copy, Monitor, RotateCw, Server } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { Segmented as SharedSegmented } from '@/components/blocks'
 import type { NearbyComputer } from '../../../../shared/hosts'
 import { answerPairing, NO_SPACES, useHosts } from './store'
-import { Input } from '@/components/ui/input'
 
-export function Sheet({
-  open,
-  onOpenChange,
-  title,
-  description,
-  width = 440,
-  children,
-  dismissable = true,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  title: string
-  description?: ReactNode
-  width?: number
-  children: ReactNode
-  dismissable?: boolean
-}) {
+/** A dialog: its title, then what it holds (`sheet` of the NSH app's modals). */
+function Sheet({ open, onOpenChange, title, width = 420, children }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; width?: number; children: ReactNode }) {
   return (
-    <D.Root open={open} onOpenChange={onOpenChange}>
-      <D.Portal>
-        <D.Overlay className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[1px] data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-        <D.Content
-          onEscapeKeyDown={(e) => !dismissable && e.preventDefault()}
-          onPointerDownOutside={(e) => !dismissable && e.preventDefault()}
-          style={{ width }}
-          className="fixed top-[22%] left-1/2 z-50 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-2xl border bg-popover p-6 shadow-2xl outline-none"
-        >
-          <D.Title className="text-[16px] font-semibold tracking-[-0.01em]">{title}</D.Title>
-          {description ? (
-            <D.Description className="mt-1.5 text-[13px] leading-[19px] text-muted-foreground">{description}</D.Description>
-          ) : (
-            <D.Description className="sr-only">{title}</D.Description>
-          )}
-          <div className="mt-5">{children}</div>
-        </D.Content>
-      </D.Portal>
-    </D.Root>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined} className="flex flex-col gap-4 sm:max-w-none" style={{ width: `min(${width}px, 92vw)` }}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
   )
 }
 
 /** The six digits of a pairing session, large, to compare. */
 export function PairingCode({ code }: { code: string }) {
-  return (
-    <div className="mx-auto w-fit rounded-xl bg-secondary px-6 py-3 font-mono text-[30px] font-medium tracking-[0.08em] tabular-nums select-text">
-      {code}
-    </div>
-  )
-}
-
-/** A choice of a few, side by side. */
-export function Segmented<T extends string | null>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T
-  options: { value: T; label: string }[]
-  onChange: (value: T) => void
-}) {
-  return <SharedSegmented value={value} options={options.map((o) => ({ id: o.value, label: o.label }))} onChange={onChange} />
+  return <div className="mx-auto w-fit rounded-xl bg-secondary px-6 py-3 font-mono text-[30px] font-medium tracking-[0.08em] tabular-nums select-text">{code}</div>
 }
 
 /** This Mac: a phone nearby asks to pair, into one of its spaces. */
@@ -81,52 +39,40 @@ export function PairingRequestDialog() {
   const spaces = useHosts((s) => s.state?.spaces ?? NO_SPACES)
   const [space, setSpace] = useState<string | null>(null)
   useEffect(() => setSpace(null), [request?.id])
-  const device = request?.device === 'Unknown device' ? 'A device' : `“${request?.device}”`
   return (
-    <Sheet
-      open={!!request}
-      onOpenChange={(open) => !open && void answerPairing(false, null)}
-      title="Pairing request"
-      description={`${device} on this network asks to connect to this Mac. Allowed, it can use your agents here, from anywhere.`}
-      width={420}
-    >
+    <Sheet open={!!request} onOpenChange={(open) => !open && void answerPairing(false, null)} title={t('Pairing request')}>
       {request && (
-        <div className="flex flex-col gap-4">
+        <>
+          <p className="text-[14px] leading-5 text-muted-foreground">
+            {tf('“{}” on this network asks to connect to this Mac. Allowed, it can use your agents here, from anywhere', request.device)}
+          </p>
           <PairingCode code={request.code} />
-          <p className="text-center text-[12.5px] text-muted-foreground">Allow only if the device shows the same code</p>
+          <p className="self-center text-[12px] text-muted-foreground">{t('Allow only if the device shows the same code')}</p>
           {spaces.length > 1 && (
             <div className="flex flex-col items-center gap-2">
-              <span className="text-[12.5px] text-muted-foreground">Joins the space</span>
-              <Segmented value={space} options={spaces.map((s) => ({ value: s.id, label: s.name }))} onChange={setSpace} />
+              <span className="text-[12px] text-muted-foreground">{t('Joins the space')}</span>
+              <SharedSegmented value={space} options={spaces.map((s) => ({ id: s.id, label: s.id === null ? t('My space') : s.name }))} onChange={setSpace} />
             </div>
           )}
-          <div className="mt-1 flex justify-end gap-2">
+          <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => void answerPairing(false, null)}>
-              Deny
+              {t('Deny')}
             </Button>
-            <Button variant="ghost" onClick={() => void answerPairing(true, space)}>
+            <Button onClick={() => void answerPairing(true, space)}>
               <Check />
-              Allow
+              {t('Allow')}
             </Button>
           </div>
-        </div>
+        </>
       )}
     </Sheet>
   )
 }
 
-const field =
-  'h-9 w-full rounded-lg border bg-background px-3 text-[13px] outline-none placeholder:text-muted-foreground/70 focus:ring-2 focus:ring-ring/30'
-
-/** Another computer: one nearby (paired already, or asked to pair), or an address or pairing link. */
-export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const [name, setName] = useState('')
-  const [url, setUrl] = useState('')
-  const [password, setPassword] = useState('')
+/** The computers running Sophon on this network: paired ones connected to, others asked to pair. */
+function NearbyList({ onConnected }: { onConnected: () => void }) {
   const [nearby, setNearby] = useState<NearbyComputer[] | null>(null)
   const [searching, setSearching] = useState(false)
-  const pairing = useHosts((s) => s.pairing)
-
   const search = () => {
     setSearching(true)
     void window.sophon.hosts
@@ -134,157 +80,132 @@ export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       .then(setNearby)
       .finally(() => setSearching(false))
   }
+  useEffect(search, [])
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t('On this network')}</span>
+        {searching ? (
+          <span className="text-[12px] text-muted-foreground/70">{t('Searching…')}</span>
+        ) : (
+          <Button variant="ghost" size="icon-sm" aria-label={t('Search again')} title={t('Search again')} onClick={search}>
+            <RotateCw />
+          </Button>
+        )}
+      </div>
+      <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+        {(nearby ?? []).length === 0 ? (
+          <div className="px-4 py-3 text-[12px] text-muted-foreground">{nearby !== null && !searching ? t('No computer running Sophon found on this network') : t('Searching…')}</div>
+        ) : (
+          nearby!.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              onClick={() => {
+                void window.sophon.hosts.pairNearby(c)
+                if (c.hostId) onConnected()
+              }}
+              className="flex h-[52px] w-full items-center gap-3 px-4 text-left hover:bg-accent/60 [&+&]:border-t"
+            >
+              <Monitor className="size-[18px] text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-[14px]">{c.name}</span>
+              <span className={cn('text-[12px]', c.hostId ? 'text-muted-foreground' : 'text-primary')}>{c.hostId ? t('Paired') : t('Pair')}</span>
+            </button>
+          ))
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Another computer: one nearby, or a pairing link, a LAN / Tailscale address or a tunnel URL. */
+export function AddHostDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const [name, setName] = useState('')
+  const [url, setUrl] = useState('')
+  const [password, setPassword] = useState('')
+  const pairing = useHosts((s) => s.pairing)
   useEffect(() => {
     if (open) {
       setName('')
       setUrl('')
       setPassword('')
-      search()
     }
   }, [open])
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (!url.trim()) return
-    void window.sophon.hosts.add(name, url, password)
-    onOpenChange(false)
-  }
-
   if (pairing) {
+    const close = () => {
+      void window.sophon.hosts.cancelPairNearby()
+      useHosts.setState({ pairing: null })
+      if (!pairing.error) onOpenChange(false)
+    }
     return (
-      <Sheet
-        open={open}
-        onOpenChange={(o) => {
-          if (!o) {
-            void window.sophon.hosts.cancelPairNearby()
-            useHosts.setState({ pairing: null })
-          }
-          onOpenChange(o)
-        }}
-        title="Pair with a computer"
-        width={420}
-      >
-        <div className="flex flex-col gap-4">
-          {pairing.error ? (
-            <p className="text-[13px] text-destructive">{pairing.error}</p>
-          ) : pairing.code ? (
-            <>
-              <p className="text-[13px] leading-[19px] text-muted-foreground">
-                Allow it on “{pairing.name}”. The code there must be the same as this one.
-              </p>
-              <PairingCode code={pairing.code} />
-            </>
-          ) : (
-            <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Connecting to “{pairing.name}”…
-            </p>
-          )}
-          <div className="flex justify-end">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                void window.sophon.hosts.cancelPairNearby()
-                useHosts.setState({ pairing: null })
-                if (pairing.error) return
-                onOpenChange(false)
-              }}
-            >
-              {pairing.error ? 'Back' : 'Cancel'}
-            </Button>
-          </div>
+      <Sheet open={open} onOpenChange={(o) => !o && close()} title={t('Pair with a computer')}>
+        {pairing.error ? (
+          <p className="text-[14px] text-destructive">{pairing.error}</p>
+        ) : pairing.code ? (
+          <>
+            <p className="text-[14px] leading-5 text-muted-foreground">{tf('Allow it on “{}”. The code there must be the same as this one', pairing.name)}</p>
+            <PairingCode code={pairing.code} />
+          </>
+        ) : (
+          <p className="text-[14px] text-muted-foreground">{tf('Connecting to “{}”…', pairing.name)}</p>
+        )}
+        <div className="flex justify-end">
+          <Button variant="secondary" onClick={close}>
+            {pairing.error ? t('Close') : t('Cancel')}
+          </Button>
         </div>
       </Sheet>
     )
   }
 
+  const connect = () => {
+    if (!url.trim()) return
+    void window.sophon.hosts.add(name, url, password)
+    onOpenChange(false)
+  }
   return (
-    <Sheet
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Connect to a computer"
-      description="Use another computer's agents from here: one on this network, or any you have a pairing link or an address for."
-      width={500}
-    >
-      <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-medium text-muted-foreground">On this network</span>
-            <Button variant="ghost" size="icon-xs" title="Search again" onClick={search} disabled={searching} className="text-muted-foreground">
-              <RotateCw className={cn('size-3.5', searching && 'animate-spin')} />
-            </Button>
-          </div>
-          <div className="overflow-hidden rounded-xl border bg-card">
-            {(nearby ?? []).length === 0 ? (
-              <div className="px-4 py-3 text-[12.5px] text-muted-foreground">
-                {searching || nearby === null ? 'Searching…' : 'No computer running Sophon found on this network'}
-              </div>
-            ) : (
-              nearby!.map((c) => (
-                <button
-                  key={c.key}
-                  type="button"
-                  onClick={() => {
-                    void window.sophon.hosts.pairNearby(c)
-                    if (c.hostId) onOpenChange(false)
-                  }}
-                  className="flex h-12 w-full items-center gap-3 border-b px-4 text-left last:border-b-0 hover:bg-accent/60"
-                >
-                  <Monitor className="size-4 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate text-[13px]">{c.name}</span>
-                  <span className={cn('text-[12.5px]', c.hostId ? 'text-muted-foreground' : 'text-primary')}>
-                    {c.hostId ? 'Paired' : 'Pair'}
-                  </span>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
-
-        <form onSubmit={submit} className="flex flex-col gap-2.5">
-          <span className="text-[12px] font-medium text-muted-foreground">Or by address</span>
-          <Input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. Studio Mac" />
-          <Input
-            className={cn(field, 'font-mono text-[12.5px]')}
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="Address (192.168.1.20:6767) or a pairing link"
-            autoFocus
-          />
-          <Input
-            className={field}
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Service password (for an address)"
-          />
-          <p className="text-[11.5px] leading-[16px] text-muted-foreground">
-            A pairing link comes from Devices & hosts on the other Mac, and reaches it anywhere through the encrypted relay. An address needs that
-            service to listen beyond localhost (daemon.listen, e.g. 0.0.0.0:6767) with a password.
-          </p>
-          <div className="mt-2 flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button variant="ghost" type="submit" disabled={!url.trim()}>
-              Connect
-            </Button>
-          </div>
-        </form>
+    <Sheet open={open} onOpenChange={onOpenChange} title={t('Add host')} width={520}>
+      {open && <NearbyList onConnected={() => onOpenChange(false)} />}
+      <p className="text-[12px] leading-[18px] text-muted-foreground">
+        {t('Paste a pairing link (Settings → Pair a device on the other machine) to connect from anywhere through the encrypted relay, or a LAN / Tailscale address, or a tunnel URL')}
+      </p>
+      <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Name, e.g. Studio Mac')} />
+      <div className="flex items-center gap-2">
+        <Input
+          className="flex-1 font-mono"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && connect()}
+          placeholder={t('Address (192.168.1.20:6767) or a pairing link')}
+          autoFocus
+        />
+        <Button
+          variant="secondary"
+          onClick={() =>
+            void navigator.clipboard
+              .readText()
+              .then((v) => v.trim() && setUrl(v.trim()))
+              .catch(() => {})
+          }
+        >
+          <Copy />
+          {t('Paste')}
+        </Button>
+      </div>
+      <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t('Service password')} />
+      <p className="text-[11px] text-muted-foreground/70">
+        {t('On that machine, let the service listen beyond localhost (daemon.listen, e.g. 0.0.0.0:6767) and set a password first')}
+      </p>
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={() => onOpenChange(false)}>
+          {t('Cancel')}
+        </Button>
+        <Button disabled={!url.trim()} onClick={connect}>
+          <Server />
+          {t('Connect')}
+        </Button>
       </div>
     </Sheet>
   )
 }
-
-/** Asks before something that cannot be undone. */
-export function ConfirmDialog(props: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  title: string
-  description: string
-  confirm: string
-  onConfirm: () => void
-}) {
-  return <SharedConfirm destructive {...props} />
-}
-
-export const PhoneIcon = Smartphone

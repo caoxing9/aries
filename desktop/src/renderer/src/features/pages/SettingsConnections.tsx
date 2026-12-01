@@ -39,10 +39,14 @@ function short(path: string, home: string): string {
 /** The main process's `port 6767`, in the page's language. */
 const portWords = (detail: string): string => detail.replace(/\bport (\d+)/, (_m, n: string) => tf('port {}', n))
 
-export function ConnectionsSections() {
+/** `pair`: opened to pair a device (the host menu's "Pair a device…"), a new value each time. */
+export function ConnectionsSections({ pair }: { pair?: string }) {
   const state = useHosts((s) => s.state)
   const [local, setLocal] = useState<boolean | null>(null)
-  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [dialog, setDialog] = useState<Dialog | null>(pair ? { kind: 'pair' } : null)
+  useEffect(() => {
+    if (pair) setDialog({ kind: 'pair' })
+  }, [pair])
   useEffect(() => {
     void refreshHosts()
     void refreshDevices()
