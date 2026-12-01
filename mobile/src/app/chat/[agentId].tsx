@@ -22,7 +22,7 @@ import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
-import { fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
+import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useCSSVariable } from 'uniwind'
@@ -76,7 +76,7 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
       label: t('Archive agent'),
       destructive: true,
       run: () =>
-        void s?.archiveAgent(agent.id).then((ok) => {
+        void archiveWithUndo(agent.id).then((ok) => {
           if (ok) router.back()
         }),
     },
@@ -144,7 +144,7 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
       icon: sf('archivebox'),
       destructive: true,
       onPress: () =>
-        void s?.archiveAgent(agent.id).then((ok) => {
+        void archiveWithUndo(agent.id).then((ok) => {
           if (ok) router.back()
         }),
     },

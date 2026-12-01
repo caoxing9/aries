@@ -9,7 +9,9 @@ import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
 import { withHostChip } from '@/components/TabStack'
 import { StatusGlyph } from '@/components/StatusGlyph'
-import { useApp } from '@/lib/app'
+import { session, useApp } from '@/lib/app'
+import { SwipeRow } from '@/components/SwipeRow'
+import { archiveWithUndo } from '@/features/chat/store'
 import { NewConversationButton } from '@/features/projects/NewButton'
 import { t, useZh } from '@/lib/i18n'
 
@@ -87,25 +89,50 @@ export default function Chats() {
 }
 
 function Row({ agent, first, last, workspaceName }: { agent: Agent; first: boolean; last: boolean; workspaceName: string }) {
+  const s = session()
   return (
-    <Pressable
-      onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
-      className={`mx-4 flex-row items-center gap-3 bg-card px-4 py-3 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : 'border-b border-border'}`}
-    >
-      <View className="w-5 items-center">
-        <StatusGlyph status={rowStatus(agent)} />
-      </View>
-      <View className="flex-1 gap-0.5">
-        <Text className="text-base text-foreground" numberOfLines={1}>
-          {conversationTitle(agent)}
-        </Text>
-        {!!workspaceName && (
-          <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-            {workspaceName}
-          </Text>
-        )}
-      </View>
-      <Text className="text-xs text-faint">{ago(agent.updatedAt || agent.createdAt)}</Text>
-    </Pressable>
+    // The card's corners clip what the swipe shows behind the row.
+    <View className={`mx-4 overflow-hidden bg-card ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`}>
+      <SwipeRow
+        leading={[
+          {
+            label: agent.pinned ? t('Unpin') : t('Pin'),
+            icon: agent.pinned ? { sf: 'pin.slash.fill', md: 'push-pin' } : { sf: 'pin.fill', md: 'push-pin' },
+            tone: 'bg-primary',
+            run: () => s?.pinAgent(agent.id, !agent.pinned),
+          },
+        ]}
+        trailing={[
+          {
+            label: t('Archive'),
+            icon: { sf: 'archivebox.fill', md: 'archive' },
+            tone: 'bg-destructive',
+            run: () => void archiveWithUndo(agent.id),
+          },
+        ]}
+      >
+        <Pressable
+          onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
+          className="flex-row items-center gap-3 bg-card pl-4 active:bg-accent"
+        >
+          <View className="w-5 items-center">
+            <StatusGlyph status={rowStatus(agent)} />
+          </View>
+          <View className={`flex-1 flex-row items-center gap-3 py-3 pr-4 ${last ? '' : 'border-b border-border'}`}>
+            <View className="flex-1 gap-0.5">
+              <Text className="text-base text-foreground" numberOfLines={1}>
+                {conversationTitle(agent)}
+              </Text>
+              {!!workspaceName && (
+                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+                  {workspaceName}
+                </Text>
+              )}
+            </View>
+            <Text className="text-xs text-faint">{ago(agent.updatedAt || agent.createdAt)}</Text>
+          </View>
+        </Pressable>
+      </SwipeRow>
+    </View>
   )
 }

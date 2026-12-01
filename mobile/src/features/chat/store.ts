@@ -421,3 +421,20 @@ export function bindSession(next: Session | null): void {
     if (s.agents !== prev.agents) flushQueues()
   })
 }
+
+// ---------------------------------------------------------------------------
+// Archive, with a way back
+
+/** Archives the conversation and says so, with Undo on the notice: the service restores it (with its workspace). */
+export async function archiveWithUndo(agentId: string): Promise<boolean> {
+  const s = session
+  if (!s) return false
+  const ok = await s.archiveAgent(agentId)
+  if (ok)
+    notify('Archived', 'info', {
+      label: 'Undo',
+      run: () =>
+        void s.client.request('refresh_agent_request', { agentId, restore: true }).catch((error: unknown) => failed('Could not restore the conversation')(error)),
+    })
+  return ok
+}
