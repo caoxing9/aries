@@ -13,7 +13,7 @@ import { toggleSidebar } from '@/store/layout'
 import { useSettings } from '@/store/settings'
 import { newChatHere, showNewWorkspace, showPage } from '@/store/app'
 import { openSidebarEntry } from '../Sidebar'
-import { digitOf, matches, parseShortcut } from './keys'
+import { chordLabel, digitOf, matches, parseShortcut } from './keys'
 import { openPalette, usePages } from './store'
 
 /** ⌘T: a new conversation in the open conversation's project; elsewhere, a new workspace (`store::new_chat_here`). */
@@ -41,11 +41,6 @@ const NSH_KEYS: [boolean, string, string[]][] = [
   [false, 'p', ['review.changed-files', 'changes.find']],
 ]
 
-/** ⌘L, a browser's address bar: to the composer on screen, to type. */
-function focusComposer(): void {
-  const all = document.querySelectorAll<HTMLElement>('main textarea, main [contenteditable="true"]')
-  all[all.length - 1]?.focus()
-}
 
 registerCommands([
   { id: 'palette.open', label: 'Command palette', group: 'Actions', shortcut: '⌘K', keywords: ['commands'], run: () => openPalette(true) },
@@ -60,8 +55,13 @@ registerCommands([
   },
   { id: 'sidebar.toggle', label: 'Toggle sidebar', group: 'Actions', shortcut: '⌘B', keywords: ['hide', 'show'], run: toggleSidebar },
   { id: 'app.home', label: 'Home', group: 'Go to', keywords: ['start'], run: () => showNewWorkspace() },
-  { id: 'composer.focus', label: 'Focus the composer', group: 'Actions', shortcut: '⌘L', keywords: ['type', 'message'], run: focusComposer },
 ])
+
+/** While Settings records a key, presses are its, not shortcuts. */
+let recordingKey = false
+export const setRecordingKey = (on: boolean): void => {
+  recordingKey = on
+}
 
 function runCommand(c: CommandDef): void {
   if (c.when && !c.when()) return
@@ -72,6 +72,17 @@ function runCommand(c: CommandDef): void {
 export function useShortcuts(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (recordingKey) return
+      // The dictation key recorded in Settings (Fn is macOS's own, not seen here).
+      const dictation = useSettings.getState().dictationKey
+      if (dictation && dictation !== 'Fn' && chordLabel(e) === dictation) {
+        const command = useRegistry.getState().commands.find((c) => c.id === 'composer.dictate')
+        if (command) {
+          e.preventDefault()
+          runCommand(command)
+          return
+        }
+      }
       if (e.isComposing || !(e.metaKey || e.ctrlKey)) return
       const plain = e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
       const key = e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
@@ -95,12 +106,6 @@ export function useShortcuts(): void {
       if (plain && key === 'b') {
         e.preventDefault()
         toggleSidebar()
-        return
-      }
-      if (plain && key === 'l') {
-        e.preventDefault()
-        openPalette(false)
-        focusComposer()
         return
       }
       if (e.metaKey && !e.ctrlKey && !e.altKey) {

@@ -49,6 +49,7 @@ async function run(lang) {
       ['Number shortcuts', '数字快捷键'],
       ['Open links', '打开链接'],
       ['Prevent sleep', '防止休眠'],
+      ['Dictation key', '听写快捷键'],
     ])
       await see(tr(...w))
     await shot('general')

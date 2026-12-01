@@ -1,88 +1,38 @@
-import { useSettings } from '@/store/settings'
-import { Brain, Cpu, Shield, Sparkles } from 'lucide-react'
-import { Picker } from '@/components/picker'
-import { type Agent, defaultModel, type Provider, providerAvailable } from '@/lib/model'
-import { type NewAgentChoice, setAgentMode, setAgentModel, setAgentThinking, useApp } from '@/store/app'
+// The agent's controls under the composer, as the NSH app's: the model
+// picker (with its reasoning and features) and the access mode beside it.
 
-/** The live agent's model, thinking and mode, changed in place. */
+import { useMemo } from 'react'
+import { type Agent, type Provider, providerAvailable } from '@/lib/model'
+import { type NewAgentChoice, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
+import { choiceFor, draftTarget, liveTarget, localModels, useDraftFeatureList } from '../composer/controls'
+import { offeredModels } from '../pages/agentsLib'
+import { AccessMode, ModelPicker } from '../composer/ModelPicker'
+import { continueIn } from '../composer/handoff'
+
+export { choiceFor }
+
+/** The live agent's model, reasoning, features and mode, changed in place. */
 export function AgentPickers({ agent }: { agent: Agent }) {
   const provider = useApp((s) => s.providers.find((p) => p.id === agent.provider))
-  const model = provider?.models.find((m) => m.id === agent.model)
-  const modes = agent.modes.length ? agent.modes : (provider?.modes ?? [])
+  const target = useMemo(() => liveTarget(agent, provider, (p, m) => continueIn(agent, p, m)), [agent, provider])
   return (
     <>
-      {provider && provider.models.length > 0 && (
-        <Picker
-          label="Model"
-          icon={<Cpu />}
-          value={agent.model}
-          placeholder={agent.model ?? 'Model'}
-          options={provider.models.map((m) => ({ id: m.id, label: m.label, description: m.description }))}
-          onChange={(id) => setAgentModel(agent.id, id)}
-        />
-      )}
-      {model && model.thinking.length > 0 && (
-        <Picker
-          label="Thinking"
-          icon={<Brain />}
-          value={agent.thinkingId ?? model.defaultThinking}
-          options={model.thinking}
-          onChange={(id) => setAgentThinking(agent.id, id)}
-        />
-      )}
-      {modes.length > 0 && (
-        <Picker label="Mode" icon={<Shield />} value={agent.modeId} options={modes} onChange={(id) => setAgentMode(agent.id, id)} />
-      )}
+      <ModelPicker target={target} />
+      <AccessMode target={target} />
     </>
   )
 }
 
-/** The choices for an agent not started yet: provider, model, thinking, mode. */
-export function DraftPickers({ value, onChange }: { value: NewAgentChoice; onChange: (value: NewAgentChoice) => void }) {
-  const providers = useApp((s) => s.providers).filter(providerAvailable)
-  const provider = providers.find((p) => p.id === value.provider)
-  const model = provider?.models.find((m) => m.id === value.model)
+/** The choices for an agent not started yet: its agent and model (one picker), reasoning, features and mode. */
+export function DraftPickers({ value, onChange, cwd }: { value: NewAgentChoice; onChange: (value: NewAgentChoice) => void; cwd?: string }) {
+  const providers = useApp((s) => s.providers)
+  const features = useDraftFeatureList(value, cwd)
+  const target = draftTarget(value, onChange, providers, features)
   return (
     <>
-      {providers.length > 1 && (
-        <Picker
-          label="Agent"
-          icon={<Sparkles />}
-          value={value.provider}
-          options={providers.map((p) => ({ id: p.id, label: p.label }))}
-          onChange={(id) => onChange(choiceFor(providers.find((p) => p.id === id)))}
-        />
-      )}
-      {provider && provider.models.length > 0 && (
-        <Picker
-          label="Model"
-          icon={<Cpu />}
-          value={value.model}
-          options={provider.models.map((m) => ({ id: m.id, label: m.label, description: m.description }))}
-          onChange={(id) => {
-            const next = provider.models.find((m) => m.id === id)
-            onChange({ ...value, model: id, thinkingId: next?.defaultThinking })
-          }}
-        />
-      )}
-      {model && model.thinking.length > 0 && (
-        <Picker
-          label="Thinking"
-          icon={<Brain />}
-          value={value.thinkingId}
-          options={model.thinking}
-          onChange={(id) => onChange({ ...value, thinkingId: id })}
-        />
-      )}
-      {provider && provider.modes.length > 0 && (
-        <Picker
-          label="Mode"
-          icon={<Shield />}
-          value={value.modeId}
-          options={provider.modes}
-          onChange={(id) => onChange({ ...value, modeId: id })}
-        />
-      )}
+      <ModelPicker target={target} />
+      <AccessMode target={target} />
     </>
   )
 }
@@ -96,18 +46,11 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
   // Settings › Agents & models › Default model, when its agent offers it now; else the one used last.
   const d = useSettings.getState().defaultModel
   const dp = d && usable.find((p) => p.id === d.provider)
-  const dm = dp?.models.find((m) => m.id === d!.model)
+  const dm = dp ? offeredModels(dp, localModels(dp.id)).find((m) => m.id === d!.model) : undefined
   if (d && dp && dm) {
-    const thinking = d.thinking && dm.thinking.some((o) => o.id === d.thinking) ? d.thinking : (dm.defaultThinking ?? dm.thinking[0]?.id)
+    const thinking = d.thinking && dm.levels.some(([id]) => id === d.thinking) ? d.thinking : (dm.defaultLevel ?? dm.levels[0]?.[0])
     return { provider: dp.id, model: dm.id, thinkingId: thinking, modeId: dp.defaultMode }
   }
   if (last && usable.some((p) => p.id === last.provider)) return last
   return choiceFor(usable.find((p) => p.id === 'claude') ?? usable[0])
-}
-
-/** A provider's defaults. */
-export function choiceFor(provider: Provider | undefined): NewAgentChoice {
-  if (!provider) return { provider: '' }
-  const model = defaultModel(provider)
-  return { provider: provider.id, model: model?.id, thinkingId: model?.defaultThinking, modeId: provider.defaultMode }
 }

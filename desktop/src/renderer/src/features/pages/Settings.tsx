@@ -28,6 +28,8 @@ import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsA
 import { ConnectionsSections } from './SettingsConnections'
 import { SBlock, SCard, Select, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
 import { configAt, loadConfig, setConfig, usePages } from './store'
+import { chordLabel } from './keys'
+import { setRecordingKey } from './shortcuts'
 
 type Tab = 'general' | 'appearance' | 'agents' | 'connections' | 'service' | 'maintenance'
 
@@ -178,6 +180,11 @@ function General() {
           </SRow>
         </SCard>
       </SSection>
+      {window.sophon?.platform === 'darwin' && (
+        <SSection title={t('Dictation')}>
+          <DictationCard />
+        </SSection>
+      )}
       <SSection title={t('Power')}>
         <SCard>
           <SRow title={t('Prevent sleep')} hint={t('Keeps this Mac awake while its agents run')}>
@@ -196,6 +203,73 @@ function General() {
       </SSection>
       <Updates />
     </>
+  )
+}
+
+/**
+ * Dictation's shortcut, recorded as Raycast's are: a press on the field,
+ * then the combination. Fn (the default) is macOS's own dictation key; any
+ * other starts the composer's dictation, and stops it pressed again.
+ */
+function DictationCard() {
+  const key = useSettings((s) => s.dictationKey)
+  const [recording, setRecording] = useState(false)
+  useEffect(() => {
+    if (!recording) return
+    setRecordingKey(true)
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') return setRecording(false)
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        updateSettings({ dictationKey: null })
+        return setRecording(false)
+      }
+      if (e.key === 'Fn') {
+        updateSettings({ dictationKey: 'Fn' })
+        return setRecording(false)
+      }
+      const label = chordLabel(e)
+      if (!label) return
+      updateSettings({ dictationKey: label })
+      setRecording(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      setRecordingKey(false)
+    }
+  }, [recording])
+  return (
+    <SCard>
+      <SRow
+        title={t('Dictation key')}
+        hint={
+          recording
+            ? t('Press the combination, or Fn alone. Esc cancels, Delete leaves dictation without a key')
+            : t("Press it to record another. Fn: macOS's own dictation (its shortcut in System Settings → Keyboard → Dictation). Any other: press to start, again to stop")
+        }
+      >
+        <div className="flex items-center gap-2">
+          {!recording && key !== 'Fn' && (
+            <Button size="icon-sm" variant="ghost" aria-label={t('Back to Fn')} title={t('Back to Fn')} onClick={() => updateSettings({ dictationKey: 'Fn' })}>
+              <RotateCw />
+            </Button>
+          )}
+          <button
+            type="button"
+            aria-label={t('Dictation key')}
+            onClick={() => setRecording((r) => !r)}
+            className={cn(
+              'flex h-7 min-w-[120px] items-center justify-center rounded-lg border bg-muted px-3 text-[14px] font-medium hover:bg-accent',
+              recording ? 'border-primary text-muted-foreground' : 'text-foreground',
+            )}
+          >
+            {recording ? t('Press keys…') : (key ?? t('None'))}
+          </button>
+        </div>
+      </SRow>
+    </SCard>
   )
 }
 

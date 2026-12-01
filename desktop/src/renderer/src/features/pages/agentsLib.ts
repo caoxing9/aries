@@ -5,6 +5,7 @@
 // provider offers and their order; versions.
 
 import type { Provider } from '@/lib/model'
+import type { LocalModel } from '../../../../shared/models'
 
 type Json = Record<string, unknown>
 
@@ -314,11 +315,33 @@ export interface OfferedModel {
   defaultLevel?: string
 }
 
-/** The models a provider offers, as the model picker offers them: Claude Code's own, never a Claude model through a subscription. */
-export function offeredModels(p: Provider): OfferedModel[] {
-  return p.models
-    .filter((m) => (p.id !== 'claude' || !m.id.includes('/')) && !forbiddenModel(m.id, m.label))
-    .map((m) => ({ id: m.id, name: m.label, levels: m.thinking.map((t) => [t.id, t.label] as [string, string]), defaultLevel: m.defaultThinking }))
+/**
+ * The models a provider offers, as the model picker offers them (`store::offered_models`):
+ * the agent's own list when it keeps one on this Mac (`local`, `src/models.rs`), with
+ * its levels, then the service's extras (not its bare aliases); else the service's.
+ * Claude Code's own models only, never a Claude model through a subscription.
+ */
+export function offeredModels(p: Provider, local?: LocalModel[] | null): OfferedModel[] {
+  const service = (m: Provider['models'][number]): OfferedModel => ({
+    id: m.id,
+    name: m.label,
+    levels: m.thinking.map((t) => [t.id, t.label] as [string, string]),
+    defaultLevel: m.defaultThinking,
+  })
+  let list: OfferedModel[]
+  if (local) {
+    list = local.map((m) => {
+      const known = p.models.find((x) => x.id === m.id)
+      return {
+        id: m.id,
+        name: m.name,
+        levels: m.thinking.length ? m.thinking : known ? service(known).levels : [],
+        defaultLevel: m.defaultThinking ?? known?.defaultThinking,
+      }
+    })
+    for (const m of p.models) if (!['opus', 'sonnet', 'haiku', 'fable', 'default'].includes(m.id) && !list.some((o) => o.id === m.id)) list.push(service(m))
+  } else list = p.models.map(service)
+  return list.filter((m) => (p.id !== 'claude' || !m.id.includes('/')) && !forbiddenModel(m.id, m.name))
 }
 
 /** Favorites first (when grouped), then the order set, then as they came. */

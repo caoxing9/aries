@@ -5,5 +5,6 @@
   "Update failed": "更新失败",
   "Could not hand on the sign-in": "无法转交登录",
   "Could not sign out": "无法退出登录",
-  "{} on": "{} 开关"
+  "{} on": "{} 开关",
+  "Press it to record another. Fn: macOS's own dictation (its shortcut in System Settings → Keyboard → Dictation). Any other: press to start, again to stop": "点击后可录制新的快捷键。Fn：macOS 自带的听写（在 系统设置 → 键盘 → 听写 里设置它的快捷键）。其他组合键：按一下开始，再按一下停止"
 }

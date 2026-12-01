@@ -238,10 +238,22 @@ stops the old one and its reconnect starts the carried one
   pages of the right panel; PDFs and media previewed
 - Permission cards: tool (the service's actions: Allow, Always allow, Deny),
   plan, and questions with options and a free answer
-- Composer: Enter sends, Shift+Enter breaks the line (input methods are left
-  alone), Esc or the button stops, Tab takes the suggested next message; while
-  the agent works a message joins the turn
-- Live model, thinking and mode pickers
+- Composer (`features/composer`, the NSH app's `composer.rs`): a CodeMirror
+  document with chips inline (pictures and files where they were pasted,
+  dropped anywhere in the window or picked, sent as `[name]` where they
+  stood; `@` paths and other conversations, whose words go after the
+  message). Return sends, Shift/⌥/⌘+Return and ⌃J break the line, ⌃K takes
+  the rest of it, Tab takes the suggested next message; while the agent
+  works a message waits (the setting), the send-as menu or ⇧⌘Return send it
+  another way; Esc stops the agent and holds the queue, again takes it back,
+  twice takes the last message back. Under it: where the agent works, the
+  T3-style model picker (stars, agents, search, reasoning, fast and other
+  features; models read from what Claude Code and Codex keep on disk), the
+  access mode and the context ring. Claude Code's interactive commands done
+  Sophon's way (`/model`, `/permissions`, `/clear`, `/resume`, `/usage`,
+  `/status`, `/config`, `/memory`, `/mcp` with its servers and sign-in, the
+  rest in a Terminal window); dictation is macOS's own (the main process
+  starts it in the composer); a plan near its limit says so over it
 - Devices & hosts (`src/main/bridge`, `features/hosts`): the NSH app's LAN
   bridge, its place at the relay and push to paired phones, ported and kept
   in its files (`~/.sophon/bridge.json`, `push.json`, `hosts.json`), so
@@ -258,9 +270,7 @@ stops the old one and its reconnect starts the carried one
 - Terminals and files (`features/terminal`): xterm.js terminals in the bottom
   panel (⌘J, ⌃`), the file tree (⇧⌘E) with its menu, a CodeMirror editor
   with a conflict-checked save (⌘S), image previews, downloads
-- Conversation (`features/conversation`): pictures and files attached by
-  paste, drop or picker; slash commands; `@` mentions; steer, interrupt or
-  queue while the agent works; copy, edit, rewind and fork; sub-agents and
+- Conversation (`features/conversation`): copy, edit, rewind and fork; sub-agents and
   background work; find (⌘F) and the outline of prompts; the bar for a
   session open elsewhere
 - Pages (`features/pages`): Search, History (restore), Import (sessions and
@@ -283,11 +293,9 @@ process (`src/main/usageScan.ts`, the NSH app's `src/usage/`), and a shared
 space's monthly cap (`~/.sophon/space-limits.json`) is measured there too:
 the bridge refuses a capped space's new messages from its devices.
 
-Not yet: of the NSH app, the agents' own model catalogs (`src/models.rs`),
-dictation, `@` mentions of other conversations and Esc twice to take back a
-message. Of the bridge: peer to peer (iroh) for phones away from home (they
-come through the relay, an old phone's first connection waits up to 8 s for
-it), and the GitHub a phone asks this Mac for. The NSH app and this one
+Not yet: of the NSH app, the notes on replies. Of the bridge: peer to peer
+(iroh) for phones away from home (they come through the relay, an old
+phone's first connection waits up to 8 s for it), and the GitHub a phone asks this Mac for. The NSH app and this one
 share `~/.sophon/bridge.json`: quit one before opening the other.
 
 ### Phones and hosts, tested against the NSH app

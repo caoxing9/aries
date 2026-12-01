@@ -14,6 +14,7 @@ import { registerGithub } from './github'
 import { registerReview } from './review'
 import { registerFileScheme, registerTimeline } from './timeline'
 import { registerUpgrade } from './upgrade'
+import { registerComposer } from './composer'
 import { hostEndpoint, startHosts } from './bridge'
 import { setUpUpdates } from './updates'
 import { createMainWindow, mainWindow, showMainWindow, windowState } from './window'
@@ -77,6 +78,7 @@ function start(): void {
   registerGithub()
   registerUpgrade()
   registerSettings()
+  registerComposer()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {
     if (value !== 'system' && value !== 'light' && value !== 'dark') return

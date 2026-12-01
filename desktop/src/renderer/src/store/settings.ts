@@ -45,19 +45,22 @@ export interface Settings {
   compact: boolean
   /** How wide the conversation and the composer go. */
   contentWidth: 'standard' | 'wide' | 'full'
+  /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
   defaultModel: DefaultModel | null
-  /** Starred models, `provider:model`. */
-  favoriteModels: string[]
-  /** Models kept out of the picker, by provider. */
-  hiddenModels: Record<string, string[]>
-  /** The order of a provider's models, as moved in Settings. */
-  modelOrder: Record<string, string[]>
+  /** The dictation shortcut (Settings › General): `Fn`, macOS's own; a recorded one (`⌥Space`); `null`, none. */
+  dictationKey: string | null
   /** `system` follows macOS. */
   appearance: 'system' | 'light' | 'dark'
   /** Diffs side by side or in one column. */
   diffLayout: 'split' | 'unified'
   /** The UI's language: the system's, English or Chinese. */
   language: Lang
+  /** The models starred in the model picker (`provider:model`). */
+  favoriteModels: string[]
+  /** Models left out of the picker, by provider. */
+  hiddenModels: Record<string, string[]>
+  /** A provider's models in the order chosen in Settings. */
+  modelOrder: Record<string, string[]>
   /** How the conversation shows the agent's work (the NSH app's `toolCalls`): one line a turn, or each step as it happens. */
   toolCalls: 'quiet' | 'stream'
   /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
@@ -77,7 +80,8 @@ export interface Settings {
 const KEY = 'sophon.settings'
 
 export const defaultSettings: Settings = {
-  sendBehavior: 'steer',
+  // As the NSH app: a message written while the agent works waits its turn.
+  sendBehavior: 'queue',
   notifyOnFinish: true,
   notifyOnAttention: true,
   notifyFinished: 'away',
@@ -87,12 +91,13 @@ export const defaultSettings: Settings = {
   compact: false,
   contentWidth: 'standard',
   defaultModel: null,
-  favoriteModels: [],
-  hiddenModels: {},
-  modelOrder: {},
+  dictationKey: 'Fn',
   appearance: 'system',
   diffLayout: 'unified',
   language: 'auto',
+  favoriteModels: [],
+  hiddenModels: {},
+  modelOrder: {},
   toolCalls: 'quiet',
   linkOpen: 'ask',
   keepAwake: 'on',

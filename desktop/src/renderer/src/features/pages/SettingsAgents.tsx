@@ -60,6 +60,7 @@ import {
   versionOf,
 } from './agentsLib'
 import { SCard, Select, SRow, Seg } from './settingsKit'
+import { localModels, useLocal } from '../composer/controls'
 import {
   type AgentUpdate,
   cancelSignIn,
@@ -218,6 +219,7 @@ export function AgentsSection() {
 }
 
 function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { provider: Provider; diagnostic?: Diagnostic; config: Json | null; open: boolean; onToggle: () => void }) {
+  const local = useLocal((st) => st.models)
   const family = familyOf(config, p.id)
   const on = enabledOf(config, p)
   const gateway = throughGateway(p, family)
@@ -230,7 +232,7 @@ function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { prov
   }, [d?.path])
   const latest = update?.latest && installed && newer(installed, update.latest) ? update.latest : null
   const accent = accentOf(config, p.id)
-  const models = offeredModels(p).length
+  const models = offeredModels(p, localModels(p.id, local)).length
 
   const summary: string[] = []
   if (standing === 'missing') summary.push(p.error ?? d?.error ?? t("Not installed, or not found on the service's PATH"))
@@ -327,6 +329,8 @@ function Details({
   latest: string | null
   update?: AgentUpdate
 }) {
+  const local = useLocal((st) => st.models)
+  const codexCatalog = useLocal((st) => st.codexCatalog)
   const removable = createdBySophon(config, p.id)
   const on = enabledOf(config, p)
   const install = usePages((s) => s.agentInstalls[p.id])
@@ -341,6 +345,20 @@ function Details({
       {gateway && nativeClaude(p.id, config) && (
         <WarningLine>{t('Some of its models come through a gateway. Claude Code must run natively, on your own account: use its own models')}</WarningLine>
       )}
+      {(() => {
+        // This Codex CLI older than the Codex that fetched its model list (`store::codex_behind_its_models`).
+        const installed = p.id === 'codex' && isThisMac() && d?.version ? versionOf(d.version) : null
+        const catalog = codexCatalog ? versionOf(codexCatalog) : null
+        return installed && catalog && newer(installed, catalog) ? (
+          <WarningLine>
+            {tf(
+              'This Codex CLI ({}) is older than the Codex its model list came from ({}): the newest models may be refused until it is updated',
+              installed,
+              catalog,
+            )}
+          </WarningLine>
+        ) : null
+      })()}
       {update?.updating && <Muted>{t('Updating…')}</Muted>}
       {update?.error && (
         <div className="flex flex-wrap items-center gap-2">
@@ -381,7 +399,7 @@ function Details({
           <Mono>{d.files}</Mono>
         </Field>
       )}
-      {(providerAvailable(p) || offeredModels(p).length > 0 || hasFavorites) && <ModelsSection provider={p} />}
+      {(providerAvailable(p) || offeredModels(p, localModels(p.id, local)).length > 0 || hasFavorites) && <ModelsSection provider={p} />}
       {install?.error && <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>}
       {(installableHere || (latest && d?.path && !update?.updating) || removable) && (
         <div className="flex flex-wrap items-center gap-2">
@@ -486,10 +504,11 @@ interface Listed {
 
 function ModelsSection({ provider: p }: { provider: Provider }) {
   const s = useSettings()
+  const local = useLocal((st) => st.models)
   const [filter, setFilter] = useState('')
   // A row toggled on its own keeps its place until a bulk toggle or the row opens again.
   const [held, setHeld] = useState<Record<string, boolean>>({})
-  const raw = offeredModels(p)
+  const raw = offeredModels(p, localModels(p.id, local))
   const prefix = `${p.id}:`
   const favs = s.favoriteModels
   const order = s.modelOrder[p.id] ?? []
@@ -1162,17 +1181,18 @@ function RemoveAgentDialog({ id, label, onClose }: { id: string; label: string; 
 export function DefaultModelCard() {
   const providers = useApp((s) => s.providers)
   const s = useSettings()
+  const local = useLocal((st) => st.models)
   const d = s.defaultModel
   const available = providers.filter(providerAvailable)
   const p = d ? providers.find((x) => x.id === d.provider) : undefined
-  const model = p && d ? offeredModels(p).find((m) => m.id === d.model) : undefined
+  const model = p && d ? offeredModels(p, localModels(p.id, local)).find((m) => m.id === d.model) : undefined
   const label = !d ? t('Last used') : model && p ? `${model.name} · ${p.label}` : d.model
   const groups = [
     { items: [{ id: 'last', label: t('Last used'), hint: t('The model the last conversation was started with'), checked: !d, onSelect: () => updateSettings({ defaultModel: null }) }] },
     ...available
       .map((x) => {
         const isFav = (id: string) => s.favoriteModels.includes(`${x.id}:${id}`)
-        const list = sortProviderModels(offeredModels(x), (m) => m.id, isFav, s.modelOrder[x.id] ?? [], true)
+        const list = sortProviderModels(offeredModels(x, localModels(x.id, local)), (m) => m.id, isFav, s.modelOrder[x.id] ?? [], true)
         return {
           heading: x.label,
           items: list.map((m) => ({
