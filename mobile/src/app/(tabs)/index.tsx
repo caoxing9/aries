@@ -11,6 +11,7 @@ import { LargeHeader } from '@/components/Header'
 import { HostChip } from '@/components/HostChip'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { useApp } from '@/lib/app'
+import { NewConversationButton } from '@/features/projects/NewButton'
 import { t, useZh } from '@/lib/i18n'
 
 export default function Chats() {
@@ -80,6 +81,7 @@ export default function Chats() {
           </View>
         }
       />
+      <NewConversationButton />
     </View>
   )
 }

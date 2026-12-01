@@ -1,0 +1,53 @@
+# Sophon for iPhone and Android (Expo)
+
+The phone app: an Expo (React Native) client of `sophon-service`, reached
+through the Mac app's LAN bridge or the relay. It shares the Mac app's
+logic through the npm workspace: `@sophon/core` (the service's model, the
+timeline and its folding, the sidebar's rules, the session, the strings)
+and `@sophon/bridge` (the encrypted channel, pairing links, reaching a
+host).
+
+## Develop
+
+```sh
+npm install                      # from the repository root
+cd mobile
+npx expo prebuild -p ios         # ios/ (not committed), from app.config.ts
+cd ios && LANG=en_US.UTF-8 pod install && cd ..
+npx expo run:ios                 # or build with xcodebuild, then `npx expo start`
+npm run typecheck
+```
+
+A computer to try it against, on a throwaway home: `node desktop/e2e/phone-host.mjs`
+(after `npm run build` in `desktop/`) writes its pairing link to
+`/tmp/sophon-phone-host.link`; `xcrun simctl openurl booted "$(cat /tmp/sophon-phone-host.link)"`
+pairs the Simulator with it.
+
+## How it is written
+
+- **Routes** are files in `src/app/` (expo-router). A screen sets its own
+  header with `<Stack.Screen options={{ title }} />`; sheets use
+  `presentation: 'formSheet'`. The home screen's tabs are `src/app/(tabs)/`.
+- **Features** live in `src/features/<area>/` (components and the requests
+  they make), routes in `src/app/` stay thin.
+- **Styling** is Tailwind classes (`className`, Uniwind) on React Native's
+  components, in the theme's colours: `bg-background`, `bg-grouped` (a
+  list's backdrop), `bg-card`, `bg-secondary`, `text-foreground`,
+  `text-muted-foreground`, `text-faint`, `text-primary`, `border-border`,
+  `bg-destructive`, `text-success`, `text-warning`. Lists are inset grouped
+  cards (`mx-4 rounded-xl bg-card`, rows `px-4 py-3`, a hairline between
+  rows), as iOS Settings draws them. A colour in code: `useCSSVariable('--color-primary')`.
+- **Icons**: `<Icon sf="…" md="…" />` (`src/components/Icon.tsx`): an SF
+  Symbol on iOS, a Material icon on Android.
+- **Strings**: every one through `t('English')` / `tf('{} files', n)` from
+  `@/lib/i18n`, the English being the key; Chinese in
+  `packages/core/src/i18n/zh/*.json` (reuse an entry the Mac app has before
+  adding one). Components call `useZh()` to re-render when the language
+  changes.
+- **The service**: `useApp(selector)` reads the session's state (projects,
+  workspaces, agents, providers, timelines, conn); `session()` has its
+  actions (`sendMessage`, `createAgent`, `pinAgent`…) and its `client`
+  (`client.request(type, body)`) for anything else. The Mac app's
+  renderer (`desktop/src/renderer/src`) makes the same requests: look
+  there for a request's name and shape.
+- **Notices**: `notify('Copied')` (`@/lib/notice`).

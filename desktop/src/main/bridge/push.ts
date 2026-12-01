@@ -6,7 +6,6 @@
 // app is open or not.
 
 import { join } from 'node:path'
-import nacl from 'tweetnacl'
 import { b64, unb64 } from '@sophon/bridge/channel'
 import { dataPath, isObject, readJson, removeFile, sameJson, simpleUuid, str, writePrivate } from './files'
 
@@ -217,20 +216,7 @@ export function gatewayUrl(endpoint: string, tls: boolean, query: string): strin
   return `${tls ? 'wss' : 'ws'}://${e}/push?${query}`
 }
 
-/** `plain` sealed for the holder of `to`'s secret: `base64(ephemeral ‖ nonce ‖ box)`. */
-export function seal(to: Uint8Array, plain: Uint8Array): string {
-  const own = nacl.box.keyPair()
-  const nonce = nacl.randomBytes(24)
-  const box = nacl.box(plain, nonce, to, own.secretKey)
-  return b64(Buffer.concat([own.publicKey, nonce, box]))
-}
-
-/** What was sealed to the public key of `secret`. */
-export function open(secret: Uint8Array, sealed: string): Uint8Array | null {
-  const wire = unb64(sealed)
-  if (wire.length < 56) return null
-  return nacl.box.open(wire.subarray(56), wire.subarray(32, 56), wire.subarray(0, 32), secret)
-}
+export { open, seal } from '@sophon/bridge/seal'
 
 /**
  * Writes each space's share of the record for its service. First, the

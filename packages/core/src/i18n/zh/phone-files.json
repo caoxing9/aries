@@ -1,0 +1,14 @@
+{
+  "Binary file": "二进制文件",
+  "Could not share “{}”: {}": "无法分享「{}」：{}",
+  "GitHub did not answer": "GitHub 没有响应",
+  "GitHub through the computer is not available yet": "暂时还不能通过电脑使用 GitHub",
+  "Merge": "合并",
+  "Share": "分享",
+  "The computer stopped sending the file": "电脑停止发送这个文件了",
+  "The file could not be read": "无法读取这个文件",
+  "This diff is too large to show": "这个差异太大，无法显示",
+  "This file is empty": "这个文件是空的",
+  "This workspace is gone": "这个工作区已经不在了",
+  "Too many changed files: some are not listed": "改动的文件太多：有些没有列出"
+}

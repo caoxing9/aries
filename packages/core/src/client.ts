@@ -72,6 +72,7 @@ export class ServiceClient {
   private pending = new Map<string, Pending>()
   private listeners = new Set<EventListener>()
   private binaryListeners = new Set<(data: Uint8Array) => void>()
+  private frameListeners = new Set<(frame: Json) => void>()
   private stateListeners = new Set<(state: ConnState) => void>()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private attempt = 0
@@ -116,6 +117,40 @@ export class ServiceClient {
   onBinary(listener: (data: Uint8Array) => void): () => void {
     this.binaryListeners.add(listener)
     return () => this.binaryListeners.delete(listener)
+  }
+
+  /** Frames that are not the service's (a bridge's answers: `sophon_push_info`, `sophon_usage`…). */
+  onFrame(listener: (frame: Json) => void): () => void {
+    this.frameListeners.add(listener)
+    return () => this.frameListeners.delete(listener)
+  }
+
+  /** Sends a frame of its own, past the service (to a bridge: `sophon_push_register`…). Whether it went. */
+  sendFrame(frame: Json): boolean {
+    if (!this.isOpen()) return false
+    this.link?.send(JSON.stringify(frame))
+    return true
+  }
+
+  /** Sends `frame` and waits for the first frame of type `answer` that `match` accepts. */
+  ask(frame: Json, answer: string, match: (reply: Json) => boolean = () => true, timeoutMs = 30_000): Promise<Json> {
+    return new Promise((resolve, reject) => {
+      const off = this.onFrame((reply) => {
+        if (reply.type !== answer || !match(reply)) return
+        off()
+        clearTimeout(timer)
+        resolve(reply)
+      })
+      const timer = setTimeout(() => {
+        off()
+        reject(new ServiceError(tf('{} timed out', String(frame.type))))
+      }, timeoutMs)
+      if (!this.sendFrame(frame)) {
+        off()
+        clearTimeout(timer)
+        reject(new ServiceError(t('Not connected to the service')))
+      }
+    })
   }
 
   /** Sends a binary frame (uploads). */
@@ -202,7 +237,11 @@ export class ServiceClient {
         link.close()
         return
       }
-      if (parsed.type !== 'session') return
+      if (parsed.type !== 'session') {
+        // The bridge's own frames (`sophon_push_info`, `sophon_usage`…), and pongs.
+        for (const listener of this.frameListeners) listener(parsed)
+        return
+      }
       const message = parsed.message as Json | undefined
       const type = typeof message?.type === 'string' ? message.type : ''
       const payload = (message?.payload as Json | undefined) ?? {}

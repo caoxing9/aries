@@ -1,0 +1,34 @@
+// A tool call opened: what it was and what came of it.
+
+import { Stack, useLocalSearchParams } from 'expo-router'
+import { ScrollView, Text, View } from 'react-native'
+import { targetShown } from '@sophon/core/fold'
+import { toolVerb } from '@sophon/core/tools'
+import { ToolBody } from '@/features/chat/ToolBody'
+import { ToolGlyph } from '@/features/chat/Rows'
+import { useChat } from '@/features/chat/store'
+import { useApp } from '@/lib/app'
+import { t, useZh } from '@/lib/i18n'
+
+export default function ToolSheet() {
+  useZh()
+  const { agentId, index, subId } = useLocalSearchParams<{ agentId: string; index: string; subId?: string }>()
+  const mainItem = useApp((s) => s.timelines[agentId]?.items[Number(index)])
+  const subItem = useChat((s) => (subId ? s.subTimelines[subId]?.items[Number(index)] : undefined))
+  const known = useChat((s) => (mainItem?.kind === 'tool' ? !!s.subagents[agentId]?.some((x) => x.id === mainItem.callId) : false))
+  const item = subId ? subItem : mainItem
+  if (item?.kind !== 'tool') return null
+  return (
+    <ScrollView className="flex-1 bg-background" contentInsetAdjustmentBehavior="automatic" contentContainerClassName="gap-4 p-4">
+      <Stack.Screen options={{ title: toolVerb(item.detailType, item.name) }} />
+      <View className="flex-row items-center gap-2">
+        <ToolGlyph kind={item.detailType} name={item.name} size={16} />
+        <Text selectable className="flex-1 font-mono text-sm text-foreground">
+          {item.summary.trim() ? targetShown(item.detailType, item.summary) : item.name}
+        </Text>
+        <Text className="text-xs text-muted-foreground">{item.status === 'running' ? t('Running') : item.status === 'failed' ? t('Failed') : ''}</Text>
+      </View>
+      <ToolBody tool={item} agentId={agentId} subagent={!subId && known} />
+    </ScrollView>
+  )
+}

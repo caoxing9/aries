@@ -7,6 +7,7 @@ import { Icon } from '@/components/Icon'
 import { useApp } from '@/lib/app'
 import { currentHost, removeHost, renameHost, switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
+import { forgetPushes } from '@/lib/push'
 
 function Row({ label, icon, checked, danger, onPress }: { label: string; icon?: { sf: string; md: string }; checked?: boolean; danger?: boolean; onPress: () => void }) {
   return (
@@ -85,6 +86,7 @@ export default function Hosts() {
                     text: t('Forget'),
                     style: 'destructive',
                     onPress: () => {
+                      forgetPushes(host)
                       removeHost(host.id)
                       router.back()
                     },

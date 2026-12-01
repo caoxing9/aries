@@ -28,6 +28,8 @@ import { deviceName, lanIp, tailscaleIp } from './net'
 import * as pictures from './pictures'
 import { eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
 import { Socket, TimeoutError } from './socket'
+import type { GithubOp } from '../../shared/github'
+import { runGithub } from '../github'
 import { localUsage, spaceOver, spaceSpend } from '../usageScan'
 
 /** A device paired through the LAN, with a token of its own. */
@@ -739,9 +741,15 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
           () => toPhone(JSON.stringify({ type: 'sophon_usage' })),
         )
         return 'answered'
-      case 'sophon_github_request':
-        toPhone(JSON.stringify({ type: 'sophon_github', key: field('key'), ok: false, error: 'GitHub through this computer is not available in this version of Sophon' }))
+      case 'sophon_github_request': {
+        // GitHub with this computer's `gh`, for a device away from it.
+        const key = field('key')
+        void runGithub(v.request as GithubOp).then(
+          (data) => toPhone(JSON.stringify({ type: 'sophon_github', key, ok: true, data })),
+          (error: Error) => toPhone(JSON.stringify({ type: 'sophon_github', key, ok: false, error: error.message })),
+        )
         return 'answered'
+      }
       case 'sophon_push_register':
         toPhone(this.pushRegister(v, pairing, space))
         return 'answered'

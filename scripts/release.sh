@@ -51,7 +51,7 @@ git rev-parse -q --verify "refs/tags/v$NEXT" >/dev/null && { echo "v$NEXT is tag
 scripts/set-version.sh "$NEXT"
 # Cargo.lock names the crate's version too.
 cargo update --quiet --offline --package sophon 2>/dev/null || cargo check --quiet
-git add nsh.json Cargo.toml Cargo.lock
+git add nsh.json Cargo.toml Cargo.lock crates/sophon-service/Cargo.toml desktop/package.json mobile/package.json package-lock.json
 git commit --quiet -m "chore(release): $NEXT"
 
 if [ "$DIRECT" = 0 ]; then

@@ -1,0 +1,179 @@
+// A tool call's detail, laid out by what the call was (the Mac app's
+// ToolBody): a command and its output, a file's content, an edit's diff,
+// a search's results, a page fetched, a sub-agent's task.
+
+import * as Clipboard from 'expo-clipboard'
+import { router } from 'expo-router'
+import { Pressable, ScrollView, Text, View } from 'react-native'
+import type { Item } from '@sophon/core/timeline'
+import { Icon } from '@/components/Icon'
+import { t, tf } from '@/lib/i18n'
+import { notify } from '@/lib/notice'
+
+type Tool = Extract<Item, { kind: 'tool' }>
+type Json = Record<string, unknown>
+
+/** Long outputs are cut here: the agent has the whole of it. */
+const MAX_CHARS = 20_000
+const clip = (s: string) => (s.length <= MAX_CHARS ? s : `${s.slice(0, MAX_CHARS)}\n…`)
+const str = (d: Json, k: string): string | undefined => (typeof d[k] === 'string' && d[k] ? (d[k] as string) : undefined)
+const lines = (s: string | undefined, sign: string): string[] => (s ? s.split('\n').map((l) => `${sign}${l}`) : [])
+
+function Panel({ title, copy, children }: { title: string; copy?: string; children: React.ReactNode }) {
+  return (
+    <View className="overflow-hidden rounded-xl border border-border bg-secondary">
+      <View className="h-8 flex-row items-center border-b border-border pr-1 pl-3">
+        <Text className="flex-1 text-xs font-semibold text-muted-foreground">{title}</Text>
+        {copy !== undefined && (
+          <Pressable hitSlop={6} onPress={() => void Clipboard.setStringAsync(copy).then(() => notify('Copied'))} className="size-7 items-center justify-center">
+            <Icon sf="doc.on.doc" md="content-copy" size={13} color="muted-foreground" />
+          </Pressable>
+        )}
+      </View>
+      {children}
+    </View>
+  )
+}
+
+function Code({ title, text }: { title: string; text: string }) {
+  const s = clip(text)
+  return (
+    <Panel title={title} copy={s}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <Text selectable className="px-3 py-2 font-mono text-xs leading-[18px] text-foreground">
+          {s}
+        </Text>
+      </ScrollView>
+    </Panel>
+  )
+}
+
+function Diff({ list }: { list: string[] }) {
+  let chars = 0
+  const shown: string[] = []
+  for (const line of list) {
+    chars += line.length
+    if (chars > MAX_CHARS) break
+    shown.push(line)
+  }
+  return (
+    <Panel title={t('Changes')}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View className="py-1">
+          {shown.map((line, i) => {
+            const add = line.startsWith('+') && !line.startsWith('+++')
+            const del = line.startsWith('-') && !line.startsWith('---')
+            return (
+              <Text
+                key={i}
+                selectable
+                className={`px-3 font-mono text-xs leading-[18px] ${add ? 'bg-success/10 text-success' : del ? 'bg-destructive/10 text-destructive' : line.startsWith('@@') ? 'text-muted-foreground' : 'text-foreground'}`}
+              >
+                {line || ' '}
+              </Text>
+            )
+          })}
+        </View>
+      </ScrollView>
+    </Panel>
+  )
+}
+
+function Path({ path }: { path: string }) {
+  return (
+    <Text selectable className="font-mono text-xs text-foreground">
+      {path}
+    </Text>
+  )
+}
+
+export function ToolBody({ tool, agentId, subagent }: { tool: Tool; agentId: string; subagent: boolean }) {
+  const d = tool.detail
+  const parts: React.ReactNode[] = []
+  switch (tool.detailType) {
+    case 'shell': {
+      const cmd = str(d, 'command')
+      const out = str(d, 'output')
+      if (cmd) parts.push(<Code key="c" title={t('Command')} text={`$ ${cmd}`} />)
+      if (out) parts.push(<Code key="o" title={t('Output')} text={out} />)
+      const code = typeof d.exitCode === 'number' ? d.exitCode : 0
+      if (code !== 0) parts.push(<Text key="x" className="self-start rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">{tf('Exit code {}', code)}</Text>)
+      break
+    }
+    case 'read':
+    case 'write': {
+      const path = str(d, 'filePath')
+      const content = str(d, 'content')
+      if (path) parts.push(<Path key="p" path={path} />)
+      if (content) parts.push(<Code key="c" title={t('Content')} text={content} />)
+      break
+    }
+    case 'edit': {
+      const path = str(d, 'filePath')
+      if (path) parts.push(<Path key="p" path={path} />)
+      const diff = str(d, 'unifiedDiff')
+      const all = diff ? diff.split('\n') : [...lines(str(d, 'oldString'), '-'), ...lines(str(d, 'newString'), '+')]
+      if (all.length) parts.push(<Diff key="d" list={all} />)
+      break
+    }
+    case 'search': {
+      const q = str(d, 'query')
+      if (q) parts.push(<Code key="q" title={t('Query')} text={q} />)
+      const files = Array.isArray(d.filePaths) ? d.filePaths.filter((f): f is string => typeof f === 'string') : []
+      const webs = Array.isArray(d.webResults) ? (d.webResults as Json[]).filter((r) => typeof r?.title === 'string' && typeof r?.url === 'string') : []
+      if (files.length) parts.push(<Code key="r" title={t('Results')} text={files.join('\n')} />)
+      if (webs.length)
+        parts.push(
+          <Panel key="w" title={t('Results')}>
+            <View className="gap-2 px-3 py-2">
+              {webs.map((r, i) => (
+                <View key={i} className="gap-px">
+                  <Text className="text-xs text-foreground" numberOfLines={1}>
+                    {String(r.title)}
+                  </Text>
+                  <Text className="font-mono text-[11px] text-muted-foreground" numberOfLines={1}>
+                    {String(r.url)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </Panel>,
+        )
+      const content = str(d, 'content')
+      if (!files.length && content) parts.push(<Code key="c" title={t('Content')} text={content} />)
+      break
+    }
+    case 'fetch': {
+      const url = str(d, 'url')
+      const result = str(d, 'result')
+      if (url) parts.push(<Path key="u" path={url} />)
+      if (result) parts.push(<Code key="r" title={t('Result')} text={result} />)
+      break
+    }
+    case 'sub_agent':
+    case 'plain_text': {
+      const s = str(d, 'description') ?? str(d, 'text') ?? str(d, 'title')
+      if (s) parts.push(<Text key="s" selectable className="text-sm leading-5 text-foreground">{s}</Text>)
+      if (tool.detailType === 'sub_agent' && subagent)
+        parts.push(
+          <Pressable key="l" onPress={() => router.push({ pathname: '/subagent', params: { parentId: agentId, id: tool.callId } })} className="flex-row items-center gap-1 self-start py-1">
+            <Text className="text-sm text-primary">{t('Open conversation')}</Text>
+            <Icon sf="arrow.up.right" md="open-in-new" size={12} color="primary" />
+          </Pressable>,
+        )
+      break
+    }
+    default:
+      if (Object.keys(d).length) parts.push(<Code key="d" title={t('Detail')} text={JSON.stringify(d, null, 2)} />)
+  }
+  if (tool.error !== undefined)
+    parts.push(
+      <View key="e" className="flex-row gap-2 rounded-xl bg-destructive/10 px-3 py-2">
+        <Icon sf="exclamationmark.circle" md="error-outline" size={14} color="destructive" />
+        <Text selectable className="flex-1 text-xs text-destructive">
+          {tool.error}
+        </Text>
+      </View>,
+    )
+  return <View className="gap-3">{parts}</View>
+}

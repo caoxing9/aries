@@ -1,0 +1,16 @@
+{
+  "Adds it to the running turn": "加入正在进行的这一轮",
+  "Stops the turn and starts a new one with it": "停止这一轮，用它开始新的一轮",
+  "Holds it until the turn ends": "等这一轮结束后再发送",
+  "What sending a message does": "发送消息时如何处理",
+  "Cleared": "已清理",
+  "Could not clear: {}": "清理失败：{}",
+  "Error": "错误",
+  "Forget {}?": "忘记 {}？",
+  "None reported": "未报告",
+  "Pair it again to use it from this phone.": "重新配对后才能在这台手机上使用。",
+  "Renaming is not available on Android yet": "Android 上暂不支持重命名",
+  "The computer's own settings are in Sophon on the computer": "电脑本身的设置在电脑上的 Sophon 里",
+  "Version": "版本",
+  "{}% left": "剩余 {}%"
+}

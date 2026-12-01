@@ -2,7 +2,9 @@
 // address and its password), kept in the Keychain / Keystore, and which
 // one is in use.
 
+import { File, Paths } from 'expo-file-system'
 import * as SecureStore from 'expo-secure-store'
+import { Platform } from 'react-native'
 import { create } from 'zustand'
 import { parsePairingLink } from '@sophon/bridge/links'
 
@@ -30,14 +32,37 @@ const KEY = 'sophon.hosts'
 
 export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, ready: false }))
 
-/** Reads the saved hosts (once, at launch). */
+/**
+ * The computers the earlier phone app (Rust/NSH, the same bundle id) had
+ * paired, from its `hosts.json`: kept, so that updating to this app does
+ * not ask to pair again.
+ */
+async function earlierApp(): Promise<Partial<HostsState> | null> {
+  try {
+    const file =
+      Platform.OS === 'ios'
+        ? new File(Paths.document.parentDirectory, 'Library', 'Application Support', 'Sophon', 'hosts.json')
+        : new File(Paths.document, '.sophon', 'hosts.json')
+    if (!file.exists) return null
+    const v = JSON.parse(await file.text()) as { current?: string | null; hosts?: { id?: string; name?: string; url?: string; password?: string | null }[] }
+    const hosts: Host[] = (v.hosts ?? []).flatMap((h) =>
+      h.id && h.url ? [{ id: h.id, url: h.url, name: h.name || nameOf(h.url), ...(h.password ? { password: h.password } : {}), ...(h.name ? { named: true } : {}) }] : [],
+    )
+    return hosts.length ? { hosts, current: v.current ?? hosts[0].id } : null
+  } catch {
+    return null
+  }
+}
+
+/** Reads the saved hosts (once, at launch); the first time, the earlier app's. */
 export async function loadHosts(): Promise<void> {
   try {
     const saved = await SecureStore.getItemAsync(KEY)
-    const parsed = saved ? (JSON.parse(saved) as Partial<HostsState>) : {}
+    const parsed = saved ? (JSON.parse(saved) as Partial<HostsState>) : ((await earlierApp()) ?? {})
     const hosts = Array.isArray(parsed.hosts) ? parsed.hosts : []
     const current = hosts.some((h) => h.id === parsed.current) ? (parsed.current ?? null) : (hosts[0]?.id ?? null)
     useHosts.setState({ hosts, current, ready: true })
+    if (!saved && hosts.length) save()
   } catch {
     useHosts.setState({ ready: true })
   }
