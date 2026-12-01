@@ -85,8 +85,13 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const lastChoice = useApp((s) => s.lastChoice)
 
   const [project, setProject] = useState(projectId ?? list[0]?.id)
-  const [worktree, setWorktree] = useState(false)
-  // The branch a worktree starts from; none: the one the folder is on.
+  // Worktree or not, as the last new conversation had it (Claude's keeps it too).
+  const [worktree, setWorktreeState] = useState(() => localStorage.getItem(WORKTREE_KEY) === '1')
+  const setWorktree = (on: boolean) => {
+    setWorktreeState(on)
+    localStorage.setItem(WORKTREE_KEY, on ? '1' : '0')
+  }
+  // The branch a worktree starts from, if one was picked; else the repository's main branch.
   const [base, setBase] = useState<string | undefined>(undefined)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
@@ -105,10 +110,11 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const chosen = project ? projects[project] : undefined
   const isGit = chosen?.kind === 'git'
   const asWorktree = worktree && isGit
+  const main = useMainBranch(isGit ? chosen?.rootPath : undefined)
+  const from = base ?? main
 
   const pick = (id: string) => {
     setProject(id)
-    setWorktree(false)
     setBase(undefined)
   }
 
@@ -135,7 +141,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     setBusy(true)
     setError(null)
     rememberChoice(choice)
-    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree, baseBranch: asWorktree ? base : undefined })
+    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree, baseBranch: asWorktree ? from : undefined })
     setBusy(false)
     if (ok) {
       setDraft('new', '')
@@ -185,7 +191,8 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
             <DropdownMenuSeparator />
             <BranchMenu
               cwd={chosen.rootPath}
-              base={worktree ? base : undefined}
+              base={worktree ? from : undefined}
+              main={main}
               onPick={(branch) => {
                 setBase(branch)
                 setWorktree(true)
@@ -208,7 +215,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           <TooltipTrigger asChild>
             <label className={cn(CHIP, 'shrink-0 cursor-default whitespace-nowrap')}>
               <Checkbox checked={worktree} onCheckedChange={(on) => setWorktree(on === true)} aria-label={t('Worktree')} className="size-3.5" />
-              <span className="truncate">{worktree && base ? tf('Worktree from {}', base) : t('Worktree')}</span>
+              <span className="truncate">{worktree && from ? tf('Worktree from {}', from) : t('Worktree')}</span>
             </label>
           </TooltipTrigger>
           <TooltipContent side="top">{t('Work in an isolated copy of the repository')}</TooltipContent>
@@ -257,11 +264,44 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   )
 }
 
+const WORKTREE_KEY = 'sophon.newWorkspace.worktree'
+
+/**
+ * The repository's main branch, the one a new worktree starts from unless
+ * another is picked (most work begins there, as in Claude's): the branch
+ * the remote's HEAD names (`origin/main`), as a local branch when there is
+ * one; else `main` or `master`; else the one the folder is on. Unknown
+ * until git has answered (the folder's own branch is used meanwhile).
+ */
+function useMainBranch(cwd?: string): string | undefined {
+  const status = useReview((s) => (cwd ? s.status[cwd] : undefined))
+  const [all, setAll] = useState<{ cwd: string; list: string[] } | null>(null)
+  useEffect(() => {
+    if (!cwd) return
+    refreshStatus(cwd)
+    let live = true
+    searchBranches(cwd, '')
+      .then((list) => live && setAll({ cwd, list }))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [cwd])
+  const list = all && all.cwd === cwd ? all.list : null
+  if (!cwd || !list) return undefined
+  const remote = status?.baseRef
+  const local = remote?.replace(/^[^/]+\//, '')
+  if (local && list.includes(local)) return local
+  if (remote && list.includes(remote)) return remote
+  return ['main', 'master'].find((b) => list.includes(b)) ?? status?.branch
+}
+
 /**
  * The folder's branches, as Claude's (Branch ›): the one a worktree
- * starts from, the folder's own unless one is picked; searched as typed.
+ * starts from, the main branch unless another is picked, ticked; the main
+ * branch first; searched as typed.
  */
-function BranchMenu({ cwd, base, onPick }: { cwd: string; base?: string; onPick: (branch: string) => void }) {
+function BranchMenu({ cwd, base, main, onPick }: { cwd: string; base?: string; main?: string; onPick: (branch: string) => void }) {
   const current = useReview((s) => s.status[cwd]?.branch)
   const [query, setQuery] = useState('')
   const [branches, setBranches] = useState<string[] | null>(null)
@@ -279,6 +319,11 @@ function BranchMenu({ cwd, base, onPick }: { cwd: string; base?: string; onPick:
     }
   }, [cwd, query])
   const shown = base ?? current
+  // The main branch first, then the one the folder is on, then the rest as git lists them.
+  const listed = branches && [...branches].sort((a, b) => rank(a) - rank(b))
+  function rank(b: string): number {
+    return b === main ? 0 : b === current ? 1 : 2
+  }
   const field = useRef<HTMLInputElement>(null)
   return (
     <DropdownMenuSub>
@@ -317,12 +362,12 @@ function BranchMenu({ cwd, base, onPick }: { cwd: string; base?: string; onPick:
           className="h-10 w-full border-b bg-transparent px-3.5 text-[13px] outline-none placeholder:text-muted-foreground"
         />
         <div className="scroll-thin max-h-[260px] overflow-y-auto p-1.5">
-          {branches === null ? (
+          {listed === null ? (
             <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('Loading…')}</div>
-          ) : branches.length === 0 ? (
+          ) : listed.length === 0 ? (
             <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('No branches found')}</div>
           ) : (
-            branches.map((b) => (
+            listed.map((b) => (
               <DropdownMenuItem key={b} onSelect={() => onPick(b)} className="items-start">
                 <span className="min-w-0 flex-1 break-all">{b}</span>
                 {b === shown && <Check className="mt-0.5 size-4" />}
