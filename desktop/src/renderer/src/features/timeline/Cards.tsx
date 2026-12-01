@@ -344,11 +344,15 @@ const MADE_SHOWN = 4
 /** The files a turn made, as Claude's: one that shows itself large on a card of its own, any other a small card in a wrapping row. */
 export function MadeCards({ paths }: { paths: string[] }) {
   const [all, setAll] = useState(false)
-  useEffect(() => statPaths(paths.filter((p) => p.startsWith('/'))), [paths])
+  useEffect(() => statPaths(paths.filter((p) => p.startsWith('/') || p.startsWith('~/'))), [paths])
   const stats = useTimelineUi((s) => s.stats)
-  const large = paths.filter((p) => p.startsWith('/') && showsItself(p) && stats[p]?.exists !== false)
-  const small = paths.filter((p) => !large.includes(p))
+  // Which files a turn made is a guess from its calls and its reply (a name both say): only those on the computer are
+  // cards, once looked at; a name the reply only mentions, or a file gone since, is none ("That file is not there").
+  const there = paths.filter((p) => stats[p]?.exists === true && !stats[p].dir)
+  const large = there.filter((p) => showsItself(p))
+  const small = there.filter((p) => !large.includes(p))
   const shown = all ? large.length : MADE_SHOWN
+  if (!there.length) return null
   return (
     <div data-find-skip="" className="my-1 mb-1 flex flex-col gap-2 select-none">
       {small.length > 0 && (

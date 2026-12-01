@@ -181,13 +181,25 @@ try {
     await composer().fill('List the files slowly.')
     await composer().press('Enter')
     await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ timeout: 30_000 })
-    await composer().fill('Tell me a long story about it.')
+    await composer().fill('Tell me a long story about it. ')
+    await pasteImage(composer(), 'Queued picture')
     await shot('typed-while-working')
     await page.getByRole('button', { name: 'Send as' }).click()
     await shot('send-as-menu')
     await page.getByRole('menuitem', { name: /^Queue/ }).click()
-    await page.locator('[data-testid=queue]').waitFor()
+    const queued = page.locator('[data-testid=queue]')
+    await queued.waitFor()
     await shot('queued')
+    // Its picture: shown under the pointer, full size when pressed.
+    const chip = queued.locator('img').first()
+    await chip.hover()
+    await page.getByRole('tooltip').locator('img').waitFor({ timeout: 5000 })
+    await shot('queued-picture-hover')
+    await chip.click()
+    await page.getByRole('dialog').locator('img').waitFor({ timeout: 5000 })
+    await shot('queued-picture-open')
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
     // Sent by itself once the turn ends.
     await until(page.getByText('The lighthouse keeper').first(), 120_000)
     await page.locator('[data-testid=queue]').waitFor({ state: 'detached' })
@@ -217,13 +229,15 @@ try {
   await step('background work and its stop', async () => {
     await composer().fill('Run the watcher in the background.')
     await composer().press('Enter')
-    await until(page.getByText(/Background task 1/), 90_000)
+    // Under the composer, by the context: a terminal mark and how many; pressed, the list with Stop.
+    const chip = page.getByTestId('background-chip')
+    await until(chip, 90_000)
     await idle()
-    await page.getByText(/Background task 1/).click()
+    await chip.click()
     await page.getByRole('button', { name: /^Stop Watch the build$/ }).waitFor()
     await shot('background-work')
     await page.getByRole('button', { name: /^Stop Watch the build$/ }).click()
-    await page.getByText(/Background task 1/).waitFor({ state: 'detached', timeout: 30_000 })
+    await chip.waitFor({ state: 'detached', timeout: 30_000 })
   })
 
   await step('rewind, edit and fork', async () => {
@@ -246,6 +260,8 @@ try {
       null,
       { timeout: 60_000 },
     )
+    // Its picture back too, a chip beside its words (the words were lost to it before).
+    await page.waitForFunction(() => document.querySelector('[role=textbox][aria-label="Message"]')?.querySelector('img') !== null, null, { timeout: 10_000 })
     await shot('edit-from-here')
     await composer().fill('')
     // Fork: a new conversation that has this one to read.

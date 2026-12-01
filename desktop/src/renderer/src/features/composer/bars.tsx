@@ -17,19 +17,36 @@ import { type SendBehavior, useSettings } from '@/store/settings'
 import { type ProviderUsage, usageOf } from '../pages/records'
 import { removeAttachment, useConversation } from '../conversation/store'
 import type { Queued } from '../conversation/lib'
+import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { useComposerUi } from './attach'
 import { editQueued, steerQueued, unqueue } from './actions'
 import { chipName, segments } from './doc'
 
 const NO_QUEUE: Queued[] = []
 
-/** An attachment's chip in a sent or queued line: a thumbnail or a file's glyph, and its name. */
-export function SentChip({ name, thumb }: { name: string; thumb?: string }) {
-  return (
-    <span className="relative -top-px mr-1 ml-px inline-flex h-[18px] max-w-[240px] items-center gap-1 rounded-md border border-primary/20 bg-primary/[0.06] pr-[7px] pl-[3px] align-middle text-[13px] leading-4 first:ml-0">
+/**
+ * An attachment's chip in a sent or queued line: a thumbnail or a file's
+ * glyph, and its name. A picture's shows the picture under the pointer and,
+ * pressed, full size (`onOpen`).
+ */
+export function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string; onOpen?: () => void }) {
+  const chip = (
+    <span
+      role={thumb && onOpen ? 'button' : undefined}
+      onClick={thumb ? onOpen : undefined}
+      className={cn(
+        'relative -top-px mr-1 ml-px inline-flex h-[18px] max-w-[240px] items-center gap-1 rounded-md border border-primary/20 bg-primary/[0.06] pr-[7px] pl-[3px] align-middle text-[13px] leading-4 first:ml-0',
+        thumb && onOpen && 'cursor-pointer hover:border-primary/60',
+      )}
+    >
       {thumb ? <img src={thumb} alt="" className="size-3.5 rounded-[3px] object-cover" /> : <FileText className="ml-[3px] size-[13px] text-muted-foreground" />}
       <span className="min-w-0 truncate">{chipName(name)}</span>
     </span>
+  )
+  return (
+    <PictureHover url={thumb} name={chipName(name)}>
+      {chip}
+    </PictureHover>
   )
 }
 
@@ -55,6 +72,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
   const queue = useConversation((s) => s.queues[agent.id] ?? NO_QUEUE)
   const held = useConversation((s) => !!s.held[agent.id])
   const [open, setOpen] = useState(false)
+  const [picture, setPicture] = useState<string | null>(null)
   useZh()
   if (!queue.length) return null
   const many = queue.length > 1
@@ -95,7 +113,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
           if ('text' in s) return <span key={i}>{s.text.replace(/\n/g, ' ')}</span>
           const at = thumbs.findIndex(([n]) => n.replace(/[[\]\n]/g, ' ').trim() === s.chip)
           const thumb = at >= 0 ? thumbs.splice(at, 1)[0][1] : undefined
-          return <SentChip key={i} name={s.chip} thumb={thumb} />
+          return <SentChip key={i} name={s.chip} thumb={thumb} onOpen={() => thumb && setPicture(thumb)} />
         })
         return (
           <div key={m.id} className="flex min-h-8 items-center gap-0.5">
@@ -103,7 +121,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
             <div className="min-w-0 flex-1 truncate text-[13px] leading-8 text-muted-foreground">
               {line}
               {thumbs.map(([name, thumb]) => (
-                <SentChip key={name} name={name} thumb={thumb} />
+                <SentChip key={name} name={name} thumb={thumb} onOpen={() => thumb && setPicture(thumb)} />
               ))}
             </div>
             <RowButton label={t('Edit')} onClick={() => editQueued(agent.id, m.id)}>
@@ -118,6 +136,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
           </div>
         )
       })}
+      <ImageViewer url={picture} onClose={() => setPicture(null)} />
     </div>
   )
 }

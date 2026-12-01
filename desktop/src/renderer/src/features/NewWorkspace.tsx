@@ -10,7 +10,7 @@
 import { openImportProjects } from './pages/dialogStore'
 import { openAddProject } from './pages/store'
 import { Check, ChevronDown, Download, Folder, FolderOpen, FolderPlus, GitBranch, Laptop, SquareTerminal } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
@@ -18,10 +18,13 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { plural, t } from '@/i18n'
+import { plural, t, tf } from '@/i18n'
 import { type Project, projectOf } from '@/lib/model'
 import { groups } from '@/lib/sidebar'
 import { cn, tildify } from '@/lib/utils'
@@ -36,6 +39,7 @@ import { McpDialog } from './composer/Mcp'
 import { native } from './composer/slash'
 import { clearAttachments, firstMessage } from './conversation/store'
 import { useHosts } from './hosts/store'
+import { refreshStatus, searchBranches, useReview } from './review/store'
 
 /** The projects in the sidebar's order: the first is the one a new workspace starts in. */
 function useProjectList(): Project[] {
@@ -81,7 +85,14 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const lastChoice = useApp((s) => s.lastChoice)
 
   const [project, setProject] = useState(projectId ?? list[0]?.id)
-  const [worktree, setWorktree] = useState(false)
+  // Worktree or not, as the last new conversation had it (Claude's keeps it too).
+  const [worktree, setWorktreeState] = useState(() => localStorage.getItem(WORKTREE_KEY) === '1')
+  const setWorktree = (on: boolean) => {
+    setWorktreeState(on)
+    localStorage.setItem(WORKTREE_KEY, on ? '1' : '0')
+  }
+  // The branch a worktree starts from, if one was picked; else the repository's main branch.
+  const [base, setBase] = useState<string | undefined>(undefined)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -99,10 +110,12 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const chosen = project ? projects[project] : undefined
   const isGit = chosen?.kind === 'git'
   const asWorktree = worktree && isGit
+  const main = useMainBranch(isGit ? chosen?.rootPath : undefined)
+  const from = base ?? main
 
   const pick = (id: string) => {
     setProject(id)
-    setWorktree(false)
+    setBase(undefined)
   }
 
   // The message as the composer makes it: one of Claude Code's interactive
@@ -128,7 +141,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     setBusy(true)
     setError(null)
     rememberChoice(choice)
-    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree })
+    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree, baseBranch: asWorktree ? from : undefined })
     setBusy(false)
     if (ok) {
       setDraft('new', '')
@@ -173,12 +186,26 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           <Download />
           {t('Import projects')}
         </DropdownMenuItem>
+        {chosen && isGit && (
+          <>
+            <DropdownMenuSeparator />
+            <BranchMenu
+              cwd={chosen.rootPath}
+              base={worktree ? from : undefined}
+              main={main}
+              onPick={(branch) => {
+                setBase(branch)
+                setWorktree(true)
+              }}
+            />
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
 
   // Under the composer, as Claude's: where the agent works (this computer, the folder, a worktree or not).
-  // A worktree starts from the project's branch, as Claude's: no branch to pick here.
+  // A worktree starts from the folder's branch, or the one picked in the folder's menu (Branch ›).
   const where = (
     <div className="flex min-w-0 flex-1 items-center gap-0.5" data-testid="new-workspace-where">
       <HostChip />
@@ -188,7 +215,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           <TooltipTrigger asChild>
             <label className={cn(CHIP, 'shrink-0 cursor-default whitespace-nowrap')}>
               <Checkbox checked={worktree} onCheckedChange={(on) => setWorktree(on === true)} aria-label={t('Worktree')} className="size-3.5" />
-              <span>{t('Worktree')}</span>
+              <span className="truncate">{worktree && from ? tf('Worktree from {}', from) : t('Worktree')}</span>
             </label>
           </TooltipTrigger>
           <TooltipContent side="top">{t('Work in an isolated copy of the repository')}</TooltipContent>
@@ -234,6 +261,122 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
         <Hint error={error} text={busy ? t('Creating workspace…') : null} />
       </div>
     </div>
+  )
+}
+
+const WORKTREE_KEY = 'sophon.newWorkspace.worktree'
+
+/**
+ * The repository's main branch, the one a new worktree starts from unless
+ * another is picked (most work begins there, as in Claude's): the branch
+ * the remote's HEAD names (`origin/main`), as a local branch when there is
+ * one; else `main` or `master`; else the one the folder is on. Unknown
+ * until git has answered (the folder's own branch is used meanwhile).
+ */
+function useMainBranch(cwd?: string): string | undefined {
+  const status = useReview((s) => (cwd ? s.status[cwd] : undefined))
+  const [all, setAll] = useState<{ cwd: string; list: string[] } | null>(null)
+  useEffect(() => {
+    if (!cwd) return
+    refreshStatus(cwd)
+    let live = true
+    searchBranches(cwd, '')
+      .then((list) => live && setAll({ cwd, list }))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [cwd])
+  const list = all && all.cwd === cwd ? all.list : null
+  if (!cwd || !list) return undefined
+  const remote = status?.baseRef
+  const local = remote?.replace(/^[^/]+\//, '')
+  if (local && list.includes(local)) return local
+  if (remote && list.includes(remote)) return remote
+  return ['main', 'master'].find((b) => list.includes(b)) ?? status?.branch
+}
+
+/**
+ * The folder's branches, as Claude's (Branch ›): the one a worktree
+ * starts from, the main branch unless another is picked, ticked; the main
+ * branch first; searched as typed.
+ */
+function BranchMenu({ cwd, base, main, onPick }: { cwd: string; base?: string; main?: string; onPick: (branch: string) => void }) {
+  const current = useReview((s) => s.status[cwd]?.branch)
+  const [query, setQuery] = useState('')
+  const [branches, setBranches] = useState<string[] | null>(null)
+  useEffect(() => refreshStatus(cwd), [cwd])
+  useEffect(() => {
+    let live = true
+    const timer = setTimeout(() => {
+      searchBranches(cwd, query.trim())
+        .then((list) => live && setBranches(list))
+        .catch(() => live && setBranches([]))
+    }, 120)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [cwd, query])
+  const shown = base ?? current
+  // The main branch first, then the one the folder is on, then the rest as git lists them.
+  const listed = branches && [...branches].sort((a, b) => rank(a) - rank(b))
+  function rank(b: string): number {
+    return b === main ? 0 : b === current ? 1 : 2
+  }
+  const field = useRef<HTMLInputElement>(null)
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-testid="branch-menu">
+        <GitBranch />
+        <span className="flex-1">{t('Branch')}</span>
+        {shown && <span className="max-w-[140px] truncate text-[12px] text-muted-foreground">{shown}</span>}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent
+        className="w-72 p-0"
+        onPointerEnter={() => field.current?.focus()}
+        // What is typed goes to the search wherever the focus is in the list (the pointer over a branch takes it):
+        // the menu's own jump-to-an-item by its first letter is not wanted here.
+        onKeyDown={(e) => {
+          if (e.target === field.current || e.metaKey || e.ctrlKey || e.altKey) return
+          if (e.key.length === 1 || e.key === 'Backspace') {
+            e.preventDefault()
+            setQuery((q) => (e.key === 'Backspace' ? q.slice(0, -1) : q + e.key))
+            field.current?.focus()
+          }
+        }}
+      >
+        <input
+          ref={field}
+          autoFocus
+          // The pointer on it: the typing goes to it (the menu keeps the focus on its row otherwise).
+          onPointerMove={() => document.activeElement !== field.current && field.current?.focus()}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          // The menu's own keys (typing to jump to an item) are not this field's.
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') e.stopPropagation()
+          }}
+          placeholder={t('Search branches…')}
+          aria-label={t('Search branches…')}
+          className="h-10 w-full border-b bg-transparent px-3.5 text-[13px] outline-none placeholder:text-muted-foreground"
+        />
+        <div className="scroll-thin max-h-[260px] overflow-y-auto p-1.5">
+          {listed === null ? (
+            <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('Loading…')}</div>
+          ) : listed.length === 0 ? (
+            <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('No branches found')}</div>
+          ) : (
+            listed.map((b) => (
+              <DropdownMenuItem key={b} onSelect={() => onPick(b)} className="items-start">
+                <span className="min-w-0 flex-1 break-all">{b}</span>
+                {b === shown && <Check className="mt-0.5 size-4" />}
+              </DropdownMenuItem>
+            ))
+          )}
+        </div>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   )
 }
 

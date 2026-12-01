@@ -6,7 +6,7 @@ import type { Item } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
 import { loadOlder, notify, type Timeline as TimelineState, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import { ImageViewer } from '../conversation/Attachments'
+import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { ReplyActions, TimelineActionsContext, UserActions } from '../conversation/MessageActions'
 import { deliver, sentOf, useConversation } from '../conversation/store'
 import { ChangesCard, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
@@ -46,26 +46,28 @@ const chipName = (name: string): string => {
 /** An attachment's chip in a sent message, as the composer's: its thumbnail (a file's glyph) and its name; a picture's opens large. */
 function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string; onOpen: () => void }) {
   return (
-    <span className="mr-[5px] ml-px inline-block align-middle">
-      <span
-        role={thumb ? 'button' : undefined}
-        onClick={thumb ? onOpen : undefined}
-        title={name}
-        className={cn(
-          'inline-flex h-[22px] -translate-y-px items-center gap-[5px] rounded-md border border-primary/35 bg-background pr-[7px] pl-1 align-middle',
-          thumb && 'hover:border-primary',
-        )}
-      >
-        {thumb ? (
-          <img src={thumb} alt="" className="size-4 rounded-[3px] object-cover" />
-        ) : isImageName(name) ? (
-          <ImageIcon className="size-[13px] text-muted-foreground" />
-        ) : (
-          <File className="size-[13px] text-muted-foreground" />
-        )}
-        <span className="truncate text-[12px] text-foreground">{chipName(name)}</span>
+    <PictureHover url={thumb} name={chipName(name)}>
+      <span className="mr-[5px] ml-px inline-block align-middle">
+        <span
+          role={thumb ? 'button' : undefined}
+          onClick={thumb ? onOpen : undefined}
+          title={thumb ? undefined : name}
+          className={cn(
+            'inline-flex h-[22px] -translate-y-px items-center gap-[5px] rounded-md border border-primary/35 bg-background pr-[7px] pl-1 align-middle',
+            thumb && 'hover:border-primary',
+          )}
+        >
+          {thumb ? (
+            <img src={thumb} alt="" className="size-4 rounded-[3px] object-cover" />
+          ) : isImageName(name) ? (
+            <ImageIcon className="size-[13px] text-muted-foreground" />
+          ) : (
+            <File className="size-[13px] text-muted-foreground" />
+          )}
+          <span className="truncate text-[12px] text-foreground">{chipName(name)}</span>
+        </span>
       </span>
-    </span>
+    </PictureHover>
   )
 }
 

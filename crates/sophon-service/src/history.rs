@@ -60,6 +60,13 @@ fn typed(text: &str) -> Option<&str> {
 
 /// Claude Code's record of a session, as timeline items.
 pub fn claude(record: &str) -> Vec<Value> {
+    claude_items(record, false)
+}
+
+/// Claude Code's record as timeline items: a session's (`sidechain`
+/// false: what an agent it started said is left out), or the record of an
+/// agent a session started (`sidechain` true: every line of it is one).
+fn claude_items(record: &str, sidechain: bool) -> Vec<Value> {
     let mut items = Items::default();
     let mut calls: HashMap<String, (String, Value)> = HashMap::new();
     for line in record.lines() {
@@ -67,7 +74,7 @@ pub fn claude(record: &str) -> Vec<Value> {
             continue;
         };
         // An agent it started, and what Claude Code noted for itself.
-        if entry["isSidechain"] == true || entry["isMeta"] == true {
+        if (entry["isSidechain"] == true && !sidechain) || entry["isMeta"] == true {
             continue;
         }
         let content = &entry["message"]["content"];
@@ -254,6 +261,34 @@ fn claude_record(settings: &Value, session: &str) -> Option<PathBuf> {
         1,
         &|found| found == name,
     )
+}
+
+/// What an agent that `session` started said, by the call that started
+/// it (`call`, the call's id), as timeline items: Claude Code keeps it
+/// beside the session's record (`<session>/subagents/agent-<id>.jsonl`,
+/// the call in its `.meta.json`), and writes it as the agent goes, also
+/// for an agent in the background, whose words do not come back with the
+/// session's. `None` when there is no such record.
+pub fn claude_subagent(settings: &Value, session: &str, call: &str) -> Option<Vec<Value>> {
+    let dir = claude_record(settings, session)?
+        .with_extension("")
+        .join("subagents");
+    for entry in fs::read_dir(&dir).ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".meta.json")) else {
+            continue;
+        };
+        let Ok(meta) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let meta = serde_json::from_str::<Value>(&meta).unwrap_or(Value::Null);
+        if meta["toolUseId"] != call {
+            continue;
+        }
+        let record = fs::read_to_string(dir.join(format!("{stem}.jsonl"))).ok()?;
+        return Some(claude_items(&record, true));
+    }
+    None
 }
 
 /// Makes a session that is `session` up to, and not with, the message
@@ -450,6 +485,31 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_agent_a_session_started_is_read_from_its_own_record() {
+        let config = tempfile::tempdir().unwrap();
+        let folder = config.path().join("projects/-w");
+        let subs = folder.join("s1/subagents");
+        fs::create_dir_all(&subs).unwrap();
+        fs::write(folder.join("s1.jsonl"), format!("{}\n", json!({"type":"user","uuid":"u1","sessionId":"s1","message":{"content":"go"}}))).unwrap();
+        fs::write(subs.join("agent-x1.meta.json"), json!({"toolUseId":"toolu_1","description":"Look around"}).to_string()).unwrap();
+        let lines = [
+            json!({"type":"user","isSidechain":true,"agentId":"x1","message":{"content":"Look around the folder"}}),
+            json!({"type":"user","isSidechain":true,"isMeta":true,"message":{"content":"noted"}}),
+            json!({"type":"assistant","isSidechain":true,"agentId":"x1","message":{"content":[{"type":"text","text":"Two files."}]}}),
+        ];
+        fs::write(subs.join("agent-x1.jsonl"), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        let settings = json!({"env":{"CLAUDE_CONFIG_DIR":config.path()}});
+        let items = claude_subagent(&settings, "s1", "toolu_1").unwrap();
+        let said: Vec<_> = items.iter().map(|i| (i["type"].as_str().unwrap(), i["text"].as_str().unwrap_or_default())).collect();
+        assert_eq!(said, [("user_message", "Look around the folder"), ("assistant_message", "Two files.")]);
+        // Another call's agent, or a session with none: no record.
+        assert!(claude_subagent(&settings, "s1", "toolu_2").is_none());
+        assert!(claude_subagent(&settings, "s2", "toolu_1").is_none());
+        // The session's own record still leaves its agents' words out.
+        assert_eq!(read("claude", &settings, "s1").len(), 1);
+    }
 
     #[test]
     fn a_cut_before_the_first_message_leaves_no_session_to_resume() {

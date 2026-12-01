@@ -5,20 +5,24 @@
 // model, the effort, the access mode, the context), and the changes made
 // show in the header, at its right.
 
-import { ChevronDown, Copy, Folder, FolderOpen, GitBranch, Monitor } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Archive, ChevronDown, Copy, Folder, FolderOpen, GitBranch, GitFork, Monitor, Pencil } from 'lucide-react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, useZh } from '@/i18n'
 import type { Agent, Workspace } from '@/lib/model'
 import { tildify } from '@/lib/utils'
-import { useApp } from '@/store/app'
+import { archiveAgent, renameAgent, useApp } from '@/store/app'
+import { fork } from './conversation/store'
 import { openPanel } from '@/store/layout'
 import { useHosts } from './hosts/store'
 
@@ -42,56 +46,170 @@ function Row({ icon, label, detail, hint, onSelect }: { icon: ReactNode; label: 
   )
 }
 
+/** A menu row with its letter at the right: pressed while the menu is open, it runs (as Claude's). */
+function Lettered({ icon, label, letter, onSelect, danger }: { icon: ReactNode; label: string; letter: string; onSelect: () => void; danger?: boolean }) {
+  return (
+    <DropdownMenuItem onSelect={onSelect} variant={danger ? 'destructive' : 'default'}>
+      {icon}
+      {label}
+      <DropdownMenuShortcut className="tracking-normal">{letter}</DropdownMenuShortcut>
+    </DropdownMenuItem>
+  )
+}
+
+/**
+ * The open conversation's title, as Claude's: pressed, it turns into a field
+ * to rename it in place (Return keeps it, Escape leaves it); the chevron
+ * beside it opens what can be done with the conversation (where it works,
+ * rename, fork, archive; each with its letter).
+ */
 export function TitleMenu({ title, workspace, agent }: { title: string; workspace: Workspace; agent?: Agent }) {
   useZh()
   const host = useHostName()
   const dir = workspace.directory || agent?.cwd || ''
   const copy = (text: string) => void navigator.clipboard.writeText(text)
+  const [editing, setEditing] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState(title)
+  const field = useRef<HTMLInputElement>(null)
+  // Pressed in the menu, the field opens once the menu has closed (it takes the focus back otherwise).
+  const renameNext = useRef(false)
+  const startRename = () => {
+    if (!agent) return
+    setTyped(title)
+    setEditing(true)
+  }
+  useEffect(() => {
+    if (editing) field.current?.select()
+  }, [editing])
+  // Another conversation: no field left open on it.
+  useEffect(() => setEditing(false), [agent?.id])
+  const save = () => {
+    setEditing(false)
+    const name = typed.trim()
+    if (agent && name && name !== title) renameAgent(agent.id, name)
+  }
+  const actions: Record<string, () => void> = agent
+    ? {
+        r: () => (renameNext.current = true),
+        f: () => void fork(agent),
+        a: () => archiveAgent(agent.id),
+      }
+    : {}
+  const run = (key: string) => {
+    setOpen(false)
+    actions[key]?.()
+  }
+
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <div className="no-drag -ml-1.5 flex min-w-0 shrink items-center gap-0.5">
+      {editing ? (
+        <input
+          ref={field}
+          value={typed}
+          aria-label={t('Rename')}
+          onChange={(e) => setTyped(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter') save()
+            else if (e.key === 'Escape') setEditing(false)
+          }}
+          className="h-7 min-w-[120px] rounded-md border border-ring/60 bg-background px-1.5 text-[14px] font-medium outline-none ring-[3px] ring-ring/20"
+          style={{ width: `calc(${Math.max(8, typed.length + 2)}ch + 1rem)`, maxWidth: '100%' }}
+          data-testid="title-field"
+        />
+      ) : (
         <button
           type="button"
-          data-testid="title-menu"
-          className="no-drag -ml-1.5 flex h-7 min-w-0 shrink items-center gap-1 rounded-md px-1.5 hover:bg-accent data-[state=open]:bg-accent"
+          onClick={startRename}
+          disabled={!agent}
+          title={agent ? t('Rename') : undefined}
+          className="flex h-7 min-w-0 items-center rounded-md px-1.5 enabled:hover:bg-accent disabled:cursor-default"
+          data-testid="title-text"
         >
           <span className="min-w-0 truncate text-[14px] font-medium">{title}</span>
-          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-72" data-testid="where-menu">
-        <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{t('Where it works')}</DropdownMenuLabel>
-        <Row icon={<Monitor className="size-4" />} label={host} />
-        {dir && <Row icon={<Folder className="size-4" />} label={dir.replace(/\/+$/, '').split('/').pop() ?? dir} detail={tildify(dir)} hint={dir} onSelect={() => copy(dir)} />}
-        {workspace.branch && (
-          <Row
-            icon={<GitBranch className="size-4" />}
-            label={workspace.branch}
-            detail={workspace.kind === 'worktree' ? t('Worktree') : undefined}
-            onSelect={() => copy(workspace.branch ?? '')}
-          />
-        )}
-        {dir && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => copy(dir)}>
-              <Copy />
-              {t('Copy path')}
-            </DropdownMenuItem>
-            {workspace.branch && (
-              <DropdownMenuItem onSelect={() => copy(workspace.branch ?? '')}>
-                <Copy />
-                {t('Copy branch name')}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onSelect={() => void window.sophon.revealPath(dir)}>
+      )}
+      <DropdownMenu open={open} onOpenChange={setOpen}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('Conversation actions')}
+            title={t('Conversation actions')}
+            data-testid="title-menu"
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground"
+          >
+            <ChevronDown className="size-3.5" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          className="w-60"
+          data-testid="where-menu"
+          onKeyDown={(e) => {
+            const key = e.key.toLowerCase()
+            if (!e.metaKey && !e.ctrlKey && !e.altKey && actions[key]) {
+              e.preventDefault()
+              run(key)
+            }
+          }}
+          onCloseAutoFocus={(e) => {
+            if (!renameNext.current) return
+            renameNext.current = false
+            e.preventDefault()
+            startRename()
+          }}
+        >
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
               <FolderOpen />
-              {t('Show in Finder')}
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+              {t('Where it works')}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-72">
+              <Row icon={<Monitor className="size-4" />} label={host} />
+              {dir && <Row icon={<Folder className="size-4" />} label={dir.replace(/\/+$/, '').split('/').pop() ?? dir} detail={tildify(dir)} hint={dir} onSelect={() => copy(dir)} />}
+              {workspace.branch && (
+                <Row
+                  icon={<GitBranch className="size-4" />}
+                  label={workspace.branch}
+                  detail={workspace.kind === 'worktree' ? t('Worktree') : undefined}
+                  onSelect={() => copy(workspace.branch ?? '')}
+                />
+              )}
+              {dir && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => void window.sophon.revealPath(dir)}>
+                    <FolderOpen />
+                    {t('Show in Finder')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => copy(dir)}>
+                    <Copy />
+                    {t('Copy path')}
+                  </DropdownMenuItem>
+                  {workspace.branch && (
+                    <DropdownMenuItem onSelect={() => copy(workspace.branch ?? '')}>
+                      <Copy />
+                      {t('Copy branch name')}
+                    </DropdownMenuItem>
+                  )}
+                </>
+              )}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {agent && (
+            <>
+              <DropdownMenuSeparator />
+              <Lettered icon={<Pencil />} label={t('Rename')} letter="R" onSelect={() => (renameNext.current = true)} />
+              <Lettered icon={<GitFork />} label={t('Fork conversation')} letter="F" onSelect={() => void fork(agent)} />
+              <DropdownMenuSeparator />
+              <Lettered icon={<Archive />} label={t('Archive')} letter="A" onSelect={() => archiveAgent(agent.id)} />
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   )
 }
 
