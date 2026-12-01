@@ -115,6 +115,15 @@ async function pass(lang) {
     await sidebar.getByRole('button', { name: T('New workspace', '新对话'), exact: true }).click()
     await page.getByTestId('new-workspace').waitFor()
     await shot('09-new-workspace')
+    // A worktree: the branch it starts from, and no name to type (the service names the branch, as Claude does).
+    await page.getByTestId('new-workspace').getByRole('radio', { name: T('Worktree', 'Worktree') }).click()
+    await page.getByText(T('From default branch', '从默认分支')).first().waitFor()
+    check((await page.getByPlaceholder(T('New branch (optional)', '新分支（可选）')).count()) === 0, 'a new worktree asks for no branch name')
+    const picker = await page.getByTestId('project-picker').boundingBox()
+    const toggle = await page.getByTestId('new-workspace').getByRole('radio', { name: T('Worktree', 'Worktree') }).boundingBox()
+    check(Math.abs(picker.y - toggle.y) < 12, 'the project, its branch and Local/Worktree on one row')
+    await shot('09b-new-worktree')
+    await page.getByTestId('new-workspace').getByRole('radio', { name: T('Local', '本地') }).click()
 
     // ⌘B folds the sidebar; the toggle stays beside the traffic lights.
     await page.keyboard.press('Meta+b')
@@ -180,7 +189,13 @@ async function pass(lang) {
     // A prompt link: a draft in the open workspace, never sent.
     await app.evaluate(({ app }) => app.emit('open-url', { preventDefault() {} }, 'sophon://prompt?text=Summarize%20the%20README&workspace=nope'))
     await page.getByText(T('Opened a prompt link as a draft. Review it, then send', '已把提示词链接打开为草稿，请检查后再发送')).waitFor()
-    check((await page.getByRole('textbox', { name: T('Message', '消息') }).first().innerText()).trim() === 'Summarize the README', 'a prompt link opens as a draft, not sent')
+    // The draft's text comes into the editor a moment after the notice.
+    let drafted = ''
+    for (let i = 0; i < 30 && drafted !== 'Summarize the README'; i++) {
+      drafted = (await page.getByRole('textbox', { name: T('Message', '消息') }).first().innerText()).trim()
+      if (drafted !== 'Summarize the README') await page.waitForTimeout(100)
+    }
+    check(drafted === 'Summarize the README', 'a prompt link opens as a draft, not sent')
     await shot('19-prompt-link')
 
     // ⌘Q asks twice: the first press shows the hint.

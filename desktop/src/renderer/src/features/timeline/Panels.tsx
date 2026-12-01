@@ -221,11 +221,12 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
           </Button>
         </div>
         <span className="text-[11px] text-muted-foreground">{meta}</span>
-        <div className="flex gap-2">
+        {/* Each label on one line: too narrow for both side by side, the second goes under the first. */}
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => void attach(artifact.path)}
-            className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary text-[12px] font-medium text-primary-foreground hover:opacity-85"
+            className="flex h-8 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium whitespace-nowrap text-primary-foreground hover:opacity-85"
           >
             <Plus className="size-3.5" />
             {t('Attach to message')}
@@ -233,15 +234,15 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
           <button
             type="button"
             onClick={() => openPath(artifact.path, true)}
-            className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.06] text-[12px] font-medium text-foreground hover:opacity-85"
+            className="flex h-8 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.06] px-3 text-[12px] font-medium whitespace-nowrap text-foreground hover:opacity-85"
           >
             <FolderOpen className="size-3.5" />
             {t('Show in Finder')}
           </button>
         </div>
-        <div className="flex items-center gap-[5px]">
-          <Info className="size-3 text-(--fg-faint)" />
-          <span className="text-[11px] text-(--fg-faint)">{t('A file being there does not mean it was checked')}</span>
+        <div className="flex items-start gap-[5px]">
+          <Info className="mt-[2px] size-3 shrink-0 text-(--fg-faint)" />
+          <span className="text-[11px] leading-[15px] text-(--fg-faint)">{t('A file being there does not mean it was checked')}</span>
         </div>
       </div>
     </div>

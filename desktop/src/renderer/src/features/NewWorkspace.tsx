@@ -18,7 +18,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { type Project, projectOf } from '@/lib/model'
 import { groups } from '@/lib/sidebar'
@@ -83,7 +82,6 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
   const [project, setProject] = useState(projectId ?? list[0]?.id)
   const [worktree, setWorktree] = useState(false)
   const [baseBranch, setBaseBranch] = useState<string | undefined>()
-  const [branchName, setBranchName] = useState('')
   const [branches, setBranches] = useState<string[]>([])
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
@@ -145,12 +143,11 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
     setBusy(true)
     setError(null)
     rememberChoice(choice)
-    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree, baseBranch, branchName })
+    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree, baseBranch })
     setBusy(false)
     if (ok) {
       setDraft('new', '')
       clearAttachments('new')
-      setBranchName('')
     }
     return ok
   }
@@ -204,14 +201,14 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
               {t('Import projects')}
             </Button>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   aria-label={t('Project')}
                   data-testid="project-picker"
-                  className="flex h-[30px] max-w-[260px] items-center gap-1.5 rounded-full px-2 hover:bg-accent"
+                  className="flex h-[30px] min-w-0 max-w-[260px] items-center gap-1.5 rounded-full px-2 hover:bg-accent"
                 >
                   <Folder className="size-[15px] shrink-0 text-muted-foreground" />
                   <span className="truncate text-[14px]">{label}</span>
@@ -249,7 +246,7 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
             {asWorktree && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" className="flex h-[30px] items-center gap-1.5 rounded-full px-2.5 text-[13px] hover:bg-accent">
+                  <button type="button" className="flex h-[30px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] whitespace-nowrap hover:bg-accent">
                     <GitBranch className="size-3.5 text-muted-foreground" />
                     {baseBranch ? tf('From {}', baseBranch) : t('From default branch')}
                     <ChevronDown className="size-3.5 text-muted-foreground/70" />
@@ -270,14 +267,6 @@ export function NewWorkspace({ projectId, scoped }: { projectId?: string; scoped
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>
-            )}
-            {asWorktree && (
-              <Input
-                value={branchName}
-                onChange={(e) => setBranchName(e.target.value)}
-                placeholder={t('New branch (optional)')}
-                className="h-[30px] w-[200px] rounded-full font-mono text-[12px]"
-              />
             )}
             <div className="flex-1" />
             {isGit && (

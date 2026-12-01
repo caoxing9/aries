@@ -97,6 +97,13 @@ for (const lang of ['en', 'zh']) {
       await page.getByTestId('artifacts-panel').waitFor()
       await page.waitForTimeout(1500)
       await shot('artifacts')
+      // A file's card in the narrow panel: each button's label on one line.
+      await page.getByTestId('artifacts-panel').getByText('README.md').first().click()
+      const attach = page.getByTestId('artifacts-panel').getByRole('button', { name: zh ? '附加到输入框' : 'Attach to message' })
+      await attach.waitFor()
+      const box = await attach.boundingBox()
+      if (!box || box.height > 36) throw new Error(`the Attach button wraps (${box?.height}px tall)`)
+      await shot('artifact-card')
     })
 
     await step('a question to answer', async () => {
