@@ -6,6 +6,9 @@ import { Redirect, router } from 'expo-router'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Constants from 'expo-constants'
+import { Image } from 'expo-image'
+import { useEffect } from 'react'
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
 import { Icon, type IconProps } from '@/components/Icon'
 import { Nearby } from '@/features/pairing/Nearby'
 import { switchHost, useHosts } from '@/lib/hosts'
@@ -23,6 +26,27 @@ function Action({ icon, label, primary, onPress }: { icon: Pick<IconProps, 'sf' 
   )
 }
 
+const ICON = require('../../assets/icon.png')
+const CIRCLE = 132
+
+/** Aries's magic circle, turning slowly (still when the system asks for less motion). */
+function Circle() {
+  const still = useReducedMotion()
+  const turn = useSharedValue(0)
+  useEffect(() => {
+    if (!still) turn.value = withRepeat(withTiming(360, { duration: 90_000, easing: Easing.linear }), -1, false)
+  }, [still, turn])
+  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value}deg` }] }))
+  return (
+    <View className="mb-3 items-center justify-center" style={{ width: CIRCLE, height: CIRCLE }}>
+      {/* The icon's square cut to its circle: turning, no corner shows. */}
+      <Animated.View style={[{ width: CIRCLE, height: CIRCLE, borderRadius: CIRCLE / 2, overflow: 'hidden' }, style]}>
+        <Image source={ICON} style={{ width: CIRCLE, height: CIRCLE, transform: [{ scale: 1.4 }] }} contentFit="cover" />
+      </Animated.View>
+    </View>
+  )
+}
+
 export default function Connect() {
   useZh()
   const insets = useSafeAreaInsets()
@@ -30,11 +54,9 @@ export default function Connect() {
   const paired = useHosts((s) => s.current !== null)
   if (paired) return <Redirect href="/" />
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="px-6" contentContainerStyle={{ paddingTop: insets.top + 64, paddingBottom: insets.bottom + 24 }}>
+    <ScrollView className="flex-1 bg-background" contentContainerClassName="px-6" contentContainerStyle={{ paddingTop: insets.top + 48, paddingBottom: insets.bottom + 24 }}>
       <View className="items-center gap-3">
-        <View className="size-16 items-center justify-center rounded-2xl bg-primary">
-          <Icon sf="sparkles" md="auto-awesome" size={30} color="primary-foreground" />
-        </View>
+        <Circle />
         <Text className="text-2xl font-bold text-foreground">{t('Welcome to Aries')}</Text>
         <Text className="text-center text-sm text-muted-foreground">{t('Open Settings › Pair a device in Aries on your computer, then scan its code.')}</Text>
       </View>

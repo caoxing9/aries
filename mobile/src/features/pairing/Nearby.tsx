@@ -2,7 +2,7 @@
 // is used; another asked to pair, its code shown to compare with the one
 // the computer shows, the pairing link it answers with kept.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native'
 import { PairError, requestPair } from '@aries/bridge/host'
 import { parsePairingLink } from '@aries/bridge/links'
@@ -49,7 +49,10 @@ async function pair(found: Found, setBusy: (key: string | null) => void): Promis
 
 export function Nearby() {
   useZh()
-  const found = useNearby((s) => Object.values(s.found))
+  // The map, not a new array of it each time the store is read: that re-rendered without end (React's
+  // "Maximum update depth exceeded") and took the welcome screen down with it.
+  const byKey = useNearby((s) => s.found)
+  const found = useMemo(() => Object.values(byKey), [byKey])
   const scanning = useNearby((s) => s.scanning)
   const [busy, setBusy] = useState<string | null>(null)
   const [round, setRound] = useState(0)
