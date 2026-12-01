@@ -356,7 +356,7 @@ function LabelsDialog({ workspaceId }: { workspaceId: string }) {
     useApp.setState((s) => {
       const w = s.workspaces[workspaceId]
       if (!w) return s
-      const labels = w.labels.filter((l) => l !== label)
+      const labels = (w.labels ?? []).filter((l) => l !== label)
       return { workspaces: { ...s.workspaces, [workspaceId]: { ...w, labels: on ? [...labels, label] : labels } } }
     })
     client

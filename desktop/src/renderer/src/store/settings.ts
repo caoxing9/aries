@@ -42,16 +42,7 @@ export interface Settings {
   notifySound: boolean
   /** How the conversation shows tool calls: each step, or folded into one line. */
   toolDisplay: 'stream' | 'quiet'
-  /** ⌘1–9 switch conversations. */
-  numberShortcuts: boolean
-  /** Keeps this Mac (or its screen too) awake while agents run. */
-  keepAwake: 'off' | 'on' | 'display'
   colorTheme: ColorTheme
-  /** The interface's font, and the code font (`null`: the defaults). */
-  fontFamily: string | null
-  monoFontFamily: string | null
-  /** The interface's text size, in points (11–20, by halves). */
-  fontSize: number
   /** Tighter rows and gaps. */
   compact: boolean
   /** How wide the conversation and the composer go. */
@@ -71,6 +62,16 @@ export interface Settings {
   language: Lang
   /** Where links in replies open; `null`: asked the first time (Settings › General). */
   linkOpen: LinkOpen | null
+  /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too (`src/awake.rs`). */
+  keepAwake: 'off' | 'on' | 'display'
+  /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
+  numberShortcuts: boolean
+  /** The interface's font family (`fontFamily`); empty, the system's. */
+  fontFamily: string
+  /** The font of code, terminals and numbers (`monoFontFamily`); empty, Menlo. */
+  monoFontFamily: string
+  /** The interface's base text size in points, 11 to 20 (`fontSize`). */
+  fontSize: number
 }
 
 const KEY = 'sophon.settings'
@@ -83,12 +84,7 @@ export const defaultSettings: Settings = {
   notifyApproval: true,
   notifySound: true,
   toolDisplay: 'stream',
-  numberShortcuts: true,
-  keepAwake: 'on',
   colorTheme: { preset: '', background: null, accent: null },
-  fontFamily: null,
-  monoFontFamily: null,
-  fontSize: 14,
   compact: false,
   contentWidth: 'standard',
   defaultModel: null,
@@ -99,6 +95,11 @@ export const defaultSettings: Settings = {
   diffLayout: 'unified',
   language: 'auto',
   linkOpen: null,
+  keepAwake: 'on',
+  numberShortcuts: true,
+  fontFamily: '',
+  monoFontFamily: '',
+  fontSize: 14,
 }
 
 function load(): Settings {
@@ -112,8 +113,6 @@ function load(): Settings {
   }
 }
 
-/** A text size as set: within what the layout holds, in half points. */
-export const fontSizeOf = (points: number): number => Math.round(Math.min(20, Math.max(11, points)) * 2) / 2
 
 export const useSettings = create<Settings>(load)
 

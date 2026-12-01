@@ -1,15 +1,15 @@
 // How the app looks, from Settings › Appearance, as the NSH app draws it
 // (`src/ui/kit/tokens.rs`, `src/store.rs`): a colour theme (a preset, or a
 // background and an accent of one's own) as the page's colour variables,
-// the interface's and the code's fonts, the text size (the page's zoom),
 // compact (Tailwind's spacing unit, smaller), and how wide the
 // conversation goes (`--content-width`, for the conversation and the
-// composer). And the settings file's four keys, read when the app starts
-// and written when they change; and the Mac kept awake while agents run.
+// composer). And the settings file's four keys (`fontFamily`,
+// `monoFontFamily`, `fontSize`, `compact`), read when the app starts and
+// written when they change. The fonts and the text size themselves are
+// the frame's (`features/shell/frame.ts`).
 
-import { type ColorTheme, fontSizeOf, type Settings, updateSettings, useSettings } from '@/store/settings'
-import { useApp } from '@/store/app'
-import { isRunning } from '@/lib/model'
+import { type ColorTheme, type Settings, updateSettings, useSettings } from '@/store/settings'
+import { fontName, fontSizeOf } from '../shell/frame'
 
 interface Tone {
   bg: number
@@ -143,24 +143,6 @@ export function themeCss(theme: ColorTheme): { css: string; scheme: 'light' | 'd
   }
 }
 
-/** A font setting as typed: the first family of a comma list, without quotes. */
-export function fontName(typed: string): string | null {
-  const first = typed.split(',')[0]?.trim().replace(/^["']|["']$/g, '').trim() ?? ''
-  return first || null
-}
-
-const SANS = `-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif`
-const MONO = `ui-monospace, 'SF Mono', Menlo, monospace`
-
-function fontCss(s: Settings): string {
-  const q = (name: string) => `"${name.replace(/"/g, '')}"`
-  let css = ''
-  if (s.fontFamily) css += `body,.font-sans{font-family:${q(s.fontFamily)},${SANS};}`
-  // The code font, Menlo unless one is chosen (the NSH app's default).
-  css += `.font-mono,code,pre,kbd,samp,.xterm{font-family:${s.monoFontFamily ? `${q(s.monoFontFamily)},` : ''}Menlo,${MONO};}`
-  return css
-}
-
 const WIDTHS = { standard: '820px', wide: '1080px', full: '100%' } as const
 
 function styleElement(id: string): HTMLStyleElement {
@@ -180,9 +162,7 @@ export function applyLook(s: Settings): void {
   styleElement('sophon-theme').textContent = theme.css
   // A background of one's own decides light or dark while it is there.
   window.sophon?.setAppearance?.(theme.scheme ?? s.appearance)
-  styleElement('sophon-fonts').textContent = fontCss(s)
   const root = document.documentElement
-  root.style.zoom = s.fontSize === 14 ? '' : String(fontSizeOf(s.fontSize) / 14)
   root.style.setProperty('--spacing', s.compact ? 'calc(0.25rem * 0.82)' : '')
   if (!s.compact) root.style.removeProperty('--spacing')
   root.style.setProperty('--content-width', WIDTHS[s.contentWidth] ?? WIDTHS.standard)
@@ -216,9 +196,6 @@ function startLook(): void {
   useSettings.subscribe((s, before) => {
     if (
       s.colorTheme !== before.colorTheme ||
-      s.fontFamily !== before.fontFamily ||
-      s.monoFontFamily !== before.monoFontFamily ||
-      s.fontSize !== before.fontSize ||
       s.compact !== before.compact ||
       s.contentWidth !== before.contentWidth ||
       s.toolDisplay !== before.toolDisplay ||
@@ -227,9 +204,10 @@ function startLook(): void {
       // After every other listener (the shell sets the appearance too).
       queueMicrotask(() => applyLook(useSettings.getState()))
     if (fileRead && FILE_KEYS.some((k) => s[k] !== before[k])) {
-      void window.sophon.settings?.writeFile(Object.fromEntries(FILE_KEYS.map((k) => [k, k === 'fontSize' && s.fontSize === 14 ? null : s[k]])))
+      void window.sophon.settings?.writeFile(
+        Object.fromEntries(FILE_KEYS.map((k) => [k, (k === 'fontSize' && s.fontSize === 14) || s[k] === '' ? null : s[k]])),
+      )
     }
-    if (s.keepAwake !== before.keepAwake) syncAwake()
   })
   // What the file says, read once as the app starts, wins.
   void window.sophon.settings
@@ -242,21 +220,6 @@ function startLook(): void {
     .finally(() => {
       fileRead = true
     })
-  // Awake while an agent runs.
-  useApp.subscribe((s, before) => {
-    if (s.agents !== before.agents) syncAwake()
-  })
-  syncAwake()
-}
-
-let awake: string | null = null
-function syncAwake(): void {
-  const running = Object.values(useApp.getState().agents).some(isRunning)
-  const mode = useSettings.getState().keepAwake
-  const key = `${mode}:${running}`
-  if (key === awake) return
-  awake = key
-  window.sophon.settings?.keepAwake(mode, running)
 }
 
 startLook()

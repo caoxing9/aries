@@ -59,7 +59,6 @@ const hosts = {
 
 /** What Settings asks of the main process (`src/main/settings.ts`). */
 const settings = {
-  keepAwake: (mode: string, running: boolean) => ipcRenderer.send('settings:keepAwake', mode, running),
   file: call('settings:file'),
   writeFile: call('settings:writeFile'),
   openFile: call('settings:openFile'),
@@ -84,6 +83,10 @@ const bridge: SophonBridge = {
   appInfo: () => ipcRenderer.invoke('app:info'),
   setAppearance: (appearance) => ipcRenderer.send('app:appearance', appearance),
   setLanguage: (zh) => ipcRenderer.send('app:language', zh),
+  setKeepAwake: (mode) => ipcRenderer.send('app:keepAwake', mode),
+  log: (level, target, message) => ipcRenderer.send('applog:write', level, target, message),
+  fileIssue: (report) => ipcRenderer.invoke('feedback:file', report),
+  quit: () => ipcRenderer.send('app:quit'),
   windowState: () => ipcRenderer.invoke('window:state'),
   onWindowState: (listener) => on<WindowState>('window:state', listener),
   onMenu: (listener) => on<string>('menu', listener),

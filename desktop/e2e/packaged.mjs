@@ -27,7 +27,7 @@ for (const key of ['ELECTRON_RUN_AS_NODE', 'SOPHON_SERVICE_BIN', 'SOPHON_SERVICE
 const app = await _electron.launch({ executablePath: executable, env })
 try {
   const page = await app.firstWindow()
-  await page.getByText(/service \d/).waitFor({ timeout: 30_000 })
+  await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
   const info = await page.evaluate(() => window.sophon.appInfo())
   const diagnostics = await page.evaluate(() => window.sophon.diagnostics())
   const program = /^Program (.*)$/m.exec(diagnostics)?.[1]

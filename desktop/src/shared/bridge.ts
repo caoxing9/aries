@@ -61,8 +61,6 @@ export type CliInstall = { kind: 'claude-native' } | { kind: 'brew-cask'; name: 
 
 /** What Settings asks of the main process. */
 export interface SettingsBridge {
-  /** Keeps the Mac (`on`), or its screen too (`display`), awake while agents run. */
-  keepAwake(mode: 'off' | 'on' | 'display', running: boolean): void
   /** `fontFamily`, `monoFontFamily`, `fontSize` and `compact` of `~/.sophon/settings.json`. */
   file(): Promise<Record<string, unknown>>
   /** Sets those (`null`: takes one out); its other keys stay. */
@@ -104,6 +102,14 @@ export interface SophonBridge {
   setAppearance(appearance: Appearance): void
   /** The page's language, for the menu bar: Chinese or not. */
   setLanguage(zh: boolean): void
+  /** Holds this Mac awake while its agents run (`on`: idle sleep held off; `display`: the screen on too), or lets it sleep (`off`). */
+  setKeepAwake(mode: 'off' | 'on' | 'display'): void
+  /** A line in the app's own log (`~/.sophon/sophon.log`). */
+  log(level: 'INFO' | 'WARN' | 'ERROR', target: string, message: string): void
+  /** Files an issue through Sophon's relay, no GitHub account needed: its page, or why not. */
+  fileIssue(report: { title: string; body: string; label: string }): Promise<{ ok: true; url: string } | { ok: false; reason: string }>
+  /** Quits the app. */
+  quit(): void
   windowState(): Promise<WindowState>
   onWindowState(listener: (state: WindowState) => void): () => void
   /**

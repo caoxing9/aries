@@ -11,23 +11,19 @@ import { useEffect } from 'react'
 import { type CommandDef, registerCommands, useRegistry } from '@/lib/registry'
 import { toggleSidebar } from '@/store/layout'
 import { useSettings } from '@/store/settings'
-import { draftAgent, openWorkspace, showNewWorkspace, showPage, useApp } from '@/store/app'
+import { newChatHere, showNewWorkspace, showPage } from '@/store/app'
+import { openSidebarEntry } from '../Sidebar'
 import { digitOf, matches, parseShortcut } from './keys'
-import { sidebarWorkspaces } from './records'
 import { openPalette, usePages } from './store'
 
-/** A new conversation in the open workspace; elsewhere, a new workspace. */
+/** ⌘T: a new conversation in the open conversation's project; elsewhere, a new workspace (`store::new_chat_here`). */
 export function newConversation(): void {
-  const view = useApp.getState().view
-  if (view.kind === 'workspace') draftAgent(view.workspaceId)
-  else showNewWorkspace()
+  newChatHere()
 }
 
-/** The sidebar's `n`th workspace (1 is the first). */
+/** The sidebar's `n`th row (1 is the first), as the sidebar lists them. */
 export function openNth(n: number): void {
-  const { projects, workspaces } = useApp.getState()
-  const w = sidebarWorkspaces(projects, workspaces)[n - 1]
-  if (w) openWorkspace(w.id)
+  openSidebarEntry(n)
 }
 
 // The ids the menu bar sends (src/main/menu.ts) where they are these keys' too.
@@ -61,9 +57,9 @@ registerCommands([
     shortcut: '⌘T',
     keywords: ['chat', 'agent', 'tab'],
     run: newConversation,
-    when: () => useApp.getState().view.kind === 'workspace',
   },
   { id: 'sidebar.toggle', label: 'Toggle sidebar', group: 'Actions', shortcut: '⌘B', keywords: ['hide', 'show'], run: toggleSidebar },
+  { id: 'app.home', label: 'Home', group: 'Go to', keywords: ['start'], run: () => showNewWorkspace() },
   { id: 'composer.focus', label: 'Focus the composer', group: 'Actions', shortcut: '⌘L', keywords: ['type', 'message'], run: focusComposer },
 ])
 

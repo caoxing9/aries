@@ -3,11 +3,12 @@
 // sidebar. The main process's half is in `src/main/`.
 
 import './serviceUpgrade'
+import './frame'
 import { alertsBetween, notificationText, waitingCount } from '@/lib/attention'
 import { registerCommands, useRegistry } from '@/lib/registry'
 import {
   addProject,
-  draftAgent,
+  newChatHere,
   notify,
   openAgent,
   openAgentId,
@@ -32,11 +33,7 @@ registerCommands([
     group: 'File',
     shortcut: '⌘T',
     keywords: ['agent', 'tab'],
-    when: () => useApp.getState().view.kind === 'workspace',
-    run: () => {
-      const view = useApp.getState().view
-      if (view.kind === 'workspace') draftAgent(view.workspaceId)
-    },
+    run: newChatHere,
   },
   { id: 'project.add', label: 'Add Project…', group: 'File', shortcut: '⇧⌘O', keywords: ['folder'], run: () => void addProject() },
   {

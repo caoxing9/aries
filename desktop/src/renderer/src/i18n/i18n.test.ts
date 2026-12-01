@@ -20,3 +20,15 @@ describe('i18n', () => {
     expect(tf('{} of {}', 2, 5)).toBe('2 of 5')
   })
 })
+
+describe('notices', () => {
+  it('are translated by their own entry, else the template they fill, as the NSH app does', async () => {
+    const { setLang, tn } = await import('./index')
+    setLang('zh')
+    expect(tn('Archived')).toBe('已归档')
+    expect(tn('Could not recover: no folder')).toBe('无法恢复：no folder')
+    expect(tn('Something no table has')).toBe('Something no table has')
+    setLang('en')
+    expect(tn('Archived')).toBe('Archived')
+  })
+})

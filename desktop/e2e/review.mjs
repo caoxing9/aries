@@ -83,7 +83,7 @@ try {
   await page.getByText('proj-a').first().waitFor()
 
   step('a workspace and a conversation')
-  const box = page.getByPlaceholder('Describe the task…')
+  const box = page.getByPlaceholder('What should the agent do?')
   await box.fill('List the files here.')
   await box.press('Enter')
   const allow = page.getByRole('button', { name: /^Allow$/ }).first()
@@ -102,7 +102,8 @@ try {
   )
   write('notes.md', '# Notes\n\n- The port comes from `PORT` now.\n- Requests time out sooner.\n')
   writeFileSync(join(t.project, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 0, 0]))
-  await page.locator('header button[title="Changes (⇧⌘D)"]').click()
+  // The explorer's launcher, as the NSH app's.
+  await page.getByTestId('explorer-launcher').getByRole('button', { name: 'Changes' }).click()
   const appFile = page.locator('section[data-file="src/app.ts"]')
   await appFile.locator('[data-anchor="new:5"]').waitFor({ timeout: 30_000 })
   await page.locator('section[data-file="notes.md"]').waitFor()

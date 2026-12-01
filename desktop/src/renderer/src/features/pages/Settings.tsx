@@ -18,9 +18,10 @@ import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, notify, showPage } from '@/store/app'
-import { fontSizeOf, type NotifyWhen, type SendBehavior, type Settings, updateSettings, useSettings } from '@/store/settings'
+import { type NotifyWhen, type SendBehavior, type Settings, updateSettings, useSettings } from '@/store/settings'
 import type { UpdateState } from '../../../../shared/bridge'
 import { Spinner, Switch, Textarea } from '@/components/blocks'
+import { fontFamilies, fontSizeOf } from '../shell/frame'
 import { Actions, Sheet } from './dialogs'
 import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, THEME_PRESETS } from './look'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
@@ -358,13 +359,13 @@ function Appearance() {
           <SRow title={t('Interface font')} hint={t('Any font installed on this device')}>
             <Button size="sm" variant="outline" onClick={() => setFonts('ui')}>
               <ChevronsUpDown />
-              {s.fontFamily ?? t('System font')}
+              {s.fontFamily || t('System font')}
             </Button>
           </SRow>
           <SRow title={t('Code font')} hint={t('For code, terminals and numbers')}>
             <Button size="sm" variant="outline" onClick={() => setFonts('mono')}>
               <ChevronsUpDown />
-              {s.monoFontFamily ?? 'Menlo'}
+              {s.monoFontFamily || 'Menlo'}
             </Button>
           </SRow>
           <SRow title={t('Text size')} hint={t("The size of the interface's text, in points")}>
@@ -533,7 +534,7 @@ function FontsDialog({ mono, onClose }: { mono: boolean; onClose: () => void }) 
     }
   }, [mono])
   const pick = (name: string | null) => {
-    updateSettings(mono ? { monoFontFamily: name } : { fontFamily: name })
+    updateSettings(mono ? { monoFontFamily: name ?? '' } : { fontFamily: name ?? '' })
     onClose()
   }
   const needle = query.trim().toLowerCase()
@@ -565,17 +566,10 @@ function FontsDialog({ mono, onClose }: { mono: boolean; onClose: () => void }) 
   )
 }
 
-/** The font families installed here (Chromium's Local Font Access), the fixed-width ones for code. */
+/** The font families installed here, the fixed-width ones for code. */
 async function installedFonts(mono: boolean): Promise<string[]> {
-  const query = (window as unknown as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts
-  let families: string[] = []
-  try {
-    families = query ? [...new Set((await query()).map((f) => f.family))] : []
-  } catch {
-    families = []
-  }
-  families.sort((a, b) => a.localeCompare(b))
-  return mono ? families.filter(isFixedWidth) : families
+  const all = await fontFamilies().catch(() => [])
+  return all.filter((f) => !mono || f.fixed || isFixedWidth(f.name)).map((f) => f.name)
 }
 
 let measure: CanvasRenderingContext2D | null = null

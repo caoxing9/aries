@@ -1,6 +1,6 @@
 // What Settings asks of the main process, as the NSH app does it itself
-// (`src/store.rs`, `src/agent_update.rs`, `src/bundled_cli.rs`): keeping the
-// Mac awake while agents run, Sophon's folder and the service's log, the
+// (`src/store.rs`, `src/agent_update.rs`, `src/bundled_cli.rs`): Sophon's
+// folder and the service's log, the
 // settings file (`settings.json`: `fontFamily`, `monoFontFamily`,
 // `fontSize`, `compact`), the pictures of sent messages kept for phones,
 // the agents' CLIs (how each was installed, its newest version, updating
@@ -10,24 +10,9 @@ import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { ipcMain, powerSaveBlocker, shell } from 'electron'
+import { ipcMain, shell } from 'electron'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
-
-// ---------------------------------------------------------------------------
-// Prevent sleep
-
-let blocker: number | null = null
-let blockerKind: 'prevent-app-suspension' | 'prevent-display-sleep' | null = null
-
-/** `mode` while agents run (`running`): the Mac, or its screen too, kept awake. */
-function keepAwake(mode: unknown, running: unknown): void {
-  const kind = running === true && mode === 'on' ? 'prevent-app-suspension' : running === true && mode === 'display' ? 'prevent-display-sleep' : null
-  if (kind === blockerKind) return
-  if (blocker !== null && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker)
-  blocker = kind ? powerSaveBlocker.start(kind) : null
-  blockerKind = kind
-}
 
 // ---------------------------------------------------------------------------
 // The settings file: the NSH app's `~/.sophon/settings.json`, whose other keys stay as they are.
@@ -324,7 +309,6 @@ export function cliPatch(provider: string, unavailable: boolean, command: unknow
 // ---------------------------------------------------------------------------
 
 export function registerSettings(): void {
-  ipcMain.on('settings:keepAwake', (_event, mode: unknown, running: unknown) => keepAwake(mode, running))
   ipcMain.handle('settings:file', () => readSettingsFile())
   ipcMain.handle('settings:writeFile', (_event, patch: unknown) => writeSettingsFile(patch))
   ipcMain.handle('settings:openFile', () => openSettingsFile())

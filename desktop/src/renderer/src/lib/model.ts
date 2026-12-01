@@ -67,8 +67,8 @@ export interface Workspace {
   activityAt: string
   pinned: boolean
   archiving: boolean
-  /** The labels it has, by name (the catalog has their colors). */
-  labels: string[]
+  /** Its labels' names (`workspace.label.*`): dots on its row. */
+  labels?: string[]
   /** Its scripts and services (`paseo.json`), as sent: read by `features/review`. */
   scripts: unknown[]
 }
@@ -94,7 +94,7 @@ export function workspaceOf(v: unknown): Workspace | null {
     activityAt: str(v, 'activityAt') ?? '',
     pinned: isSet(v, 'pinnedAt'),
     archiving: isSet(v, 'archivingAt'),
-    labels: arr(v, 'labels').filter((x): x is string => typeof x === 'string'),
+    labels: arr(v, 'labels').filter((l): l is string => typeof l === 'string'),
     scripts: arr(v, 'scripts'),
   }
 }
@@ -261,6 +261,10 @@ export interface Agent {
   attentionReason?: string
   archived: boolean
   pinned: boolean
+  /** Its title was given by someone (Rename; the label `sophon.named`), not taken from its first message. */
+  named?: boolean
+  /** Started by a schedule's run (the label `paseo.schedule-id`). */
+  scheduled?: boolean
   pending: Permission[]
   lastUserMessageAt: string
   promptSuggestion?: string
@@ -296,6 +300,8 @@ export function agentOf(v: unknown): Agent | null {
     attentionReason: str(v, 'attentionReason'),
     archived: isSet(v, 'archivedAt'),
     pinned: str(labels, 'sophon.pinned') === '1',
+    named: str(labels, 'sophon.named') === '1',
+    scheduled: isSet(labels, 'paseo.schedule-id'),
     pending: arr(v, 'pendingPermissions')
       .map(permissionOf)
       .filter((p): p is Permission => !!p),
