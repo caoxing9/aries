@@ -1,5 +1,4 @@
-// The workspace's tab strip, as the NSH app's (`ui/desktop/workspace.rs`
-// `tab_strip`): shown while there is something beside the conversation to
+// The workspace's tab strip: shown while there is something beside the conversation to
 // switch to, a file or a diff. The conversations themselves are rows of the
 // sidebar; the one last open has a tab here to come back to. Then the open
 // files, the diff, a new chat being written, and "+" for a new chat.

@@ -15,7 +15,7 @@ type Json = Record<string, unknown>
 
 export const FILES_PANEL = 'files'
 
-/** Left out of the tree: Finder's own files (the NSH app lists the rest, `.git` too). */
+/** Left out of the tree: Finder's own files (the rest are listed, `.git` too). */
 const HIDDEN = new Set(['.DS_Store', 'Thumbs.db'])
 
 export interface Listing {
@@ -151,7 +151,7 @@ const blank = (path: string): OpenFile => ({
   version: 0,
 })
 
-/** How a file is shown, by its extension (the NSH app's `preview::kind_of`). */
+/** How a file is shown, by its extension. */
 function kindOf(path: string): OpenFile['kind'] {
   if (imageType(path)) return 'image'
   const type = previewType(path)
@@ -228,7 +228,7 @@ export function closeFile(cwd: string, path: string): void {
     const { [key]: _gone, ...files } = s.files
     return { tabs: { ...s.tabs, [cwd]: rest }, files }
   })
-  // The one shown: back to the conversation, as the NSH app's.
+  // The one shown: back to the conversation.
   if (shownFile(cwd) === path) closePane(cwd)
 }
 

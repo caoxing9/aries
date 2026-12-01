@@ -1,6 +1,5 @@
-// This computer's session logs, read for the Usage page (the NSH app's
-// `src/usage/scan.rs` and `price.rs`), and a shared space's monthly cap
-// (`src/space_limits.rs`): what its conversations cost this calendar month,
+// This computer's session logs, read for the Usage page, and a shared
+// space's monthly cap: what its conversations cost this calendar month,
 // measured every five minutes; past its cap, the devices that reach the
 // space through this Mac's bridge cannot send messages or start
 // conversations there (`bridge.ts` asks `spaceOver`). No Electron here: the
@@ -9,7 +8,7 @@
 //
 // Only new and changed log files are read again: each file's place is kept
 // with what was read of it. The prices come from models.dev's list, fetched
-// at most once a day into `~/.sophon/model-prices.json` (the NSH app's file).
+// at most once a day into `~/.sophon/model-prices.json`.
 
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -144,7 +143,7 @@ async function scanLogs(): Promise<void> {
   }
 }
 
-/** The report the Usage page shows, as the NSH app's JSON. */
+/** The report the Usage page shows, as JSON (`reportToJson`). */
 export async function localUsage(): Promise<Record<string, unknown>> {
   await scanLogs()
   const report = aggregate(
@@ -218,7 +217,7 @@ let measured = new Map<string, Spend>()
 /** Every capped space's month, as last measured. */
 export const measuredSpends = (): Record<string, Spend> => Object.fromEntries(measured)
 
-/** The caps (USD a month) by space home (`~/.sophon/space-limits.json`, the NSH app's). */
+/** The caps (USD a month) by space home (`~/.sophon/space-limits.json`). */
 export function spaceCaps(): Record<string, number> {
   const v = readJson(dataPath('space-limits.json'))
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {}

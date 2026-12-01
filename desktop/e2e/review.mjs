@@ -1,4 +1,4 @@
-// Code review and git in the real app, as the NSH app has them: the
+// Code review and git in the real app: the
 // explorer's Changes page on edits made in the test project, the diff tab
 // with line comments and a note sent to the agent, split view, and git
 // through the palette: commit, push, switching branch, stash and pop, and
@@ -103,7 +103,7 @@ try {
   )
   write('notes.md', '# Notes\n\n- The port comes from `PORT` now.\n- Requests time out sooner.\n')
   writeFileSync(join(t.project, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 0, 0]))
-  // The explorer's launcher, as the NSH app's.
+  // The explorer's launcher.
   await page.getByTestId('explorer-launcher').getByRole('button', { name: 'Changes' }).click()
   const changes = page.locator('[data-panel-page="changes"]')
   await changes.locator('section[data-file="src/app.ts"] [data-anchor="new:5"]').waitFor({ timeout: 30_000 })

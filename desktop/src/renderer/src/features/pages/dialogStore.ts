@@ -1,5 +1,5 @@
-// The dialog the pages show over the app, one at a time, as the NSH app's
-// modals (`src/ui/shared/modals.rs`): which one is open, with what it needs.
+// The dialog the pages show over the app, one at a time: which one is
+// open, with what it needs.
 
 import { create } from 'zustand'
 

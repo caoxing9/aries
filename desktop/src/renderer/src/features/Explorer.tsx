@@ -1,5 +1,5 @@
-// The explorer beside a workspace, the right sidebar (the NSH app's
-// `ui/desktop/explorer.rs`): the panels opened in it as tabs, "+" for
+// The explorer beside a workspace, the right sidebar: the panels opened in
+// it as tabs, "+" for
 // another, its own toggle; none opened, a launcher listing what it can show
 // with their shortcuts. The panels are the registry's `placement: 'right'`
 // ones (Changes, Files, and the conversation's Artifacts and Browser); the
@@ -27,7 +27,7 @@ import {
   useLayout,
 } from '@/store/layout'
 
-/** The NSH app's order: Artifacts, Changes, Browser, Files; others after them by their own order. */
+/** The order: Artifacts, Changes, Browser, Files; others after them by their own order. */
 const ORDER = ['artifacts', 'changes', 'browser', 'files']
 const rank = (p: PanelDef) => {
   const i = ORDER.indexOf(p.id)

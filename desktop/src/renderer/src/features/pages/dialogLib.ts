@@ -1,5 +1,5 @@
 // What the pages' dialogs work out, apart from how they look: the projects
-// to import grouped by repository, and a time as the NSH app writes it long.
+// to import grouped by repository, and a time written long.
 
 import { isZh } from '@/i18n'
 import type { ImportProject } from './records'
@@ -21,7 +21,7 @@ export function importGroups(projects: ImportProject[]): { groups: [string, Impo
   return { groups: groups.map(([, label, of]) => [label, of]), other }
 }
 
-/** `3 hours ago`, as the NSH app writes a time long (`ago_long`). */
+/** `3 hours ago`: a time written long. */
 export function agoLong(iso: string, now = Date.now()): string {
   const at = Date.parse(iso)
   if (!Number.isFinite(at)) return ''

@@ -1,5 +1,5 @@
-// The projects, each a folding group of its workspaces, as the NSH app's
-// Projects tab (`home.rs` `projects`): a workspace's row has its branch or
+// The projects, each a folding group of its workspaces, as the Projects
+// tab lists them: a workspace's row has its branch or
 // folder, how many agents it has and when it was last active. The Projects
 // tab opens a workspace's latest conversation; a new conversation picks
 // one to start in. A project with no workspace yet offers a new

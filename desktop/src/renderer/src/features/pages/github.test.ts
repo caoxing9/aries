@@ -16,7 +16,7 @@ const item = (repo: string, number: number, updatedAt: string, reviewRequested: 
 })
 
 describe('pull requests', () => {
-  it('group by repository, projects here first, asked to review first (the NSH test)', () => {
+  it('group by repository, projects here first, asked to review first', () => {
     const groups = byRepository({ 'caoxing9/sophon': '/Users/me/sophon' }, [
       item('teableio/teable-ee', 1, '2026-11-16T05:00:00Z', false),
       item('caoxing9/sophon', 61, '2026-11-16T02:00:00Z', false),

@@ -1,5 +1,4 @@
-/* The conversation's colours beyond the theme's own (the NSH app's
-   `tokens.rs`): the faint text, a control's hover, the user's bubble and
+/* The conversation's colours beyond the theme's own: the faint text, a control's hover, the user's bubble and
    the tones of what went well, badly or waits. */
 :root {
   --fg-faint: #a09d93;

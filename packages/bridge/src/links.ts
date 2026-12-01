@@ -1,5 +1,5 @@
-// Pairing links and relay offers, read and written as
-// `src/daemon/relay.rs` does:
+// Pairing links and relay offers, read and written as phones read and
+// write them:
 //
 // - a relay offer: `https://app.paseo.sh/#offer=<base64url JSON>` (Sophon's
 //   own: `sophon://relay/#offer=…`) or `relay://host:port/<serverId>?key=…`;

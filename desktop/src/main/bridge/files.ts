@@ -1,9 +1,9 @@
 // Where Sophon keeps its own files: `~/.sophon` (`SOPHON_DATA_DIR` points
-// it elsewhere), as the NSH app does (`src/daemon/mod.rs`): the bridge's
+// it elsewhere): the bridge's
 // keys and devices (`bridge.json`), who wants push notifications
 // (`push.json`), the saved hosts (`hosts.json`), the settings
-// (`settings.json`). The same files, so phones paired with the NSH app stay
-// paired, and its hosts stay saved.
+// (`settings.json`). The same files earlier versions kept, so phones paired
+// with them stay paired, and their hosts stay saved.
 
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'

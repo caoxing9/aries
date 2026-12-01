@@ -1,8 +1,7 @@
-// The Agents settings' rules, as the NSH app has them (`src/daemon/agents.rs`,
-// `src/store.rs`, `src/agent_update.rs`): which agent an entry extends,
-// whether it is on, whether Sophon added it, its colour; another account's
-// id and folder and its config patch; an endpoint's patch; the models a
-// provider offers and their order; versions.
+// The Agents settings' rules: which agent an entry extends, whether it is on,
+// whether Sophon added it, its colour; another account's id and folder and
+// its config patch; an endpoint's patch; the models a provider offers and
+// their order; versions.
 
 import type { Provider } from '@sophon/core/model'
 import type { LocalModel } from '../../../../shared/models'
@@ -316,8 +315,8 @@ export interface OfferedModel {
 }
 
 /**
- * The models a provider offers, as the model picker offers them (`store::offered_models`):
- * the agent's own list when it keeps one on this Mac (`local`, `src/models.rs`), with
+ * The models a provider offers, as the model picker offers them:
+ * the agent's own list when it keeps one on this Mac (`local`), with
  * its levels, then the service's extras (not its bare aliases); else the service's.
  * Claude Code's own models only, never a Claude model through a subscription.
  */

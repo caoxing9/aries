@@ -171,7 +171,7 @@ function SubAgentLink({ tool }: { tool: Tool }) {
 
 const lines = (s: string | undefined, sign: string): string[] => (s ? s.split('\n').map((l) => `${sign}${l}`) : [])
 
-/** A call's detail, laid out by what the call was (`tool_detail.rs`). */
+/** A call's detail, laid out by what the call was. */
 export function ToolBody({ tool }: { tool: Tool }) {
   const d = tool.detail
   const parts: React.ReactNode[] = []

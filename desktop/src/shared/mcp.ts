@@ -1,4 +1,4 @@
-// Claude Code's MCP servers as `/mcp` shows them (the NSH app's `mcp.rs`):
+// Claude Code's MCP servers as `/mcp` shows them:
 // as the Agent SDK says them (`mcpServerStatus`), or read from
 // `claude mcp list`'s lines (`name: target - ✓ Connected`).
 

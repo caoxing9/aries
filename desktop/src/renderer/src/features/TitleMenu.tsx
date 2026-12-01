@@ -1,6 +1,6 @@
 // The open conversation's title, as Claude's: pressed, where it works (the
-// computer, the folder, the branch). The NSH app had these under the
-// composer; they don't change once a conversation starts, so, as in
+// computer, the folder, the branch). They don't change once a
+// conversation starts, so, as in
 // Claude's, the composer keeps only what each message can change (the
 // model, the effort, the access mode, the context), and the changes made
 // show in the header, at its right.

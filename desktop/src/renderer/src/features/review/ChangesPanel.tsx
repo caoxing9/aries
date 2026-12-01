@@ -1,5 +1,4 @@
-// The explorer's Changes page, as the NSH app's (`explorer.rs`
-// `changes_view`): every changed file's diff, live, one under the other in
+// The explorer's Changes page: every changed file's diff, live, one under the other in
 // one scroll, under a slim row with the count and the totals. The whole
 // view, split or with line comments, is a tab away ("Open in a tab").
 

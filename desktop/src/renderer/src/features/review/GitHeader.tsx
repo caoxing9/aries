@@ -1,5 +1,5 @@
-// What git and the workspace's scripts put in its header, as the NSH app's
-// (`workspace.rs` `scripts_menu`): the scripts and services menu, a pill
+// What git and the workspace's scripts put in its header: the scripts and
+// services menu, a pill
 // at the right. Git itself is the palette's (⌘K: commit, push, pull,
 // switch branch, stash, pull requests); `GitRefresh` keeps what it offers
 // (whether a pull request is open) up to date while a workspace is open.

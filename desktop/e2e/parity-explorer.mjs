@@ -1,7 +1,6 @@
 // The explorer's Changes and Files pages, the diff and file tabs, line
-// comments, ⌘P, the terminal panel and git's sheets, against the NSH app's
-// (its screens taken the same way, `explorer-ref.test.tsx`); in English,
-// then in Chinese.
+// comments, ⌘P, the terminal panel and git's sheets; in English, then in
+// Chinese.
 //   npm run build && node e2e/parity-explorer.mjs
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'

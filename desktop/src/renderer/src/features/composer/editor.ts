@@ -1,5 +1,5 @@
-// The composer's editor: CodeMirror made to look and behave as the NSH
-// app's rich editor (`composer_doc.rs`, `chips.rs`). Return sends,
+// The composer's editor: CodeMirror made a rich editor with inline chips.
+// Return sends,
 // Shift+Return (and ⌘/⌥/⌃+Return, ⌃J) breaks the line, ⌃K takes the rest
 // of the line, Tab takes a suggestion, ⇧⌘Return sends it the other way
 // while the agent works, Escape closes the suggestions or (in a

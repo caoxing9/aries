@@ -1,9 +1,8 @@
 // When a schedule runs, picked without writing cron: every so often, every
 // day at a time, or on days of the week at a time. What is sent to the
 // service is still a cron expression (`0 9 * * 1-5`), with the time zone of
-// this device: the service reads an expression without one as UTC.
-// Ported from `src/cadence.rs`: its words in English or Chinese, as the
-// UI's language is (`zh` to ask for one).
+// this device: the service reads an expression without one as UTC. Its words
+// are in English or Chinese, as the UI's language is (`zh` to ask for one).
 
 import { isZh } from '@/i18n'
 

@@ -8,7 +8,7 @@ import { targetShown } from '@sophon/core/fold'
 import { runTime } from '@sophon/core/text'
 import { toolVerb } from './ToolRow'
 
-/** What the agent does now: its step's kind, a word for it and its detail (`activity::now_doing`). */
+/** What the agent does now: its step's kind, a word for it and its detail. */
 export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: string; detail: string } {
   const p = agent.pending[0]
   if (p) return { kind: '', word: p.kind === 'question' ? t('Waiting for your answer') : t('Waiting for approval'), detail: p.title }

@@ -46,7 +46,7 @@ export interface HeaderItemDef {
   /**
    * `branch`: in place of the plain branch chip beside the title; `actions`:
    * before the panel buttons; `composer`: in place of the plain branch under
-   * the composer (where the NSH app says where the agent works).
+   * the composer (where it says where the agent works).
    */
   slot: 'branch' | 'actions' | 'composer'
   order: number

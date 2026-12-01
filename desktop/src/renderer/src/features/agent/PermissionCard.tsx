@@ -9,7 +9,7 @@ import { Markdown } from '../timeline/Markdown'
 
 const BIG = 'h-[34px] px-3.5 text-[14px]'
 
-/** A card over the composer, as the NSH app's: its glyph and title, then what it asks. */
+/** A card over the composer: its glyph and title, then what it asks. */
 function Card({ icon, title, warning, children }: { icon: React.ReactNode; title: string; warning?: boolean; children: React.ReactNode }) {
   return (
     <div

@@ -1,7 +1,5 @@
-// What Settings asks of the main process, as the NSH app does it itself
-// (`src/store.rs`, `src/agent_update.rs`, `src/bundled_cli.rs`): Sophon's
-// folder and the service's log, the
-// settings file (`settings.json`: `fontFamily`, `monoFontFamily`,
+// What Settings asks of the main process: Sophon's folder and the
+// service's log, the settings file (`settings.json`: `fontFamily`, `monoFontFamily`,
 // `fontSize`, `compact`), the pictures of sent messages kept for phones,
 // the agents' CLIs (how each was installed, its newest version, updating
 // and installing it), and the CLIs the service does not find.
@@ -15,7 +13,7 @@ import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
 
 // ---------------------------------------------------------------------------
-// The settings file: the NSH app's `~/.sophon/settings.json`, whose other keys stay as they are.
+// The settings file: `~/.sophon/settings.json`, whose other keys stay as they are.
 
 const SETTINGS_KEYS = ['fontFamily', 'monoFontFamily', 'fontSize', 'compact'] as const
 const settingsFile = (): string => dataPath('settings.json')
@@ -219,7 +217,7 @@ async function installAgent(provider: unknown): Promise<{ ok: true } | { ok: fal
 }
 
 // ---------------------------------------------------------------------------
-// The CLIs the service does not find (`src/bundled_cli.rs`)
+// The CLIs the service does not find
 
 const versionKey = (name: string): number[] => name.split('.').map((p) => Number.parseInt(p, 10) || 0)
 const byVersion = (a: number[], b: number[]): number => {
@@ -307,7 +305,7 @@ export function cliPatch(provider: string, unavailable: boolean, command: unknow
 }
 
 // ---------------------------------------------------------------------------
-// The fonts installed (AppKit's families, as the NSH app's `platform::fonts`)
+// The fonts installed (AppKit's families)
 
 const FONTS_SCRIPT =
   'ObjC.import("AppKit");' +

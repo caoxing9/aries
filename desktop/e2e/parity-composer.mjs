@@ -1,5 +1,4 @@
-// The composer, screen by screen as the NSH app's reference shots take it
-// (`target/nshref/composer-ref.test.tsx`): the new workspace's composer and
+// The composer, screen by screen: the new workspace's composer and
 // its model picker and access mode, a chip and `@`, slash commands, a
 // conversation while it works (stop, send as, the queue, Escape holding it
 // and taking it back), idle, and `/mcp`. In English, then in Chinese.
@@ -63,7 +62,7 @@ for (const lang of langs) {
       await page.getByTestId('start-projects').waitFor()
       await page.waitForTimeout(400)
       await shot('new-workspace')
-      // The placeholder, NSH's words.
+      // The placeholder.
       expect((await box().getAttribute('aria-placeholder')) === L('What should the agent do?'), 'placeholder')
       // No send button: Return sends.
       expect((await page.getByRole('button', { name: /^Send$/ }).count()) === 0, 'no send button')

@@ -11,7 +11,7 @@ import { creditsOf, type ProviderUsage, type Report, type ResetCredits, reportFr
 // The computer's session logs
 //
 // The computer's Sophon (its bridge: `desktop/src/main/bridge/bridge.ts`
-// `ownAnswer`, the NSH app's `src/daemon/bridge.rs`) answers a frame of its
+// `ownAnswer`) answers a frame of its
 // own, not a session message:
 //
 //   phone → bridge   {"type":"sophon_usage_request"}

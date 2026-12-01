@@ -61,11 +61,11 @@ export interface Settings {
   hiddenModels: Record<string, string[]>
   /** A provider's models in the order chosen in Settings. */
   modelOrder: Record<string, string[]>
-  /** How the conversation shows the agent's work (the NSH app's `toolCalls`): one line a turn, or each step as it happens. */
+  /** How the conversation shows the agent's work: one line a turn, or each step as it happens. */
   toolCalls: 'quiet' | 'stream'
   /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
   linkOpen: 'ask' | 'sophon' | 'system'
-  /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too (`src/awake.rs`). */
+  /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too. */
   keepAwake: 'off' | 'on' | 'display'
   /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
   numberShortcuts: boolean
@@ -80,7 +80,7 @@ export interface Settings {
 const KEY = 'sophon.settings'
 
 export const defaultSettings: Settings = {
-  // As the NSH app: a message written while the agent works waits its turn.
+  // A message written while the agent works waits its turn.
   sendBehavior: 'queue',
   notifyOnFinish: true,
   notifyOnAttention: true,
@@ -93,7 +93,7 @@ export const defaultSettings: Settings = {
   defaultModel: null,
   dictationKey: 'Fn',
   appearance: 'system',
-  // A diff tab opens side by side, as the NSH app's.
+  // A diff tab opens side by side.
   diffLayout: 'split',
   language: 'auto',
   favoriteModels: [],

@@ -22,7 +22,8 @@ import './usage'
 import { registerSettings } from './settings'
 
 // The app's own data (window place, the page's storage) in a folder of its
-// own: `~/Library/Application Support/Sophon` is the NSH app's. Under the
+// own: `~/Library/Application Support/Sophon` belongs to earlier versions.
+// Under the
 // e2e harness, in its throwaway home.
 app.setName('Sophon')
 // `SOPHON_LANG=en|zh`: the page's language whatever the system's (tests,

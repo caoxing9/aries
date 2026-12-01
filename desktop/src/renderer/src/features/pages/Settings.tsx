@@ -1,6 +1,5 @@
-// Settings (⌘,), as the NSH app's (`src/ui/desktop/settings.rs`,
-// `src/ui/shared/settings.rs`): its sections in a list down the left (T3
-// Code's), the one chosen beside it under its title and a line about it.
+// Settings (⌘,): its sections in a list down the left (T3 Code's), the
+// one chosen beside it under its title and a line about it.
 // General: sending, notifications, the keyboard, links, power, updates.
 // Appearance: the theme and its colours, the text, the layout, the
 // settings file. Agents & models: the coding agents, the model new

@@ -1,4 +1,4 @@
-// Automations (`src/ui/desktop/schedules.rs`): what Sophon does on its own.
+// Automations: what Sophon does on its own.
 // Each is what starts it (a time, or something an integration watches
 // for) and what it does then (a conversation with its instructions, or a
 // command). One made from a plugin keeps the trigger the plugin names, and
@@ -301,7 +301,7 @@ function GlyphTile({ children }: { children: ReactNode }) {
   )
 }
 
-/** The segmented control as the NSH app draws it: a little larger than the settings' own. */
+/** The segmented control on this page: a little larger than the settings' own. */
 function Seg<T extends string | number | boolean | null>(props: Parameters<typeof Segmented<T>>[0]) {
   return (
     <Segmented<T>

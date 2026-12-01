@@ -13,7 +13,7 @@ import {
   unifiedRows,
 } from './diff'
 
-// As `git.rs` sends a file: hunks of typed lines.
+// As the service's `git.rs` sends a file: hunks of typed lines.
 const wire = {
   path: 'src/app.ts',
   isNew: false,
@@ -120,7 +120,7 @@ describe('rows', () => {
 
 describe('reviewMessage', () => {
   const c = (over: Partial<LineComment>): LineComment => ({ id: 'x', path: 'a.ts', side: 'new', start: 3, end: 3, text: 'hm', ...over })
-  it('words one file as the NSH app does', () => {
+  it('words one file', () => {
     expect(reviewMessage([c({ start: 12, end: 12, text: ' rename this ' }), c({ start: 3, end: 5, side: 'old', text: 'why?' })], 'Looks good otherwise')).toBe(
       'Review of `a.ts`:\n\n- lines 3–5 (old): why?\n- line 12: rename this\n\nLooks good otherwise',
     )

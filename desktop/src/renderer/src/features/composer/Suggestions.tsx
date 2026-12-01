@@ -1,5 +1,4 @@
-// The slash-command and `@` list over the composer, as the NSH app's
-// `suggest_panel`: a `/command` the text starts with lists the agent's
+// The slash-command and `@` list over the composer: a `/command` the text starts with lists the agent's
 // commands (those Sophon does itself say where they open); an `@query`
 // lists other conversations first (named as the sidebar names them, with
 // their project and when they last moved), then the folder's files. Eight

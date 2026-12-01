@@ -1,5 +1,5 @@
 // Noise_NK_25519_ChaChaPoly_SHA256, the two messages of it Sophon uses
-// (`src/daemon/relay.rs`, which runs it with `snow`):
+// (the earlier phone app runs it with `snow`):
 //
 //   <- s            the responder's static key, known from pairing
 //   ...

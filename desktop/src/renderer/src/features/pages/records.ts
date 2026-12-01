@@ -1,7 +1,6 @@
 // The service's records these pages show (schedules, plugins, usage,
 // sessions to import, provider diagnostics), read leniently from the JSON
-// as `lib/model.ts` reads the rest. Ported from `src/daemon/connection.rs`
-// and `src/daemon/agents.rs`.
+// as `lib/model.ts` reads the rest.
 
 import { folderName, type Project, type Workspace } from '@sophon/core/model'
 import { describe as cadenceWords, intervalWords } from './cadence'

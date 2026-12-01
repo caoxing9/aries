@@ -1,5 +1,4 @@
-// The projects and their workspaces as the sidebar lists them, ported from
-// the NSH app (`store::groups`, `ui/shared/projects.rs`): the pinned first
+// The projects and their workspaces as the sidebar lists them: the pinned first
 // (workspaces and conversations pinned on their own), then each project,
 // its workspaces newest first. A workspace with several conversations
 // shows each as a row of its own; with one, its own row; the project's own
@@ -11,7 +10,7 @@ import { folderName } from './model'
 /** How many of a workspace's conversations show before "Show more". */
 export const CONVERSATIONS_SHOWN = 8
 
-/** What a row says of its conversation (`kit::Status`). */
+/** What a row says of its conversation. */
 export type RowStatus = 'idle' | 'running' | 'needs-you' | 'done' | 'failed'
 
 /**
@@ -234,11 +233,11 @@ export function sidebarEntries(lists: Lists, collapsed: string[]): SidebarEntry[
     .flatMap((g) => groupEntries(g, lists))
 }
 
-/** The label colours the NSH app has (`kit::label_tone`), light and dark. */
+/** The label colours, light and dark. */
 export const LABEL_COLORS = ['violet', 'sky', 'emerald', 'orange', 'pink', 'indigo', 'teal', 'red', 'amber', 'slate'] as const
 
 // ---------------------------------------------------------------------------
-// Organizing the sidebar, as Claude's: by project (the NSH app's), by agent,
+// Organizing the sidebar, as Claude's: by project (the default), by agent,
 // or in one list; sorted by last activity or by creation; one agent's
 // conversations only.
 

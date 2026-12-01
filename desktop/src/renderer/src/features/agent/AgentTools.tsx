@@ -16,8 +16,8 @@ import { fork, useConversation } from '../conversation/store'
 import { toggleSubagentsShown, useTimelineUi } from '../timeline/store'
 
 /**
- * The open agent's actions in a row, at the end of the tab strip (the NSH
- * app's `agent_tools`): find, and its menu (fork, rename, its sub-agents,
+ * The open agent's actions in a row, at the end of the tab strip: find,
+ * and its menu (fork, rename, its sub-agents,
  * stop, archive). Not its provider and state in words, as Claude's: the
  * model shows under the composer, the state on its row in the sidebar.
  */

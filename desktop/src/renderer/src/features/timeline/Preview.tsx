@@ -1,5 +1,4 @@
-// A file of the workspace shown as what it is, not as text (the NSH app's
-// `preview.rs`): a PDF in Chromium's viewer, a video or a sound in its
+// A file of the workspace shown as what it is, not as text: a PDF in Chromium's viewer, a video or a sound in its
 // player. Images are the files panel's own (`ImagePreview`).
 
 /** The preview a file gets past an image's, by its extension: its type, or `undefined` for text and kinds not drawn here. */

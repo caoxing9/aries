@@ -1,15 +1,13 @@
-// A page as the NSH app draws one (`page_column`, `page_title` in
-// `src/ui/kit/controls.rs`): a centred column 820 wide with its padding, the
-// title in 22 pt semibold with its buttons on the right, a line under it
-// saying what is on the page, and what scrolls under that; its cards
-// (`card()`), its badges (`badge()`, shadcn's variants for Sophon's tones)
-// and the small label over a group (`section_label`).
+// A page: a centred column 820 wide with its padding, the title in 22 pt
+// semibold with its buttons on the right, a line under it saying what is on
+// the page, and what scrolls under that; its cards, its badges (shadcn's
+// variants for Sophon's tones) and the small label over a group.
 
 import type { ComponentProps, ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 
-export function NshPage({
+export function TitledPage({
   title,
   actions,
   about,
@@ -41,7 +39,7 @@ export function NshPage({
   )
 }
 
-export function NshCard({ className, ...props }: ComponentProps<'div'>) {
+export function SectionCard({ className, ...props }: ComponentProps<'div'>) {
   return <div className={cn('overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm', className)} {...props} />
 }
 
@@ -51,7 +49,7 @@ export function SectionLabel({ children, className }: { children: ReactNode; cla
 
 export type Tone = 'success' | 'warning' | 'danger' | 'muted' | 'accent'
 
-/** A badge in a tone, as the NSH app's `badge()`: an error destructive, a quiet word secondary, a warning outlined, the rest the primary. */
+/** A badge in a tone: an error destructive, a quiet word secondary, a warning outlined, the rest the primary. */
 export function ToneBadge({ tone, children, className }: { tone: Tone; children: ReactNode; className?: string }) {
   const variant = tone === 'danger' ? 'destructive' : tone === 'muted' ? 'secondary' : tone === 'warning' ? 'outline' : 'default'
   return (

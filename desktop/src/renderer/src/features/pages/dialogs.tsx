@@ -1,8 +1,7 @@
-// The pages' dialogs, as the NSH app's modals (`src/ui/shared/modals.rs`):
-// shadcn's dialog around a column as wide as each says (a title, what it
-// holds, Cancel and its own button at the foot). An update's changes,
-// importing projects, renaming a project, and another computer's folders.
-// (Reporting an issue and a workspace's labels are the frame's,
+// The pages' dialogs: shadcn's dialog around a column as wide as each says (a
+// title, what it holds, Cancel and its own button at the foot). An update's
+// changes, importing projects, renaming a project, and another computer's
+// folders. (Reporting an issue and a workspace's labels are the frame's,
 // `features/shell`; where links open, the timeline's.)
 
 import { ArrowUpRight, ChevronDown, ChevronRight, Download, ExternalLink, Folder, FolderPlus, RotateCw, ArrowUp } from 'lucide-react'

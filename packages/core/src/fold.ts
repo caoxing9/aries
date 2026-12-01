@@ -1,6 +1,5 @@
 // Runs of tool calls folded into one summary row, as the conversation shows
 // them: "Ran 3 commands, edited 2 files". Pure: items in, display rows out.
-// Ported from `src/fold.rs` and the turn helpers of `src/store.rs`.
 
 import { t, tf } from './i18n'
 import type { Item } from './timeline'
@@ -47,7 +46,7 @@ export function rowKey(row: Row): string {
 }
 
 /**
- * How the conversation shows the agent's work (NSH's `toolCalls`):
+ * How the conversation shows the agent's work (the `toolCalls` setting):
  * `quiet` (the default) folds a turn's calls into one line and reads as
  * words; `stream` shows each step as it happens, the turn one line once done.
  */
@@ -436,7 +435,7 @@ export function counts(s: Summary): [string, number][] {
 }
 
 // ---------------------------------------------------------------------------
-// A turn, read off the items (`store::work_tally`, `turn_stats`, `turns`)
+// A turn, read off the items
 
 const secondsOf = (iso: string | undefined): number | undefined => {
   if (!iso) return undefined

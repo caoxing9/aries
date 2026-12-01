@@ -1,4 +1,4 @@
-// Notes on a reply (the NSH app's `ui/shared/notes.rs`): words chosen in a
+// Notes on a reply: words chosen in a
 // reply offer "Note" over them; pressed, a card opens there with the words
 // quoted and a field for what to say about them. The notes wait over the
 // composer as an "N notes" chip, go ahead of the next message

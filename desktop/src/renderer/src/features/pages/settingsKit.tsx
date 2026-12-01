@@ -1,15 +1,14 @@
-// The settings page's parts, as the NSH app draws them
-// (`src/ui/shared/settings.rs`, `src/ui/kit`): a section's small label over
-// a card of rows, or its heading and a line about it (`section_about`); a
-// row's title and hint on the left, its control on the right; the
-// segmented control (shadcn's tabs list); a select's trigger and its menu.
+// The settings page's parts: a section's small label over a card of rows, or
+// its heading and a line about it; a row's title and hint on the left, its
+// control on the right; the segmented control (shadcn's tabs list); a
+// select's trigger and its menu.
 
 import { Check, ChevronDown } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
-/** A card: the NSH app's `card()`. */
+/** A card: rounded, bordered, on the card colour. */
 export function SCard({ className, ...props }: ComponentProps<'div'>) {
   return <div className={cn('overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm', className)} {...props} />
 }
@@ -55,7 +54,7 @@ export function SBlock({ children, className }: { children: ReactNode; className
   return <div className={cn('flex flex-col gap-2 p-4 [&+&]:border-t [[data-slot=settings-row]+&]:border-t', className)}>{children}</div>
 }
 
-/** One of a few choices: shadcn's tabs list, as the NSH app's `segmented`. */
+/** One of a few choices: shadcn's tabs list, as a segmented control. */
 export function Seg<T extends string | number | boolean | null>({
   value,
   options,

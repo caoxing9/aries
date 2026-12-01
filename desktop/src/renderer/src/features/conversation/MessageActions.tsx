@@ -40,7 +40,7 @@ function addToDraft(agentId: string, text: string, first = false): void {
   else setDraft(agentId, first ? `${text}\n\n${draft.trimStart()}` : `${draft.trimEnd()}\n\n${text}`)
 }
 
-/** Words as a quote at the composer's start, as the NSH app's "Attach as context". */
+/** Words as a quote at the composer's start ("Attach as context"). */
 export function quoteInComposer(agentId: string, words: string): void {
   const body = words.trim()
   if (!body) return

@@ -1,5 +1,5 @@
-// A shared space's monthly spending cap (the NSH app's `space_limits.rs`
-// and its `SpaceCap` dialog): USD a calendar month, at API list prices;
+// A shared space's monthly spending cap and its dialog: USD a calendar
+// month, at API list prices;
 // past it, the devices the space is shared with cannot send messages or
 // start conversations there until the next month (the bridge refuses them,
 // `src/main/usageScan.ts`). Reading stays, and this Mac is not limited.

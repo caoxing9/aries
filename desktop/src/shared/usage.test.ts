@@ -1,4 +1,4 @@
-// The NSH app's tests of `src/usage/` (mod.rs, parse.rs, price.rs, limits.rs), on the port.
+// The usage statistics: parsing the session logs, prices, the plan limits' history and forecast.
 import { describe, expect, it } from 'vitest'
 import {
   aggregate,
@@ -62,7 +62,7 @@ describe('usage', () => {
     expect(r.week.totals.cost).toBeGreaterThan(0)
     expect(r.week.models[0].model).toBe('claude-opus-5-5')
     expect(r.week.models[1].priced).toBe(false)
-    // The trip to a phone, as the NSH app's JSON.
+    // The trip to a phone, as JSON.
     expect(reportFromJson(JSON.parse(JSON.stringify(reportToJson(r))))).toEqual(r)
   })
 

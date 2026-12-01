@@ -2,9 +2,8 @@
 # Puts the release `sophon-service`, and the plugins that come with it,
 # into build/service/: electron-builder carries that folder into the app as
 # Contents/Resources/service/, where the main process looks first and the
-# service finds its plugins beside itself (as scripts/bundle-service.sh does
-# for the NSH app). No Node is carried: the service runs the agents' own
-# CLIs, found on the login shell's PATH and in the Claude and Codex apps.
+# service finds its plugins beside itself. No Node is carried: the service
+# runs the agents' own CLIs, found on the login shell's PATH and in the Claude and Codex apps.
 #
 #   scripts/stage-service.sh              # this Mac's architecture
 #   scripts/stage-service.sh --universal  # arm64 and x86_64 in one binary
@@ -44,15 +43,15 @@ done
 find "$DEST/plugins" -name '__pycache__' -prune -exec rm -rf {} +
 find "$DEST/plugins" -name 'test_*' -delete
 
-# What the NSH app's updater reads to take this app as its next version
-# (Contents/Resources/nsh/app.json, as `nsh package` writes it): the same
-# id, so an installed NSH app moves itself over to this one.
-NSH_DIR="$(dirname "$DEST")/nsh"
-mkdir -p "$NSH_DIR"
-python3 - "$ROOT/nsh.json" "$NSH_DIR/app.json" <<'PY2'
+# What the updater of a Mac app before 0.2.106 reads to take this app as
+# its next version: Contents/Resources/nsh/app.json (that app's own path for
+# it), the same id, so an installed one moves itself over to this one.
+OLD_DIR="$(dirname "$DEST")/nsh"
+mkdir -p "$OLD_DIR"
+python3 - "$ROOT/package.json" "$OLD_DIR/app.json" <<'PY2'
 import json, sys
-nsh = json.load(open(sys.argv[1]))
-info = {"name": nsh["name"], "id": nsh["id"], "version": nsh["version"], "schemes": nsh.get("schemes", [])}
+version = json.load(open(sys.argv[1]))["version"]
+info = {"name": "Sophon", "id": "dev.sophon.app", "version": version, "schemes": ["sophon"]}
 open(sys.argv[2], "w").write(json.dumps(info, separators=(",", ":")))
 PY2
 

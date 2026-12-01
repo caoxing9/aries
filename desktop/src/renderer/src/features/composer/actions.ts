@@ -1,4 +1,4 @@
-// What the composer does besides typing, as the NSH app's store does it:
+// What the composer does besides typing:
 // Claude Code's interactive commands done Sophon's way, another
 // conversation's words for a message that mentions it, Escape (stop, hold
 // the queue, take it back, take the last message back), a queued message

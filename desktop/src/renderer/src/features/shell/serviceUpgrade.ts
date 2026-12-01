@@ -1,7 +1,7 @@
 // The service outlives the app: after an update that carries a newer one,
 // the old one goes on answering. Once nothing of it runs an agent and
 // nothing has changed for a while, it is stopped and the carried one
-// started (the reconnect starts it), as the NSH app does. Once a run.
+// started (the reconnect starts it). Once a run.
 
 import type { Agent } from '@sophon/core/model'
 import { client, notify, onConnected, useApp } from '@/store/app'

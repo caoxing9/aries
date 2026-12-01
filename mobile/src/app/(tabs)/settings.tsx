@@ -1,7 +1,6 @@
 // Settings: how the phone looks and sends, the notifications it wants, what
 // it keeps; the computer it follows and that computer's coding agents. The
-// computer's own settings are the Mac app's. As the NSH app's
-// `src/ui/mobile/settings.rs`.
+// computer's own settings are the Mac app's.
 
 import * as Application from 'expo-application'
 import Constants from 'expo-constants'

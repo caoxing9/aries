@@ -1,5 +1,4 @@
 // An agent's conversation, row by row, and how live events join it.
-// Ported from `Item`, `apply_live` and `settled` in `src/daemon/model.rs`.
 
 type Json = Record<string, unknown>
 

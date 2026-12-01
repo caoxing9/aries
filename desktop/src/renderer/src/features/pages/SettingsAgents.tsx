@@ -1,11 +1,11 @@
-// Settings › Agents & models, as the NSH app's (`src/ui/shared/agents.rs`,
-// after T3 Code's providers settings): one row per provider with its status
-// and sign-in at a glance and the switch that turns it on; a row opens to
-// its details (how it signs in, its name and colour, where its CLI and files
-// are, its models: favourites, order, shown in the picker or not; updating,
-// installing or removing it); adding a provider (another account, signed in
-// on its own, or an API endpoint) in steps. Then the model new
-// conversations start on, and the one that names chats and branches.
+// Settings › Agents & models (after T3 Code's providers settings): one row
+// per provider with its status and sign-in at a glance and the switch that
+// turns it on; a row opens to its details (how it signs in, its name and
+// colour, where its CLI and files are, its models: favourites, order, shown
+// in the picker or not; updating, installing or removing it); adding a
+// provider (another account, signed in on its own, or an API endpoint) in
+// steps. Then the model new conversations start on, and the one that names
+// chats and branches.
 
 import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronUp, Copy, Cpu, Download, ExternalLink, Info, Plus, RotateCw, Star, Terminal, Trash2, TriangleAlert, X } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
@@ -357,7 +357,7 @@ function Details({
         <WarningLine>{t('Some of its models come through a gateway. Claude Code must run natively, on your own account: use its own models')}</WarningLine>
       )}
       {(() => {
-        // This Codex CLI older than the Codex that fetched its model list (`store::codex_behind_its_models`).
+        // This Codex CLI older than the Codex that fetched its model list.
         const installed = p.id === 'codex' && isThisMac() && d?.version ? versionOf(d.version) : null
         const catalog = codexCatalog ? versionOf(codexCatalog) : null
         return installed && catalog && newer(installed, catalog) ? (

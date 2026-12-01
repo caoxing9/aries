@@ -1,6 +1,5 @@
 // The Usage tab's pieces: the session logs' tiles, the tokens a day, the
-// models; each provider's plan limits with their trend and resets. As the
-// NSH app's `src/ui/shared/usage.rs` on a phone.
+// models; each provider's plan limits with their trend and resets.
 
 import { useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native'

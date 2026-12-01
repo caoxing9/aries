@@ -15,6 +15,8 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'automatic',
   ios: {
     bundleIdentifier: 'dev.sophon.app',
+    // The release's run number (CI), so each upload is a new build.
+    buildNumber: process.env.BUILD_NUMBER ?? '1',
     supportsTablet: true,
     infoPlist: {
       NSCameraUsageDescription: 'Sophon uses the camera to scan the pairing QR code your computer shows.',
@@ -28,6 +30,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'dev.sophon.app',
+    versionCode: Number(process.env.BUILD_NUMBER ?? 1),
     adaptiveIcon: { backgroundColor: '#F0EEE6', foregroundImage: './assets/icon.png' },
   },
   plugins: [

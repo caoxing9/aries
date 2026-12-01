@@ -1,9 +1,8 @@
-// The hosts this app connects to, as the NSH app keeps them
-// (`src/store.rs`): `hosts.json` in the data folder, `{current, hosts:
-// [{id, name, url, password}]}`. `current` is the one in use; none, this
+// The hosts this app connects to: `hosts.json` in the data folder,
+// `{current, hosts: [{id, name, url, password}]}`. `current` is the one in use; none, this
 // Mac's first space. A host's `url` is an address (`ws://…`, `host:port`), a
 // pairing link (`sophon://pair?…`), or another space on this Mac
-// (`space:<its service home>`, `src/spaces.rs`): switching spaces is
+// (`space:<its service home>`): switching spaces is
 // switching hosts.
 
 import { existsSync, readdirSync } from 'node:fs'

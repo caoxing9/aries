@@ -65,7 +65,7 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
       live = false
     }
   }, [code, lang])
-  // As the NSH app's text view draws a block: a panel of its own, a copy
+  // A block: a panel of its own, a copy
   // button at its corner under the pointer.
   return (
     <div className="group/code relative my-3 overflow-hidden rounded-xl border bg-secondary/70">

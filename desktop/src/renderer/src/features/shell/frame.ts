@@ -1,15 +1,14 @@
-// What the NSH app's frame does for the whole app, in the page:
+// What the frame does for the whole app, in the page:
 //
 // - launching (and switching host) opens the workspace open last; with
-//   nothing to open, the new conversation opens by itself (`home.rs`,
-//   `store::restore_last_open`)
+//   nothing to open, the new conversation opens by itself
 // - `sophon://prompt?text=&workspace=` links open as a draft, never sent
-//   (`src/prompt_link.rs`), and the draft on screen can be copied as one
-// - the Mac kept awake while its agents run (`src/awake.rs`)
+//   and the draft on screen can be copied as one
+// - the Mac kept awake while its agents run
 // - the fonts and text size the settings name (`fontFamily`,
 //   `monoFontFamily`, `fontSize`)
 // - ⌘Q asks twice, the hint over the middle of the window
-// - the page's errors in the app's own log (`src/applog.rs`)
+// - the page's errors in the app's own log
 
 import { create } from 'zustand'
 import { t } from '@/i18n'
@@ -288,7 +287,7 @@ export function looksFixed(name: string): boolean {
   return ['mono', 'code', 'courier', 'menlo', 'monaco', 'consol', 'terminal', 'fixed'].some((w) => n.includes(w))
 }
 
-/** The font families installed on this Mac, by name, for the settings' font pickers (`src/platform/fonts.rs`). */
+/** The font families installed on this Mac, by name, for the settings' font pickers. */
 export async function fontFamilies(): Promise<{ name: string; fixed: boolean }[]> {
   const query = (window as unknown as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts
   let names: string[] = []

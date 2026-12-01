@@ -18,7 +18,7 @@ const keys = (items: Item[], running: boolean, choice: Record<string, boolean> =
 const edit = (id: string, path: string, diff: string) => tool(id, 'edit', 'completed', path, { filePath: path, unifiedDiff: diff })
 const wrote = (id: string, path: string) => tool(id, 'write', 'completed', path, { filePath: path, content: 'x' })
 
-describe('fold (the NSH app\'s src/fold.rs)', () => {
+describe('fold', () => {
   it('folds three calls in a row into one line, not two', () => {
     const three = [tool('a', 'shell', 'completed', 'ls'), tool('b', 'read', 'completed', 'a'), tool('c', 'shell', 'completed', 'pwd'), said('done')]
     // While the turn goes on (done, the turn is one line).

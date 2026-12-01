@@ -179,7 +179,7 @@ export type GitAction =
   | { kind: 'create-pr' }
   | { kind: 'merge-pr'; method: 'squash' | 'merge' | 'rebase' }
 
-/** The action's name, as the NSH app's `GitAction::label` (English: `t` it to show it). */
+/** The action's name (English: `t` it to show it). */
 export function actionLabel(a: GitAction): string {
   switch (a.kind) {
     case 'commit':
@@ -231,7 +231,6 @@ export async function runGit(cwd: string, action: GitAction): Promise<boolean> {
   try {
     const p = await ask(type, body, 150_000)
     const url = typeof p.url === 'string' && /^https?:/.test(p.url) ? p.url : undefined
-    // As the NSH app says it.
     notify(url ? tf('Pull request created: {}', url) : tf('{} done', t(label)))
     return true
   } catch (error) {

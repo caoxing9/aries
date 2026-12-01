@@ -2,8 +2,8 @@
 // service (as another client would): a finished turn of every kind of
 // step (`Tour the timeline`, from `mock-anthropic.mjs`), and turns waiting
 // on a permission, a question and a plan. Used by `parity-timeline.mjs`,
-// and to put the same conversations before the NSH app for its reference
-// screenshots (`node e2e/timeline-seed.mjs <service home> <project>`).
+// and on its own to seed a service home
+// (`node e2e/timeline-seed.mjs <service home> <project>`).
 
 import { readFileSync } from 'node:fs'
 

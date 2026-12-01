@@ -1,8 +1,7 @@
 // Settings › Coding agents, read-only on the phone (the Mac app changes
 // them): each provider the computer has, how it stands and what it is
 // signed in with; pressed, its details: the account, where its CLI is, its
-// models. As the NSH app's `agents_card(false)` and the Mac app's
-// `SettingsAgents.tsx`.
+// models. As the Mac app's `SettingsAgents.tsx` shows them.
 
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'

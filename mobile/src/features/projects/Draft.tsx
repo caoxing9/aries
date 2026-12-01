@@ -1,4 +1,4 @@
-// A new conversation, as the NSH app's draft (`chat.rs` `draft`): where it
+// A new conversation's draft: where it
 // runs (the computer and the workspace, each a row that opens its
 // choices), then the composer: the message, the agent and model it runs on
 // (with its thinking level and mode) and Send. Sent, the conversation

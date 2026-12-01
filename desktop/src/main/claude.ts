@@ -2,8 +2,7 @@
 // a background session (`claude --bg`) until it is stopped and refuses to
 // resume one that runs there: a conversation imported from one cannot be
 // sent to meanwhile. `claude agents --json` lists the live sessions, and
-// `claude stop <id>` ends one (its conversation is kept). As the NSH app's
-// `elsewhere.rs`.
+// `claude stop <id>` ends one (its conversation is kept).
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'

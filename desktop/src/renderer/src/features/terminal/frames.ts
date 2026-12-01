@@ -3,8 +3,7 @@
 // (0x05), or a replay in chunks (0x06 begins, 0x07 carries, 0x08 ends). The
 // slot is what `subscribe_terminal_response` said it is for. A download's are
 // `[opcode][id length][id][body]`: begin (0x10, its metadata), a chunk
-// (0x11), end (0x12). Ported from `terminal_frame` and `download_frame` in
-// `src/daemon/connection.rs`.
+// (0x11), end (0x12).
 
 export const isTerminalFrame = (bytes: Uint8Array): boolean => bytes.length >= 2 && bytes[0] >= 0x01 && bytes[0] <= 0x08
 

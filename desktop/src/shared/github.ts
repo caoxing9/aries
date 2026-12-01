@@ -1,5 +1,5 @@
 // What the page asks of GitHub through this computer's `gh`
-// (`src/main/github.ts`), and its answer: the JSON the NSH app's views read.
+// (`src/main/github.ts`), and its answer: the JSON the page's views read.
 
 export type GithubOp =
   | { op: 'inbox'; roots: string[]; state: string; limit: number }

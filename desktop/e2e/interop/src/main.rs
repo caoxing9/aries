@@ -1,10 +1,9 @@
-//! The NSH app's Rust side of the bridge, run against the Electron app's
-//! TypeScript port of it (`desktop/src/main/bridge`). The channel (Noise NK,
-//! its records, the legacy box) and the pairing links are the app's own
-//! `src/daemon/relay.rs`, compiled here as it is; push is `crates/sophon-push`.
-//! What runs around them (a phone's session, a bridge's serving, a pairing
-//! request) follows `src/daemon/connection.rs` and `src/daemon/bridge.rs`
-//! step for step.
+//! The Rust side of the bridge, as the earlier phone app speaks it, run
+//! against the Electron app's TypeScript (`desktop/src/main/bridge`). The
+//! channel (Noise NK, its records, the legacy box) and the pairing links are
+//! `relay.rs` beside this file; push is `crates/sophon-push`. What runs
+//! around them (a phone's session, a bridge's serving, a pairing request)
+//! goes step for step as the earlier app's did.
 //!
 //! Each command prints JSON lines (`{"event": …}`) for the test to read.
 //!
@@ -26,7 +25,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite;
 
-/// What `relay.rs` sees of a WebSocket frame (`src/daemon/rt.rs`'s own).
+/// What `relay.rs` sees of a WebSocket frame.
 mod rt {
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum Message {
@@ -44,8 +43,9 @@ mod rt {
     }
 }
 
-/// The NSH app's channel and pairing links, as they are.
-#[path = "../../../../src/daemon/relay.rs"]
+/// The channel and pairing links of the phone app before the Expo one (kept
+/// here as it was): phones not updated yet
+/// still speak it, so the Mac app's bridge is tested against it.
 #[allow(dead_code)]
 mod relay;
 
@@ -138,7 +138,7 @@ fn link(input: &str) {
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// The handshake as the phone runs it (`connection.rs`'s `relay_handshake`):
+/// The handshake as the phone runs it:
 /// the hello every second until the other end is ready.
 async fn handshake(ws: &mut Ws, offer: &relay::RelayOffer) -> Result<(relay::Sender, relay::Receiver), String> {
     let mut hs = relay::Handshake::start(offer)?;
@@ -186,8 +186,8 @@ async fn wait_for(ws: &mut Ws, unseal: &mut relay::Receiver, want: impl Fn(&Valu
     .map_err(|_| "timed out".to_owned())?
 }
 
-/// A phone's session with a paired Mac (`connection.rs`'s `endpoint_for`
-/// and `session`): through its LAN bridge, or its place at the relay, the
+/// A phone's session with a paired Mac: through its LAN bridge, or its
+/// place at the relay, the
 /// handshake, the pairing token, the hello, then requests to the service.
 async fn phone(input: &str, via: &str, device: &str) -> Result<(), String> {
     let link = relay::PairingLink::parse(input).ok_or("not a pairing link")?;
@@ -239,7 +239,7 @@ async fn phone(input: &str, via: &str, device: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A phone asking a Mac's bridge to pair (`bridge.rs`'s `request_pair`).
+/// A phone asking a Mac's bridge to pair.
 async fn pair(addr: &str, key: [u8; 32], device: &str) -> Result<(), String> {
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await.map_err(|e| e.to_string())?;
     let offer = relay::RelayOffer { server_id: "bridge".into(), daemon_key: key, endpoint: addr.to_owned(), use_tls: false, password: None };
@@ -263,8 +263,8 @@ async fn pair(addr: &str, key: [u8; 32], device: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A Mac's bridge as the NSH app serves a device (`bridge.rs`'s `serve`
-/// and `forward`, without the app's own answers): the handshake, the
+/// A Mac's bridge serving a device (without the app's own answers): the
+/// handshake, the
 /// token, then frames both ways with the local credential in the hello.
 async fn bridge(service_url: &str, credential: &str) -> Result<(), String> {
     let (private, public) = relay::generate_key();

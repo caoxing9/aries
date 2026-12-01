@@ -1,5 +1,5 @@
-// The app's side of push notifications (`docs/push.md`), as the NSH app
-// keeps it (`src/daemon/push_gateway.rs`, `crates/sophon-push`): who wants
+// The app's side of push notifications (`docs/push.md`,
+// `crates/sophon-push`): who wants
 // them is kept in `push.json` in the data folder as phones register over
 // the bridge, and each space's share of it is written into that space's
 // service home (`push.json` there), whose service sends them whether the

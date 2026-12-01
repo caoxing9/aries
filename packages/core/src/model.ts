@@ -1,7 +1,6 @@
 // The service's records as this client reads them. The wire contract is
 // append-only (new fields and values come without notice), so everything is
 // read leniently from the JSON and what is not known is left alone.
-// Ported from `src/daemon/model.rs`.
 
 type Json = Record<string, unknown>
 

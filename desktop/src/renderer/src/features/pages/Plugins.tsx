@@ -1,17 +1,15 @@
-// Integrations and plugins, a page each, as the NSH app's
-// (`src/ui/desktop/plugins.rs`). An integration is a service Sophon is
-// connected to: its card says how it stands and takes it the steps to
-// connected (what it asks to be told, its sign-in), and names what it
-// watches for. A plugin is what someone made of integrations to hand on: its
-// card says which it counts on and the automations it brings. One more of
-// either is installed at the foot of its page: from a git address, a folder,
+// Integrations and plugins, a page each. An integration is a service Sophon
+// is connected to: its card says how it stands and takes it the steps to
+// connected (what it asks to be told, its sign-in), and names what it watches
+// for. A plugin is what someone made of integrations to hand on: its card
+// says which it counts on and the automations it brings. One more of either
+// is installed at the foot of its page: from a git address, a folder,
 // settings someone sent, or a file someone handed on (read and shown before
 // any of it is installed). Each can be saved as a file to hand on.
 //
-// The dialogs are the NSH app's (`src/ui/shared/modals.rs`): removing one,
-// saving one as a file (`hand_on`), adding a file someone handed on
-// (`take_in`), and picking some of a parameter's choices (`plugin_choices`,
-// exported for the automation editor too).
+// The dialogs: removing one, saving one as a file, adding a file someone
+// handed on, and picking some of a parameter's choices (exported for the
+// automation editor too).
 
 import { CalendarClock, Check, ChevronRight, Copy, Download, File, Layers, ListFilter, Plus, RotateCw, Server, Settings, Sparkles, Trash2, Upload, Workflow, X, Zap } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
@@ -24,7 +22,7 @@ import { cn } from '@/lib/utils'
 import { client, failed, notify, onConnected, showPage, useApp } from '@/store/app'
 import { awayOf, type HandedFile, handedFileOf, type Plugin, type PluginChoice, type PluginParam, pluginNeeds, pluginOf, pluginStanding } from './records'
 import { Input, Spinner, Switch } from '@/components/blocks'
-import { NshCard, NshPage, SectionLabel, type Tone, ToneBadge, toneText } from './frame'
+import { SectionCard, TitledPage, SectionLabel, type Tone, ToneBadge, toneText } from './frame'
 
 type Json = Record<string, unknown>
 type Kind = Plugin['kind']
@@ -418,7 +416,7 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
         })}
     </div>
   )
-  if (plugin.error || !plugin.enabled) return <NshCard>{head}</NshCard>
+  if (plugin.error || !plugin.enabled) return <SectionCard>{head}</SectionCard>
 
   const needs = pluginNeeds(plugin)
   const configured = needs.length === 0
@@ -508,17 +506,17 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
       </div>,
     )
   return (
-    <NshCard>
+    <SectionCard>
       {head}
       {steps.length > 0 && <div className="flex flex-col gap-3 border-t p-4">{steps}</div>}
-    </NshCard>
+    </SectionCard>
   )
 }
 
 // ---------------------------------------------------------------------------
 // The dialogs
 
-/** A dialog as the NSH app's `sheet()`: its title over a column as wide as it says. */
+/** A dialog: its title over a column as wide as it says. */
 function Sheet({ title, width = 420, onClose, children }: { title: ReactNode; width?: number; onClose: () => void; children: ReactNode }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -867,7 +865,7 @@ function AddCard({ kind }: { kind: Kind }) {
     if (await addOrImport(source)) setSource('')
   }
   return (
-    <NshCard className="flex flex-col gap-3 p-4">
+    <SectionCard className="flex flex-col gap-3 p-4">
       <SectionLabel>{ofPlugins ? t('Add a plugin') : t('Add an integration')}</SectionLabel>
       <form
         className="flex items-center gap-2"
@@ -916,7 +914,7 @@ function AddCard({ kind }: { kind: Kind }) {
           ))}
         </div>
       )}
-    </NshCard>
+    </SectionCard>
   )
 }
 
@@ -931,7 +929,7 @@ function PluginsList({ kind }: { kind: Kind }) {
   const installed = list?.filter((p) => p.kind === kind) ?? []
   const ofPlugins = kind === 'plugin'
   return (
-    <NshPage
+    <TitledPage
       title={ofPlugins ? t('Plugins') : t('Integrations')}
       about={
         ofPlugins
@@ -967,7 +965,7 @@ function PluginsList({ kind }: { kind: Kind }) {
       {handOn && <HandOnDialog plugin={handOn} onClose={() => setHandOn(null)} />}
       {removing && <RemoveDialog plugin={removing} onClose={() => setRemoving(null)} />}
       {file && <TakeInDialog file={file} />}
-    </NshPage>
+    </TitledPage>
   )
 }
 

@@ -23,7 +23,7 @@ describe('saved hosts', () => {
     expect(slug('林')).toMatch(/^space-/)
   })
 
-  it('read and write the NSH app’s hosts.json', () => {
+  it('read and write hosts.json', () => {
     writeFileSync(
       join(dir, 'hosts.json'),
       JSON.stringify({ current: 'host_a', hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }] }),
@@ -38,7 +38,7 @@ describe('saved hosts', () => {
     expect(loadHosts().current).toBeNull()
   })
 
-  it('addresses become WebSocket URLs as the NSH app makes them', () => {
+  it('addresses become WebSocket URLs', () => {
     expect(wsUrl('10.0.0.2:6767')).toBe('ws://10.0.0.2:6767/ws')
     expect(wsUrl('https://mac.tail.ts.net/')).toBe('wss://mac.tail.ts.net/ws')
     expect(wsUrl('wss://x/y')).toBe('wss://x/y')

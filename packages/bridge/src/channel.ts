@@ -1,5 +1,5 @@
-// The end-to-end channel of the relay and the LAN bridge, as
-// `src/daemon/relay.rs` has it (`docs/relay-endpoint-security.md`):
+// The end-to-end channel of the relay and the LAN bridge, as phones speak
+// it (the earlier phone app's Rust is kept in `desktop/e2e/interop/src/relay.rs`):
 //
 // - The handshake is Noise NK with the prologue `paseo-relay-e2ee/1`;
 //   message 1 rides in an `e2ee_hello`, message 2 in the `e2ee_ready`. The

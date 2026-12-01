@@ -1,4 +1,4 @@
-// The agent's controls the composer shows (the NSH app's `store::controls`):
+// The agent's controls the composer shows:
 // the open agent's, changed in place, or a new agent's, filling its
 // choice. Its provider and model, thinking, mode and features; the models
 // the agents keep on this computer; the stars, hidden models and order of

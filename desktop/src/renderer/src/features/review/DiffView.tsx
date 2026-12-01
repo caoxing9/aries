@@ -38,7 +38,7 @@ interface Anchor {
 const inRange = (r: LineRange | null, a: Anchor | undefined) =>
   !!r && !!a && r.side === a.side && a.line >= r.start && a.line <= r.end
 
-// As the NSH app's diff view (`nsh_base::diff_view`): the changed lines on
+// The changed lines on
 // a wash of their colour, a bar of it between the numbers and the code,
 // the words that changed a shade deeper; no + or − signs.
 const rowTone: Record<LineKind, string> = {

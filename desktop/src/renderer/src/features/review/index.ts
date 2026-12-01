@@ -1,4 +1,4 @@
-// Code review and git, as the NSH app has them: the explorer's Changes page
+// Code review and git: the explorer's Changes page
 // (⇧⌘D), the diff tabs it and ⌘P open, the scripts menu in the workspace's
 // header, and git's commands in the palette (commit, push, pull, switch
 // branch, stash, pull requests).
@@ -46,7 +46,6 @@ const hasOpenPr = () => {
 const toggleChanges = () => togglePanel(PANEL, 'right')
 
 registerCommands([
-  // The NSH app's, in its words.
   {
     id: 'review.changes',
     label: 'Show changes',

@@ -1,5 +1,5 @@
-// The round glass button that starts a new conversation (the NSH app's,
-// beside its tab bar): 56 pt, bottom right, over the system's tab bar.
+// The round glass button that starts a new conversation: 56 pt, bottom
+// right, over the system's tab bar.
 
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect'
 import { router } from 'expo-router'

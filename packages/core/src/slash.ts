@@ -1,4 +1,4 @@
-// Claude Code's own slash commands in Sophon, as the NSH app's `slash.rs`.
+// Claude Code's own slash commands in Sophon.
 // An agent runs headless: the commands that print something (`/compact`,
 // `/context`, `/cost`, the user's own commands and skills) go to it as they
 // are; the ones that open Claude Code's interactive screens (`/model`,

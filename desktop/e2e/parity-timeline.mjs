@@ -1,4 +1,4 @@
-// The conversation, as the NSH app shows it: a finished turn of every kind
+// The conversation: a finished turn of every kind
 // of step folded into one line and opened, a call's detail, a thought, the
 // changes and made-file cards, the actions under a message and a reply, a
 // note on a reply, the question and permission cards, the browser beside
@@ -20,7 +20,7 @@ for (const lang of ['en', 'zh']) {
     await fn()
     console.log(`ok (${((Date.now() - started) / 1000).toFixed(1)}s)`)
   }
-  // A conversation, by its row in the sidebar (as the NSH app's).
+  // A conversation, by its row in the sidebar.
   const open = async (title) => {
     await page.getByTestId('sidebar').getByText(title, { exact: true }).first().click()
     await page.getByTestId('timeline').waitFor()

@@ -1,4 +1,4 @@
-// What stands around the message box, as the NSH app's composer has it:
+// What stands around the message box:
 // the queue over it, the send-as menu and the stop square in it, under it
 // where the agent works and its context, a plan near its limit over it, a
 // session open elsewhere, and a chip's preview.

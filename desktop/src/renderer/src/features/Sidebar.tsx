@@ -1,5 +1,4 @@
-// The sidebar, as the NSH app's (`ui/desktop/sidebar.rs`,
-// `ui/shared/projects.rs`): the host line and its menu, New workspace,
+// The sidebar: the host line and its menu, New workspace,
 // Search and Automations, then the pinned and the projects with their
 // workspaces and conversations, and a row of icons at the foot.
 
@@ -226,7 +225,7 @@ function NavItem({ icon, label, active, onClick, hint }: { icon: ReactNode; labe
   )
 }
 
-/** A row's small button (`kit::row_btn`): 24 pt, its icon 14. */
+/** A row's small button: 24 pt, its icon 14. */
 function RowButton({ icon, label, onClick, className }: { icon: ReactNode; label: string; onClick: () => void; className?: string }) {
   return (
     <button
@@ -247,7 +246,7 @@ function RowButton({ icon, label, onClick, className }: { icon: ReactNode; label
   )
 }
 
-/** A menu's row (`kit::menu_row`): its icon, its words and a line under them, a check when it is the one chosen. */
+/** A menu's row: its icon, its words and a line under them, a check when it is the one chosen. */
 function MenuRow({
   icon,
   label,

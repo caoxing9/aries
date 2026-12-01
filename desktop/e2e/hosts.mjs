@@ -1,9 +1,9 @@
 // Phones and hosts from end to end, in the app: its bridge, with a phone
-// that is the NSH app's own Rust code (`e2e/interop`, `npm run interop`
+// that is the earlier phone app's Rust code (`e2e/interop`, `npm run interop`
 // builds it) on the LAN and through a local relay; a pairing request
-// allowed; another computer (a second service behind the NSH app's bridge)
-// added from the host line's menu, connected to and back; a new space. As
-// the NSH app has them: Settings › Connections and the host line's menu.
+// allowed; another computer (a second service behind a Rust bridge) added
+// from the host line's menu, connected to and back; a new space. All from
+// Settings › Connections and the host line's menu.
 //   npm run build && node e2e/hosts.mjs
 // Everything in throwaway homes, on loopback: no real relay, no Bonjour.
 
@@ -80,7 +80,7 @@ const otherHome = join(t.home, 'other-mac', 'service')
 const stopLater = []
 try {
   await t.request('project.add.request', { cwd: t.project })
-  // The host line's menu, as the NSH app's: Pair a device… opens Settings › Connections and its pairing dialog.
+  // The host line's menu: Pair a device… opens Settings › Connections and its pairing dialog.
   const main = page.locator('main')
   const dialog = page.getByRole('dialog')
   await page.getByTestId('host-line').click()
@@ -135,7 +135,7 @@ try {
   await page.waitForTimeout(300)
   await t.shot('hosts-4-devices')
 
-  // Another computer: a service of its own behind the NSH app's bridge.
+  // Another computer: a service of its own behind a Rust bridge (`sophon-interop bridge`).
   mkdirSync(otherHome, { recursive: true })
   const projB = join(t.home, 'proj-b')
   mkdirSync(projB, { recursive: true })
@@ -162,7 +162,7 @@ try {
   const mac = run(INTEROP, ['bridge', otherUrl, otherCred])
   const { link: macLink } = await mac.next('bridge')
 
-  // Added from the host line's menu (Add host…), as the NSH app does.
+  // Added from the host line's menu (Add host…).
   await page.getByTestId('host-line').click()
   await page.getByRole('menuitem', { name: 'Add host…' }).click()
   await dialog.getByPlaceholder('Name, e.g. Studio Mac').fill('Studio Mac')

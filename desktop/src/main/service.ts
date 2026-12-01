@@ -1,7 +1,7 @@
 // Finding and starting `sophon-service`, and reading where it listens.
 //
-// The service is the same one the NSH app runs: `daemon start` spawns it
-// in the background (once per home) and returns when it is up; it then
+// `daemon start` spawns the service in the background (once per home) and
+// returns when it is up; it then
 // writes `sophon.pid` (its address) and `local-credential` (the token a
 // client says hello with) into its home.
 
@@ -29,8 +29,8 @@ export function serviceProgram(): string | null {
   const candidates = [
     process.env.SOPHON_SERVICE_BIN,
     process.env.SOPHON_SERVICE_DIR && join(process.env.SOPHON_SERVICE_DIR, 'sophon-service'),
-    // `Resources/service/`, beside the plugins that come with it, as the
-    // NSH app has it (`scripts/stage-service.sh`).
+    // `Resources/service/`, beside the plugins that come with it
+    // (`scripts/stage-service.sh`).
     app.isPackaged ? join(process.resourcesPath, 'service', 'sophon-service') : undefined,
     app.isPackaged ? join(process.resourcesPath, 'sophon-service') : undefined,
     // `desktop/` sits in the Cargo workspace.
@@ -93,7 +93,7 @@ function realpathSafe(path: string): string {
 /**
  * The environment the service starts with: without what a parent agent
  * session leaves behind (its gateway and token would become every new
- * agent's), as the NSH app does.
+ * agent's).
  */
 function serviceEnv(program: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}

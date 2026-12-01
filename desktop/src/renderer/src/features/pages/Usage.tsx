@@ -1,9 +1,9 @@
-// Usage, as the NSH app's page (`src/ui/shared/usage.rs`): what the agents
-// used on this computer, from their own session logs (tokens, cache, an
-// API-price estimate, by model and by day; read by the main process,
-// `src/main/usageScan.ts`), and the plan limits the service reports, each
-// with its trend over the window, when it resets, and when it runs out at
-// the pace so far; a provider's banked limit resets, each used after asking.
+// Usage: what the agents used on this computer, from their own session logs
+// (tokens, cache, an API-price estimate, by model and by day; read by the
+// main process, `src/main/usageScan.ts`), and the plan limits the service
+// reports, each with its trend over the window, when it resets, and when it
+// runs out at the pace so far; a provider's banked limit resets, each used
+// after asking.
 
 import { Activity, Info, RotateCw, Ticket } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
@@ -39,7 +39,7 @@ import {
 import { useHosts } from '../hosts/store'
 import { type ProviderUsage, type UsageWindow, usageOf } from './records'
 import { Segmented, Spinner } from '@/components/blocks'
-import { NshCard, NshPage, SectionLabel } from './frame'
+import { SectionCard, TitledPage, SectionLabel } from './frame'
 import claudeSvg from './icons/claude.svg?raw'
 import codexSvg from './icons/codex.svg?raw'
 
@@ -217,7 +217,7 @@ function ProviderGlyph({ source, className }: { source: 'claude' | 'codex'; clas
     <span
       aria-hidden
       className={cn('inline-flex shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-full', className)}
-      // The NSH app's own marks (`assets/icons`).
+      // The providers' own marks.
       dangerouslySetInnerHTML={{ __html: source === 'claude' ? claudeSvg : codexSvg }}
     />
   )
@@ -259,7 +259,7 @@ function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
   const max = Math.max(...stats.days.map(value), Number.MIN_VALUE)
   const n = stats.days.length
   return (
-    <NshCard className="flex flex-col gap-2 p-4">
+    <SectionCard className="flex flex-col gap-2 p-4">
       <SectionLabel>{byCost ? t('Estimated cost per day') : t('Tokens per day')}</SectionLabel>
       <div className={cn('flex h-[120px] items-end', n > 10 ? 'gap-[3px]' : 'gap-2')}>
         {stats.days.map((d, i) => {
@@ -278,7 +278,7 @@ function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
         <span className="flex-1">{dayLabel(lastDay - n + 1)}</span>
         <span>{t('Today')}</span>
       </div>
-    </NshCard>
+    </SectionCard>
   )
 }
 
@@ -289,7 +289,7 @@ function ModelsTable({ stats }: { stats: Stats }) {
   const head = (s: string) => <span className={cn(NUM, 'text-[11px] text-muted-foreground/70')}>{s}</span>
   const cell = (s: string, strong = false) => <span className={cn(NUM, 'font-mono text-[12px]', strong ? 'text-foreground' : 'text-muted-foreground')}>{s}</span>
   return (
-    <NshCard>
+    <SectionCard>
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <span className="flex-1 text-[11px] text-muted-foreground/70">{t('Model')}</span>
         {head(t('Input'))}
@@ -316,7 +316,7 @@ function ModelsTable({ stats }: { stats: Stats }) {
           </div>
         )
       })}
-    </NshCard>
+    </SectionCard>
   )
 }
 
@@ -449,7 +449,7 @@ function ProviderCard({ usage, remote, onUse }: { usage: ProviderUsage; remote: 
   const busy = useUsage((s) => s.using === usage.id)
   const showResets = !!credits && (credits.available > 0 || !!credits.error)
   return (
-    <NshCard className="flex min-w-[300px] flex-1 flex-col gap-4 p-4">
+    <SectionCard className="flex min-w-[300px] flex-1 flex-col gap-4 p-4">
       <div className="flex items-center gap-2">
         <span className="text-[14px] font-medium">{usage.name}</span>
         <span className="text-[12px] text-muted-foreground">{usage.plan ?? ''}</span>
@@ -498,7 +498,7 @@ function ProviderCard({ usage, remote, onUse }: { usage: ProviderUsage; remote: 
           />
         </div>
       )}
-    </NshCard>
+    </SectionCard>
   )
 }
 
@@ -565,7 +565,7 @@ function UsagePage() {
     refreshUsage()
   }, [])
   return (
-    <NshPage
+    <TitledPage
       title={t('Usage')}
       actions={
         <Button variant="ghost" size="icon" title={t('Refresh')} aria-label={t('Refresh')} className="-mr-2 text-muted-foreground" onClick={refreshUsage}>
@@ -575,7 +575,7 @@ function UsagePage() {
     >
       <HistorySection />
       <LimitsSection />
-    </NshPage>
+    </TitledPage>
   )
 }
 

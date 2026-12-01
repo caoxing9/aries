@@ -17,14 +17,12 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
 
-# The Mac app is the Electron app in desktop/: its checks (typecheck, unit
-# tests, build) and its e2e run on every pull request. The iPhone app is
-# Rust on NSH: one job sets up the nsh CLI (built only when the NSH pin moves,
-# cached otherwise), and its checks and UI tests run side by side. The relay
-# builds apart. Packaging is the release's work, after a merge: here the
-# Mac's package job runs only when the workflow is started by hand.
-# (Android is checked to compile, in `check`; its package is the Android
-# workflow's, started by hand.)
+# On every pull request: the Mac app (desktop/, Electron) — its checks,
+# unit tests, build and e2e; the phone app (mobile/, Expo) — its type check
+# and its JavaScript bundled for iOS and Android; what both share
+# (packages/); the service's Rust tests; the relay's build. Packaging is the
+# release's work, after a merge: here the Mac's package job runs only when
+# the workflow is started by hand, and Android's is the Android workflow's.
 jobs:
   desktop:
     name: Desktop (Electron) checks
@@ -51,67 +49,40 @@ jobs:
         working-directory: .
       - run: npm run build
 
-  nsh:
-    name: nsh CLI
-    runs-on: macos-26
-    outputs:
-      rev: ${{ steps.nsh.outputs.rev }}
+  mobile:
+    name: Phone app (Expo)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
     steps:
       - uses: actions/checkout@v4
-      - name: NSH revision
-        id: nsh
-        run: echo "rev=$(sed -n 's/^nsh-core = .*rev = \"\([0-9a-f]*\)\".*/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_OUTPUT"
-      - name: Cache nsh CLI
-        id: cache
-        uses: actions/cache@v4
+      - uses: actions/setup-node@v4
         with:
-          path: ~/.cache/sophon-nsh
-          key: nsh-bin-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci -w sophon-mobile
+      - run: npm run typecheck
+      # The JavaScript as a build bundles it, for both: a module that does
+      # not resolve, or a route that breaks, fails here.
+      - run: npx expo export --platform ios --platform android --output-dir "$RUNNER_TEMP/export"
+
+  rust:
+    name: Service (Rust)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.cache.outputs.cache-hit != 'true'
-      - name: Build nsh
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: scripts/install-nsh.sh
-
-  check:
-    name: Check and Rust tests
-    needs: nsh
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
+      - uses: Swatinem/rust-cache@v2
         with:
-          rev: ${{ needs.nsh.outputs.rev }}
-          cache-key: check
-          targets: aarch64-apple-ios, aarch64-linux-android
-      - name: Check
-        run: nsh check
-      # The phone's build, as far as it shows in a pull request: that it
-      # compiles. Packaging it for the Simulator took a job of its own.
-      - name: Check for iOS
-        run: cargo check --lib --locked --target aarch64-apple-ios
-      # And Android's, the same way, with the runner's NDK.
-      - name: Check for Android
-        run: scripts/android-check.sh
-      - name: Rust tests
-        run: cargo test --workspace --locked
-
-  ui:
-    name: UI tests
-    needs: nsh
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          rev: ${{ needs.nsh.outputs.rev }}
-          cache-key: ui
-      - name: UI tests (headless)
-        run: nsh test App.test.tsx
+          key: rust
+      - run: cargo test --workspace --locked
 
   # The Mac app (desktop/) in the real app against a service of its own,
   # with Claude Code pointed at a mock of the Anthropic API (e2e/harness.mjs),
-  # and its bridge against the iPhone app's own relay and push code (interop).
+  # and its bridge against the earlier phone app's channel and push code
+  # (interop, e2e/interop).
   desktop-e2e:
     name: Desktop e2e
     runs-on: macos-26
@@ -155,7 +126,7 @@ jobs:
             node "e2e/$t.mjs"
             echo "::endgroup::"
           done
-      - name: Interop with the iPhone app's relay and push
+      - name: Interop with phones not updated yet, the relay and push
         run: npm run interop
       - name: Devices and hosts
         run: node e2e/hosts.mjs

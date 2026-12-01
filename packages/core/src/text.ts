@@ -1,8 +1,7 @@
 // The conversation's words, read: a reply cut where its quotes are, the
 // file paths a reply names, the notes sent ahead of a message, and the
 // short forms of times, sizes and kinds the rows show. Pure, tested on its
-// own. Ported from `src/ui/shared/timeline.rs`, `file_links.rs` and
-// `src/notes.rs`.
+// own.
 
 import { isZh, t, tf } from './i18n'
 import type { Item } from './timeline'
@@ -176,7 +175,7 @@ export function shortDir(path: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Notes sent ahead of a message (`src/notes.rs`)
+// Notes sent ahead of a message
 
 export interface Note {
   quote: string

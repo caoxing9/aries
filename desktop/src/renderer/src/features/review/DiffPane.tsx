@@ -1,4 +1,4 @@
-// A diff tab, as the NSH app's (`explorer.rs` `diff_pane`): one file's
+// A diff tab: one file's
 // changes, or all of them, in a card with their name, totals and Unified /
 // Split, then line comments as VS Code's and GitHub's reviews (the + beside
 // a line, or a selection of lines, opens a draft under it); the bar under

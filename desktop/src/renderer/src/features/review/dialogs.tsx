@@ -1,5 +1,4 @@
-// Git's dialogs, as the NSH app's sheets (`modals.rs` `commit`,
-// `switch_branch`): the commit message, and the branch to switch to. One
+// Git's dialogs: the commit message, and the branch to switch to. One
 // at a time, opened through `openDialog` (the palette's commands).
 
 import { GitBranch, GitCommitHorizontal, Loader2 } from 'lucide-react'

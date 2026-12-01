@@ -3,7 +3,7 @@
 // chip deleted takes its attachment out of the message (kept aside, so
 // undo brings both back); one the store lets go (sent, failed) takes its
 // chip away. Files dropped anywhere in the window attach to the composer
-// on screen, as in the NSH app.
+// on screen.
 
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'

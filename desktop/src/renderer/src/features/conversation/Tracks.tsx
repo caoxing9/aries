@@ -42,7 +42,7 @@ function latestTodos(items: Item[] | undefined): TodoLine[] | null {
 
 /**
  * The agent's todo list, its sub-agents and its background work, as one
- * line over the composer (the NSH app's `tracks`): a part for each there is
+ * line over the composer: a part for each there is
  * ("Tasks · 3/7 done", "Sub-agents 2 · 1 running", "Background task 1"). A
  * press on a part opens its list under the line, one at a time.
  */

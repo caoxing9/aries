@@ -1,5 +1,6 @@
 {
   "name": "sophon",
+  "version": "0.2.107",
   "private": true,
   "workspaces": [
     "packages/*",

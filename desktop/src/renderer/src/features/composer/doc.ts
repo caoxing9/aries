@@ -1,5 +1,4 @@
-// The composer's document: text with inline chips, as the NSH app's
-// (`composer_doc.rs`): an attachment chip stands for a picture or file
+// The composer's document: text with inline chips: an attachment chip stands for a picture or file
 // waiting to go with the message (by id: the bytes stay in the store), a
 // mention chip for an `@` path or another conversation. Kept in a
 // CodeMirror state: an attachment is one object character (U+FFFC) the
@@ -277,7 +276,7 @@ export function beforeCaret(state: EditorState): { before: string; head: number 
   const sel = state.selection.main
   if (!sel.empty) return null
   let before = state.doc.sliceString(0, sel.head)
-  // A mention reads as one object, as the NSH app's leaf nodes do.
+  // A mention reads as one object, as a leaf node.
   for (const c of chipsOf(state).reverse()) {
     if (c.to > sel.head || c.data.kind !== 'mention') continue
     before = before.slice(0, c.from) + OBJECT + before.slice(c.to)

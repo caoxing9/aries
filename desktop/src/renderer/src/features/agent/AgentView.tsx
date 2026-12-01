@@ -179,7 +179,7 @@ function placeholderWhileWorking(): string {
   }
 }
 
-/** A new agent in a workspace that has one already (a new tab), as the NSH app's draft. */
+/** A new agent in a workspace that has one already (a new tab): a draft. */
 export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const key = `new:${workspaceId}`
   const cwd = useApp((s) => s.workspaces[workspaceId]?.directory)

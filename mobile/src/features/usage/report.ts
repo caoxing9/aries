@@ -1,6 +1,6 @@
 // What the computer's session logs add up to (tokens, cache, an API-price
-// estimate, by model and by day), as the computer sends it (the NSH app's
-// `Report::to_json`, `desktop/src/shared/usage.ts`'s `reportToJson`), and
+// estimate, by model and by day), as the computer sends it
+// (`desktop/src/shared/usage.ts`'s `reportToJson`), and
 // the plan limits the service reports; read leniently, and the words they
 // are shown in.
 

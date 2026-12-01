@@ -1,4 +1,4 @@
-// ⌘P, as the NSH app's (`shortcuts.rs` `changed_files`): the files the
+// ⌘P: the files the
 // open workspace changed, found by name or path; the one chosen opens as
 // its diff.
 

@@ -1,12 +1,11 @@
-// How the app looks, from Settings › Appearance, as the NSH app draws it
-// (`src/ui/kit/tokens.rs`, `src/store.rs`): a colour theme (a preset, or a
-// background and an accent of one's own) as the page's colour variables,
-// compact (Tailwind's spacing unit, smaller), and how wide the
-// conversation goes (`--content-width`, for the conversation and the
-// composer). And the settings file's four keys (`fontFamily`,
-// `monoFontFamily`, `fontSize`, `compact`), read when the app starts and
-// written when they change. The fonts and the text size themselves are
-// the frame's (`features/shell/frame.ts`).
+// How the app looks, from Settings › Appearance: a colour theme (a preset, or
+// a background and an accent of one's own) as the page's colour variables,
+// compact (Tailwind's spacing unit, smaller), and how wide the conversation
+// goes (`--content-width`, for the conversation and the composer). And the
+// settings file's four keys (`fontFamily`, `monoFontFamily`, `fontSize`,
+// `compact`), read when the app starts and written when they change. The
+// fonts and the text size themselves are the frame's
+// (`features/shell/frame.ts`).
 
 import { type ColorTheme, type Settings, updateSettings, useSettings } from '@/store/settings'
 import { fontName, fontSizeOf } from '../shell/frame'

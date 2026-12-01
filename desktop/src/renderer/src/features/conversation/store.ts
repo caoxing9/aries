@@ -300,7 +300,7 @@ function saveSent(): void {
 async function keepSent(messageId: string, text: string, images: ImageInput[], files: string[]): Promise<void> {
   if (!images.length && !files.length) return
   const whole = images.map((i) => `data:${i.mime};base64,${i.data}`)
-  // On disk too, where the NSH app keeps them (`~/.sophon/sent-pictures`): they show again after a restart.
+  // On disk too (`~/.sophon/sent-pictures`): they show again after a restart.
   if (whole.length) void window.sophon?.pictures?.keep(messageId, text, whole).catch(() => {})
   const entry: Sent = { thumbs: whole, images: whole, imageNames: images.map((i) => i.name), files }
   set((s) => ({ sent: { ...s.sent, [messageId]: entry }, sentByText: { ...s.sentByText, [text]: entry } }))

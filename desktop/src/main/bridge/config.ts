@@ -1,5 +1,5 @@
-// What the bridge reads of the services on this Mac, as the NSH app reads
-// it (`src/daemon/connection.rs`): where a space's service listens and the
+// What the bridge reads of the services on this Mac: where a space's
+// service listens and the
 // credential it takes from this machine, and the relay the first space is
 // set to use (`daemon.relay` in its `config.json`).
 
@@ -50,7 +50,7 @@ export function relayTarget(): { endpoint: string; tls: boolean } | null {
 
 /**
  * Sets the relay (`host:port`, TLS when the port is 443; empty: none),
- * keeping the rest of the file, as the NSH app's `set_relay_endpoint`.
+ * keeping the rest of the file.
  */
 export function setRelayEndpoint(input: string): void {
   const path = join(firstSpaceHome(), 'config.json')

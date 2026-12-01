@@ -409,7 +409,7 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
   )
 }
 
-/** The way to the projects of Claude Code's and Codex's history, from the New workspace page (the NSH app's "Import projects"). */
+/** The way to the projects of Claude Code's and Codex's history, from the New workspace page ("Import projects"). */
 export function ImportLink() {
   return (
     <Button variant="ghost" size="sm" onClick={openImportProjects}>

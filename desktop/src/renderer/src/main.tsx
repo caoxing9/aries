@@ -11,7 +11,7 @@ import './styles.css'
 setLang(useSettings.getState().language)
 useSettings.subscribe((settings) => setLang(settings.language))
 
-/** The app, mounted again in the other language when it changes (as the NSH app does). */
+/** The app, mounted again in the other language when it changes. */
 function Root() {
   const zh = useZh()
   return <App key={zh ? 'zh' : 'en'} />

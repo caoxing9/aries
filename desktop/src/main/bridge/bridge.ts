@@ -1,4 +1,4 @@
-// Sophon's LAN bridge, as the NSH app runs it (`src/daemon/bridge.rs`):
+// Sophon's LAN bridge:
 // phones on the same network reach this Mac's service directly, and phones
 // away from it through the relay, without exposing the service.
 //
@@ -13,7 +13,8 @@
 // or one of a device's own, which a phone that found the bridge on the LAN
 // asks for and gets only once someone at this Mac allows it, both showing
 // the session's code. Its keys, tokens and devices are kept in
-// `bridge.json`, the NSH app's file, so phones paired before stay paired.
+// `bridge.json`, the file earlier versions kept, so phones paired before
+// stay paired.
 
 import { EventEmitter } from 'node:events'
 import { createServer, type Server } from 'node:http'
@@ -91,7 +92,7 @@ export interface BridgeOptions {
   silenceMs?: number
 }
 
-/** The bridge's own file, as the NSH app writes it. */
+/** The bridge's own file (`bridge.json`). */
 interface State {
   privateKey: Uint8Array
   publicKey: Uint8Array

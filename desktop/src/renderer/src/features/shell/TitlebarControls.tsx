@@ -25,7 +25,7 @@ export function useControlsLeft(): number {
 /**
  * What a header at the window's top-left must leave free (`--titlebar-inset`):
  * nothing while the sidebar is there, else room for the traffic lights and
- * the toggle beside them (the NSH app's `bar.left + 40`).
+ * the toggle beside them (their left edge + 40).
  */
 export function useTitlebarInset(): number {
   const left = useControlsLeft()

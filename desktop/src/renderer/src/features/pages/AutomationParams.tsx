@@ -1,6 +1,5 @@
 // What an automation says for what its trigger and its plugin's automation
-// ask (`param_rows` of `src/ui/desktop/plugins.rs`, and the choices sheet of
-// `src/ui/shared/modals.rs`): a switch, some of a list, or words to type.
+// ask: a switch, some of a list, or words to type.
 // What it says is kept in the editor's drafts, under whose the parameter
 // is (`trigger/<name>`, `automation/<name>`), and goes with the automation
 // when it is saved.

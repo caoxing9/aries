@@ -1,4 +1,4 @@
-// A workspace's tabs beside its conversation, as the NSH app has them: the
+// A workspace's tabs beside its conversation: the
 // strip (`TabStrip`, shown while a file or a diff is open) and what shows
 // in place of the conversation (`WorkspacePane`). The workspace view puts
 // them in:
@@ -7,7 +7,7 @@
 //   {useWorkspacePane(workspace) ?? <the conversation />}
 //
 // `useWorkspaceTitle` says what its header names: the workspace while a
-// file or diff shows (the NSH app's header), else the conversation.
+// file or diff shows, else the conversation.
 
 import { LoaderCircle } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'

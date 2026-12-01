@@ -5,7 +5,7 @@
 <h1 align="center">Sophon</h1>
 
 <p align="center">
-  One brain, every device: a native client for your coding agents on macOS and iOS.
+  One brain, every device: a native client for your coding agents on macOS, iOS and Android.
 </p>
 
 <p align="center">
@@ -20,7 +20,8 @@ Sophon runs your coding agents (Claude Code and Codex) through its own Rust serv
 your computer, and Sophon is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
 Mac or from your phone, all talking to the same daemon. The service is Rust
 ([`crates/sophon-service/`](crates/sophon-service)), the Mac app is Electron and React ([`desktop/`](desktop/README.md)),
-and the iPhone app is Rust ([`src/`](src)).
+and the phone app (iPhone and Android) is Expo and React Native ([`mobile/`](mobile/README.md)); what the two apps share is
+in [`packages/`](packages).
 
 > **The name.** In *The Three-Body Problem*, a sophon (智子) is a proton unfolded into a supercomputer: a speck of
 > intelligence that is everywhere at once, kept in sync across any distance. Sophon does that for one person: the same
@@ -96,18 +97,22 @@ launch it afterwards.
 *Update to x.y.z* button appears at the bottom of the sidebar; one press downloads it, verifies its checksum, replaces
 the app and restarts it. The cask installs whichever release is newest and leaves updating to the app (`brew upgrade --cask --greedy sophon` does it from Homebrew).
 
-### iOS
+### iPhone and Android
 
-To install from source on your own iPhone, sign in to Xcode (*Settings → Accounts*), plug in the
-iPhone, turn on *Developer Mode* (*Settings → Privacy & Security*), set up the build tools (below) and run
+To install from source on your own iPhone, sign in to Xcode (*Settings → Accounts*), plug in the iPhone, turn on
+*Developer Mode* (*Settings → Privacy & Security*), set up the build tools (below) and run
 
 ```sh
-xcrun devicectl list devices
-SOPHON_DEVICE="<target iPhone UDID>" scripts/ios-device.sh
+cd mobile
+npx expo run:ios --device --configuration Release
 ```
 
-It makes a development certificate and profile, builds and signs Sophon and installs it. The first time, trust your
-Apple ID on the iPhone (*Settings → General → VPN & Device Management*). Free signing lasts 7 days: run it again then.
+Xcode asks for a signing team the first time: pick yours in *Signing & Capabilities* (with a free Apple ID, also give
+the app a bundle identifier of your own there). Then trust your Apple ID on the iPhone (*Settings → General → VPN &
+Device Management*). Free signing lasts 7 days: run it again then.
+
+On Android, install the APK the Android workflow builds (Actions → Android → Run workflow), or `npx expo run:android`
+with the phone plugged in.
 
 **Connect to your Mac.** Open *Settings → Pair a device* in the Mac app you want to reach and scan its QR code with your iPhone. If you run the stable and beta apps side by side, each has its own code. To switch between paired hosts, tap the host name on the phone's home screen and choose one from the bottom sheet.
 
@@ -131,19 +136,22 @@ npm run dist                     # dist/Sophon-<version>-mac-arm64.dmg
 Use a service home of its own while developing: the default one is the installed app's. More in
 [`desktop/README.md`](desktop/README.md).
 
-### The iPhone app
-
-The iPhone app is Rust on the [NSH](https://github.com/longbridge/nsh) UI framework, at the commit `Cargo.toml` pins.
-The `nsh` CLI must come from that commit (a released `nsh` can be older); this script builds it and prints the
-directory of the binary:
+### The phone app
 
 ```sh
-export PATH="$(scripts/install-nsh.sh):$PATH"
-nsh run --target ios             # run in the iOS Simulator
-nsh check                        # cargo check + type check of App.test.tsx
-cargo test --locked              # Rust tests (the service and the phone app)
-nsh test App.test.tsx            # headless UI tests
-nsh package --target ios-simulator --icon assets/app-icon/icon-ios-1024.png
+npm install                      # from the repository root (the npm workspace)
+cd mobile
+npx expo run:ios                 # build and run in the iOS Simulator (`npx expo run:android`: Android)
+npm run typecheck
+```
+
+It talks to a computer through the Mac app's LAN bridge or the relay: `node desktop/e2e/phone-host.mjs` runs one on a
+throwaway home to try it against. More in [`mobile/README.md`](mobile/README.md).
+
+### The service
+
+```sh
+cargo test --workspace --locked  # the service and push
 ```
 
 ### Project layout
@@ -152,11 +160,13 @@ nsh package --target ios-simulator --icon assets/app-icon/icon-ios-1024.png
 |---|---|
 | `crates/sophon-service/` | The host service (the daemon): runs Claude Code and Codex, keeps conversations, works on files, git and terminals |
 | `desktop/` | The Mac app: Electron's main process (`src/main/`, the service, the window, the LAN bridge for phones) and the React UI (`src/renderer/`) |
+| `mobile/` | The phone app (iPhone and Android): Expo, React Native, expo-router; its screens in `src/app/`, features in `src/features/` |
+| `packages/core/` | What both apps share: the service's model and client, the timeline and its folding, the session, the strings in both languages |
+| `packages/bridge/` | The encrypted channel between a phone and a computer (Noise NK), pairing links, reaching a host, sealing |
 | `relay/` | The relay: forwards end-to-end encrypted connections between a phone and a computer; self-hostable |
-| `src/` | The iPhone app: its connection to the service (`src/daemon/`), state (`src/store.rs`) and screens (`src/ui/mobile/`, `src/ui/shared/`) |
-| `App.test.tsx` | Headless UI tests of the iPhone app, run by `nsh test` |
+| `crates/sophon-push/` | Push notifications' shared part (sealing, the gateway's socket), the service's and the relay's |
 | `assets/app-icon/` | The app icon: SVG sources, `build.sh` regenerates every size |
-| `nsh.json` | The version every build takes, and the iPhone app's name, id, icon and URL scheme |
+| `package.json` | The npm workspace, and the version every build takes |
 | `Casks/`, `install.sh`, `scripts/` | Homebrew cask, installer, versioning and release helpers |
 
 ## Release
@@ -165,7 +175,7 @@ Releases are automatic ([auto-release.yml](.github/workflows/auto-release.yml)):
 the app raises the patch version by one (0.2.1, 0.2.2, …) and releases it. Merges made while a release is building
 go out together as the next one. For a minor or major version: Actions → Auto release → Run workflow.
 
-The version is committed to `main` (`nsh.json`, `Cargo.toml`, `Cargo.lock`) before the release is built, so a local
+The version is committed to `main` (`package.json`, the apps' `package.json`, the service's `Cargo.toml`) before the release is built, so a local
 build names itself what was released last and does not offer that release as an update. By hand,
 `scripts/release.sh patch|minor|major|<x.y.z>` opens a pull request that sets the version; merging it releases it.
 
@@ -182,14 +192,17 @@ release has:
 | `latest.json` | Mac apps before 0.2.106 updating to this one |
 
 With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `IOS_PROFILE`, `ASC_APP_ID`,
-`ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds a signed `Sophon.ipa` and uploads it to TestFlight.
+`ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds the phone app's signed `Sophon.ipa`
+([`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)) and uploads it to TestFlight. Android's APK is
+built by hand: Actions → Android → Run workflow.
 
 [CI](.github/workflows/ci.yml) runs on every push and pull request: the Mac app's type check, unit and end-to-end tests,
-the iPhone app's check and UI tests, and the Rust tests.
+the phone app's type check and bundle, the shared packages' tests, and the Rust tests.
 
 ## Acknowledgements
 
 - The Mac app is built with [Electron](https://www.electronjs.org), [React](https://react.dev) and
-  [shadcn/ui](https://ui.shadcn.com); the iPhone app with [NSH](https://github.com/longbridge/nsh).
+  [shadcn/ui](https://ui.shadcn.com); the phone app with [Expo](https://expo.dev),
+  [React Native](https://reactnative.dev) and [Uniwind](https://uniwind.dev).
 - The name comes from Liu Cixin's *The Three-Body Problem*. Sophon is a fan project, not affiliated with the book's
   rights holders.

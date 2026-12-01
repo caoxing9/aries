@@ -1,16 +1,16 @@
-// What the NSH app did for the whole app, in the main process:
+// What the main process does for the whole app:
 //
-// - its own log (`src/applog.rs`): `~/.sophon/sophon.log` (the one before
+// - its own log: `~/.sophon/sophon.log` (the one before
 //   it, `sophon.log.1`), the app's lines at info and above and the page's
 //   errors, keys and tokens blanked; a Sophon opened from the Finder has no
 //   terminal, so without it what went wrong was said to nobody.
-// - keeping the Mac awake while its agents work (`src/awake.rs`): idle
+// - keeping the Mac awake while its agents work: idle
 //   sleep held off, and the display too when asked.
-// - text as it was typed (`src/platform/typing.rs`): no smart quotes,
+// - text as it was typed: no smart quotes,
 //   dashes, full stops or capitals put in by macOS.
-// - reporting an issue (`src/feedback.rs`): filed by Sophon's relay, which
+// - reporting an issue: filed by Sophon's relay, which
 //   holds the token, so no GitHub account is needed.
-// - ⌘Q asks twice (`store::request_quit`): the first press shows a hint.
+// - ⌘Q asks twice: the first press shows a hint.
 
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'

@@ -24,7 +24,7 @@ export interface Trigger {
 }
 
 /**
- * What the text before the caret asks for, as the NSH composer reads it:
+ * What the text before the caret asks for, as the composer reads it:
  * a `/command` the message starts with (no space in it yet), or the
  * `@query` the caret ends (an `@` at the start or after white space).
  */
@@ -211,7 +211,7 @@ export const UPLOAD_LIMIT = 64 * 1024 * 1024
 
 /**
  * The frames of a file: begin (`[op][idLen][id][metaLen u16][meta]`), its
- * bytes in chunks of 128 KiB, end. As `file_frames` in the NSH client.
+ * bytes in chunks of 128 KiB, end.
  */
 export function fileFrames(
   requestId: string,

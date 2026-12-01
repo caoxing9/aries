@@ -226,8 +226,7 @@ export async function listFolders(cwd: string): Promise<string[]> {
 /**
  * Folders whose names start with what `path`'s last part says, in the
  * folder before it (`~/code/so`: those in `~/code` starting with `so`),
- * as absolute paths (`directory_suggestions_request`, as the NSH app's
- * `find_dirs`).
+ * as absolute paths (`directory_suggestions_request`).
  */
 export async function findFolders(path: string): Promise<string[]> {
   const s = session()

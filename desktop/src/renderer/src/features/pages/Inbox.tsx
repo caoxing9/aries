@@ -1,8 +1,7 @@
-// Pull requests, as the NSH app's inbox (`src/ui/shared/github.rs`): the
-// pull requests that involve the user, from this computer's `gh`, in a list
-// with its filters, the one picked beside it with its summary, code and
-// checks, its actions (merge, draft, close) and "Fix with agent" when its
-// checks fail. After monocode's GitHub inbox.
+// Pull requests, the inbox: the pull requests that involve the user, from
+// this computer's `gh`, in a list with its filters, the one picked beside it
+// with its summary, code and checks, its actions (merge, draft, close) and
+// "Fix with agent" when its checks fail. After monocode's GitHub inbox.
 
 import {
   ArrowLeft,

@@ -1,4 +1,4 @@
-// A file tab, as the NSH app's (`ui/desktop/file_pane.rs`): its path, a
+// A file tab: its path, a
 // download and Save over the file in the code editor, saved back through the
 // service (refused when the file changed on disk meanwhile). A picture, a
 // PDF, a video or a sound shows as what it is; anything else that is not

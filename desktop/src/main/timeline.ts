@@ -1,8 +1,7 @@
-// What the conversation needs of this Mac (the NSH app's `file_links.rs`,
-// `agent_pictures.rs`, `sent_pictures.rs` and `follow.rs`): whether the
+// What the conversation needs of this Mac: whether the
 // files a reply names are here, opening one in its own app, a message's
 // pictures from the agents' own records and from those kept when it was
-// sent (`~/.sophon/sent-pictures`, shared with the NSH app), and the
+// sent (`~/.sophon/sent-pictures`, shared with the bridge), and the
 // stamps of the records of conversations that may go on outside Sophon.
 // Local files are shown through `sophon-file://` (previews of pictures,
 // pages and PDFs), not `file://`.
@@ -154,7 +153,7 @@ async function agentPictures(cwd: string, messageId: string, text: string): Prom
 const sentDir = (): string => join(dataDir(), 'sent-pictures')
 const idKey = (id: string): string => id.replace(/[^A-Za-z0-9-]/g, '').slice(0, 80)
 
-/** The same for the same words on every run (FNV-1a, as the NSH app's). */
+/** The same for the same words on every run (FNV-1a). */
 export function textKey(text: string): string {
   let hash = 0xcbf29ce484222325n
   for (const b of Buffer.from(text.trim(), 'utf8')) hash = ((hash ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
@@ -191,7 +190,7 @@ function keepSent(messageId: string, text: string, pictures: string[]): void {
 }
 
 // ---------------------------------------------------------------------------
-// Following conversations that go on outside Sophon (`follow.rs`): the
+// Following conversations that go on outside Sophon: the
 // stamps of their records, the renderer decides.
 
 const paths = new Map<string, { path: string | null; at: number }>()

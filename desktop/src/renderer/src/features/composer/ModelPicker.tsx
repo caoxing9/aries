@@ -1,5 +1,4 @@
-// The composer's model picker, as the NSH app's (`model_picker.rs`, after
-// T3 Code's): a rail of the starred models and of each agent, a search over
+// The composer's model picker, after T3 Code's: a rail of the starred models and of each agent, a search over
 // all of them, the models of the one picked (starred, numbered ⌘1…⌘9, the
 // earlier ones under "Show more"), the model's reasoning levels beside
 // them, and a footer with its speed and other switches. The access mode

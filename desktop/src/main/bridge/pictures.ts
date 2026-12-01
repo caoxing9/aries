@@ -1,9 +1,8 @@
 // The pictures of messages a device sent through the bridge, given back
 // when it asks (`sophon_pictures_request`): the service's history has a
-// message's words alone. As the NSH app keeps them (`src/sent_pictures.rs`,
-// `src/agent_pictures.rs`): under `sent-pictures` in the data folder, a
-// file per message (its id, or its words' hash); failing that, from the
-// agent's own record of the conversation (Claude Code's
+// message's words alone. They are kept under `sent-pictures` in the data
+// folder, a file per message (its id, or its words' hash); failing that,
+// they come from the agent's own record of the conversation (Claude Code's
 // `projects/<folder>/*.jsonl`, Codex's `sessions/**/*.jsonl`).
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'

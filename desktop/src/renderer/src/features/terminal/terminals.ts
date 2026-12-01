@@ -56,7 +56,7 @@ function setList(cwd: string, raw: unknown): void {
         known.title = title
         continue
       }
-      // As the NSH app names them: the service's name ("Terminal"), the shell's title once it gives one.
+      // Named by the service's name ("Terminal"), the shell's title once it gives one.
       next.push({ id, label: typeof t.name === 'string' && t.name ? t.name : 'Terminal', title })
     }
     let active = s.active[cwd]

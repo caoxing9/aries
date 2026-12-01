@@ -33,7 +33,7 @@ const KEY = 'sophon.hosts'
 export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, ready: false }))
 
 /**
- * The computers the earlier phone app (Rust/NSH, the same bundle id) had
+ * The computers the earlier phone app (Rust, the same bundle id) had
  * paired, from its `hosts.json`: kept, so that updating to this app does
  * not ask to pair again.
  */

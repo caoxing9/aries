@@ -1,4 +1,4 @@
-// The right panel's pages of this area (the NSH app's explorer): the
+// The right panel's pages of this area (the explorer): the
 // browser beside the conversation (a reply's links open in it), and the
 // Artifacts page (what the conversation, or its whole project, made); the
 // artifacts shown large, and the question of where links open.

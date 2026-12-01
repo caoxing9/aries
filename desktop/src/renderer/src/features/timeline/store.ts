@@ -335,7 +335,7 @@ export function findPictures(cwd: string, messageId: string | undefined, text: s
 }
 
 // ---------------------------------------------------------------------------
-// Following conversations that go on outside Sophon (`follow.rs`)
+// Following conversations that go on outside Sophon
 
 const EVERY = 2000
 const LATER = 5000

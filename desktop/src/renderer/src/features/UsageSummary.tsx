@@ -1,5 +1,5 @@
-// What is left of each agent's plan this week, at the top right (the NSH
-// app's `usage_summary`, as T3 Code's): "This week left", then each agent
+// What is left of each agent's plan this week, at the top right (as T3
+// Code's): "This week left", then each agent
 // with a reading, its ring and what is left of its weekly limit (else of its
 // 5-hour one). Green while there is plenty, amber under 25%, red under 10%.
 // The chevron opens each one's windows and when they start again; a press

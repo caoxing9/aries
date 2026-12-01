@@ -1,5 +1,5 @@
 // Changed files' diffs one under the other, each under its header (pressed,
-// it folds), as the NSH app's diff view draws a patch: read in one scroll
+// it folds): a patch read in one scroll
 // rather than a file at a time. The explorer's Changes page and a diff tab
 // both show them.
 
@@ -58,7 +58,7 @@ export function DiffFiles({
     return map
   }, [comments])
   return (
-    // In Menlo, the NSH app's code font.
+    // In Menlo, the code font.
     <div className={cn('font-[Menlo,ui-monospace,monospace]', className)}>
       {files.map((f) => {
         const open = !isFolded(f)

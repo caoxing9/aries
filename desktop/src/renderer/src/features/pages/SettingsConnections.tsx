@@ -1,9 +1,9 @@
-// Settings › Connections, as the NSH app's (`src/ui/desktop/settings.rs`):
-// this host (its name and address, the service's version, pairing a device,
-// the relay, updating a service that is not this Mac's own), whether this
-// Mac runs agents of its own, the spaces on this Mac (switch, rename, a
-// monthly limit, remove; a new one), and the devices that reach it
-// (connected and paired, each kept to a folder or not; unpairing all).
+// Settings › Connections: this host (its name and address, the service's
+// version, pairing a device, the relay, updating a service that is not this
+// Mac's own), whether this Mac runs agents of its own, the spaces on this Mac
+// (switch, rename, a monthly limit, remove; a new one), and the devices that
+// reach it (connected and paired, each kept to a folder or not; unpairing
+// all).
 
 import { Activity, Copy, FolderPlus, Link2, Pencil, Trash2, ArrowDown } from 'lucide-react'
 import { useEffect, useState } from 'react'

@@ -1,6 +1,5 @@
-// History, as the NSH app's sessions screen (`src/ui/desktop/history.rs`):
-// every conversation, archived ones included, newest first and searchable;
-// opening an archived one restores it (with its workspace).
+// History: every conversation, archived ones included, newest first and
+// searchable; opening an archived one restores it (with its workspace).
 
 import { History as HistoryIcon } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'

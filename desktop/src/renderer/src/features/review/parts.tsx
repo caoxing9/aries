@@ -1,4 +1,4 @@
-// Small pieces the review's views share, as the NSH app draws them.
+// Small pieces the review's views share.
 
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
@@ -13,7 +13,7 @@ export function Stat({ additions, deletions, className }: { additions: number; d
   )
 }
 
-/** An empty page's message, centered: a glyph on a soft disc, a title and a line under it (`explorer.rs` `empty_state`). */
+/** An empty page's message, centered: a glyph on a soft disc, a title and a line under it. */
 export function EmptyState({ icon, title, detail, children }: { icon: ReactNode; title: string; detail?: string; children?: ReactNode }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-12 text-center">
@@ -35,7 +35,7 @@ export function Spinner({ className }: { className?: string }) {
   )
 }
 
-/** Two choices side by side, the one picked raised (the NSH app's `segmented`). */
+/** Two choices side by side, the one picked raised. */
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <div className="flex h-8 items-center rounded-lg bg-muted p-0.5" role="radiogroup">

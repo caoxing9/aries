@@ -17,7 +17,7 @@ const EMPTY: string[] = []
 /** What a name dialog is open for. */
 type Asking = { op: 'create-file' | 'create-dir'; dir: string } | { op: 'rename'; entry: Entry } | null
 
-/** A row of the tree's menu, as the NSH app's `menu_row`. */
+/** A row of the tree's menu. */
 function MenuItem({ icon, children, onSelect, destructive }: { icon: ReactNode; children: ReactNode; onSelect: () => void; destructive?: boolean }) {
   return (
     <CM.Item
