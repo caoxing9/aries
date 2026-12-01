@@ -4,6 +4,7 @@
 // line, the files it changed or made, its task list, errors and notices,
 // and the live line while the agent works.
 
+import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
@@ -76,14 +77,13 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
   const kept = usePictures((s) => (item.messageId ? s.byMessage[item.messageId] : undefined))
   const pictures = kept ?? item.images ?? []
   const scale = useTextScale()
-  const menu = () =>
-    choose(undefined, [
-      { label: t('Copy'), run: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')) },
-      { label: t('Attach as context'), run: () => onAttach(item.text) },
-      ...(item.messageId
-        ? rewindModes(agent.provider).map((mode) => ({ label: t(REWIND_LABELS[mode]), destructive: true, run: () => void rewind(agent.id, item.messageId!, mode) }))
-        : []),
-    ])
+  // The system's context menu: the bubble lifts out of the conversation with its actions under it, as Messages does.
+  const actions: Record<string, () => void> = {
+    copy: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')),
+    attach: () => onAttach(item.text),
+  }
+  const modes = item.messageId ? rewindModes(agent.provider) : []
+  for (const mode of modes) actions[`rewind:${mode}`] = () => void rewind(agent.id, item.messageId!, mode)
   return (
     <View className="items-end gap-1.5 py-2">
       {pictures.length > 0 && (
@@ -96,11 +96,22 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
         </View>
       )}
       {!!item.text.trim() && (
-        <Pressable onLongPress={menu} delayLongPress={300} className="max-w-[85%] rounded-[18px] bg-bubble px-3.5 py-2.5 active:opacity-80">
-          <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
-            {item.text}
-          </Text>
-        </Pressable>
+        <MenuView
+          shouldOpenOnLongPress
+          style={{ maxWidth: '85%' }}
+          actions={[
+            { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
+            { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
+            ...modes.map((mode) => ({ id: `rewind:${mode}`, title: t(REWIND_LABELS[mode]), image: 'arrow.uturn.backward', attributes: { destructive: true } })),
+          ]}
+          onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
+        >
+          <View className="rounded-[18px] bg-bubble px-3.5 py-2.5">
+            <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
+              {item.text}
+            </Text>
+          </View>
+        </MenuView>
       )}
     </View>
   )
