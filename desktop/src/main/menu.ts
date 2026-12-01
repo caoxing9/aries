@@ -1,0 +1,175 @@
+// The menu bar: Sophon, File, Edit, View, Window, Help. The system's own
+// items use their roles; the app's actions are sent to the renderer as a
+// `menu` message with a command id, and the renderer runs the registry
+// command with that id (`lib/registry.ts`, `features/shell/commands.ts`).
+//
+// The ids sent, and their shortcuts:
+//
+//   settings.open       ⌘,     Sophon › Settings…
+//   workspace.new       ⌘N     File › New Workspace
+//   conversation.new    ⌘T     File › New Conversation
+//   project.add         ⇧⌘O    File › Add Project…
+//   palette.open        ⌘K     View › Command Palette…
+//   sidebar.toggle      ⌘B     View › Toggle Sidebar
+//   navigate.back       ⌘[     View › Back
+//   navigate.forward    ⌘]     View › Forward
+//   diagnostics.copy           Help › Copy Diagnostics
+//   feedback.open              Help › Report an Issue…
+//   app.quit            ⌘Q     Sophon › Quit Sophon (asks twice: the page shows the hint)
+//
+// On macOS a shortcut reaches the page first: a feature that handles the
+// same keys itself (and calls `preventDefault`) keeps them, and the menu's
+// item is not run twice.
+
+import { join } from 'node:path'
+import { app, Menu, type MenuItemConstructorOptions, shell } from 'electron'
+import { onLanguage, t, tf } from './i18n'
+import { serviceHome } from './service'
+import { checkForUpdatesFromMenu, installUpdate, onUpdateState, updateState } from './updates'
+import { mainWindow, sendToRenderer, showMainWindow } from './window'
+
+const REPOSITORY = 'https://github.com/caoxing9/sophon'
+
+/** An item that asks the renderer to run the command `id`. */
+function command(id: string, label: string, accelerator?: string, extra: Partial<MenuItemConstructorOptions> = {}): MenuItemConstructorOptions {
+  return {
+    id,
+    label: t(label),
+    accelerator,
+    click: () => {
+      showMainWindow()
+      sendToRenderer('menu', id)
+    },
+    ...extra,
+  }
+}
+
+function updateItem(): MenuItemConstructorOptions {
+  const state = updateState()
+  if (state.status === 'ready') return { label: tf('Restart to Update to {}', state.version ?? ''), click: () => installUpdate() }
+  if (state.status === 'downloading') return { label: tf('Downloading Sophon {}…', state.version ?? ''), enabled: false }
+  return { label: t('Check for Updates…'), click: () => void checkForUpdatesFromMenu() }
+}
+
+function template(): MenuItemConstructorOptions[] {
+  const mac = process.platform === 'darwin'
+  const name = app.name
+  return [
+    ...(mac
+      ? [
+          {
+            label: name,
+            submenu: [
+              { role: 'about', label: tf('About {}', name) },
+              updateItem(),
+              { type: 'separator' },
+              command('settings.open', 'Settings…', 'CmdOrCtrl+,'),
+              { type: 'separator' },
+              { role: 'services', label: t('Services') },
+              { type: 'separator' },
+              { role: 'hide', label: tf('Hide {}', name) },
+              { role: 'hideOthers', label: t('Hide Others') },
+              { role: 'unhide', label: t('Show All') },
+              { type: 'separator' },
+              {
+                label: tf('Quit {}', name),
+                accelerator: 'CmdOrCtrl+Q',
+                // Asked twice, as Chrome does: the page shows "Press ⌘Q again to quit Sophon".
+                click: () => {
+                  if (mainWindow()) sendToRenderer('menu', 'app.quit')
+                  else app.quit()
+                },
+              },
+            ],
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
+    {
+      label: t('File'),
+      submenu: [
+        command('workspace.new', 'New Workspace', 'CmdOrCtrl+N'),
+        command('conversation.new', 'New Conversation', 'CmdOrCtrl+T'),
+        { type: 'separator' },
+        command('project.add', 'Add Project…', 'Shift+CmdOrCtrl+O'),
+        { type: 'separator' },
+        mac ? { role: 'close', label: t('Close Window') } : { role: 'quit', label: t('Quit') },
+      ],
+    },
+    {
+      label: t('Edit'),
+      submenu: [
+        { role: 'undo', label: t('Undo') },
+        { role: 'redo', label: t('Redo') },
+        { type: 'separator' },
+        { role: 'cut', label: t('Cut') },
+        { role: 'copy', label: t('Copy') },
+        { role: 'paste', label: t('Paste') },
+        { role: 'pasteAndMatchStyle', label: t('Paste and Match Style') },
+        { role: 'delete', label: t('Delete') },
+        { role: 'selectAll', label: t('Select All') },
+        ...(mac
+          ? ([
+              { type: 'separator' },
+              { label: t('Speech'), submenu: [{ role: 'startSpeaking', label: t('Start Speaking') }, { role: 'stopSpeaking', label: t('Stop Speaking') }] },
+            ] satisfies MenuItemConstructorOptions[])
+          : []),
+      ],
+    },
+    {
+      label: t('View'),
+      submenu: [
+        command('palette.open', 'Command Palette…', 'CmdOrCtrl+K'),
+        command('sidebar.toggle', 'Toggle Sidebar', 'CmdOrCtrl+B'),
+        { type: 'separator' },
+        command('navigate.back', 'Back', 'CmdOrCtrl+['),
+        command('navigate.forward', 'Forward', 'CmdOrCtrl+]'),
+        { type: 'separator' },
+        { role: 'resetZoom', label: t('Actual Size') },
+        { role: 'zoomIn', label: t('Zoom In') },
+        { role: 'zoomOut', label: t('Zoom Out') },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: t('Toggle Full Screen') },
+        // Reload and the inspector: in development, or on demand.
+        ...(!app.isPackaged || process.env.SOPHON_DEVTOOLS
+          ? ([{ type: 'separator' }, { role: 'reload', label: t('Reload') }, { role: 'toggleDevTools', label: t('Toggle Developer Tools') }] satisfies MenuItemConstructorOptions[])
+          : []),
+      ],
+    },
+    {
+      role: 'windowMenu',
+      label: t('Window'),
+      submenu: [
+        { role: 'minimize', label: t('Minimize') },
+        { role: 'zoom', label: t('Zoom') },
+        ...(mac
+          ? ([{ type: 'separator' }, { role: 'front', label: t('Bring All to Front') }, { type: 'separator' }, { role: 'window' }] satisfies MenuItemConstructorOptions[])
+          : [{ role: 'close', label: t('Close Window') } satisfies MenuItemConstructorOptions]),
+      ],
+    },
+    {
+      role: 'help',
+      label: t('Help'),
+      submenu: [
+        { label: tf('{} on GitHub', name), click: () => void shell.openExternal(REPOSITORY) },
+        command('feedback.open', 'Report an Issue…'),
+        { type: 'separator' },
+        command('diagnostics.copy', 'Copy Diagnostics'),
+        { label: t('Show Service Log'), click: () => shell.showItemInFolder(join(serviceHome(), 'service.log')) },
+      ],
+    },
+  ]
+}
+
+export function setUpMenu(): void {
+  const build = () => Menu.setApplicationMenu(Menu.buildFromTemplate(template()))
+  build()
+  // In the page's language, built again when it changes.
+  onLanguage(build)
+  // "Check for Updates…" becomes "Restart to Update" and back.
+  let last = updateState().status
+  onUpdateState((state) => {
+    if (state.status === last) return
+    last = state.status
+    build()
+  })
+}

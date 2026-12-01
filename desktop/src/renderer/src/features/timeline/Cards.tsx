@@ -1,0 +1,484 @@
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
+  Copy,
+  ExternalLink,
+  Eye,
+  File,
+  FileDiff,
+  FileText,
+  FolderOpen,
+  Globe,
+  ImageIcon,
+  Layers,
+  LoaderCircle,
+  MoreHorizontal,
+  Play,
+  X,
+} from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { isZh, plural, t, tf } from '@/i18n'
+import type { Item, TodoLine } from '@/lib/timeline'
+import { cn } from '@/lib/utils'
+import { notify } from '@/store/app'
+import { openPanel } from '@/store/layout'
+import { openPathFromConversation } from '@/features/terminal/files'
+import { StatusDot } from '../StatusDot'
+import {
+  counts,
+  describe,
+  type Group,
+  shortCount,
+  summarize,
+  targetShown,
+  tokensIn,
+  turnStart,
+  turnStats,
+  workChanges,
+  workSummary,
+  workTally,
+} from './fold'
+import { openPath, setFold, statPaths, useTimelineUi } from './store'
+import { extOf, fileKind, fileSize, fileUrl, gist, middleCut, nameOf, shortDir } from './text'
+import { Lines, ToolGlyph, toolVerb } from './ToolRow'
+
+const KIND_ICONS: Record<string, typeof File> = {
+  image: ImageIcon,
+  text: FileText,
+  layers: Layers,
+  archive: Archive,
+  play: Play,
+  globe: Globe,
+  file: File,
+}
+
+function KindIcon({ name, size = 14 }: { name: string; size?: number }) {
+  const { icon, tone } = fileKind(name)
+  const Icon = KIND_ICONS[icon] ?? File
+  return <Icon style={{ width: size, height: size, color: tone }} className="shrink-0" />
+}
+
+/**
+ * A turn's work done, one line (the quiet display's, as DSH Go's): what it
+ * did said as a sentence ("Ran 3 commands, edited 2 files, 1 failed"),
+ * the lines its edits added and took out; pressed, its steps show under it.
+ */
+export function WorkLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
+  const [tl] = workTally(items, group.start, group.end)
+  const [summary, added, removed] = workSummary(items, group.start, group.end)
+  let words: string
+  if (tl.calls > 0) {
+    words = describe(summary)
+    if (tl.failed > 0) words += t(', ') + tf('{} failed', tl.failed)
+    if (tl.stopped) words = `${t('Stopped')} · ${words}`
+  } else {
+    const parts = [tl.stopped ? t('Stopped') : t('Completed')]
+    if (tl.messages > 0) parts.push(tl.messages === 1 ? t('1 message') : tf('{} messages', tl.messages))
+    if (tl.failed > 0) parts.push(tf('{} failed', tl.failed))
+    words = parts.join(' · ')
+  }
+  const Icon = tl.failed > 0 ? CircleAlert : CircleCheck
+  return (
+    <button
+      type="button"
+      data-find-skip=""
+      onClick={() => setFold(agentId, group.id, !group.open)}
+      aria-expanded={group.open}
+      className="group/work -ml-2 flex h-7 w-[calc(100%+0.5rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
+    >
+      <Icon className="size-3.5 shrink-0 text-(--fg-faint)" />
+      <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground group-hover/work:text-foreground">{words}</span>
+      <Lines added={added} removed={removed} className="font-sans text-[12px]" />
+      <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-90')} />
+    </button>
+  )
+}
+
+/** A run of three calls or more, one line: the first kind's glyph, what they did, how many failed. */
+export function GroupLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
+  const summary = summarize(items.slice(group.start, group.end))
+  const first = counts(summary)[0]?.[0] ?? ''
+  return (
+    <button
+      type="button"
+      data-find-skip=""
+      onClick={() => setFold(agentId, group.id, !group.open)}
+      aria-expanded={group.open}
+      className="group/run -mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
+    >
+      <ToolGlyph kind={first} />
+      <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground group-hover/run:text-foreground">{describe(summary)}</span>
+      <ChevronDown className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-180')} />
+      <span className="flex-1" />
+      {summary.failed > 0 && (
+        <span className="flex shrink-0 items-center gap-1 text-(--fg-faint)">
+          <X className="size-3.5" />
+          <span className="mt-px text-[11px]">{summary.failed}</span>
+        </span>
+      )}
+      {summary.running > 0 && <StatusDot status="running" />}
+    </button>
+  )
+}
+
+/** How many files a turn's card lists before "N more". */
+const CHANGES_SHOWN = 5
+
+function Counts({ added, removed }: { added: number; removed: number }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+      {added > 0 && <span className="text-(--ok)">+{added}</span>}
+      {removed > 0 && <span className="text-(--danger)">-{removed}</span>}
+    </span>
+  )
+}
+
+/** What a finished turn changed, under its reply: each file with the lines it gained and lost; the changes a press away. */
+export function ChangesCard({ items, start, end }: { items: Item[]; start: number; end: number }) {
+  const list = workChanges(items.slice(start, end))
+  const added = list.reduce((a, f) => a + f.added, 0)
+  const removed = list.reduce((a, f) => a + f.removed, 0)
+  return (
+    <div data-find-skip="" className="mb-1 flex flex-col gap-0.5 rounded-2xl bg-background px-3 py-2 shadow-sm ring-1 ring-black/[0.03] select-none dark:ring-white/5">
+      <div className="flex h-7 items-center gap-2">
+        <FileDiff className="size-[15px] text-muted-foreground" />
+        <span className="text-[12px] font-semibold text-foreground">{plural(list.length, 'Changed 1 file', 'Changed {} files')}</span>
+        <span className="flex-1" />
+        <Counts added={added} removed={removed} />
+      </div>
+      {list.slice(0, CHANGES_SHOWN).map((f) => {
+        const pressable = f.path.startsWith('/') || f.path.startsWith('~/')
+        return (
+          <button
+            key={f.path}
+            type="button"
+            onClick={() => pressable && openPath(f.path)}
+            className={cn('-mx-1 flex h-[26px] min-w-0 items-center gap-2 rounded-md px-1 text-left', pressable && 'hover:bg-(--hl)')}
+          >
+            <FileText className="size-3.5 shrink-0 text-(--fg-faint)" />
+            <span className="max-w-[60%] shrink truncate text-[12px] text-foreground">{nameOf(f.path)}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-(--fg-faint)">{shortDir(f.path)}</span>
+            <Counts added={f.added} removed={f.removed} />
+          </button>
+        )
+      })}
+      {list.length > CHANGES_SHOWN && (
+        <span className="flex h-[22px] items-center px-1 text-[11px] text-(--fg-faint)">{tf('{} more', list.length - CHANGES_SHOWN)}</span>
+      )}
+      <button
+        type="button"
+        onClick={() => openPanel('changes', 'right')}
+        className="flex h-7 items-center gap-1 self-start text-[12px] font-medium text-primary hover:opacity-70"
+      >
+        {t('View changes')}
+        <ChevronRight className="size-[13px]" />
+      </button>
+    </div>
+  )
+}
+
+/** What a made file's menu offers: preview it here, open it, show it in the Finder, copy its path. */
+function FileMenuItems({ path, Item: MenuItem, Separator }: { path: string; Item: typeof DropdownMenuItem; Separator: typeof DropdownMenuSeparator }) {
+  return (
+    <>
+      <MenuItem onSelect={() => openPathFromConversation(path)}>
+        <Eye />
+        {t('Preview in Sophon')}
+      </MenuItem>
+      <MenuItem onSelect={() => openPath(path)}>
+        <ExternalLink />
+        {t('Open')}
+      </MenuItem>
+      <MenuItem onSelect={() => openPath(path, true)}>
+        <FolderOpen />
+        {t('Show in Finder')}
+      </MenuItem>
+      <Separator />
+      <MenuItem
+        onSelect={() => {
+          void navigator.clipboard.writeText(path)
+          notify(t('Copied'))
+        }}
+      >
+        <Copy />
+        {t('Copy path')}
+      </MenuItem>
+    </>
+  )
+}
+
+function FileMenu({ path }: { path: string }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={t('More')} className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)">
+          <MoreHorizontal className="size-[15px]" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[200px]">
+        <FileMenuItems path={path} Item={DropdownMenuItem} Separator={DropdownMenuSeparator} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** A file a preview can show: a picture, a web page. */
+const showsItself = (path: string) => {
+  const name = nameOf(path)
+  return fileKind(name).icon === 'image' || ['html', 'htm'].includes(extOf(name))
+}
+
+/** A made file as a small card (Claude's): its kind in a badge, its name, its size; a press opens it, its menu on a right click. */
+function FileCard({ path }: { path: string }) {
+  const name = nameOf(path)
+  const ext = extOf(name).toUpperCase()
+  const size = useTimelineUi((s) => (s.stats[path]?.exists && !s.stats[path]?.dir ? s.stats[path].size : undefined))
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={name}
+          onClick={() => openPath(path)}
+          className="flex h-10 max-w-[320px] items-center gap-2 rounded-lg border bg-background pr-3 pl-1.5 shadow-sm hover:bg-(--hl)"
+        >
+          {!ext || ext.length > 4 ? (
+            <span className="flex h-[22px] w-8 items-center justify-center">
+              <KindIcon name={name} />
+            </span>
+          ) : (
+            <span className="flex h-[22px] min-w-8 items-center justify-center rounded-sm border px-[5px] text-[11px] font-medium text-muted-foreground">
+              {ext}
+            </span>
+          )}
+          <span className="min-w-0 shrink truncate text-[12px] text-foreground">{middleCut(name, 24)}</span>
+          {size !== undefined && <span className="shrink-0 text-[11px] text-(--fg-faint)">{fileSize(size)}</span>}
+        </button>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="min-w-[200px]">
+        <FileMenuItems path={path} Item={ContextMenuItem as unknown as typeof DropdownMenuItem} Separator={ContextMenuSeparator as unknown as typeof DropdownMenuSeparator} />
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+/** How tall a made file's preview is on its card. */
+const PREVIEW_H = 200
+
+/** One made file that shows itself: the file large over its name, kind and folder, Open and "⋯". */
+function MadePreview({ path }: { path: string }) {
+  const name = nameOf(path)
+  const { word } = fileKind(name)
+  const dir = shortDir(path)
+  const ext = extOf(name)
+  return (
+    <div className="max-w-[520px] overflow-hidden rounded-xl border bg-background">
+      <button
+        type="button"
+        aria-label={name}
+        onClick={() => openPath(path)}
+        className="relative flex w-full items-center justify-center overflow-hidden bg-secondary hover:opacity-[0.72]"
+        style={{ height: PREVIEW_H }}
+      >
+        {fileKind(name).icon === 'image' ? (
+          <img src={fileUrl(path)} alt="" className="size-full object-cover" />
+        ) : ext === 'html' || ext === 'htm' ? (
+          // The page itself, still: no scripts, nothing to press in it.
+          <iframe
+            title={name}
+            src={fileUrl(path)}
+            sandbox=""
+            tabIndex={-1}
+            className="pointer-events-none absolute inset-y-0 left-0 h-full w-[calc(100%+16px)] border-0 bg-white"
+          />
+        ) : (
+          <span className="flex size-16 items-center justify-center rounded-2xl border bg-background">
+            <KindIcon name={name} size={30} />
+          </span>
+        )}
+      </button>
+      <div className="flex items-center gap-2 border-t px-3 py-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-[14px] font-medium text-foreground">{name}</span>
+          <span className="truncate text-[11px] text-(--fg-faint)">{dir ? `${word} · ${dir}` : word}</span>
+        </div>
+        <Button variant="secondary" size="sm" onClick={() => openPath(path)}>
+          {t('Open')}
+        </Button>
+        <FileMenu path={path} />
+      </div>
+    </div>
+  )
+}
+
+/** How many made files show large before "All N files". */
+const MADE_SHOWN = 4
+
+/** The files a turn made, as Claude's: one that shows itself large on a card of its own, any other a small card in a wrapping row. */
+export function MadeCards({ paths }: { paths: string[] }) {
+  const [all, setAll] = useState(false)
+  useEffect(() => statPaths(paths.filter((p) => p.startsWith('/'))), [paths])
+  const stats = useTimelineUi((s) => s.stats)
+  const large = paths.filter((p) => p.startsWith('/') && showsItself(p) && stats[p]?.exists !== false)
+  const small = paths.filter((p) => !large.includes(p))
+  const shown = all ? large.length : MADE_SHOWN
+  return (
+    <div data-find-skip="" className="my-1 mb-1 flex flex-col gap-2 select-none">
+      {small.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {small.map((p) => (
+            <FileCard key={p} path={p} />
+          ))}
+        </div>
+      )}
+      {large.slice(0, shown).map((p) => (
+        <MadePreview key={p} path={p} />
+      ))}
+      {large.length > shown && (
+        <button type="button" onClick={() => setAll(true)} className="flex h-7 items-center gap-1 self-start text-[12px] font-medium text-primary hover:opacity-70">
+          {tf('All {} files', large.length)}
+          <ChevronDown className="size-[13px]" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** The agent's task list, as Claude Code shows it: done ticked in a filled circle, the one under way turning while the agent works. */
+export function TodoCard({ lines, running }: { lines: TodoLine[]; running: boolean }) {
+  return (
+    <div className="my-1 flex flex-col gap-0.5 rounded-xl border px-3 py-2">
+      {lines.map((l, i) => (
+        <div key={i} className="flex min-h-7 items-center gap-2">
+          {l.done ? (
+            <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted-foreground">
+              <Check className="size-2.5 text-background" strokeWidth={3} />
+            </span>
+          ) : l.doing && running ? (
+            <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" />
+          ) : l.doing ? (
+            <CircleDot className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <CircleDashed className="size-4 shrink-0 text-(--fg-faint)" />
+          )}
+          <span className={cn('flex-1 text-[14px] leading-[22px]', l.done || l.doing ? 'text-foreground' : 'text-muted-foreground')}>{l.text}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** How many steps the turn's trace lists before "N more". */
+const TRACE_SHOWN = 60
+
+/** The trace of the turn the reply at `reply` ends (DSH Go's 本轮轨迹): how long, its steps, each step in turn. */
+function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
+  const start = turnStart(items, reply)
+  const began = start > 0 && items[start - 1]?.kind === 'user' ? Date.parse((items[start - 1] as { at?: string }).at ?? '') : NaN
+  const [tl] = workTally(items, start, reply)
+  let written = 0
+  const kinds: [string, string, number][] = []
+  const steps: { kind: string; verb: string; what: string; when: string }[] = []
+  const first = (text: string) => gist(text, false, 90)
+  for (let i = start; i <= reply; i++) {
+    const item = items[i]
+    if (!item) continue
+    if (item.kind === 'reasoning') {
+      written += tokensIn(item.text)
+      steps.push({ kind: 'thinking', verb: t('Thinking'), what: first(item.text), when: '' })
+    } else if (item.kind === 'assistant') {
+      written += tokensIn(item.text)
+      const to = Date.parse(item.at ?? '')
+      const s = Number.isFinite(began) && Number.isFinite(to) && to >= began ? Math.floor((to - began) / 1000) : -1
+      steps.push({ kind: 'said', verb: i === reply ? t('Replied') : t('Said'), what: first(item.text), when: s >= 0 ? `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '' })
+    } else if (item.kind === 'tool') {
+      const verb = toolVerb(item.detailType, item.name)
+      const had = kinds.find((k) => k[0] === item.detailType)
+      if (had) had[2]++
+      else kinds.push([item.detailType, verb, 1])
+      steps.push({ kind: item.detailType, verb, what: targetShown(item.detailType, item.summary), when: '' })
+    } else if (item.kind === 'error') steps.push({ kind: 'failed', verb: t('Failed'), what: '', when: '' })
+  }
+  const timed = steps.some((s) => s.when)
+  return (
+    <div className="flex w-[380px] flex-col gap-2 p-1">
+      <div className="flex items-center gap-2">
+        <span className="text-[12px] font-semibold text-foreground">{t('This turn')}</span>
+        <span className="flex-1" />
+        <span className="text-[11px] text-muted-foreground">{turnStats(items, reply, isZh())}</span>
+        {written > 0 && <span className="font-mono text-[11px] text-(--fg-faint)">↓{shortCount(written)}</span>}
+      </div>
+      {(kinds.length > 0 || tl.failed > 0) && (
+        <div className="flex flex-wrap gap-1.5">
+          {kinds.map(([kind, verb, n]) => (
+            <span key={kind} className="flex h-[22px] items-center gap-1 rounded-full bg-secondary px-2 text-[11px] text-muted-foreground">
+              <ToolGlyph kind={kind} size={14} />
+              {verb} ×{n}
+            </span>
+          ))}
+          {tl.failed > 0 && <span className="flex h-[22px] items-center text-[11px] text-(--fg-faint)">{tf('{} failed', tl.failed)}</span>}
+        </div>
+      )}
+      <div className="h-px bg-border" />
+      <div className="scroll-thin flex max-h-80 flex-col gap-px overflow-y-auto">
+        {steps.slice(0, TRACE_SHOWN).map((s, i) => (
+          <div key={i} className="flex h-6 min-w-0 items-center gap-2">
+            {timed && <span className="w-10 shrink-0 font-mono text-[11px] text-(--fg-faint) tabular-nums">{s.when}</span>}
+            <ToolGlyph kind={s.kind} size={16} />
+            <span className="shrink-0 text-[11px] text-muted-foreground">{s.verb}</span>
+            <span className={cn('min-w-0 flex-1 truncate text-[11px] text-(--fg-faint)', ['shell', 'read', 'edit', 'write'].includes(s.kind) && 'font-mono')}>
+              {s.what}
+            </span>
+          </div>
+        ))}
+        {steps.length > TRACE_SHOWN && (
+          <span className="text-[11px] text-(--fg-faint)" style={{ paddingLeft: timed ? 48 : 0 }}>
+            {tf('{} more', steps.length - TRACE_SHOWN)}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** What the turn took, at the reply's foot (the stream display's): pressed, the turn's trace. */
+export function TurnStats({ items, reply }: { items: Item[]; reply: number }) {
+  const stats = turnStats(items, reply, isZh())
+  if (!stats) return null
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className="-mr-1.5 flex h-[22px] items-center gap-[3px] rounded-md px-1.5 hover:bg-(--hl) data-[state=open]:bg-(--hl)">
+          <span className="text-[11px] text-(--fg-faint)">{stats}</span>
+          <ChevronDown className="size-[11px] text-(--fg-faint)" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-auto p-2">
+        <TurnTrace items={items} reply={reply} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+

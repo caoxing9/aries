@@ -1,0 +1,229 @@
+import { describe, expect, it } from 'vitest'
+import {
+  applyPick,
+  backgroundOf,
+  commandOf,
+  commandsOf,
+  cycle,
+  enqueue,
+  FILE_BEGIN,
+  FILE_CHUNK,
+  FILE_END,
+  fileFrames,
+  filterCommands,
+  matchOffsets,
+  moveEarlier,
+  onlyPictureNames,
+  type Queued,
+  relativeTo,
+  removeQueued,
+  rewindModes,
+  sortSubagents,
+  subagentOf,
+  suggestionsOf,
+  takeNext,
+  textToSend,
+  triggerAt,
+  upsertSubagent,
+} from './lib'
+
+describe('triggers', () => {
+  it('reads a slash command only at the start, before any space', () => {
+    expect(triggerAt('/com', 4)).toEqual({ kind: 'slash', query: 'com', from: 0, to: 4 })
+    expect(triggerAt('/', 1)).toEqual({ kind: 'slash', query: '', from: 0, to: 1 })
+    expect(triggerAt('/compact now', 12)).toBeNull()
+    expect(triggerAt('say /com', 8)).toBeNull()
+  })
+
+  it('reads the @ query the caret ends', () => {
+    expect(triggerAt('look at @src/ma', 15)).toEqual({ kind: 'mention', query: 'src/ma', from: 8, to: 15 })
+    expect(triggerAt('@', 1)).toEqual({ kind: 'mention', query: '', from: 0, to: 1 })
+    // The caret in the middle: what is before it counts.
+    expect(triggerAt('see @REA and more', 8)).toEqual({ kind: 'mention', query: 'REA', from: 4, to: 8 })
+    // An address is not a mention.
+    expect(triggerAt('mail me@example.com', 19)).toBeNull()
+    expect(triggerAt('@done ', 6)).toBeNull()
+  })
+
+  it('puts what was chosen in place of the query, a space after it', () => {
+    const slash = triggerAt('/com', 4)!
+    expect(applyPick('/com', slash, 'compact')).toEqual({ text: '/compact ', caret: 9 })
+    const mention = triggerAt('read @REA please', 9)!
+    expect(applyPick('read @REA please', mention, 'README.md')).toEqual({ text: 'read @README.md please', caret: 16 })
+    const folder = triggerAt('@sr', 3)!
+    expect(applyPick('@sr', folder, 'src/')).toEqual({ text: '@src/ ', caret: 6 })
+  })
+})
+
+describe('commands', () => {
+  const list = commandsOf({
+    commands: [
+      { name: 'compact', description: 'Compact the context' },
+      { name: '/context', description: 'Show context', argumentHint: '[detail]' },
+      { name: 'vim' },
+      { name: 'frontend-design:frontend-design', kind: 'skill' },
+      { description: 'no name' },
+    ],
+  })
+
+  it('reads them leniently', () => {
+    expect(list.map((c) => c.name)).toEqual(['compact', 'context', 'vim', 'frontend-design:frontend-design'])
+    expect(list[1].hint).toBe('[detail]')
+    expect(list[3].skill).toBe(true)
+  })
+
+  it('filters by prefix first, then by what they contain, and hides those with no place here', () => {
+    expect(filterCommands(list, 'co').map((c) => c.name)).toEqual(['compact', 'context'])
+    expect(filterCommands(list, 'design').map((c) => c.name)).toEqual(['frontend-design:frontend-design'])
+    expect(filterCommands(list, '').map((c) => c.name)).not.toContain('vim')
+  })
+
+  it('knows a message that is a command alone', () => {
+    expect(commandOf(' /Clear ')).toBe('clear')
+    expect(commandOf('/clear the cache')).toBeNull()
+    expect(commandOf('clear')).toBeNull()
+  })
+})
+
+describe('suggestions', () => {
+  it('reads entries, else an older service’s directories', () => {
+    expect(suggestionsOf({ entries: [{ path: '/p/a', kind: 'directory' }, { path: '/p/b.ts', kind: 'file' }] })).toEqual([
+      { path: '/p/a', directory: true },
+      { path: '/p/b.ts', directory: false },
+    ])
+    expect(suggestionsOf({ entries: [], directories: ['/p/x'] })).toEqual([{ path: '/p/x', directory: true }])
+  })
+
+  it('makes paths relative to the project', () => {
+    expect(relativeTo('/Users/me/p/src/a.ts', '/Users/me/p')).toBe('src/a.ts')
+    expect(relativeTo('/Users/me/p/src/a.ts', '/Users/me/p/')).toBe('src/a.ts')
+    expect(relativeTo('/Users/me/pp/a.ts', '/Users/me/p')).toBe('/Users/me/pp/a.ts')
+  })
+})
+
+describe('the queue', () => {
+  const q = (id: string): Queued => ({ id, text: id, images: [], attachments: [] })
+
+  it('sends in order, one at a time', () => {
+    let list = enqueue(undefined, q('a'))
+    list = enqueue(list, q('b'))
+    list = enqueue(list, q('c'))
+    const [next, rest] = takeNext(list)
+    expect(next?.id).toBe('a')
+    expect(rest.map((x) => x.id)).toEqual(['b', 'c'])
+    expect(takeNext([])).toEqual([undefined, []])
+  })
+
+  it('removes and reorders', () => {
+    const list = [q('a'), q('b'), q('c')]
+    expect(removeQueued(list, 'b').map((x) => x.id)).toEqual(['a', 'c'])
+    expect(moveEarlier(list, 'c').map((x) => x.id)).toEqual(['a', 'c', 'b'])
+    expect(moveEarlier(list, 'a').map((x) => x.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('names pictures sent alone, for the service wants some text', () => {
+    const img = { name: 'image.png', mime: 'image/png', data: 'AA' }
+    expect(textToSend('  hi  ', [img])).toBe('hi')
+    expect(textToSend('', [img, { ...img, name: 'b.png' }])).toBe('[image.png] [b.png]')
+    expect(textToSend('', [])).toBe('')
+    expect(onlyPictureNames('[image.png] [b.png]', ['image.png', 'b.png'])).toBe(true)
+    expect(onlyPictureNames('look [image.png]', ['image.png'])).toBe(false)
+  })
+})
+
+describe('uploads', () => {
+  it('frames a file as begin, chunks and end under the request id', () => {
+    const bytes = new Uint8Array(300 * 1024).map((_, i) => i % 251)
+    const frames = fileFrames('req-1', 'a.bin', 'application/octet-stream', '1970-01-01T00:00:00.000Z', bytes)
+    // 300 KiB: three chunks of at most 128 KiB.
+    expect(frames.map((f) => f[0])).toEqual([FILE_BEGIN, FILE_CHUNK, FILE_CHUNK, FILE_CHUNK, FILE_END])
+    for (const f of frames) {
+      expect(f[1]).toBe(5)
+      expect(new TextDecoder().decode(f.subarray(2, 7))).toBe('req-1')
+    }
+    const begin = frames[0]
+    const metaLen = (begin[7] << 8) | begin[8]
+    const meta = JSON.parse(new TextDecoder().decode(begin.subarray(9, 9 + metaLen)))
+    expect(meta).toEqual({
+      mime: 'application/octet-stream',
+      size: bytes.length,
+      encoding: 'binary',
+      modifiedAt: '1970-01-01T00:00:00.000Z',
+      fileName: 'a.bin',
+    })
+    const body = frames.slice(1, -1).map((f) => f.subarray(7))
+    expect(body.reduce((n, b) => n + b.length, 0)).toBe(bytes.length)
+    expect(body[1][0]).toBe(bytes[128 * 1024])
+    expect(frames[4].length).toBe(7)
+  })
+})
+
+describe('sub-agents and background work', () => {
+  it('reads a sub-agent with its fallbacks', () => {
+    expect(subagentOf({ id: 't1', parentAgentId: 'p', description: 'Survey', status: 'running', stopToken: 'k' })).toEqual({
+      id: 't1',
+      parentId: 'p',
+      title: 'Survey',
+      subtitle: 'Survey',
+      status: 'running',
+      stopToken: 'k',
+    })
+    expect(subagentOf({})).toBeNull()
+  })
+
+  it('updates one in place and shows running ones first', () => {
+    const a = subagentOf({ id: 'a', status: 'completed' })!
+    const b = subagentOf({ id: 'b', status: 'running' })!
+    let list = upsertSubagent([a], b)
+    list = upsertSubagent(list, { ...a, status: 'failed' })
+    expect(list.map((s) => [s.id, s.status])).toEqual([
+      ['a', 'failed'],
+      ['b', 'running'],
+    ])
+    expect(sortSubagents(list).map((s) => s.id)).toEqual(['b', 'a'])
+  })
+
+  it('reads background work, stoppable or not', () => {
+    expect(
+      backgroundOf({
+        items: [
+          { id: '1', kind: 'shell', description: ' Dev server ', canStop: true, stopToken: '1' },
+          { id: '2', canStop: false, stopToken: '2' },
+        ],
+      }),
+    ).toEqual([
+      { id: '1', kind: 'shell', label: 'Dev server', stopToken: '1' },
+      { id: '2', kind: '', label: '', stopToken: undefined },
+    ])
+  })
+})
+
+describe('rewind and find', () => {
+  it('offers what each provider can go back in', () => {
+    expect(rewindModes('claude')).toEqual(['conversation', 'files', 'both'])
+    expect(rewindModes('codex')).toEqual(['conversation'])
+    expect(rewindModes('gemini')).toEqual([])
+  })
+
+  it('finds every match in any case and cycles through them', () => {
+    expect(matchOffsets('Readme and README', 'readme')).toEqual([0, 11])
+    expect(matchOffsets('aaaa', 'aa')).toEqual([0, 2])
+    expect(matchOffsets('abc', '')).toEqual([])
+    expect(cycle(2, 3, 1)).toBe(0)
+    expect(cycle(0, 3, -1)).toBe(2)
+    expect(cycle(0, 0, 1)).toBe(0)
+  })
+})
+
+describe('lists rendered by id hold each id once', () => {
+  it('keeps the first place and the last word', async () => {
+    const { uniqueBy, enqueue, backgroundOf, suggestionsOf } = await import('./lib')
+    expect(uniqueBy([{ id: 'a', v: 1 }, { id: 'b', v: 1 }, { id: 'a', v: 2 }], (x) => x.id)).toEqual([{ id: 'a', v: 2 }, { id: 'b', v: 1 }])
+    const q = { id: 'e855d507-b662-4fe8-8e5e-a302d3914b96', text: 'hi', images: [], attachments: [] }
+    expect(enqueue(enqueue([], q), q)).toHaveLength(1)
+    expect(backgroundOf({ items: [{ id: 'w1', description: 'one' }, { id: 'w1', description: 'one, again' }] })).toEqual([
+      { id: 'w1', kind: '', label: 'one, again', stopToken: undefined },
+    ])
+    expect(suggestionsOf({ entries: [{ path: '/p/a.md', kind: 'file' }, { path: '/p/a.md', kind: 'file' }] })).toHaveLength(1)
+  })
+})

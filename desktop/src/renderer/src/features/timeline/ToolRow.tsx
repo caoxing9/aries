@@ -1,0 +1,388 @@
+import {
+  ArrowUpRight,
+  Bot,
+  Brain,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  CircleX,
+  Copy,
+  FileText,
+  Globe,
+  ListTodo,
+  LoaderCircle,
+  MessageSquare,
+  Pencil,
+  Search,
+  SquareTerminal,
+  Wrench,
+  X,
+} from 'lucide-react'
+import { memo, useContext, useEffect, useRef, useState } from 'react'
+import { t, tf } from '@/i18n'
+import type { Item } from '@/lib/timeline'
+import { cn } from '@/lib/utils'
+import { notify } from '@/store/app'
+import { openPathFromConversation } from '@/features/terminal/files'
+import { TimelineActionsContext } from '../conversation/MessageActions'
+import { openSubagent, useConversation } from '../conversation/store'
+import { linesOf, targetShown } from './fold'
+import { toggleTool, useTimelineUi } from './store'
+
+type Tool = Extract<Item, { kind: 'tool' }>
+type Json = Record<string, unknown>
+
+const ICONS: Record<string, typeof Wrench> = {
+  shell: SquareTerminal,
+  read: FileText,
+  edit: Pencil,
+  write: Pencil,
+  search: Search,
+  fetch: Globe,
+  sub_agent: Bot,
+  plan: ListTodo,
+  thinking: Brain,
+  said: MessageSquare,
+}
+
+/** A call's glyph: the desktop's plain line icons, as Claude's. */
+export function ToolGlyph({ kind, name = '', size = 22 }: { kind: string; name?: string; size?: number }) {
+  const Icon = ICONS[kind] ?? (name.toLowerCase().includes('todo') ? ListTodo : Wrench)
+  return (
+    <span className="flex shrink-0 items-center justify-center text-muted-foreground" style={{ width: size, height: size }}>
+      <Icon style={{ width: size * 0.68, height: size * 0.68 }} strokeWidth={1.75} />
+    </span>
+  )
+}
+
+/** What a call does, as a verb for its row ("Run", "Read file"…): a tool of no kind known by its own name. */
+export function toolVerb(kind: string, name: string): string {
+  switch (kind) {
+    case 'shell':
+      return t('Run')
+    case 'read':
+      return t('Read file')
+    case 'edit':
+      return t('Edit file')
+    case 'write':
+      return t('Write file')
+    case 'search':
+      return t('Search')
+    case 'fetch':
+      return t('Open page')
+    case 'sub_agent':
+      return t('Subagent')
+    case 'plan':
+      return t('Update plan')
+    default:
+      if (name.toLowerCase().includes('todo')) return t('Update plan')
+      return name.split('__').pop() || name
+  }
+}
+
+/** Whether a call has anything to show beyond its row. */
+export function hasBody(tool: Tool): boolean {
+  return tool.error !== undefined || Object.entries(tool.detail).some(([k, v]) => k !== 'type' && v !== null && v !== undefined)
+}
+
+/** Long outputs are cut here: the agent has the whole of it. */
+const MAX_CHARS = 20_000
+const clip = (s: string) => (s.length <= MAX_CHARS ? s : `${s.slice(0, MAX_CHARS)}\n…`)
+
+const str = (d: Json, k: string): string | undefined => (typeof d[k] === 'string' && d[k] ? (d[k] as string) : undefined)
+
+/** A part of a call's detail on a panel of its own: its title and a copy button over what it holds, scrolling past `maxH`. */
+function Panel({ title, copy, maxH, children }: { title: string; copy?: string; maxH: number; children: React.ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-lg border bg-secondary">
+      <div className="flex h-[26px] items-center border-b pr-1 pl-3 select-none">
+        <span className="flex-1 text-[11px] font-semibold text-muted-foreground">{title}</span>
+        {copy !== undefined && (
+          <button
+            type="button"
+            aria-label={t('Copy')}
+            title={t('Copy')}
+            onClick={() => {
+              void navigator.clipboard.writeText(copy)
+              notify(t('Copied'))
+            }}
+            className="flex size-[22px] items-center justify-center rounded-md text-(--fg-faint) hover:bg-(--hl)"
+          >
+            <Copy className="size-3" />
+          </button>
+        )}
+      </div>
+      <div className="scroll-thin overflow-auto" style={{ maxHeight: maxH }}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function Code({ title, text, maxH }: { title: string; text: string; maxH: number }) {
+  const s = clip(text)
+  return (
+    <Panel title={title} copy={s} maxH={maxH}>
+      <pre className="selectable px-3 py-2 font-mono text-[12.5px] leading-[18px] whitespace-pre-wrap break-words text-foreground">{s}</pre>
+    </Panel>
+  )
+}
+
+function DiffBlock({ lines }: { lines: string[] }) {
+  let chars = 0
+  const shown: string[] = []
+  let cut = false
+  for (const line of lines) {
+    chars += line.length
+    if (chars > MAX_CHARS) {
+      cut = true
+      break
+    }
+    shown.push(line)
+  }
+  return (
+    <Panel title={t('Changes')} maxH={320}>
+      <div className="selectable py-1 font-mono text-[12.5px] leading-[18px]">
+        {shown.map((line, i) => {
+          const add = line.startsWith('+') && !line.startsWith('+++')
+          const del = line.startsWith('-') && !line.startsWith('---')
+          return (
+            <div
+              key={i}
+              className={cn(
+                'px-3 whitespace-pre-wrap break-words',
+                add && 'bg-(--ok)/12 text-(--ok)',
+                del && 'bg-(--danger)/12 text-(--danger)',
+                line.startsWith('@@') && 'text-muted-foreground',
+              )}
+            >
+              {line || ' '}
+            </div>
+          )
+        })}
+        {cut && <div className="px-3 text-muted-foreground">…</div>}
+      </div>
+    </Panel>
+  )
+}
+
+function PathRow({ icon: Icon, path }: { icon: typeof Wrench; path: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">{path}</span>
+    </div>
+  )
+}
+
+const Label = ({ children }: { children: React.ReactNode }) => (
+  <div className="mt-0.5 text-[11px] font-semibold text-muted-foreground">{children}</div>
+)
+
+/** A sub-agent's call: its conversation a press away, when it is one of the agent's. */
+function SubAgentLink({ tool }: { tool: Tool }) {
+  const ctx = useContext(TimelineActionsContext)
+  const known = useConversation((s) => (ctx ? s.subagents[ctx.agentId]?.some((x) => x.id === tool.callId) : false))
+  if (!ctx || ctx.readOnly || !known) return null
+  return (
+    <button
+      type="button"
+      onClick={() => openSubagent(ctx.agentId, tool.callId)}
+      className="flex h-6 items-center gap-1 self-start rounded-md px-2 text-[12px] text-primary hover:bg-primary/10"
+    >
+      {t('Open conversation')}
+      <ArrowUpRight className="size-3.5" />
+    </button>
+  )
+}
+
+const lines = (s: string | undefined, sign: string): string[] => (s ? s.split('\n').map((l) => `${sign}${l}`) : [])
+
+/** A call's detail, laid out by what the call was (`tool_detail.rs`). */
+export function ToolBody({ tool }: { tool: Tool }) {
+  const d = tool.detail
+  const parts: React.ReactNode[] = []
+  switch (tool.detailType) {
+    case 'shell': {
+      const cmd = str(d, 'command')
+      const out = str(d, 'output')
+      if (cmd) parts.push(<Code key="c" title={t('Command')} text={`$ ${cmd}`} maxH={160} />)
+      if (out) parts.push(<Code key="o" title={t('Output')} text={out} maxH={320} />)
+      const code = typeof d.exitCode === 'number' ? d.exitCode : 0
+      if (code !== 0)
+        parts.push(
+          <span key="x" className="self-start rounded-md bg-(--danger)/10 px-2 py-0.5 text-[11px] font-semibold text-(--danger)">
+            {tf('Exit code {}', code)}
+          </span>,
+        )
+      break
+    }
+    case 'read':
+    case 'write': {
+      const path = str(d, 'filePath')
+      const content = str(d, 'content')
+      if (path) parts.push(<PathRow key="p" icon={FileText} path={path} />)
+      if (content) parts.push(<Code key="c" title={t('Content')} text={content} maxH={240} />)
+      break
+    }
+    case 'edit': {
+      const path = str(d, 'filePath')
+      if (path) parts.push(<PathRow key="p" icon={Pencil} path={path} />)
+      const diff = str(d, 'unifiedDiff')
+      const all = diff ? diff.split('\n') : [...lines(str(d, 'oldString'), '-'), ...lines(str(d, 'newString'), '+')]
+      if (all.length) parts.push(<DiffBlock key="d" lines={all} />)
+      break
+    }
+    case 'search': {
+      const q = str(d, 'query')
+      if (q) parts.push(<Code key="q" title={t('Query')} text={q} maxH={80} />)
+      const files = Array.isArray(d.filePaths) ? d.filePaths.filter((f): f is string => typeof f === 'string') : []
+      const webs = Array.isArray(d.webResults)
+        ? (d.webResults as Json[]).filter((r) => typeof r?.title === 'string' && typeof r?.url === 'string')
+        : []
+      if (files.length) parts.push(<Code key="r" title={t('Results')} text={files.join('\n')} maxH={200} />)
+      if (webs.length)
+        parts.push(
+          <Label key="wl">{t('Results')}</Label>,
+          <div key="w" className="flex flex-col gap-1.5">
+            {webs.map((r, i) => (
+              <div key={i} className="flex min-w-0 flex-col gap-px">
+                <span className="truncate text-[12px] text-foreground">{String(r.title)}</span>
+                <span className="truncate font-mono text-[11px] text-muted-foreground">{String(r.url)}</span>
+              </div>
+            ))}
+          </div>,
+        )
+      const content = str(d, 'content')
+      if (!files.length && content) parts.push(<Code key="c" title={t('Content')} text={content} maxH={240} />)
+      break
+    }
+    case 'fetch': {
+      const url = str(d, 'url')
+      const result = str(d, 'result')
+      if (url) parts.push(<PathRow key="u" icon={Globe} path={url} />)
+      if (result) parts.push(<Code key="r" title={t('Result')} text={result} maxH={240} />)
+      break
+    }
+    case 'sub_agent':
+    case 'plain_text': {
+      const s = str(d, 'description') ?? str(d, 'text') ?? str(d, 'title')
+      if (s) parts.push(<p key="s" className="selectable text-[14px] leading-5 text-foreground">{s}</p>)
+      if (tool.detailType === 'sub_agent') parts.push(<SubAgentLink key="l" tool={tool} />)
+      break
+    }
+    default: {
+      if (Object.keys(d).length) parts.push(<Code key="d" title={t('Detail')} text={JSON.stringify(d, null, 2)} maxH={280} />)
+    }
+  }
+  if (tool.error !== undefined)
+    parts.push(
+      <div key="e" className="flex gap-2 rounded-lg bg-(--danger)/8 px-3 py-2">
+        <CircleAlert className="mt-px size-[15px] shrink-0 text-(--danger)" />
+        <span className="selectable flex-1 text-[12px] whitespace-pre-wrap break-words text-(--danger)">{tool.error}</span>
+      </div>,
+    )
+  return <div className="flex min-w-0 flex-col gap-2">{parts}</div>
+}
+
+/** An edit's lines gained and lost. */
+export function Lines({ added, removed, className }: { added: number; removed: number; className?: string }) {
+  if (added + removed === 0) return null
+  return (
+    <span className={cn('flex shrink-0 gap-1 font-mono text-[11px]', className)}>
+      {added > 0 && <span className="text-(--ok)">+{added}</span>}
+      {removed > 0 && <span className="text-(--danger)">−{removed}</span>}
+    </span>
+  )
+}
+
+/**
+ * A tool call: its glyph, verb, what it is about and its state. Pressed,
+ * it opens in place (its command and output, its diff, what it found).
+ */
+export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
+  const open = useTimelineUi((s) => !!s.openTools[tool.callId])
+  const expandable = hasBody(tool)
+  // A call seen going and then done: its tick shows, holds and fades.
+  const [flash, setFlash] = useState(false)
+  const was = useRef<{ id: string; running: boolean } | null>(null)
+  useEffect(() => {
+    const before = was.current
+    was.current = { id: tool.callId, running: tool.status === 'running' }
+    if (before && before.id === tool.callId && before.running && tool.status === 'completed') {
+      setFlash(true)
+      const timer = setTimeout(() => setFlash(false), 1100)
+      return () => clearTimeout(timer)
+    }
+  }, [tool.callId, tool.status])
+  const target = targetShown(tool.detailType, tool.summary)
+  const isFile = ['read', 'edit', 'write'].includes(tool.detailType)
+  const [added, removed] = tool.detailType === 'edit' || tool.detailType === 'write' ? linesOf(tool) : [0, 0]
+  return (
+    <div data-find-skip="">
+      {/* A row that takes presses, not a <button>: the file's link in it stays a link. */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => expandable && toggleTool(tool.callId)}
+        onKeyDown={(e) => {
+          if ((e.key === 'Enter' || e.key === ' ') && expandable) {
+            e.preventDefault()
+            toggleTool(tool.callId)
+          }
+        }}
+        aria-expanded={expandable ? open : undefined}
+        className={cn(
+          'relative -mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left outline-none select-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40',
+          open && 'bg-(--hl)',
+        )}
+      >
+        <ToolGlyph kind={tool.detailType} name={tool.name} />
+        <span
+          className={cn(
+            'pointer-events-none absolute top-[17px] left-[21px] flex size-3 items-center justify-center rounded-full border-2 border-background bg-(--ok) transition-opacity duration-400',
+            flash ? 'opacity-100' : 'opacity-0',
+          )}
+        >
+          <Check className="size-[7px] text-white" strokeWidth={4} />
+        </span>
+        <span className="shrink-0 text-[12px] text-muted-foreground">{toolVerb(tool.detailType, tool.name)}</span>
+        {target && <span className="size-[3px] shrink-0 rounded-full bg-(--fg-faint)" />}
+        {isFile && tool.summary ? (
+          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-(--fg-faint)">
+            {/* The file opens in the Files panel; the rest of the row opens the detail. */}
+            <span
+              role="link"
+              aria-label={tool.summary.split('/').pop()}
+              title={tool.summary}
+              onClick={(e) => {
+                e.stopPropagation()
+                openPathFromConversation(tool.summary)
+              }}
+              className="hover:text-foreground hover:underline"
+            >
+              {target}
+            </span>
+          </span>
+        ) : (
+          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-(--fg-faint)">{target}</span>
+        )}
+        {expandable && <ChevronDown className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')} />}
+        {tool.status === 'running' ? (
+          <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+        ) : tool.status === 'failed' ? (
+          <X className="size-3.5 shrink-0 text-(--fg-faint)" />
+        ) : tool.status === 'canceled' ? (
+          <CircleX className="size-3.5 shrink-0 text-(--fg-faint)" />
+        ) : (
+          <Lines added={added} removed={removed} />
+        )}
+      </div>
+      {open && expandable && (
+        <div className="pt-1 pb-2 pl-[30px]">
+          <ToolBody tool={tool} />
+        </div>
+      )}
+    </div>
+  )
+})

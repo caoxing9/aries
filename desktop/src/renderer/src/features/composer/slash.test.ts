@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest'
+import { hidden, hint, LIMIT_RESET, native, terminalLine } from './slash'
+
+describe("Claude Code's interactive commands", () => {
+  it("are Sophon's to do; the rest go to the agent", () => {
+    expect(native('/model')).toEqual({ kind: 'model' })
+    expect(native('  /MCP  ')).toEqual({ kind: 'mcp' })
+    expect(native('/hooks')).toEqual({ kind: 'terminal', command: 'hooks' })
+    expect(native('/limit-reset')).toEqual({ kind: 'terminal', command: LIMIT_RESET })
+    expect(native('/clear')).toEqual({ kind: 'clear' })
+    expect(native('/allowed-tools')).toEqual({ kind: 'permissions' })
+    expect(native('/memory')).toEqual({ kind: 'memory' })
+    for (const passes of ['/compact', '/context', '/cost', '/review', '/init', '/my-command', '/frontend-design:frontend-design']) expect(native(passes)).toBeNull()
+    expect(native('/model is what I want to ask about')).toBeNull()
+    expect(native('model')).toBeNull()
+    expect(native('/')).toBeNull()
+  })
+
+  it('leave the list or say where they open', () => {
+    expect(hidden('vim') && hidden('terminal-setup') && !hidden('compact')).toBe(true)
+    expect(hint('compact')).toBeNull()
+    expect(hint('mcp')).toBe('Opens in Sophon')
+    expect(hint('hooks')).toBe('Opens a terminal running claude')
+    expect(terminalLine('mcp')).toBe('claude /mcp\r')
+  })
+})

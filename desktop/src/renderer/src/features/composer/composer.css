@@ -1,0 +1,66 @@
+/* The composer's editor (CodeMirror) and its chips, as the NSH app draws them. */
+.composer-editor .cm-editor {
+  max-height: 220px;
+}
+.composer-editor .cm-scroller {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.cm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  margin: 0 4px 0 1px;
+  padding: 0 7px 0 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in oklab, var(--primary) 18%, transparent);
+  background: color-mix(in oklab, var(--primary) 6%, transparent);
+  vertical-align: middle;
+  position: relative;
+  top: -1.5px;
+  font-size: 13px;
+  line-height: 16px;
+  white-space: nowrap;
+  user-select: none;
+  transition: opacity 180ms ease-out;
+}
+.cm-chip svg {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.cm-chip img {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: cover;
+  margin-left: -3px;
+}
+.cm-chip-attachment {
+  cursor: default;
+}
+.cm-chip-attachment:hover {
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+}
+.cm-chip-selected {
+  border-color: color-mix(in oklab, var(--primary) 90%, transparent);
+  background: color-mix(in oklab, var(--primary) 18%, transparent);
+}
+.cm-chip-uploading {
+  opacity: 0.5;
+}
+.cm-chip-failed {
+  border-color: color-mix(in oklab, var(--destructive) 50%, transparent);
+}
+.cm-chip-mention {
+  padding: 0 5px;
+  gap: 3px;
+  color: var(--primary);
+}
+.cm-chip-mention svg {
+  color: var(--primary);
+}
+.cm-chip-mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}

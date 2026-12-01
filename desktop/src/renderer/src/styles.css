@@ -1,0 +1,276 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+/* The icons of Nerd Fonts (a prompt's branch, folder, clock…) for the
+ * terminal, after its code font: prompts made for them show them, not
+ * boxes, with no Nerd Font installed. MIT, github.com/ryanoasis/nerd-fonts. */
+@font-face {
+  font-family: 'Symbols Nerd Font Mono';
+  src: url('./assets/fonts/SymbolsNerdFontMono-Regular.ttf') format('truetype');
+  font-display: block;
+}
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Hover whenever the pointer is over it, as a Mac app's: Tailwind 4 keeps
+   `hover:` and `group-hover:` to `@media (hover: hover)`, which Chromium
+   answers no to when it finds no pointing device (a Mac driven through
+   Screen Sharing, a test run), and the sidebar's rows then never show their
+   actions. */
+@custom-variant hover (&:hover);
+
+/* Sophon Ivory & Clay: the same colours as the NSH app's `theme.json`. */
+:root {
+  --radius: 8px;
+  --background: #faf9f5;
+  --foreground: #1f1e1d;
+  --card: #fdfcf9;
+  --card-foreground: var(--foreground);
+  --popover: #fdfcf9;
+  --popover-foreground: var(--foreground);
+  --primary: #c96442;
+  --primary-foreground: #ffffff;
+  --secondary: #f0eee6;
+  --secondary-foreground: var(--foreground);
+  --muted: #f0eee6;
+  --muted-foreground: #6b6960;
+  --accent: #e8e6dc;
+  --accent-foreground: var(--foreground);
+  --destructive: #b53333;
+  --border: #e6e3d9;
+  --input: #e6e3d9;
+  --ring: #c96442;
+  --sidebar: #f3f1ea;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: #c96442;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e8e5da;
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: #e6e3d9;
+  --sidebar-ring: #c96442;
+  --success: #3f8a5a;
+  --warning: #b7791f;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #262624;
+    --foreground: #f5f4ee;
+    --card: #2a2a27;
+    --card-foreground: var(--foreground);
+    --popover: #2f2f2c;
+    --popover-foreground: var(--foreground);
+    --primary: #d97757;
+    --primary-foreground: #ffffff;
+    --secondary: #30302e;
+    --secondary-foreground: var(--foreground);
+    --muted: #30302e;
+    --muted-foreground: #a6a39a;
+    --accent: #3a3a37;
+    --accent-foreground: var(--foreground);
+    --destructive: #e5675a;
+    --border: #3a3936;
+    --input: #4a4844;
+    --ring: #d97757;
+    --sidebar: #1f1e1d;
+    --sidebar-foreground: var(--foreground);
+    --sidebar-primary: #d97757;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #33322f;
+    --sidebar-accent-foreground: var(--foreground);
+    --sidebar-border: #33322f;
+    --sidebar-ring: #d97757;
+    --success: #6fbf8a;
+    --warning: #e0a84a;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --font-serif: ui-serif, 'New York', Georgia, 'Songti SC', serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 14px;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  /* What one reads can be selected; the chrome around it cannot. */
+  .selectable,
+  .selectable * {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  button {
+    cursor: default;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 28%, transparent);
+  }
+}
+
+/* macOS: the window is translucent (`vibrancy: 'sidebar'` in
+   `src/main/window.ts`). The page is transparent, so the sidebar shows the
+   system's material through a light tint of its colour; the main area
+   paints its own background (`<main className="bg-background">`). */
+html.vibrant {
+  --sidebar: color-mix(in oklab, #f3f1ea 45%, transparent);
+  --sidebar-accent: rgb(0 0 0 / 0.065);
+  --sidebar-border: rgb(0 0 0 / 0.09);
+}
+@media (prefers-color-scheme: dark) {
+  html.vibrant {
+    --sidebar: color-mix(in oklab, #1f1e1d 40%, transparent);
+    --sidebar-accent: rgb(255 255 255 / 0.08);
+    --sidebar-border: rgb(255 255 255 / 0.08);
+  }
+}
+html.vibrant body {
+  background-color: transparent;
+}
+
+/* The window's title bar: dragged by its empty parts. */
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent;
+}
+
+/* Shiki's two themes, picked by the system's appearance. */
+.shiki,
+.shiki span {
+  background-color: transparent !important;
+}
+@media (prefers-color-scheme: dark) {
+  .shiki,
+  .shiki span {
+    color: var(--shiki-dark) !important;
+  }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.pulse-dot {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.shimmer-text {
+  background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--foreground) 50%, var(--muted-foreground) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.4s linear infinite;
+}
+
+/* "Reduce motion" in macOS: menus, dialogs and toasts appear at once, and
+   the shimmer and pulsing dots hold still. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* The frame's marks (`features/shell/StatusMark.tsx`), as the NSH app's
+   (`kit::status_dot`, `raised_hand`, `spark`): its dots' colours, a hand
+   raised and waving now and then, Claude Code's working mark. */
+:root {
+  --dot-running: #3b82f6;
+  --dot-warning: #d48a1f;
+  --dot-success: #23a55a;
+  --dot-danger: #e5484d;
+  --dot-idle: #b4b4be;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --dot-running: #60a5fa;
+    --dot-warning: #f0a53a;
+    --dot-success: #3ccf74;
+    --dot-danger: #ff6b6b;
+    --dot-idle: #55555f;
+  }
+}
+@keyframes hand-wave {
+  0% { transform: rotate(0deg); }
+  6% { transform: rotate(-14deg); }
+  14% { transform: rotate(12deg); }
+  21% { transform: rotate(-10deg); }
+  27%, 100% { transform: rotate(0deg); }
+}
+.hand-wave {
+  transform-origin: 50% 100%;
+  animation: hand-wave 2.14s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hand-wave { animation: none; }
+}
+
+/* The conversation's column and its composer: in a narrow window, room on
+   the left for the turns' rail (left 4–30px) so it never touches the text;
+   none when the column is centred with room to spare. The same on both,
+   so the composer lines up with the text. */
+.rail-gutter {
+  padding-inline: clamp(0px, calc(20px - (100% - 868px) / 2), 20px);
+}
+/* The same, over a column's own 24px (the composer's). */
+.rail-gutter-6 {
+  padding-inline: calc(24px + clamp(0px, calc(20px - (100% - 868px) / 2), 20px));
+}

@@ -1,0 +1,21 @@
+[package]
+name = "sophon-interop"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "The NSH app's own Rust code for the bridge, the relay channel and push, run against the Electron app's ports of them"
+
+# A tool of the Electron app's tests, built on its own: not a member of the
+# repository's workspace, and nothing of the app depends on it.
+[workspace]
+
+[dependencies]
+snow = "0.9"
+crypto_box = { version = "0.9", features = ["std"] }
+base64 = "0.22"
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync"] }
+tokio-tungstenite = "0.28"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Push's shared part, as the app and the service build it.
+sophon-push = { path = "../../../crates/sophon-push" }

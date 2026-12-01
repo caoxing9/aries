@@ -1,0 +1,448 @@
+import { ChevronDown, CircleAlert, Copy, File, ImageIcon, LoaderCircle, RotateCw } from 'lucide-react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { t } from '@/i18n'
+import { type Agent, isRunning } from '@/lib/model'
+import type { Item } from '@/lib/timeline'
+import { cn } from '@/lib/utils'
+import { loadOlder, notify, type Timeline as TimelineState, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
+import { ImageViewer } from '../conversation/Attachments'
+import { ReplyActions, TimelineActionsContext, UserActions } from '../conversation/MessageActions'
+import { deliver, sentOf, useConversation } from '../conversation/store'
+import { ChangesCard, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
+import { foldAs, type Row, rowKey, turnMade } from './fold'
+import { LiveRow } from './Live'
+import { Markdown } from './Markdown'
+import { NoteLayer, SentNotes } from './Notes'
+import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store'
+import { CONTEXT_MARK, gist, quotePieces, retryWords, splitNotes } from './text'
+import { ToolGlyph, ToolRow } from './ToolRow'
+import './timeline.css'
+
+/** The pictures' and files' names in a sent message, `[name.png]`, where their chips stood. */
+export function segments(text: string): ({ text: string } | { chip: string })[] {
+  const out: ({ text: string } | { chip: string })[] = []
+  const re = /\[([^[\]\n]{1,160})\]/g
+  let at = 0
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const name = m[1]
+    if (!/\.[A-Za-z0-9]{1,8}$/.test(name) || name.trim() !== name) continue
+    if (m.index > at) out.push({ text: text.slice(at, m.index) })
+    out.push({ chip: name })
+    at = m.index + m[0].length
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
+  return out
+}
+
+export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff|avif)$/i.test(name)
+
+/** A chip's name, its middle cut when long. */
+const chipName = (name: string): string => {
+  const chars = Array.from(name)
+  return chars.length <= 24 ? name : `${chars.slice(0, 14).join('')}…${chars.slice(-9).join('')}`
+}
+
+/** An attachment's chip in a sent message, as the composer's: its thumbnail (a file's glyph) and its name; a picture's opens large. */
+function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string; onOpen: () => void }) {
+  return (
+    <span className="mr-[5px] ml-px inline-block align-middle">
+      <span
+        role={thumb ? 'button' : undefined}
+        onClick={thumb ? onOpen : undefined}
+        title={name}
+        className={cn(
+          'inline-flex h-[22px] -translate-y-px items-center gap-[5px] rounded-md border border-primary/35 bg-background pr-[7px] pl-1 align-middle',
+          thumb && 'hover:border-primary',
+        )}
+      >
+        {thumb ? (
+          <img src={thumb} alt="" className="size-4 rounded-[3px] object-cover" />
+        ) : isImageName(name) ? (
+          <ImageIcon className="size-[13px] text-muted-foreground" />
+        ) : (
+          <File className="size-[13px] text-muted-foreground" />
+        )}
+        <span className="truncate text-[12px] text-foreground">{chipName(name)}</span>
+      </span>
+    </span>
+  )
+}
+
+function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: string }) {
+  // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
+  const sent = useConversation(() => sentOf(item))
+  const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
+  const [shown, setShown] = useState<string | null>(null)
+  const [notes, rest] = splitNotes(item.text)
+  const at = rest.indexOf(CONTEXT_MARK)
+  const body = at >= 0 ? rest.slice(0, at).trimEnd() : rest
+  const parts = segments(body)
+  const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
+  const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])
+  const whole = sent?.images.length ? sent.images : pictures
+  useEffect(() => {
+    if (!sent?.thumbs.length && (named > 0 || item.images?.length)) findPictures(cwd, item.messageId, item.text)
+  }, [sent, named, cwd, item.messageId, item.text, item.images])
+  // The pictures the text names show as chips in it; the rest stay above it.
+  const above = pictures.slice(named)
+  let picture = 0
+  return (
+    <div className="flex flex-col items-end" data-prompt="" data-testid="user-message">
+      <div className="flex max-w-[82%] flex-col items-end gap-1.5">
+        {notes.length > 0 && <SentNotes notes={notes} />}
+        {above.length > 0 && (
+          <div className="flex flex-wrap justify-end gap-1.5">
+            {above.map((url, i) => (
+              <button key={i} type="button" onClick={() => setShown(whole[named + i] ?? url)} className="overflow-hidden rounded-[14px] border border-border/80">
+                <img src={url} alt="" className="size-[132px] object-cover" />
+              </button>
+            ))}
+          </div>
+        )}
+        {body.trim() && (
+          <div className="group/user flex flex-col items-end gap-1">
+            <div className="selectable rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px] whitespace-pre-wrap break-words text-foreground">
+              {parts.map((p, i) => {
+                if ('text' in p) return <span key={i}>{p.text}</span>
+                const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
+                const big = thumb ? (whole[picture - 1] ?? thumb) : undefined
+                return <SentChip key={i} name={p.chip} thumb={thumb} onOpen={() => big && setShown(big)} />
+              })}
+              {/* Files sent from here the text does not name: their chips after it. */}
+              {sent?.files
+                .filter((name) => !parts.some((p) => 'chip' in p && p.chip === name))
+                .map((name, i) => (
+                  <SentChip key={`f${i}`} name={name} onOpen={() => {}} />
+                ))}
+            </div>
+            <UserActions item={item} />
+          </div>
+        )}
+      </div>
+      <ImageViewer url={shown} onClose={() => setShown(null)} />
+    </div>
+  )
+}
+
+/** A quote of a reply, a copy button at its corner under the pointer that copies its words alone. */
+function QuoteWithCopy({ markdown, words }: { markdown: string; words: string }) {
+  return (
+    <div className="group/quote relative">
+      <Markdown text={markdown} />
+      <button
+        type="button"
+        aria-label={t('Copy quote')}
+        title={t('Copy quote')}
+        onClick={() => {
+          void navigator.clipboard.writeText(words)
+          notify(t('Copied'))
+        }}
+        className="absolute -top-0.5 right-0 flex size-7 items-center justify-center rounded-md bg-background text-muted-foreground opacity-0 group-hover/quote:opacity-100 hover:bg-(--hl)"
+        data-find-skip=""
+      >
+        <Copy className="size-3.5" />
+      </button>
+    </div>
+  )
+}
+
+function AssistantRow({
+  item,
+  index,
+  items,
+  streaming,
+  turnEnd,
+  turnLive,
+  display,
+}: {
+  item: Extract<Item, { kind: 'assistant' }>
+  index: number
+  items: Item[]
+  streaming: boolean
+  turnEnd: boolean
+  /** Its turn still goes on: what it took is not said yet. */
+  turnLive: boolean
+  display: string
+}) {
+  const ctx = useContext(TimelineActionsContext)
+  const me = useRef<HTMLDivElement>(null)
+  // Written, a reply with quotes in it shows each quote apart, with a copy button of its own.
+  const pieces = useMemo(() => (streaming ? [] : quotePieces(item.text)), [streaming, item.text])
+  const quoted = pieces.some((p) => p.quoted !== undefined)
+  return (
+    <div ref={me} className="group/reply relative" data-testid="assistant-message">
+      {quoted ? (
+        <div className="flex flex-col gap-3">
+          {pieces.map((p, i) => (p.quoted !== undefined ? <QuoteWithCopy key={i} markdown={p.markdown} words={p.quoted} /> : <Markdown key={i} text={p.markdown} />))}
+        </div>
+      ) : (
+        <Markdown text={item.text} />
+      )}
+      {turnEnd && (
+        <div className="flex items-center select-none" data-find-skip="">
+          <ReplyActions text={item.text} at={item.at} shown={!streaming} root={me} />
+          <span className="flex-1" />
+          {!turnLive && display !== 'quiet' && <TurnStats items={items} reply={index} />}
+        </div>
+      )}
+      {ctx && !ctx.readOnly && <NoteLayer agentId={ctx.agentId} root={me} />}
+    </div>
+  )
+}
+
+/** The agent's thinking, one line as a call is: its glyph, "Thinking · its first words", a chevron; pressed, all of it under. */
+function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' }>; live: boolean }) {
+  const key = Array.from(item.text).slice(0, 80).join('')
+  const open = useTimelineUi((s) => !!s.openThoughts[key])
+  if (!item.text.trim()) return null
+  return (
+    <div data-find-skip="">
+      <button
+        type="button"
+        aria-label={t('Thinking')}
+        onClick={() => toggleThought(key)}
+        className="-mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
+      >
+        <ToolGlyph kind="thinking" />
+        <span className={cn('shrink-0 text-[12px] text-muted-foreground', live && 'shimmer-text')}>{live ? t('Thinking…') : t('Thinking')}</span>
+        <span className="size-[3px] shrink-0 rounded-full bg-(--fg-faint)" />
+        <span className="min-w-0 flex-1 truncate text-[12px] text-(--fg-faint)">{gist(item.text, live)}</span>
+        <ChevronDown className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="selectable pt-0.5 pb-1 pl-[30px] text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">{item.text.trim()}</div>
+      )}
+    </div>
+  )
+}
+
+/** Sends the conversation's last message again (after its turn failed, or while Claude Code waits to retry). */
+function retryLast(agentId: string, items: Item[]): void {
+  const last = [...items].reverse().find((i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && !!i.text.trim())
+  if (!last) return
+  const agent = useApp.getState().agents[agentId]
+  void deliver(agentId, last.text, [], [], agent && isRunning(agent) ? 'interrupt' : undefined)
+}
+
+function RetryButton({ tone, onClick }: { tone: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={t('Retry')}
+      onClick={onClick}
+      className="flex h-6 shrink-0 items-center gap-1 rounded-full px-2 active:opacity-60"
+      style={{ background: `color-mix(in oklab, ${tone} 12%, transparent)`, color: tone }}
+    >
+      <RotateCw className="size-3" />
+      <span className="text-[12px] font-semibold">{t('Retry')}</span>
+    </button>
+  )
+}
+
+interface RowProps {
+  row: Row
+  items: Item[]
+  agentId: string
+  agent?: Agent
+  running: boolean
+  display: 'quiet' | 'stream'
+  cwd: string
+  readOnly: boolean
+}
+
+const RowView = memo(function RowView({ row, items, agentId, agent, running, display, cwd, readOnly }: RowProps) {
+  switch (row.kind) {
+    case 'live':
+      return agent ? <LiveRow agent={agent} items={items} /> : null
+    case 'work':
+      // While the agent works, the desktop says what it does at the conversation's end instead.
+      return row.group.live ? null : <WorkLine agentId={agentId} items={items} group={row.group} />
+    case 'group':
+      return <GroupLine agentId={agentId} items={items} group={row.group} />
+    case 'changes':
+      return <ChangesCard items={items} start={row.start} end={row.end} />
+    case 'made':
+      return <MadeCards paths={turnMade(items, row.start, row.end, cwd)} />
+  }
+  const item = items[row.index]
+  if (!item) return null
+  const last = row.index === items.length - 1
+  switch (item.kind) {
+    case 'user':
+      return <UserRow item={item} cwd={cwd} />
+    case 'assistant': {
+      const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
+      return (
+        <AssistantRow item={item} index={row.index} items={items} streaming={running && last} turnEnd={row.turnEnd} turnLive={turnLive} display={display} />
+      )
+    }
+    case 'reasoning':
+      return <ReasoningRow item={item} live={running && last} />
+    case 'tool':
+      return <ToolRow tool={item} />
+    case 'todo':
+      return <TodoCard lines={item.lines} running={running} />
+    case 'error':
+      // A line where the reply would be: the mark says it failed, the words say why, quietly.
+      return (
+        <div className="flex min-h-[26px] items-center gap-2">
+          <CircleAlert className="size-3.5 shrink-0 text-(--danger)" />
+          <span className="selectable flex-1 text-[12px] leading-[19px] whitespace-pre-wrap break-words text-muted-foreground">{item.message}</span>
+          {last && !running && !readOnly && <RetryButton tone="var(--danger)" onClick={() => retryLast(agentId, items)} />}
+        </div>
+      )
+    case 'retry':
+      return (
+        <div className="flex min-h-[34px] items-center gap-2 rounded-lg bg-(--warn)/8 px-3 py-1 select-none">
+          <RotateCw className="size-3.5 shrink-0 text-(--warn)" />
+          <span className="flex-1 text-[12px] text-(--warn)">{retryWords(item, running && last)}</span>
+          {last && !readOnly && <RetryButton tone="var(--warn)" onClick={() => retryLast(agentId, items)} />}
+        </div>
+      )
+    case 'notice':
+      return <p className="text-center text-[12px] text-(--fg-faint) select-none">{t(item.message)}</p>
+  }
+})
+
+/** How close to the end counts as being at it. */
+const STICK_PX = 40
+/** How long a turn seen to end stays as it ran (its steps, before its cards), so the eye sees it fold. */
+const SETTLE_MS = 700
+
+const NO_FOLDS: Record<string, boolean> = {}
+
+export function Timeline({
+  agentId,
+  timeline,
+  running,
+  footer,
+  scrollRef,
+  onFarFromEnd,
+  readOnly = false,
+}: {
+  agentId: string
+  timeline: TimelineState | undefined
+  running: boolean
+  footer?: React.ReactNode
+  /** The scrolling element, for find and the rail. */
+  scrollRef?: React.RefObject<HTMLDivElement | null>
+  /** Told when the end goes more than a screen away, and when it comes back. */
+  onFarFromEnd?: (far: boolean) => void
+  /** A sub-agent's: older rows are not paged in, nothing is said live. */
+  readOnly?: boolean
+}) {
+  const own = useRef<HTMLDivElement>(null)
+  const scroller = scrollRef ?? own
+  const far = useRef(false)
+  const atEnd = useRef(true)
+  // Kept while older rows are put above, so what is on screen stays put.
+  const anchor = useRef<{ height: number; top: number } | null>(null)
+  const items = timeline?.items ?? []
+  const agent = useApp((s) => s.agents[agentId])
+  const dir = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined))
+  const cwd = dir ?? agent?.cwd ?? ''
+  const display = useSettings((s) => s.toolCalls ?? 'quiet')
+  const folds = useTimelineUi((s) => s.folds[agentId] ?? NO_FOLDS)
+  const goTo = useTimelineUi((s) => (s.goTo?.agentId === agentId ? s.goTo : null))
+
+  // A turn just ended stays a moment as it ran, then folds.
+  const [settling, setSettling] = useState(false)
+  const wasRunning = useRef(running)
+  useEffect(() => {
+    const was = wasRunning.current
+    wasRunning.current = running
+    if (was && !running) {
+      setSettling(true)
+      const timer = setTimeout(() => setSettling(false), SETTLE_MS)
+      return () => clearTimeout(timer)
+    }
+    if (running) setSettling(false)
+  }, [running])
+
+  const rows = useMemo(() => {
+    const list = foldAs(items, running || settling, folds, display)
+    if (running && !readOnly) list.push({ kind: 'live' })
+    return list
+  }, [items, running, settling, folds, display, readOnly])
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    if (anchor.current) {
+      el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height)
+      anchor.current = null
+    } else if (atEnd.current) {
+      el.scrollTop = el.scrollHeight
+    }
+  })
+
+  // Another conversation opens at its end.
+  useEffect(() => {
+    atEnd.current = true
+    anchor.current = null
+    if (far.current) {
+      far.current = false
+      onFarFromEnd?.(false)
+    }
+  }, [agentId])
+
+  // The rail asked for a message.
+  useEffect(() => {
+    if (!goTo) return
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-row="${goTo.index}"]`)
+    if (el && scroller.current) scroller.current.scrollTo({ top: el.offsetTop - 16, behavior: 'smooth' })
+  }, [goTo, scroller])
+
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    atEnd.current = gap < STICK_PX
+    if (onFarFromEnd && gap > el.clientHeight !== far.current) {
+      far.current = !far.current
+      onFarFromEnd(far.current)
+    }
+    if (!readOnly && el.scrollTop < 400 && timeline?.hasOlder && !timeline.loadingOlder) {
+      anchor.current = { height: el.scrollHeight, top: el.scrollTop }
+      void loadOlder(agentId)
+    }
+  }
+
+  const loading = !!timeline?.loading && items.length === 0
+
+  return (
+    <div ref={scroller} onScroll={onScroll} className="timeline scroll-thin relative flex-1 overflow-y-auto" data-testid="timeline">
+      {timeline?.loadingOlder && (
+        <div className="sticky top-2 z-10 flex h-0 justify-center">
+          <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
+        </div>
+      )}
+      {loading && (
+        <div className="flex h-full items-center justify-center pb-24">
+          <LoaderCircle className="size-6 animate-spin text-muted-foreground" />
+        </div>
+      )}
+      {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}
+      <div className="rail-gutter mx-auto w-full max-w-[868px] pt-4 pb-4">
+        {rows.map((row) => {
+          const kind = row.kind === 'item' ? items[row.index]?.kind : undefined
+          const step = row.kind === 'group' || row.kind === 'work' || kind === 'tool' || kind === 'reasoning'
+          const grouped = row.kind === 'item' && row.grouped
+          return (
+            <div
+              key={rowKey(row)}
+              data-row={row.kind === 'item' ? row.index : undefined}
+              className={cn('relative px-6', step ? 'py-px' : 'py-0.5', kind === 'user' && row.kind === 'item' && row.index > 0 && 'pt-5', grouped && 'pl-12')}
+            >
+              {/* Under an opened line, a turn's steps hang off a thread down its left. */}
+              {grouped && <span className="absolute inset-y-0 left-[34px] w-px bg-border" />}
+              <RowView row={row} items={items} agentId={agentId} agent={agent} running={running} display={display} cwd={cwd} readOnly={readOnly} />
+            </div>
+          )
+        })}
+        {footer}
+      </div>
+    </div>
+  )
+}

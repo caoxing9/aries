@@ -1,0 +1,776 @@
+// The app's state and everything that changes it. One connection to the
+// service; the lists come from it and stay live through its events.
+
+import { create } from 'zustand'
+import { type ConnState, ServiceClient } from '@/lib/client'
+import {
+  type Agent,
+  agentOf,
+  agentsOf,
+  type Project,
+  projectOf,
+  type Provider,
+  providerOf,
+  type Workspace,
+  workspaceOf,
+} from '@/lib/model'
+import { applyLive, type Cursor, type Item, itemOf, pageOf } from '@/lib/timeline'
+import { type NoticeAction, showNotice } from './notice'
+
+type Json = Record<string, unknown>
+
+/** A page of history at a time: older ones load as the conversation scrolls up. */
+const TIMELINE_PAGE = 200
+
+export interface Timeline {
+  items: Item[]
+  hasOlder: boolean
+  startCursor?: Cursor
+  loading: boolean
+  loadingOlder: boolean
+  error?: string
+}
+
+export type View =
+  | { kind: 'home' }
+  /** The New workspace screen; `scoped`, a new conversation in its project already (the project's + and ⌘T). */
+  | { kind: 'new'; projectId?: string; scoped?: boolean }
+  | { kind: 'workspace'; workspaceId: string; agentId?: string }
+  /** A page registered in `lib/registry.ts` (History, Settings, …). */
+  | { kind: 'page'; page: string; params?: Record<string, string> }
+
+export interface Notice {
+  id: string
+  message: string
+  tone: 'info' | 'error'
+}
+
+/** What an agent not started yet runs on. */
+export interface NewAgentChoice {
+  provider: string
+  model?: string
+  modeId?: string
+  thinkingId?: string
+  /** Its switches and choices (`featureValues`), by feature id. */
+  features?: Record<string, unknown>
+}
+
+export interface NewAgent extends NewAgentChoice {
+  prompt: string
+  /** Pictures sent with the first message (`{data, mimeType, name}`). */
+  images?: Json[]
+  /** Files on the service (`file.upload.response`'s `file`), a fork's context among them. */
+  attachments?: Json[]
+  /** The first message's id, to know it again in the conversation. */
+  messageId?: string
+}
+
+interface State {
+  conn: ConnState
+  projects: Record<string, Project>
+  workspaces: Record<string, Workspace>
+  agents: Record<string, Agent>
+  providers: Provider[]
+  timelines: Record<string, Timeline>
+  view: View
+  /** The workspace whose new-agent draft is shown in place of a conversation. */
+  drafting: string | null
+  /** What is typed and not sent, by agent id (or `new:<workspace>`, `new`). */
+  drafts: Record<string, string>
+  /** The last choice of provider and model: the next new agent starts with it. */
+  lastChoice: NewAgentChoice | null
+  /** The lists have come since the last (re)connect. */
+  loaded: boolean
+  /** Workspace labels' colours, by name (`workspace.label.list`). */
+  labelColors: Record<string, string>
+  /** Where a page was opened from: its Back goes there. */
+  returnTo: { view: View; drafting: string | null } | null
+}
+
+export const useApp = create<State>(() => ({
+  conn: { status: 'connecting', attempt: 0 },
+  projects: {},
+  workspaces: {},
+  agents: {},
+  providers: [],
+  timelines: {},
+  view: { kind: 'home' },
+  drafting: null,
+  drafts: {},
+  lastChoice: loadChoice(),
+  loaded: false,
+  labelColors: {},
+  returnTo: null,
+}))
+
+function loadChoice(): NewAgentChoice | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem('sophon.lastChoice') ?? 'null') as NewAgentChoice | null
+    return saved?.provider ? saved : null
+  } catch {
+    return null
+  }
+}
+
+export function setDraft(key: string, text: string): void {
+  useApp.setState((s) => ({ drafts: { ...s.drafts, [key]: text } }))
+}
+
+export function rememberChoice(choice: NewAgentChoice): void {
+  localStorage.setItem('sophon.lastChoice', JSON.stringify(choice))
+  useApp.setState({ lastChoice: choice })
+}
+
+const set = useApp.setState
+const get = useApp.getState
+
+export const client = new ServiceClient(() => window.sophon.endpoint())
+
+// ---------------------------------------------------------------------------
+// Notices
+
+/** A notice over the main surface for 8 seconds (`store/notice.ts`), with an action (Undo) when it has one. */
+export function notify(message: string, tone: Notice['tone'] = 'info', action?: NoticeAction): void {
+  showNotice(message, tone, action)
+}
+
+export const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
+
+// ---------------------------------------------------------------------------
+// Records
+
+const byId = <T extends { id: string }>(list: T[]): Record<string, T> =>
+  Object.fromEntries(list.map((x) => [x.id, x]))
+
+export function upsertAgent(agent: Agent): void {
+  set((s) => ({ agents: { ...s.agents, [agent.id]: agent } }))
+}
+
+function removeAgent(id: string): void {
+  set((s) => {
+    const { [id]: _gone, ...agents } = s.agents
+    return { agents }
+  })
+}
+
+function patchTimeline(agentId: string, patch: (t: Timeline) => Partial<Timeline>): void {
+  set((s) => {
+    const current = s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
+    return { timelines: { ...s.timelines, [agentId]: { ...current, ...patch(current) } } }
+  })
+}
+
+export const openAgentId = (): string | undefined => {
+  const view = get().view
+  return view.kind === 'workspace' ? view.agentId : undefined
+}
+
+/** A workspace's agents, oldest first: its tabs. */
+export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: string): Agent[] {
+  return Object.values(agents)
+    .filter((a) => a.workspaceId === workspaceId && !a.archived && !a.parentId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+// ---------------------------------------------------------------------------
+// Extension points: what a feature module listens to without touching this file.
+
+type EventHandler = (payload: Json, type: string) => void
+const eventHandlers = new Map<string, Set<EventHandler>>()
+const connectedHandlers = new Set<() => void>()
+
+/**
+ * Called with every service event of `type` (`'*'` for all of them), after
+ * this store has applied it. Returns the unsubscribe.
+ */
+export function onServiceEvent(type: string, handler: EventHandler): () => void {
+  const set = eventHandlers.get(type) ?? new Set()
+  set.add(handler)
+  eventHandlers.set(type, set)
+  return () => set.delete(handler)
+}
+
+/** Called on every (re)connect, once the service is there: load what you keep. */
+export function onConnected(handler: () => void): () => void {
+  connectedHandlers.add(handler)
+  if (client.state.status === 'open') handler()
+  return () => connectedHandlers.delete(handler)
+}
+
+function emit(type: string, payload: Json): void {
+  for (const key of [type, '*']) {
+    for (const handler of eventHandlers.get(key) ?? []) {
+      try {
+        handler(payload, type)
+      } catch (error) {
+        console.error(`handler for ${type} failed`, error)
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Connection
+
+let started = false
+
+export function startClient(): void {
+  if (started) return
+  started = true
+  client.onState((conn) => {
+    set(conn.status === 'open' ? { conn } : { conn, loaded: false })
+    if (conn.status === 'open') void sync()
+  })
+  client.onEvent((type, payload) => {
+    onEvent(type, payload)
+    emit(type, payload)
+  })
+  client.start()
+}
+
+/** Everything as it is now: on every (re)connect. */
+async function sync(): Promise<void> {
+  for (const handler of connectedHandlers) {
+    try {
+      handler()
+    } catch (error) {
+      console.error('connected handler failed', error)
+    }
+  }
+  const agentId = openAgentId()
+  if (agentId) void loadTimeline(agentId)
+  client
+    .request('session.events.set_subscription.request', {
+      events: [
+        'project.update',
+        'agent_permission_request',
+        'agent_permission_resolved',
+        'agent_attention_required',
+        'providers_snapshot_update',
+      ],
+    })
+    .catch(() => {})
+  await Promise.all([
+    client.request('project.list.request').then((p) => {
+      const list = Array.isArray(p.projects) ? p.projects : []
+      set({ projects: byId(list.map(projectOf).filter((x): x is Project => !!x)) })
+    }),
+    client.request('fetch_workspaces_request', { page: { limit: 500 }, subscribe: {} }).then((p) => {
+      const list = Array.isArray(p.entries) ? p.entries : []
+      set({ workspaces: byId(list.map(workspaceOf).filter((x): x is Workspace => !!x)) })
+    }),
+    client.request('fetch_agents_request', { page: { limit: 500 }, subscribe: {} }).then((p) => {
+      set({ agents: byId(agentsOf(p)) })
+    }),
+    client.request('get_providers_snapshot_request').then(setProviders),
+  ])
+    .catch(failed('Could not load'))
+    // What came is shown: Home opens what was open last, or the new conversation.
+    .finally(() => client.state.status === 'open' && set({ loaded: true }))
+  loadLabels()
+}
+
+/** The workspace labels' colours. A service from before them says so, quietly. */
+export function loadLabels(): void {
+  client
+    .request('workspace.label.list.request')
+    .then((p) => {
+      const list = Array.isArray(p.labels) ? (p.labels as Json[]) : []
+      const colors: Record<string, string> = {}
+      for (const l of list) if (typeof l.name === 'string') colors[l.name] = typeof l.color === 'string' ? l.color : 'violet'
+      set({ labelColors: colors })
+    })
+    .catch(() => {})
+}
+
+function setProviders(payload: Json): void {
+  if (payload.notModified === true) return
+  const list = Array.isArray(payload.entries) ? payload.entries : Array.isArray(payload.providers) ? payload.providers : []
+  set({ providers: list.map(providerOf).filter((p): p is Provider => !!p) })
+}
+
+function refetchAgent(agentId: string): void {
+  client
+    .request('fetch_agent_request', { agentId })
+    .then((p) => {
+      const agent = agentOf(p.agent)
+      if (agent) upsertAgent(agent)
+    })
+    .catch(() => {})
+}
+
+function onEvent(type: string, payload: Json): void {
+  const agentId = typeof payload.agentId === 'string' ? payload.agentId : undefined
+  switch (type) {
+    case 'project.update': {
+      if (payload.kind === 'upsert') {
+        const project = projectOf(payload.project)
+        if (project) set((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+      } else if (payload.kind === 'remove' && typeof payload.projectId === 'string') {
+        const id = payload.projectId
+        set((s) => {
+          const { [id]: _gone, ...projects } = s.projects
+          return { projects }
+        })
+      }
+      return
+    }
+    case 'workspace_update': {
+      if (payload.kind === 'upsert') {
+        const workspace = workspaceOf(payload.workspace)
+        if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: workspace } }))
+      } else if (payload.kind === 'remove' && typeof payload.id === 'string') {
+        const id = payload.id
+        set((s) => {
+          const { [id]: _gone, ...workspaces } = s.workspaces
+          const view = s.view.kind === 'workspace' && s.view.workspaceId === id ? { kind: 'home' as const } : s.view
+          return { workspaces, view }
+        })
+      }
+      return
+    }
+    case 'agent_update': {
+      if (payload.kind === 'upsert') {
+        const agent = agentOf(payload.agent)
+        if (agent) upsertAgent(agent)
+      } else if (payload.kind === 'remove' && agentId) {
+        removeAgent(agentId)
+      }
+      return
+    }
+    case 'providers_snapshot_update':
+      setProviders(payload)
+      return
+    case 'agent_stream': {
+      if (!agentId) return
+      const event = (payload.event as Json | undefined) ?? {}
+      switch (event.type) {
+        case 'timeline': {
+          const item = itemOf(event.item)
+          if (item && get().timelines[agentId]) patchTimeline(agentId, (t) => ({ items: applyLive(t.items, item) }))
+          return
+        }
+        // A finished turn: the service's own record replaces the rows the deltas built.
+        case 'turn_completed':
+        case 'turn_failed':
+        case 'turn_canceled':
+          if (openAgentId() === agentId) {
+            void loadTimeline(agentId, { quiet: true })
+            // Finished in front of you: nothing unread.
+            if (document.hasFocus()) clearAttention(agentId)
+          }
+          refetchAgent(agentId)
+          return
+        case 'permission_requested':
+        case 'permission_resolved':
+        case 'turn_started':
+          refetchAgent(agentId)
+          return
+      }
+      return
+    }
+    case 'agent.timeline.replacement':
+      if (agentId && openAgentId() === agentId) void loadTimeline(agentId, { quiet: true })
+      return
+    case 'agent_permission_request':
+    case 'agent_permission_resolved':
+    case 'agent_attention_required':
+      if (agentId) refetchAgent(agentId)
+      return
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Timelines
+
+export async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
+  if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
+  try {
+    const [payload] = await Promise.all([
+      client.request('fetch_agent_timeline_request', {
+        agentId,
+        direction: 'tail',
+        limit: TIMELINE_PAGE,
+        projection: 'projected',
+      }),
+      client.request('agent.timeline.set_subscription.request', { agentIds: [agentId] }),
+    ])
+    const page = pageOf(payload)
+    patchTimeline(agentId, (t) => ({
+      // Rows sent from here that the record does not have yet stay.
+      items: keepUnconfirmed(t.items, page.items),
+      hasOlder: page.hasOlder,
+      startCursor: page.startCursor,
+      loading: false,
+    }))
+    const agent = agentOf(payload.agent)
+    if (agent) upsertAgent(agent)
+  } catch (error) {
+    patchTimeline(agentId, () => ({ loading: false, error: (error as Error).message }))
+  }
+}
+
+/** The last user message sent from here when the record does not have it yet. */
+function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
+  const last = shown[shown.length - 1]
+  if (last?.kind !== 'user' || !last.messageId) return record
+  const known = record.some((i) => i.kind === 'user' && (i.messageId === last.messageId || i.text === last.text))
+  return known ? record : [...record, last]
+}
+
+export async function loadOlder(agentId: string): Promise<void> {
+  const timeline = get().timelines[agentId]
+  if (!timeline?.hasOlder || !timeline.startCursor || timeline.loadingOlder) return
+  patchTimeline(agentId, () => ({ loadingOlder: true }))
+  try {
+    const payload = await client.request('fetch_agent_timeline_request', {
+      agentId,
+      direction: 'before',
+      cursor: timeline.startCursor,
+      limit: TIMELINE_PAGE,
+      projection: 'projected',
+    })
+    const page = pageOf(payload)
+    patchTimeline(agentId, (t) => ({
+      items: [...page.items, ...t.items],
+      hasOlder: page.hasOlder,
+      startCursor: page.startCursor ?? t.startCursor,
+      loadingOlder: false,
+    }))
+  } catch (error) {
+    patchTimeline(agentId, () => ({ loadingOlder: false }))
+    failed('Could not load earlier messages')(error)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Navigation
+
+export function showHome(): void {
+  set({ view: { kind: 'home' }, drafting: null })
+}
+
+export function showPage(page: string, params?: Record<string, string>): void {
+  const { view, drafting, returnTo } = useApp.getState()
+  // From one page to another, Back still goes to where the first was opened from.
+  set({ view: { kind: 'page', page, params }, drafting: null, returnTo: view.kind === 'page' ? returnTo : { view, drafting } })
+}
+
+/** A page's Back: to where it was opened from (the home screen, if nothing). */
+export function goBack(): void {
+  const { returnTo } = useApp.getState()
+  set({ view: returnTo?.view ?? { kind: 'home' }, drafting: returnTo?.drafting ?? null, returnTo: null })
+}
+
+export function showNewWorkspace(projectId?: string): void {
+  set({ view: { kind: 'new', projectId }, drafting: null })
+}
+
+/** A new conversation in project `projectId`, at once: a blank chat whose first message makes it (the project's + and ⌘T). */
+export function newChatIn(projectId: string): void {
+  for (const listener of newChatListeners) listener(projectId)
+  set({ view: { kind: 'new', projectId, scoped: true }, drafting: null })
+}
+
+const newChatListeners = new Set<(projectId: string) => void>()
+
+/** Told when a project's new conversation opens (the sidebar unfolds the project). */
+export function onNewChat(listener: (projectId: string) => void): () => void {
+  newChatListeners.add(listener)
+  return () => newChatListeners.delete(listener)
+}
+
+/** ⌘T: a new conversation in the open conversation's project, else the New workspace screen. */
+export function newChatHere(): void {
+  const { view, workspaces } = get()
+  const projectId =
+    view.kind === 'workspace' ? workspaces[view.workspaceId]?.projectId : view.kind === 'new' && view.scoped ? view.projectId : undefined
+  if (projectId) newChatIn(projectId)
+  else showNewWorkspace()
+}
+
+export function openWorkspace(workspaceId: string): void {
+  const state = get()
+  const agents = agentsOfWorkspace(state.agents, workspaceId)
+  // The one last spoken to.
+  const agent = [...agents].sort((a, b) =>
+    (b.lastUserMessageAt || b.updatedAt).localeCompare(a.lastUserMessageAt || a.updatedAt),
+  )[0]
+  if (agent) openAgent(agent.id)
+  else set({ view: { kind: 'workspace', workspaceId }, drafting: workspaceId })
+  if (state.workspaces[workspaceId]?.status) {
+    client.request('workspace.clear_attention.request', { workspaceId }).catch(() => {})
+  }
+}
+
+/** The agent, and its workspace, seen: no dot left for them. */
+function clearAttention(agentId: string): void {
+  const agent = get().agents[agentId]
+  client.request('clear_agent_attention', { agentId }).catch(() => {})
+  if (agent?.workspaceId) {
+    client.request('workspace.clear_attention.request', { workspaceId: agent.workspaceId }).catch(() => {})
+  }
+}
+
+export function openAgent(agentId: string): void {
+  const agent = get().agents[agentId]
+  if (!agent?.workspaceId) return
+  set({ view: { kind: 'workspace', workspaceId: agent.workspaceId, agentId }, drafting: null })
+  void loadTimeline(agentId, { quiet: !!get().timelines[agentId] })
+  if (agent.requiresAttention || get().workspaces[agent.workspaceId]?.status) clearAttention(agentId)
+}
+
+export function draftAgent(workspaceId: string): void {
+  set({ view: { kind: 'workspace', workspaceId }, drafting: workspaceId })
+}
+
+// ---------------------------------------------------------------------------
+// Agents
+
+/** What else a message may carry: pictures, files, how it joins a turn under way. */
+export interface SendExtra {
+  images?: Json[]
+  attachments?: Json[]
+  /** `steer` (into the turn) or `interrupt` (stops it first); none while idle. */
+  activeTurnBehavior?: string
+  messageId?: string
+}
+
+export async function sendMessage(agentId: string, text: string, extra: SendExtra = {}): Promise<boolean> {
+  const messageId = extra.messageId ?? crypto.randomUUID()
+  patchTimeline(agentId, (t) => ({
+    items: applyLive(t.items, { kind: 'user', text, messageId, at: new Date().toISOString() }),
+  }))
+  try {
+    const body: Json = { agentId, text, messageId }
+    if (extra.activeTurnBehavior) body.activeTurnBehavior = extra.activeTurnBehavior
+    if (extra.images?.length) body.images = extra.images
+    if (extra.attachments?.length) body.attachments = extra.attachments
+    const payload = await client.request('send_agent_message_request', body)
+    const agent = agentOf(payload.agent)
+    if (agent) upsertAgent(agent)
+    return true
+  } catch (error) {
+    patchTimeline(agentId, (t) => ({
+      items: t.items.filter((i) => !(i.kind === 'user' && i.messageId === messageId)),
+    }))
+    failed('Not sent')(error)
+    return false
+  }
+}
+
+export function stopAgent(agentId: string): void {
+  client.request('cancel_agent_request', { agentId }).catch(failed('Could not stop'))
+}
+
+export function answerPermission(
+  agentId: string,
+  permissionId: string,
+  allow: boolean,
+  options: { actionId?: string; updatedInput?: Json } = {},
+): void {
+  const response: Json = { behavior: allow ? 'allow' : 'deny' }
+  if (options.actionId) response.selectedActionId = options.actionId
+  if (options.updatedInput) response.updatedInput = options.updatedInput
+  if (!allow) response.message = 'Dismissed by user'
+  // The permission's own id goes in `requestId`; the service answers with
+  // `agent_permission_resolved`, not a response.
+  client.send('agent_permission_response', { agentId, requestId: permissionId, response })
+  // Shown answered at once; the service's record follows.
+  const agent = get().agents[agentId]
+  if (agent) upsertAgent({ ...agent, pending: agent.pending.filter((p) => p.id !== permissionId) })
+}
+
+export function setAgentModel(agentId: string, modelId: string): void {
+  client.request('set_agent_model_request', { agentId, modelId }).catch(failed('Could not change the model'))
+}
+
+export function setAgentMode(agentId: string, modeId: string): void {
+  client.request('set_agent_mode_request', { agentId, modeId }).catch(failed('Could not change the mode'))
+}
+
+export function setAgentThinking(agentId: string, thinkingOptionId: string): void {
+  client
+    .request('set_agent_thinking_request', { agentId, thinkingOptionId })
+    .catch(failed('Could not change the thinking level'))
+}
+
+export function renameAgent(agentId: string, name: string): void {
+  client
+    .request('update_agent_request', { agentId, name, labels: { 'sophon.named': '1' } })
+    .catch(failed('Could not rename'))
+}
+
+/** Pins a conversation on its own: under "Pinned", not under its workspace. */
+export function pinAgent(agentId: string, pinned: boolean): void {
+  const agent = get().agents[agentId]
+  if (agent) upsertAgent({ ...agent, pinned })
+  client
+    .request('update_agent_request', { agentId, labels: { 'sophon.pinned': pinned ? '1' : '0' } })
+    .catch(failed('Could not pin'))
+}
+
+export function archiveAgent(agentId: string): void {
+  const view = get().view
+  client
+    .request('archive_agent_request', { agentId })
+    .then(() => {
+      if (view.kind === 'workspace' && view.agentId === agentId) openWorkspace(view.workspaceId)
+    })
+    .catch(failed('Could not archive'))
+}
+
+function agentInput(input: NewAgent, cwd: string): Json {
+  const config: Json = { provider: input.provider, cwd }
+  if (input.model) config.model = input.model
+  if (input.modeId) config.modeId = input.modeId
+  if (input.thinkingId) config.thinkingOptionId = input.thinkingId
+  if (input.features && Object.keys(input.features).length) config.featureValues = input.features
+  const agent: Json = { config, labels: {} }
+  if (input.images?.length) agent.images = input.images
+  if (input.attachments?.length) agent.attachments = input.attachments
+  if (input.prompt.trim()) {
+    agent.initialPrompt = input.prompt
+    agent.clientMessageId = input.messageId ?? crypto.randomUUID()
+  }
+  return agent
+}
+
+/** A new agent in an existing workspace. */
+export async function createAgent(workspaceId: string, input: NewAgent): Promise<boolean> {
+  const workspace = get().workspaces[workspaceId]
+  if (!workspace) return false
+  try {
+    const payload = await client.request(
+      'create_agent_request',
+      { ...agentInput(input, workspace.directory), workspaceId },
+      60_000,
+    )
+    const agent = agentOf(payload.agent)
+    if (agent) {
+      upsertAgent(agent)
+      openAgent(agent.id)
+    }
+    return true
+  } catch (error) {
+    failed('Could not start the agent')(error)
+    return false
+  }
+}
+
+export interface NewWorkspace extends NewAgent {
+  project: Project
+  worktree: boolean
+  branchName?: string
+  /** The branch a worktree starts from; none, the default branch. */
+  baseBranch?: string
+}
+
+/** A workspace and its first agent, in one request. */
+export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
+  const path = input.project.rootPath
+  const source: Json = input.worktree
+    ? {
+        kind: 'worktree',
+        cwd: path,
+        action: 'branch-off',
+        ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}),
+        ...(input.branchName?.trim() ? { branchName: input.branchName.trim() } : {}),
+      }
+    : { kind: 'directory', path }
+  try {
+    const payload = await client.request(
+      'workspace.create.request',
+      { idempotencyKey: crypto.randomUUID(), source, agent: agentInput(input, path) },
+      120_000,
+    )
+    const workspace = workspaceOf(payload.workspace)
+    if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: workspace } }))
+    const agent = agentOf(payload.agent)
+    if (agent) {
+      upsertAgent(agent)
+      openAgent(agent.id)
+    } else if (workspace) {
+      openWorkspace(workspace.id)
+    }
+    return true
+  } catch (error) {
+    failed('Could not create the workspace')(error)
+    return false
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Projects and workspaces
+
+export async function addProject(): Promise<void> {
+  const cwd = await window.sophon.pickFolder()
+  if (!cwd) return
+  try {
+    const payload = await client.request('project.add.request', { cwd })
+    const project = projectOf(payload.project)
+    if (project) {
+      set((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+      showNewWorkspace(project.id)
+    }
+  } catch (error) {
+    failed('Could not add the project')(error)
+  }
+}
+
+export function renameWorkspace(workspaceId: string, title: string): void {
+  client.request('workspace.title.set.request', { workspaceId, title }).catch(failed('Could not rename'))
+}
+
+export function pinWorkspace(workspaceId: string, pinned: boolean): void {
+  const workspace = get().workspaces[workspaceId]
+  if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspaceId]: { ...workspace, pinned } } }))
+  client.request('workspace.pin.set.request', { workspaceId, pinned }).catch(failed('Could not pin'))
+}
+
+/** Archives a workspace (the one open goes home), with Undo on the notice. */
+export function archiveWorkspace(workspaceId: string): void {
+  const view = get().view
+  if (view.kind === 'workspace' && view.workspaceId === workspaceId) showHome()
+  client.request('archive_workspace_request', { workspaceId }).catch(failed('Could not archive'))
+  notify('Archived', 'info', {
+    label: 'Undo',
+    run: () => {
+      client.request('workspace.archive.undo.request', { workspaceId }).catch(failed('Could not undo'))
+    },
+  })
+}
+
+/** Its row shows a dot again, as an unread one does. */
+export function markUnread(workspaceId: string): void {
+  client.request('workspace.mark_unread.request', { workspaceId }).catch(failed('Could not mark it unread'))
+}
+
+/** Restores a workspace's files when its folder went missing. */
+export function recoverWorkspace(workspaceId: string): void {
+  client
+    .request('workspace.recovery.restore.request', { workspaceId }, 120_000)
+    .then((p) => {
+      if (typeof p.error === 'string' && p.error) notify(`Could not recover: ${p.error}`, 'error')
+      else notify('Workspace recovered')
+    })
+    .catch(failed('Could not recover'))
+}
+
+/** Gives a workspace label `name` (made with `color` if it is new), or takes it away. */
+export function setLabel(workspaceId: string, name: string, color: string, assigned: boolean): void {
+  set((s) => {
+    const w = s.workspaces[workspaceId]
+    if (!w) return {}
+    const labels = (w.labels ?? []).filter((l) => l !== name)
+    if (assigned) labels.push(name)
+    return {
+      workspaces: { ...s.workspaces, [workspaceId]: { ...w, labels } },
+      labelColors: s.labelColors[name] ? s.labelColors : { ...s.labelColors, [name]: color },
+    }
+  })
+  client
+    .request('workspace.label.assignment.set.request', { workspaceId, label: { name, color }, assigned })
+    .then(loadLabels)
+    .catch(failed('Could not label the workspace'))
+}

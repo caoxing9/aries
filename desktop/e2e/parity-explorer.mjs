@@ -1,0 +1,171 @@
+// The explorer's Changes and Files pages, the diff and file tabs, line
+// comments, ⌘P, the terminal panel and git's sheets, against the NSH app's
+// (its screens taken the same way, `explorer-ref.test.tsx`); in English,
+// then in Chinese.
+//   npm run build && node e2e/parity-explorer.mjs
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { launch } from './harness.mjs'
+
+const APP = `// The app's entry.
+import { serve } from './server'
+
+const port = 3000
+const host = 'localhost'
+
+export function start() {
+  const server = serve({ port, host })
+  console.log('listening on', port)
+  return server
+}
+
+export function stop(server) {
+  server.close()
+}
+
+/** How long a request may take. */
+export const TIMEOUT = 30_000
+`
+const CHANGED = APP.replace("const port = 3000\nconst host = 'localhost'", "const port = Number(process.env.PORT ?? 3000)\nconst host = '127.0.0.1'")
+  .replace("  console.log('listening on', port)\n", '  console.info(`listening on http://${host}:${port}`)\n')
+  .replace('export const TIMEOUT = 30_000', 'export const TIMEOUT = 10_000\nexport const RETRIES = 3')
+
+async function run(lang) {
+  const zh = lang === 'zh'
+  const L = (en, cn) => (zh ? cn : en)
+  const t = await launch({ env: { SOPHON_LANG: lang } })
+  const { page } = t
+  const step = (name) => console.log(`parity-explorer (${lang}): ${name}`)
+  const shot = async (name) => {
+    await page.waitForTimeout(250)
+    await t.shot(`parity-explorer-${lang}-${name}`)
+  }
+  const git = (...args) => execFileSync('git', ['-c', 'user.email=e2e@sophon', '-c', 'user.name=e2e', ...args], { cwd: t.project, stdio: 'pipe' }).toString()
+  const write = (path, text) => {
+    mkdirSync(join(t.project, path, '..'), { recursive: true })
+    writeFileSync(join(t.project, path), text)
+  }
+  try {
+    write('src/app.ts', APP)
+    write('docs/guide.md', 'guide\n')
+    git('add', '.')
+    git('commit', '-qm', 'Add the app')
+    await t.request('project.add.request', { cwd: t.project })
+    await t.request('workspace.create.request', {
+      idempotencyKey: `k-${lang}`,
+      source: { kind: 'directory', path: t.project },
+      agent: { config: { provider: 'claude', cwd: t.project }, initialPrompt: 'Read the readme.' },
+    })
+    write('src/app.ts', CHANGED)
+    write('notes.md', '# Notes\n\n- The port comes from `PORT` now.\n- Requests time out sooner.\n')
+
+    step('the workspace')
+    // The conversation's row in the sidebar, or else its workspace's.
+    const convo = page.locator('aside').getByText('Read the readme.').first()
+    await page.waitForTimeout(1500)
+    if (await convo.isVisible()) await convo.click()
+    else await page.locator('aside').getByText('proj-a').last().click()
+    await page.getByText('What is here').first().waitFor({ timeout: 60_000 })
+    await shot('01-workspace')
+
+    step('the Changes page')
+    await page.keyboard.press('Meta+Shift+d')
+    const changes = page.locator('[data-panel-page="changes"]')
+    await changes.locator('section[data-file="src/app.ts"] [data-anchor="new:4"]').waitFor({ timeout: 30_000 })
+    await changes.getByText(L('2 files', '2 个文件')).waitFor()
+    await page.waitForTimeout(600)
+    await shot('03-changes')
+
+    step('all changes in a tab, split')
+    await changes.getByRole('button', { name: L('Open in a tab', '在标签页中打开') }).click()
+    const pane = page.locator('[data-pane="diff"]')
+    await pane.locator('section[data-file="src/app.ts"] .grid-cols-2').first().waitFor()
+    await page.getByRole('tab', { name: L('All changes', '全部更改') }).waitFor()
+    await shot('04-diff-tab')
+
+    step('a line comment')
+    const row = pane.locator('section[data-file="src/app.ts"] [data-anchor="new:19"]')
+    await row.hover()
+    await row.getByRole('button', { name: L('Comment on these lines', '评论这些行') }).click()
+    await pane.getByPlaceholder(L('Leave a comment for the agent', '给 Agent 留言')).waitFor()
+    await shot('06b-comment-draft')
+    await pane.getByPlaceholder(L('Leave a comment for the agent', '给 Agent 留言')).fill('Why three?')
+    await pane.getByPlaceholder(L('Leave a comment for the agent', '给 Agent 留言')).press('Enter')
+    await pane.getByText('Why three?').waitFor()
+    await page.getByPlaceholder(L('Send 1 line comment, with a note…', /1/)).waitFor()
+
+    step('unified')
+    await pane.getByRole('radio', { name: L('Unified', '单栏') }).click()
+    await shot('06c-unified')
+
+    step('the review goes to the agent')
+    await page.getByLabel(L('Review note', '评审备注')).fill('Otherwise fine.')
+    await page.getByLabel(L('Review note', '评审备注')).press('Enter')
+    await page.getByText(zh ? /评审已发送|已发送/ : /Review sent to/).first().waitFor({ timeout: 15_000 })
+    await page.getByRole('button', { name: L('Close diff', '关闭差异') }).click()
+    await pane.waitFor({ state: 'detached' })
+
+    step('the Files page and a file tab')
+    await page.keyboard.press('Meta+Shift+f')
+    const tree = page.locator('[data-panel-page="files"]')
+    await tree.locator('[data-path="src"]').click()
+    await tree.locator('[data-path="src/app.ts"]').waitFor()
+    await shot('08-files-src')
+    await tree.locator('[data-path="src/app.ts"]').click()
+    await page.locator('[data-pane="file"] .cm-content').waitFor({ timeout: 15_000 })
+    await shot('09-file-tab')
+
+    step('the tree menu')
+    await tree.locator('[data-path="README.md"]').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: L('Rename…', '重命名…') }).waitFor()
+    await shot('10-tree-menu')
+    await page.keyboard.press('Escape')
+
+    step('the terminal')
+    await page.keyboard.press('Control+`')
+    await page.locator('[data-panel="terminal"] .xterm-rows').waitFor({ timeout: 15_000 })
+    await page.waitForTimeout(1500)
+    await shot('11b-terminal')
+    await page.keyboard.press('Control+`')
+
+    step('⌘W closes the file tab')
+    await page.locator('[data-pane="file"] .cm-content').click()
+    await page.keyboard.press('Meta+w')
+    await page.locator('[data-pane="file"]').waitFor({ state: 'detached' })
+
+    step('⌘P')
+    await page.keyboard.press('Meta+p')
+    await page.getByPlaceholder(L('Find a changed file…', '搜索改动的文件…')).waitFor()
+    await page.getByRole('option', { name: /app\.ts/ }).waitFor()
+    await shot('12-changed-files')
+    await page.keyboard.type('notes')
+    await page.keyboard.press('Enter')
+    await page.locator('[data-pane="diff"] section[data-file="notes.md"]').waitFor()
+    await shot('12b-file-diff')
+
+    step('git sheets')
+    // Through the palette, its words whichever language it shows them in.
+    const command = async (en, cn) => {
+      await page.keyboard.press('Meta+k')
+      await page.keyboard.type('git')
+      await page.getByRole('option', { name: new RegExp(`^(${en}|${cn})`) }).first().click()
+    }
+    await command('Commit all changes', '提交全部更改')
+    await page.getByPlaceholder(L('Commit message (leave empty to generate one)', '提交信息（留空则自动生成）')).waitFor()
+    await shot('14-commit-modal')
+    await page.keyboard.press('Escape')
+    await command('Switch branch', '切换分支')
+    await page.getByRole('button', { name: /main/ }).first().waitFor()
+    await shot('15-switch-branch')
+    await page.keyboard.press('Escape')
+
+    if (t.errors.length) throw new Error(`page errors: ${t.errors.join('\n')}`)
+  } finally {
+    await t.close()
+  }
+}
+
+await run('en')
+await run('zh')
+console.log('parity-explorer: ok')

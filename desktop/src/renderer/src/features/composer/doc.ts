@@ -1,0 +1,340 @@
+// The composer's document: text with inline chips, as the NSH app's
+// (`composer_doc.rs`): an attachment chip stands for a picture or file
+// waiting to go with the message (by id: the bytes stay in the store), a
+// mention chip for an `@` path or another conversation. Kept in a
+// CodeMirror state: an attachment is one object character (U+FFFC) the
+// chip covers, a mention its `@path` text; the chips are ranges mapped
+// through every edit, drawn as widgets and stepped over whole.
+//
+// The message is the document read in order (`outgoing`): text as typed,
+// a mention as `@path` (another conversation as `《its name》`, its words
+// after the message), an attachment out of the text and into the
+// message's pictures and files, named `[name]` where it stood.
+
+import { EditorSelection, EditorState, type Extension, Facet, RangeSet, RangeValue, StateEffect, StateField, type Transaction } from '@codemirror/state'
+
+/** What an attachment chip reads as in the document's text. */
+export const OBJECT = '￼'
+/** A mention's path that names another conversation: this, then its agent's id. */
+export const CONVERSATION = 'conversation:'
+
+export type ChipData =
+  | { kind: 'attachment'; id: string; type: 'image' | 'file'; name: string; mime: string }
+  | { kind: 'mention'; path: string; dir: boolean }
+
+export class ChipMark extends RangeValue {
+  constructor(readonly data: ChipData) {
+    super()
+  }
+  // Text typed at either edge stays outside the chip.
+  startSide = 1
+  endSide = -1
+  eq(other: RangeValue): boolean {
+    return other instanceof ChipMark && JSON.stringify(other.data) === JSON.stringify(this.data)
+  }
+}
+
+/** Chips put in at `from..to` (the range already holds their text). */
+export const addChips = StateEffect.define<{ from: number; to: number; data: ChipData }[]>({
+  map: (list, mapping) => list.map((c) => ({ ...c, from: mapping.mapPos(c.from, 1), to: mapping.mapPos(c.to, -1) })),
+})
+
+/** The composer a state belongs to: its key (`agent id`, `new:<workspace>`, `new`). */
+export const composerKey = Facet.define<string, string>({ combine: (v) => v[0] ?? '' })
+
+const chipText = (d: ChipData): string => (d.kind === 'attachment' ? OBJECT : `@${d.path}`)
+
+export const chipField = StateField.define<RangeSet<ChipMark>>({
+  create: () => RangeSet.empty,
+  update(chips, tr: Transaction) {
+    let next = chips.map(tr.changes)
+    for (const e of tr.effects) {
+      if (e.is(addChips)) next = next.update({ add: e.value.map((c) => new ChipMark(c.data).range(c.from, c.to)), sort: true })
+    }
+    if (!tr.docChanged && next === chips) return chips
+    // One whose text was edited (or deleted) is a chip no more.
+    const doc = tr.state.doc
+    return next.update({
+      filter: (from, to, mark) => to > from && to <= doc.length && doc.sliceString(from, to) === chipText(mark.data),
+    })
+  },
+})
+
+/**
+ * For undo and redo: the chips an edit deletes come back with the text it
+ * took (`invertedEffects` of `@codemirror/commands`).
+ */
+export function deletedChips(tr: Transaction): StateEffect<{ from: number; to: number; data: ChipData }[]>[] {
+  if (!tr.docChanged) return []
+  const gone: { from: number; to: number; data: ChipData }[] = []
+  tr.startState.field(chipField).between(0, tr.startState.doc.length, (from, to, mark) => {
+    if (tr.changes.touchesRange(from, to) === true || tr.changes.mapPos(from, 1) >= tr.changes.mapPos(to, -1)) gone.push({ from, to, data: mark.data })
+  })
+  return gone.length ? [addChips.of(gone)] : []
+}
+
+/** The chips of a state, in order, with where they stand. */
+export function chipsOf(state: EditorState): { from: number; to: number; data: ChipData }[] {
+  const out: { from: number; to: number; data: ChipData }[] = []
+  state.field(chipField).between(0, state.doc.length, (from, to, mark) => {
+    out.push({ from, to, data: mark.data })
+  })
+  return out
+}
+
+export interface Outgoing {
+  /** The text as typed: mentions as `@path`, attachments left out (the draft as text). */
+  text: string
+  /** The attachments' ids, in order. */
+  attachments: string[]
+  /** As it is sent: each attachment a `[name]` where it stood, another conversation `《its name》`. */
+  message: string
+  /** The other conversations mentioned (agent ids). */
+  conversations: string[]
+}
+
+/** Nothing to send: no text but white space, no attachment. */
+export const isEmpty = (o: Outgoing): boolean => !o.text.trim() && o.attachments.length === 0
+
+/** A chip's name as the message has it in brackets. */
+export const bracketName = (name: string): string => name.replace(/[[\]\n]/g, ' ').trim()
+
+/** The message `state` makes (`nameOf` names another conversation). */
+export function outgoing(state: EditorState, nameOf: (agentId: string) => string = () => ''): Outgoing {
+  const doc = state.doc.toString()
+  const out: Outgoing = { text: '', attachments: [], message: '', conversations: [] }
+  let at = 0
+  const plain = (s: string) => {
+    const t = s.replaceAll(OBJECT, '')
+    out.text += t
+    out.message += t
+  }
+  for (const c of chipsOf(state)) {
+    plain(doc.slice(at, c.from))
+    at = c.to
+    if (c.data.kind === 'attachment') {
+      out.attachments.push(c.data.id)
+      out.message += `[${bracketName(c.data.name)}]`
+    } else {
+      const mention = `@${c.data.path}`
+      out.text += mention
+      if (c.data.path.startsWith(CONVERSATION)) {
+        const id = c.data.path.slice(CONVERSATION.length)
+        out.message += `《${nameOf(id)}》`
+        if (!out.conversations.includes(id)) out.conversations.push(id)
+      } else {
+        out.message += mention
+      }
+    }
+  }
+  plain(doc.slice(at))
+  return out
+}
+
+/** A piece of a sent message: text, or an attachment's `[name]`. */
+export type Segment = { text: string } | { chip: string }
+
+/** How Claude Code's own terminal names a pasted picture (`[Image #1]`). */
+const terminalImage = (name: string): boolean => /^Image #\d{1,4}$/.test(name)
+
+export const isImageName = (name: string): boolean =>
+  terminalImage(name) || /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff|avif)$/i.test(name)
+
+/** A sent message's text and the attachments named in it (`[image.png]`), in order. */
+export function segments(text: string): Segment[] {
+  const out: Segment[] = []
+  let rest = text
+  let plain = ''
+  for (let open = rest.indexOf('['); open >= 0; open = rest.indexOf('[')) {
+    const after = rest.slice(open + 1)
+    const close = after.indexOf(']')
+    const name = close >= 0 ? after.slice(0, close) : null
+    const ext = name?.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : ''
+    const ok =
+      name !== null &&
+      (terminalImage(name) ||
+        (name.length > 0 &&
+          name.length <= 160 &&
+          !/[[\n]/.test(name) &&
+          name.trim() === name &&
+          ext.length >= 1 &&
+          ext.length <= 8 &&
+          /^[A-Za-z0-9]+$/.test(ext)))
+    if (ok && name !== null) {
+      plain += rest.slice(0, open)
+      if (plain) out.push({ text: plain })
+      plain = ''
+      out.push({ chip: name })
+      rest = after.slice(name.length + 1)
+    } else {
+      plain += rest.slice(0, open + 1)
+      rest = after
+    }
+  }
+  plain += rest
+  if (plain) out.push({ text: plain })
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Edits
+
+/** A state of plain `text` for composer `key`, the caret at its end. */
+export function createState(key: string, text: string, extensions: Extension): EditorState {
+  return EditorState.create({
+    doc: text,
+    selection: EditorSelection.cursor(text.length),
+    extensions: [composerKey.of(key), chipField, extensions],
+  })
+}
+
+/** Replaces the whole text with plain `text`, the caret at its end. */
+export const setTextSpec = (state: EditorState, text: string) => ({
+  changes: { from: 0, to: state.doc.length, insert: text },
+  selection: EditorSelection.cursor(text.length),
+})
+
+/** Attachment chips at the selection, the caret after them. */
+export function insertChipsSpec(state: EditorState, chips: Extract<ChipData, { kind: 'attachment' }>[], at?: number) {
+  const sel = state.selection.main
+  const from = at ?? sel.from
+  const to = at ?? sel.to
+  const insert = OBJECT.repeat(chips.length)
+  return {
+    changes: { from, to, insert },
+    effects: addChips.of(chips.map((data, i) => ({ from: from + i, to: from + i + 1, data }))),
+    selection: EditorSelection.cursor(from + chips.length),
+    scrollIntoView: true,
+  }
+}
+
+/** `from..to` (an `@query`) replaced by a mention chip and a space, the caret after them. */
+export function insertMentionSpec(from: number, to: number, path: string, dir: boolean) {
+  const text = `@${path}`
+  return {
+    changes: { from, to, insert: `${text} ` },
+    effects: addChips.of([{ from, to: from + text.length, data: { kind: 'mention' as const, path, dir } }]),
+    selection: EditorSelection.cursor(from + text.length + 1),
+    scrollIntoView: true,
+  }
+}
+
+/** A piece of a message put back in a composer: text, or a chip. */
+export type Part = { text: string } | { chip: Extract<ChipData, { kind: 'attachment' }> }
+
+/**
+ * `parts` (a queued message's words and its chips where they stood) ahead
+ * of what the composer holds, which stays after them on a line of its own;
+ * in its place when the composer is empty. The caret at the end.
+ */
+export function prependPartsSpec(state: EditorState, parts: Part[]) {
+  let insert = ''
+  const chips: { from: number; to: number; data: ChipData }[] = []
+  for (const p of parts) {
+    if ('text' in p) insert += p.text
+    else {
+      chips.push({ from: insert.length, to: insert.length + 1, data: p.chip })
+      insert += OBJECT
+    }
+  }
+  const empty = isEmpty(outgoing(state))
+  if (!empty) insert += '\n'
+  const to = empty ? state.doc.length : 0
+  const end = empty ? insert.length : state.doc.length + insert.length
+  return {
+    changes: { from: 0, to, insert },
+    effects: addChips.of(chips),
+    selection: EditorSelection.cursor(end),
+    scrollIntoView: true,
+  }
+}
+
+/**
+ * `quote` (lines marked `> `) at the top of the text, an empty line under
+ * it, the caret at the end: a message attached as context before what is
+ * being written.
+ */
+export function prependQuoteSpec(state: EditorState, quote: string) {
+  const empty = isEmpty(outgoing(state))
+  const insert = `${quote}\n`
+  return {
+    changes: { from: 0, to: empty ? state.doc.length : 0, insert },
+    selection: EditorSelection.cursor(empty ? insert.length : state.doc.length + insert.length),
+    scrollIntoView: true,
+  }
+}
+
+/** The attachment chips whose ids `remove` names, deleted. */
+export function removeChipsSpec(state: EditorState, remove: (id: string) => boolean) {
+  const changes = chipsOf(state)
+    .filter((c) => c.data.kind === 'attachment' && remove(c.data.id))
+    .map((c) => ({ from: c.from, to: c.to }))
+  return changes.length ? { changes } : null
+}
+
+/** The text before the caret, chips as U+FFFC; null for a selection. */
+export function beforeCaret(state: EditorState): { before: string; head: number } | null {
+  const sel = state.selection.main
+  if (!sel.empty) return null
+  let before = state.doc.sliceString(0, sel.head)
+  // A mention reads as one object, as the NSH app's leaf nodes do.
+  for (const c of chipsOf(state).reverse()) {
+    if (c.to > sel.head || c.data.kind !== 'mention') continue
+    before = before.slice(0, c.from) + OBJECT + before.slice(c.to)
+  }
+  return { before, head: sel.head }
+}
+
+export type Trigger = { kind: 'slash'; query: string } | { kind: 'mention'; query: string }
+
+/**
+ * What the text before the caret asks for: a `/command` the text starts
+ * with (no gap in it yet), or the `@query` the caret ends.
+ */
+export function triggerOf(before: string): Trigger | null {
+  const gap = /[\s￼]/
+  if (before.startsWith('/') && !gap.test(before.slice(1))) return { kind: 'slash', query: before.slice(1) }
+  const last = before.split(gap).pop() ?? ''
+  return last.startsWith('@') ? { kind: 'mention', query: last.slice(1) } : null
+}
+
+/** A name short enough for a chip: a long one keeps its start and its end (the extension). */
+export function chipName(name: string): string {
+  const chars = Array.from(name)
+  if (chars.length <= 14 + 9 + 1) return name
+  return `${chars.slice(0, 14).join('')}…${chars.slice(-9).join('')}`
+}
+
+/** Where text position `pos` (of `outgoing().text`) is in the document: before the attachment chips there, or after them. */
+function docPos(state: EditorState, pos: number, after: boolean): number {
+  const doc = state.doc.toString()
+  let text = 0
+  for (let i = 0; i <= doc.length; i++) {
+    if (text === pos) {
+      if (!after) return i
+      let j = i
+      while (doc[j] === OBJECT) j++
+      return j
+    }
+    if (i < doc.length && doc[i] !== OBJECT) text++
+  }
+  return doc.length
+}
+
+/**
+ * The edit that makes the document's text `next` (a draft changed from
+ * elsewhere: a quote put in, the queue or a message given back), as small
+ * as it can be, so the chips outside it stay where they are.
+ */
+export function draftChangeSpec(state: EditorState, next: string) {
+  const cur = outgoing(state).text
+  if (cur === next) return null
+  let a = 0
+  while (a < cur.length && a < next.length && cur[a] === next[a]) a++
+  let b = 0
+  while (b < cur.length - a && b < next.length - a && cur[cur.length - 1 - b] === next[next.length - 1 - b]) b++
+  const from = docPos(state, a, a === cur.length)
+  const to = Math.max(from, docPos(state, cur.length - b, false))
+  const insert = next.slice(a, next.length - b)
+  return { changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length), scrollIntoView: true }
+}

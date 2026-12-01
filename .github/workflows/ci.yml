@@ -17,14 +17,35 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
 
-# One job sets up the nsh CLI (built only when the NSH pin moves, cached
-# otherwise); the checks and the UI tests then run side by side, as nothing
-# among them waits on another. The relay builds apart. Packaging is the
-# release's work, after a merge: here the Mac's package job runs only when
-# the workflow is started by hand, to try a package before merging.
+# The Mac app is the Electron app in desktop/: its checks (typecheck, unit
+# tests, build) and its e2e run on every pull request. The NSH app is the
+# phone's: one job sets up the nsh CLI (built only when the NSH pin moves,
+# cached otherwise), and its checks and UI tests run side by side. The relay
+# builds apart. Packaging is the release's work, after a merge: here the
+# Mac's package job runs only when the workflow is started by hand.
 # (Android is checked to compile, in `check`; its package is the Android
 # workflow's, started by hand.)
 jobs:
+  desktop:
+    name: Desktop (Electron) checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   nsh:
     name: nsh CLI
     runs-on: macos-26
@@ -83,26 +104,95 @@ jobs:
       - name: UI tests (headless)
         run: nsh test App.test.tsx
 
-  macos:
-    name: Package macOS
-    needs: nsh
-    if: github.event_name == 'workflow_dispatch'
+  # The Mac app (desktop/) in the real app against a service of its own,
+  # with Claude Code pointed at a mock of the Anthropic API (e2e/harness.mjs),
+  # and its bridge against the NSH app's own relay and push code (interop).
+  desktop-e2e:
+    name: Desktop e2e
     runs-on: macos-26
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
-          rev: ${{ needs.nsh.outputs.rev }}
-          cache-key: macos
-          keep-target: true
-      - run: nsh package --target macos -o dist/macos
-      # With the agent service inside, as a release has it.
-      - run: scripts/bundle-service.sh dist/macos/Sophon.app
-      - run: ditto -c -k --keepParent dist/macos/Sophon.app dist/Sophon-macos.zip
+          key: desktop-e2e
+          workspaces: |
+            .
+            desktop/e2e/interop
+            relay
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: The service
+        run: cargo build -p sophon-service --locked
+      - run: npm ci
+      # The agent the tests run (it talks to the mock, never to Anthropic).
+      - name: Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Git, for the commits the tests make
+        run: |
+          git config --global user.name "Sophon CI"
+          git config --global user.email "ci@sophon.invalid"
+          git config --global init.defaultBranch main
+      - run: npx electron-vite build
+      - name: e2e
+        run: |
+          for t in smoke conversation review terminal pages shell upgrade parity-frame parity-timeline parity-composer parity-pages parity-pages-automations parity-pages-plugins parity-pages-dialogs parity-explorer sidebar-organize panes; do
+            echo "::group::$t"
+            node "e2e/$t.mjs"
+            echo "::endgroup::"
+          done
+      - name: Interop with the NSH app's relay and push
+        run: npm run interop
+      - name: Devices and hosts
+        run: node e2e/hosts.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: desktop-e2e-shots
+          path: desktop/e2e/shots/
+
+  # The Mac app packaged as a release has it (unsigned), when the workflow is
+  # started by hand: to try a package before merging.
+  macos:
+    name: Package macOS
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-arm64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: scripts/stage-service.sh
+      - name: Package (ad hoc signed)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npx electron-vite build
+          npx electron-builder --mac --arm64 --publish never -c.mac.identity=-
       - uses: actions/upload-artifact@v4
         with:
           name: Sophon-macos
-          path: dist/Sophon-macos.zip
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
 
   relay:
     name: Relay

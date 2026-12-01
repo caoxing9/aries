@@ -1,0 +1,130 @@
+// What the user sets for this app (not the service's own config): kept in
+// localStorage. Feature modules read and add to it.
+
+import { create } from 'zustand'
+
+import type { Lang } from '@/i18n'
+
+export type SendBehavior = 'steer' | 'interrupt' | 'queue'
+
+/** Where a reply's web links open: beside the conversation, or the default browser. */
+export type LinkOpen = 'sophon' | 'system'
+
+/** When a finished turn is told: never, only while Sophon is not in front, or always. */
+export type NotifyWhen = 'never' | 'away' | 'always'
+
+/** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
+export interface DefaultModel {
+  provider: string
+  model: string
+  thinking?: string
+}
+
+/** The colour theme: a preset (`''`: Ivory & Clay), or a background and an accent of one's own (`#rrggbb`). */
+export interface ColorTheme {
+  preset: string
+  background: string | null
+  accent: string | null
+}
+
+export interface Settings {
+  /** What a message sent while the agent works does: joins the turn, stops it, or waits for it. */
+  sendBehavior: SendBehavior
+  /** System notifications when an agent finishes or needs you (`notifyOnFinish`: `notifyFinished` is not `never`). */
+  notifyOnFinish: boolean
+  /** Questions and errors. */
+  notifyOnAttention: boolean
+  /** A finished turn: when it is told. */
+  notifyFinished: NotifyWhen
+  /** An agent waiting for an approval. */
+  notifyApproval: boolean
+  /** The system's sound with them. */
+  notifySound: boolean
+  colorTheme: ColorTheme
+  /** Tighter rows and gaps. */
+  compact: boolean
+  /** How wide the conversation and the composer go. */
+  contentWidth: 'standard' | 'wide' | 'full'
+  /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
+  defaultModel: DefaultModel | null
+  /** The dictation shortcut (Settings › General): `Fn`, macOS's own; a recorded one (`⌥Space`); `null`, none. */
+  dictationKey: string | null
+  /** `system` follows macOS. */
+  appearance: 'system' | 'light' | 'dark'
+  /** Diffs side by side or in one column. */
+  diffLayout: 'split' | 'unified'
+  /** The UI's language: the system's, English or Chinese. */
+  language: Lang
+  /** The models starred in the model picker (`provider:model`). */
+  favoriteModels: string[]
+  /** Models left out of the picker, by provider. */
+  hiddenModels: Record<string, string[]>
+  /** A provider's models in the order chosen in Settings. */
+  modelOrder: Record<string, string[]>
+  /** How the conversation shows the agent's work (the NSH app's `toolCalls`): one line a turn, or each step as it happens. */
+  toolCalls: 'quiet' | 'stream'
+  /** Where a reply's web links open: asked the first time, then the browser beside the conversation or the default one. */
+  linkOpen: 'ask' | 'sophon' | 'system'
+  /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too (`src/awake.rs`). */
+  keepAwake: 'off' | 'on' | 'display'
+  /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
+  numberShortcuts: boolean
+  /** The interface's font family (`fontFamily`); empty, the system's. */
+  fontFamily: string
+  /** The font of code, terminals and numbers (`monoFontFamily`); empty, Menlo. */
+  monoFontFamily: string
+  /** The interface's base text size in points, 11 to 20 (`fontSize`). */
+  fontSize: number
+}
+
+const KEY = 'sophon.settings'
+
+export const defaultSettings: Settings = {
+  // As the NSH app: a message written while the agent works waits its turn.
+  sendBehavior: 'queue',
+  notifyOnFinish: true,
+  notifyOnAttention: true,
+  notifyFinished: 'away',
+  notifyApproval: true,
+  notifySound: true,
+  colorTheme: { preset: '', background: null, accent: null },
+  compact: false,
+  contentWidth: 'standard',
+  defaultModel: null,
+  dictationKey: 'Fn',
+  appearance: 'system',
+  // A diff tab opens side by side, as the NSH app's.
+  diffLayout: 'split',
+  language: 'auto',
+  favoriteModels: [],
+  hiddenModels: {},
+  modelOrder: {},
+  toolCalls: 'quiet',
+  linkOpen: 'ask',
+  keepAwake: 'on',
+  numberShortcuts: true,
+  fontFamily: '',
+  monoFontFamily: '',
+  fontSize: 14,
+}
+
+function load(): Settings {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>
+    // Kept before there was a choice of when: off stays off.
+    if (saved.notifyFinished === undefined && saved.notifyOnFinish === false) saved.notifyFinished = 'never'
+    return { ...defaultSettings, ...saved }
+  } catch {
+    return defaultSettings
+  }
+}
+
+
+export const useSettings = create<Settings>(load)
+
+useSettings.subscribe((settings) => localStorage.setItem(KEY, JSON.stringify(settings)))
+
+export function updateSettings(patch: Partial<Settings>): void {
+  if (patch.notifyFinished) patch = { ...patch, notifyOnFinish: patch.notifyFinished !== 'never' }
+  useSettings.setState(patch)
+}
