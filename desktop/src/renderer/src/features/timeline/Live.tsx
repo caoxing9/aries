@@ -51,7 +51,7 @@ function turnThought(items: Item[]): string {
 /** Three dots going one after another, in the accent (Claude Code's). */
 export function GoingDots() {
   return (
-    <span className="flex w-[22px] shrink-0 items-center gap-[3px]">
+    <span className="flex shrink-0 items-center gap-[3px]">
       {[0, 1, 2].map((i) => (
         <span key={i} className="going-dot size-1 rounded-full bg-primary" style={{ animationDelay: `${i * 160}ms` }} />
       ))}
@@ -62,7 +62,8 @@ export function GoingDots() {
 /**
  * While the agent works, at the end of the conversation (Claude Code's):
  * dots going, what it is at, how long the turn has run; pressed, what it
- * is thinking, whole, under it.
+ * is thinking, whole, under it. The dots line up with the replies' text;
+ * the row's highlight reaches past them on the left as on the right.
  */
 export function LiveRow({ agent, items }: { agent: Agent; items: Item[] }) {
   const [open, setOpen] = useState(false)
@@ -83,7 +84,7 @@ export function LiveRow({ agent, items }: { agent: Agent; items: Item[] }) {
       <button
         type="button"
         onClick={() => thought && setOpen(!open)}
-        className="flex min-h-[26px] max-w-full items-center gap-2 self-start rounded-lg pr-1 text-left select-none hover:bg-(--hl)"
+        className="-ml-2 flex min-h-[26px] max-w-full items-center gap-2 self-start rounded-lg px-2 text-left outline-none select-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <GoingDots />
         <span className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'text-muted-foreground')}>{word}</span>
@@ -91,7 +92,7 @@ export function LiveRow({ agent, items }: { agent: Agent; items: Item[] }) {
         {thought && <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')} />}
       </button>
       {open && thought && (
-        <div className="selectable scroll-thin mt-0.5 ml-[30px] max-h-[260px] overflow-y-auto text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">
+        <div className="selectable scroll-thin mt-0.5 ml-[26px] max-h-[260px] overflow-y-auto text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">
           {thought}
         </div>
       )}

@@ -136,6 +136,12 @@
     user-select: none;
     -webkit-user-select: none;
   }
+  /* A control without a focus style of its own: the app's ring, not the
+     system's thick one in the Mac's accent colour. */
+  :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--ring) 40%, transparent);
+    outline-offset: 1px;
+  }
   /* What one reads can be selected; the chrome around it cannot. */
   .selectable,
   .selectable * {
