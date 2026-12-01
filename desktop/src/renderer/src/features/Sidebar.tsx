@@ -322,7 +322,7 @@ function HostLine() {
           )}
           <DropdownMenuSeparator />
           <MenuRow icon={<Plus />} label={t('Add host…')} onSelect={() => openFrameDialog({ kind: 'add-host' })} />
-          <MenuRow icon={<Link2 />} label={t('Pair a device…')} onSelect={() => showPage('hosts')} />
+          <MenuRow icon={<Link2 />} label={t('Pair a device…')} onSelect={() => showPage('settings', { tab: 'connections' })} />
           {current?.id && (
             <>
               <MenuRow
