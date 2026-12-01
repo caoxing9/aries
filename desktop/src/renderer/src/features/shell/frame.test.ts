@@ -35,12 +35,12 @@ describe('fonts', () => {
 
 describe('reporting an issue', () => {
   it('has its sections, a title from what happened, and the environment', () => {
-    const r = { title: ' Links do not open ', what: 'Pressed a link', steps: '1. Open a chat', expected: '', environment: [['Sophon', '0.2.14']] as [string, string][] }
+    const r = { title: ' Links do not open ', what: 'Pressed a link', steps: '1. Open a chat', expected: '', environment: [['Aries', '0.2.14']] as [string, string][] }
     expect(issueTitle('bug', r)).toBe('bug: Links do not open')
     const body = issueBody('bug', r)
     expect(body).toContain('## What happened\n\nPressed a link')
     expect(body).toContain('## Expected\n\n_None given_')
-    expect(body).toContain('- Sophon: 0.2.14')
+    expect(body).toContain('- Aries: 0.2.14')
     expect(issueUrl('bug', r)).toMatch(/^https:\/\/github\.com\/caoxing9\/sophon\/issues\/new\?title=bug%3A%20Links%20do%20not%20open&body=.*&labels=bug$/)
     expect(issueTitle('question', { title: '', what: 'It hangs\nmore', steps: '', expected: '' })).toBe('question: It hangs')
   })

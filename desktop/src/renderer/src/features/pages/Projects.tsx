@@ -93,7 +93,7 @@ export function ProjectMenu({ project, className }: { project: Project; classNam
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => removeProject(project.id)}>
           <Trash2 />
-          {t('Remove from Sophon')}
+          {t('Remove from Aries')}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -176,12 +176,12 @@ function AddProjectDialog() {
         />
       ) : mode === 'open' && !local ? (
         <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-muted-foreground">{t('Pick a folder on the connected computer; Sophon lists it with your projects')}</p>
+          <p className="text-[13px] text-muted-foreground">{t('Pick a folder on the connected computer; Aries lists it with your projects')}</p>
           <HostFolders confirm="Add “{}”" onPick={add} />
         </div>
       ) : mode === 'open' ? (
         <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-muted-foreground">{t('Pick a folder on this computer; Sophon lists it with your projects')}</p>
+          <p className="text-[13px] text-muted-foreground">{t('Pick a folder on this computer; Aries lists it with your projects')}</p>
           <Actions onCancel={close}>
             <Button
               onClick={() => {

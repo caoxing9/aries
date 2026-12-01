@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Sophon on macOS from its GitHub Releases:
+# Installs Aries on macOS from its GitHub Releases:
 #
 #   curl -fsSL https://raw.githubusercontent.com/caoxing9/sophon/main/install.sh | sh
 #
@@ -16,10 +16,10 @@ APP="Sophon"
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-[ "$(uname -s)" = "Darwin" ] || fail "Sophon runs on macOS."
+[ "$(uname -s)" = "Darwin" ] || fail "Aries runs on macOS."
 case "$(uname -m)" in
   arm64) ARCH="aarch64" ;;
-  x86_64) fail "Sophon runs on Apple silicon Macs only." ;;
+  x86_64) fail "Aries runs on Apple silicon Macs only." ;;
   *) fail "unsupported CPU: $(uname -m)" ;;
 esac
 

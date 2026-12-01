@@ -101,6 +101,8 @@ jobs:
           APP=dist/mac-arm64/Sophon.app
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.sophon.app
           test -x "$APP/Contents/MacOS/Sophon"
+          # The bundle keeps Sophon's file names; what people read is Aries.
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")" = Aries
           test -x "$APP/Contents/Resources/service/sophon-service"
           codesign --verify --deep --strict --verbose=2 "$APP"
           if [ "$HAS_MAC_SIGNING" = true ]; then xcrun stapler validate "$APP"; fi
@@ -188,7 +190,7 @@ jobs:
           export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/asc-keys"
           mkdir -p "$API_PRIVATE_KEYS_DIR"
           printf '%s' "$ASC_KEY_P8" > "$API_PRIVATE_KEYS_DIR/AuthKey_$ASC_KEY_ID.p8"
-          xcrun altool --upload-app -f mobile/build/Sophon.ipa --type ios \
+          xcrun altool --upload-app -f "$(ls mobile/build/*.ipa | head -1)" --type ios \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
             || { echo "::error::The iOS build was not uploaded to TestFlight"; exit 1; }
       - uses: actions/upload-artifact@v4
@@ -238,4 +240,4 @@ jobs:
           # committed to main for it. After the update manifest, which
           # lists the archives by their versioned names.
           cp "dist/Sophon-$V-macos-aarch64.tar.gz" dist/Sophon-macos-aarch64.tar.gz
-          gh release create "v$V" dist/* --title "Sophon $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber
+          gh release create "v$V" dist/* --title "Aries $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber

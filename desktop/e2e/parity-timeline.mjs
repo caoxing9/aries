@@ -84,7 +84,7 @@ for (const lang of ['en', 'zh']) {
       await page.getByText('the docs').first().click()
       await page.getByText(zh ? '链接在哪里打开？' : 'Where should links open?').waitFor()
       await shot('link-dialog')
-      await page.getByRole('button', { name: zh ? '在 Sophon 中' : 'In Sophon' }).click()
+      await page.getByRole('button', { name: zh ? '在 Aries 中' : 'In Aries' }).click()
       await page.getByTestId('browser-panel').waitFor()
       await page.waitForTimeout(1200)
       await shot('browser')

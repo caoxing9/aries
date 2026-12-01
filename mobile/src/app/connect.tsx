@@ -35,8 +35,8 @@ export default function Connect() {
         <View className="size-16 items-center justify-center rounded-2xl bg-primary">
           <Icon sf="sparkles" md="auto-awesome" size={30} color="primary-foreground" />
         </View>
-        <Text className="text-2xl font-bold text-foreground">{t('Welcome to Sophon')}</Text>
-        <Text className="text-center text-sm text-muted-foreground">{t('Open Settings › Pair a device in Sophon on your computer, then scan its code.')}</Text>
+        <Text className="text-2xl font-bold text-foreground">{t('Welcome to Aries')}</Text>
+        <Text className="text-center text-sm text-muted-foreground">{t('Open Settings › Pair a device in Aries on your computer, then scan its code.')}</Text>
       </View>
       <View className="mt-10 gap-3">
         <Action primary icon={{ sf: 'qrcode.viewfinder', md: 'qr-code-scanner' }} label={t('Scan QR code')} onPress={() => router.push('/scan')} />
@@ -62,7 +62,7 @@ export default function Connect() {
           </View>
         </View>
       )}
-      <Text className="mt-10 text-center text-xs text-faint">Sophon {Constants.expoConfig?.version}</Text>
+      <Text className="mt-10 text-center text-xs text-faint">Aries {Constants.expoConfig?.version}</Text>
     </ScrollView>
   )
 }

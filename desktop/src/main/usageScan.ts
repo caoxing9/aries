@@ -294,6 +294,6 @@ export function runInTerminal(command: string): void {
   if (process.platform !== 'darwin' || typeof command !== 'string' || !command.trim()) return
   const path = join(tmpdir(), 'sophon-sign-in.command')
   const shown = command.replace(/'/g, '')
-  writeFileSync(path, `#!/bin/bash\nclear\necho '${shown}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Sophon.'\n`, { mode: 0o700 })
+  writeFileSync(path, `#!/bin/bash\nclear\necho '${shown}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Aries.'\n`, { mode: 0o700 })
   execFile('/usr/bin/open', [path], () => {})
 }

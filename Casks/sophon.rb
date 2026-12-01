@@ -6,7 +6,7 @@ cask "sophon" do
   sha256 :no_check
 
   url "https://github.com/caoxing9/sophon/releases/latest/download/Sophon-macos-aarch64.tar.gz"
-  name "Sophon"
+  name "Aries"
   desc "Native desktop client for coding agents"
   homepage "https://github.com/caoxing9/sophon"
 

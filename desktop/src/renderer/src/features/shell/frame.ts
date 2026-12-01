@@ -241,7 +241,7 @@ export function requestQuit(): void {
     bridge?.quit()
     return
   }
-  useQuitHint.setState({ hint: 'Press ⌘Q again to quit Sophon' })
+  useQuitHint.setState({ hint: 'Press ⌘Q again to quit Aries' })
   clearTimeout(hintTimer)
   hintTimer = setTimeout(() => useQuitHint.setState({ hint: null }), 2000)
 }
@@ -348,7 +348,7 @@ function start(): void {
 }
 
 registerCommands([
-  { id: 'app.quit', label: 'Quit Sophon', group: 'Actions', run: requestQuit },
+  { id: 'app.quit', label: 'Quit Aries', group: 'Actions', run: requestQuit },
   { id: 'text.larger', label: 'Zoom In', group: 'View', keywords: ['text', 'font', 'bigger'], shortcut: '⌘+', run: textSize(1) },
   { id: 'text.smaller', label: 'Zoom Out', group: 'View', keywords: ['text', 'font', 'smaller'], shortcut: '⌘-', run: textSize(-1) },
   { id: 'text.reset', label: 'Actual Size', group: 'View', keywords: ['text', 'font', 'zoom'], shortcut: '⌘0', run: textSize(null) },

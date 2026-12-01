@@ -66,7 +66,7 @@ export function deviceName(): string {
       } catch {}
       name ||= 'Mac'
     } else {
-      name = hostname() || 'Sophon'
+      name = hostname() || 'Aries'
     }
   }
   return name

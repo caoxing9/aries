@@ -57,7 +57,7 @@ export function issueBody(kind: Kind, r: Report): string {
     for (const [k, v] of r.environment) out += `- ${k}: ${v}\n`
     out += '\n'
   }
-  return `${out}_Reported from Sophon_\n`
+  return `${out}_Reported from Aries_\n`
 }
 
 /** GitHub's new-issue page filled with the issue. */
@@ -76,7 +76,7 @@ async function environment(): Promise<[string, string][]> {
   const info = await window.sophon?.appInfo?.().catch(() => null)
   const { conn, view, agents } = useApp.getState()
   const env: [string, string][] = [
-    ['Sophon', info?.version ?? 'unknown'],
+    ['Aries', info?.version ?? 'unknown'],
     ['System', window.sophon?.platform === 'darwin' ? 'macos' : (window.sophon?.platform ?? navigator.platform)],
   ]
   if (conn.status === 'open') {
@@ -199,7 +199,7 @@ export function ReportIssueDialog() {
         <label className="flex items-center gap-3">
           <Switch checked={withEnv} onCheckedChange={setWithEnv} />
           <span className="flex-1 text-[12px] text-muted-foreground">
-            {t("Include Sophon's and the service's versions and the system (nothing of yours)")}
+            {t("Include Aries's and the service's versions and the system (nothing of yours)")}
           </span>
         </label>
         {filed?.ok ? (
@@ -207,7 +207,7 @@ export function ReportIssueDialog() {
         ) : (
           <>
             {why && <p className="text-[12px] text-destructive">{why}</p>}
-            <p className="text-[12px] text-muted-foreground/70">{t("Submitted as a public GitHub issue for Sophon's developers: no account needed")}</p>
+            <p className="text-[12px] text-muted-foreground/70">{t("Submitted as a public GitHub issue for Aries's developers: no account needed")}</p>
           </>
         )}
       </div>

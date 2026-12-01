@@ -768,7 +768,7 @@ async fn verify_and_cache_models(
     if let Some(p) = process.as_mut() {
         p.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,
             "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
-            "clientInfo":{"name":"sophon","title":"Sophon","version":env!("CARGO_PKG_VERSION")}}}))
+            "clientInfo":{"name":"sophon","title":"Aries","version":env!("CARGO_PKG_VERSION")}}}))
             .await
             .map_err(|e| e.to_string())?;
     }
@@ -984,7 +984,7 @@ pub async fn login(
     if let Some(p) = process.as_mut() {
         p.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,
             "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
-            "clientInfo":{"name":"sophon","title":"Sophon","version":env!("CARGO_PKG_VERSION")}}}))
+            "clientInfo":{"name":"sophon","title":"Aries","version":env!("CARGO_PKG_VERSION")}}}))
             .await?;
     }
     let started = tokio::time::timeout(Duration::from_secs(120), acp_answer(&mut process, 1, &mut link))
@@ -1129,7 +1129,7 @@ pub async fn logout(settings: &Value) -> Result<(), String> {
     if let Some(p) = process.as_mut() {
         p.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,
             "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
-            "clientInfo":{"name":"sophon","title":"Sophon","version":env!("CARGO_PKG_VERSION")}}}))
+            "clientInfo":{"name":"sophon","title":"Aries","version":env!("CARGO_PKG_VERSION")}}}))
             .await
             .map_err(|e| e.to_string())?;
     }
@@ -1550,7 +1550,7 @@ impl Antigravity {
                     "initialize",
                     json!({"protocolVersion":1,
                         "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
-                        "clientInfo":{"name":"sophon","title":"Sophon","version":env!("CARGO_PKG_VERSION")}}),
+                        "clientInfo":{"name":"sophon","title":"Aries","version":env!("CARGO_PKG_VERSION")}}),
                 )
                 .await?
                 .map_err(|(_, said)| io::Error::other(said))?;

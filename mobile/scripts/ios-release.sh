@@ -23,8 +23,11 @@ CI=1 npx expo prebuild -p ios --clean --no-install
 (cd ios && pod install)
 
 rm -rf build && mkdir -p build
-xcodebuild -workspace ios/Sophon.xcworkspace -scheme Sophon -configuration Release \
-  -sdk iphoneos -destination 'generic/platform=iOS' -archivePath build/Sophon.xcarchive \
+# Prebuild names the workspace and its scheme after the app (app.config.ts `name`).
+WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
+SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
+  -sdk iphoneos -destination 'generic/platform=iOS' -archivePath build/App.xcarchive \
   CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_IDENTITY="$IDENTITY" \
   PROVISIONING_PROFILE_SPECIFIER="$NAME" CURRENT_PROJECT_VERSION="${BUILD_NUMBER:-1}" \
   archive
@@ -41,5 +44,5 @@ cat > build/ExportOptions.plist <<PLIST
   <key>uploadSymbols</key><true/>
 </dict></plist>
 PLIST
-xcodebuild -exportArchive -archivePath build/Sophon.xcarchive -exportPath build -exportOptionsPlist build/ExportOptions.plist
+xcodebuild -exportArchive -archivePath build/App.xcarchive -exportPath build -exportOptionsPlist build/ExportOptions.plist
 ls build/*.ipa

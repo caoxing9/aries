@@ -182,7 +182,7 @@ export function HistorySection() {
           ]}
         />
       </View>
-      {!report && unavailable && <Muted>{t('Session statistics come from Sophon on the computer: pair with it there (not with the service alone) to see them')}</Muted>}
+      {!report && unavailable && <Muted>{t('Session statistics come from Aries on the computer: pair with it there (not with the service alone) to see them')}</Muted>}
       {!report && !unavailable && reading && <Placeholder height={220} />}
       {!report && !unavailable && !reading && <Muted>{t('No session logs found')}</Muted>}
       {report && stats && (

@@ -54,7 +54,7 @@ export default function Pair() {
             <Text className="text-base font-medium text-primary">{t('Paste')}</Text>
           </Pressable>
         </View>
-        {!direct && url.trim() !== '' && !valid && <Text className="px-1 text-xs text-destructive">{t("That isn't a Sophon pairing code")}</Text>}
+        {!direct && url.trim() !== '' && !valid && <Text className="px-1 text-xs text-destructive">{t("That isn't a Aries pairing code")}</Text>}
       </Field>
       {direct && (
         <Field label={t('Password')}>

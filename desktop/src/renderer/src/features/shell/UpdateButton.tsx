@@ -14,7 +14,7 @@ export function UpdateButton() {
       <button
         type="button"
         onClick={() => window.sophon.updates.install()}
-        title={`Restart to update to Sophon ${update.version}`}
+        title={`Restart to update to Aries ${update.version}`}
         className="flex h-8 w-full items-center gap-2 rounded-md bg-primary/10 px-2.5 text-[12.5px] font-medium text-primary transition-colors hover:bg-primary/15"
       >
         <ArrowDownToLine className="size-3.5" />

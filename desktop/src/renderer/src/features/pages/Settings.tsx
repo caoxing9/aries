@@ -172,7 +172,7 @@ function General() {
               onChange={(linkOpen) => updateSettings({ linkOpen })}
               options={[
                 { id: 'ask', label: t('Ask') },
-                { id: 'sophon', label: t('In Sophon') },
+                { id: 'sophon', label: t('In Aries') },
                 { id: 'system', label: t('Default browser') },
               ]}
             />
@@ -286,7 +286,7 @@ function Notifications() {
           permission === 'granted'
             ? t('Notifications show')
             : permission === 'denied'
-              ? t('Turned off for Sophon in System Settings: nothing shows')
+              ? t('Turned off for Aries in System Settings: nothing shows')
               : permission === 'unavailable'
                 ? t('This build cannot show notifications')
                 : t('Not asked yet')
@@ -365,11 +365,11 @@ function Updates() {
             ? t('This is the newest version')
             : checked
               ? tf('Could not check: {}', checked)
-              : t('Sophon looks for a newer version every hour')
+              : t('Aries looks for a newer version every hour')
   return (
     <SSection title={t('Updates')}>
       <SCard>
-        <SRow title={tf('Sophon {}', version)} hint={hint}>
+        <SRow title={tf('Aries {}', version)} hint={hint}>
           <Button size="sm" variant="outline" disabled={checking || state.status !== 'idle'} onClick={() => void window.sophon.updates.check()}>
             <RotateCw />
             {t('Check for updates')}
@@ -417,7 +417,7 @@ function Appearance() {
       </SSectionAbout>
       <SSectionAbout title={t('Text')} about={t("The interface's language, fonts and size.")}>
         <SCard>
-          <SRow title={t('Language')} hint={t("The language of Sophon's interface")}>
+          <SRow title={t('Language')} hint={t("The language of Aries's interface")}>
             <Seg
               label={t('Language')}
               value={s.language}
@@ -474,9 +474,9 @@ function Appearance() {
           </SRow>
         </SCard>
       </SSectionAbout>
-      <SSectionAbout title={t('Settings file')} about={t('fontFamily, monoFontFamily, fontSize and compact can be set there too; Sophon reads it when it starts')}>
+      <SSectionAbout title={t('Settings file')} about={t('fontFamily, monoFontFamily, fontSize and compact can be set there too; Aries reads it when it starts')}>
         <SCard>
-          <SRow title={t('settings.json')} hint={t("In Sophon's folder")}>
+          <SRow title={t('settings.json')} hint={t("In Aries's folder")}>
             <Button size="sm" variant="outline" onClick={() => void window.sophon.settings.openFile()}>
               {t('Open settings.json')}
             </Button>
@@ -654,7 +654,7 @@ function isFixedWidth(family: string): boolean {
 // Service: how the host's agents behave
 
 const FLAGS: [string, string, string, boolean][] = [
-  ['Inject Sophon tools', 'Agents can open terminals, start agents and more through MCP', '/mcp/injectIntoAgents', true],
+  ['Inject Aries tools', 'Agents can open terminals, start agents and more through MCP', '/mcp/injectIntoAgents', true],
   ['Archive after merge', 'Archive a workspace once its branch is merged', '/autoArchiveAfterMerge', false],
   ['Free idle agents', 'Stop idle agent runtimes to save memory; they resume on demand', '/idleRuntimeCleanup', false],
   ['Resume on startup', 'Pick up running agents when the service restarts', '/resumeOnStartup', false],
@@ -708,7 +708,7 @@ function Behavior() {
           </Button>
         </div>
       </SBlock>
-      <SRow title={t('Restart service')} hint={t('Restarts the service. Sophon reconnects on its own')} className="border-t">
+      <SRow title={t('Restart service')} hint={t('Restarts the service. Aries reconnects on its own')} className="border-t">
         <Button size="sm" variant="outline" onClick={() => setRestarting(true)}>
           <RotateCw />
           {t('Restart')}
@@ -730,7 +730,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
         <Button
           variant="destructive"
           onClick={() => {
-            client.request('restart_server_request', { reason: 'Restarted from Sophon' }).catch(() => {})
+            client.request('restart_server_request', { reason: 'Restarted from Aries' }).catch(() => {})
             notify(t('Restarting the service…'))
             onClose()
           }}
@@ -770,7 +770,7 @@ function Maintenance() {
         <SCard>
           <SRow
             title={t('Copy diagnostics')}
-            hint={t("Versions, when the service started and stopped and why, and the end of Sophon's logs, to paste into a report. Nothing is sent")}
+            hint={t("Versions, when the service started and stopped and why, and the end of Aries's logs, to paste into a report. Nothing is sent")}
           >
             <Button
               size="sm"

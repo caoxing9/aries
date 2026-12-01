@@ -916,7 +916,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
   const problem = (() => {
     if (kind.kind === 'account') {
       if (!name.trim()) return t('Give it a name')
-      if (!target) return t("Use a full path: Sophon does not know that computer's home folder")
+      if (!target) return t("Use a full path: Aries does not know that computer's home folder")
       const other = sameFolder(config, kind.base, target)
       if (other) return tf('“{}” already uses this folder: it would be the same account twice', other)
       if (kind.base === 'antigravity') {
@@ -986,7 +986,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet title={t('Add provider')} width={600} onOpenChange={(o) => !o && onClose()}>
-      <Hint>{t('Another account, signed in on its own, or an API endpoint. Sophon never switches accounts on its own')}</Hint>
+      <Hint>{t('Another account, signed in on its own, or an API endpoint. Aries never switches accounts on its own')}</Hint>
       <div className="flex gap-2">
         {steps.map((label, i) => {
           const current = i === step
@@ -1027,7 +1027,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
                 <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
                 <span className="flex-1 text-[12px]">
                   {tf(
-                    "A separate work account is fine. Sophon does not manage a pile of {} accounts and never switches between them on its own: switching to get around a plan's limits can get them banned",
+                    "A separate work account is fine. Aries does not manage a pile of {} accounts and never switches between them on its own: switching to get around a plan's limits can get them banned",
                     BASE_LABEL[kind.base],
                   )}
                 </span>
@@ -1039,7 +1039,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
             <Labelled label={t('Config folder')} about={t('Where this account keeps its sign-in and settings, on that computer')}>
               <Input className="font-mono" value={dir} onChange={(e) => setDir(e.target.value)} placeholder={plan?.[1]} />
             </Labelled>
-            <Hint>{target ? tf('Its config folder on that computer: {}', target) : t("Use a full path: Sophon does not know that computer's home folder")}</Hint>
+            <Hint>{target ? tf('Its config folder on that computer: {}', target) : t("Use a full path: Aries does not know that computer's home folder")}</Hint>
             {kind.base === 'antigravity' && (
               <>
                 <Labelled label={t('How it signs in')} about={t('A Google account uses its subscription; an API key and Agent Platform are billed by use')}>

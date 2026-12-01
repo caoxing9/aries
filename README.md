@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/app-icon/icon-macos-1024.png" width="128" alt="Sophon icon">
+  <img src="assets/app-icon/icon-macos-1024.png" width="128" alt="Aries icon">
 </p>
 
-<h1 align="center">Sophon</h1>
+<h1 align="center">Aries</h1>
 
 <p align="center">
   One brain, every device: a native client for your coding agents on macOS, iOS and Android.
@@ -16,16 +16,17 @@
 
 ---
 
-Sophon runs your coding agents (Claude Code and Codex) through its own Rust service on
-your computer, and Sophon is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
+Aries runs your coding agents (Claude Code and Codex) through its own Rust service on
+your computer, and Aries is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
 Mac or from your phone, all talking to the same daemon. The service is Rust
 ([`crates/sophon-service/`](crates/sophon-service)), the Mac app is Electron and React ([`desktop/`](desktop/README.md)),
 and the phone app (iPhone and Android) is Expo and React Native ([`mobile/`](mobile/README.md)); what the two apps share is
 in [`packages/`](packages).
 
-> **The name.** In *The Three-Body Problem*, a sophon (智子) is a proton unfolded into a supercomputer: a speck of
-> intelligence that is everywhere at once, kept in sync across any distance. Sophon does that for one person: the same
-> agents, the same context, on every device you own.
+> **The name.** Aries, the Ram: the first sign of the zodiac, and a fire sign. The spring equinox is called the First
+> Point of Aries (♈): the origin every star's position is measured from. The icon is a magic circle of stars drawn in
+> that fire, its centre left empty for that origin, for the agents to turn round. Aries was called Sophon until
+> December 2026; the repository, the bundle id and `~/.sophon` keep that name.
 
 ## Features
 
@@ -37,7 +38,7 @@ in [`packages/`](packages).
 - **Review**: changes list, split/unified diffs, line comments sent back to the agent; commits; commit, push, pull,
   merge, stash; create and merge pull requests with their checks
 - **Terminals and files**: a VS Code-style terminal panel under the workspace (⌃` or ⌘J), a file tree and an editor;
-  download any file of the workspace to the device you are on, from the Mac (a save panel) or the iPhone (Sophon's
+  download any file of the workspace to the device you are on, from the Mac (a save panel) or the iPhone (Aries's
   folder in the Files app), on the LAN or through the relay
 - **Automations, history and usage**: a conversation or a command started on time or when something happens, with plugins others share; archived agents, per-provider usage windows
 - **Everywhere**: pair your iPhone by QR code; connects on the LAN directly or anywhere through the relay,
@@ -86,14 +87,9 @@ launch it afterwards.
 **By hand**: download `Sophon-<version>-macos-aarch64.dmg` from
 [Releases](https://github.com/caoxing9/sophon/releases/latest).
 
-> Sophon is signed ad hoc, not notarized yet. If macOS refuses to open it, run this once (Homebrew and the script do it
-> for you):
->
-> ```sh
-> xattr -dr com.apple.quarantine /Applications/Sophon.app
-> ```
+> Aries is signed with a Developer ID and notarized by Apple: it opens with a double-click, nothing to allow first.
 
-**Updates**: Sophon checks GitHub Releases shortly after launch and every 6 hours. When a newer version is out, an
+**Updates**: Aries checks GitHub Releases shortly after launch and every 6 hours. When a newer version is out, an
 *Update to x.y.z* button appears at the bottom of the sidebar; one press downloads it, verifies its checksum, replaces
 the app and restarts it. The cask installs whichever release is newest and leaves updating to the app (`brew upgrade --cask --greedy sophon` does it from Homebrew).
 
@@ -192,7 +188,7 @@ release has:
 | `latest.json` | Mac apps before 0.2.106 updating to this one |
 
 With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `IOS_PROFILE`, `ASC_APP_ID`,
-`ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds the phone app's signed `Sophon.ipa`
+`ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds the phone app's signed `.ipa`
 ([`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)) and uploads it to TestFlight. Android's APK is
 built by hand: Actions → Android → Run workflow.
 
@@ -204,5 +200,5 @@ the phone app's type check and bundle, the shared packages' tests, and the Rust 
 - The Mac app is built with [Electron](https://www.electronjs.org), [React](https://react.dev) and
   [shadcn/ui](https://ui.shadcn.com); the phone app with [Expo](https://expo.dev),
   [React Native](https://reactnative.dev) and [Uniwind](https://uniwind.dev).
-- The name comes from Liu Cixin's *The Three-Body Problem*. Sophon is a fan project, not affiliated with the book's
+- Aries was called Sophon, after Liu Cixin's *The Three-Body Problem*: a fan project, not affiliated with the book's
   rights holders.

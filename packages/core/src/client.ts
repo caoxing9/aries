@@ -295,7 +295,7 @@ export class ServiceClient {
       this.live = true
       this.setState({
         status: 'open',
-        hostname: typeof payload.hostname === 'string' ? payload.hostname : 'Sophon',
+        hostname: typeof payload.hostname === 'string' ? payload.hostname : 'Aries',
         version: typeof payload.version === 'string' ? payload.version : '',
         via: this.via,
       })

@@ -74,7 +74,7 @@ export function createMainWindow(): BrowserWindow {
     minWidth: MIN_SIZE.width,
     minHeight: MIN_SIZE.height,
     show: false,
-    title: 'Sophon',
+    title: 'Aries',
     ...(mac
       ? {
           titleBarStyle: 'hidden' as const,

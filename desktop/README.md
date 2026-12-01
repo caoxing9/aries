@@ -1,4 +1,4 @@
-# Sophon for the Mac (Electron)
+# Aries for the Mac (Electron)
 
 The Mac app: an Electron client of `sophon-service`, the Rust service in
 `crates/sophon-service`, over its WebSocket protocol. The phone app talks to
@@ -34,7 +34,7 @@ Desktop e2e job, on macOS).
 (`e2e/harness.mjs`), with screenshots in `e2e/shots/`.
 
 The app starts the service on `~/.sophon/service`, the one the installed
-Sophon uses. **Use a throwaway home while developing**: the service adopts
+Aries uses. **Use a throwaway home while developing**: the service adopts
 `~/.paseo` on its first start and stops the Paseo daemons it finds.
 
 ```sh
@@ -80,7 +80,7 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
 
   | Id | Shortcut | Where | Registered by |
   |---|---|---|---|
-  | `settings.open` | ⌘, | Sophon › Settings… | Settings |
+  | `settings.open` | ⌘, | Aries › Settings… | Settings |
   | `workspace.new` | ⌘N | File › New Workspace | shell |
   | `conversation.new` | ⌘T | File › New Conversation | shell |
   | `project.add` | ⇧⌘O | File › Add Project… | shell |
@@ -89,7 +89,7 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
   | `navigate.back` / `navigate.forward` | ⌘[ / ⌘] | View › Back / Forward | shell |
   | `diagnostics.copy` | | Help › Copy Diagnostics | shell |
   | `feedback.open` | | Help › Report an Issue… | shell |
-  | `app.quit` | ⌘Q | Sophon › Quit Sophon (asked twice: "Press ⌘Q again to quit Sophon") | shell |
+  | `app.quit` | ⌘Q | Aries › Quit Aries (asked twice: "Press ⌘Q again to quit Aries") | shell |
 
   On macOS a key reaches the page first: a feature that binds the same key
   itself and calls `preventDefault` keeps it, and the menu's item does not
@@ -107,7 +107,7 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
   `service.log`, with the credential, keys and the home folder blanked.
 - **Updates**: `window.sophon.updates` (`state`, `onState`, `check`,
   `install`); the sidebar shows "Update to …" once one has downloaded, and
-  Sophon › Check for Updates… looks by hand.
+  Aries › Check for Updates… looks by hand.
 
 ## The frame
 
@@ -122,7 +122,7 @@ the lists' logic in `lib/sidebar.ts`:
   with Add project: each project folds and is dragged to reorder (kept in
   `store/layout.ts`), its + starts a new conversation in it (a draft row
   first in its list), its "…" has Project settings, Rename, Remove from
-  Sophon. A workspace with several conversations shows each as a row
+  Aries. A workspace with several conversations shows each as a row
   (eight, then "Show N more"); with one, its own row named by its newest
   conversation, with its labels' dots; a project's bare folder shows none.
   A row's mark at its end (a raised hand: needs you; Claude Code's working
@@ -145,7 +145,7 @@ the lists' logic in `lib/sidebar.ts`:
   surface's top, 8 s, with Undo after archiving; translated with `tn`
   (`i18n`).
 - **Report an issue** (`features/shell/Feedback.tsx`): filed through
-  Sophon's relay (no GitHub account), or opened in GitHub.
+  Aries's relay (no GitHub account), or opened in GitHub.
 - **`sophon://prompt?text=&workspace=`** opens a draft (never sent);
   "Copy prompt link" in the palette.
 - **The app's log**: `~/.sophon/sophon.log` (1 MB, then `sophon.log.1`),
@@ -163,7 +163,7 @@ npm run dist          # release service, then dist/Sophon-<version>-mac-arm64.{d
 ```
 
 `scripts/stage-service.sh` builds `sophon-service` in release mode and puts
-it, with the plugins in `plugins/` that come with Sophon, in
+it, with the plugins in `plugins/` that come with Aries, in
 `build/service/`; electron-builder (`electron-builder.yml`) carries that into
 `Sophon.app/Contents/Resources/service/`, where the app looks first. No Node
 is carried: the service runs the agents' CLIs, which it finds on the login
@@ -236,7 +236,7 @@ stops the old one and its reconnect starts the carried one
   conversation, a `<webview>`, or the default one); notes on a reply's
   words; the turns' rail; a message's pictures kept in `~/.sophon/sent-pictures`
   or found in the agents' records; conversations
-  that go on outside Sophon read again (`follow`); the Artifacts and Browser
+  that go on outside Aries read again (`follow`); the Artifacts and Browser
   pages of the right panel; PDFs and media previewed
 - Permission cards: tool (the service's actions: Allow, Always allow, Deny),
   plan, and questions with options and a free answer
@@ -252,7 +252,7 @@ stops the old one and its reconnect starts the carried one
   T3-style model picker (stars, agents, search, reasoning, fast and other
   features; models read from what Claude Code and Codex keep on disk), the
   access mode and the context ring. Claude Code's interactive commands done
-  Sophon's way (`/model`, `/permissions`, `/clear`, `/resume`, `/usage`,
+  Aries's way (`/model`, `/permissions`, `/clear`, `/resume`, `/usage`,
   `/status`, `/config`, `/memory`, `/mcp` with its servers and sign-in, the
   rest in a Terminal window); dictation is macOS's own (the main process
   starts it in the composer); a plan near its limit says so over it

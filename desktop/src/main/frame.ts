@@ -66,7 +66,7 @@ function keepLog(): void {
     appLog(l, typeof target === 'string' ? target : 'page', message.slice(0, 4000))
   })
   app.on('render-process-gone', (_event, _contents, details) => appLog('ERROR', 'page', `the page went away: ${details.reason}`))
-  appLog('INFO', 'app', `Sophon ${app.getVersion()} started${app.isPackaged ? '' : ' (development)'}`)
+  appLog('INFO', 'app', `Aries ${app.getVersion()} started${app.isPackaged ? '' : ' (development)'}`)
 }
 
 // ---------------------------------------------------------------------------

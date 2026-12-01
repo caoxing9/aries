@@ -44,7 +44,7 @@ export async function download(cwd: string, path: string): Promise<File | null> 
     const file = freeName(Paths.document, name)
     file.create()
     await file.write(bytes)
-    notify(tf('Saved “{}” to Files › Sophon', file.name))
+    notify(tf('Saved “{}” to Files › Aries', file.name))
     return file
   } catch (error) {
     notify(tf('Could not download “{}”: {}', name, (error as Error).message), 'error')

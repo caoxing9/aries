@@ -78,7 +78,7 @@ function TextSection() {
     <Section title={t('Text')}>
       <ChoiceRow
         title={t('Language')}
-        hint={t("The language of Sophon's interface")}
+        hint={t("The language of Aries's interface")}
         value={lang}
         onChange={setLanguage}
         choices={[
@@ -232,7 +232,7 @@ function ComputerSection() {
       <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
         <Dot tone={conn.status === 'open' ? 'success' : conn.status === 'connecting' ? 'warning' : 'destructive'} />
       </Row>
-      <Row title={t('Service version')} hint={t('The Sophon service this app talks to')}>
+      <Row title={t('Service version')} hint={t('The Aries service this app talks to')}>
         <Text selectable className="font-mono text-sm text-muted-foreground">
           {conn.status === 'open' && conn.version ? conn.version : '—'}
         </Text>
@@ -251,7 +251,7 @@ function AboutSection() {
   const version = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? '—'
   const build = Application.nativeBuildVersion
   return (
-    <Section footer={t("The computer's own settings are in Sophon on the computer")}>
+    <Section footer={t("The computer's own settings are in Aries on the computer")}>
       <Row title={t('Version')}>
         <Text selectable className="font-mono text-sm text-muted-foreground">
           {build && build !== version ? `${version} (${build})` : version}
