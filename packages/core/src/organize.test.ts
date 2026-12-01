@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Agent, Workspace } from '@sophon/core/model'
+import type { Agent, Workspace } from './model'
 import { conversationGroups, DEFAULT_ORGANIZE, type Lists, organizedEntries, projectLists } from './sidebar'
 
 const ws = (id: string): Workspace =>

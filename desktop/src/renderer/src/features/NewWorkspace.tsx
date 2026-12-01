@@ -23,7 +23,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t } from '@/i18n'
 import { type Project, projectOf } from '@sophon/core/model'
-import { groups } from '@/lib/sidebar'
+import { groups } from '@sophon/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import { client, createWorkspace, failed, type NewAgentChoice, rememberChoice, setDraft, showPage, useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'

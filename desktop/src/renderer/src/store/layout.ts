@@ -5,7 +5,7 @@
 // the bottom panel.
 
 import { create } from 'zustand'
-import { DEFAULT_ORGANIZE, type Organize } from '@/lib/sidebar'
+import { DEFAULT_ORGANIZE, type Organize } from '@sophon/core/sidebar'
 
 interface Layout {
   /** The right panel shown now: the explorer's tab while it is open, else none. Derived; set the explorer instead. */

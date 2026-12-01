@@ -1,0 +1,545 @@
+// A session with a service: its lists (projects, workspaces, agents,
+// providers) and the conversations open, kept live from its events, and
+// what changes them. Framework-free (`zustand/vanilla`): each app reads
+// the store with its own hooks and tells the session what only it knows
+// (whether a conversation is in front of the person, how to say a notice).
+
+import { createStore, type StoreApi } from 'zustand/vanilla'
+import type { ConnState, ServiceClient } from './client'
+import { type Agent, agentOf, agentsOf, type Project, projectOf, type Provider, providerOf, type Workspace, workspaceOf } from './model'
+import { applyLive, type Cursor, type Item, itemOf, pageOf } from './timeline'
+
+type Json = Record<string, unknown>
+
+/** A page of history at a time: older ones load as the conversation scrolls up. */
+const TIMELINE_PAGE = 200
+
+export interface Timeline {
+  items: Item[]
+  hasOlder: boolean
+  startCursor?: Cursor
+  loading: boolean
+  loadingOlder: boolean
+  error?: string
+}
+
+export interface SessionState {
+  conn: ConnState
+  projects: Record<string, Project>
+  workspaces: Record<string, Workspace>
+  agents: Record<string, Agent>
+  providers: Provider[]
+  timelines: Record<string, Timeline>
+  /** The lists have come since the last (re)connect. */
+  loaded: boolean
+  /** Workspace labels' colours, by name. */
+  labelColors: Record<string, string>
+}
+
+/** What a session asks of its app. */
+export interface SessionHooks {
+  /** Says something to the person (`message` in English; the app translates it, as `tn` does). */
+  notify(message: string, tone?: 'info' | 'error'): void
+  /** Whether the conversation `agentId` is in front of the person now (its timeline is kept fresh, its attention cleared). */
+  watching(agentId: string): boolean
+}
+
+/** What an agent not started yet runs on. */
+export interface NewAgentChoice {
+  provider: string
+  model?: string
+  modeId?: string
+  thinkingId?: string
+  /** Its switches and choices (`featureValues`), by feature id. */
+  features?: Record<string, unknown>
+}
+
+export interface NewAgent extends NewAgentChoice {
+  prompt: string
+  /** Pictures sent with the first message (`{data, mimeType, name}`). */
+  images?: Json[]
+  /** Files on the service (`file.upload.response`'s `file`). */
+  attachments?: Json[]
+  /** The first message's id, to know it again in the conversation. */
+  messageId?: string
+}
+
+/** What else a message may carry: pictures, files, how it joins a turn under way. */
+export interface SendExtra {
+  images?: Json[]
+  attachments?: Json[]
+  /** `steer` (into the turn) or `interrupt` (stops it first); none while idle. */
+  activeTurnBehavior?: string
+  messageId?: string
+}
+
+type EventHandler = (payload: Json, type: string) => void
+
+const byId = <T extends { id: string }>(list: T[]): Record<string, T> => Object.fromEntries(list.map((x) => [x.id, x]))
+
+/** A random id (RFC 4122 v4), from the platform's cryptographic source. */
+export function uuid(): string {
+  const b = new Uint8Array(16)
+  ;(globalThis as unknown as { crypto: { getRandomValues(a: Uint8Array): Uint8Array } }).crypto.getRandomValues(b)
+  b[6] = (b[6] & 0x0f) | 0x40
+  b[8] = (b[8] & 0x3f) | 0x80
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
+/** A workspace's agents, oldest first. */
+export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: string): Agent[] {
+  return Object.values(agents)
+    .filter((a) => a.workspaceId === workspaceId && !a.archived && !a.parentId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+/** The last user message sent from here when the record does not have it yet. */
+function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
+  const last = shown[shown.length - 1]
+  if (last?.kind !== 'user' || !last.messageId) return record
+  const known = record.some((i) => i.kind === 'user' && (i.messageId === last.messageId || i.text === last.text))
+  return known ? record : [...record, last]
+}
+
+export const emptySession = (): SessionState => ({
+  conn: { status: 'connecting', attempt: 0 },
+  projects: {},
+  workspaces: {},
+  agents: {},
+  providers: [],
+  timelines: {},
+  loaded: false,
+  labelColors: {},
+})
+
+export type Session = ReturnType<typeof createSession>
+
+export function createSession(client: ServiceClient, hooks: SessionHooks, initial: Partial<SessionState> = {}) {
+  const store: StoreApi<SessionState> = createStore<SessionState>(() => ({ ...emptySession(), ...initial }))
+  const set = store.setState
+  const get = store.getState
+  const failed = (what: string) => (error: unknown) => hooks.notify(`${what}: ${(error as Error).message}`, 'error')
+
+  // -------------------------------------------------------------------------
+  // Records
+
+  const upsertAgent = (agent: Agent) => set((s) => ({ agents: { ...s.agents, [agent.id]: agent } }))
+  const removeAgent = (id: string) =>
+    set((s) => {
+      const { [id]: _gone, ...agents } = s.agents
+      return { agents }
+    })
+  const patchTimeline = (agentId: string, patch: (t: Timeline) => Partial<Timeline>) =>
+    set((s) => {
+      const current = s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
+      return { timelines: { ...s.timelines, [agentId]: { ...current, ...patch(current) } } }
+    })
+
+  // -------------------------------------------------------------------------
+  // Extension points: what a feature listens to without touching this file.
+
+  const eventHandlers = new Map<string, Set<EventHandler>>()
+  const connectedHandlers = new Set<() => void>()
+
+  /** Called with every service event of `type` (`'*'` for all), after the session applied it. */
+  function onServiceEvent(type: string, handler: EventHandler): () => void {
+    const handlers = eventHandlers.get(type) ?? new Set()
+    handlers.add(handler)
+    eventHandlers.set(type, handlers)
+    return () => {
+      handlers.delete(handler)
+    }
+  }
+
+  /** Called on every (re)connect, once the service is there. */
+  function onConnected(handler: () => void): () => void {
+    connectedHandlers.add(handler)
+    if (client.state.status === 'open') handler()
+    return () => {
+      connectedHandlers.delete(handler)
+    }
+  }
+
+  function emit(type: string, payload: Json): void {
+    for (const key of [type, '*']) {
+      for (const handler of eventHandlers.get(key) ?? []) {
+        try {
+          handler(payload, type)
+        } catch (error) {
+          console.error(`handler for ${type} failed`, error)
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Connection
+
+  let started = false
+  const watched = new Set<string>()
+
+  function start(): void {
+    if (started) return
+    started = true
+    client.onState((conn) => {
+      set(conn.status === 'open' ? { conn } : { conn, loaded: false })
+      if (conn.status === 'open') void sync()
+    })
+    client.onEvent((type, payload) => {
+      onEvent(type, payload)
+      emit(type, payload)
+    })
+    client.start()
+  }
+
+  /** Everything as it is now: on every (re)connect. */
+  async function sync(): Promise<void> {
+    for (const handler of connectedHandlers) {
+      try {
+        handler()
+      } catch (error) {
+        console.error('connected handler failed', error)
+      }
+    }
+    for (const agentId of Object.keys(get().timelines)) if (hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true })
+    client
+      .request('session.events.set_subscription.request', {
+        events: ['project.update', 'agent_permission_request', 'agent_permission_resolved', 'agent_attention_required', 'providers_snapshot_update'],
+      })
+      .catch(() => {})
+    await Promise.all([
+      client.request('project.list.request').then((p) => {
+        const list = Array.isArray(p.projects) ? p.projects : []
+        set({ projects: byId(list.map(projectOf).filter((x): x is Project => !!x)) })
+      }),
+      client.request('fetch_workspaces_request', { page: { limit: 500 }, subscribe: {} }).then((p) => {
+        const list = Array.isArray(p.entries) ? p.entries : []
+        set({ workspaces: byId(list.map(workspaceOf).filter((x): x is Workspace => !!x)) })
+      }),
+      client.request('fetch_agents_request', { page: { limit: 500 }, subscribe: {} }).then((p) => {
+        set({ agents: byId(agentsOf(p)) })
+      }),
+      client.request('get_providers_snapshot_request').then(setProviders),
+    ])
+      .catch(failed('Could not load'))
+      .finally(() => client.state.status === 'open' && set({ loaded: true }))
+    loadLabels()
+  }
+
+  function loadLabels(): void {
+    client
+      .request('workspace.label.list.request')
+      .then((p) => {
+        const list = Array.isArray(p.labels) ? (p.labels as Json[]) : []
+        const colors: Record<string, string> = {}
+        for (const l of list) if (typeof l.name === 'string') colors[l.name] = typeof l.color === 'string' ? l.color : 'violet'
+        set({ labelColors: colors })
+      })
+      .catch(() => {})
+  }
+
+  function setProviders(payload: Json): void {
+    if (payload.notModified === true) return
+    const list = Array.isArray(payload.entries) ? payload.entries : Array.isArray(payload.providers) ? payload.providers : []
+    set({ providers: list.map(providerOf).filter((p): p is Provider => !!p) })
+  }
+
+  function refetchAgent(agentId: string): void {
+    client
+      .request('fetch_agent_request', { agentId })
+      .then((p) => {
+        const agent = agentOf(p.agent)
+        if (agent) upsertAgent(agent)
+      })
+      .catch(() => {})
+  }
+
+  function onEvent(type: string, payload: Json): void {
+    const agentId = typeof payload.agentId === 'string' ? payload.agentId : undefined
+    switch (type) {
+      case 'project.update': {
+        if (payload.kind === 'upsert') {
+          const project = projectOf(payload.project)
+          if (project) set((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+        } else if (payload.kind === 'remove' && typeof payload.projectId === 'string') {
+          const id = payload.projectId
+          set((s) => {
+            const { [id]: _gone, ...projects } = s.projects
+            return { projects }
+          })
+        }
+        return
+      }
+      case 'workspace_update': {
+        if (payload.kind === 'upsert') {
+          const workspace = workspaceOf(payload.workspace)
+          if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: workspace } }))
+        } else if (payload.kind === 'remove' && typeof payload.id === 'string') {
+          const id = payload.id
+          set((s) => {
+            const { [id]: _gone, ...workspaces } = s.workspaces
+            return { workspaces }
+          })
+        }
+        return
+      }
+      case 'agent_update': {
+        if (payload.kind === 'upsert') {
+          const agent = agentOf(payload.agent)
+          if (agent) upsertAgent(agent)
+        } else if (payload.kind === 'remove' && agentId) {
+          removeAgent(agentId)
+        }
+        return
+      }
+      case 'providers_snapshot_update':
+        setProviders(payload)
+        return
+      case 'agent_stream': {
+        if (!agentId) return
+        const event = (payload.event as Json | undefined) ?? {}
+        switch (event.type) {
+          case 'timeline': {
+            const item = itemOf(event.item)
+            if (item && get().timelines[agentId]) patchTimeline(agentId, (t) => ({ items: applyLive(t.items, item) }))
+            return
+          }
+          // A finished turn: the service's own record replaces the rows the deltas built.
+          case 'turn_completed':
+          case 'turn_failed':
+          case 'turn_canceled':
+            if (hooks.watching(agentId)) {
+              void loadTimeline(agentId, { quiet: true })
+              clearAttention(agentId)
+            }
+            refetchAgent(agentId)
+            return
+          case 'permission_requested':
+          case 'permission_resolved':
+          case 'turn_started':
+            refetchAgent(agentId)
+            return
+        }
+        return
+      }
+      case 'agent.timeline.replacement':
+        if (agentId && hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true })
+        return
+      case 'agent_permission_request':
+      case 'agent_permission_resolved':
+      case 'agent_attention_required':
+        if (agentId) refetchAgent(agentId)
+        return
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Timelines
+
+  async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
+    watched.add(agentId)
+    if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
+    try {
+      const [payload] = await Promise.all([
+        client.request('fetch_agent_timeline_request', { agentId, direction: 'tail', limit: TIMELINE_PAGE, projection: 'projected' }),
+        client.request('agent.timeline.set_subscription.request', { agentIds: [...watched] }),
+      ])
+      const page = pageOf(payload)
+      patchTimeline(agentId, (t) => ({
+        // Rows sent from here that the record does not have yet stay.
+        items: keepUnconfirmed(t.items, page.items),
+        hasOlder: page.hasOlder,
+        startCursor: page.startCursor,
+        loading: false,
+      }))
+      const agent = agentOf(payload.agent)
+      if (agent) upsertAgent(agent)
+    } catch (error) {
+      patchTimeline(agentId, () => ({ loading: false, error: (error as Error).message }))
+    }
+  }
+
+  async function loadOlder(agentId: string): Promise<void> {
+    const timeline = get().timelines[agentId]
+    if (!timeline?.hasOlder || !timeline.startCursor || timeline.loadingOlder) return
+    patchTimeline(agentId, () => ({ loadingOlder: true }))
+    try {
+      const payload = await client.request('fetch_agent_timeline_request', {
+        agentId,
+        direction: 'before',
+        cursor: timeline.startCursor,
+        limit: TIMELINE_PAGE,
+        projection: 'projected',
+      })
+      const page = pageOf(payload)
+      patchTimeline(agentId, (t) => ({
+        items: [...page.items, ...t.items],
+        hasOlder: page.hasOlder,
+        startCursor: page.startCursor ?? t.startCursor,
+        loadingOlder: false,
+      }))
+    } catch (error) {
+      patchTimeline(agentId, () => ({ loadingOlder: false }))
+      failed('Could not load earlier messages')(error)
+    }
+  }
+
+  /** The agent, and its workspace, seen: no dot left for them. */
+  function clearAttention(agentId: string): void {
+    const agent = get().agents[agentId]
+    client.request('clear_agent_attention', { agentId }).catch(() => {})
+    if (agent?.workspaceId) client.request('workspace.clear_attention.request', { workspaceId: agent.workspaceId }).catch(() => {})
+  }
+
+  /** A conversation opened: its timeline loaded (kept as it was while it comes), its attention cleared. */
+  function openAgent(agentId: string): void {
+    const agent = get().agents[agentId]
+    void loadTimeline(agentId, { quiet: !!get().timelines[agentId] })
+    if (agent && (agent.requiresAttention || (agent.workspaceId && get().workspaces[agent.workspaceId]?.status))) clearAttention(agentId)
+  }
+
+  // -------------------------------------------------------------------------
+  // Agents
+
+  async function sendMessage(agentId: string, text: string, extra: SendExtra = {}): Promise<boolean> {
+    const messageId = extra.messageId ?? uuid()
+    patchTimeline(agentId, (t) => ({ items: applyLive(t.items, { kind: 'user', text, messageId, at: new Date().toISOString() }) }))
+    try {
+      const body: Json = { agentId, text, messageId }
+      if (extra.activeTurnBehavior) body.activeTurnBehavior = extra.activeTurnBehavior
+      if (extra.images?.length) body.images = extra.images
+      if (extra.attachments?.length) body.attachments = extra.attachments
+      const payload = await client.request('send_agent_message_request', body)
+      const agent = agentOf(payload.agent)
+      if (agent) upsertAgent(agent)
+      return true
+    } catch (error) {
+      patchTimeline(agentId, (t) => ({ items: t.items.filter((i) => !(i.kind === 'user' && i.messageId === messageId)) }))
+      failed('Not sent')(error)
+      return false
+    }
+  }
+
+  function stopAgent(agentId: string): void {
+    client.request('cancel_agent_request', { agentId }).catch(failed('Could not stop'))
+  }
+
+  function answerPermission(agentId: string, permissionId: string, allow: boolean, options: { actionId?: string; updatedInput?: Json } = {}): void {
+    const response: Json = { behavior: allow ? 'allow' : 'deny' }
+    if (options.actionId) response.selectedActionId = options.actionId
+    if (options.updatedInput) response.updatedInput = options.updatedInput
+    if (!allow) response.message = 'Dismissed by user'
+    // The permission's own id goes in `requestId`; the service answers with
+    // `agent_permission_resolved`, not a response.
+    client.send('agent_permission_response', { agentId, requestId: permissionId, response })
+    // Shown answered at once; the service's record follows.
+    const agent = get().agents[agentId]
+    if (agent) upsertAgent({ ...agent, pending: agent.pending.filter((p) => p.id !== permissionId) })
+  }
+
+  const setAgentModel = (agentId: string, modelId: string) =>
+    client.request('set_agent_model_request', { agentId, modelId }).catch(failed('Could not change the model'))
+  const setAgentMode = (agentId: string, modeId: string) =>
+    client.request('set_agent_mode_request', { agentId, modeId }).catch(failed('Could not change the mode'))
+  const setAgentThinking = (agentId: string, thinkingOptionId: string) =>
+    client.request('set_agent_thinking_request', { agentId, thinkingOptionId }).catch(failed('Could not change the thinking level'))
+
+  const renameAgent = (agentId: string, name: string) =>
+    client.request('update_agent_request', { agentId, name, labels: { 'sophon.named': '1' } }).catch(failed('Could not rename'))
+
+  /** Pins a conversation on its own: under "Pinned". */
+  function pinAgent(agentId: string, pinned: boolean): void {
+    const agent = get().agents[agentId]
+    if (agent) upsertAgent({ ...agent, pinned })
+    client.request('update_agent_request', { agentId, labels: { 'sophon.pinned': pinned ? '1' : '0' } }).catch(failed('Could not pin'))
+  }
+
+  const archiveAgent = (agentId: string): Promise<boolean> =>
+    client
+      .request('archive_agent_request', { agentId })
+      .then(() => true)
+      .catch((error) => {
+        failed('Could not archive')(error)
+        return false
+      })
+
+  function agentInput(input: NewAgent, cwd: string): Json {
+    const config: Json = { provider: input.provider, cwd }
+    if (input.model) config.model = input.model
+    if (input.modeId) config.modeId = input.modeId
+    if (input.thinkingId) config.thinkingOptionId = input.thinkingId
+    if (input.features && Object.keys(input.features).length) config.featureValues = input.features
+    const agent: Json = { config, labels: {} }
+    if (input.images?.length) agent.images = input.images
+    if (input.attachments?.length) agent.attachments = input.attachments
+    if (input.prompt.trim()) {
+      agent.initialPrompt = input.prompt
+      agent.clientMessageId = input.messageId ?? uuid()
+    }
+    return agent
+  }
+
+  /** A new agent in an existing workspace; its id, or null. */
+  async function createAgent(workspaceId: string, input: NewAgent): Promise<string | null> {
+    const workspace = get().workspaces[workspaceId]
+    if (!workspace) return null
+    try {
+      const payload = await client.request('create_agent_request', { ...agentInput(input, workspace.directory), workspaceId }, 60_000)
+      const agent = agentOf(payload.agent)
+      if (!agent) return null
+      upsertAgent(agent)
+      return agent.id
+    } catch (error) {
+      failed('Could not start the agent')(error)
+      return null
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Projects and workspaces
+
+  async function addProject(cwd: string): Promise<Project | null> {
+    try {
+      const payload = await client.request('project.add.request', { cwd })
+      const project = projectOf(payload.project)
+      if (project) set((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+      return project ?? null
+    } catch (error) {
+      failed('Could not add the project')(error)
+      return null
+    }
+  }
+
+  function pinWorkspace(workspaceId: string, pinned: boolean): void {
+    const workspace = get().workspaces[workspaceId]
+    if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspaceId]: { ...workspace, pinned } } }))
+    client.request('workspace.pin.set.request', { workspaceId, pinned }).catch(failed('Could not pin'))
+  }
+
+  return {
+    store,
+    client,
+    start,
+    stop: () => client.stop(),
+    onServiceEvent,
+    onConnected,
+    loadTimeline,
+    loadOlder,
+    openAgent,
+    clearAttention,
+    upsertAgent,
+    sendMessage,
+    stopAgent,
+    answerPermission,
+    setAgentModel,
+    setAgentMode,
+    setAgentThinking,
+    renameAgent,
+    pinAgent,
+    archiveAgent,
+    createAgent,
+    addProject,
+    pinWorkspace,
+  }
+}

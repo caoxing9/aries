@@ -1,0 +1,104 @@
+// The computers this phone is paired with: each a pairing link (or an
+// address and its password), kept in the Keychain / Keystore, and which
+// one is in use.
+
+import * as SecureStore from 'expo-secure-store'
+import { create } from 'zustand'
+import { parsePairingLink } from '@sophon/bridge/links'
+
+export interface Host {
+  id: string
+  /** As the person named it, else the computer's own name from its pairing link. */
+  name: string
+  /** A pairing link (`sophon://pair?…`), or an address (`host:port`, `ws://…`). */
+  url: string
+  /** For an address: the service's password. */
+  password?: string
+  /** The person named it: the computer's own name does not replace it. */
+  named?: boolean
+}
+
+interface HostsState {
+  hosts: Host[]
+  /** The host in use; none, the pairing screen. */
+  current: string | null
+  /** Read from the Keychain yet. */
+  ready: boolean
+}
+
+const KEY = 'sophon.hosts'
+
+export const useHosts = create<HostsState>(() => ({ hosts: [], current: null, ready: false }))
+
+/** Reads the saved hosts (once, at launch). */
+export async function loadHosts(): Promise<void> {
+  try {
+    const saved = await SecureStore.getItemAsync(KEY)
+    const parsed = saved ? (JSON.parse(saved) as Partial<HostsState>) : {}
+    const hosts = Array.isArray(parsed.hosts) ? parsed.hosts : []
+    const current = hosts.some((h) => h.id === parsed.current) ? (parsed.current ?? null) : (hosts[0]?.id ?? null)
+    useHosts.setState({ hosts, current, ready: true })
+  } catch {
+    useHosts.setState({ ready: true })
+  }
+}
+
+function save(): void {
+  const { hosts, current } = useHosts.getState()
+  SecureStore.setItemAsync(KEY, JSON.stringify({ hosts, current })).catch((error: Error) => console.warn('Could not keep the hosts', error.message))
+}
+
+/** The computer's name a pairing link carries, else its address. */
+export function nameOf(url: string): string {
+  const link = parsePairingLink(url)
+  if (link?.name) return link.name
+  if (link?.lan) return link.lan.addrs.split(',')[0] ?? 'My computer'
+  return url.replace(/^wss?:\/\//, '').replace(/\/ws$/, '')
+}
+
+/** A stable id for a host: its LAN key or relay id, else its address. */
+function idOf(url: string): string {
+  const link = parsePairingLink(url)
+  return link?.relay?.serverId ?? link?.lan?.addrs ?? url
+}
+
+/** Adds a host (or updates the one with the same id) and uses it. */
+export function addHost(url: string, password?: string, name?: string): Host {
+  const id = idOf(url)
+  const named = !!name?.trim()
+  const host: Host = { id, url, name: name?.trim() || nameOf(url), ...(password ? { password } : {}), ...(named ? { named } : {}) }
+  useHosts.setState((s) => ({ hosts: [...s.hosts.filter((h) => h.id !== id), host], current: id }))
+  save()
+  return host
+}
+
+export function switchHost(id: string | null): void {
+  useHosts.setState({ current: id })
+  save()
+}
+
+export function renameHost(id: string, name: string): void {
+  useHosts.setState((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, name: name.trim() || h.name, named: true } : h)) }))
+  save()
+}
+
+/** The computer's own name, as its service says it, for a host the person did not name. */
+export function learnHostName(id: string, hostname: string): void {
+  const host = useHosts.getState().hosts.find((h) => h.id === id)
+  if (!host || host.named || !hostname || host.name === hostname) return
+  useHosts.setState((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, name: hostname } : h)) }))
+  save()
+}
+
+export function removeHost(id: string): void {
+  useHosts.setState((s) => {
+    const hosts = s.hosts.filter((h) => h.id !== id)
+    return { hosts, current: s.current === id ? (hosts[0]?.id ?? null) : s.current }
+  })
+  save()
+}
+
+export const currentHost = (): Host | undefined => {
+  const { hosts, current } = useHosts.getState()
+  return hosts.find((h) => h.id === current)
+}

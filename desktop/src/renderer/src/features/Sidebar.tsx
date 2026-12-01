@@ -90,7 +90,7 @@ import {
   workspaceShownAgent,
   workspaceStatus,
   workspaceTitle,
-} from '@/lib/sidebar'
+} from '@sophon/core/sidebar'
 import { cn } from '@/lib/utils'
 import {
   archiveAgent,

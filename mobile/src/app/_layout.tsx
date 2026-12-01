@@ -1,0 +1,52 @@
+// The app: the pairing screen until a computer is paired, then the tabs
+// with the conversation and what it opens pushed over them.
+
+import 'react-native-get-random-values'
+import '../../global.css'
+
+import { Stack } from 'expo-router'
+import * as SplashScreen from 'expo-splash-screen'
+import { useEffect } from 'react'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { KeyboardProvider } from 'react-native-keyboard-controller'
+import { NoticeView } from '@/components/NoticeView'
+import { startApp } from '@/lib/app'
+import { loadHosts, useHosts } from '@/lib/hosts'
+import { setLang, t, useZh } from '@/lib/i18n'
+
+void SplashScreen.preventAutoHideAsync()
+setLang('auto')
+
+let started = false
+
+export const unstable_settings = { anchor: '(tabs)' }
+
+export default function RootLayout() {
+  const ready = useHosts((s) => s.ready)
+  useZh()
+  useEffect(() => {
+    void loadHosts().then(() => {
+      if (!started) {
+        started = true
+        startApp()
+      }
+      void SplashScreen.hideAsync()
+    })
+  }, [])
+  if (!ready) return null
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <KeyboardProvider>
+        <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="connect" options={{ headerShown: false, animation: 'fade' }} />
+          <Stack.Screen name="chat/[agentId]" options={{ title: '' }} />
+          <Stack.Screen name="pair" options={{ presentation: 'formSheet', title: t('Pair a computer'), sheetAllowedDetents: [0.6, 1], headerShown: true }} />
+          <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
+          <Stack.Screen name="hosts" options={{ presentation: 'formSheet', title: t('Computers'), sheetAllowedDetents: [0.5, 1], headerShown: true }} />
+        </Stack>
+        <NoticeView />
+      </KeyboardProvider>
+    </GestureHandlerRootView>
+  )
+}
