@@ -1,7 +1,7 @@
 # Builds Sophon for macOS (Apple silicon: the Electron app in desktop/) and,
-# with the signing secrets, iOS (the NSH app), publishes a GitHub Release with
+# with the signing secrets, the iPhone app, publishes a GitHub Release with
 # the update manifests the apps check (`latest-mac.yml` for the Electron app,
-# `latest.json` for NSH apps not yet moved over), and, when the App Store
+# `latest.json` for Mac apps before 0.2.106), and, when the App Store
 # secrets are set, uploads the iOS build to TestFlight.
 #
 #   git tag v0.2.0 && git push origin v0.2.0
@@ -24,8 +24,8 @@ env:
 
 jobs:
   # Sophon for the Mac: the Electron app (desktop/) with the release
-  # service inside. It keeps the NSH app's bundle id and executable, so an
-  # installed NSH app takes it as an update (the `latest.json` the release
+  # service inside. It keeps the bundle id and executable of the Mac app
+  # before 0.2.106, so an installed one takes it as an update (the `latest.json` the release
   # job writes); the Electron app then updates itself from `latest-mac.yml`.
   macos:
     runs-on: macos-26
@@ -96,7 +96,7 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$APP"
           if [ "$HAS_MAC_SIGNING" = true ]; then xcrun stapler validate "$APP"; fi
       # The files a release has always had, under the names the installer,
-      # the Homebrew cask and the NSH app's updater know, and the zip and
+      # the Homebrew cask and the updater of Mac apps before 0.2.106 know, and the zip and
       # `latest-mac.yml` electron-updater reads.
       - name: The release files
         run: |

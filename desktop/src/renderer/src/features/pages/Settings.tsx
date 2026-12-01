@@ -9,7 +9,7 @@
 // (`SettingsConnections.tsx`). Service: how the host's agents behave.
 // Maintenance: storage, diagnostics, logs.
 
-import { Bot, Check, ChevronDown, ChevronsUpDown, Copy, Cpu, Eye, FolderOpen, Minus, Plus, RotateCw, Server, Settings2, Undo2, Wrench } from 'lucide-react'
+import { Bot, Check, ChevronDown, Copy, Cpu, Eye, FolderOpen, Minus, Plus, RotateCw, Server, Settings2, Undo2, Wrench } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -26,7 +26,7 @@ import { Actions, Sheet } from './dialogs'
 import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, THEME_PRESETS } from './look'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
-import { SBlock, SCard, Select, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
+import { SBlock, SCard, Select, SelectTrigger, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
 import { configAt, loadConfig, setConfig, usePages } from './store'
 import { chordLabel } from './keys'
 import { setRecordingKey } from './shortcuts'
@@ -64,8 +64,8 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
     <div className="flex h-full flex-col">
       <div className="drag h-10 shrink-0" />
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-6" aria-label={t('Settings')}>
-          <div className="px-2 pb-3 text-[16px] font-medium">{t('Settings')}</div>
+        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-4" aria-label={t('Settings')}>
+          <div className="px-2 pb-3 text-[16px] leading-[27.5px] font-medium">{t('Settings')}</div>
           {TABS.map((x) => (
             <button
               key={x.id}
@@ -84,7 +84,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
           ))}
         </nav>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" key={tab}>
-          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-8 pb-8">
+          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-4 pb-8">
             <header className="flex flex-col gap-1.5">
               <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
               <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
@@ -431,16 +431,10 @@ function Appearance() {
             />
           </SRow>
           <SRow title={t('Interface font')} hint={t('Any font installed on this device')}>
-            <Button size="sm" variant="outline" onClick={() => setFonts('ui')}>
-              <ChevronsUpDown />
-              {s.fontFamily || t('System font')}
-            </Button>
+            <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.fontFamily || t('System font')} onClick={() => setFonts('ui')} />
           </SRow>
           <SRow title={t('Code font')} hint={t('For code, terminals and numbers')}>
-            <Button size="sm" variant="outline" onClick={() => setFonts('mono')}>
-              <ChevronsUpDown />
-              {s.monoFontFamily || 'Menlo'}
-            </Button>
+            <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.monoFontFamily || 'Menlo'} onClick={() => setFonts('mono')} />
           </SRow>
           <SRow title={t('Text size')} hint={t("The size of the interface's text, in points")}>
             <div className="flex items-center gap-1.5">
@@ -449,7 +443,7 @@ function Appearance() {
               </Button>
               <button
                 type="button"
-                className="w-10 rounded-lg py-0.5 text-center font-mono text-[14px] hover:bg-accent"
+                className="flex h-7 w-10 items-center justify-center rounded-md font-mono text-[14px] hover:bg-accent"
                 aria-label={t('Back to the default size')}
                 onClick={() => updateSettings({ fontSize: 14 })}
               >
@@ -699,8 +693,10 @@ function Behavior() {
         )
       })}
       <SBlock className="border-t">
-        <div className="text-[14px]">{t('Extra system prompt')}</div>
-        <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
+        <div className="flex flex-col gap-0.5">
+          <div className="text-[14px]">{t('Extra system prompt')}</div>
+          <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
+        </div>
         <Textarea
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}

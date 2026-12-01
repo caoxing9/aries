@@ -32,7 +32,7 @@ function useHostName(): string {
 
 function Row({ icon, label, detail, hint, onSelect }: { icon: ReactNode; label: string; detail?: string; hint?: string; onSelect?: () => void }) {
   return (
-    <DropdownMenuItem onSelect={onSelect} disabled={!onSelect} className="items-start gap-2.5 data-[disabled]:opacity-100" title={hint ?? label}>
+    <DropdownMenuItem onSelect={onSelect} disabled={!onSelect} className="items-start gap-2 data-[disabled]:opacity-100" title={hint ?? label}>
       <span className="mt-0.5 text-muted-foreground">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{label}</span>

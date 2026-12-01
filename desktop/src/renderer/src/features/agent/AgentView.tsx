@@ -40,6 +40,18 @@ export function AgentView({ agent }: { agent: Agent }) {
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
   const scroller = useRef<HTMLDivElement>(null)
+  // The timeline's scrollbar, when the Mac shows one: the composer's column
+  // leaves the same room on its right, so their edges line up.
+  const [scrollbar, setScrollbar] = useState(0)
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const measure = () => setScrollbar(el.offsetWidth - el.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [agent.id])
   const [far, setFar] = useState(false)
   const [finding, setFinding] = useState(false)
   useZh()
@@ -115,7 +127,10 @@ export function AgentView({ agent }: { agent: Agent }) {
           <TurnRail agentId={agent.id} items={timeline?.items ?? []} />
         </div>
       </TimelineActionsContext.Provider>
-      <div className="rail-gutter-6 relative mx-auto w-full max-w-[868px] pb-4">
+      <div
+        className="rail-gutter-6 relative mx-auto w-full pb-4"
+        style={{ '--sb': `${scrollbar}px`, maxWidth: `${868 + scrollbar}px` } as React.CSSProperties}
+      >
         <JumpToEnd
           shown={far}
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}

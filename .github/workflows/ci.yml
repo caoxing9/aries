@@ -18,8 +18,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 # The Mac app is the Electron app in desktop/: its checks (typecheck, unit
-# tests, build) and its e2e run on every pull request. The NSH app is the
-# phone's: one job sets up the nsh CLI (built only when the NSH pin moves,
+# tests, build) and its e2e run on every pull request. The iPhone app is
+# Rust on NSH: one job sets up the nsh CLI (built only when the NSH pin moves,
 # cached otherwise), and its checks and UI tests run side by side. The relay
 # builds apart. Packaging is the release's work, after a merge: here the
 # Mac's package job runs only when the workflow is started by hand.
@@ -106,7 +106,7 @@ jobs:
 
   # The Mac app (desktop/) in the real app against a service of its own,
   # with Claude Code pointed at a mock of the Anthropic API (e2e/harness.mjs),
-  # and its bridge against the NSH app's own relay and push code (interop).
+  # and its bridge against the iPhone app's own relay and push code (interop).
   desktop-e2e:
     name: Desktop e2e
     runs-on: macos-26
@@ -148,7 +148,7 @@ jobs:
             node "e2e/$t.mjs"
             echo "::endgroup::"
           done
-      - name: Interop with the NSH app's relay and push
+      - name: Interop with the iPhone app's relay and push
         run: npm run interop
       - name: Devices and hosts
         run: node e2e/hosts.mjs

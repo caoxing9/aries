@@ -136,6 +136,12 @@
     user-select: none;
     -webkit-user-select: none;
   }
+  /* A control without a focus style of its own: the app's ring, not the
+     system's thick one in the Mac's accent colour. */
+  :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--ring) 40%, transparent);
+    outline-offset: 1px;
+  }
   /* What one reads can be selected; the chrome around it cannot. */
   .selectable,
   .selectable * {
@@ -270,7 +276,9 @@ html.vibrant body {
 .rail-gutter {
   padding-inline: clamp(0px, calc(20px - (100% - 868px) / 2), 20px);
 }
-/* The same, over a column's own 24px (the composer's). */
+/* The same, over a column's own 24px (the composer's); `--sb`, the timeline's
+   scrollbar over it, kept free on the right so both columns' edges line up. */
 .rail-gutter-6 {
-  padding-inline: calc(24px + clamp(0px, calc(20px - (100% - 868px) / 2), 20px));
+  padding-left: calc(24px + clamp(0px, calc(20px - (100% - var(--sb, 0px) - 868px) / 2), 20px));
+  padding-right: calc(24px + var(--sb, 0px) + clamp(0px, calc(20px - (100% - var(--sb, 0px) - 868px) / 2), 20px));
 }

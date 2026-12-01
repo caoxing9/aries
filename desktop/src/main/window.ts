@@ -15,6 +15,21 @@ const mac = process.platform === 'darwin'
  */
 export const TRAFFIC_LIGHTS = { x: 10, y: 14 }
 
+/** How much the page is scaled (the text size setting, `zoom` on its root): the title bar row is `40 × zoom` points high. */
+let pageZoom = 1
+
+/** The traffic lights at `zoom`: still centred on the title bar row, which the page scales and they do not. */
+export function trafficLightsAt(zoom: number): { x: number; y: number } {
+  return { x: TRAFFIC_LIGHTS.x, y: Math.round(TRAFFIC_LIGHTS.y + 20 * (zoom - 1)) }
+}
+
+/** The page's zoom changed: the traffic lights move to stay on its title bar row. */
+export function setPageZoom(window: BrowserWindow, zoom: number): void {
+  if (!Number.isFinite(zoom) || zoom < 0.5 || zoom > 2) return
+  pageZoom = zoom
+  if (mac && !window.isDestroyed()) window.setWindowButtonPosition(trafficLightsAt(zoom))
+}
+
 const DEFAULT_SIZE = { width: 1280, height: 820 }
 const MIN_SIZE = { width: 760, height: 520 }
 
@@ -63,7 +78,7 @@ export function createMainWindow(): BrowserWindow {
     ...(mac
       ? {
           titleBarStyle: 'hidden' as const,
-          trafficLightPosition: TRAFFIC_LIGHTS,
+          trafficLightPosition: trafficLightsAt(pageZoom),
           // The page is transparent where the sidebar is: the material
           // shows through, and the rest paints its own background.
           vibrancy: 'sidebar' as const,

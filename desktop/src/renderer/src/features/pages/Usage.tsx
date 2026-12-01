@@ -230,7 +230,7 @@ const hitRate = (k: Tokens) => {
 
 function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-xl border bg-card p-3">
+    <div className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-xl border bg-card px-4 py-3">
       <span className="truncate text-[11px] text-muted-foreground">{label}</span>
       <span className="truncate text-[18px] font-semibold">{value}</span>
       {note && <span className="line-clamp-2 text-[11px] text-muted-foreground/70">{note}</span>}
@@ -241,7 +241,7 @@ function Tile({ label, value, note }: { label: string; value: string; note?: str
 function TotalsRow({ totals }: { totals: Totals }) {
   const k = totals.tokens
   return (
-    <div className="flex gap-2">
+    <div className="flex gap-4">
       <Tile label={t('Est. cost')} value={dollars(totals.cost)} note={totals.unpriced > 0 ? tf('{} tokens unpriced', compact(totals.unpriced)) : undefined} />
       <Tile label={t('Input')} value={compact(k.input)} />
       <Tile label={t('Output')} value={compact(k.output)} />
@@ -516,11 +516,10 @@ function UseResetDialog({ provider, option, onClose }: { provider: string; optio
           </DialogDescription>
         </DialogHeader>
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" className="h-9" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
           <Button
-            className="h-9"
             onClick={() => {
               onClose()
               void spendReset(provider, option.creditId)
@@ -569,7 +568,7 @@ function UsagePage() {
     <NshPage
       title={t('Usage')}
       actions={
-        <Button variant="ghost" size="icon" title={t('Refresh')} aria-label={t('Refresh')} className="text-muted-foreground" onClick={refreshUsage}>
+        <Button variant="ghost" size="icon" title={t('Refresh')} aria-label={t('Refresh')} className="-mr-2 text-muted-foreground" onClick={refreshUsage}>
           <RotateCw />
         </Button>
       }

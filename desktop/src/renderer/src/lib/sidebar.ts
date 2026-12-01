@@ -165,13 +165,45 @@ export function workspaceEntry(w: Workspace, agents: Record<string, Agent>, open
 
 /** A workspace row's name: its newest conversation's, else its own. */
 export function workspaceTitle(w: Workspace, agents: Record<string, Agent>): string {
-  const newest = workspaceConversations(agents, w.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+  const newest = workspaceShownAgent(w, agents)
   return newest ? conversationTitle(newest) : w.name || w.branch || w.projectName || folderName(w.directory)
 }
 
+/** What a row's pin changes: `[id, pinned]` for conversations and for workspaces. */
+export interface PinChanges {
+  agents: [string, boolean][]
+  workspaces: [string, boolean][]
+}
+
+/**
+ * A row pinned or unpinned. Pinning a row that shows a conversation pins
+ * that conversation, not its workspace: a project's own folder is one
+ * workspace for every conversation started in it, so pinning it pinned
+ * every later one too. Only a workspace with no conversation is pinned as
+ * a workspace. Unpinning takes away whichever pin put the row under
+ * Pinned, its workspace's included.
+ */
+export function pinChanges(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean): PinChanges {
+  const { agent, workspace } = row
+  if (pinned) {
+    if (agent) return { agents: [[agent.id, true]], workspaces: [] }
+    return { agents: [], workspaces: workspace ? [[workspace.id, true]] : [] }
+  }
+  return {
+    agents: agent?.pinned ? [[agent.id, false]] : [],
+    workspaces: workspace?.pinned ? [[workspace.id, false]] : [],
+  }
+}
+
+/** Whether a row shows as pinned: its conversation is, or the workspace it is in. */
+export const rowPinned = (row: { agent?: Agent; workspace?: Workspace }): boolean => !!row.agent?.pinned || !!row.workspace?.pinned
+
 /** The newest conversation a workspace row names (a rename names it). */
 export function workspaceShownAgent(w: Workspace, agents: Record<string, Agent>): Agent | undefined {
-  return workspaceConversations(agents, w.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+  // Not one pinned on its own while there are others: that one has its row under Pinned.
+  const all = workspaceConversations(agents, w.id)
+  const unpinned = all.filter((a) => !a.pinned)
+  return (unpinned.length ? unpinned : all).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
 }
 
 /** A workspace row's mark: its conversations' most urgent. */

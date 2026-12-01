@@ -85,6 +85,8 @@ import {
   type RowStatus,
   type SidebarEntry,
   workspaceEntry,
+  pinChanges,
+  rowPinned,
   workspaceShownAgent,
   workspaceStatus,
   workspaceTitle,
@@ -376,7 +378,7 @@ const MODE_TITLE: Record<SidebarMode, string> = { project: 'Projects', agent: 'C
 function ProjectsHeading() {
   const organize = useLayout((l) => l.organize)
   return (
-    <div className="mx-2 flex h-7 shrink-0 items-center gap-0.5 pr-0.5 pl-2">
+    <div className="mx-2 flex h-7 shrink-0 items-center gap-0 pr-1 pl-2">
       <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
       <OrganizeMenu organize={organize} />
       {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
@@ -603,7 +605,7 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
       <div
         data-project-row={project.id}
         className={cn(
-          'group mx-2 my-0.5 flex h-8 cursor-default items-center gap-2 rounded-lg pr-0.5 pl-1 transition-colors select-none hover:bg-sidebar-accent/60',
+          'group mx-2 my-0.5 flex h-8 cursor-default items-center gap-2 rounded-lg pr-1 pl-2 transition-colors select-none hover:bg-sidebar-accent/60 has-[[aria-roledescription]:focus-visible]:ring-2 has-[[aria-roledescription]:focus-visible]:ring-ring/40',
           isDragging && 'bg-sidebar-accent shadow-sm',
         )}
       >
@@ -616,7 +618,7 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
           aria-expanded={!folded}
           aria-roledescription={t('Project, can be dragged into another place')}
           onClick={() => toggleCollapsed(project.id)}
-          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md"
+          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 outline-none"
           title={project.rootPath}
         >
           <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
@@ -654,7 +656,7 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
         </div>
       </div>
       {!folded && (
-        <div className="ml-[18px]">
+        <div className="ml-[22px]">
           <DraftRow project={project} />
           {group.workspaces.map((w) => (
             <WorkspaceEntry key={w.id} workspace={w} badges={badges} agents={agents} />
@@ -670,9 +672,9 @@ function DraftRow({ project }: { project: Project }) {
   const here = useApp((s) => s.view.kind === 'new' && !!s.view.scoped && s.view.projectId === project.id)
   if (!here) return null
   return (
-    <div className="mx-2 mb-0.5 flex h-8 items-center gap-2 rounded-lg bg-sidebar-accent pr-[12.5px] pl-2" data-testid="draft-row">
+    <div className="mx-2 mb-0.5 flex h-8 items-center gap-2 rounded-lg bg-sidebar-accent pr-[8.5px] pl-2" data-testid="draft-row">
       <span className="min-w-0 flex-1 truncate text-[14px]">{t('New conversation')}</span>
-      <span className="flex w-[15px] items-center">
+      <span className="flex w-[15px] items-center justify-center">
         <SquarePen className="size-[13px] text-muted-foreground" />
       </span>
     </div>
@@ -690,13 +692,13 @@ function WorkspaceEntry({ workspace, badges, agents }: { workspace: Workspace; b
   return (
     <div>
       {entry.agents.slice(0, limit).map((a) => (
-        <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
+        <ConversationRow key={a.id} agent={a} workspace={workspace} badge={badges.get(`a:${a.id}`)} />
       ))}
       {more > 0 && (
         <button
           type="button"
           onClick={() => setLimit((l) => l + 20)}
-          className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center rounded-lg pl-[31px] text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
+          className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
         >
           {tf('Show {} more', more)}
         </button>
@@ -750,7 +752,7 @@ function Row({
       data-selected={selected || undefined}
     >
       <div className="group flex items-center rounded-lg pr-1 transition-colors hover:bg-sidebar-accent/60">
-        <button type="button" onClick={onOpen} className="flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left">
+        <button type="button" onClick={onOpen} className={cn('flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left', status === 'idle' && !badge && 'pr-1')}>
           <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{title}</span>
           {extra}
           <NumberBadge n={badge} />
@@ -804,7 +806,16 @@ function PinActions({ pinned, onPin, onArchive }: { pinned: boolean; onPin: (pin
   )
 }
 
-function ConversationRow({ agent, badge }: { agent: Agent; badge?: number }) {
+/** Pins or unpins a row (`pinChanges`). */
+function pinRow(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean): void {
+  const changes = pinChanges(row, pinned)
+  for (const [id, p] of changes.agents) pinAgent(id, p)
+  for (const [id, p] of changes.workspaces) pinWorkspace(id, p)
+}
+
+/** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
+function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?: Workspace; badge?: number }) {
+  const pinned = rowPinned({ agent, workspace })
   const selected = useApp((s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId)
   const title = conversationTitle(agent)
   return (
@@ -815,15 +826,11 @@ function ConversationRow({ agent, badge }: { agent: Agent; badge?: number }) {
       title={title}
       status={rowStatus(agent)}
       badge={badge}
-      actions={<PinActions pinned={agent.pinned} onPin={(p) => pinAgent(agent.id, p)} onArchive={() => archiveAgent(agent.id)} />}
+      actions={<PinActions pinned={pinned} onPin={(p) => pinRow({ agent, workspace }, p)} onArchive={() => archiveAgent(agent.id)} />}
       menu={
         <>
           <MenuRow icon={<Pencil />} label={t('Rename')} onSelect={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })} />
-          <MenuRow
-            icon={agent.pinned ? <PinOff /> : <Pin />}
-            label={agent.pinned ? t('Unpin') : t('Pin')}
-            onSelect={() => pinAgent(agent.id, !agent.pinned)}
-          />
+          <MenuRow icon={pinned ? <PinOff /> : <Pin />} label={pinned ? t('Unpin') : t('Pin')} onSelect={() => pinRow({ agent, workspace }, !pinned)} />
           <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
         </>
       }
@@ -836,6 +843,9 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
   const colors = useApp((s) => s.labelColors)
   const selected = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id)
   const title = workspaceTitle(w, agents)
+  // The row shows its newest conversation: its pin is that conversation's.
+  const row = { agent: workspaceShownAgent(w, agents), workspace: w }
+  const pinned = rowPinned(row)
   const archive = () => openFrameDialog({ kind: 'archive-workspace', id: w.id, name: w.name || title })
   return (
     <Row
@@ -854,10 +864,10 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
           </span>
         )
       }
-      actions={<PinActions pinned={w.pinned} onPin={(p) => pinWorkspace(w.id, p)} onArchive={archive} />}
+      actions={<PinActions pinned={pinned} onPin={(p) => pinRow(row, p)} onArchive={archive} />}
       menu={
         <>
-          <MenuRow icon={w.pinned ? <PinOff /> : <Pin />} label={w.pinned ? t('Unpin') : t('Pin')} onSelect={() => pinWorkspace(w.id, !w.pinned)} />
+          <MenuRow icon={pinned ? <PinOff /> : <Pin />} label={pinned ? t('Unpin') : t('Pin')} onSelect={() => pinRow(row, !pinned)} />
           <MenuRow icon={<CircleDot />} label={t('Mark as unread')} onSelect={() => markUnread(w.id)} />
           <MenuRow icon={<Layers />} label={t('Labels…')} onSelect={() => openFrameDialog({ kind: 'labels', workspaceId: w.id })} />
           <MenuRow
@@ -922,7 +932,7 @@ function FootButton({ icon, label, tip, on, onClick }: { icon: ReactNode; label:
           aria-label={label}
           onClick={onClick}
           className={cn(
-            'flex size-[30px] items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4',
+            'flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4',
             on && 'bg-sidebar-accent text-foreground hover:bg-sidebar-accent',
           )}
         >
@@ -947,7 +957,7 @@ function Footer() {
       ? () => showPage('plugins', { kind: 'integration' })
       : undefined
   return (
-    <div className="mx-2 flex shrink-0 items-center gap-0.5 border-t border-sidebar-border/60 px-1 py-2" data-testid="sidebar-footer">
+    <div className="mx-2 flex shrink-0 items-center gap-0.5 border-t border-sidebar-border/60 py-2" data-testid="sidebar-footer">
       <FootButton icon={<Settings />} label={t('Settings')} tip={t('Settings  ⌘,')} on={page === 'settings'} onClick={() => showPage('settings')} />
       <FootButton icon={<Activity />} label={t('Usage')} tip={t('Usage')} on={page === 'usage'} onClick={() => showPage('usage')} />
       <FootButton icon={<History />} label={t('History')} tip={t('History')} on={page === 'history'} onClick={() => showPage('history')} />
@@ -957,7 +967,7 @@ function Footer() {
             type="button"
             aria-label={t('More')}
             className={cn(
-              'flex size-[30px] items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent',
+              'flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent',
               elsewhere && 'bg-sidebar-accent',
             )}
           >
@@ -998,7 +1008,7 @@ function UpdateButton() {
           data-testid="update-button"
           title={words}
           onClick={() => !busy && openUpdate()}
-          className="relative flex size-[30px] items-center justify-center rounded-lg hover:bg-sidebar-accent/60 active:opacity-70"
+          className="relative flex size-8 items-center justify-center rounded-lg hover:bg-sidebar-accent/60 active:opacity-70"
         >
           <CircleArrowUp className={cn('size-4', busy ? 'text-muted-foreground' : 'text-primary')} />
           {!busy && <span className="absolute top-[5px] right-[5px] size-1.5 rounded-full bg-[var(--dot-danger)]" />}

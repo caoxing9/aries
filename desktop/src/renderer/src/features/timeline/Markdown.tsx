@@ -69,7 +69,7 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   // button at its corner under the pointer.
   return (
     <div className="group/code relative my-3 overflow-hidden rounded-xl border bg-secondary/70">
-      <CopyButton text={code} className="absolute top-1.5 right-1.5 z-10 bg-secondary opacity-0 group-hover/code:opacity-100" />
+      <CopyButton text={code} className="absolute top-2.5 right-2.5 z-10 bg-secondary opacity-0 group-hover/code:opacity-100" />
       {html ? (
         <div
           className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-[13px] leading-[1.6] [&_pre]:!bg-transparent"
@@ -102,7 +102,7 @@ export function FileChip({ path }: { path: string }) {
       title={`${folderOf(file)}  ·  ${t('⌘-click to show in Finder')}`}
       aria-label={t('Open')}
       onClick={(e) => openPath(path, e.metaKey)}
-      className="mx-0.5 inline-flex h-5 max-w-[320px] translate-y-[3px] items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-baseline hover:bg-foreground/[0.08]"
+      className="mx-0.5 inline-flex h-5 max-w-[320px] -translate-y-px items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-middle hover:bg-foreground/[0.08]"
     >
       {dir ? (
         <Folder className="size-[13px] shrink-0 text-muted-foreground" />

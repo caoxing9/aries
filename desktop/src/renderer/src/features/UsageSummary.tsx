@@ -73,7 +73,7 @@ export function UsageSummary() {
         type="button"
         aria-label={t('Usage')}
         onClick={() => showPage('usage')}
-        className="flex h-7 items-center gap-3 rounded-full pr-1 pl-3 hover:bg-accent/60"
+        className="flex h-full items-center gap-3 rounded-full pr-1 pl-3 hover:bg-accent/60"
       >
         <span className="text-[11px] text-(--fg-faint)">{t('This week left')}</span>
         {list.map((u) => (
@@ -89,7 +89,7 @@ export function UsageSummary() {
           <button
             type="button"
             aria-label={t('Usage details')}
-            className="mr-0.5 flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent data-[state=open]:bg-accent"
+            className="mr-px flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent data-[state=open]:bg-accent"
           >
             <ChevronDown className="size-[13px]" />
           </button>

@@ -99,7 +99,7 @@ export function SelectTrigger({ icon, label, className, ...props }: { icon?: Rea
     <button
       type="button"
       className={cn(
-        'flex h-8 min-w-0 shrink items-center gap-1.5 rounded-md border bg-background pr-2 pl-3 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-accent/50 [&>svg]:shrink-0',
+        'flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md border bg-background pr-2 pl-3 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-accent/50 [&>svg]:shrink-0',
         className,
       )}
       {...props}

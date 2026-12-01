@@ -88,7 +88,7 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
   const at = sentAt(item.at)
   return (
     <div
-      className={cn('flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/user:opacity-100 focus-within:opacity-100 select-none', menu && 'opacity-100')}
+      className={cn('-mr-1.5 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/user:opacity-100 focus-within:opacity-100 select-none', menu && 'opacity-100')}
       data-find-skip=""
     >
       {at && <span className="mr-1 text-[11px] text-(--fg-faint) tabular-nums">{at}</span>}

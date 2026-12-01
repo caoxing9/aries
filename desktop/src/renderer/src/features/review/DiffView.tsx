@@ -133,7 +133,7 @@ function CommentCard({ comment, onRemove }: { comment: LineComment; onRemove?: (
         <div className="selectable text-[12px] break-words whitespace-pre-wrap text-foreground">{comment.text}</div>
       </div>
       {onRemove && (
-        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" title={t('Delete comment')} aria-label={t('Delete comment')} onClick={onRemove}>
+        <Button variant="ghost" size="icon-sm" className="-my-[3px] -mr-1.5 text-muted-foreground" title={t('Delete comment')} aria-label={t('Delete comment')} onClick={onRemove}>
           <Trash2 className="size-4" />
         </Button>
       )}

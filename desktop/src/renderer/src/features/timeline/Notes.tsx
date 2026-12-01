@@ -73,7 +73,7 @@ function NoteRow({ note, onRemove }: { note: Note; onRemove?: () => void }) {
             e.stopPropagation()
             onRemove()
           }}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)"
+          className="-mt-[3px] -mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)"
         >
           <X className="size-3.5" />
         </span>

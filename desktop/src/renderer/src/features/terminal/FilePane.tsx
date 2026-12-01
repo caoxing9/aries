@@ -117,13 +117,16 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
         >
           <Download className="size-4" />
         </Button>
-        <Button size="sm" disabled={!dirty || file.saving} title={t('Save') + ' (⌘S)'} onClick={() => void saveFile(cwd, path)}>
-          {file.saving ? t('Saving…') : t('Save')}
-        </Button>
+        {/* Only what can be edited here has a Save. */}
+        {file.kind === 'text' && (
+          <Button size="sm" disabled={!dirty || file.saving} title={t('Save') + ' (⌘S)'} onClick={() => void saveFile(cwd, path)}>
+            {file.saving ? t('Saving…') : t('Save')}
+          </Button>
+        )}
       </div>
       {file.conflict && (
-        <div className="flex shrink-0 items-start gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12.5px]">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
+        <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12.5px]">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 self-start text-warning" />
           <span className="min-w-0 flex-1">{t('This file changed on disk since you opened it. Reload it to see the latest, or overwrite it with yours.')}</span>
           <Button size="sm" variant="outline" className="h-6 px-2" onClick={() => void reloadFile(cwd, path)}>
             {t('Reload')}

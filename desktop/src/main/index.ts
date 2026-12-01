@@ -16,7 +16,7 @@ import { registerUpgrade } from './upgrade'
 import { registerComposer } from './composer'
 import { hostEndpoint, startHosts } from './bridge'
 import { setUpUpdates } from './updates'
-import { createMainWindow, mainWindow, showMainWindow, windowState } from './window'
+import { createMainWindow, mainWindow, setPageZoom, showMainWindow, windowState } from './window'
 import './claude'
 import './usage'
 import { registerSettings } from './settings'
@@ -82,6 +82,10 @@ function start(): void {
     if (value !== 'system' && value !== 'light' && value !== 'dark') return
     nativeTheme.themeSource = value
     if (readPrefs().appearance !== value) writePrefs({ appearance: value })
+  })
+  ipcMain.on('window:zoom', (event, zoom: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window && typeof zoom === 'number') setPageZoom(window, zoom)
   })
   ipcMain.handle('window:state', (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)

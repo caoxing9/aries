@@ -1,7 +1,9 @@
 import { PanelLeft } from 'lucide-react'
 import { t } from '@/i18n'
 import { toggleSidebar, useLayout } from '@/store/layout'
+import { useSettings } from '@/store/settings'
 import { useShell } from '@/store/shell'
+import { fontSizeOf } from './frame'
 
 /** Where the traffic lights end on macOS (`TRAFFIC_LIGHTS` in `src/main/window.ts`): the toggle goes after them. */
 const AFTER_TRAFFIC_LIGHTS = 78
@@ -9,10 +11,15 @@ const AT_EDGE = 12
 /** The toggle's own width. */
 const TOGGLE = 28
 
-/** Where the toggle starts with the sidebar hidden: beside the traffic lights, or at the edge in full screen. */
+/**
+ * Where the toggle starts with the sidebar hidden: beside the traffic lights,
+ * or at the edge in full screen. The page is scaled by the text size and the
+ * traffic lights are not: in the page's pixels they end sooner as it grows.
+ */
 export function useControlsLeft(): number {
   const fullScreen = useShell((s) => s.window.fullScreen)
-  return window.sophon?.platform === 'darwin' && !fullScreen ? AFTER_TRAFFIC_LIGHTS : AT_EDGE
+  const zoom = fontSizeOf(useSettings((s) => s.fontSize)) / 14
+  return window.sophon?.platform === 'darwin' && !fullScreen ? Math.ceil(AFTER_TRAFFIC_LIGHTS / zoom) : AT_EDGE
 }
 
 /**

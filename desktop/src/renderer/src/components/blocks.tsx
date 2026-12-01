@@ -156,7 +156,7 @@ export function Segmented<T extends string | number | boolean | null>({
           value={String(o.id)}
           title={o.title}
           disabled={o.disabled}
-          className="border-0 px-2.5 text-[12px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs [&_svg]:size-3.5"
+          className="border-0 px-2.5 text-[12px] text-muted-foreground data-[spacing=0]:rounded-[4px] data-[spacing=0]:first:rounded-[4px] data-[spacing=0]:last:rounded-[4px] data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs [&_svg]:size-3.5"
         >
           {o.label}
         </ToggleGroupItem>
@@ -318,12 +318,12 @@ export function Modal({
         className={cn('flex max-h-[76vh] flex-col gap-0 p-0 sm:max-w-none', className)}
         style={{ width: `min(${width}px, calc(100vw - 48px))` }}
       >
-        <DialogHeader className="px-5 pt-5">
-          <DialogTitle className="text-[15px]">{title}</DialogTitle>
+        <DialogHeader className="px-6 pt-6">
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription className={about ? 'text-[12.5px] leading-relaxed' : 'sr-only'}>{about ?? title}</DialogDescription>
         </DialogHeader>
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-1">{children}</div>
-        {footer && <DialogFooter className="px-5 pt-3 pb-5">{footer}</DialogFooter>}
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-1">{children}</div>
+        {footer && <DialogFooter className="px-6 pt-4 pb-6">{footer}</DialogFooter>}
       </DialogContent>
     </Dialog>
   )

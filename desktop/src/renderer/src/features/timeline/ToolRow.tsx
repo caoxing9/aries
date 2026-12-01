@@ -95,7 +95,7 @@ const str = (d: Json, k: string): string | undefined => (typeof d[k] === 'string
 function Panel({ title, copy, maxH, children }: { title: string; copy?: string; maxH: number; children: React.ReactNode }) {
   return (
     <div className="overflow-hidden rounded-lg border bg-secondary">
-      <div className="flex h-[26px] items-center border-b pr-1 pl-3 select-none">
+      <div className="flex h-[26px] items-center border-b pr-1.5 pl-3 select-none">
         <span className="flex-1 text-[11px] font-semibold text-muted-foreground">{title}</span>
         {copy !== undefined && (
           <button
@@ -367,7 +367,6 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
         ) : (
           <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-(--fg-faint)">{target}</span>
         )}
-        {expandable && <ChevronDown className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')} />}
         {tool.status === 'running' ? (
           <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
         ) : tool.status === 'failed' ? (
@@ -377,6 +376,8 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
         ) : (
           <Lines added={added} removed={removed} />
         )}
+        {/* Last, so the chevrons make one column whatever stands before them. */}
+        {expandable && <ChevronDown className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')} />}
       </div>
       {open && expandable && (
         <div className="pt-1 pb-2 pl-[30px]">

@@ -13,6 +13,9 @@
 //   sidebar.toggle      ⌘B     View › Toggle Sidebar
 //   navigate.back       ⌘[     View › Back
 //   navigate.forward    ⌘]     View › Forward
+//   text.reset          ⌘0     View › Actual Size (the text size back to 14)
+//   text.larger         ⌘+ ⌘=  View › Zoom In (the text size, a point up)
+//   text.smaller        ⌘-     View › Zoom Out (a point down)
 //   diagnostics.copy           Help › Copy Diagnostics
 //   feedback.open              Help › Report an Issue…
 //   app.quit            ⌘Q     Sophon › Quit Sophon (asks twice: the page shows the hint)
@@ -124,9 +127,13 @@ function template(): MenuItemConstructorOptions[] {
         command('navigate.back', 'Back', 'CmdOrCtrl+['),
         command('navigate.forward', 'Forward', 'CmdOrCtrl+]'),
         { type: 'separator' },
-        { role: 'resetZoom', label: t('Actual Size') },
-        { role: 'zoomIn', label: t('Zoom In') },
-        { role: 'zoomOut', label: t('Zoom Out') },
+        // The text size (Settings › Appearance), not Chromium's page zoom:
+        // the setting is kept, and the title bar follows it.
+        command('text.reset', 'Actual Size', 'CmdOrCtrl+0'),
+        command('text.larger', 'Zoom In', 'CmdOrCtrl+Plus'),
+        // ⌘= as well, the key + is on without Shift.
+        command('text.larger', 'Zoom In', 'CmdOrCtrl+=', { id: 'text.larger.equal', visible: false, acceleratorWorksWhenHidden: true }),
+        command('text.smaller', 'Zoom Out', 'CmdOrCtrl+-'),
         { type: 'separator' },
         { role: 'togglefullscreen', label: t('Toggle Full Screen') },
         // Reload and the inspector: in development, or on demand.

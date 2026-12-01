@@ -228,10 +228,12 @@ function RelayRow() {
   }, [])
   return (
     <SBlock>
-      <div className="text-[14px]">{t('Relay server')}</div>
-      <div className="text-[12px] text-muted-foreground">{t('Enter your relay address for access away from home. Leave empty for LAN only.')}</div>
+      <div className="flex flex-col gap-0.5">
+        <div className="text-[14px]">{t('Relay server')}</div>
+        <div className="text-[12px] text-muted-foreground">{t('Enter your relay address for access away from home. Leave empty for LAN only.')}</div>
+      </div>
       <div className="flex items-center gap-2">
-        <Input className="h-8 min-w-0 flex-1 font-mono text-[12px]" value={value} onChange={(e) => setValue(e.target.value)} placeholder="relay.example.com:443" />
+        <Input className="h-7 min-w-0 flex-1 font-mono text-[12px]" value={value} onChange={(e) => setValue(e.target.value)} placeholder="relay.example.com:443" />
         <Button
           size="sm"
           variant="outline"

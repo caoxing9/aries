@@ -196,7 +196,7 @@ function Panel({ target, close }: { target: ControlTarget; close: () => void }) 
         <div className="flex w-[360px] overflow-hidden">
           {!searching && <Rail providers={all} tab={tab} setTab={setTab} />}
           <div className="flex min-w-0 flex-1 flex-col border-l border-border/70 bg-foreground/[0.025]">
-            <div className="px-3 pt-2.5">
+            <div className="px-4 pt-2.5">
               <label className="flex items-center gap-1 border-b border-border/70 pb-1.5 focus-within:border-primary">
                 <Search className="size-4 text-muted-foreground/55" />
                 <input
@@ -438,7 +438,7 @@ function Reasoning({ target }: { target: ControlTarget }) {
   const model = c.model ? modelLabel(c, provider, local) : ''
   return (
     <div className="flex w-48 shrink-0 flex-col border-l border-border/70 bg-foreground/[0.025]">
-      <div className="px-3 pt-2.5">
+      <div className="px-4 pt-2.5">
         <div className="flex h-[33px] items-center gap-2 border-b border-border/70 pb-1.5">
           <span className="text-[14px] text-muted-foreground">{t('Reasoning')}</span>
           <span className="flex-1" />

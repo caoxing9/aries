@@ -273,7 +273,7 @@ function ImportProjectsDialog() {
     const { groups, other } = importGroups(found)
     body = (
       <div className="flex min-h-0 flex-col gap-2">
-        <div className="flex items-center gap-3 py-1">
+        <div className="flex items-center gap-3 px-2 py-1">
           <Checkbox checked={count > 0} onCheckedChange={(c) => set(found.map((p) => p.path), c === true)} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-[13px] font-medium">
@@ -297,7 +297,7 @@ function ImportProjectsDialog() {
                 {t('Select none')}
               </Button>
             </div>
-            <div className="scroll-thin flex max-h-[360px] flex-col gap-0.5 overflow-y-auto pr-2">
+            <div className="scroll-thin flex max-h-[360px] flex-col gap-0.5 overflow-y-auto">
               {groups.map(([label, members]) =>
                 members.length === 1 ? (
                   <ImportRow key={members[0].path} p={members[0]} label={label} nested={false} on={selected.has(members[0].path)} onChange={(on) => set([members[0].path], on)} />
