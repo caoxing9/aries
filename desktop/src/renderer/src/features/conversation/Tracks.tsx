@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@/lib/model'
@@ -28,7 +29,7 @@ import {
 
 const TODO_SHOWN = 3
 
-type Part = 'todo' | 'subagents' | 'background'
+type Part = 'todo' | 'subagents'
 
 /** The latest task list in the conversation. */
 function latestTodos(items: Item[] | undefined): TodoLine[] | null {
@@ -41,14 +42,14 @@ function latestTodos(items: Item[] | undefined): TodoLine[] | null {
 }
 
 /**
- * The agent's todo list, its sub-agents and its background work, as one
- * line over the composer (the NSH app's `tracks`): a part for each there is
- * ("Tasks · 3/7 done", "Sub-agents 2 · 1 running", "Background task 1"). A
- * press on a part opens its list under the line, one at a time.
+ * The agent's todo list and its sub-agents, as one line over the composer
+ * (the NSH app's `tracks`): a part for each there is ("Tasks · 3/7 done",
+ * "Sub-agents 2 · 1 running"). A press on a part opens its list under the
+ * line, one at a time. Its background work is under the composer, by the
+ * context (`BackgroundChip`).
  */
 export function WorkTracks({ agent }: { agent: Agent }) {
   const subs = useConversation((s) => s.subagents[agent.id])
-  const work = useConversation((s) => s.background[agent.id])
   const todos = useApp((s) => latestTodos(s.timelines[agent.id]?.items))
   const shownByMenu = useTimelineUi((s) => !!s.subagentsShown[agent.id])
   const [chosen, setChosen] = useState<Part | null | undefined>(undefined)
@@ -60,7 +61,6 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   if (!isRunning(agent) && todos?.length && !todos.every((l) => l.done)) parts.push('todo')
   // Over the composer while one runs; once all have ended, the agent's menu lists them again.
   if (list.length > 0 && (running > 0 || shownByMenu)) parts.push('subagents')
-  if (work?.length) parts.push('background')
   if (!parts.length) return null
   const want = chosen === undefined ? (running > 0 ? 'subagents' : null) : chosen
   const open = want && parts.includes(want) ? want : null
@@ -84,14 +84,6 @@ export function WorkTracks({ agent }: { agent: Agent }) {
             <StatusDot status={running ? 'running' : 'done'} />
             <span className="font-medium text-foreground/80">{tf('Sub-agents {}', list.length)}</span>
             {running > 0 && <span className="text-muted-foreground">{tf('· {} running', running)}</span>}
-          </TrackTab>
-        )}
-        {parts.includes('background') && work && (
-          <TrackTab open={open === 'background'} onClick={() => toggle('background')}>
-            <StatusDot status="running" />
-            <span className="font-medium text-foreground/80">
-              {t('Background task')} {work.length}
-            </span>
           </TrackTab>
         )}
       </div>
@@ -124,27 +116,56 @@ export function WorkTracks({ agent }: { agent: Agent }) {
                 )}
               </div>
             ))}
-          {open === 'background' &&
-            work?.map((w) => (
-              <div key={w.id} className="flex h-[30px] items-center gap-2 px-2">
-                <StatusDot status="running" />
-                <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{w.label || t('Background task')}</span>
-                {w.stopToken && (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    title={t('Stop')}
-                    aria-label={`${t('Stop')} ${w.label || t('Background task')}`}
-                    onClick={() => stopBackground(agent.id, w.id, w.stopToken ?? w.id)}
-                  >
-                    <X className="size-3.5" />
-                  </Button>
-                )}
-              </div>
-            ))}
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * The agent's background work (a dev server, a long build) as a small mark
+ * under the composer, by the context, not a line of its own over it:
+ * a terminal glyph and how many; pressed, the list, each with Stop.
+ */
+export function BackgroundChip({ agent }: { agent: Agent }) {
+  const work = useConversation((s) => s.background[agent.id])
+  if (!work?.length) return null
+  const label = tf('{} background tasks', work.length)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          data-testid="background-chip"
+          className="flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-muted-foreground hover:bg-accent/70 hover:text-foreground data-[state=open]:bg-accent/70"
+        >
+          <SquareTerminal className="size-3.5" />
+          <span className="font-mono text-[12px]">{work.length}</span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="w-80">
+        <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{t('Background task')}</DropdownMenuLabel>
+        {work.map((w) => (
+          <div key={w.id} className="flex h-8 items-center gap-2 rounded-lg px-2.5">
+            <StatusDot status="running" />
+            <span className="min-w-0 flex-1 truncate text-[12.5px]" title={w.label}>{w.label || t('Background task')}</span>
+            {w.stopToken && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                title={t('Stop')}
+                aria-label={`${t('Stop')} ${w.label || t('Background task')}`}
+                onClick={() => stopBackground(agent.id, w.id, w.stopToken ?? w.id)}
+              >
+                <X className="size-3.5" />
+              </Button>
+            )}
+          </div>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

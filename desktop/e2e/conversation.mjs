@@ -217,13 +217,15 @@ try {
   await step('background work and its stop', async () => {
     await composer().fill('Run the watcher in the background.')
     await composer().press('Enter')
-    await until(page.getByText(/Background task 1/), 90_000)
+    // Under the composer, by the context: a terminal mark and how many; pressed, the list with Stop.
+    const chip = page.getByTestId('background-chip')
+    await until(chip, 90_000)
     await idle()
-    await page.getByText(/Background task 1/).click()
+    await chip.click()
     await page.getByRole('button', { name: /^Stop Watch the build$/ }).waitFor()
     await shot('background-work')
     await page.getByRole('button', { name: /^Stop Watch the build$/ }).click()
-    await page.getByText(/Background task 1/).waitFor({ state: 'detached', timeout: 30_000 })
+    await chip.waitFor({ state: 'detached', timeout: 30_000 })
   })
 
   await step('rewind, edit and fork', async () => {

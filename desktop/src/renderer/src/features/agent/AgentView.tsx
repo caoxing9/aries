@@ -19,7 +19,7 @@ import {
   useConversation,
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
-import { ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
+import { BackgroundChip, ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
 import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
@@ -157,6 +157,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           controls={
             <>
               <AgentPickers agent={agent} />
+              <BackgroundChip agent={agent} />
               <ContextMeter agent={agent} />
             </>
           }
