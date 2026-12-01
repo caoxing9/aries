@@ -88,10 +88,18 @@ function Code({ content, tokens, marks, kind }: { content: string; tokens?: Toke
       const inside = marks.find(([f, e]) => pos >= f && pos < e)
       const next = inside ? inside[1] : Math.min(...marks.map(([f]) => (f > pos ? f : Number.POSITIVE_INFINITY)))
       const to = Math.min(tok.content.length, next - at)
+      const text = tok.content.slice(from, to)
+      // A <mark>, not a span: the code's spans have no background of their own.
       out.push(
-        <span key={key++} style={tok.style} className={inside ? cn('rounded-[2px]', wordTone[kind]) : undefined}>
-          {tok.content.slice(from, to)}
-        </span>,
+        inside ? (
+          <mark key={key++} style={tok.style} className={cn('rounded-[2px] text-inherit dark:[color:var(--shiki-dark,inherit)]', wordTone[kind])}>
+            {text}
+          </mark>
+        ) : (
+          <span key={key++} style={tok.style}>
+            {text}
+          </span>
+        ),
       )
       from = to
     }
@@ -420,7 +428,7 @@ export function DiffView({
     <div
       ref={box}
       onMouseUp={onMouseUp}
-      className={cn('relative font-mono leading-[21px]', drag && 'cursor-ns-resize select-none')}
+      className={cn('relative leading-[21px]', drag && 'cursor-ns-resize select-none')}
       style={{ ['--w' as string]: numW }}
     >
       {body}

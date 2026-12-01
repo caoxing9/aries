@@ -51,7 +51,7 @@ async function run(lang) {
     await page.getByText('proj-a').first().waitFor()
 
     step('a conversation lists the files')
-    const box = page.getByPlaceholder(/Describe the task…|描述任务/)
+    const box = page.getByPlaceholder(/What should the agent do\?|要 Agent 做什么/)
     await box.fill('List the files here.')
     await box.press('Enter')
     const allow = page.getByRole('button', { name: zh ? /^允许$/ : /^Allow$/ }).first()

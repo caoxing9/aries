@@ -116,7 +116,7 @@ try {
   step('two terminals as tabs, each its own screen')
   await t.shot('terminal-2-tabs')
 
-  await page.getByRole('button', { name: 'Close Terminal 2' }).click()
+  await page.getByRole('tab', { name: /Terminal 2/ }).getByRole('button', { name: 'Close terminal' }).click()
   await page.getByRole('tab', { name: /Terminal 2/ }).waitFor({ state: 'detached' })
   await page.keyboard.press('Control+Backquote')
   await page.locator('[data-panel="terminal"]').waitFor({ state: 'detached' })
@@ -126,13 +126,13 @@ try {
 
   // ------------------------------------------------------------------ Files
   await page.keyboard.press('Meta+J')
-  await page.keyboard.press('Meta+Shift+E')
+  await page.keyboard.press('Meta+Shift+F')
   const tree = page.getByRole('tree', { name: 'Files' })
   const item = (path) => tree.locator(`[data-path="${path}"]`)
   await item('README.md').waitFor()
   await item('src').click()
   await item('src/hello.ts').waitFor()
-  step('⇧⌘E opens the tree; a folder opens in place')
+  step('⇧⌘F opens the tree; a folder opens in place')
   await t.shot('files-1-tree')
 
   // Keyboard: down to hello.ts, Enter opens it.
@@ -170,18 +170,15 @@ try {
   step('a save after a change on disk was refused; Overwrite wrote it')
 
   // A UTF-8 file with a non-ASCII name.
-  await page.getByRole('tab', { name: 'Files' }).click()
   await item('notes-中文.md').click()
   await page.getByText('日本語').waitFor()
   step('a Unicode file opened as text')
 
   // The image.
-  await page.getByRole('tab', { name: 'Files' }).click()
   await item('logo.png').click()
-  const img = page.locator('[data-panel="files"] img')
+  const img = page.locator('[data-pane="file"] img')
   await img.waitFor()
   await waitFor('the image', () => img.evaluate((el) => el.complete && el.naturalWidth === 24))
-  await page.getByText('24 × 24').waitFor()
   step('the PNG previewed at its size')
   await t.shot('files-4-image')
 
@@ -191,13 +188,12 @@ try {
   await app.evaluate(({ dialog }, path) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
   }, target)
-  await page.getByRole('button', { name: 'Download' }).click()
-  await page.getByText('Downloaded logo.png').waitFor()
+  await page.getByRole('button', { name: 'Download…' }).click()
+  await page.getByText('Downloaded “logo.png”').waitFor()
   if (!readFileSync(target).equals(logo)) throw new Error('the download is not the file')
   step('downloaded logo.png byte for byte')
 
   // Context menu: duplicate, rename, delete; new file and folder.
-  await page.getByRole('tab', { name: 'Files' }).click()
   await item('README.md').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Duplicate' }).click()
   await item('README copy.md').waitFor()
@@ -206,7 +202,7 @@ try {
   await page.getByRole('menuitem', { name: /Rename/ }).click()
   const name = page.getByRole('dialog').locator('input')
   await name.fill('NOTES.md')
-  await page.getByRole('button', { name: 'Rename' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await item('NOTES.md').waitFor()
   if (!existsSync(join(proj, 'NOTES.md'))) throw new Error('rename did not happen on disk')
   await item('NOTES.md').click({ button: 'right' })
@@ -220,18 +216,20 @@ try {
   await item('src').click({ button: 'right' })
   await page.getByRole('menuitem', { name: /New folder/ }).click()
   await page.getByRole('dialog').locator('input').fill('docs')
-  await page.getByRole('button', { name: 'Create' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await item('src/docs').waitFor()
   if (!statSync(join(proj, 'src', 'docs')).isDirectory()) throw new Error('no folder made')
-  await page.getByRole('button', { name: 'New file' }).click()
+  await item('src/docs').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: /New file/ }).click()
   await page.getByRole('dialog').locator('input').fill('todo.txt')
-  await page.getByRole('button', { name: 'Create' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await page.getByRole('tab', { name: /todo\.txt/ }).waitFor()
   if (!existsSync(join(proj, 'src', 'docs', 'todo.txt'))) throw new Error('no file made')
   step('new folder and new file (opened in a tab)')
 
   // ---------------------------------------------------- From the conversation
-  await page.getByRole('tab', { name: 'Files' }).click()
+  // Back to the conversation: its tab leads the strip.
+  await page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab').first().click()
   await readRow.click()
   await page.getByRole('tab', { name: /README\.md/ }).waitFor()
   await page.locator('.cm-content').getByText('# A').waitFor()

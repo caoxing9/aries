@@ -5,7 +5,7 @@
 
 import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
-import { type DiffFile, type LineComment, oneSided } from './diff'
+import type { DiffFile, LineComment } from './diff'
 import { DiffView, type LineRange } from './DiffView'
 
 /** A file with more diff lines than this starts folded. */
@@ -58,7 +58,8 @@ export function DiffFiles({
     return map
   }, [comments])
   return (
-    <div className={cn('font-mono', className)}>
+    // In Menlo, the NSH app's code font.
+    <div className={cn('font-[Menlo,ui-monospace,monospace]', className)}>
       {files.map((f) => {
         const open = !isFolded(f)
         return (
@@ -67,7 +68,7 @@ export function DiffFiles({
             {open && (
               <DiffView
                 file={f}
-                layout={layout === 'split' && !oneSided(f) ? 'split' : 'unified'}
+                layout={layout}
                 wrap={wrap}
                 comments={byFile.get(f.path)}
                 onComment={onComment && ((r, text) => onComment(f.path, r, text))}

@@ -145,17 +145,17 @@ async function run(lang) {
     await shot('12b-file-diff')
 
     step('git sheets')
-    await page.keyboard.press('Meta+k')
-    await page.keyboard.type(L('Commit all', '提交全部'))
-    await page.waitForTimeout(200)
-    await page.keyboard.press('Enter')
-    await page.getByPlaceholder(L('Commit message (leave empty to generate one)', /提交信息/)).waitFor()
+    // Through the palette, its words whichever language it shows them in.
+    const command = async (en, cn) => {
+      await page.keyboard.press('Meta+k')
+      await page.keyboard.type('git')
+      await page.getByRole('option', { name: new RegExp(`^(${en}|${cn})`) }).first().click()
+    }
+    await command('Commit all changes', '提交全部更改')
+    await page.getByPlaceholder(L('Commit message (leave empty to generate one)', '提交信息（留空则自动生成）')).waitFor()
     await shot('14-commit-modal')
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Meta+k')
-    await page.keyboard.type(L('Switch branch', '切换分支'))
-    await page.waitForTimeout(200)
-    await page.keyboard.press('Enter')
+    await command('Switch branch', '切换分支')
     await page.getByRole('button', { name: /main/ }).first().waitFor()
     await shot('15-switch-branch')
     await page.keyboard.press('Escape')

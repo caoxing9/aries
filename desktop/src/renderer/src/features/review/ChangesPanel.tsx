@@ -15,6 +15,14 @@ import { EmptyState, Spinner, Stat } from './parts'
 import { reloadChanges, useReview, watchChanges } from './store'
 
 export function ChangesPanel({ workspace }: { workspace: Workspace }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-panel-page="changes">
+      <Changes workspace={workspace} />
+    </div>
+  )
+}
+
+function Changes({ workspace }: { workspace: Workspace }) {
   const cwd = workspace.directory
   const changes = useReview((s) => s.changes[cwd])
   useEffect(() => watchChanges(cwd), [cwd])
@@ -22,7 +30,7 @@ export function ChangesPanel({ workspace }: { workspace: Workspace }) {
   const files = changes?.files ?? []
   if (!changes?.loaded) {
     return (
-      <div className="flex flex-1 items-center justify-center pb-12" data-panel-page="changes">
+      <div className="flex flex-1 items-center justify-center pb-12">
         <Spinner />
       </div>
     )
@@ -45,7 +53,7 @@ export function ChangesPanel({ workspace }: { workspace: Workspace }) {
     )
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-panel-page="changes">
+    <>
       <div className="flex h-[30px] shrink-0 items-center gap-1.5 pr-2 pl-3">
         <span className="text-[12px] text-muted-foreground">{plural(files.length, '1 file', '{} files')}</span>
         <Stat {...totals(files)} />
@@ -64,7 +72,7 @@ export function ChangesPanel({ workspace }: { workspace: Workspace }) {
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <DiffFiles files={files} layout="unified" className="text-[12px]" />
       </div>
-    </div>
+    </>
   )
 }
 
