@@ -176,8 +176,11 @@ const components: Components = {
       <table className="w-full border-collapse text-[13px]">{children}</table>
     </div>
   ),
-  th: ({ children }) => <th className="border-b bg-muted/50 px-3 py-1.5 text-left font-medium">{children}</th>,
-  td: ({ children }) => <td className="border-b border-border/60 px-3 py-1.5 align-top">{children}</td>,
+  // Lines between the columns as well as the rows, none on the outer edge (the frame's).
+  th: ({ children }) => <th className="border-r border-b bg-muted/50 px-3 py-1.5 text-left font-medium last:border-r-0">{children}</th>,
+  td: ({ children }) => (
+    <td className="border-r border-b px-3 py-1.5 align-top last:border-r-0 [tr:last-child>&]:border-b-0">{children}</td>
+  ),
 }
 
 /** An assistant's text, as Markdown. Memoized: a streaming row re-renders only itself. */
