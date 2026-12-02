@@ -1,10 +1,11 @@
 // The projects, each a folding group. The Projects tab lists every
 // conversation in them, one row each, under its workspace's name when the
 // project has more than one; a workspace with no conversation yet is a row
-// that starts one. A new conversation picks a workspace to start in: there
-// a workspace's row has its branch or folder, how many agents it has and
-// when it was last active. A project with no workspace yet offers a new
-// conversation in its own folder.
+// that starts one, a worktree with none not shown (one left behind). A new
+// conversation picks a workspace to start in: there a workspace's row has
+// its branch or folder, how many agents it has and when it was last active.
+// A project with no workspace yet offers a new conversation in its own
+// folder.
 
 import { useEffect, useMemo } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
@@ -100,10 +101,12 @@ export function ProjectList({
             const q = query.trim().toLowerCase()
             const has = (f: string | undefined) => !!f && f.toLowerCase().includes(q)
             const projectHit = !q || has(project.name) || has(project.rootPath)
-            const several = list.length > 1
+            // Those shown: a worktree with no conversation is one left behind (the phone starts none empty).
+            const shownList = list.filter((w) => w.kind !== 'worktree' || workspaceConversations(agents, w.id).length)
+            const several = shownList.length > 1
             items = []
             count = 0
-            for (const w of list) {
+            for (const w of shownList) {
               const workspaceHit = projectHit || has(w.name) || has(w.branch) || has(w.directory)
               const all = workspaceConversations(agents, w.id).sort(newestFirst)
               const shown = workspaceHit ? all : all.filter((a) => has(conversationTitle(a)))
@@ -116,7 +119,11 @@ export function ProjectList({
               if (several) items.push({ kind: 'label', workspace: w })
               items.push(...shown.map((agent): Item => ({ kind: 'conversation', agent })))
             }
-            if (!items.length) return []
+            if (!items.length) {
+              if (q) return []
+              // Only worktrees left behind: the project starts a conversation, as one with no workspace.
+              items = [{ kind: 'start', project }]
+            }
           }
           return [{ key: project.id, project, count, folded: isFolded, data: isFolded ? [] : items }]
         },
