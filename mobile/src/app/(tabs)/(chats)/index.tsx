@@ -13,6 +13,7 @@ import { hostFirst } from '@/components/TabStack'
 import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { session, useApp } from '@/lib/app'
+import { useLink } from '@/lib/link'
 import { SwipeRow } from '@/components/SwipeRow'
 import { archiveWithUndo } from '@/features/chat/store'
 import { t, useZh } from '@/lib/i18n'
@@ -27,7 +28,7 @@ export default function Chats() {
   useZh()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
-  const conn = useApp((s) => s.conn)
+  const link = useLink()
   const loaded = useApp((s) => s.loaded)
   const [query, setQuery] = useState('')
   const list = useMemo(() => {
@@ -88,12 +89,17 @@ export default function Chats() {
         )}
         ListEmptyComponent={
           <View className="items-center gap-3 px-8 pt-20">
-            {conn.status !== 'open' || !loaded ? (
+            {link.conn.status !== 'open' || !loaded ? (
               <>
-                <WorkingMark size={24} />
+                {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
                 <Text className="text-center text-sm text-muted-foreground">
-                  {conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}
+                  {link.phase === 'open' ? t('Connecting…') : link.label}
                 </Text>
+                {!!link.detail && (
+                  <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
+                    {link.detail}
+                  </Text>
+                )}
               </>
             ) : (
               <Text className="text-center text-sm text-muted-foreground">

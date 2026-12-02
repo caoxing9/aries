@@ -20,6 +20,7 @@ import {
 } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
+import { useLink } from '@/lib/link'
 import { useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { loadFolded, projectGroups, toggleFolded, useFolded } from './store'
@@ -79,7 +80,7 @@ export function ProjectList({
   const projects = useApp((s) => s.projects)
   const workspaces = useApp((s) => s.workspaces)
   const agents = useApp((s) => s.agents)
-  const conn = useApp((s) => s.conn)
+  const link = useLink()
   const loaded = useApp((s) => s.loaded)
   const folded = useFolded((s) => s.folded)
   useEffect(loadFolded, [])
@@ -162,12 +163,17 @@ export function ProjectList({
       }}
       ListEmptyComponent={
         <View className="items-center gap-3 px-8 pt-20">
-          {conn.status !== 'open' || !loaded ? (
+          {link.conn.status !== 'open' || !loaded ? (
             <>
-              <WorkingMark size={24} />
+              {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
               <Text className="text-center text-sm text-muted-foreground">
-                {conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}
+                {link.phase === 'open' ? t('Connecting…') : link.label}
               </Text>
+              {!!link.detail && (
+                <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
+                  {link.detail}
+                </Text>
+              )}
             </>
           ) : (
             <Text className="text-center text-sm text-muted-foreground">

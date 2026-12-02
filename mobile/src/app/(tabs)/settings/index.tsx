@@ -25,7 +25,7 @@ import {
   useSettings,
 } from '@/features/settings/store'
 import { ChoiceRow, Dot, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
-import { useApp } from '@/lib/app'
+import { useLink } from '@/lib/link'
 import { currentHost, removeHost, renameHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
@@ -226,21 +226,13 @@ function StorageSection() {
 }
 
 function ComputerSection() {
-  const conn = useApp((s) => s.conn)
+  const link = useLink()
+  const conn = link.conn
   useHosts((s) => s.hosts)
   useHosts((s) => s.current)
   const host = currentHost()
   if (!host) return null
-  const how =
-    conn.status === 'open'
-      ? conn.via === 'lan'
-        ? t('Connected · over the local network')
-        : conn.via === 'relay'
-          ? t('Connected · through the relay')
-          : t('Connected')
-      : conn.status === 'connecting'
-        ? t('Connecting…')
-        : `${t('Offline')} · ${conn.error}`
+  const how = link.detail ? `${link.label} · ${link.detail}` : link.label
   const rename = () => {
     if (Platform.OS === 'ios')
       Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
@@ -254,7 +246,7 @@ function ComputerSection() {
   return (
     <Section title={t('Computer')}>
       <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
-        <Dot tone={conn.status === 'open' ? 'success' : conn.status === 'connecting' ? 'warning' : 'destructive'} />
+        <Dot tone={link.tone} />
       </Row>
       <Row title={t('Service version')} hint={t('The Aries service this app talks to')}>
         <Text selectable className="font-mono text-sm text-muted-foreground">
