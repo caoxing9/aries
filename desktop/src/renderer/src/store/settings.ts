@@ -47,6 +47,10 @@ export interface Settings {
   contentWidth: 'standard' | 'wide' | 'full'
   /** Wide's share of the room, in percent (50–100). */
   contentWidthPercent: number
+  /** The colour of one's own messages (`#rrggbb`); `null`: the theme's. */
+  bubbleColor: string | null
+  /** A table's lines in replies: between rows and columns, or rows only. */
+  tableLines: 'grid' | 'rows'
   /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
   defaultModel: DefaultModel | null
   /** The dictation shortcut (Settings › General): `Fn`, macOS's own; a recorded one (`⌥Space`); `null`, none. */
@@ -96,6 +100,8 @@ export const defaultSettings: Settings = {
   compact: false,
   contentWidth: 'standard',
   contentWidthPercent: 80,
+  bubbleColor: null,
+  tableLines: 'grid',
   defaultModel: null,
   dictationKey: 'Fn',
   appearance: 'system',

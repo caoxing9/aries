@@ -5,6 +5,7 @@
   --fg-faint: color-mix(in oklab, var(--foreground) 42%, var(--background));
   --hl: color-mix(in oklab, var(--foreground) 6%, transparent);
   --bubble: color-mix(in oklab, var(--foreground) 6%, var(--background));
+  --bubble-fg: var(--foreground);
   --surface1: color-mix(in oklab, var(--foreground) 3%, var(--background));
   --surface3: color-mix(in oklab, var(--foreground) 10%, var(--background));
   --border-strong: color-mix(in oklab, var(--foreground) 18%, var(--background));
@@ -34,4 +35,9 @@
   background: color-mix(in oklab, var(--primary) 28%, transparent);
   color: inherit;
   border-radius: 2px;
+}
+
+/* Settings › Appearance › Customize › Table lines: rows only, none between the columns. */
+html[data-table-lines='rows'] .md-table :is(th, td) {
+  border-right-width: 0;
 }

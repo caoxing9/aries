@@ -1,9 +1,10 @@
 // How the app looks, from Settings › Appearance: a colour theme (a preset, or
 // a background and an accent of one's own) as the page's colour variables,
-// compact (Tailwind's spacing unit, smaller), and how wide the conversation
-// goes (`--content-width`, for the conversation and the composer). And the
-// settings file's four keys (`fontFamily`, `monoFontFamily`, `fontSize`,
-// `compact`), read when the app starts and written when they change. The
+// compact (Tailwind's spacing unit, smaller), how wide the conversation
+// goes (`--content-width`, for the conversation and the composer), one's
+// own messages' colour (`--bubble`) and a table's lines. And the settings
+// file, the look's source (its keys: `toFile`), read as the app starts,
+// written as they change and followed as it is saved by hand. The
 // fonts and the text size themselves are the frame's
 // (`features/shell/frame.ts`).
 
@@ -177,23 +178,126 @@ export function applyLook(s: Settings): void {
   if (!s.compact) root.style.removeProperty('--spacing')
   root.style.setProperty('--content-width', widthOf(s))
   root.dataset.compact = s.compact ? 'true' : 'false'
+  // One's own messages: a colour of one's own, the text on it light or dark as it asks.
+  const bubble = s.bubbleColor ? parseHex(s.bubbleColor) : null
+  if (bubble === null) {
+    root.style.removeProperty('--bubble')
+    root.style.removeProperty('--bubble-fg')
+  } else {
+    root.style.setProperty('--bubble', hexOf(bubble))
+    root.style.setProperty('--bubble-fg', hexOf(luminance(bubble) > 0.45 ? 0x1f1e1d : 0xf5f4ee))
+  }
+  root.dataset.tableLines = s.tableLines
 }
 
 /** The appearance the window takes: a background of one's own decides it. */
 export const appearanceFor = (s: Settings): Settings['appearance'] => themeCss(s.colorTheme).scheme ?? s.appearance
 
 // ---------------------------------------------------------------------------
-// The settings file's keys
+// The settings file's keys (`~/.aries/settings.json`), the look's source:
+// what Settings changes is written there, an edit there by hand shows at
+// once, and a key taken out goes back to its default.
 
-const FILE_KEYS = ['fontFamily', 'monoFontFamily', 'fontSize', 'compact'] as const
+/** The settings the file holds (each with its key there, see `toFile`). */
+const FILE_SETTINGS = [
+  'appearance',
+  'colorTheme',
+  'bubbleColor',
+  'fontFamily',
+  'monoFontFamily',
+  'fontSize',
+  'contentWidth',
+  'contentWidthPercent',
+  'compact',
+  'tableLines',
+] as const satisfies readonly (keyof Settings)[]
 
-function fromFile(v: Record<string, unknown>): Partial<Settings> {
-  const out: Partial<Settings> = {}
+const DEFAULTS: Pick<Settings, (typeof FILE_SETTINGS)[number]> = {
+  appearance: 'system',
+  colorTheme: { preset: '', background: null, accent: null },
+  bubbleColor: null,
+  fontFamily: '',
+  monoFontFamily: '',
+  fontSize: 14,
+  contentWidth: 'standard',
+  contentWidthPercent: 80,
+  compact: false,
+  tableLines: 'grid',
+}
+
+const oneOf = <T extends string>(v: unknown, all: readonly T[]): T | undefined => (all.includes(v as T) ? (v as T) : undefined)
+const color = (v: unknown): string | null | undefined => {
+  if (v === null) return null
+  if (typeof v !== 'string') return undefined
+  const c = parseHex(v)
+  return c === null ? undefined : hexOf(c)
+}
+const presetKey = (v: unknown): string | undefined => {
+  if (typeof v !== 'string') return undefined
+  const k = v.trim().toLowerCase()
+  if (k === 'ivory' || k === 'ivory & clay' || k === '') return ''
+  return THEME_PRESETS.some((p) => p[0] === k) ? k : undefined
+}
+
+/**
+ * The settings the file's keys say: those it has and makes sense of (an odd
+ * value is passed over); `whole`, the rest at their defaults too.
+ */
+export function fromFile(v: Record<string, unknown>, whole = false): Partial<Settings> {
+  const out: Partial<Settings> = whole ? { ...DEFAULTS, colorTheme: { ...DEFAULTS.colorTheme } } : {}
+  const appearance = oneOf(v.appearance, ['system', 'light', 'dark'] as const)
+  if (appearance) out.appearance = appearance
+  const preset = presetKey(v.colorTheme)
+  const accent = color(v.accentColor)
+  const background = color(v.backgroundColor)
+  if (preset !== undefined || accent !== undefined || background !== undefined || whole) {
+    const now = out.colorTheme ?? useSettings.getState().colorTheme
+    out.colorTheme = {
+      preset: preset ?? (whole ? '' : now.preset),
+      accent: accent !== undefined ? accent : whole ? null : now.accent,
+      background: background !== undefined ? background : whole ? null : now.background,
+    }
+  }
+  const bubble = color(v.bubbleColor)
+  if (bubble !== undefined) out.bubbleColor = bubble
   if (typeof v.fontFamily === 'string') out.fontFamily = fontName(v.fontFamily)
   if (typeof v.monoFontFamily === 'string') out.monoFontFamily = fontName(v.monoFontFamily)
   if (typeof v.fontSize === 'number' && Number.isFinite(v.fontSize)) out.fontSize = fontSizeOf(v.fontSize)
+  const width = oneOf(v.contentWidth, ['standard', 'wide', 'full'] as const)
+  if (width) out.contentWidth = width
+  if (typeof v.contentWidthPercent === 'number') out.contentWidthPercent = widePercentOf(v.contentWidthPercent)
   if (typeof v.compact === 'boolean') out.compact = v.compact
+  const lines = oneOf(v.tableLines, ['grid', 'rows'] as const)
+  if (lines) out.tableLines = lines
   return out
+}
+
+/** The file's keys for the settings: a default as `null` (left out of the file). */
+export function toFile(s: Settings): Record<string, unknown> {
+  const or = <T>(v: T, d: T) => (v === d || v === '' ? null : v)
+  return {
+    appearance: or(s.appearance, DEFAULTS.appearance),
+    colorTheme: s.colorTheme.preset || null,
+    accentColor: s.colorTheme.accent,
+    backgroundColor: s.colorTheme.background,
+    bubbleColor: s.bubbleColor,
+    fontFamily: or(s.fontFamily, ''),
+    monoFontFamily: or(s.monoFontFamily, ''),
+    fontSize: or(s.fontSize, 14),
+    contentWidth: or(s.contentWidth, DEFAULTS.contentWidth),
+    contentWidthPercent: or(widePercentOf(s.contentWidthPercent), 80),
+    compact: or(s.compact, false),
+    tableLines: or(s.tableLines, DEFAULTS.tableLines),
+  }
+}
+
+/** All the file's settings back at their defaults (Customize › Reset). */
+export const resetLook = (): void => updateSettings({ ...DEFAULTS, colorTheme: { ...DEFAULTS.colorTheme } })
+
+/** Of `patch`, what differs from now (so the file's own news is not written back to it). */
+function changes(patch: Partial<Settings>): Partial<Settings> {
+  const now = useSettings.getState() as unknown as Record<string, unknown>
+  return Object.fromEntries(Object.entries(patch).filter(([k, v]) => JSON.stringify(now[k]) !== JSON.stringify(v))) as Partial<Settings>
 }
 
 let fileRead = false
@@ -208,27 +312,32 @@ function startLook(): void {
       s.compact !== before.compact ||
       s.contentWidth !== before.contentWidth ||
       s.contentWidthPercent !== before.contentWidthPercent ||
+      s.bubbleColor !== before.bubbleColor ||
+      s.tableLines !== before.tableLines ||
       s.appearance !== before.appearance
     )
       // After every other listener (the shell sets the appearance too).
       queueMicrotask(() => applyLook(useSettings.getState()))
-    if (fileRead && FILE_KEYS.some((k) => s[k] !== before[k])) {
-      void window.aries.settings?.writeFile(
-        Object.fromEntries(FILE_KEYS.map((k) => [k, (k === 'fontSize' && s.fontSize === 14) || s[k] === '' ? null : s[k]])),
-      )
-    }
+    if (fileRead && FILE_SETTINGS.some((k) => s[k] !== before[k])) void window.aries.settings?.writeFile(toFile(s))
   })
-  // What the file says, read once as the app starts, wins.
+  // What the file says, read as the app starts, wins; then the file is
+  // written whole, the settings it did not have included.
   void window.aries.settings
     ?.file()
     .then((v) => {
-      const patch = fromFile(v)
+      const patch = changes(fromFile(v))
       if (Object.keys(patch).length) updateSettings(patch)
     })
     .catch(() => {})
     .finally(() => {
       fileRead = true
+      void window.aries.settings?.writeFile(toFile(useSettings.getState()))
     })
+  // Saved by hand: as it says, a key taken out back to its default.
+  window.aries.settings?.onFileChanged?.((v) => {
+    const patch = changes(fromFile(v, true))
+    if (Object.keys(patch).length) updateSettings(patch)
+  })
 }
 
 startLook()

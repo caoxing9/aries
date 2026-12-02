@@ -97,7 +97,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
       <div className="flex max-w-[82%] flex-col items-end gap-1.5">
         {notes.length > 0 && <SentNotes notes={notes} />}
         {!body.trim() && unnamed.length > 0 && (
-          <div className="rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px]">
+          <div className="rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px] text-(--bubble-fg)">
             {unnamed.map((url, i) => (
               <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} onOpen={() => setShown(whole[named + i] ?? url)} />
             ))}
@@ -105,7 +105,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
         )}
         {body.trim() && (
           <div className="group/user flex flex-col items-end gap-1">
-            <div className="selectable rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px] whitespace-pre-wrap break-words text-foreground">
+            <div className="selectable rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px] whitespace-pre-wrap break-words text-(--bubble-fg)">
               {parts.map((p, i) => {
                 if ('text' in p) return <span key={i}>{p.text}</span>
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined

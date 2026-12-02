@@ -1,22 +1,48 @@
 // What Settings asks of the main process: Aries's folder and the
-// service's log, the settings file (`settings.json`: `fontFamily`, `monoFontFamily`,
-// `fontSize`, `compact`), the pictures of sent messages kept for phones,
+// service's log, the settings file (`settings.json`: the look's keys, see
+// `SETTINGS_KEYS`; watched, so an edit there shows at once), the pictures of sent messages kept for phones,
 // the agents' CLIs (how each was installed, its newest version, updating
 // and installing it), and the CLIs the service does not find.
 
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { ipcMain, shell } from 'electron'
+import { BrowserWindow, ipcMain, shell } from 'electron'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
 
 // ---------------------------------------------------------------------------
 // The settings file: `~/.aries/settings.json`, whose other keys stay as they are.
+// It is the look's source: Settings writes what it changes there, and an
+// edit made there by hand is sent to the page as soon as it is saved.
 
-const SETTINGS_KEYS = ['fontFamily', 'monoFontFamily', 'fontSize', 'compact'] as const
+const SETTINGS_KEYS = [
+  'appearance',
+  'colorTheme',
+  'accentColor',
+  'backgroundColor',
+  'bubbleColor',
+  'fontFamily',
+  'monoFontFamily',
+  'fontSize',
+  'contentWidth',
+  'contentWidthPercent',
+  'compact',
+  'tableLines',
+] as const
 const settingsFile = (): string => dataPath('settings.json')
+
+/** The file as Aries last wrote it: its own writes are not news to the page. */
+let lastWritten: string | null = null
+
+const readText = (path: string): string | null => {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
+}
 
 function readSettingsFile(): Record<string, unknown> {
   const v = readJson(settingsFile())
@@ -35,7 +61,35 @@ function writeSettingsFile(patch: unknown): void {
     if (value === null || value === undefined) delete next[k]
     else next[k] = value
   }
-  writePrivate(settingsFile(), `${JSON.stringify(next, null, 2)}\n`)
+  const text = `${JSON.stringify(next, null, 2)}\n`
+  if (text === readText(settingsFile())) return
+  lastWritten = text
+  writePrivate(settingsFile(), text)
+}
+
+/**
+ * Watches the file's folder (editors save by replacing the file) and sends
+ * the page the file's keys when it changes, a moment after the last write.
+ */
+function watchSettingsFile(): void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const changed = () => {
+    timer = null
+    const text = readText(settingsFile())
+    if (text === null || text === lastWritten) return
+    lastWritten = text
+    const keys = readSettingsFile()
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('settings:fileChanged', keys)
+  }
+  try {
+    watch(dataDir(), (_event, name) => {
+      if (name && name.toString() !== 'settings.json') return
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(changed, 150)
+    }).on('error', () => {})
+  } catch {
+    // No folder yet: Settings still writes it, and reads it at each start.
+  }
 }
 
 function openSettingsFile(): void {
@@ -328,6 +382,8 @@ function fontFamilies(): Promise<{ name: string; fixed: boolean }[]> {
 // ---------------------------------------------------------------------------
 
 export function registerSettings(): void {
+  lastWritten = readText(settingsFile())
+  watchSettingsFile()
   ipcMain.handle('settings:fonts', () => fontFamilies())
   ipcMain.handle('settings:file', () => readSettingsFile())
   ipcMain.handle('settings:writeFile', (_event, patch: unknown) => writeSettingsFile(patch))

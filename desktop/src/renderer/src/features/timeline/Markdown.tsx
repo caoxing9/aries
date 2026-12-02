@@ -173,7 +173,7 @@ const components: Components = {
   ),
   table: ({ children }) => (
     <div className="scroll-thin my-3 overflow-x-auto rounded-lg border">
-      <table className="w-full border-collapse text-[13px]">{children}</table>
+      <table className="md-table w-full border-collapse text-[13px]">{children}</table>
     </div>
   ),
   // Lines between the columns as well as the rows, none on the outer edge (the frame's).

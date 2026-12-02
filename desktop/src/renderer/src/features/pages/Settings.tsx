@@ -22,7 +22,8 @@ import type { UpdateState } from '../../../../shared/bridge'
 import { Spinner, Switch, Textarea } from '@/components/blocks'
 import { fontFamilies, fontSizeOf } from '../shell/frame'
 import { Actions, Sheet } from './dialogs'
-import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, THEME_PRESETS, widePercentOf } from './look'
+import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, resetLook, THEME_PRESETS, widePercentOf } from './look'
+import { Markdown } from '../timeline/Markdown'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
 import { SBlock, SCard, Select, SelectTrigger, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
@@ -424,6 +425,7 @@ function Updates() {
 function Appearance() {
   const s = useSettings()
   const [fonts, setFonts] = useState<'ui' | 'mono' | null>(null)
+  const [customizing, setCustomizing] = useState(false)
   const theme = s.colorTheme
   const editTheme = (patch: Partial<Settings['colorTheme']>) => updateSettings({ colorTheme: { ...theme, ...patch } })
   return (
@@ -474,22 +476,7 @@ function Appearance() {
             <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.monoFontFamily || 'Menlo'} onClick={() => setFonts('mono')} />
           </SRow>
           <SRow title={t('Text size')} hint={t("The size of the interface's text, in points")}>
-            <div className="flex items-center gap-1.5">
-              <Button size="icon-sm" variant="ghost" aria-label={t('Smaller')} onClick={() => updateSettings({ fontSize: fontSizeOf(s.fontSize - 1) })}>
-                <Minus />
-              </Button>
-              <button
-                type="button"
-                className="flex h-7 w-10 items-center justify-center rounded-md font-mono text-[14px] hover:bg-accent"
-                aria-label={t('Back to the default size')}
-                onClick={() => updateSettings({ fontSize: 14 })}
-              >
-                {s.fontSize}
-              </button>
-              <Button size="icon-sm" variant="ghost" aria-label={t('Larger')} onClick={() => updateSettings({ fontSize: fontSizeOf(s.fontSize + 1) })}>
-                <Plus />
-              </Button>
-            </div>
+            <TextSizeControl />
           </SRow>
         </SCard>
       </SSectionAbout>
@@ -509,19 +496,7 @@ function Appearance() {
           </SRow>
           {s.contentWidth === 'wide' && (
             <SRow title={t('Wide width')} hint={t('A share of the room beside the sidebar, never narrower than Standard')}>
-              <div className="flex items-center gap-3">
-                <input
-                  type="range"
-                  min={50}
-                  max={100}
-                  step={5}
-                  value={widePercentOf(s.contentWidthPercent)}
-                  onChange={(e) => updateSettings({ contentWidthPercent: widePercentOf(Number(e.target.value)) })}
-                  aria-label={t('Wide width')}
-                  className="w-40 accent-primary"
-                />
-                <span className="w-10 text-right text-[13px] tabular-nums text-muted-foreground">{widePercentOf(s.contentWidthPercent)}%</span>
-              </div>
+              <WidePercentControl />
             </SRow>
           )}
           <SRow title={t('Compact')} hint={t('Tighter rows and gaps: more on screen')}>
@@ -529,7 +504,17 @@ function Appearance() {
           </SRow>
         </SCard>
       </SSectionAbout>
-      <SSectionAbout title={t('Settings file')} about={t('fontFamily, monoFontFamily, fontSize and compact can be set there too; Aries reads it when it starts')}>
+      <SSectionAbout title={t('Customize')} about={t('Every look setting, the colour of your messages and table lines included, with a live preview.')}>
+        <SCard>
+          <SRow title={t('Customize the look')} hint={t('Pick, and see it at once')}>
+            <Button size="sm" variant="outline" onClick={() => setCustomizing(true)}>
+              <Settings2 />
+              {t('Customize…')}
+            </Button>
+          </SRow>
+        </SCard>
+      </SSectionAbout>
+      <SSectionAbout title={t('Settings file')} about={t('All of the look is kept there: change it by hand and it shows as soon as you save')}>
         <SCard>
           <SRow title={t('settings.json')} hint={t("In Aries's folder")}>
             <Button size="sm" variant="outline" onClick={() => void window.aries.settings.openFile()}>
@@ -539,7 +524,186 @@ function Appearance() {
         </SCard>
       </SSectionAbout>
       {fonts && <FontsDialog mono={fonts === 'mono'} onClose={() => setFonts(null)} />}
+      {customizing && <CustomizeDialog onClose={() => setCustomizing(false)} />}
     </>
+  )
+}
+
+/** The text size, a point at a time; the number itself back to 14. */
+function TextSizeControl() {
+  const size = useSettings((s) => s.fontSize)
+  return (
+    <div className="flex items-center gap-1.5">
+      <Button size="icon-sm" variant="ghost" aria-label={t('Smaller')} onClick={() => updateSettings({ fontSize: fontSizeOf(size - 1) })}>
+        <Minus />
+      </Button>
+      <button
+        type="button"
+        className="flex h-7 w-10 items-center justify-center rounded-md font-mono text-[14px] hover:bg-accent"
+        aria-label={t('Back to the default size')}
+        onClick={() => updateSettings({ fontSize: 14 })}
+      >
+        {size}
+      </button>
+      <Button size="icon-sm" variant="ghost" aria-label={t('Larger')} onClick={() => updateSettings({ fontSize: fontSizeOf(size + 1) })}>
+        <Plus />
+      </Button>
+    </div>
+  )
+}
+
+/** Wide's share of the room, 50–100% by fives. */
+function WidePercentControl() {
+  const percent = widePercentOf(useSettings((s) => s.contentWidthPercent))
+  return (
+    <div className="flex items-center gap-3">
+      <input
+        type="range"
+        min={50}
+        max={100}
+        step={5}
+        value={percent}
+        onChange={(e) => updateSettings({ contentWidthPercent: widePercentOf(Number(e.target.value)) })}
+        aria-label={t('Wide width')}
+        className="w-40 accent-primary"
+      />
+      <span className="w-10 text-right text-[13px] tabular-nums text-muted-foreground">{percent}%</span>
+    </div>
+  )
+}
+
+/** Colours for one's own messages, light and dark. */
+const BUBBLES = [0xf2f2f2, 0xf0eee6, 0xe8eef8, 0xe6f2ea, 0xefe9fb, 0x2f2f2f, 0x1f3a5f]
+
+/** What the preview shows: a message of one's own, and a reply with a list, a table and code. */
+const PREVIEW_ASK = 'How does the new width setting work?'
+const PREVIEW_REPLY = [
+  'Wide takes a **share of the room** beside the sidebar, and never goes narrower than Standard.',
+  '',
+  '| Setting | Width |',
+  '| --- | --- |',
+  '| Standard | 868px |',
+  '| Wide | 80% of the room |',
+  '| Full width | All of it |',
+  '',
+  '- Changes show at once',
+  '- They are written to `settings.json`',
+].join('\n')
+
+/**
+ * Customize: every look setting on the left, and on the right a piece of a
+ * conversation drawn as the page draws it, so each pick shows as it is made.
+ * The settings apply at once (and go to the settings file); Reset puts them
+ * all back.
+ */
+function CustomizeDialog({ onClose }: { onClose: () => void }) {
+  const s = useSettings()
+  const theme = s.colorTheme
+  const editTheme = (patch: Partial<Settings['colorTheme']>) => updateSettings({ colorTheme: { ...theme, ...patch } })
+  const group = (title: string, children: ReactNode) => (
+    <div className="flex flex-col gap-1">
+      <div className="px-1 pb-1 text-[12px] font-medium text-muted-foreground">{title}</div>
+      <div className="flex flex-col divide-y rounded-xl border bg-card">{children}</div>
+    </div>
+  )
+  const row = (title: string, control: ReactNode) => (
+    <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2">
+      <span className="text-[13px]">{title}</span>
+      {control}
+    </div>
+  )
+  return (
+    <Sheet title={t('Customize the look')} width={1000} onOpenChange={(o) => !o && onClose()}>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,420px)_minmax(0,1fr)] gap-5">
+        <div className="scroll-thin flex min-h-0 flex-col gap-4 overflow-y-auto pr-1" data-testid="customize-controls">
+          {group(
+            t('Theme'),
+            <>
+              {row(
+                t('Theme'),
+                <Seg<Settings['appearance']>
+                  label={t('Theme')}
+                  value={s.appearance}
+                  onChange={(appearance) => updateSettings({ appearance })}
+                  options={[
+                    { id: 'system', label: t('System') },
+                    { id: 'light', label: t('Light') },
+                    { id: 'dark', label: t('Dark') },
+                  ]}
+                />,
+              )}
+              {row(t('Color theme'), <ThemePicker current={theme.preset} onPick={(preset) => editTheme({ preset })} />)}
+              {row(t('Accent color'), <ColorControl choices={ACCENTS} value={theme.accent} onChange={(accent) => editTheme({ accent })} />)}
+              {row(t('Background'), <ColorControl choices={BACKGROUNDS} value={theme.background} onChange={(background) => editTheme({ background })} />)}
+            </>,
+          )}
+          {group(
+            t('Messages'),
+            <>
+              {row(t('Your messages'), <ColorControl choices={BUBBLES} value={s.bubbleColor} onChange={(bubbleColor) => updateSettings({ bubbleColor })} />)}
+              {row(
+                t('Table lines'),
+                <Seg<Settings['tableLines']>
+                  label={t('Table lines')}
+                  value={s.tableLines}
+                  onChange={(tableLines) => updateSettings({ tableLines })}
+                  options={[
+                    { id: 'grid', label: t('Rows and columns') },
+                    { id: 'rows', label: t('Rows only') },
+                  ]}
+                />,
+              )}
+            </>,
+          )}
+          {group(
+            t('Text and layout'),
+            <>
+              {row(t('Text size'), <TextSizeControl />)}
+              {row(
+                t('Content width'),
+                <Seg<Settings['contentWidth']>
+                  label={t('Content width')}
+                  value={s.contentWidth}
+                  onChange={(contentWidth) => updateSettings({ contentWidth })}
+                  options={[
+                    { id: 'standard', label: t('Standard') },
+                    { id: 'wide', label: t('Wide') },
+                    { id: 'full', label: t('Full width') },
+                  ]}
+                />,
+              )}
+              {s.contentWidth === 'wide' && row(t('Wide width'), <WidePercentControl />)}
+              {row(t('Compact'), <Switch checked={s.compact} onCheckedChange={(compact) => updateSettings({ compact })} aria-label={t('Compact')} />)}
+            </>,
+          )}
+        </div>
+        <div className="flex min-h-0 flex-col gap-2">
+          <div className="px-1 text-[12px] font-medium text-muted-foreground">{t('Preview')}</div>
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto rounded-xl border bg-background p-5" data-testid="customize-preview">
+            <div className="flex flex-col gap-4">
+              <div className="flex justify-end">
+                <div className="max-w-[82%] rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px] text-(--bubble-fg)">{t(PREVIEW_ASK)}</div>
+              </div>
+              <Markdown text={t(PREVIEW_REPLY)} />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex gap-2">
+          <Button size="sm" variant="ghost" onClick={resetLook}>
+            <Undo2 />
+            {t('Reset to defaults')}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => void window.aries.settings.openFile()}>
+            {t('Edit in settings.json')}
+          </Button>
+        </div>
+        <Button size="sm" onClick={onClose}>
+          {t('Done')}
+        </Button>
+      </div>
+    </Sheet>
   )
 }
 
