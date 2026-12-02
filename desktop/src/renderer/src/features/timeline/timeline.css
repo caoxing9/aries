@@ -1,12 +1,14 @@
 /* The conversation's colours beyond the theme's own: the faint text, a control's hover, the user's bubble and
    the tones of what went well, badly or waits. */
 :root {
-  --fg-faint: #a09d93;
-  --hl: rgb(61 57 41 / 0.06);
-  --bubble: #f0eee6;
-  --surface1: #f5f4ee;
-  --surface3: #e8e6dc;
-  --border-strong: #d6d2c4;
+  /* Made from the theme's background and text, so they take the theme's tone (Graphite's grey, not Ivory's clay). */
+  --fg-faint: color-mix(in oklab, var(--foreground) 42%, var(--background));
+  --hl: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --bubble: color-mix(in oklab, var(--foreground) 6%, var(--background));
+  --bubble-fg: var(--foreground);
+  --surface1: color-mix(in oklab, var(--foreground) 3%, var(--background));
+  --surface3: color-mix(in oklab, var(--foreground) 10%, var(--background));
+  --border-strong: color-mix(in oklab, var(--foreground) 18%, var(--background));
   --ok: #3f7a4a;
   --danger: #a8402f;
   --warn: #8a5e14;
@@ -16,12 +18,10 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --fg-faint: #6e6c66;
-    --hl: rgb(250 249 245 / 0.07);
-    --bubble: #30302e;
-    --surface1: #2a2a27;
-    --surface3: #3a3a37;
-    --border-strong: #4a4844;
+    --hl: color-mix(in oklab, var(--foreground) 7%, transparent);
+    --bubble: color-mix(in oklab, var(--foreground) 7%, var(--background));
+    --surface3: color-mix(in oklab, var(--foreground) 12%, var(--background));
+    --border-strong: color-mix(in oklab, var(--foreground) 20%, var(--background));
     --ok: #7cbf8a;
     --danger: #e9907f;
     --warn: #d9a85c;
@@ -35,4 +35,44 @@
   background: color-mix(in oklab, var(--primary) 28%, transparent);
   color: inherit;
   border-radius: 2px;
+}
+
+/* Settings › Appearance › Customize › Table lines: rows only, none between the columns. */
+html[data-table-lines='rows'] .md-table :is(th, td) {
+  border-right-width: 0;
+}
+
+/* Settings › Appearance › Customize › Messages. */
+html[data-table-zebra='true'] .md-table tbody tr:nth-child(even) td {
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+}
+/* One's own messages on the left, as the replies are. */
+html[data-bubble-side='left'] [data-testid='user-message'],
+html[data-bubble-side='left'] [data-testid='user-message'] > div,
+html[data-bubble-side='left'] [data-testid='user-message'] .group\/user {
+  align-items: flex-start;
+}
+/* A line at the left in place of a bubble, or bold words on nothing. */
+html[data-bubble-style='line'] .user-bubble {
+  background: transparent;
+  color: var(--foreground);
+  border-radius: 0;
+  border-left: 3px solid var(--bubble-edge, var(--primary));
+  padding: 2px 0 2px 12px;
+}
+html[data-bubble-style='plain'] .user-bubble {
+  background: transparent;
+  color: var(--foreground);
+  padding: 0;
+  font-weight: 600;
+}
+/* Each message's time, always: the one among the actions under the pointer then goes. */
+.msg-time {
+  display: none;
+}
+html[data-timestamps='true'] .msg-time {
+  display: block;
+}
+html[data-timestamps='true'] .hover-time {
+  display: none;
 }

@@ -266,10 +266,11 @@ function applyFonts(): void {
   else root.removeProperty('--font-sans')
   if (mono) root.setProperty('--font-mono', `"${mono}", ui-monospace, Menlo, monospace`)
   else root.removeProperty('--font-mono')
-  // The interface's text, and what is sized with it, scales from 14 points.
-  const size = fontSizeOf(fontSize)
-  root.setProperty('zoom', size === 14 ? '' : String(size / 14))
-  bridge?.setZoom?.(size / 14)
+  // The interface's text, and what is sized with it, scales from 14 points:
+  // the window's own page zoom, not CSS `zoom`, which menus and popovers
+  // (placed in the page's unzoomed pixels) would land beside their buttons.
+  root.removeProperty('zoom')
+  bridge?.setZoom?.(fontSizeOf(fontSize) / 14)
 }
 
 /** ⌘+, ⌘- and ⌘0 (View › Zoom In, Zoom Out, Actual Size): the text size, a point at a time. */

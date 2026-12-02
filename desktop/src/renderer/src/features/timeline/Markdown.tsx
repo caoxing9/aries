@@ -5,6 +5,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { BundledLanguage, HighlighterGeneric, BundledTheme } from 'shiki'
 import { cn } from '@/lib/utils'
+import { type Settings, useSettings } from '@/store/settings'
 import { openPath, openWebLink, previewPath, statPaths, useTimelineUi } from './store'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 
@@ -13,10 +14,25 @@ import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPictur
 let highlighter: Promise<HighlighterGeneric<BundledLanguage, BundledTheme>> | null = null
 const loaded = new Set<string>()
 
-async function highlight(code: string, lang: string): Promise<string | null> {
+/** Settings › Appearance › Customize › Code block colours: each a light and a dark Shiki theme, and the block's own background when it has one. */
+const CODE_THEMES = {
+  github: { light: 'github-light-default', dark: 'github-dark-default', bg: null },
+  dracula: { light: 'dracula', dark: 'dracula', bg: '#282a36' },
+  solarized: { light: 'solarized-light', dark: 'solarized-dark', bg: 'var(--code-solarized)' },
+  nord: { light: 'nord', dark: 'nord', bg: '#2e3440' },
+} as const satisfies Record<Settings['codeTheme'], { light: BundledTheme; dark: BundledTheme; bg: string | null }>
+const themesLoaded = new Set<string>(['github-light-default', 'github-dark-default'])
+
+async function highlight(code: string, lang: string, theme: Settings['codeTheme'] = 'github'): Promise<string | null> {
   const shiki = await import('shiki')
   highlighter ??= shiki.createHighlighter({ themes: ['github-light-default', 'github-dark-default'], langs: [] })
   const h = await highlighter
+  const pair = CODE_THEMES[theme] ?? CODE_THEMES.github
+  for (const name of [pair.light, pair.dark]) {
+    if (themesLoaded.has(name)) continue
+    await h.loadTheme(name)
+    themesLoaded.add(name)
+  }
   const id = (shiki.bundledLanguagesAlias as Record<string, unknown>)[lang] ? lang : lang in shiki.bundledLanguages ? lang : null
   if (!id) return null
   if (!loaded.has(id)) {
@@ -25,7 +41,7 @@ async function highlight(code: string, lang: string): Promise<string | null> {
   }
   return h.codeToHtml(code, {
     lang: id,
-    themes: { light: 'github-light-default', dark: 'github-dark-default' },
+    themes: { light: pair.light, dark: pair.dark },
     defaultColor: 'light',
   })
 }
@@ -54,30 +70,35 @@ export function CopyButton({ text, className }: { text: string; className?: stri
 
 export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const [html, setHtml] = useState<string | null>(null)
+  const theme = useSettings((s) => s.codeTheme)
+  const bg = (CODE_THEMES[theme] ?? CODE_THEMES.github).bg
   useEffect(() => {
     let live = true
     if (lang) {
-      highlight(code, lang.toLowerCase())
+      highlight(code, lang.toLowerCase(), theme)
         .then((out) => live && setHtml(out))
         .catch(() => {})
     }
     return () => {
       live = false
     }
-  }, [code, lang])
+  }, [code, lang, theme])
   // A block: a panel of its own, a copy
   // button at its corner under the pointer.
   return (
-    <div className="group/code relative my-3 overflow-hidden rounded-xl border bg-secondary/70">
+    <div
+      className={cn('group/code relative my-3 overflow-hidden rounded-xl border', !bg && 'bg-secondary/70', bg && 'code-themed')}
+      style={bg ? { background: bg } : undefined}
+    >
       <CopyButton text={code} className="absolute top-2.5 right-2.5 z-10 bg-secondary opacity-0 group-hover/code:opacity-100" />
       {html ? (
         <div
-          className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-[13px] leading-[1.6] [&_pre]:!bg-transparent"
+          className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-(length:--code-size) leading-[1.6] [&_pre]:!bg-transparent"
           // Shiki's output: the code escaped, in spans.
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (
-        <pre className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-[13px] leading-[1.6]">
+        <pre className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-(length:--code-size) leading-[1.6]">
           <code>{code}</code>
         </pre>
       )}
@@ -166,18 +187,21 @@ const components: Components = {
         e.preventDefault()
         pressLink(href ?? '', e.metaKey)
       }}
-      className="text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary"
+      className="text-(--link) underline decoration-current/40 underline-offset-2 hover:decoration-current"
     >
       <InLink.Provider value>{children}</InLink.Provider>
     </a>
   ),
   table: ({ children }) => (
     <div className="scroll-thin my-3 overflow-x-auto rounded-lg border">
-      <table className="w-full border-collapse text-[13px]">{children}</table>
+      <table className="md-table w-full border-collapse text-[13px]">{children}</table>
     </div>
   ),
-  th: ({ children }) => <th className="border-b bg-muted/50 px-3 py-1.5 text-left font-medium">{children}</th>,
-  td: ({ children }) => <td className="border-b border-border/60 px-3 py-1.5 align-top">{children}</td>,
+  // Lines between the columns as well as the rows, none on the outer edge (the frame's).
+  th: ({ children }) => <th className="border-r border-b bg-muted/50 px-3 py-1.5 text-left font-medium last:border-r-0">{children}</th>,
+  td: ({ children }) => (
+    <td className="border-r border-b px-3 py-1.5 align-top last:border-r-0 [tr:last-child>&]:border-b-0">{children}</td>
+  ),
 }
 
 /** An assistant's text, as Markdown. Memoized: a streaming row re-renders only itself. */
@@ -185,8 +209,8 @@ export const Markdown = memo(function Markdown({ text, className }: { text: stri
   return (
     <div
       className={cn(
-        'selectable text-[15px] leading-6 break-words',
-        '[&_p]:my-3 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1',
+        'selectable text-(length:--message-size) leading-(--message-leading) break-words',
+        '[&_p]:my-[calc(var(--spacing)*3*var(--para))] [&_ul]:my-[calc(var(--spacing)*3*var(--para))] [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-[calc(var(--spacing)*3*var(--para))] [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1',
         '[&_h1]:mt-5 [&_h1]:mb-2 [&_h1]:text-[19px] [&_h1]:font-semibold [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-[17px] [&_h2]:font-semibold',
         '[&_h3]:mt-4 [&_h3]:mb-1.5 [&_h3]:text-[15px] [&_h3]:font-semibold [&_strong]:font-semibold',
         '[&_blockquote]:my-3 [&_blockquote]:border-l-[3px] [&_blockquote]:border-border [&_blockquote]:pl-3.5 [&_blockquote]:text-foreground/85',

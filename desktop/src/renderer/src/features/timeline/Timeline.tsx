@@ -15,7 +15,7 @@ import { LiveRow } from './Live'
 import { Markdown } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
 import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store'
-import { chatTime, CONTEXT_MARK, gist, quotePieces, retryWords, splitNotes } from '@aries/core/text'
+import { chatTime, CONTEXT_MARK, gist, quotePieces, retryWords, sentAt, splitNotes } from '@aries/core/text'
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
@@ -72,6 +72,12 @@ function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string; onOpe
   )
 }
 
+/** A message's time, shown always when Customize › Show times is on (else among its actions, under the pointer). */
+function MessageTime({ at }: { at?: string }) {
+  const time = sentAt(at)
+  return time ? <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums select-none">{time}</span> : null
+}
+
 function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>; cwd: string; agentId: string }) {
   // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
   const sent = useConversation(() => sentOf(item))
@@ -97,7 +103,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
       <div className="flex max-w-[82%] flex-col items-end gap-1.5">
         {notes.length > 0 && <SentNotes notes={notes} />}
         {!body.trim() && unnamed.length > 0 && (
-          <div className="rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px]">
+          <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">
             {unnamed.map((url, i) => (
               <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} onOpen={() => setShown(whole[named + i] ?? url)} />
             ))}
@@ -105,7 +111,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
         )}
         {body.trim() && (
           <div className="group/user flex flex-col items-end gap-1">
-            <div className="selectable rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px] whitespace-pre-wrap break-words text-foreground">
+            <div className="user-bubble selectable rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] whitespace-pre-wrap break-words text-(--bubble-fg)">
               {parts.map((p, i) => {
                 if ('text' in p) return <span key={i}>{p.text}</span>
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
@@ -126,6 +132,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
             <UserActions item={item} />
           </div>
         )}
+        <MessageTime at={item.at} />
       </div>
       <ImageViewer url={shown} onClose={() => setShown(null)} />
     </div>
@@ -180,7 +187,7 @@ function AssistantRow({
   const pieces = useMemo(() => (streaming ? [] : quotePieces(item.text)), [streaming, item.text])
   const quoted = pieces.some((p) => p.quoted !== undefined)
   return (
-    <div ref={me} className="group/reply relative" data-testid="assistant-message">
+    <div ref={me} className="group/reply relative font-(family-name:--read-font)" data-testid="assistant-message">
       {quoted ? (
         <div className="flex flex-col gap-3">
           {pieces.map((p, i) => (p.quoted !== undefined ? <QuoteWithCopy key={i} markdown={p.markdown} words={p.quoted} /> : <Markdown key={i} text={p.markdown} />))}
@@ -188,6 +195,7 @@ function AssistantRow({
       ) : (
         <Markdown text={item.text} />
       )}
+      <MessageTime at={item.at} />
       {turnEnd && (
         <div className="flex items-center select-none" data-find-skip="">
           <ReplyActions text={item.text} at={item.at} shown={!streaming} root={me} />
@@ -455,7 +463,7 @@ export function Timeline({
         </div>
       )}
       {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}
-      <div ref={body} className="rail-gutter relative mx-auto w-full max-w-[868px] pt-4 pb-4">
+      <div ref={body} className="rail-gutter relative mx-auto w-full max-w-(--content-width) pt-4 pb-4">
         {rows.map((row, i) => {
           const prev = rows[i - 1]
           const kind = row.kind === 'item' ? items[row.index]?.kind : undefined

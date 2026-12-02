@@ -246,7 +246,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
         </div>
         <ImportCard />
       </div>
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-1 px-8 pb-4">
+      <div className="mx-auto flex w-full max-w-[calc(var(--content-width,868px)-48px)] flex-col gap-1 px-8 pb-4">
         <Composer
           ctx={{ key: 'new', cwd: chosen?.rootPath, provider: choice.provider }}
           placeholder={t('What should the agent do?')}

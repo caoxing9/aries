@@ -45,6 +45,37 @@ export interface Settings {
   compact: boolean
   /** How wide the conversation and the composer go. */
   contentWidth: 'standard' | 'wide' | 'full'
+  /** Wide's share of the room, in percent (50–100). */
+  contentWidthPercent: number
+  /** The colour of one's own messages (`#rrggbb`); `null`: the theme's. */
+  bubbleColor: string | null
+  /** A table's lines in replies: between rows and columns, or rows only. */
+  tableLines: 'grid' | 'rows'
+  /** Settings › Appearance › Customize: the rest of the look (`features/pages/look.ts`). */
+  sidebarTone: 'same' | 'soft' | 'strong'
+  linkColor: 'accent' | 'blue' | 'text'
+  codeTheme: 'github' | 'dracula' | 'solarized' | 'nord'
+  /** The replies' font; `''`: the interface's. */
+  readFont: string
+  /** The conversation's text, in px (13–19). */
+  messageSize: number
+  /** Code blocks' text, in px (11–16). */
+  codeSize: number
+  lineHeight: 'tight' | 'normal' | 'loose'
+  paragraph: 'small' | 'normal' | 'large'
+  bubbleStyle: 'bubble' | 'line' | 'plain'
+  bubbleSide: 'right' | 'left'
+  /** One's own messages' corners, in px (4–24). */
+  bubbleRadius: number
+  tableZebra: boolean
+  /** Each message's time, always shown (else under the pointer). */
+  timestamps: boolean
+  /** Cards', tables' and code blocks' corners, in px (0–16). */
+  radius: number
+  composerShape: 'round' | 'soft' | 'square'
+  /** The sidebar shows the window's material through (macOS). */
+  vibrancy: boolean
+  motion: 'on' | 'reduced'
   /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
   defaultModel: DefaultModel | null
   /** The dictation shortcut (Settings › General): `Fn`, macOS's own; a recorded one (`⌥Space`); `null`, none. */
@@ -93,6 +124,26 @@ export const defaultSettings: Settings = {
   colorTheme: { preset: '', background: null, accent: null },
   compact: false,
   contentWidth: 'standard',
+  contentWidthPercent: 80,
+  bubbleColor: null,
+  tableLines: 'grid',
+  sidebarTone: 'soft',
+  linkColor: 'accent',
+  codeTheme: 'github',
+  readFont: '',
+  messageSize: 15,
+  codeSize: 13,
+  lineHeight: 'normal',
+  paragraph: 'normal',
+  bubbleStyle: 'bubble',
+  bubbleSide: 'right',
+  bubbleRadius: 18,
+  tableZebra: false,
+  timestamps: false,
+  radius: 8,
+  composerShape: 'round',
+  vibrancy: true,
+  motion: 'on',
   defaultModel: null,
   dictationKey: 'Fn',
   appearance: 'system',

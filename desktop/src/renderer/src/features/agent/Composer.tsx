@@ -187,7 +187,7 @@ export function Composer({
       {suggest.panel}
       <div
         data-testid="composer-card"
-        className={cn('rounded-2xl border bg-card px-2 py-2 shadow-sm transition-colors', dropping ? 'border-primary' : 'border-border')}
+        className={cn('rounded-(--composer-radius) border bg-card px-2 py-2 shadow-sm transition-colors', dropping ? 'border-primary' : 'border-border')}
         // A press on the card that nothing else takes is a press on the text.
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest('button, .cm-content, input')) return

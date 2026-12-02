@@ -87,8 +87,10 @@ export type CliInstall = { kind: 'claude-native' } | { kind: 'brew-cask'; name: 
 export interface SettingsBridge {
   /** The font families installed on this Mac, and which are fixed-width. */
   fonts(): Promise<{ name: string; fixed: boolean }[]>
-  /** `fontFamily`, `monoFontFamily`, `fontSize` and `compact` of `~/.aries/settings.json`. */
+  /** The look's keys of `~/.aries/settings.json` (`SETTINGS_KEYS` in `src/main/settings.ts`). */
   file(): Promise<Record<string, unknown>>
+  /** Those keys, each time the file is saved by someone other than Aries; returns the unsubscribe. */
+  onFileChanged(listener: (keys: Record<string, unknown>) => void): () => void
   /** Sets those (`null`: takes one out); its other keys stay. */
   writeFile(patch: Record<string, unknown>): Promise<void>
   /** Opens it in the text editor. */

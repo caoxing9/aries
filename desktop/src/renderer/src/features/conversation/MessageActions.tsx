@@ -92,7 +92,7 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
       className={cn('-mr-1.5 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/user:opacity-100 focus-within:opacity-100 select-none', menu && 'opacity-100')}
       data-find-skip=""
     >
-      {at && <span className="mr-1 text-[11px] text-(--fg-faint) tabular-nums">{at}</span>}
+      {at && <span className="hover-time mr-1 text-[11px] text-(--fg-faint) tabular-nums">{at}</span>}
       {canRewind && modes.includes('conversation') && (
         <Action
           label={t('Edit message')}
@@ -194,7 +194,7 @@ export function ReplyActions({ text, at, shown, root }: { text: string; at?: str
           </Action>
         </>
       )}
-      {time && <span className="ml-1 text-[11px] text-(--fg-faint) tabular-nums">{time}</span>}
+      {time && <span className="hover-time ml-1 text-[11px] text-(--fg-faint) tabular-nums">{time}</span>}
     </div>
   )
 }
