@@ -2096,6 +2096,103 @@ pub(crate) fn models(settings: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Discovers custom Antigravity agent profile names from project and profile/global
+/// `agents/` folders (`.md`, `.json`, `.yaml`, `.yml`).
+pub(crate) fn discover_agents(settings: &Value, cwd: Option<&str>) -> Vec<String> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        let root = Path::new(dir);
+        dirs.push(root.join(".gemini").join("agents"));
+        dirs.push(root.join(".antigravity").join("agents"));
+    }
+    if let Some(profile) = home(settings) {
+        dirs.push(profile.join("config").join("agents"));
+        dirs.push(profile.join("agents"));
+    }
+    if let Some(user_home) = std::env::var_os("HOME") {
+        let user_gemini = PathBuf::from(user_home).join(".gemini");
+        dirs.push(user_gemini.join("config").join("agents"));
+        dirs.push(user_gemini.join("agents"));
+    }
+    let mut names = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase);
+            if !matches!(ext.as_deref(), Some("md" | "json" | "yaml" | "yml")) {
+                continue;
+            }
+            let Some(stem) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty()
+                        && !s.starts_with('.')
+                        && !s.eq_ignore_ascii_case("readme")
+                        && !s.eq_ignore_ascii_case("default")
+                })
+            else {
+                continue;
+            };
+            if seen.insert(stem.to_ascii_lowercase()) {
+                names.push(stem.to_owned());
+            }
+        }
+    }
+    names.sort_by_key(|a| a.to_ascii_lowercase());
+    names
+}
+
+/// Provider-specific switches and choices offered for Antigravity in the model picker:
+/// `sandbox` (`--sandbox`) and, when custom agent profiles exist, `agent` (`--agent`).
+pub(crate) fn features(settings: &Value, cwd: Option<&str>, values: &Value) -> Vec<Value> {
+    let mut out = vec![json!({
+        "id": "sandbox",
+        "label": "Sandbox",
+        "description": "Run terminal commands inside Antigravity's sandbox (--sandbox)",
+        "type": "toggle",
+        "value": values["sandbox"] == true,
+        "options": [],
+    })];
+    let mut agents = discover_agents(settings, cwd);
+    let current_agent = values["agent"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "default");
+    if let Some(current) = current_agent
+        && !agents.iter().any(|a| a == current)
+    {
+        agents.push(current.to_owned());
+        agents.sort_by_key(|a| a.to_ascii_lowercase());
+    }
+    if !agents.is_empty() {
+        let mut options = vec![json!({"id": "default", "label": "Default", "description": ""})];
+        for name in agents {
+            options.push(json!({"id": name, "label": name, "description": ""}));
+        }
+        out.push(json!({
+            "id": "agent",
+            "label": "Agent",
+            "description": "Start Antigravity with a custom agent profile (--agent)",
+            "type": "select",
+            "value": current_agent.unwrap_or("default"),
+            "options": options,
+        }));
+    }
+    out
+}
+
 /// The mode Antigravity is put in for this host's `mode`: plan and auto
 /// are its own (when its session has them); for the rest it asks, and
 /// this host answers ([`answered`]).
@@ -2132,12 +2229,24 @@ fn host_mode_for_agent_update(
     (mapped != current_host_mode).then(|| mapped.to_owned())
 }
 
-/// Attaches `_meta.antigravity.systemPrompt.append` to `session/new` or
-/// `session/resume` params when the agent advertises support and extra prompt
-/// instructions are configured.
-fn session_open_params(mut params: Value, append_prompt: Option<&str>) -> Value {
+/// Attaches `_meta.antigravity.systemPrompt.append` and `additionalDirectories`
+/// to `session/new` or `session/resume` params when supported and configured.
+fn session_open_params(
+    mut params: Value,
+    append_prompt: Option<&str>,
+    additional_directories: &[String],
+) -> Value {
     if let Some(text) = append_prompt.map(str::trim).filter(|s| !s.is_empty()) {
         params["_meta"]["antigravity"]["systemPrompt"]["append"] = json!(text);
+    }
+    let dirs: Vec<&str> = additional_directories
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !dirs.is_empty() {
+        params["additionalDirectories"] = json!(dirs);
     }
     params
 }
@@ -2145,8 +2254,8 @@ fn session_open_params(mut params: Value, append_prompt: Option<&str>) -> Value 
 /// Whether a permission Antigravity asks is answered here without asking
 /// the person, as T3 Code's policy answers it: reading, searching and
 /// thinking always; with full access everything; with accepted edits an
-/// edit whose files are all in the workspace.
-fn answered(mode: &str, call: &Value, cwd: &str) -> bool {
+/// edit whose files are all in the workspace (or its additional directories).
+fn answered(mode: &str, call: &Value, cwd: &str, additional_directories: &[String]) -> bool {
     let kind = call["kind"].as_str().unwrap_or_default();
     if matches!(kind, "read" | "search" | "think") {
         return true;
@@ -2154,7 +2263,16 @@ fn answered(mode: &str, call: &Value, cwd: &str) -> bool {
     match mode {
         "bypassPermissions" => true,
         "acceptEdits" if kind == "edit" => {
-            let root = Path::new(cwd);
+            let roots: Vec<&Path> = std::iter::once(Path::new(cwd))
+                .chain(
+                    additional_directories
+                        .iter()
+                        .map(String::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(Path::new),
+                )
+                .collect();
             let paths: Vec<&str> = call["locations"]
                 .as_array()
                 .into_iter()
@@ -2168,7 +2286,7 @@ fn answered(mode: &str, call: &Value, cwd: &str) -> bool {
                         && !path
                             .components()
                             .any(|part| part == std::path::Component::ParentDir)
-                        && path.starts_with(root)
+                        && roots.iter().any(|root| path.starts_with(root))
                 })
         }
         _ => false,
@@ -2747,6 +2865,57 @@ fn is_swarm_call(call: &Value) -> bool {
                 || input.get("fork").is_some()))
 }
 
+fn is_run_workflow_call(call: &Value) -> bool {
+    let input = &call["rawInput"];
+    tool_named(call, "run_workflow")
+        || ((input["Script"].is_string() || input["ScriptPath"].is_string())
+            && input["Description"].is_string())
+}
+
+fn handle_run_workflow(id: &str, call: &Value) -> Value {
+    let input = &call["rawInput"];
+    let status = call_status(call);
+    let output = call_output_text(call);
+    let err = (status == "failed" && !output.is_empty()).then_some(output.as_str());
+    let description = input["Description"]
+        .as_str()
+        .or_else(|| input["description"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            call["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.ends_with("run_workflow"))
+        })
+        .unwrap_or("Workflow");
+    let script_path = input["ScriptPath"]
+        .as_str()
+        .or_else(|| input["scriptPath"].as_str())
+        .or_else(|| input["script_path"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let cwd = input["Cwd"]
+        .as_str()
+        .or_else(|| input["cwd"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut detail = json!({
+        "type": "workflow",
+        "description": description,
+    });
+    if let Some(path) = script_path {
+        detail["scriptPath"] = json!(path);
+    }
+    if let Some(dir) = cwd {
+        detail["cwd"] = json!(dir);
+    }
+    if !output.is_empty() {
+        detail["output"] = json!(output);
+    }
+    super::tool(id, "Workflow", status, detail, err)
+}
+
 fn call_output_text(call: &Value) -> String {
     let mut parts: Vec<String> = call["content"]
         .as_array()
@@ -2917,6 +3086,7 @@ struct TrackedSubagent {
     status: String,
     conversation_id: Option<String>,
     swarm_name: Option<String>,
+    swarm_title: Option<String>,
     last_log_len: u64,
     woke_at_lines: usize,
 }
@@ -2964,6 +3134,8 @@ struct Antigravity {
     subagent_order: Vec<String>,
     /// Swarm roster name (e.g. `verifier`) -> Aries subagent id.
     swarm_roster: HashMap<String, String>,
+    /// Title set via `swarm title` for the current session's swarm board.
+    swarm_title: Option<String>,
     /// Antigravity `conversationId` -> Aries subagent id.
     conv_to_subagent: HashMap<String, String>,
     /// The `toolCallId` of an active `ask_question` call in this turn, kept
@@ -3011,6 +3183,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         subagents: HashMap::new(),
         subagent_order: Vec::new(),
         swarm_roster: HashMap::new(),
+        swarm_title: None,
         conv_to_subagent: HashMap::new(),
         pending_question_call: None,
         last_todo: None,
@@ -3190,13 +3363,20 @@ impl Antigravity {
     }
 
     fn emit_subagent(&mut self, sub: &TrackedSubagent) {
-        (self.emit)(Event::Subagent(json!({
+        let mut payload = json!({
             "id": sub.id,
             "title": sub.title,
             "subtitle": sub.subtitle,
             "status": sub.status,
             "conversationId": sub.conversation_id,
-        })));
+        });
+        if sub.swarm_name.is_some() {
+            payload["swarm"] = json!(true);
+            if let Some(title) = sub.swarm_title.as_deref().filter(|s| !s.is_empty()) {
+                payload["swarmTitle"] = json!(title);
+            }
+        }
+        (self.emit)(Event::Subagent(payload));
     }
 
     fn upsert_subagent(
@@ -3210,6 +3390,7 @@ impl Antigravity {
     ) {
         let is_new = !self.subagents.contains_key(id);
         let mut changed = is_new;
+        let current_swarm_title = self.swarm_title.clone();
         let entry = self
             .subagents
             .entry(id.to_owned())
@@ -3220,6 +3401,7 @@ impl Antigravity {
                 status: status.unwrap_or("running").to_owned(),
                 conversation_id: None,
                 swarm_name: None,
+                swarm_title: None,
                 last_log_len: 0,
                 woke_at_lines: 0,
             });
@@ -3253,7 +3435,14 @@ impl Antigravity {
             self.conv_to_subagent.insert(cid, id.to_owned());
         }
         if let Some(name) = swarm_name.filter(|s| !s.is_empty()) {
-            entry.swarm_name = Some(name.clone());
+            if entry.swarm_name.as_deref() != Some(name.as_str()) {
+                entry.swarm_name = Some(name.clone());
+                changed = true;
+            }
+            if entry.swarm_title != current_swarm_title {
+                entry.swarm_title = current_swarm_title;
+                changed = true;
+            }
             self.swarm_roster.insert(name, id.to_owned());
         }
         if changed {
@@ -3595,6 +3784,24 @@ impl Antigravity {
             }
             "title" => {
                 let title = input["title"].as_str().unwrap_or_default().trim();
+                if status != "failed" && !title.is_empty() {
+                    self.swarm_title = Some(title.to_owned());
+                    let ids = self.subagent_order.clone();
+                    for sub_id in ids {
+                        let updated = if let Some(entry) = self.subagents.get_mut(&sub_id)
+                            && entry.swarm_name.is_some()
+                            && entry.swarm_title.as_deref() != Some(title)
+                        {
+                            entry.swarm_title = Some(title.to_owned());
+                            Some(entry.clone())
+                        } else {
+                            None
+                        };
+                        if let Some(snapshot) = updated {
+                            self.emit_subagent(&snapshot);
+                        }
+                    }
+                }
                 let text = if title.is_empty() {
                     "Set swarm title".to_owned()
                 } else {
@@ -3752,6 +3959,7 @@ impl Antigravity {
         self.subagents.clear();
         self.subagent_order.clear();
         self.swarm_roster.clear();
+        self.swarm_title = None;
         self.conv_to_subagent.clear();
         self.pending_question_call = None;
         self.last_todo = None;
@@ -3782,15 +3990,31 @@ impl Antigravity {
             .chain(self.start.env.iter())
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
-        let args: Vec<String> = [
-            "acp",
-            "--gemini-dir",
-            &home.display().to_string(),
-            "--app-data-dir",
-            APP_DATA,
-        ]
-        .map(str::to_owned)
-        .into();
+        let mut args: Vec<String> = vec![
+            "acp".to_owned(),
+            "--gemini-dir".to_owned(),
+            home.display().to_string(),
+            "--app-data-dir".to_owned(),
+            APP_DATA.to_owned(),
+        ];
+        if self.start.features["sandbox"] == true {
+            args.push("--sandbox".to_owned());
+        }
+        if let Some(agent_name) = self.start.features["agent"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "default")
+        {
+            args.push("--agent".to_owned());
+            args.push(agent_name.to_owned());
+        }
+        for dir in &self.start.additional_directories {
+            let trimmed = dir.trim();
+            if !trimmed.is_empty() {
+                args.push("--add-dir".to_owned());
+                args.push(trimmed.to_owned());
+            }
+        }
         let clean = sanitized_settings(&settings, method);
         self.process = Some(Process::spawn_without(
             "antigravity",
@@ -3820,6 +4044,9 @@ impl Antigravity {
                 )));
             }
             let resumes = !started["agentCapabilities"]["sessionCapabilities"]["resume"].is_null();
+            let supports_additional_dirs = started
+                .pointer("/agentCapabilities/sessionCapabilities/additionalDirectories")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
             let supports_http =
                 started.pointer("/agentCapabilities/mcpCapabilities/http") == Some(&Value::Bool(true));
             let supports_sse =
@@ -3830,6 +4057,11 @@ impl Antigravity {
                 == Some(&Value::Bool(true)))
             .then(|| self.start.append_system_prompt.clone())
             .flatten();
+            let extra_dirs = if supports_additional_dirs {
+                self.start.additional_directories.clone()
+            } else {
+                Vec::new()
+            };
             // Signed in as the provider's folder says, before any session.
             if let Err((code, said)) = self
                 .call("authenticate", json!({"methodId":method}))
@@ -3846,6 +4078,7 @@ impl Antigravity {
             let fresh = session_open_params(
                 json!({"cwd":cwd,"mcpServers":mcp_servers}),
                 append_prompt.as_deref(),
+                &extra_dirs,
             );
             let opened = match wanted.as_deref().filter(|_| resumes) {
                 Some(session) => {
@@ -3855,6 +4088,7 @@ impl Antigravity {
                             session_open_params(
                                 json!({"sessionId":session,"cwd":cwd,"mcpServers":mcp_servers}),
                                 append_prompt.as_deref(),
+                                &extra_dirs,
                             ),
                         )
                         .await?;
@@ -4455,7 +4689,14 @@ impl Antigravity {
         }
         let options = params["options"].clone();
         let question = id.starts_with("interaction_") || is_ask_question(&known);
-        if !question && answered(&self.start.mode, &known, &self.start.cwd) {
+        if !question
+            && answered(
+                &self.start.mode,
+                &known,
+                &self.start.cwd,
+                &self.start.additional_directories,
+            )
+        {
             let pick = ["allow_once", "allow_always"].iter().find_map(|kind| {
                 options
                     .as_array()?
@@ -4662,6 +4903,12 @@ impl Antigravity {
                 }
                 if is_swarm_call(&call_snapshot) {
                     let shown = self.handle_swarm(&id, &call_snapshot);
+                    self.fresh = true;
+                    self.item(shown);
+                    return;
+                }
+                if is_run_workflow_call(&call_snapshot) {
+                    let shown = handle_run_workflow(&id, &call_snapshot);
                     self.fresh = true;
                     self.item(shown);
                     return;
@@ -5027,17 +5274,21 @@ mod tests {
     fn what_is_answered_here_is_what_the_mode_lets_through() {
         let read = json!({"kind":"read"});
         let edit_in = json!({"kind":"edit","locations":[{"path":"/w/a.rs"}]});
+        let edit_extra = json!({"kind":"edit","locations":[{"path":"/extra/b.rs"}]});
         let edit_out = json!({"kind":"edit","locations":[{"path":"/etc/hosts"}]});
         let sneaking = json!({"kind":"edit","locations":[{"path":"/w/../etc/hosts"}]});
         let command = json!({"kind":"execute"});
-        assert!(answered("default", &read, "/w"));
-        assert!(!answered("default", &edit_in, "/w"));
-        assert!(answered("acceptEdits", &edit_in, "/w"));
-        assert!(!answered("acceptEdits", &edit_out, "/w"));
-        assert!(!answered("acceptEdits", &sneaking, "/w"));
-        assert!(!answered("acceptEdits", &command, "/w"));
-        assert!(answered("bypassPermissions", &command, "/w"));
-        assert!(!answered("auto", &command, "/w"));
+        let extra = vec!["/extra".to_owned()];
+        assert!(answered("default", &read, "/w", &[]));
+        assert!(!answered("default", &edit_in, "/w", &[]));
+        assert!(answered("acceptEdits", &edit_in, "/w", &[]));
+        assert!(!answered("acceptEdits", &edit_extra, "/w", &[]));
+        assert!(answered("acceptEdits", &edit_extra, "/w", &extra));
+        assert!(!answered("acceptEdits", &edit_out, "/w", &extra));
+        assert!(!answered("acceptEdits", &sneaking, "/w", &extra));
+        assert!(!answered("acceptEdits", &command, "/w", &[]));
+        assert!(answered("bypassPermissions", &command, "/w", &[]));
+        assert!(!answered("auto", &command, "/w", &[]));
     }
 
     #[test]
@@ -5076,6 +5327,8 @@ mod tests {
                 plugins: Vec::new(),
                 record: None,
                 append_system_prompt: None,
+                additional_directories: Vec::new(),
+                features: Value::Null,
             },
             emit,
             process: None,
@@ -5100,6 +5353,7 @@ mod tests {
             subagents: HashMap::new(),
             subagent_order: Vec::new(),
             swarm_roster: HashMap::new(),
+            swarm_title: None,
             conv_to_subagent: HashMap::new(),
             pending_question_call: None,
             last_todo: None,
@@ -5676,20 +5930,27 @@ mod tests {
     }
 
     #[test]
-    fn session_open_params_attaches_extra_system_prompt() {
-        let plain = session_open_params(json!({"cwd":"/w","mcpServers":[]}), None);
+    fn session_open_params_attaches_extra_system_prompt_and_additional_dirs() {
+        let plain = session_open_params(json!({"cwd":"/w","mcpServers":[]}), None, &[]);
         assert!(plain.get("_meta").is_none());
+        assert!(plain.get("additionalDirectories").is_none());
 
-        let blank = session_open_params(json!({"cwd":"/w","mcpServers":[]}), Some("   "));
+        let blank = session_open_params(json!({"cwd":"/w","mcpServers":[]}), Some("   "), &["  ".into()]);
         assert!(blank.get("_meta").is_none());
+        assert!(blank.get("additionalDirectories").is_none());
 
-        let with_prompt = session_open_params(
+        let with_both = session_open_params(
             json!({"cwd":"/w","mcpServers":[]}),
             Some("  Answer in Chinese.  "),
+            &["/extra/a".into(), "/extra/b".into()],
         );
         assert_eq!(
-            with_prompt.pointer("/_meta/antigravity/systemPrompt/append"),
+            with_both.pointer("/_meta/antigravity/systemPrompt/append"),
             Some(&json!("Answer in Chinese."))
+        );
+        assert_eq!(
+            with_both["additionalDirectories"],
+            json!(["/extra/a", "/extra/b"])
         );
     }
 
@@ -5838,5 +6099,129 @@ mod tests {
         assert_eq!(replay.items[2]["detail"]["command"], "cargo test");
         assert_eq!(replay.items[3], json!({"type":"assistant_message","text":"All good."}));
         assert_eq!(replay.items[4]["type"], "todo_list");
+    }
+
+    #[test]
+    fn workflow_artifact_and_swarm_title_render_rich_metadata() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let items = Rc::new(RefCell::new(Vec::<Value>::new()));
+        let subs = Rc::new(RefCell::new(Vec::<Value>::new()));
+        let (i1, s1) = (items.clone(), subs.clone());
+        let mut agent = test_agent(Box::new(move |event| match event {
+            Event::Item(v) => i1.borrow_mut().push(v),
+            Event::Subagent(v) => s1.borrow_mut().push(v),
+            _ => {}
+        }));
+
+        // 1. run_workflow -> structured workflow detail
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "wf_1",
+            "title": "run_workflow",
+            "kind": "other",
+            "status": "completed",
+            "rawInput": {
+                "Description": "Fan out audit across crates",
+                "ScriptPath": "/w/scripts/audit.py",
+                "Cwd": "/w"
+            },
+            "content": [{"type": "content", "content": {"type": "text", "text": "3 crates audited"}}]
+        }));
+        let wf = items.borrow().last().cloned().unwrap();
+        assert_eq!(wf["detail"]["type"], "workflow");
+        assert_eq!(wf["detail"]["description"], "Fan out audit across crates");
+        assert_eq!(wf["detail"]["scriptPath"], "/w/scripts/audit.py");
+        assert_eq!(wf["detail"]["output"], "3 crates audited");
+
+        // 2. write_file with ArtifactMetadata -> detail.artifact attached
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "art_1",
+            "title": "write_file",
+            "kind": "edit",
+            "status": "completed",
+            "rawInput": {
+                "Path": "/w/plan.md",
+                "Content": "# Migration Plan\nStep 1",
+                "ArtifactMetadata": {
+                    "Summary": "Database migration plan for review",
+                    "UserFacing": true,
+                    "RequestFeedback": true
+                }
+            }
+        }));
+        let art = items.borrow().last().cloned().unwrap();
+        assert_eq!(art["detail"]["type"], "write");
+        assert_eq!(art["detail"]["filePath"], "/w/plan.md");
+        assert_eq!(art["detail"]["artifact"]["summary"], "Database migration plan for review");
+        assert_eq!(art["detail"]["artifact"]["userFacing"], true);
+        assert_eq!(art["detail"]["artifact"]["requestFeedback"], true);
+
+        // 3. swarm add + swarm title -> emits swarm: true and propagates swarmTitle
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "sw_add",
+            "title": "swarm",
+            "kind": "other",
+            "status": "completed",
+            "rawInput": {
+                "action": "add",
+                "name": "reviewer",
+                "model": "gemini-3-pro",
+                "brief": "Review the diff"
+            }
+        }));
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "sw_title",
+            "title": "swarm",
+            "kind": "other",
+            "status": "completed",
+            "rawInput": {
+                "action": "title",
+                "title": "Release verification"
+            }
+        }));
+        let last_sub = subs.borrow().last().cloned().unwrap();
+        assert_eq!(last_sub["id"], "sw_add");
+        assert_eq!(last_sub["swarm"], true);
+        assert_eq!(last_sub["swarmTitle"], "Release verification");
+    }
+
+    #[test]
+    fn features_include_sandbox_and_discovered_custom_agents() {
+        let dir = std::env::temp_dir().join(format!("aries-agy-feat-{}", crate::state::id()));
+        let profile = dir.join("profile");
+        let cwd = dir.join("work");
+        std::fs::create_dir_all(profile.join("config/agents")).unwrap();
+        std::fs::create_dir_all(cwd.join(".gemini/agents")).unwrap();
+        std::fs::write(profile.join("config/agents/security.md"), "# Security").unwrap();
+        std::fs::write(cwd.join(".gemini/agents/reviewer.md"), "# Reviewer").unwrap();
+        std::fs::write(cwd.join(".gemini/agents/README.md"), "# Ignore").unwrap();
+        let settings = json!({"env": {"GEMINI_HOME": profile.display().to_string()}});
+        let cwd_str = cwd.display().to_string();
+
+        let feats = features(&settings, Some(&cwd_str), &json!({"sandbox": true, "agent": "reviewer"}));
+        let sandbox = feats.iter().find(|f| f["id"] == "sandbox").unwrap();
+        assert_eq!(sandbox["type"], "toggle");
+        assert_eq!(sandbox["value"], true);
+
+        let agent_feat = feats.iter().find(|f| f["id"] == "agent").unwrap();
+        assert_eq!(agent_feat["type"], "select");
+        assert_eq!(agent_feat["value"], "reviewer");
+        let option_ids: Vec<&str> = agent_feat["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["id"].as_str())
+            .collect();
+        assert!(option_ids.contains(&"default"));
+        assert!(option_ids.contains(&"reviewer"));
+        assert!(option_ids.contains(&"security"));
+        assert!(!option_ids.contains(&"README"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

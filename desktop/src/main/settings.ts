@@ -144,6 +144,7 @@ function sizeOf(path: string): { count: number; bytes: number } {
 
 export type Install =
   | { kind: 'claude-native' }
+  | { kind: 'agy-native' }
   | { kind: 'brew-cask'; name: string }
   | { kind: 'brew-formula'; name: string }
   | { kind: 'npm'; name: string }
@@ -161,11 +162,20 @@ export function installOf(real: string): Install | null {
   const formula = after('/Cellar/')
   if (formula) return { kind: 'brew-formula', name: formula }
   const at = real.lastIndexOf('/node_modules/')
-  if (at < 0) return null
-  const parts = real.slice(at + '/node_modules/'.length).split('/')
-  if (!parts[0]) return null
-  const name = parts[0].startsWith('@') ? (parts[1] ? `${parts[0]}/${parts[1]}` : null) : parts[0]
-  return name ? { kind: 'npm', name } : null
+  if (at >= 0) {
+    const parts = real.slice(at + '/node_modules/'.length).split('/')
+    if (!parts[0]) return null
+    const name = parts[0].startsWith('@') ? (parts[1] ? `${parts[0]}/${parts[1]}` : null) : parts[0]
+    return name ? { kind: 'npm', name } : null
+  }
+  if (
+    real.endsWith('/.local/bin/agy') ||
+    real.includes('/antigravity/bin/agy') ||
+    real.includes('/.local/share/antigravity/')
+  ) {
+    return { kind: 'agy-native' }
+  }
+  return null
 }
 
 /** What one runs by hand to update it. */
@@ -173,6 +183,8 @@ export function commandLine(i: Install): string {
   switch (i.kind) {
     case 'claude-native':
       return 'claude update'
+    case 'agy-native':
+      return 'agy update'
     case 'brew-cask':
       return `brew upgrade --cask ${i.name}`
     case 'brew-formula':
@@ -216,15 +228,10 @@ export function versionOf(text: string): string | null {
 }
 
 async function latest(i: Install): Promise<string> {
-  if (i.kind === 'brew-cask' || i.kind === 'brew-formula') {
-    const json = JSON.parse(
-      await run(
-        brew(),
-        ['info', '--json=v2', i.kind === 'brew-cask' ? '--cask' : '--formula', i.name],
-        process.env,
-        30_000,
-      ),
-    )
+  if (i.kind === 'brew-cask' || i.kind === 'brew-formula' || i.kind === 'agy-native') {
+    const kind = i.kind === 'brew-formula' ? '--formula' : '--cask'
+    const name = i.kind === 'agy-native' ? 'antigravity-cli' : i.name
+    const json = JSON.parse(await run(brew(), ['info', '--json=v2', kind, name], process.env, 30_000))
     const v = json?.casks?.[0]?.version ?? json?.formulae?.[0]?.versions?.stable
     const version = typeof v === 'string' ? versionOf(v) : null
     if (!version) throw new Error('no version in brew info')
@@ -270,7 +277,7 @@ async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; e
   const install = installOf(real)
   if (!install) return { ok: false, error: 'Aries does not know how it was installed' }
   const [program, args] =
-    install.kind === 'claude-native'
+    install.kind === 'claude-native' || install.kind === 'agy-native'
       ? [path, ['update']]
       : install.kind === 'brew-cask'
         ? [brew(), ['upgrade', '--cask', install.name]]
@@ -368,11 +375,14 @@ function installDirs(home: string): string[] {
 }
 
 export function findCli(provider: string, home = homedir()): string | null {
-  if (process.platform !== 'darwin' || (provider !== 'claude' && provider !== 'codex')) return null
+  if (process.platform !== 'darwin' || (provider !== 'claude' && provider !== 'codex' && provider !== 'antigravity'))
+    return null
+  const binName = provider === 'antigravity' ? 'agy' : provider
   const installed = installDirs(home)
-    .map((d) => join(d, provider))
+    .map((d) => join(d, binName))
     .find(isFile)
   if (installed) return installed
+  if (provider === 'antigravity') return null
   const at = places(provider, home)
   if (provider === 'claude') {
     let names: string[] = []
@@ -408,6 +418,7 @@ export function cliPatch(
   command: unknown,
 ): { patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null {
   const home = homedir()
+  const binName = provider === 'antigravity' ? 'agy' : provider
   const first =
     Array.isArray(command) && typeof command[0] === 'string' && command[0].startsWith('/')
       ? (command[0] as string)
@@ -420,10 +431,10 @@ export function cliPatch(
   if (first) {
     const ours =
       places(provider, home).some((p) => first.startsWith(`${p}/`)) ||
-      installDirs(home).some((d) => join(d, provider) === first)
+      installDirs(home).some((d) => join(d, binName) === first)
     if (!ours || isFile(first)) return null
     const bin = findCli(provider, home)
-    return bin ? use(bin) : { patch: { providers: { [provider]: { command: [provider] } } }, bin: null, inApp: false }
+    return bin ? use(bin) : { patch: { providers: { [provider]: { command: [binName] } } }, bin: null, inApp: false }
   }
   if (!unavailable) return null
   const bin = findCli(provider, home)

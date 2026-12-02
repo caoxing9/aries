@@ -25,6 +25,8 @@ export function toolVerb(kind: string, name: string): string {
       return t('Open page')
     case 'sub_agent':
       return t('Subagent')
+    case 'workflow':
+      return t('Workflow')
     case 'plan':
       return t('Update plan')
     default:

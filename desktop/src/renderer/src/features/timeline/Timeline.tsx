@@ -9,8 +9,8 @@ import { useSettings } from '@/store/settings'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { ReplyActions, TimelineActionsContext, UserActions } from '../conversation/MessageActions'
 import { deliver, sentOf, useConversation } from '../conversation/store'
-import { ChangesCard, ElapsedLine, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
-import { foldAs, type Row, rowKey, turnMade } from '@aries/core/fold'
+import { ArtifactCards, ChangesCard, ElapsedLine, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
+import { foldAs, type Row, rowKey, turnArtifacts, turnMade } from '@aries/core/fold'
 import { splitPullRequestLinks } from '@aries/core/github'
 import { LiveRow } from './Live'
 import { Markdown, PullRequestChip } from './Markdown'
@@ -348,6 +348,8 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
       return <ChangesCard items={items} start={row.start} end={row.end} />
     case 'made':
       return <MadeCards paths={turnMade(items, row.start, row.end, cwd)} />
+    case 'artifacts':
+      return <ArtifactCards items={turnArtifacts(items, row.start, row.end, cwd)} />
   }
   const item = items[row.index]
   if (!item) return null

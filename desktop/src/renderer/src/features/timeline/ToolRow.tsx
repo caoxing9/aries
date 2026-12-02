@@ -14,7 +14,9 @@ import {
   MessageSquare,
   Pencil,
   Search,
+  Sparkles,
   SquareTerminal,
+  Workflow,
   Wrench,
   X,
 } from 'lucide-react'
@@ -42,6 +44,7 @@ const ICONS: Record<string, typeof Wrench> = {
   search: Search,
   fetch: Globe,
   sub_agent: Bot,
+  workflow: Workflow,
   plan: ListTodo,
   thinking: Brain,
   said: MessageSquare,
@@ -202,6 +205,61 @@ function SubAgentLink({ tool }: { tool: Tool }) {
   )
 }
 
+function artifactOf(d: Json): { summary: string; userFacing: boolean; requestFeedback: boolean } | null {
+  const a = d.artifact as Json | undefined
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return null
+  const summary = typeof a.summary === 'string' ? a.summary.trim() : ''
+  const userFacing = a.userFacing === true
+  const requestFeedback = a.requestFeedback === true
+  if (!summary && !userFacing && !requestFeedback) return null
+  return { summary, userFacing, requestFeedback }
+}
+
+function ArtifactCallout({
+  artifact,
+  path,
+}: {
+  artifact: { summary: string; userFacing: boolean; requestFeedback: boolean }
+  path?: string
+}) {
+  const ctx = useContext(TimelineActionsContext)
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Sparkles className="size-3.5 shrink-0 text-primary" />
+        <span className="text-[11px] font-semibold text-primary">{t('Artifact')}</span>
+        {artifact.requestFeedback && (
+          <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium text-primary">
+            {t('Feedback requested')}
+          </span>
+        )}
+        <span className="flex-1" />
+        {path && (
+          <button
+            type="button"
+            onClick={() => openPathFromConversation(path)}
+            className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10"
+          >
+            {t('Open')}
+          </button>
+        )}
+        {artifact.requestFeedback && ctx && !ctx.readOnly && ctx.focusComposer && (
+          <button
+            type="button"
+            onClick={() => ctx.focusComposer?.()}
+            className="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+          >
+            {t('Reply')}
+          </button>
+        )}
+      </div>
+      {artifact.summary && (
+        <p className="selectable text-[12.5px] leading-[18px] text-foreground">{artifact.summary}</p>
+      )}
+    </div>
+  )
+}
+
 /** A call's detail, laid out by what the call was. */
 export function ToolBody({ tool }: { tool: Tool }) {
   const d = tool.detail
@@ -233,8 +291,10 @@ export function ToolBody({ tool }: { tool: Tool }) {
     }
     case 'write': {
       const path = str(d, 'filePath')
+      const artifact = artifactOf(d)
       const diffEntries = str(d, 'unifiedDiff') ? diffEntriesOf(d) : []
       const content = str(d, 'content')
+      if (artifact) parts.push(<ArtifactCallout key="a" artifact={artifact} path={path} />)
       if (path) parts.push(<PathRow key="p" icon={FileText} path={path} />)
       if (diffEntries.length) parts.push(<DiffBlock key="d" lines={diffEntries} />)
       else if (content) parts.push(<Code key="c" title={t('Content')} text={content} maxH={240} />)
@@ -242,6 +302,8 @@ export function ToolBody({ tool }: { tool: Tool }) {
     }
     case 'edit': {
       const path = str(d, 'filePath')
+      const artifact = artifactOf(d)
+      if (artifact) parts.push(<ArtifactCallout key="a" artifact={artifact} path={path} />)
       if (path) parts.push(<PathRow key="p" icon={Pencil} path={path} />)
       const all = diffEntriesOf(d)
       if (all.length) parts.push(<DiffBlock key="d" lines={all} />)
@@ -276,6 +338,20 @@ export function ToolBody({ tool }: { tool: Tool }) {
       const result = str(d, 'result')
       if (url) parts.push(<PathRow key="u" icon={Globe} path={url} />)
       if (result) parts.push(<Code key="r" title={t('Result')} text={result} maxH={240} />)
+      break
+    }
+    case 'workflow': {
+      const desc = str(d, 'description')
+      const scriptPath = str(d, 'scriptPath')
+      const out = str(d, 'output')
+      if (desc)
+        parts.push(
+          <p key="desc" className="selectable text-[13.5px] leading-5 text-foreground">
+            {desc}
+          </p>,
+        )
+      if (scriptPath) parts.push(<PathRow key="sp" icon={Workflow} path={scriptPath} />)
+      if (out) parts.push(<Code key="o" title={t('Output')} text={out} maxH={320} />)
       break
     }
     case 'sub_agent':
@@ -339,6 +415,7 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
   }, [tool.callId, tool.status])
   const target = targetShown(tool.detailType, tool.summary)
   const isFile = ['read', 'edit', 'write'].includes(tool.detailType)
+  const artifact = tool.detailType === 'write' || tool.detailType === 'edit' ? artifactOf(tool.detail) : null
   const [added, removed] = tool.detailType === 'edit' || tool.detailType === 'write' ? linesOf(tool) : [0, 0]
   return (
     <div data-find-skip="">
@@ -388,6 +465,11 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
           </span>
         ) : (
           <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-(--fg-faint)">{target}</span>
+        )}
+        {artifact?.userFacing && (
+          <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+            {artifact.requestFeedback ? t('Feedback requested') : t('Artifact')}
+          </span>
         )}
         {tool.status === 'running' ? (
           <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />

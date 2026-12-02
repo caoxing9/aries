@@ -51,6 +51,7 @@ import {
 import { useLayout } from '@/store/layout'
 import { Composer, ComposerHint } from './agent/Composer'
 import { DraftPickers, initialChoice } from './agent/pickers'
+import { AdditionalDirsChip } from './agent/WhereChip'
 import { conversationContext, runNative } from './composer/actions'
 import { ChipPreview } from './composer/bars'
 import type { Outgoing } from './composer/doc'
@@ -254,6 +255,12 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           <TooltipContent side="top">{t('Work in an isolated copy of the repository')}</TooltipContent>
         </Tooltip>
       )}
+      <AdditionalDirsChip
+        provider={choice.provider}
+        cwd={chosen?.rootPath}
+        dirs={choice.additionalDirectories ?? []}
+        onChange={(additionalDirectories) => setChoice({ ...choice, additionalDirectories })}
+      />
     </div>
   )
 

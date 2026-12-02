@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Item } from './timeline'
 import {
+  artifacts,
   changes,
   commandShown,
   describe as describeSummary,
@@ -11,6 +12,7 @@ import {
   rowOf,
   shortPath,
   summarize,
+  turnArtifacts,
   turnMade,
   turnStats,
   workChanges,
@@ -253,5 +255,56 @@ describe('fold', () => {
     expect(turnStats(singleGroup, 2, true, true)).toBe('用时 46m 11s · 1 步')
     expect(turnStats(singleGroup, 2, true, false)).toBe('1 步')
     expect(turnStats(singleGroup, 2, false, true)).toBe('Took 46m 11s · 1 step')
+  })
+
+  it('surfaces user-facing artifacts and counts workflow tool calls', () => {
+    const items: Item[] = [
+      { kind: 'user', text: 'plan it', messageId: 'm1' },
+      {
+        kind: 'tool',
+        callId: 'wf1',
+        name: 'Workflow',
+        detailType: 'workflow',
+        status: 'completed',
+        summary: 'Audit modules',
+        detail: { type: 'workflow', description: 'Audit modules' },
+      },
+      {
+        kind: 'tool',
+        callId: 'a1',
+        name: 'write_file',
+        detailType: 'write',
+        status: 'completed',
+        summary: 'plan.md',
+        detail: {
+          type: 'write',
+          filePath: 'plan.md',
+          artifact: { summary: 'Rollout plan for approval', userFacing: true, requestFeedback: true },
+        },
+      },
+      {
+        kind: 'tool',
+        callId: 'a2',
+        name: 'write_file',
+        detailType: 'write',
+        status: 'completed',
+        summary: 'internal.md',
+        detail: {
+          type: 'write',
+          filePath: 'internal.md',
+          artifact: { summary: 'Internal note', userFacing: false, requestFeedback: false },
+        },
+      },
+      { kind: 'assistant', text: 'Plan ready.' },
+    ]
+    const s = summarize(items)
+    expect(s.workflows).toBe(1)
+    expect(describeSummary(s)).toContain('1 workflow')
+    expect(artifacts(items)).toEqual([{ path: 'plan.md', summary: 'Rollout plan for approval', requestFeedback: true }])
+    expect(turnArtifacts(items, 1, items.length, '/w/proj')).toEqual([
+      { path: '/w/proj/plan.md', summary: 'Rollout plan for approval', requestFeedback: true },
+    ])
+    const rows = foldAs(items, false, {}, 'quiet')
+    expect(rows.some((r) => r.kind === 'artifacts')).toBe(true)
   })
 })

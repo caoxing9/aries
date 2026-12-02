@@ -362,6 +362,8 @@ export interface Agent {
   sessionId?: string
   /** Its switches and choices (fast mode, …). */
   features?: Feature[]
+  /** Extra directories the agent may access beyond `cwd` (Antigravity `--add-dir` / ACP `additionalDirectories`). */
+  additionalDirectories?: string[]
 }
 
 export function agentOf(v: unknown): Agent | null {
@@ -371,6 +373,7 @@ export function agentOf(v: unknown): Agent | null {
   const usage = obj(v, 'lastUsage')
   const labels = obj(v, 'labels')
   const title = str(v, 'title')
+  const extraDirs = arr(v, 'additionalDirectories').filter((d): d is string => typeof d === 'string' && !!d.trim())
   return {
     id,
     workspaceId: str(v, 'workspaceId'),
@@ -401,6 +404,7 @@ export function agentOf(v: unknown): Agent | null {
     promptSuggestion: str(v, 'promptSuggestion')?.trim() || undefined,
     sessionId: str(obj(v, 'persistence'), 'sessionId'),
     features: featuresOf(v),
+    ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}),
   }
 }
 

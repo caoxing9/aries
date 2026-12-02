@@ -8,7 +8,20 @@
 // agent switches in place, one of another agent continues the
 // conversation there (a fork); a draft takes any.
 
-import { Check, ListTodo, Lock, PenLine, Search, ShieldOff, Star, TriangleAlert, Workflow, Zap } from 'lucide-react'
+import {
+  Bot,
+  Check,
+  ListTodo,
+  Lock,
+  PenLine,
+  Search,
+  Shield,
+  ShieldOff,
+  Star,
+  TriangleAlert,
+  Workflow,
+  Zap,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   DropdownMenu,
@@ -610,27 +623,44 @@ function Footer({ target }: { target: ControlTarget }) {
             ]}
           />
         ) : f.type === 'toggle' ? (
-          <Segments
-            key={f.id}
-            items={[
-              {
-                label: t(f.label),
-                glyph: <Workflow />,
-                on: f.value === true,
-                press: () => target.setFeature(f.id, f.value !== true),
-              },
-            ]}
-          />
+          <Tooltip key={f.id}>
+            <TooltipTrigger asChild>
+              <div>
+                <Segments
+                  items={[
+                    {
+                      label: t(f.label),
+                      glyph: f.id === 'sandbox' ? <Shield /> : <Workflow />,
+                      on: f.value === true,
+                      press: () => target.setFeature(f.id, f.value !== true),
+                    },
+                  ]}
+                />
+              </div>
+            </TooltipTrigger>
+            {f.description && <TooltipContent side="top">{t(f.description)}</TooltipContent>}
+          </Tooltip>
         ) : (
-          <Segments
-            key={f.id}
-            items={f.options.map((o) => ({
-              label: t(o.label),
-              glyph: isSpeed(f.id) && o.id !== 'default' ? <Zap /> : undefined,
-              on: f.value === o.id,
-              press: () => target.setFeature(f.id, o.id),
-            }))}
-          />
+          <Tooltip key={f.id}>
+            <TooltipTrigger asChild>
+              <div>
+                <Segments
+                  items={f.options.map((o) => ({
+                    label: t(o.label),
+                    glyph:
+                      isSpeed(f.id) && o.id !== 'default' ? (
+                        <Zap />
+                      ) : f.id === 'agent' && o.id !== 'default' ? (
+                        <Bot />
+                      ) : undefined,
+                    on: f.value === o.id,
+                    press: () => target.setFeature(f.id, o.id),
+                  }))}
+                />
+              </div>
+            </TooltipTrigger>
+            {f.description && <TooltipContent side="top">{t(f.description)}</TooltipContent>}
+          </Tooltip>
         ),
       )}
     </div>

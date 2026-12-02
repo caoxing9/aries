@@ -36,6 +36,7 @@ export type Row =
   | { kind: 'work'; group: Group }
   | { kind: 'changes'; start: number; end: number; id: string }
   | { kind: 'made'; start: number; end: number; id: string }
+  | { kind: 'artifacts'; start: number; end: number; id: string }
   /** While the agent works, the line at the conversation's end. */
   | { kind: 'live' }
 
@@ -55,6 +56,8 @@ export function rowKey(row: Row): string {
       return `c:${row.id}`
     case 'made':
       return `m:${row.id}`
+    case 'artifacts':
+      return `a:${row.id}`
     case 'live':
       return 'live'
   }
@@ -236,13 +239,14 @@ function turn(
 
 const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoning'
 
-/** A done turn's cards: the files it changed, the files it made. */
+/** A done turn's cards: the files it changed, the files it made, and user-facing artifacts. */
 function cards(items: Item[], start: number, end: number, rows: Row[]): void {
   const run = items.slice(start, end)
   const first = run.find((x): x is Tool => isTool(x) && !!x.callId)
   const id = first ? `w:${first.callId}` : `w:#${start}`
   if (workChanges(run).length) rows.push({ kind: 'changes', start, end, id })
   if (made(run).length) rows.push({ kind: 'made', start, end, id })
+  if (artifacts(run).length) rows.push({ kind: 'artifacts', start, end, id })
 }
 
 /**
@@ -480,6 +484,44 @@ export function made(run: Item[]): string[] {
   return out
 }
 
+export interface ArtifactItem {
+  path: string
+  summary: string
+  requestFeedback: boolean
+}
+
+/** User-facing artifacts written or updated by the agent (`ArtifactMetadata.UserFacing`). */
+export function artifacts(run: Item[]): ArtifactItem[] {
+  const byPath = new Map<string, ArtifactItem>()
+  for (const item of run) {
+    if (item.kind !== 'tool' || item.status === 'failed' || item.status === 'canceled') continue
+    if (item.detailType !== 'write' && item.detailType !== 'edit') continue
+    const meta = item.detail.artifact as Record<string, unknown> | undefined
+    if (!meta || typeof meta !== 'object' || meta.userFacing !== true) continue
+    const path = (field(item.detail, 'filePath') ?? item.summary).trim()
+    if (!path) continue
+    const summary = typeof meta.summary === 'string' ? meta.summary.trim() : ''
+    const requestFeedback = meta.requestFeedback === true
+    const prev = byPath.get(path)
+    byPath.set(path, {
+      path,
+      summary: summary || prev?.summary || '',
+      requestFeedback: requestFeedback || prev?.requestFeedback === true,
+    })
+  }
+  return [...byPath.values()]
+}
+
+/** User-facing artifacts in `items[start..end]`, with relative paths resolved against `cwd`. */
+export function turnArtifacts(items: Item[], start: number, end: number, cwd: string): ArtifactItem[] {
+  const base = cwd.replace(/\/+$/, '')
+  return artifacts(items.slice(start, end)).map((a) => ({
+    ...a,
+    path:
+      a.path.startsWith('/') || a.path.startsWith('~/') || !base ? a.path : `${base}/${a.path.replace(/^\.\//, '')}`,
+  }))
+}
+
 /** What a run of tool calls did, by kind. */
 export interface Summary {
   commands: number
@@ -488,6 +530,7 @@ export interface Summary {
   searches: number
   fetches: number
   agents: number
+  workflows: number
   plans: number
   other: number
   running: number
@@ -502,6 +545,7 @@ export function summarize(run: Item[]): Summary {
     searches: 0,
     fetches: 0,
     agents: 0,
+    workflows: 0,
     plans: 0,
     other: 0,
     running: 0,
@@ -532,6 +576,9 @@ export function summarize(run: Item[]): Summary {
       case 'sub_agent':
         s.agents++
         break
+      case 'workflow':
+        s.workflows++
+        break
       case 'plan':
         s.plans++
         break
@@ -555,6 +602,7 @@ const PHRASES: [keyof Summary, string, string][] = [
   ['searches', 'ran 1 search', 'ran {} searches'],
   ['fetches', 'fetched 1 page', 'fetched {} pages'],
   ['agents', 'ran 1 agent', 'ran {} agents'],
+  ['workflows', 'ran 1 workflow', 'ran {} workflows'],
   ['plans', 'updated the plan', 'updated the plan {} times'],
   ['other', '1 other action', '{} other actions'],
 ]
@@ -576,6 +624,7 @@ export function counts(s: Summary): [string, number][] {
     ['search', s.searches],
     ['fetch', s.fetches],
     ['sub_agent', s.agents],
+    ['workflow', s.workflows],
     ['plan', s.plans],
     ['other', s.other],
   ]
