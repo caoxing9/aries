@@ -6,11 +6,12 @@
 // on screen.
 
 import { create } from 'zustand'
+import { relativeTo } from '@aries/core/conversation'
 import { t, tf } from '@/i18n'
 import { notify, useApp } from '@/store/app'
 import { useHosts } from '../hosts/store'
 import { addFiles, type Attachment, useConversation } from '../conversation/store'
-import { chipsOf, insertChipsSpec, removeChipsSpec } from './doc'
+import { chipsOf, insertChipsSpec, insertMentionSpec, removeChipsSpec } from './doc'
 import { edit, existingSession, stateOf, viewOf } from './editor'
 
 /** What the composer shows over itself: a chip's preview, the drag over the window, dictation. */
@@ -20,6 +21,8 @@ interface ComposerUi {
   dictating: boolean
   /** The composer on screen (where a drop or ⌘L goes). */
   shown: string | null
+  /** Its project's folder: a folder dropped inside it is named relative to it. */
+  shownCwd: string | null
 }
 
 export const useComposerUi = create<ComposerUi>(() => ({
@@ -27,6 +30,7 @@ export const useComposerUi = create<ComposerUi>(() => ({
   dropping: false,
   dictating: false,
   shown: null,
+  shownCwd: null,
 }))
 
 /** Every attachment made in this run, by id: a chip undone back finds its attachment here. */
@@ -94,6 +98,18 @@ export function onThisMac(): boolean {
   return via === null || via === undefined || via === 'local'
 }
 
+/** Folder `path` named in composer `key` at its caret, as an `@` mention (relative to `cwd` when inside it). */
+export function insertFolder(key: string, path: string, cwd: string | null): void {
+  const full = path.replace(/\/+$/, '') || '/'
+  const rel = cwd ? relativeTo(full, cwd) : full
+  const shown = rel === '.' ? full : rel
+  edit(key, (st) => {
+    const sel = st.selection.main
+    return insertMentionSpec(sel.from, sel.to, shown, true)
+  })
+  viewOf(key)?.focus()
+}
+
 /** Text typed into composer `key` at its caret. */
 export function insertText(key: string, text: string): void {
   edit(key, (st) => {
@@ -113,7 +129,12 @@ const hasFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? 
 
 let installed = false
 
-/** Files let go anywhere in the window attach to the composer on screen; a folder is named by its path. */
+/**
+ * Files let go anywhere in the window attach to the composer on screen; a
+ * folder is named as an `@` mention. Heard in the capture phase, before the
+ * composer's editor (which would otherwise take a drop on its text and
+ * prevent the default, leaving it unattached).
+ */
 export function installWindowDrop(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
@@ -130,36 +151,49 @@ export function installWindowDrop(): void {
     depth = Math.max(0, depth - 1)
     if (depth === 0) set(false)
   })
-  window.addEventListener('dragover', (e) => {
-    if (!hasFiles(e) || e.defaultPrevented) return
-    e.preventDefault()
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
-  })
-  window.addEventListener('drop', (e) => {
-    depth = 0
-    set(false)
-    if (!hasFiles(e) || e.defaultPrevented) return
-    e.preventDefault()
-    const key = useComposerUi.getState().shown
-    if (!key) {
-      notify(t('Open a conversation to attach files to'))
+  window.addEventListener(
+    'dragover',
+    (e) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+    },
+    true,
+  )
+  window.addEventListener(
+    'drop',
+    (e) => {
+      depth = 0
+      set(false)
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      dropFiles(e)
+    },
+    true,
+  )
+}
+
+function dropFiles(e: DragEvent): void {
+  const { shown: key, shownCwd } = useComposerUi.getState()
+  if (!key) {
+    notify(t('Open a conversation to attach files to'))
+    return
+  }
+  const items = Array.from(e.dataTransfer?.items ?? [])
+  const files: File[] = []
+  Array.from(e.dataTransfer?.files ?? []).forEach((file, i) => {
+    const entry = items[i]?.webkitGetAsEntry?.()
+    if (entry?.isDirectory) {
+      const path = window.aries.pathForFile?.(file)
+      if (!path) return
+      if (onThisMac()) insertFolder(key, path, shownCwd)
+      else notify(t('A folder on this computer cannot be sent to the other one'))
       return
     }
-    const items = Array.from(e.dataTransfer?.items ?? [])
-    const files: File[] = []
-    Array.from(e.dataTransfer?.files ?? []).forEach((file, i) => {
-      const entry = items[i]?.webkitGetAsEntry?.()
-      if (entry?.isDirectory) {
-        const path = window.aries.pathForFile?.(file)
-        if (!path) return
-        if (onThisMac()) insertText(key, `${path.endsWith('/') ? path : `${path}/`} `)
-        else notify(t('A folder on this computer cannot be sent to the other one'))
-        return
-      }
-      files.push(file)
-    })
-    attachFiles(key, files)
+    files.push(file)
   })
+  attachFiles(key, files)
 }
 
 /** A file too large or unreadable, said. */

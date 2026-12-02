@@ -150,7 +150,7 @@ jobs:
             cache_key: desktop-e2e
             rust_workspaces: "."
           - shard: frame
-            tests: "parity-frame parity-composer"
+            tests: "parity-frame parity-composer drop"
             interop: false
             cache_key: desktop-e2e
             rust_workspaces: "."

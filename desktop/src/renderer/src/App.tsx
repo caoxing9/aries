@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils'
 import { SIDEBAR_MAX, SIDEBAR_MIN, setSidebarWidth, toggleSidebar, useLayout } from '@/store/layout'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
+import { DropOverlay } from '@/features/composer/DropOverlay'
 import { NewWorkspace } from '@/features/NewWorkspace'
 import { Sidebar } from '@/features/Sidebar'
 import { WorkspaceView } from '@/features/WorkspaceView'
@@ -137,6 +138,7 @@ export function App() {
               )}
             </div>
             <NoticeBar />
+            <DropOverlay />
           </main>
         </ResizablePanel>
       </ResizablePanelGroup>
