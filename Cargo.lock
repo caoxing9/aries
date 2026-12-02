@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "aries-service"
-version = "0.2.124"
+version = "0.2.125"
 dependencies = [
  "base64",
  "cap-std",
