@@ -228,9 +228,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          key: desktop-arm64
+          key: desktop-universal
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -239,13 +241,13 @@ jobs:
       # The workspace (desktop, mobile, packages) has one lock; only the Mac
       # app's part is installed here.
       - run: npm ci -w aries-desktop
-      - run: scripts/stage-service.sh
+      - run: scripts/stage-service.sh --universal
       - name: Package (ad hoc signed)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           npx electron-vite build
-          npx electron-builder --mac --arm64 --publish never -c.mac.identity=-
+          npx electron-builder --mac --arm64 --x64 --publish never -c.mac.identity=-
       - uses: actions/upload-artifact@v4
         with:
           name: Aries-macos

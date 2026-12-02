@@ -13,7 +13,9 @@ const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(join(desktop, 'package.json'))
 const { _electron } = require('playwright-core')
 
-const bundle = process.argv[2] ?? join(desktop, 'dist', 'mac-arm64', 'Aries.app')
+// electron-builder's folder for this Mac's architecture: x64 is plain `mac`.
+const built = process.arch === 'arm64' ? 'mac-arm64' : 'mac'
+const bundle = process.argv[2] ?? join(desktop, 'dist', built, 'Aries.app')
 const executable = join(bundle, 'Contents', 'MacOS', 'Aries')
 const service = join(bundle, 'Contents', 'Resources', 'service', 'aries-service')
 if (!existsSync(executable) || !existsSync(service)) throw new Error(`no packaged app with its service at ${bundle}`)

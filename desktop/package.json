@@ -13,7 +13,7 @@
     "test": "vitest run",
     "e2e": "electron-vite build && node e2e/smoke.mjs",
     "package": "electron-vite build && electron-builder --mac --publish never",
-    "dist": "scripts/stage-service.sh && npm run package -- --arm64",
+    "dist": "scripts/stage-service.sh && npm run package",
     "e2e:shell": "electron-vite build && node e2e/shell.mjs",
     "interop": "cargo build --manifest-path e2e/interop/Cargo.toml && cargo build --manifest-path ../relay/Cargo.toml && vitest run --config e2e/interop/vitest.config.mts"
   },
