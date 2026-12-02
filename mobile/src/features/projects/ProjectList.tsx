@@ -144,7 +144,9 @@ export function ProjectList({
         if (item.kind === 'conversation') {
           // The divider under a row goes when the next starts another workspace.
           const next = section.data[index + 1]
-          return <ConversationRow agent={item.agent} first={first} last={last} divided={next?.kind === 'conversation'} />
+          return (
+            <ConversationRow agent={item.agent} first={first} last={last} divided={next?.kind === 'conversation'} />
+          )
         }
         const w = item.workspace
         return (
@@ -294,7 +296,9 @@ function ConversationRow({
       onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
       className={`${cardRow(first, last)} pl-4 active:bg-accent`}
     >
-      <View className={`min-h-[48px] flex-row items-center gap-3 py-2.5 pr-4 ${divided ? 'border-b border-border' : ''}`}>
+      <View
+        className={`min-h-[48px] flex-row items-center gap-3 py-2.5 pr-4 ${divided ? 'border-b border-border' : ''}`}
+      >
         <Text className="flex-1 text-base text-foreground" numberOfLines={2}>
           {agent.pinned && (
             <>
