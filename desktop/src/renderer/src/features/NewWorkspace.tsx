@@ -36,6 +36,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t, tf } from '@/i18n'
 import { type Project, projectOf, providerFamily } from '@aries/core/model'
+import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import { groups } from '@aries/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import {
@@ -129,6 +130,8 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   }, [providers, lastChoice, choice.provider])
 
   const chosen = project ? projects[project] : undefined
+  // No project yet: the conversation gets a folder of its own under ~/Aries, made as it is sent.
+  const fresh = !chosen && list.length === 0
   const isGit = chosen?.kind === 'git'
   const asWorktree = worktree && isGit
   const main = useMainBranch(isGit ? chosen?.rootPath : undefined)
@@ -149,7 +152,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       void runNative(command, undefined, chosen?.rootPath, choice)
       return true
     }
-    if (!chosen) {
+    if (!chosen && !fresh) {
       setError(t('Choose a project first: the conversation runs in its folder'))
       return false
     }
@@ -163,11 +166,26 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     if (!first) return false
     setBusy(true)
     setError(null)
+    let target = chosen
+    if (!target) {
+      try {
+        target = (await newFolderProject(client, out.message)) ?? undefined
+      } catch (e) {
+        failed(t('Could not make the folder'))(e)
+      }
+      if (!target) {
+        setBusy(false)
+        return false
+      }
+      const made = target
+      useApp.setState((s) => ({ projects: { ...s.projects, [made.id]: made } }))
+      setProject(made.id)
+    }
     rememberChoice(choice)
     const ok = await createWorkspace({
       ...choice,
       ...first,
-      project: chosen,
+      project: target,
       worktree: asWorktree,
       baseBranch: asWorktree ? from : undefined,
     })
@@ -179,7 +197,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     return ok
   }
 
-  const label = chosen?.name ?? t('Choose a project')
+  const label = chosen?.name ?? (fresh ? t('New folder') : t('Choose a project'))
 
   const projectChip = (
     <DropdownMenu>
@@ -274,11 +292,21 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
         <h1 className="sr-only">{t('What should we work on?')}</h1>
         <div className="w-full max-w-[360px] overflow-hidden rounded-xl border bg-card" data-testid="start-projects">
           {list.length === 0 ? (
-            <StartRow
-              icon={<FolderPlus />}
-              label={t('Choose folder…')}
-              onClick={() => void chooseFolder().then((p) => p && pick(p.id))}
-            />
+            <>
+              <StartRow
+                icon={<FolderPlus />}
+                label={tf('New folder in {}', NEW_FOLDER_PARENT)}
+                title={t('A folder of its own, named from your first message')}
+                checked
+                onClick={() => {}}
+              />
+              <StartRow
+                icon={<FolderOpen />}
+                label={t('Choose folder…')}
+                muted
+                onClick={() => void chooseFolder().then((p) => p && pick(p.id))}
+              />
+            </>
           ) : (
             <>
               {[...(chosen ? [chosen] : []), ...list.filter((p) => p.id !== chosen?.id).slice(0, 3)].map((p) => (

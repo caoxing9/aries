@@ -74,9 +74,28 @@ pub fn create_dir(request: &Value) -> Result<String, String> {
     if Path::new(name).file_name().and_then(|value| value.to_str()) != Some(name) {
         return Err("Expected a folder name".into());
     }
-    let path = parent.join(name);
-    fs::create_dir(&path).map_err(|error| error.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    // `unique`: a conversation started with no project gets a folder of its
+    // own under a parent that may not be there yet (`~/Aries`), the name
+    // taken from its first words; a name already there gets `-2`, `-3`, …
+    if request["unique"] != true {
+        let path = parent.join(name);
+        fs::create_dir(&path).map_err(|error| error.to_string())?;
+        return Ok(path.to_string_lossy().into_owned());
+    }
+    fs::create_dir_all(&parent).map_err(|error| error.to_string())?;
+    for n in 1..1000 {
+        let path = parent.join(if n == 1 {
+            name.to_owned()
+        } else {
+            format!("{name}-{n}")
+        });
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path.to_string_lossy().into_owned()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("Too many folders of that name".into())
 }
 
 /// A project's settings, in its folder.
@@ -143,4 +162,25 @@ pub fn settings(shared: &Shared, request: &Value) -> Result<Value, String> {
         );
     }
     Ok(json!({"ok":true,"repoRoot":root,"config":config,"revision":rev}))
+}
+
+#[cfg(test)]
+mod create_dir_tests {
+    use super::create_dir;
+    use serde_json::json;
+
+    #[test]
+    fn a_unique_folder_makes_its_parent_and_takes_the_next_free_name() {
+        let root = std::env::temp_dir().join(format!("aries-create-dir-{}", std::process::id()));
+        let parent = root.join("Aries");
+        let request = json!({"parentPath": parent, "name": "todo-app", "unique": true});
+        let first = create_dir(&request).unwrap();
+        let second = create_dir(&request).unwrap();
+        assert_eq!(first, parent.join("todo-app").to_string_lossy());
+        assert_eq!(second, parent.join("todo-app-2").to_string_lossy());
+        // Without `unique`, a name already there is an error, as before.
+        let plain = json!({"parentPath": parent, "name": "todo-app"});
+        assert!(create_dir(&plain).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
