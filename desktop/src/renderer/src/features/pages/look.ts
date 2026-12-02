@@ -142,11 +142,18 @@ export function themeCss(theme: ColorTheme): { css: string; scheme: 'light' | 'd
   }
 }
 
-/**
- * The conversation's column, its rail's gutter included (`.rail-gutter`):
- * wide is a share of the window, never narrower than standard.
- */
-const WIDTHS = { standard: '868px', wide: 'max(868px, 80%)', full: '100%' } as const
+/** Standard, the conversation's column with its rail's gutter (`.rail-gutter`). */
+const STANDARD = '868px'
+
+/** Wide's share of the room as set, in percent: 50 to 100, by fives. */
+export const widePercentOf = (p: number): number => Math.round(Math.min(100, Math.max(50, Number.isFinite(p) ? p : 80)) / 5) * 5
+
+/** How wide the column goes: wide is a share of the room, never narrower than standard. */
+function widthOf(s: Settings): string {
+  if (s.contentWidth === 'full') return '100%'
+  if (s.contentWidth === 'wide') return `max(${STANDARD}, ${widePercentOf(s.contentWidthPercent)}%)`
+  return STANDARD
+}
 
 function styleElement(id: string): HTMLStyleElement {
   let el = document.getElementById(id) as HTMLStyleElement | null
@@ -168,7 +175,7 @@ export function applyLook(s: Settings): void {
   const root = document.documentElement
   root.style.setProperty('--spacing', s.compact ? 'calc(0.25rem * 0.82)' : '')
   if (!s.compact) root.style.removeProperty('--spacing')
-  root.style.setProperty('--content-width', WIDTHS[s.contentWidth] ?? WIDTHS.standard)
+  root.style.setProperty('--content-width', widthOf(s))
   root.dataset.compact = s.compact ? 'true' : 'false'
 }
 
@@ -200,6 +207,7 @@ function startLook(): void {
       s.colorTheme !== before.colorTheme ||
       s.compact !== before.compact ||
       s.contentWidth !== before.contentWidth ||
+      s.contentWidthPercent !== before.contentWidthPercent ||
       s.appearance !== before.appearance
     )
       // After every other listener (the shell sets the appearance too).

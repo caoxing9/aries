@@ -45,6 +45,8 @@ export interface Settings {
   compact: boolean
   /** How wide the conversation and the composer go. */
   contentWidth: 'standard' | 'wide' | 'full'
+  /** Wide's share of the room, in percent (50–100). */
+  contentWidthPercent: number
   /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
   defaultModel: DefaultModel | null
   /** The dictation shortcut (Settings › General): `Fn`, macOS's own; a recorded one (`⌥Space`); `null`, none. */
@@ -93,6 +95,7 @@ export const defaultSettings: Settings = {
   colorTheme: { preset: '', background: null, accent: null },
   compact: false,
   contentWidth: 'standard',
+  contentWidthPercent: 80,
   defaultModel: null,
   dictationKey: 'Fn',
   appearance: 'system',

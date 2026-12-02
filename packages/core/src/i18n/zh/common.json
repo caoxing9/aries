@@ -1514,5 +1514,7 @@
  "Plugged in": "仅插电时",
  "Keeps agents running with the lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag": "合上屏幕时 Agent 继续运行。第一次开启时 macOS 会要你输入密码；用电池时合盖放进包里，Mac 可能会发热",
  "Not turned on: the Mac did not allow it": "没有开启：Mac 没有授权",
- "Aries wants to keep this Mac awake with its lid closed while agents run.": "Aries 想在 Agent 运行时，让 Mac 合盖也不休眠。"
+ "Aries wants to keep this Mac awake with its lid closed while agents run.": "Aries 想在 Agent 运行时，让 Mac 合盖也不休眠。",
+ "Wide width": "较宽比例",
+ "A share of the room beside the sidebar, never narrower than Standard": "占对话区域的百分比，最窄不低于标准宽度"
 }

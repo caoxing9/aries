@@ -22,7 +22,7 @@ import type { UpdateState } from '../../../../shared/bridge'
 import { Spinner, Switch, Textarea } from '@/components/blocks'
 import { fontFamilies, fontSizeOf } from '../shell/frame'
 import { Actions, Sheet } from './dialogs'
-import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, THEME_PRESETS } from './look'
+import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, THEME_PRESETS, widePercentOf } from './look'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
 import { SBlock, SCard, Select, SelectTrigger, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
@@ -507,6 +507,23 @@ function Appearance() {
               ]}
             />
           </SRow>
+          {s.contentWidth === 'wide' && (
+            <SRow title={t('Wide width')} hint={t('A share of the room beside the sidebar, never narrower than Standard')}>
+              <div className="flex items-center gap-3">
+                <input
+                  type="range"
+                  min={50}
+                  max={100}
+                  step={5}
+                  value={widePercentOf(s.contentWidthPercent)}
+                  onChange={(e) => updateSettings({ contentWidthPercent: widePercentOf(Number(e.target.value)) })}
+                  aria-label={t('Wide width')}
+                  className="w-40 accent-primary"
+                />
+                <span className="w-10 text-right text-[13px] tabular-nums text-muted-foreground">{widePercentOf(s.contentWidthPercent)}%</span>
+              </div>
+            </SRow>
+          )}
           <SRow title={t('Compact')} hint={t('Tighter rows and gaps: more on screen')}>
             <Switch checked={s.compact} onCheckedChange={(compact) => updateSettings({ compact })} aria-label={t('Compact')} />
           </SRow>
