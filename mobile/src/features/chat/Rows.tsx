@@ -164,7 +164,17 @@ function UserBubble({
           onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
         >
           <View className="rounded-[18px] bg-bubble px-3.5 py-2.5">
-            <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
+            {/* Room under the last line for a chip's lower edge (it sits 4pt low, centred on the
+                words), which the text's own bounds would clip; given back so the bubble keeps its size. */}
+            <Text
+              className="text-foreground"
+              style={{
+                fontSize: 16 * scale,
+                lineHeight: 22 * scale,
+                paddingBottom: 3 * scale,
+                marginBottom: -3 * scale,
+              }}
+            >
               {parts.map((p, i) => {
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>
