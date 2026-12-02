@@ -93,7 +93,13 @@ export function itemOf(v: unknown): Item | null {
     case 'user_message': {
       const raw = (v as { images?: unknown }).images
       const images = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : []
-      return { kind: 'user', text, messageId: str(v, 'messageId'), at: str(v, 'at'), ...(images.length ? { images } : {}) }
+      return {
+        kind: 'user',
+        text,
+        messageId: str(v, 'messageId'),
+        at: str(v, 'at'),
+        ...(images.length ? { images } : {}),
+      }
     }
     case 'assistant_message': {
       const session = runningElsewhere(text)
@@ -245,10 +251,7 @@ export function applyLive(items: Item[], incoming: Item): Item[] {
 export function settled(rows: Item[]): Item[] {
   let items: Item[] = []
   for (const row of rows) {
-    if (
-      (row.kind === 'notice' && (row.message === COMPACTING || row.message === COMPACTED)) ||
-      row.kind === 'todo'
-    ) {
+    if ((row.kind === 'notice' && (row.message === COMPACTING || row.message === COMPACTED)) || row.kind === 'todo') {
       items = applyLive(items, row)
     } else {
       items.push(row)

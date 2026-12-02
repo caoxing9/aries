@@ -47,7 +47,9 @@ export function installScript(staged: string): string {
 }
 
 const run = (file: string, args: string[]): Promise<{ ok: boolean; out: string }> =>
-  new Promise((resolve) => execFile(file, args, { timeout: 15_000 }, (error, stdout) => resolve({ ok: !error, out: String(stdout) })))
+  new Promise((resolve) =>
+    execFile(file, args, { timeout: 15_000 }, (error, stdout) => resolve({ ok: !error, out: String(stdout) })),
+  )
 
 /** In the e2e tests nothing is run: what would be, kept for them to read. */
 const e2e = !!process.env.ARIES_E2E

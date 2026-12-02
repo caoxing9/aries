@@ -11,19 +11,37 @@ import { Markdown } from '@/components/Markdown'
 import { session } from '@/lib/app'
 import { t } from '@/lib/i18n'
 
-function answer(agentId: string, permission: Permission, allow: boolean, options: { actionId?: string; updatedInput?: Record<string, unknown> } = {}) {
+function answer(
+  agentId: string,
+  permission: Permission,
+  allow: boolean,
+  options: { actionId?: string; updatedInput?: Record<string, unknown> } = {},
+) {
   void Haptics.impactAsync(allow ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light)
   session()?.answerPermission(agentId, permission.id, allow, options)
 }
 
-function Button({ label, primary, onPress, disabled }: { label: string; primary?: boolean; onPress: () => void; disabled?: boolean }) {
+function Button({
+  label,
+  primary,
+  onPress,
+  disabled,
+}: {
+  label: string
+  primary?: boolean
+  onPress: () => void
+  disabled?: boolean
+}) {
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
       className={`h-10 flex-1 items-center justify-center rounded-full px-4 ${primary ? 'bg-primary' : 'bg-secondary'} ${disabled ? 'opacity-40' : 'active:opacity-75'}`}
     >
-      <Text className={`text-sm font-semibold ${primary ? 'text-primary-foreground' : 'text-foreground'}`} numberOfLines={1}>
+      <Text
+        className={`text-sm font-semibold ${primary ? 'text-primary-foreground' : 'text-foreground'}`}
+        numberOfLines={1}
+      >
         {label}
       </Text>
     </Pressable>
@@ -87,7 +105,11 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
   const answered = questions.every((q, i) => q.required === false || chosen[i].length > 0 || other[i].trim())
   const pick = (q: number, label: string, multi: boolean) => {
     void Haptics.selectionAsync()
-    setChosen((c) => c.map((list, i) => (i !== q ? list : multi ? (list.includes(label) ? list.filter((l) => l !== label) : [...list, label]) : [label])))
+    setChosen((c) =>
+      c.map((list, i) =>
+        i !== q ? list : multi ? (list.includes(label) ? list.filter((l) => l !== label) : [...list, label]) : [label],
+      ),
+    )
     if (!multi) setOther((o) => o.map((v, i) => (i === q ? '' : v)))
   }
   const submit = () => {
@@ -109,11 +131,16 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
     answer(agentId, permission, true, { updatedInput: { ...permission.input, answers, values } })
   }
   return (
-    <Card icon={<Icon sf="questionmark.circle" md="help-outline" size={16} color="primary" />} title={t(permission.title)}>
+    <Card
+      icon={<Icon sf="questionmark.circle" md="help-outline" size={16} color="primary" />}
+      title={t(permission.title)}
+    >
       <ScrollView style={{ maxHeight: 360 }} contentContainerClassName="gap-4" keyboardShouldPersistTaps="handled">
         {questions.map((q, qi) => (
           <View key={qi} className="gap-2">
-            {!!q.header && q.header !== q.question && <Text className="text-xs font-medium text-muted-foreground">{q.header}</Text>}
+            {!!q.header && q.header !== q.question && (
+              <Text className="text-xs font-medium text-muted-foreground">{q.header}</Text>
+            )}
             <Text className="text-sm leading-5 text-foreground">{q.question}</Text>
             {q.options.map((o) => {
               const on = chosen[qi].includes(o.label)
@@ -123,12 +150,23 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
                   onPress={() => pick(qi, o.label, q.multi)}
                   className={`flex-row items-start gap-3 rounded-xl border px-3 py-2.5 ${on ? 'border-primary bg-primary/10' : 'border-border'}`}
                 >
-                  <View className={`mt-0.5 size-4 items-center justify-center border ${q.multi ? 'rounded-[4px]' : 'rounded-full'} ${on ? 'border-primary bg-primary' : 'border-faint'}`}>
-                    {on && (q.multi ? <Icon sf="checkmark" md="check" size={10} color="primary-foreground" weight="semibold" /> : <View className="size-1.5 rounded-full bg-primary-foreground" />)}
+                  <View
+                    className={`mt-0.5 size-4 items-center justify-center border ${q.multi ? 'rounded-[4px]' : 'rounded-full'} ${on ? 'border-primary bg-primary' : 'border-faint'}`}
+                  >
+                    {on &&
+                      (q.multi ? (
+                        <Icon sf="checkmark" md="check" size={10} color="primary-foreground" weight="semibold" />
+                      ) : (
+                        <View className="size-1.5 rounded-full bg-primary-foreground" />
+                      ))}
                   </View>
                   <View className="flex-1 gap-0.5">
-                    <Text className="text-sm font-medium text-foreground">{o.label === 'Yes' || o.label === 'No' ? t(o.label) : o.label}</Text>
-                    {!!o.description && <Text className="text-xs leading-[18px] text-muted-foreground">{o.description}</Text>}
+                    <Text className="text-sm font-medium text-foreground">
+                      {o.label === 'Yes' || o.label === 'No' ? t(o.label) : o.label}
+                    </Text>
+                    {!!o.description && (
+                      <Text className="text-xs leading-[18px] text-muted-foreground">{o.description}</Text>
+                    )}
                   </View>
                 </Pressable>
               )

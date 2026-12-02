@@ -5,7 +5,20 @@ vi.mock('@/lib/notice', () => ({ notify: () => {} }))
 vi.mock('@/lib/pictures', () => ({ keepPictures: () => {} }))
 
 const store = await import('./store')
-const { OBJECT, useChat, setDraft, draftTyped, insertChips, insertText, pickMention, messageOf, chipsFromNames, addImage, noteCaret, attachmentsOf } = store
+const {
+  OBJECT,
+  useChat,
+  setDraft,
+  draftTyped,
+  insertChips,
+  insertText,
+  pickMention,
+  messageOf,
+  chipsFromNames,
+  addImage,
+  noteCaret,
+  attachmentsOf,
+} = store
 
 const K = 'agent-1'
 const image = (name: string) => ({ name, mime: 'image/png', data: 'AAAA', uri: 'file:///tmp/x.png' })

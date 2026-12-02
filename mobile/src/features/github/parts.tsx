@@ -5,7 +5,15 @@ import { Image } from 'expo-image'
 import { Pressable, Text, View } from 'react-native'
 import { t } from '@/lib/i18n'
 
-export function Segmented<T extends string>({ options, value, onChange }: { options: { value: T; label: string; badge?: React.ReactNode }[]; value: T; onChange: (v: T) => void }) {
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { value: T; label: string; badge?: React.ReactNode }[]
+  value: T
+  onChange: (v: T) => void
+}) {
   return (
     <View className="flex-row rounded-[10px] bg-secondary p-0.5">
       {options.map((o) => {
@@ -15,9 +23,16 @@ export function Segmented<T extends string>({ options, value, onChange }: { opti
             key={o.value}
             onPress={() => onChange(o.value)}
             className={`flex-1 flex-row items-center justify-center gap-1 rounded-lg py-1.5 ${on ? 'bg-card' : 'active:opacity-60'}`}
-            style={on ? { shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } } : undefined}
+            style={
+              on
+                ? { shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } }
+                : undefined
+            }
           >
-            <Text className={`text-[13px] ${on ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground'}`} numberOfLines={1}>
+            <Text
+              className={`text-[13px] ${on ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground'}`}
+              numberOfLines={1}
+            >
               {o.label}
             </Text>
             {o.badge}

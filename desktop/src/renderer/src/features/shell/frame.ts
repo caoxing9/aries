@@ -14,15 +14,7 @@ import { create } from 'zustand'
 import { t } from '@/i18n'
 import { isRunning } from '@aries/core/model'
 import { registerCommands } from '@/lib/registry'
-import {
-  draftAgent,
-  notify,
-  openAgent,
-  openWorkspace,
-  setDraft,
-  showNewWorkspace,
-  useApp,
-} from '@/store/app'
+import { draftAgent, notify, openAgent, openWorkspace, setDraft, showNewWorkspace, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
 import { openReportIssue } from './Feedback'
 
@@ -93,7 +85,7 @@ export interface PromptLink {
 function decode(s: string): string | null {
   try {
     const bytes: number[] = []
-    for (let i = 0; i < s.length; ) {
+    for (let i = 0; i < s.length;) {
       const c = s[i]
       if (c === '%') {
         const hex = s.slice(i + 1, i + 3)
@@ -126,11 +118,13 @@ function encode(s: string): string {
 
 /** The text as a draft takes it: plain lines, no control characters but tabs, at most `MAX_PROMPT_CHARS`. */
 function clean(text: string): string {
-  return [...text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')]
-    // oxlint-disable-next-line no-control-regex -- control characters are what is taken out
-    .filter((c) => !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(c))
-    .slice(0, MAX_PROMPT_CHARS)
-    .join('')
+  return (
+    [...text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')]
+      // oxlint-disable-next-line no-control-regex -- control characters are what is taken out
+      .filter((c) => !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(c))
+      .slice(0, MAX_PROMPT_CHARS)
+      .join('')
+  )
 }
 
 /** Reads `aries://prompt?text=…&workspace=…`; `null` when it is not one or has no text. */
@@ -251,7 +245,10 @@ export function requestQuit(): void {
 
 /** A font setting as typed: the first family of a comma list, without quotes. */
 export function fontName(typed: string): string {
-  return (typed.split(',')[0] ?? '').trim().replace(/^["']|["']$/g, '').trim()
+  return (typed.split(',')[0] ?? '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .trim()
 }
 
 /** The text size as set: within what the layout holds, in half points. */
@@ -295,7 +292,9 @@ export async function fontFamilies(): Promise<{ name: string; fixed: boolean }[]
   try {
     if (query) names = (await query()).map((f) => f.family)
   } catch {}
-  const unique = [...new Set(names.filter((n) => n && !n.startsWith('.')))].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+  const unique = [...new Set(names.filter((n) => n && !n.startsWith('.')))].sort((a, b) =>
+    a.toLowerCase().localeCompare(b.toLowerCase()),
+  )
   return unique.map((name) => ({ name, fixed: looksFixed(name) }))
 }
 
@@ -341,12 +340,15 @@ function start(): void {
 
   applyFonts()
   useSettings.subscribe((s, b) => {
-    if (s.fontFamily !== b.fontFamily || s.monoFontFamily !== b.monoFontFamily || s.fontSize !== b.fontSize) applyFonts()
+    if (s.fontFamily !== b.fontFamily || s.monoFontFamily !== b.monoFontFamily || s.fontSize !== b.fontSize)
+      applyFonts()
   })
 
   // The page's errors, kept.
   window.addEventListener('error', (e) => bridge?.log?.('ERROR', 'page', `${e.message} (${e.filename}:${e.lineno})`))
-  window.addEventListener('unhandledrejection', (e) => bridge?.log?.('ERROR', 'page', `unhandled: ${String((e.reason as Error)?.stack ?? e.reason)}`))
+  window.addEventListener('unhandledrejection', (e) =>
+    bridge?.log?.('ERROR', 'page', `unhandled: ${String((e.reason as Error)?.stack ?? e.reason)}`),
+  )
   useApp.subscribe((s, b) => {
     if (s.conn.status !== b.conn.status) {
       const why = 'error' in s.conn && s.conn.error ? `: ${s.conn.error}` : ''
@@ -357,10 +359,37 @@ function start(): void {
 
 registerCommands([
   { id: 'app.quit', label: 'Quit Aries', group: 'Actions', run: requestQuit },
-  { id: 'text.larger', label: 'Zoom In', group: 'View', keywords: ['text', 'font', 'bigger'], shortcut: '⌘+', run: textSize(1) },
-  { id: 'text.smaller', label: 'Zoom Out', group: 'View', keywords: ['text', 'font', 'smaller'], shortcut: '⌘-', run: textSize(-1) },
-  { id: 'text.reset', label: 'Actual Size', group: 'View', keywords: ['text', 'font', 'zoom'], shortcut: '⌘0', run: textSize(null) },
-  { id: 'feedback.open', label: 'Report an issue', group: 'Help', keywords: ['bug', 'feedback', 'issue'], run: openReportIssue },
+  {
+    id: 'text.larger',
+    label: 'Zoom In',
+    group: 'View',
+    keywords: ['text', 'font', 'bigger'],
+    shortcut: '⌘+',
+    run: textSize(1),
+  },
+  {
+    id: 'text.smaller',
+    label: 'Zoom Out',
+    group: 'View',
+    keywords: ['text', 'font', 'smaller'],
+    shortcut: '⌘-',
+    run: textSize(-1),
+  },
+  {
+    id: 'text.reset',
+    label: 'Actual Size',
+    group: 'View',
+    keywords: ['text', 'font', 'zoom'],
+    shortcut: '⌘0',
+    run: textSize(null),
+  },
+  {
+    id: 'feedback.open',
+    label: 'Report an issue',
+    group: 'Help',
+    keywords: ['bug', 'feedback', 'issue'],
+    run: openReportIssue,
+  },
   {
     id: 'prompt.copyLink',
     label: 'Copy prompt link',
@@ -372,4 +401,3 @@ registerCommands([
 ])
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') start()
-

@@ -27,7 +27,8 @@ export class UsageUnavailable extends Error {}
 export async function hostUsage(): Promise<Report | null> {
   const s = session()
   const host = currentHost()
-  if (!s || !host || !parsePairingLink(host.url)) throw new UsageUnavailable('Session statistics come from Aries on the computer')
+  if (!s || !host || !parsePairingLink(host.url))
+    throw new UsageUnavailable('Session statistics come from Aries on the computer')
   const reply = await s.client.ask({ type: 'aries_usage_request' }, 'aries_usage', () => true, 60_000)
   return reportFromJson(reply.report)
 }
@@ -57,6 +58,10 @@ export async function resetCredits(): Promise<ResetCredits[]> {
  * Resolves the outcome: `reset`, `nothing_to_reset`, `already_redeemed`, `no_credit`…
  */
 export async function spendResetCredit(provider: string, requestId: string, creditId?: string): Promise<string> {
-  const payload = await client().request('provider.credits.use.request', { input: { provider, requestId, ...(creditId ? { creditId } : {}) } }, 120_000)
+  const payload = await client().request(
+    'provider.credits.use.request',
+    { input: { provider, requestId, ...(creditId ? { creditId } : {}) } },
+    120_000,
+  )
   return typeof payload.outcome === 'string' ? payload.outcome : ''
 }

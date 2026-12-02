@@ -3,8 +3,25 @@ import { branchChoices, checksSummary, gitStatusOf, prIsOpen, prTone, pullReques
 
 describe('gitStatusOf', () => {
   it('reads the service status', () => {
-    const s = gitStatusOf({ isGit: true, currentBranch: 'feat', isDirty: true, hasRemote: true, baseRef: 'origin/main', aheadOfOrigin: 2, behindOfOrigin: 0 })
-    expect(s).toEqual({ isGit: true, branch: 'feat', dirty: true, baseRef: 'origin/main', ahead: 2, behind: 0, tracking: true, hasRemote: true })
+    const s = gitStatusOf({
+      isGit: true,
+      currentBranch: 'feat',
+      isDirty: true,
+      hasRemote: true,
+      baseRef: 'origin/main',
+      aheadOfOrigin: 2,
+      behindOfOrigin: 0,
+    })
+    expect(s).toEqual({
+      isGit: true,
+      branch: 'feat',
+      dirty: true,
+      baseRef: 'origin/main',
+      ahead: 2,
+      behind: 0,
+      tracking: true,
+      hasRemote: true,
+    })
   })
   it('knows a branch with no upstream', () => {
     const s = gitStatusOf({ isGit: true, currentBranch: 'main', isDirty: false, hasRemote: false })
@@ -12,7 +29,11 @@ describe('gitStatusOf', () => {
     expect(s.ahead).toBe(0)
   })
   it('reads the nested ahead / behind', () => {
-    expect(gitStatusOf({ isGit: true, aheadBehind: { ahead: 1, behind: 4 } })).toMatchObject({ ahead: 1, behind: 4, tracking: true })
+    expect(gitStatusOf({ isGit: true, aheadBehind: { ahead: 1, behind: 4 } })).toMatchObject({
+      ahead: 1,
+      behind: 4,
+      tracking: true,
+    })
   })
 })
 
@@ -57,7 +78,11 @@ describe('pullRequestOf', () => {
 
 describe('branchChoices', () => {
   it('offers local branches and remote ones with no local twin', () => {
-    expect(branchChoices(['main', 'feat', 'origin', 'origin/HEAD', 'origin/main', 'origin/other'])).toEqual(['main', 'feat', 'origin/other'])
+    expect(branchChoices(['main', 'feat', 'origin', 'origin/HEAD', 'origin/main', 'origin/other'])).toEqual([
+      'main',
+      'feat',
+      'origin/other',
+    ])
   })
 })
 

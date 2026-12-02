@@ -46,14 +46,23 @@ try {
   await page.getByText('proj-a').first().waitFor()
 
   // The chrome.
-  check(await page.evaluate(() => document.documentElement.classList.contains('vibrant')), 'the page is translucent on macOS')
+  check(
+    await page.evaluate(() => document.documentElement.classList.contains('vibrant')),
+    'the page is translucent on macOS',
+  )
   const menu = await main(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label))
-  check(['File', 'Edit', 'View', 'Window', 'Help'].every((l) => menu.includes(l)), `menu bar: ${menu.join(', ')}`)
+  check(
+    ['File', 'Edit', 'View', 'Window', 'Help'].every((l) => menu.includes(l)),
+    `menu bar: ${menu.join(', ')}`,
+  )
   const controls = page.getByTestId('titlebar-controls')
   const lights = await main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getWindowButtonPosition?.())
   check(!lights || (lights.x === 10 && lights.y === 14), `traffic lights at ${JSON.stringify(lights)}`)
   const box = await controls.boundingBox()
-  check(box && box.x >= 76 && box.y < 16, `the sidebar toggle at the sidebar's edge, clear of the traffic lights, at ${box?.x},${box?.y}`)
+  check(
+    box && box.x >= 76 && box.y < 16,
+    `the sidebar toggle at the sidebar's edge, clear of the traffic lights, at ${box?.x},${box?.y}`,
+  )
   await t.shot('shell-1-home')
   await nativeShot('shell-1-native')
 
@@ -78,13 +87,19 @@ try {
 
   // Back returns to the conversation; forward to the new workspace view (⌘[ and ⌘]: there are no buttons for them).
   await send('menu', 'navigate.back')
-  await page.getByRole('button', { name: /^Allow$/ }).first().waitFor({ timeout: 10_000 })
+  await page
+    .getByRole('button', { name: /^Allow$/ })
+    .first()
+    .waitFor({ timeout: 10_000 })
   check(true, 'Back returns to the conversation')
   await send('menu', 'navigate.forward')
   await page.getByPlaceholder('What should the agent do?').waitFor()
   check(true, 'Forward goes to the new workspace view again')
   await send('menu', 'navigate.back')
-  await page.getByRole('button', { name: /^Allow$/ }).first().waitFor({ timeout: 10_000 })
+  await page
+    .getByRole('button', { name: /^Allow$/ })
+    .first()
+    .waitFor({ timeout: 10_000 })
   check(true, 'View › Back from the menu')
   await send('menu', 'workspace.new')
   await page.getByPlaceholder('What should the agent do?').waitFor()
@@ -157,7 +172,10 @@ try {
   // Diagnostics.
   const text = await page.evaluate(() => window.aries.diagnostics())
   const token = readFileSync(join(t.serviceHome, 'local-credential'), 'utf8').trim()
-  check(/^Service \d+\.\d+\.\d+$/m.test(text) && text.includes('service.log'), 'diagnostics name the service and its log')
+  check(
+    /^Service \d+\.\d+\.\d+$/m.test(text) && text.includes('service.log'),
+    'diagnostics name the service and its log',
+  )
   check(!text.includes(token), 'diagnostics leave the credential out')
 
   if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)

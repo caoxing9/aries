@@ -56,7 +56,11 @@ group('cadence', () => {
 
   it('sends an interval or cron with the zone', () => {
     expect(cadenceJson('every:60000')).toEqual({ type: 'every', everyMs: 60000 })
-    expect(cadenceJson('0 9 * * *', 'Asia/Shanghai')).toEqual({ type: 'cron', expression: '0 9 * * *', timezone: 'Asia/Shanghai' })
+    expect(cadenceJson('0 9 * * *', 'Asia/Shanghai')).toEqual({
+      type: 'cron',
+      expression: '0 9 * * *',
+      timezone: 'Asia/Shanghai',
+    })
     expect(valid('0 9 * * 1-5')).toBe(true)
     expect(valid('0 9 * *')).toBe(false)
     expect(valid('every:1000')).toBe(false)

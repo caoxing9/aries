@@ -39,13 +39,27 @@ function specOf(key: string, byId: Map<string, Attachment>): ChipSpec {
   const chip = chipOf(key)
   if (chip?.kind === 'mention') {
     const tail = chip.path.replace(/\/+$/, '').split('/').pop() || chip.path
-    return { key, label: chipName(chip.dir ? `${tail}/` : tail), icon: chip.dir ? 'folder' : 'file', mention: true, mono: true, copy: `@${chip.path}` }
+    return {
+      key,
+      label: chipName(chip.dir ? `${tail}/` : tail),
+      icon: chip.dir ? 'folder' : 'file',
+      mention: true,
+      mono: true,
+      copy: `@${chip.path}`,
+    }
   }
   const a = chip ? byId.get(chip.id) : undefined
   if (!a) return { key, label: '…', icon: 'file', copy: '' }
   const copy = `[${bracketName(a.name)}]`
   if (a.kind === 'image') return { key, label: chipName(a.name), icon: 'image', thumb: thumbOf(a), copy }
-  return { key, label: chipName(a.name), icon: 'file', dim: a.status === 'uploading', failed: a.status === 'failed', copy }
+  return {
+    key,
+    label: chipName(a.name),
+    icon: 'file',
+    dim: a.status === 'uploading',
+    failed: a.status === 'failed',
+    copy,
+  }
 }
 
 export interface ChipInputRef {
@@ -113,7 +127,14 @@ export const ChipInput = forwardRef<
         onCaret?.(e.nativeEvent.end)
       }}
       onHeight={(e) => setHeight(e.nativeEvent.height)}
-      onPasteImage={(e) => addImage(chatKey, { name: e.nativeEvent.name, mime: e.nativeEvent.mime, data: e.nativeEvent.data, uri: e.nativeEvent.uri })}
+      onPasteImage={(e) =>
+        addImage(chatKey, {
+          name: e.nativeEvent.name,
+          mime: e.nativeEvent.mime,
+          data: e.nativeEvent.data,
+          uri: e.nativeEvent.uri,
+        })
+      }
     />
   )
 })

@@ -72,7 +72,11 @@ function Tile({ label, value, note }: { label: string; value: string; note?: str
 function TotalsGrid({ totals }: { totals: Totals }) {
   const k = totals.tokens
   const tiles: [string, string, string?][] = [
-    [t('Est. cost'), dollars(totals.cost), totals.unpriced > 0 ? tf('{} tokens unpriced', compact(totals.unpriced)) : undefined],
+    [
+      t('Est. cost'),
+      dollars(totals.cost),
+      totals.unpriced > 0 ? tf('{} tokens unpriced', compact(totals.unpriced)) : undefined,
+    ],
     [t('Cache hit rate'), hitRate(k), tf('{} responses', totals.responses)],
     [t('Input'), compact(k.input)],
     [t('Output'), compact(k.output)],
@@ -122,7 +126,10 @@ function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
               accessibilityLabel={`${dayLabel(dayOf(i))} · ${compact(v)}`}
               hitSlop={{ top: 8, bottom: 8 }}
             >
-              <View className={`w-full rounded-t-[3px] ${i === at ? 'bg-primary' : 'bg-primary/45'}`} style={{ height: `${(v / max) * 100}%`, minHeight: v > 0 ? 2 : 0 }} />
+              <View
+                className={`w-full rounded-t-[3px] ${i === at ? 'bg-primary' : 'bg-primary/45'}`}
+                style={{ height: `${(v / max) * 100}%`, minHeight: v > 0 ? 2 : 0 }}
+              />
             </Pressable>
           )
         })}
@@ -154,7 +161,9 @@ function ModelsCard({ stats }: { stats: Stats }) {
                   {tf('{} in · {} out · {} cached', compact(k.input), compact(k.output), hitRate(k))}
                 </Text>
               </View>
-              <Text className={`font-mono text-sm ${m.priced ? 'text-foreground' : 'text-muted-foreground'}`}>{m.priced ? dollars(m.totals.cost) : t('unpriced')}</Text>
+              <Text className={`font-mono text-sm ${m.priced ? 'text-foreground' : 'text-muted-foreground'}`}>
+                {m.priced ? dollars(m.totals.cost) : t('unpriced')}
+              </Text>
             </View>
           </View>
         )
@@ -171,7 +180,10 @@ export function HistorySection() {
   const stats = report?.[range]
   return (
     <View className="mb-8 gap-3">
-      <SectionTitle title={t("The computer's sessions")} trailing={reading && report ? <WorkingMark size={16} /> : undefined} />
+      <SectionTitle
+        title={t("The computer's sessions")}
+        trailing={reading && report ? <WorkingMark size={16} /> : undefined}
+      />
       <View className="mx-4">
         <Segmented<Range>
           value={range}
@@ -183,7 +195,13 @@ export function HistorySection() {
           ]}
         />
       </View>
-      {!report && unavailable && <Muted>{t('Session statistics come from Aries on the computer: pair with it there (not with the service alone) to see them')}</Muted>}
+      {!report && unavailable && (
+        <Muted>
+          {t(
+            'Session statistics come from Aries on the computer: pair with it there (not with the service alone) to see them',
+          )}
+        </Muted>
+      )}
       {!report && !unavailable && reading && <Placeholder height={220} />}
       {!report && !unavailable && !reading && <Muted>{t('No session logs found')}</Muted>}
       {report && stats && (
@@ -192,7 +210,9 @@ export function HistorySection() {
           {range !== 'today' && <DaysChart key={range} stats={stats} lastDay={report.lastDay} />}
           <ModelsCard stats={stats} />
           <Text className="px-5 text-[11px] leading-4 text-faint">
-            {t('Cost is an estimate at API list prices, not your subscription bill. Models without a known price are left out of it')}
+            {t(
+              'Cost is an estimate at API list prices, not your subscription bill. Models without a known price are left out of it',
+            )}
           </Text>
         </>
       )}
@@ -204,7 +224,17 @@ export function HistorySection() {
 // Plan limits
 
 /** The window's readings over its span, drawn as a line of short segments. */
-function Trend({ points, resets, length, tone }: { points: Point[]; resets: number | null; length: number | null; tone: string }) {
+function Trend({
+  points,
+  resets,
+  length,
+  tone,
+}: {
+  points: Point[]
+  resets: number | null
+  length: number | null
+  tone: string
+}) {
   const [width, setWidth] = useState(0)
   const H = 36
   const first = points[0]?.at ?? 0
@@ -214,7 +244,13 @@ function Trend({ points, resets, length, tone }: { points: Point[]; resets: numb
   const x = (at: number) => ((at - start) / (end - start)) * width
   const y = (pct: number) => H - (Math.max(0, Math.min(100, pct)) / 100) * H
   return (
-    <View className="border-b border-border" style={{ height: H }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} accessibilityLabel={t('Use over this window')} accessibilityRole="image">
+    <View
+      className="border-b border-border"
+      style={{ height: H }}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      accessibilityLabel={t('Use over this window')}
+      accessibilityRole="image"
+    >
       {width > 0 &&
         points.slice(1).map((p, i) => {
           const a = points[i]
@@ -225,7 +261,12 @@ function Trend({ points, resets, length, tone }: { points: Point[]; resets: numb
             <View
               key={i}
               className={`absolute h-[1.5px] rounded-full ${tone}`}
-              style={{ width: len, left: (x1 + x2) / 2 - len / 2, top: (y1 + y2) / 2 - 0.75, transform: [{ rotate: `${angle}rad` }] }}
+              style={{
+                width: len,
+                left: (x1 + x2) / 2 - len / 2,
+                top: (y1 + y2) / 2 - 0.75,
+                transform: [{ rotate: `${angle}rad` }],
+              }}
             />
           )
         })}
@@ -245,16 +286,29 @@ function WindowRow({ w, points }: { w: UsageWindow; points: Point[] }) {
     <View className="gap-1.5">
       <View className="flex-row items-baseline gap-2">
         <Text className="flex-1 text-sm text-foreground">{w.label}</Text>
-        {w.used !== undefined && <Text className="font-mono text-xs text-muted-foreground">{tf('{}% left', Math.round(100 - used))}</Text>}
+        {w.used !== undefined && (
+          <Text className="font-mono text-xs text-muted-foreground">{tf('{}% left', Math.round(100 - used))}</Text>
+        )}
       </View>
-      <View className="h-1.5 overflow-hidden rounded-full bg-secondary" accessibilityRole="progressbar" accessibilityLabel={w.label} accessibilityValue={{ min: 0, max: 100, now: Math.round(used) }}>
+      <View
+        className="h-1.5 overflow-hidden rounded-full bg-secondary"
+        accessibilityRole="progressbar"
+        accessibilityLabel={w.label}
+        accessibilityValue={{ min: 0, max: 100, now: Math.round(used) }}
+      >
         <View className={`h-full rounded-full ${tone}`} style={{ width: `${used}%` }} />
       </View>
       {current.length >= 2 && <Trend points={current} resets={resets} length={length} tone={tone} />}
       {(resets !== null || runsOut !== null) && (
         <View className="flex-row flex-wrap gap-x-2">
-          {resets !== null && <Text className="flex-1 text-[11px] text-faint">{tf('Resets {}', timeLabel(resets))}</Text>}
-          {runsOut !== null && <Text className="text-[11px] font-medium text-warning">{tf('At this pace, used up around {}', timeLabel(runsOut))}</Text>}
+          {resets !== null && (
+            <Text className="flex-1 text-[11px] text-faint">{tf('Resets {}', timeLabel(resets))}</Text>
+          )}
+          {runsOut !== null && (
+            <Text className="text-[11px] font-medium text-warning">
+              {tf('At this pace, used up around {}', timeLabel(runsOut))}
+            </Text>
+          )}
         </View>
       )}
     </View>
@@ -278,7 +332,11 @@ function ResetLine({ title, note, action }: { title: string; note?: string; acti
 
 function SmallButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" className="rounded-full bg-secondary px-3 py-1.5 active:opacity-60">
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      className="rounded-full bg-secondary px-3 py-1.5 active:opacity-60"
+    >
       <Text className="text-sm font-medium text-primary">{label}</Text>
     </Pressable>
   )
@@ -289,7 +347,8 @@ function confirmReset(provider: string, option: ResetOption): void {
   const name = providerName(provider)
   Alert.alert(
     t('Use a reset credit?'),
-    (option.description ? `${option.description}\n\n` : '') + tf('This uses 1 of your {} {} reset credits ({}). It cannot be undone.', option.count, name, option.label),
+    (option.description ? `${option.description}\n\n` : '') +
+      tf('This uses 1 of your {} {} reset credits ({}). It cannot be undone.', option.count, name, option.label),
     [
       { text: t('Cancel'), style: 'cancel' },
       { text: t('Use credit'), onPress: () => void spendReset(provider, option.creditId) },
@@ -325,7 +384,13 @@ function ProviderCard({ usage }: { usage: ProviderUsage }) {
                   key={`${o.creditId ?? ''}${o.kind}${o.label}`}
                   title={`${o.label} × ${o.count}`}
                   note={expires !== null ? tf('expires {}', timeLabel(expires)) : undefined}
-                  action={busy ? <ActivityIndicator size="small" /> : <SmallButton label={t('Use')} onPress={() => confirmReset(usage.id, o)} />}
+                  action={
+                    busy ? (
+                      <ActivityIndicator size="small" />
+                    ) : (
+                      <SmallButton label={t('Use')} onPress={() => confirmReset(usage.id, o)} />
+                    )
+                  }
                 />
               )
             })}
@@ -337,7 +402,12 @@ function ProviderCard({ usage }: { usage: ProviderUsage }) {
           <ResetLine
             title={t('Limit resets')}
             note={t('Claude Code shows how many are left and asks before using one')}
-            action={<SmallButton label={t('Open')} onPress={() => notify('Run “claude /limit-reset” in a terminal on the computer')} />}
+            action={
+              <SmallButton
+                label={t('Open')}
+                onPress={() => notify('Run “claude /limit-reset” in a terminal on the computer')}
+              />
+            }
           />
         </View>
       )}

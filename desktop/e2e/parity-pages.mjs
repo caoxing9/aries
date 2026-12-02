@@ -85,7 +85,9 @@ async function run(lang) {
     await shot('theme-menu')
     await page.getByRole('menuitem', { name: tr('Midnight') }).click()
     await page.waitForTimeout(300)
-    const accent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--primary').trim())
+    const accent = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--primary').trim(),
+    )
     assert.equal(accent, '#3b82f6', `the theme's accent, not ${accent}`)
     await shot('theme-midnight')
     await main.getByRole('button', { name: tr('Color theme') }).click()
@@ -98,10 +100,16 @@ async function run(lang) {
     // The language picker switches the page.
     const other = zh ? 'English' : '中文'
     await main.getByRole('tab', { name: other }).click()
-    await main.getByText(zh ? 'Language' : '语言', { exact: true }).first().waitFor()
+    await main
+      .getByText(zh ? 'Language' : '语言', { exact: true })
+      .first()
+      .waitFor()
     await shot('language-switched')
     await main.getByRole('tab', { name: zh ? '中文' : 'English' }).click()
-    await main.getByText(zh ? '语言' : 'Language', { exact: true }).first().waitFor()
+    await main
+      .getByText(zh ? '语言' : 'Language', { exact: true })
+      .first()
+      .waitFor()
 
     // Agents & models
     await tab('Agents & models')

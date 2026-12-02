@@ -20,7 +20,9 @@ let timer: ReturnType<typeof setTimeout> | undefined
 /** Says `message` (English; translated here) for a few seconds; with `action`, a button on it, and longer. */
 export function notify(message: string, tone: Notice['tone'] = 'info', action?: Notice['action']): void {
   clearTimeout(timer)
-  useNotice.setState({ notice: { id: ++next, message: tn(message), tone, action: action && { label: tn(action.label), run: action.run } } })
+  useNotice.setState({
+    notice: { id: ++next, message: tn(message), tone, action: action && { label: tn(action.label), run: action.run } },
+  })
   timer = setTimeout(dismiss, action ? 6000 : tone === 'error' ? 5000 : 2500)
 }
 

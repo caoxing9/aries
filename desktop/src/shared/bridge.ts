@@ -81,7 +81,11 @@ export interface AppInfo {
 }
 
 /** How an agent's CLI was installed, by where its binary is (`src/main/settings.ts`). */
-export type CliInstall = { kind: 'claude-native' } | { kind: 'brew-cask'; name: string } | { kind: 'brew-formula'; name: string } | { kind: 'npm'; name: string }
+export type CliInstall =
+  | { kind: 'claude-native' }
+  | { kind: 'brew-cask'; name: string }
+  | { kind: 'brew-formula'; name: string }
+  | { kind: 'npm'; name: string }
 
 /** What Settings asks of the main process. */
 export interface SettingsBridge {
@@ -108,7 +112,11 @@ export interface SettingsBridge {
   /** Claude Code's or Codex's own installer. */
   installAgent(provider: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** The config patch that points the service at a CLI it does not find (`unavailable`), or follows a desktop app's CLI; `null`: nothing to change. */
-  cliPatch(provider: string, unavailable: boolean, command: unknown): Promise<{ patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null>
+  cliPatch(
+    provider: string,
+    unavailable: boolean,
+    command: unknown,
+  ): Promise<{ patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null>
 }
 
 export interface AriesBridge {
@@ -143,7 +151,11 @@ export interface AriesBridge {
   /** A line in the app's own log (`~/.aries/aries.log`). */
   log(level: 'INFO' | 'WARN' | 'ERROR', target: string, message: string): void
   /** Files an issue through Aries's relay, no GitHub account needed: its page, or why not. */
-  fileIssue(report: { title: string; body: string; label: string }): Promise<{ ok: true; url: string } | { ok: false; reason: string }>
+  fileIssue(report: {
+    title: string
+    body: string
+    label: string
+  }): Promise<{ ok: true; url: string } | { ok: false; reason: string }>
   /** Quits the app. */
   quit(): void
   windowState(): Promise<WindowState>
@@ -211,7 +223,9 @@ export interface AriesBridge {
     keep(messageId: string, text: string, pictures: string[]): Promise<void>
   }
   /** The size and time of each conversation's record in its agent's folder (`null`: not found). */
-  followStamps(list: { provider: string; cwd: string; session: string }[]): Promise<({ size: number; modified: number } | null)[]>
+  followStamps(
+    list: { provider: string; cwd: string; session: string }[],
+  ): Promise<({ size: number; modified: number } | null)[]>
 }
 
 export interface UsageBridge {

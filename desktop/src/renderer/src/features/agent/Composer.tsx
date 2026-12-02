@@ -97,7 +97,13 @@ export function Composer({
   }
 
   // What the editor's keys call, read fresh each time.
-  const latest = useRef({ submit: () => {}, submitOther: () => {}, escape: (): boolean => false, menu: suggest.menu, take: (): boolean => false })
+  const latest = useRef({
+    submit: () => {},
+    submitOther: () => {},
+    escape: (): boolean => false,
+    menu: suggest.menu,
+    take: (): boolean => false,
+  })
   latest.current = {
     submit: () => {
       const o = message()
@@ -124,7 +130,10 @@ export function Composer({
 
   // The editor, made once; each key's state swapped in.
   useLayoutEffect(() => {
-    const view = new EditorView({ parent: host.current ?? undefined, state: session(key, () => useApp.getState().drafts[key] ?? '') })
+    const view = new EditorView({
+      parent: host.current ?? undefined,
+      state: session(key, () => useApp.getState().drafts[key] ?? ''),
+    })
     viewRef.current = view
     return () => {
       view.destroy()
@@ -187,7 +196,10 @@ export function Composer({
       {suggest.panel}
       <div
         data-testid="composer-card"
-        className={cn('rounded-(--composer-radius) border bg-card px-2 py-2 shadow-sm transition-colors', dropping ? 'border-primary' : 'border-border')}
+        className={cn(
+          'rounded-(--composer-radius) border bg-card px-2 py-2 shadow-sm transition-colors',
+          dropping ? 'border-primary' : 'border-border',
+        )}
         // A press on the card that nothing else takes is a press on the text.
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest('button, .cm-content, input')) return
@@ -219,7 +231,10 @@ export function Composer({
             }}
           />
           <div className="relative mx-1 flex min-h-7 min-w-0 flex-1 flex-col justify-center">
-            <div ref={host} className={cn('composer-editor selectable text-[14px] text-foreground', offered && 'pr-11')} />
+            <div
+              ref={host}
+              className={cn('composer-editor selectable text-[14px] text-foreground', offered && 'pr-11')}
+            />
             {offered && (
               <button
                 type="button"
@@ -279,8 +294,16 @@ export function ComposerHint({ message, error = false }: { message?: string | nu
   if (!message) return null
   return (
     <div className="flex items-center gap-1.5 px-2 pt-1" data-testid="composer-hint">
-      {error ? <CircleAlert className="size-3.5 shrink-0 text-destructive" /> : <Info className="size-3.5 shrink-0 text-muted-foreground/70" />}
-      <span className={cn('selectable min-w-0 shrink text-[13px]', error ? 'text-destructive' : 'text-muted-foreground')}>{message}</span>
+      {error ? (
+        <CircleAlert className="size-3.5 shrink-0 text-destructive" />
+      ) : (
+        <Info className="size-3.5 shrink-0 text-muted-foreground/70" />
+      )}
+      <span
+        className={cn('selectable min-w-0 shrink text-[13px]', error ? 'text-destructive' : 'text-muted-foreground')}
+      >
+        {message}
+      </span>
     </div>
   )
 }

@@ -23,7 +23,13 @@ const step = async (name, fn) => {
 async function until(locator, timeout = 90_000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
-    if (await locator.first().isVisible().catch(() => false)) return
+    if (
+      await locator
+        .first()
+        .isVisible()
+        .catch(() => false)
+    )
+      return
     const allow = page.getByRole('button', { name: /^Allow$/ }).first()
     if (await allow.isVisible().catch(() => false)) await allow.click().catch(() => {})
     await page.waitForTimeout(250)
@@ -35,13 +41,22 @@ async function until(locator, timeout = 90_000) {
 async function idle(timeout = 90_000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
-    const stop = await page.getByRole('button', { name: 'Stop', exact: true }).isVisible().catch(() => false)
-    const working = await page.getByText('Working…').isVisible().catch(() => false)
+    const stop = await page
+      .getByRole('button', { name: 'Stop', exact: true })
+      .isVisible()
+      .catch(() => false)
+    const working = await page
+      .getByText('Working…')
+      .isVisible()
+      .catch(() => false)
     const allow = page.getByRole('button', { name: /^Allow$/ }).first()
     if (await allow.isVisible().catch(() => false)) await allow.click().catch(() => {})
     if (!stop && !working) {
       await page.waitForTimeout(600)
-      const again = await page.getByRole('button', { name: 'Stop', exact: true }).isVisible().catch(() => false)
+      const again = await page
+        .getByRole('button', { name: 'Stop', exact: true })
+        .isVisible()
+        .catch(() => false)
       if (!again) return
     }
     await page.waitForTimeout(300)
@@ -104,12 +119,24 @@ try {
     await shot('sub-agent-running')
     await idle()
     // The turn's work, one line once done: opened, the sub-agent's call opens to its conversation.
-    await page.getByRole('button', { name: /ran 1 agent/i }).first().click()
-    await page.getByRole('button', { name: /Subagent\s*Survey the folder/ }).first().click()
+    await page
+      .getByRole('button', { name: /ran 1 agent/i })
+      .first()
+      .click()
+    await page
+      .getByRole('button', { name: /Subagent\s*Survey the folder/ })
+      .first()
+      .click()
     await page.getByRole('button', { name: /Open conversation/ }).click()
-    await page.locator('[data-testid=subagent-view]').getByText(/README\.md is the only file/).waitFor({ timeout: 30_000 })
+    await page
+      .locator('[data-testid=subagent-view]')
+      .getByText(/README\.md is the only file/)
+      .waitFor({ timeout: 30_000 })
     await shot('sub-agent-view')
-    await page.locator('main').getByRole('button', { name: /^Back$/ }).click()
+    await page
+      .locator('main')
+      .getByRole('button', { name: /^Back$/ })
+      .click()
     await composer().waitFor()
   })
 
@@ -118,7 +145,10 @@ try {
     await box.click()
     await box.fill('/')
     await page.locator('[data-testid=suggest]').waitFor()
-    await page.getByText('Loading commands…').waitFor({ state: 'detached', timeout: 60_000 }).catch(() => {})
+    await page
+      .getByText('Loading commands…')
+      .waitFor({ state: 'detached', timeout: 60_000 })
+      .catch(() => {})
     await shot('slash-commands')
     await box.pressSequentially('comp')
     await page.waitForTimeout(150)
@@ -147,7 +177,11 @@ try {
     await page
       .locator('[data-testid=attach-input]')
       .first()
-      .setInputFiles({ name: 'requirements.txt', mimeType: 'text/plain', buffer: Buffer.from('react\nzustand\n'.repeat(200)) })
+      .setInputFiles({
+        name: 'requirements.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('react\nzustand\n'.repeat(200)),
+      })
     // Its chip in the text, dimmed until the upload is done.
     await page.locator('.cm-chip-attachment').filter({ hasText: 'requirements.txt' }).waitFor()
     await page.locator('.cm-chip-uploading').waitFor({ state: 'detached', timeout: 15_000 })
@@ -218,10 +252,16 @@ try {
     await shot('find')
     await find.press('Escape')
     // The turns' rail down the left: a tick per message, its card under the pointer.
-    await page.getByTestId('turn-rail').getByRole('button', { name: /Delegate a survey/ }).hover()
+    await page
+      .getByTestId('turn-rail')
+      .getByRole('button', { name: /Delegate a survey/ })
+      .hover()
     await page.waitForTimeout(300)
     await shot('outline')
-    await page.getByTestId('turn-rail').getByRole('button', { name: /Delegate a survey/ }).click()
+    await page
+      .getByTestId('turn-rail')
+      .getByRole('button', { name: /Delegate a survey/ })
+      .click()
     await page.waitForTimeout(700)
     await page.mouse.move(400, 400)
   })
@@ -255,7 +295,10 @@ try {
     await shot('rewind-menu')
     await page.getByRole('menuitem', { name: /Conversation only/ }).click()
     await page.getByText('Rewound').first().waitFor({ timeout: 60_000 })
-    await page.locator('[data-prompt]').filter({ hasText: 'Run the watcher' }).waitFor({ state: 'detached', timeout: 30_000 })
+    await page
+      .locator('[data-prompt]')
+      .filter({ hasText: 'Run the watcher' })
+      .waitFor({ state: 'detached', timeout: 30_000 })
     // Edit: the message back in the composer, the conversation before it.
     const story = page.locator('[data-prompt]').filter({ hasText: 'long story' }).last()
     await story.locator('.selectable').first().hover()
@@ -266,7 +309,11 @@ try {
       { timeout: 60_000 },
     )
     // Its picture back too, a chip beside its words (the words were lost to it before).
-    await page.waitForFunction(() => document.querySelector('[role=textbox][aria-label="Message"]')?.querySelector('img') !== null, null, { timeout: 10_000 })
+    await page.waitForFunction(
+      () => document.querySelector('[role=textbox][aria-label="Message"]')?.querySelector('img') !== null,
+      null,
+      { timeout: 10_000 },
+    )
     await shot('edit-from-here')
     await composer().fill('')
     // Fork: a new conversation that has this one to read.
@@ -279,7 +326,10 @@ try {
 
   await step('in the dark', async () => {
     await page.emulateMedia({ colorScheme: 'dark' })
-    await page.getByRole('button', { name: /^Delegate a survey/ }).first().click()
+    await page
+      .getByRole('button', { name: /^Delegate a survey/ })
+      .first()
+      .click()
     await composer().waitFor()
     await composer().fill('/')
     await page.locator('[data-testid=suggest]').waitFor()

@@ -32,7 +32,10 @@ async function pass(lang) {
   const sidebar = page.getByTestId('sidebar')
   try {
     // A flat stand-in for the window's material (macOS draws it behind the page).
-    await page.addStyleTag({ content: 'html.vibrant body{background:#f3f1ea}@media (prefers-color-scheme: dark){html.vibrant body{background:#1f1e1d}}' })
+    await page.addStyleTag({
+      content:
+        'html.vibrant body{background:#f3f1ea}@media (prefers-color-scheme: dark){html.vibrant body{background:#1f1e1d}}',
+    })
     const seeded = await seedFrame(t.request, t.home)
 
     // Home: the new conversation opens by itself once the lists are known.
@@ -41,22 +44,45 @@ async function pass(lang) {
       .waitFor()
       .catch(async (error) => {
         const where = await page.evaluate(() => document.querySelector('main')?.innerText.slice(0, 200))
-        throw new Error(`the new workspace screen did not open; the main surface shows: ${JSON.stringify(where)}\n${error.message}`)
+        throw new Error(
+          `the new workspace screen did not open; the main surface shows: ${JSON.stringify(where)}\n${error.message}`,
+        )
       })
     await sidebar.getByText('Create the invoice notes').waitFor()
     await page.waitForTimeout(600)
     await shot('01-start')
     check(await page.getByTestId('start-projects').isVisible(), 'the new workspace screen opened by itself')
     check((await sidebar.getByText(T('Pinned', '已置顶')).count()) === 1, 'the pinned section')
-    check((await sidebar.getByTestId('conversation-row').count()) === 2, "proj-a's folder shows its two conversations as rows")
-    check(await sidebar.locator('[data-status="needs-you"]').first().isVisible(), 'the conversation waiting for a permission has its hand')
-    check((await sidebar.getByText('notes', { exact: true }).count()) === 1, 'a project with nothing in it shows its row alone')
-    for (const label of [T('Settings', '设置'), T('Usage', '用量'), T('History', '历史'), T('More', '更多'), T('New', '新建')]) {
-      check((await sidebar.getByRole('button', { name: label, exact: true }).count()) >= 1, `the sidebar has "${label}"`)
+    check(
+      (await sidebar.getByTestId('conversation-row').count()) === 2,
+      "proj-a's folder shows its two conversations as rows",
+    )
+    check(
+      await sidebar.locator('[data-status="needs-you"]').first().isVisible(),
+      'the conversation waiting for a permission has its hand',
+    )
+    check(
+      (await sidebar.getByText('notes', { exact: true }).count()) === 1,
+      'a project with nothing in it shows its row alone',
+    )
+    for (const label of [
+      T('Settings', '设置'),
+      T('Usage', '用量'),
+      T('History', '历史'),
+      T('More', '更多'),
+      T('New', '新建'),
+    ]) {
+      check(
+        (await sidebar.getByRole('button', { name: label, exact: true }).count()) >= 1,
+        `the sidebar has "${label}"`,
+      )
     }
 
     // The foot's "…".
-    await page.getByTestId('sidebar-footer').getByRole('button', { name: T('More', '更多') }).click()
+    await page
+      .getByTestId('sidebar-footer')
+      .getByRole('button', { name: T('More', '更多') })
+      .click()
     await page.getByRole('menuitem', { name: T('Feedback', '反馈') }).waitFor()
     await shot('02-more-menu')
     await page.keyboard.press('Escape')
@@ -85,9 +111,15 @@ async function pass(lang) {
     await shot('05-workspace')
     check(
       (await page.getByTestId('workspace-header').innerText()).includes('Read the readme of the billing service'),
-      "the header names the open conversation, as its row does",
+      'the header names the open conversation, as its row does',
     )
-    check(await page.getByTestId('explorer-launcher').getByRole('button', { name: T('Changes', '更改') }).isVisible(), 'the launcher lists Changes')
+    check(
+      await page
+        .getByTestId('explorer-launcher')
+        .getByRole('button', { name: T('Changes', '更改') })
+        .isVisible(),
+      'the launcher lists Changes',
+    )
 
     // A row under the pointer: its pin, archive and "…" in place of its mark.
     const row = sidebar.getByTestId('workspace-row').filter({ hasText: 'List the files of the login flow' })
@@ -95,7 +127,9 @@ async function pass(lang) {
     const more = row.getByRole('button', { name: T('More', '更多') })
     await reveal(more)
     await shot('06-row-hover')
-    const shown = await more.evaluate((b) => b.parentElement.getBoundingClientRect().width > 40 && getComputedStyle(b.parentElement).opacity === '1')
+    const shown = await more.evaluate(
+      (b) => b.parentElement.getBoundingClientRect().width > 40 && getComputedStyle(b.parentElement).opacity === '1',
+    )
     check(shown, 'a row shows its pin, archive and "…" (under the pointer, or with the keyboard on it)')
     await more.press('Enter')
     await page.getByRole('menuitem', { name: T('Archive workspace', '归档对话') }).waitFor()
@@ -111,12 +145,18 @@ async function pass(lang) {
     // As Claude's: the new conversation page, that project chosen.
     await page.getByTestId('new-workspace').waitFor()
     await page.getByTestId('draft-row').waitFor()
-    check((await page.getByTestId('project-picker').innerText()).includes('billing-api'), "the project's + opens a new conversation with the project chosen")
+    check(
+      (await page.getByTestId('project-picker').innerText()).includes('billing-api'),
+      "the project's + opens a new conversation with the project chosen",
+    )
     await shot('08-project-chat')
     // The sidebar's New (no + over the projects since that strip went): the new conversation page too, no dialog.
     await sidebar.getByRole('button', { name: T('New', '新建'), exact: true }).click()
     await page.getByTestId('new-workspace').getByText(T('New conversation', '新对话'), { exact: true }).waitFor()
-    check((await page.getByRole('dialog').count()) === 0, "the sidebar's New opens the new conversation page, not a dialog")
+    check(
+      (await page.getByRole('dialog').count()) === 0,
+      "the sidebar's New opens the new conversation page, not a dialog",
+    )
 
     await sidebar.getByRole('button', { name: T('New', '新建'), exact: true }).click()
     await page.getByTestId('new-workspace').waitFor()
@@ -125,11 +165,23 @@ async function pass(lang) {
     const worktree = page.getByTestId('new-workspace').getByRole('checkbox', { name: 'Worktree' })
     await worktree.click()
     // As Claude's, no branch to pick: the worktree starts from the project's.
-    check((await page.getByTestId('new-workspace-where').getByRole('button', { name: T('Start from', '起始分支') }).count()) === 0, 'no branch to start from to pick')
-    check((await page.getByPlaceholder(T('New branch (optional)', '新分支（可选）')).count()) === 0, 'a new worktree asks for no branch name')
+    check(
+      (await page
+        .getByTestId('new-workspace-where')
+        .getByRole('button', { name: T('Start from', '起始分支') })
+        .count()) === 0,
+      'no branch to start from to pick',
+    )
+    check(
+      (await page.getByPlaceholder(T('New branch (optional)', '新分支（可选）')).count()) === 0,
+      'a new worktree asks for no branch name',
+    )
     const picker = await page.getByTestId('project-picker').boundingBox()
     const box = await worktree.boundingBox()
-    check(Math.abs(picker.y + picker.height / 2 - (box.y + box.height / 2)) < 8, 'the computer, the folder and Worktree on one row under the composer')
+    check(
+      Math.abs(picker.y + picker.height / 2 - (box.y + box.height / 2)) < 8,
+      'the computer, the folder and Worktree on one row under the composer',
+    )
     await shot('09b-new-worktree')
     await worktree.click()
 
@@ -142,19 +194,35 @@ async function pass(lang) {
 
     // The explorer put away and back; a panel opened as a tab.
     await sidebar.getByTestId('conversation-row').first().click()
-    await page.getByTestId('explorer').getByRole('button', { name: T('Toggle explorer', '切换资源面板') }).click()
+    await page
+      .getByTestId('explorer')
+      .getByRole('button', { name: T('Toggle explorer', '切换资源面板') })
+      .click()
     await page.getByTestId('explorer').waitFor({ state: 'detached' })
     await shot('11-explorer-closed')
-    await page.getByTestId('workspace-header').getByRole('button', { name: T('Toggle explorer', '切换资源面板') }).click()
-    await page.getByTestId('explorer').getByRole('button', { name: T('Open a panel', '打开面板') }).click()
+    await page
+      .getByTestId('workspace-header')
+      .getByRole('button', { name: T('Toggle explorer', '切换资源面板') })
+      .click()
+    await page
+      .getByTestId('explorer')
+      .getByRole('button', { name: T('Open a panel', '打开面板') })
+      .click()
     await page.getByRole('menuitem').first().waitFor()
     await shot('12-panel-menu')
     await page.keyboard.press('Escape')
-    await page.getByTestId('explorer-launcher').getByRole('button', { name: T('Changes', '更改') }).click()
+    await page
+      .getByTestId('explorer-launcher')
+      .getByRole('button', { name: T('Changes', '更改') })
+      .click()
     await page.locator('[data-panel="changes"]').waitFor()
     await page.waitForTimeout(500)
     await shot('13-explorer-tabs')
-    await page.getByTestId('explorer').getByRole('button', { name: T('Close', '关闭') }).first().click()
+    await page
+      .getByTestId('explorer')
+      .getByRole('button', { name: T('Close', '关闭') })
+      .first()
+      .click()
     await page.getByTestId('explorer-launcher').waitFor()
 
     await sidebar.getByText('Create the invoice notes').click()
@@ -162,7 +230,10 @@ async function pass(lang) {
     await shot('14-needs-you')
 
     // Report an issue (never submitted here).
-    await page.getByTestId('sidebar-footer').getByRole('button', { name: T('More', '更多') }).click()
+    await page
+      .getByTestId('sidebar-footer')
+      .getByRole('button', { name: T('More', '更多') })
+      .click()
     await page.getByRole('menuitem', { name: T('Feedback', '反馈') }).click()
     await page.getByTestId('report-issue').waitFor()
     await shot('15-feedback')
@@ -174,11 +245,17 @@ async function pass(lang) {
     const archive = tree.getByRole('button', { name: T('Archive', '归档'), exact: true })
     await reveal(archive)
     await archive.press('Enter')
-    await page.getByRole('dialog').getByRole('button', { name: T('Archive', '归档'), exact: true }).click()
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: T('Archive', '归档'), exact: true })
+      .click()
     await page.getByTestId('notice').waitFor()
     await tree.waitFor({ state: 'detached' })
     await shot('16-archived-notice')
-    await page.getByTestId('notice').getByRole('button', { name: T('Undo', '撤销') }).click()
+    await page
+      .getByTestId('notice')
+      .getByRole('button', { name: T('Undo', '撤销') })
+      .click()
     await tree.waitFor({ timeout: 20_000 })
     check(true, 'archiving says so with Undo, and Undo brings it back')
 
@@ -195,12 +272,21 @@ async function pass(lang) {
     )
 
     // A prompt link: a draft in the open workspace, never sent.
-    await app.evaluate(({ app }) => app.emit('open-url', { preventDefault() {} }, 'aries://prompt?text=Summarize%20the%20README&workspace=nope'))
-    await page.getByText(T('Opened a prompt link as a draft. Review it, then send', '已把提示词链接打开为草稿，请检查后再发送')).waitFor()
+    await app.evaluate(({ app }) =>
+      app.emit('open-url', { preventDefault() {} }, 'aries://prompt?text=Summarize%20the%20README&workspace=nope'),
+    )
+    await page
+      .getByText(T('Opened a prompt link as a draft. Review it, then send', '已把提示词链接打开为草稿，请检查后再发送'))
+      .waitFor()
     // The draft's text comes into the editor a moment after the notice.
     let drafted = ''
     for (let i = 0; i < 30 && drafted !== 'Summarize the README'; i++) {
-      drafted = (await page.getByRole('textbox', { name: T('Message', '消息') }).first().innerText()).trim()
+      drafted = (
+        await page
+          .getByRole('textbox', { name: T('Message', '消息') })
+          .first()
+          .innerText()
+      ).trim()
       if (drafted !== 'Summarize the README') await page.waitForTimeout(100)
     }
     check(drafted === 'Summarize the README', 'a prompt link opens as a draft, not sent')

@@ -145,7 +145,12 @@ export function statPaths(paths: string[]): void {
   wanted.forEach((p) => asking.add(p))
   void window.aries.files.stat(wanted).then((list) => {
     wanted.forEach((p) => asking.delete(p))
-    set((s) => ({ stats: { ...s.stats, ...Object.fromEntries(wanted.map((p, i) => [p, list[i] ?? { exists: false, dir: false, size: 0 }])) } }))
+    set((s) => ({
+      stats: {
+        ...s.stats,
+        ...Object.fromEntries(wanted.map((p, i) => [p, list[i] ?? { exists: false, dir: false, size: 0 }])),
+      },
+    }))
   })
 }
 
@@ -179,7 +184,15 @@ export function previewPath(path: string): void {
   const name = nameOf(file)
   const ext = extOf(name)
   const at = file.lastIndexOf('/')
-  const artifact: Artifact = { path: file, name, folder: at > 0 ? nameOf(file.slice(0, at)) : '', extension: ext ? `.${ext}` : '', kind: previewKind(ext), size: get().stats[fileOf(path)]?.size ?? 0, modified: 0 }
+  const artifact: Artifact = {
+    path: file,
+    name,
+    folder: at > 0 ? nameOf(file.slice(0, at)) : '',
+    extension: ext ? `.${ext}` : '',
+    kind: previewKind(ext),
+    size: get().stats[fileOf(path)]?.size ?? 0,
+    modified: 0,
+  }
   set({ viewing: { list: [artifact], at: 0 } })
 }
 
@@ -275,10 +288,19 @@ export function loadArtifacts(): void {
   client
     .request('agent.artifacts.request', { agentId, scope: project ? 'project' : 'agent' })
     .then((p) => {
-      const list = (Array.isArray(p.artifacts) ? (p.artifacts as Json[]) : []).map(artifactOf).filter((a): a is Artifact => !!a)
+      const list = (Array.isArray(p.artifacts) ? (p.artifacts as Json[]) : [])
+        .map(artifactOf)
+        .filter((a): a is Artifact => !!a)
       set((s) => ({ artifacts: { ...s.artifacts, [artifactsKey(agentId, project)]: list } }))
     })
-    .catch(() => set((s) => ({ artifacts: { ...s.artifacts, [artifactsKey(agentId, project)]: s.artifacts[artifactsKey(agentId, project)] ?? [] } })))
+    .catch(() =>
+      set((s) => ({
+        artifacts: {
+          ...s.artifacts,
+          [artifactsKey(agentId, project)]: s.artifacts[artifactsKey(agentId, project)] ?? [],
+        },
+      })),
+    )
 }
 
 export function setArtifactsScope(project: boolean): void {
@@ -295,18 +317,24 @@ export function pickArtifact(path: string | null): void {
 }
 
 export function viewArtifacts(list: Artifact[], path: string): void {
-  const at = Math.max(0, list.findIndex((a) => a.path === path))
+  const at = Math.max(
+    0,
+    list.findIndex((a) => a.path === path),
+  )
   set({ viewing: { list, at } })
 }
 
 export function stepArtifact(by: number): void {
-  set((s) => (s.viewing ? { viewing: { ...s.viewing, at: Math.min(s.viewing.list.length - 1, Math.max(0, s.viewing.at + by)) } } : {}))
+  set((s) =>
+    s.viewing
+      ? { viewing: { ...s.viewing, at: Math.min(s.viewing.list.length - 1, Math.max(0, s.viewing.at + by)) } }
+      : {},
+  )
 }
 
 export function closeArtifacts(): void {
   set({ viewing: null })
 }
-
 
 // ---------------------------------------------------------------------------
 // A message's pictures, found on this Mac
@@ -345,19 +373,24 @@ interface Seen {
 const seen = new Map<string, Seen>()
 
 /** Whether a record that last changed `changed` ms ago, last read again `asked` ms ago, is read again now. */
-export const due = (changed: number, asked: number | undefined): boolean => changed >= QUIET && (asked === undefined || asked >= BETWEEN)
+export const due = (changed: number, asked: number | undefined): boolean =>
+  changed >= QUIET && (asked === undefined || asked >= BETWEEN)
 
 let busy = false
 
 async function follow(): Promise<void> {
   const { conn, agents } = useApp.getState()
   if (busy || conn.status !== 'open' || !window.aries?.followStamps) return
-  const watched = Object.values(agents).filter((a) => !a.archived && a.status === 'idle' && a.pending.length === 0 && a.sessionId)
+  const watched = Object.values(agents).filter(
+    (a) => !a.archived && a.status === 'idle' && a.pending.length === 0 && a.sessionId,
+  )
   for (const id of [...seen.keys()]) if (!watched.some((w) => w.id === id)) seen.delete(id)
   if (!watched.length) return
   busy = true
   try {
-    const stamps = await window.aries.followStamps(watched.map((a) => ({ provider: a.provider, cwd: a.cwd, session: a.sessionId ?? '' })))
+    const stamps = await window.aries.followStamps(
+      watched.map((a) => ({ provider: a.provider, cwd: a.cwd, session: a.sessionId ?? '' })),
+    )
     const now = Date.now()
     watched.forEach((a, i) => {
       const s = stamps[i]
@@ -367,7 +400,10 @@ async function follow(): Promise<void> {
       const updated = Date.parse(a.updatedAt)
       if (!before) {
         // Written well after the service last heard of it: nobody watched then.
-        seen.set(a.id, { stamp, waitingSince: Number.isFinite(updated) && s.modified > updated + LATER ? now - QUIET : undefined })
+        seen.set(a.id, {
+          stamp,
+          waitingSince: Number.isFinite(updated) && s.modified > updated + LATER ? now - QUIET : undefined,
+        })
       } else if (before.stamp !== stamp) {
         before.stamp = stamp
         before.waitingSince = now
@@ -399,4 +435,3 @@ onServiceEvent('agent_update', () => {
   const agent = id ? useApp.getState().agents[id] : undefined
   if (agent && agent.status === 'idle') loadArtifacts()
 })
-

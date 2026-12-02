@@ -29,7 +29,11 @@ export interface Report {
   environment?: [string, string][]
 }
 
-const TAG: Record<Kind, [string, string]> = { bug: ['bug', 'bug'], feature: ['feat', 'enhancement'], question: ['question', 'question'] }
+const TAG: Record<Kind, [string, string]> = {
+  bug: ['bug', 'bug'],
+  feature: ['feat', 'enhancement'],
+  question: ['question', 'question'],
+}
 
 /** The issue's title: `<kind>: <title>`, as the repository's commits read. */
 export function issueTitle(kind: Kind, r: Report): string {
@@ -62,7 +66,8 @@ export function issueBody(kind: Kind, r: Report): string {
 
 /** GitHub's new-issue page filled with the issue. */
 export function issueUrl(kind: Kind, r: Report): string {
-  const enc = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  const enc = (s: string) =>
+    encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
   return `https://github.com/${REPO}/issues/new?title=${enc(issueTitle(kind, r))}&body=${enc(issueBody(kind, r))}&labels=${enc(TAG[kind][1])}`
 }
 
@@ -113,13 +118,23 @@ export function ReportIssueDialog() {
 
   const close = () => useReport.setState({ open: false })
   const empty = !title.trim() && !what.trim()
-  const report = async (): Promise<Report> => ({ title, what, steps, expected, environment: withEnv ? await environment() : undefined })
+  const report = async (): Promise<Report> => ({
+    title,
+    what,
+    steps,
+    expected,
+    environment: withEnv ? await environment() : undefined,
+  })
   const submit = async () => {
     if (sending || empty) return
     setSending(true)
     setFiled(null)
     const r = await report()
-    const result = await window.aries.fileIssue({ title: issueTitle(kind, r), body: issueBody(kind, r), label: issueLabel(kind) })
+    const result = await window.aries.fileIssue({
+      title: issueTitle(kind, r),
+      body: issueBody(kind, r),
+      label: issueLabel(kind),
+    })
     setSending(false)
     setFiled(result)
   }
@@ -136,7 +151,13 @@ export function ReportIssueDialog() {
           : t('It could not be sent now: try again, or open it in GitHub')
       : null
   const area = (value: string, set: (v: string) => void, placeholder: string, height: number) => (
-    <Textarea value={value} onChange={(e) => set(e.target.value)} placeholder={placeholder} style={{ height }} className="resize-none text-[13px]" />
+    <Textarea
+      value={value}
+      onChange={(e) => set(e.target.value)}
+      placeholder={placeholder}
+      style={{ height }}
+      className="resize-none text-[13px]"
+    />
   )
 
   return (
@@ -207,7 +228,9 @@ export function ReportIssueDialog() {
         ) : (
           <>
             {why && <p className="text-[12px] text-destructive">{why}</p>}
-            <p className="text-[12px] text-muted-foreground/70">{t("Submitted as a public GitHub issue for Aries's developers: no account needed")}</p>
+            <p className="text-[12px] text-muted-foreground/70">
+              {t("Submitted as a public GitHub issue for Aries's developers: no account needed")}
+            </p>
           </>
         )}
       </div>

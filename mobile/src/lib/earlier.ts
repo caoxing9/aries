@@ -8,7 +8,16 @@ import * as SecureStore from 'expo-secure-store'
 import { Platform } from 'react-native'
 
 const OLD = 'sophon'
-const KEYS = ['hosts', 'clientId', 'settings', 'projects.folded', 'lastChoice', 'pushGateways', 'pushDevice', 'pushForgotten']
+const KEYS = [
+  'hosts',
+  'clientId',
+  'settings',
+  'projects.folded',
+  'lastChoice',
+  'pushGateways',
+  'pushDevice',
+  'pushForgotten',
+]
 
 let moving: Promise<void> | null = null
 
@@ -19,7 +28,8 @@ export function movedEarlier(): Promise<void> {
       try {
         const value = await SecureStore.getItemAsync(`${OLD}.${key}`)
         if (value === null) continue
-        if ((await SecureStore.getItemAsync(`aries.${key}`)) === null) await SecureStore.setItemAsync(`aries.${key}`, value)
+        if ((await SecureStore.getItemAsync(`aries.${key}`)) === null)
+          await SecureStore.setItemAsync(`aries.${key}`, value)
         await SecureStore.deleteItemAsync(`${OLD}.${key}`)
       } catch {}
     }

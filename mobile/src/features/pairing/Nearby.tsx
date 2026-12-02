@@ -32,17 +32,36 @@ async function pair(found: Found, setBusy: (key: string | null) => void): Promis
   setBusy(found.key)
   const abort = new AbortController()
   try {
-    const link = await requestPair(env, found.addr, unb64(found.key), deviceName(), (code) =>
-      Alert.alert(tf('Pair with {}', found.name), tf('Check that {} shows the code {}, and allow it there.', found.name, `${code.slice(0, 3)} ${code.slice(3)}`), [
-        { text: t('Cancel'), style: 'cancel', onPress: () => abort.abort() },
-      ]),
-    abort.signal)
+    const link = await requestPair(
+      env,
+      found.addr,
+      unb64(found.key),
+      deviceName(),
+      (code) =>
+        Alert.alert(
+          tf('Pair with {}', found.name),
+          tf(
+            'Check that {} shows the code {}, and allow it there.',
+            found.name,
+            `${code.slice(0, 3)} ${code.slice(3)}`,
+          ),
+          [{ text: t('Cancel'), style: 'cancel', onPress: () => abort.abort() }],
+        ),
+      abort.signal,
+    )
     addHost(link, undefined, found.name)
     notify('Paired')
   } catch (error) {
     const f = error instanceof PairError ? error.failure : { kind: 'failed' as const, error: (error as Error).message }
     if (!abort.signal.aborted)
-      notify(f.kind === 'busy' ? 'The computer is answering another request' : f.kind === 'refused' ? 'The computer did not allow it' : f.error, 'error')
+      notify(
+        f.kind === 'busy'
+          ? 'The computer is answering another request'
+          : f.kind === 'refused'
+            ? 'The computer did not allow it'
+            : f.error,
+        'error',
+      )
   } finally {
     setBusy(null)
   }
@@ -72,7 +91,9 @@ export function Nearby() {
       </View>
       <View className="overflow-hidden rounded-xl bg-card">
         {found.length === 0 ? (
-          <Text className="px-4 py-3 text-sm text-muted-foreground">{scanning ? t('Searching…') : t('No computer with Aries found here')}</Text>
+          <Text className="px-4 py-3 text-sm text-muted-foreground">
+            {scanning ? t('Searching…') : t('No computer with Aries found here')}
+          </Text>
         ) : (
           found.map((f, i) => (
             <Pressable
@@ -85,7 +106,11 @@ export function Nearby() {
               <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
                 {f.name}
               </Text>
-              {busy === f.key ? <ActivityIndicator size="small" /> : <Text className="text-sm text-primary">{pairedWith(f.key) ? t('Connect') : t('Pair')}</Text>}
+              {busy === f.key ? (
+                <ActivityIndicator size="small" />
+              ) : (
+                <Text className="text-sm text-primary">{pairedWith(f.key) ? t('Connect') : t('Pair')}</Text>
+              )}
             </Pressable>
           ))
         )}

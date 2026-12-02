@@ -13,7 +13,16 @@ import { type Diagnostic, methodLabel, parseDiagnostic } from './diagnostic'
 import { Dot } from './ui'
 import { WorkingMark } from '@/components/WorkingMark'
 
-type Standing = 'off' | 'checking' | 'ready' | 'authenticated' | 'unchecked' | 'uncheckedCreds' | 'unauthenticated' | 'signedOut' | 'missing'
+type Standing =
+  | 'off'
+  | 'checking'
+  | 'ready'
+  | 'authenticated'
+  | 'unchecked'
+  | 'uncheckedCreds'
+  | 'unauthenticated'
+  | 'signedOut'
+  | 'missing'
 
 function standingOf(p: Provider, d: Diagnostic | undefined): Standing {
   if (!p.enabled) return 'off'
@@ -22,7 +31,8 @@ function standingOf(p: Provider, d: Diagnostic | undefined): Standing {
   const l = d?.login
   if (!l) return 'ready'
   if (l.status === 'authenticated') return 'authenticated'
-  if (l.status === 'unknown') return l.method === 'gemini-api-key' || l.method === 'agent-platform' ? 'uncheckedCreds' : 'unchecked'
+  if (l.status === 'unknown')
+    return l.method === 'gemini-api-key' || l.method === 'agent-platform' ? 'uncheckedCreds' : 'unchecked'
   if (l.status === 'unauthenticated') return 'unauthenticated'
   if (!l.signedIn) return 'signedOut'
   return 'ready'
@@ -61,7 +71,10 @@ const methodName = (m: string | undefined): string | undefined => {
 function useDiagnostics(ids: string[]): Record<string, Diagnostic | 'loading'> {
   const current = useActive((a) => a.session)
   const open = useApp((s) => s.conn.status === 'open')
-  const [byId, setById] = useState<{ of: unknown; list: Record<string, Diagnostic | 'loading'> }>({ of: null, list: {} })
+  const [byId, setById] = useState<{ of: unknown; list: Record<string, Diagnostic | 'loading'> }>({
+    of: null,
+    list: {},
+  })
   const list = byId.of === current ? byId.list : {}
   const key = ids.join(',')
   useEffect(() => {
@@ -69,7 +82,10 @@ function useDiagnostics(ids: string[]): Record<string, Diagnostic | 'loading'> {
     if (!s || !open) return
     const want = key.split(',').filter((id) => id && !(byId.of === s && byId.list[id]))
     if (!want.length) return
-    setById((b) => ({ of: s, list: { ...(b.of === s ? b.list : {}), ...Object.fromEntries(want.map((id) => [id, 'loading' as const])) } }))
+    setById((b) => ({
+      of: s,
+      list: { ...(b.of === s ? b.list : {}), ...Object.fromEntries(want.map((id) => [id, 'loading' as const])) },
+    }))
     for (const id of want) {
       s.client
         .request('provider_diagnostic_request', { provider: id }, 30_000)
@@ -101,7 +117,13 @@ export function AgentsCard() {
         return (
           <View key={p.id}>
             {i > 0 && <View className="ml-4 h-px bg-border" />}
-            <AgentRow provider={p} diagnostic={d === 'loading' ? undefined : d} checking={d === 'loading' || d === undefined} open={open === p.id} onToggle={() => setOpen(open === p.id ? null : p.id)} />
+            <AgentRow
+              provider={p}
+              diagnostic={d === 'loading' ? undefined : d}
+              checking={d === 'loading' || d === undefined}
+              open={open === p.id}
+              onToggle={() => setOpen(open === p.id ? null : p.id)}
+            />
           </View>
         )
       })}
@@ -109,10 +131,23 @@ export function AgentsCard() {
   )
 }
 
-function AgentRow({ provider: p, diagnostic: d, checking, open, onToggle }: { provider: Provider; diagnostic?: Diagnostic; checking: boolean; open: boolean; onToggle: () => void }) {
+function AgentRow({
+  provider: p,
+  diagnostic: d,
+  checking,
+  open,
+  onToggle,
+}: {
+  provider: Provider
+  diagnostic?: Diagnostic
+  checking: boolean
+  open: boolean
+  onToggle: () => void
+}) {
   const standing = standingOf(p, d)
   const summary: string[] = []
-  if (standing === 'missing') summary.push(p.error ?? d?.error ?? t("Not installed, or not found on the service's PATH"))
+  if (standing === 'missing')
+    summary.push(p.error ?? d?.error ?? t("Not installed, or not found on the service's PATH"))
   else if (standing === 'unchecked' || standing === 'uncheckedCreds' || standing === 'unauthenticated') {
     const m = methodName(d?.login?.method)
     if (m) summary.push(m)
@@ -124,7 +159,12 @@ function AgentRow({ provider: p, diagnostic: d, checking, open, onToggle }: { pr
   }
   return (
     <View className={open ? 'bg-secondary/50' : ''}>
-      <Pressable onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }} className="flex-row items-start gap-3 px-4 py-3 active:bg-accent">
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        className="flex-row items-start gap-3 px-4 py-3 active:bg-accent"
+      >
         <View className="mt-0.5 size-7 items-center justify-center rounded-lg bg-secondary">
           <Icon sf="terminal" md="terminal" size={14} color="muted-foreground" />
         </View>
@@ -135,13 +175,22 @@ function AgentRow({ provider: p, diagnostic: d, checking, open, onToggle }: { pr
           </View>
           <View className="flex-row items-center gap-1.5">
             <Dot tone={STANDING_TONE[standing]} />
-            <Text className={`flex-1 text-xs ${standing === 'missing' ? 'text-destructive' : 'text-muted-foreground'}`} numberOfLines={2}>
+            <Text
+              className={`flex-1 text-xs ${standing === 'missing' ? 'text-destructive' : 'text-muted-foreground'}`}
+              numberOfLines={2}
+            >
               {[t(STANDING_LABEL[standing]), ...summary].join(' · ')}
             </Text>
           </View>
         </View>
         <View className="mt-1.5">
-          <Icon sf={open ? 'chevron.up' : 'chevron.down'} md={open ? 'expand-less' : 'expand-more'} size={13} color="faint" weight="semibold" />
+          <Icon
+            sf={open ? 'chevron.up' : 'chevron.down'}
+            md={open ? 'expand-less' : 'expand-more'}
+            size={13}
+            color="faint"
+            weight="semibold"
+          />
         </View>
       </Pressable>
       {open && <Details provider={p} diagnostic={d} checking={checking} />}
@@ -158,16 +207,35 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
-function Details({ provider: p, diagnostic: d, checking }: { provider: Provider; diagnostic?: Diagnostic; checking: boolean }) {
+function Details({
+  provider: p,
+  diagnostic: d,
+  checking,
+}: {
+  provider: Provider
+  diagnostic?: Diagnostic
+  checking: boolean
+}) {
   const l = d?.login
   let account: React.ReactNode
-  if (!l) account = <Text className="text-xs text-muted-foreground">{checking ? t('Checking…') : t('Not reported')}</Text>
+  if (!l)
+    account = <Text className="text-xs text-muted-foreground">{checking ? t('Checking…') : t('Not reported')}</Text>
   else if (!l.signedIn) {
     const m = methodName(l.method)
-    const label = l.status === 'unauthenticated' ? (m ? `${t('Not authenticated')} · ${m}` : t('Not authenticated')) : t('Not signed in')
+    const label =
+      l.status === 'unauthenticated'
+        ? m
+          ? `${t('Not authenticated')} · ${m}`
+          : t('Not authenticated')
+        : t('Not signed in')
     account = <Text className="text-xs text-warning">{label}</Text>
   } else {
-    const parts = [methodName(l.method) ?? t('Signed in'), l.email, l.plan, l.expires ? tf('until {}', l.expires) : undefined].filter(Boolean)
+    const parts = [
+      methodName(l.method) ?? t('Signed in'),
+      l.email,
+      l.plan,
+      l.expires ? tf('until {}', l.expires) : undefined,
+    ].filter(Boolean)
     account = (
       <Text selectable className="text-xs text-foreground">
         {parts.join(' · ')}

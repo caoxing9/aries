@@ -82,6 +82,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: npm run lint
         working-directory: .
+      - run: npm run fmt:check
+        working-directory: .
       - run: npm run typecheck
       - run: npm test
       # What the Mac app and the phone app share (packages/).
@@ -106,6 +108,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci -w aries-mobile --include-workspace-root
       - run: npx oxlint mobile/src
+        working-directory: .
+      - run: npx oxfmt --check mobile/src
         working-directory: .
       - run: npm run typecheck
       - run: npm test

@@ -69,7 +69,17 @@ export function AgentTools({ agent }: { agent: Agent }) {
               <DropdownMenuSubContent className="max-h-[360px] w-80 overflow-y-auto">
                 {sortSubagents(subs).map((s) => (
                   <DropdownMenuItem key={s.id} onSelect={() => openSubagent(agent.id, s.id)}>
-                    <StatusDot status={s.status === 'running' ? 'running' : s.status === 'failed' ? 'failed' : s.status === 'completed' ? 'done' : ''} />
+                    <StatusDot
+                      status={
+                        s.status === 'running'
+                          ? 'running'
+                          : s.status === 'failed'
+                            ? 'failed'
+                            : s.status === 'completed'
+                              ? 'done'
+                              : ''
+                      }
+                    />
                     <span className="min-w-0 flex-1 truncate">{s.title}</span>
                   </DropdownMenuItem>
                 ))}
@@ -89,7 +99,14 @@ export function AgentTools({ agent }: { agent: Agent }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <PromptDialog open={renaming} onOpenChange={setRenaming} title={t('Rename')} initial={agent.title} confirm={t('Save')} onSubmit={(name) => renameAgent(agent.id, name)} />
+      <PromptDialog
+        open={renaming}
+        onOpenChange={setRenaming}
+        title={t('Rename')}
+        initial={agent.title}
+        confirm={t('Save')}
+        onSubmit={(name) => renameAgent(agent.id, name)}
+      />
     </div>
   )
 }

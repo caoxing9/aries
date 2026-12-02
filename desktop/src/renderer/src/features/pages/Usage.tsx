@@ -85,7 +85,14 @@ function loadHistory(): LimitHistory {
   }
 }
 
-const useUsage = create<UsageState>(() => ({ limits: null, report: null, reading: false, credits: null, using: null, history: loadHistory() }))
+const useUsage = create<UsageState>(() => ({
+  limits: null,
+  report: null,
+  reading: false,
+  credits: null,
+  using: null,
+  history: loadHistory(),
+}))
 
 const limitKey = (p: ProviderUsage, w: UsageWindow) => `${p.id}/${w.id}`
 
@@ -96,7 +103,8 @@ function recordLimits(list: ProviderUsage[]): void {
   let changed = false
   for (const p of list)
     for (const w of p.windows)
-      if (w.used !== undefined) changed = recordLimit(history, limitKey(p, w), now, w.used, w.resetsAt ? rfc3339(w.resetsAt) : null) || changed
+      if (w.used !== undefined)
+        changed = recordLimit(history, limitKey(p, w), now, w.used, w.resetsAt ? rfc3339(w.resetsAt) : null) || changed
   if (!changed) return
   localStorage.setItem(HISTORY, JSON.stringify(history))
   useUsage.setState({ history })
@@ -184,7 +192,11 @@ async function spendReset(provider: string, creditId?: string): Promise<void> {
   attempts.set(key, requestId)
   useUsage.setState({ using: provider })
   try {
-    const payload = await client.request('provider.credits.use.request', { input: { provider, requestId, ...(creditId ? { creditId } : {}) } }, 120_000)
+    const payload = await client.request(
+      'provider.credits.use.request',
+      { input: { provider, requestId, ...(creditId ? { creditId } : {}) } },
+      120_000,
+    )
     for (const k of [...attempts.keys()]) if (k.startsWith(`${provider}\u0000`)) attempts.delete(k)
     const outcome = typeof payload.outcome === 'string' ? payload.outcome : ''
     notify(
@@ -216,7 +228,10 @@ function ProviderGlyph({ source, className }: { source: 'claude' | 'codex'; clas
   return (
     <span
       aria-hidden
-      className={cn('inline-flex shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-full', className)}
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-full',
+        className,
+      )}
       // The providers' own marks.
       dangerouslySetInnerHTML={{ __html: source === 'claude' ? claudeSvg : codexSvg }}
     />
@@ -242,7 +257,11 @@ function TotalsRow({ totals }: { totals: Totals }) {
   const k = totals.tokens
   return (
     <div className="flex gap-4">
-      <Tile label={t('Est. cost')} value={dollars(totals.cost)} note={totals.unpriced > 0 ? tf('{} tokens unpriced', compact(totals.unpriced)) : undefined} />
+      <Tile
+        label={t('Est. cost')}
+        value={dollars(totals.cost)}
+        note={totals.unpriced > 0 ? tf('{} tokens unpriced', compact(totals.unpriced)) : undefined}
+      />
       <Tile label={t('Input')} value={compact(k.input)} />
       <Tile label={t('Output')} value={compact(k.output)} />
       <Tile label={t('Cache read')} value={compact(k.cacheRead)} />
@@ -265,7 +284,11 @@ function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
         {stats.days.map((d, i) => {
           const v = value(d)
           return (
-            <div key={i} className="flex h-full flex-1 flex-col justify-end" title={`${dayLabel(lastDay - n + 1 + i)} · ${byCost ? dollars(v) : compact(v)}`}>
+            <div
+              key={i}
+              className="flex h-full flex-1 flex-col justify-end"
+              title={`${dayLabel(lastDay - n + 1 + i)} · ${byCost ? dollars(v) : compact(v)}`}
+            >
               <div
                 className={cn('w-full rounded-t-[4px]', i === n - 1 ? 'bg-primary' : 'bg-primary/55')}
                 style={{ height: `${(v / max) * 100}%`, minHeight: v > 0 ? 2 : 0 }}
@@ -287,7 +310,9 @@ const NUM = 'w-[76px] shrink-0 truncate text-right'
 function ModelsTable({ stats }: { stats: Stats }) {
   if (!stats.models.length) return <p className="text-[14px] text-muted-foreground">{t('No sessions in this range')}</p>
   const head = (s: string) => <span className={cn(NUM, 'text-[11px] text-muted-foreground/70')}>{s}</span>
-  const cell = (s: string, strong = false) => <span className={cn(NUM, 'font-mono text-[12px]', strong ? 'text-foreground' : 'text-muted-foreground')}>{s}</span>
+  const cell = (s: string, strong = false) => (
+    <span className={cn(NUM, 'font-mono text-[12px]', strong ? 'text-foreground' : 'text-muted-foreground')}>{s}</span>
+  )
   return (
     <SectionCard>
       <div className="flex items-center gap-2 border-b px-4 py-2">
@@ -302,7 +327,10 @@ function ModelsTable({ stats }: { stats: Stats }) {
       {stats.models.map((m) => {
         const k = m.totals.tokens
         return (
-          <div key={`${m.source}/${m.model}`} className="flex items-center gap-2 border-t px-4 py-2 first-of-type:border-t-0">
+          <div
+            key={`${m.source}/${m.model}`}
+            className="flex items-center gap-2 border-t px-4 py-2 first-of-type:border-t-0"
+          >
             <span className="flex min-w-0 flex-1 items-center gap-2">
               <ProviderGlyph source={m.source} className="size-3.5" />
               <span className="selectable truncate font-mono text-[12px]">{m.model}</span>
@@ -350,7 +378,9 @@ function HistorySection() {
         <div className="flex items-center gap-2">
           <Info className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="flex-1 text-[12px] text-muted-foreground">
-            {t('Connected to another computer: these numbers cover the sessions on this one only. The limits below come from the connected host')}
+            {t(
+              'Connected to another computer: these numbers cover the sessions on this one only. The limits below come from the connected host',
+            )}
           </span>
         </div>
       )}
@@ -362,7 +392,9 @@ function HistorySection() {
           {range !== 'today' && <DaysChart stats={stats} lastDay={report.lastDay} />}
           <ModelsTable stats={stats} />
           <p className="text-[11px] text-muted-foreground/70">
-            {t('Cost is an estimate at API list prices, not your subscription bill. Models without a known price are left out of it')}
+            {t(
+              'Cost is an estimate at API list prices, not your subscription bill. Models without a known price are left out of it',
+            )}
           </p>
         </div>
       )}
@@ -371,7 +403,17 @@ function HistorySection() {
 }
 
 /** The window's readings over its span: from its start (when its length is known) or the first reading, to its reset. */
-function Trend({ points, resets, length, tone }: { points: Point[]; resets: number | null; length: number | null; tone: string }) {
+function Trend({
+  points,
+  resets,
+  length,
+  tone,
+}: {
+  points: Point[]
+  resets: number | null
+  length: number | null
+  tone: string
+}) {
   const first = points[0]?.at ?? 0
   const last = points[points.length - 1]?.at ?? 0
   const start = resets !== null && length !== null ? Math.min(resets - length, first) : first
@@ -396,7 +438,12 @@ function Trend({ points, resets, length, tone }: { points: Point[]; resets: numb
 function WindowRow({ w, points }: { w: UsageWindow; points: Point[] }) {
   const now = nowSecs()
   const used = Math.max(0, Math.min(100, w.used ?? 0))
-  const [bar, text] = used >= 90 ? ['bg-destructive', 'text-destructive'] : used >= 70 ? ['bg-warning', 'text-warning'] : ['bg-primary', 'text-primary']
+  const [bar, text] =
+    used >= 90
+      ? ['bg-destructive', 'text-destructive']
+      : used >= 70
+        ? ['bg-warning', 'text-warning']
+        : ['bg-primary', 'text-primary']
   const resets = w.resetsAt ? rfc3339(w.resetsAt) : null
   const length = windowLength(w.id, w.label)
   const current = currentWindow(points, resets)
@@ -407,13 +454,26 @@ function WindowRow({ w, points }: { w: UsageWindow; points: Point[] }) {
         <span className="flex-1 text-[12px]">{w.label}</span>
         <span className="font-mono text-[12px] text-muted-foreground">{`${Math.round(used)}%`}</span>
       </div>
-      <div className="h-1.5 rounded-full bg-muted" role="meter" aria-label={w.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used}>
+      <div
+        className="h-1.5 rounded-full bg-muted"
+        role="meter"
+        aria-label={w.label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={used}
+      >
         <div className={cn('h-full rounded-full', bar)} style={{ width: `${used}%` }} />
       </div>
       {current.length >= 2 && <Trend points={current} resets={resets} length={length} tone={text} />}
       <div className="flex gap-2">
-        {resets !== null && <span className="flex-1 text-[11px] text-muted-foreground/70">{tf('Resets {}', timeLabel(resets))}</span>}
-        {runsOut !== null && <span className="text-[11px] font-medium text-warning">{tf('At this pace, used up around {}', timeLabel(runsOut))}</span>}
+        {resets !== null && (
+          <span className="flex-1 text-[11px] text-muted-foreground/70">{tf('Resets {}', timeLabel(resets))}</span>
+        )}
+        {runsOut !== null && (
+          <span className="text-[11px] font-medium text-warning">
+            {tf('At this pace, used up around {}', timeLabel(runsOut))}
+          </span>
+        )}
       </div>
     </div>
   )
@@ -427,10 +487,22 @@ function openLimitReset(remote: boolean): void {
   }
   const { view, workspaces } = useApp.getState()
   const dir = view.kind === 'workspace' ? workspaces[view.workspaceId]?.directory : undefined
-  void window.aries.runInTerminal(dir ? `cd '${dir.replace(/'/g, "'\\''")}' && claude /limit-reset` : 'cd ~ && claude /limit-reset')
+  void window.aries.runInTerminal(
+    dir ? `cd '${dir.replace(/'/g, "'\\''")}' && claude /limit-reset` : 'cd ~ && claude /limit-reset',
+  )
 }
 
-function ResetLine({ icon, title, note, action }: { icon?: ReactNode; title: string; note?: string; action: ReactNode }) {
+function ResetLine({
+  icon,
+  title,
+  note,
+  action,
+}: {
+  icon?: ReactNode
+  title: string
+  note?: string
+  action: ReactNode
+}) {
   return (
     <div className="flex items-center gap-2">
       {icon ?? <Ticket className="size-3.5 text-muted-foreground" />}
@@ -443,7 +515,15 @@ function ResetLine({ icon, title, note, action }: { icon?: ReactNode; title: str
   )
 }
 
-function ProviderCard({ usage, remote, onUse }: { usage: ProviderUsage; remote: boolean; onUse: (provider: string, option: ResetOption) => void }) {
+function ProviderCard({
+  usage,
+  remote,
+  onUse,
+}: {
+  usage: ProviderUsage
+  remote: boolean
+  onUse: (provider: string, option: ResetOption) => void
+}) {
   const history = useUsage((s) => s.history)
   const credits = useUsage((s) => s.credits?.find((c) => c.provider === usage.id))
   const busy = useUsage((s) => s.using === usage.id)
@@ -460,7 +540,9 @@ function ProviderCard({ usage, remote, onUse }: { usage: ProviderUsage; remote: 
       ))}
       {showResets && (
         <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
-          {credits.error && <span className="text-[11px] text-muted-foreground/70">{tf('Resets: {}', credits.error)}</span>}
+          {credits.error && (
+            <span className="text-[11px] text-muted-foreground/70">{tf('Resets: {}', credits.error)}</span>
+          )}
           {credits.options
             .filter((o) => o.count > 0)
             .map((o) => {
@@ -512,7 +594,12 @@ function UseResetDialog({ provider, option, onClose }: { provider: string; optio
           <DialogTitle>{t('Use a reset credit?')}</DialogTitle>
           <DialogDescription className="text-[14px] leading-5 whitespace-pre-line text-muted-foreground">
             {(option.description ? `${option.description}\n\n` : '') +
-              tf('This uses 1 of your {} {} reset credits ({}). It cannot be undone.', option.count, name, option.label)}
+              tf(
+                'This uses 1 of your {} {} reset credits ({}). It cannot be undone.',
+                option.count,
+                name,
+                option.label,
+              )}
           </DialogDescription>
         </DialogHeader>
         <div className="flex justify-end gap-2">
@@ -547,11 +634,18 @@ function LimitsSection() {
     <section className="flex flex-col gap-4">
       <h2 className="text-[16px] font-medium">{t('Plan limits')}</h2>
       {!list && <div className="h-[140px] animate-pulse rounded-xl bg-muted/50" />}
-      {list && list.length === 0 && <p className="text-[14px] text-muted-foreground">{error ?? t('No usage reported by your providers')}</p>}
+      {list && list.length === 0 && (
+        <p className="text-[14px] text-muted-foreground">{error ?? t('No usage reported by your providers')}</p>
+      )}
       {list && list.length > 0 && (
         <div className="flex flex-wrap gap-4">
           {list.map((u) => (
-            <ProviderCard key={u.id} usage={u} remote={remote} onUse={(provider, option) => setUsing({ provider, option })} />
+            <ProviderCard
+              key={u.id}
+              usage={u}
+              remote={remote}
+              onUse={(provider, option) => setUsing({ provider, option })}
+            />
           ))}
         </div>
       )}
@@ -568,7 +662,14 @@ function UsagePage() {
     <TitledPage
       title={t('Usage')}
       actions={
-        <Button variant="ghost" size="icon" title={t('Refresh')} aria-label={t('Refresh')} className="-mr-2 text-muted-foreground" onClick={refreshUsage}>
+        <Button
+          variant="ghost"
+          size="icon"
+          title={t('Refresh')}
+          aria-label={t('Refresh')}
+          className="-mr-2 text-muted-foreground"
+          onClick={refreshUsage}
+        >
           <RotateCw />
         </Button>
       }
@@ -581,6 +682,11 @@ function UsagePage() {
 
 registerPage({ id: 'usage', label: 'Usage', icon: <Activity />, component: UsagePage })
 registerCommands([
-  { id: 'page.usage', label: 'Usage', group: 'Go to', keywords: ['limits', 'quota', 'plan', 'cost'], run: () => showPage('usage') },
+  {
+    id: 'page.usage',
+    label: 'Usage',
+    group: 'Go to',
+    keywords: ['limits', 'quota', 'plan', 'cost'],
+    run: () => showPage('usage'),
+  },
 ])
-

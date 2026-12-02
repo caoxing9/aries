@@ -16,7 +16,11 @@ export function continueIn(agent: Agent, provider: string, model: string): void 
   const p = useApp.getState().providers.find((x) => x.id === provider)
   const base = choiceFor(p)
   const m = p?.models.find((x) => x.id === model)
-  handoffs.set(agent.workspaceId, { ...base, model: model || base.model, thinkingId: m?.defaultThinking ?? base.thinkingId })
+  handoffs.set(agent.workspaceId, {
+    ...base,
+    model: model || base.model,
+    thinkingId: m?.defaultThinking ?? base.thinkingId,
+  })
   void fork(agent)
 }
 

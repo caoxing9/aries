@@ -15,8 +15,19 @@ const countLabel = (n: number) => (n === 1 ? t('1 note') : tf('{} notes', n))
 const draftsLabel = (n: number) => (n === 1 ? t('1 draft') : tf('{} drafts', n))
 
 /** The chip that stands for notes: "2 notes · 1 draft". */
-function Chip({ notes, drafts, small, onClick }: { notes: number; drafts: number; small?: boolean; onClick: () => void }) {
-  const label = notes && drafts ? `${countLabel(notes)} · ${draftsLabel(drafts)}` : notes ? countLabel(notes) : draftsLabel(drafts)
+function Chip({
+  notes,
+  drafts,
+  small,
+  onClick,
+}: {
+  notes: number
+  drafts: number
+  small?: boolean
+  onClick: () => void
+}) {
+  const label =
+    notes && drafts ? `${countLabel(notes)} · ${draftsLabel(drafts)}` : notes ? countLabel(notes) : draftsLabel(drafts)
   return (
     <button
       type="button"
@@ -28,9 +39,15 @@ function Chip({ notes, drafts, small, onClick }: { notes: number; drafts: number
       )}
     >
       <MessageSquare className="size-[13px] text-muted-foreground" />
-      {notes > 0 && <span className={cn('text-foreground', small ? 'text-[12px]' : 'text-[14px]')}>{countLabel(notes)}</span>}
+      {notes > 0 && (
+        <span className={cn('text-foreground', small ? 'text-[12px]' : 'text-[14px]')}>{countLabel(notes)}</span>
+      )}
       {notes > 0 && drafts > 0 && <span className="text-[12px] text-(--fg-faint)">·</span>}
-      {drafts > 0 && <span className={cn('text-muted-foreground', small ? 'text-[12px]' : 'text-[14px]')}>{draftsLabel(drafts)}</span>}
+      {drafts > 0 && (
+        <span className={cn('text-muted-foreground', small ? 'text-[12px]' : 'text-[14px]')}>
+          {draftsLabel(drafts)}
+        </span>
+      )}
     </button>
   )
 }
@@ -60,7 +77,14 @@ function NoteRow({ note, onRemove }: { note: Note; onRemove?: () => void }) {
         {(note.comment || note.draft) && (
           <div className="flex items-center gap-1.5">
             {note.draft && <Pencil className="size-3 text-(--fg-faint)" />}
-            <span className={cn('flex-1 text-[12px] leading-[18px]', note.draft ? 'text-muted-foreground' : 'text-foreground')}>{note.comment}</span>
+            <span
+              className={cn(
+                'flex-1 text-[12px] leading-[18px]',
+                note.draft ? 'text-muted-foreground' : 'text-foreground',
+              )}
+            >
+              {note.comment}
+            </span>
           </div>
         )}
       </div>
@@ -147,7 +171,13 @@ export function ComposerNotes({ agentId }: { agentId: string }) {
             editing === i && note.draft ? (
               <DraftEditor key={i} agentId={agentId} index={i} note={note} done={() => setEditing(null)} />
             ) : note.draft ? (
-              <button key={i} type="button" aria-label={t('Draft · not sent')} onClick={() => setEditing(i)} className="rounded-lg hover:bg-(--hl)">
+              <button
+                key={i}
+                type="button"
+                aria-label={t('Draft · not sent')}
+                onClick={() => setEditing(i)}
+                className="rounded-lg hover:bg-(--hl)"
+              >
                 <NoteRow note={note} onRemove={() => removeNote(agentId, i)} />
               </button>
             ) : (
@@ -205,7 +235,10 @@ export function chosenIn(root: HTMLElement): { words: string; at: Anchor } | nul
   if (!words) return null
   const box = range.getBoundingClientRect()
   const me = root.getBoundingClientRect()
-  return { words, at: { top: box.top - me.top, bottom: box.bottom - me.top, center: box.left + box.width / 2 - me.left } }
+  return {
+    words,
+    at: { top: box.top - me.top, bottom: box.bottom - me.top, center: box.left + box.width / 2 - me.left },
+  }
 }
 
 /**

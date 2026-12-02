@@ -11,14 +11,21 @@ export function NoticeView() {
   const insets = useSafeAreaInsets()
   if (!notice) return null
   return (
-    <View pointerEvents={notice.action ? 'box-none' : 'none'} className="absolute inset-x-0 items-center" style={{ top: insets.top + 6 }}>
+    <View
+      pointerEvents={notice.action ? 'box-none' : 'none'}
+      className="absolute inset-x-0 items-center"
+      style={{ top: insets.top + 6 }}
+    >
       <Animated.View
         key={notice.id}
         entering={FadeInUp.duration(180)}
         exiting={FadeOutUp.duration(160)}
         className="mx-6 max-w-[420px] flex-row items-center gap-3 rounded-full border border-border bg-card py-2.5 pr-2 pl-4 shadow-md"
       >
-        <Text className={`shrink text-sm ${notice.tone === 'error' ? 'text-destructive' : 'text-foreground'} ${notice.action ? '' : 'pr-2'}`} numberOfLines={3}>
+        <Text
+          className={`shrink text-sm ${notice.tone === 'error' ? 'text-destructive' : 'text-foreground'} ${notice.action ? '' : 'pr-2'}`}
+          numberOfLines={3}
+        >
           {notice.message}
         </Text>
         {notice.action && (

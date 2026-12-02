@@ -141,18 +141,28 @@ export function FindBar({
         aria-label={t('Find in conversation')}
         className="ml-1 h-7 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground/70"
       />
-      <span
-        className={cn(
-          'shrink-0 text-right text-[12px] text-muted-foreground tabular-nums',
-        )}
-      >
+      <span className={cn('shrink-0 text-right text-[12px] text-muted-foreground tabular-nums')}>
         {query.trim() ? (ranges.length ? `${index + 1} / ${ranges.length}` : t('No results')) : ''}
       </span>
       <div className="mx-1 h-[18px] w-px bg-border" />
-      <Button variant="ghost" size="icon-xs" title={t('Previous match')} aria-label={t('Previous match')} disabled={!ranges.length} onClick={() => go(-1)}>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        title={t('Previous match')}
+        aria-label={t('Previous match')}
+        disabled={!ranges.length}
+        onClick={() => go(-1)}
+      >
         <ChevronUp className="size-3.5" />
       </Button>
-      <Button variant="ghost" size="icon-xs" title={t('Next match')} aria-label={t('Next match')} disabled={!ranges.length} onClick={() => go(1)}>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        title={t('Next match')}
+        aria-label={t('Next match')}
+        disabled={!ranges.length}
+        onClick={() => go(1)}
+      >
         <ChevronDown className="size-3.5" />
       </Button>
       <Button variant="ghost" size="icon-xs" title={t('Close find')} aria-label={t('Close find')} onClick={onClose}>

@@ -7,7 +7,26 @@
 // steps. Then the model new conversations start on, and the one that names
 // chats and branches.
 
-import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronUp, Copy, Cpu, Download, ExternalLink, Info, Plus, RotateCw, Star, Terminal, Trash2, TriangleAlert, X } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  Brain,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Cpu,
+  Download,
+  ExternalLink,
+  Info,
+  Plus,
+  RotateCw,
+  Star,
+  Terminal,
+  Trash2,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -89,7 +108,12 @@ type Json = Record<string, unknown>
 
 // Without their `<title>`s and comments: the row's own words name it.
 const bare = (svg: string) => svg.replace(/<!--[\s\S]*?-->/g, '').replace(/<title>[\s\S]*?<\/title>/g, '')
-const MARKS: Record<string, string> = { claude: bare(claudeSvg), codex: bare(codexSvg), antigravity: bare(antigravitySvg), gemini: bare(geminiSvg) }
+const MARKS: Record<string, string> = {
+  claude: bare(claudeSvg),
+  codex: bare(codexSvg),
+  antigravity: bare(antigravitySvg),
+  gemini: bare(geminiSvg),
+}
 
 /** An agent's mark (the model picker's): Claude's, Codex's, Antigravity's, Gemini's; a chip for others. */
 export function ProviderMark({ family, size = 16 }: { family: string; size?: number }) {
@@ -98,7 +122,12 @@ export function ProviderMark({ family, size = 16 }: { family: string; size?: num
   return (
     <span
       aria-hidden
-      className={cn('inline-flex shrink-0 [&>svg]:size-full', family === 'codex' && 'text-foreground', family === 'gemini' && 'text-primary', family === 'claude' && 'text-[#d97757]')}
+      className={cn(
+        'inline-flex shrink-0 [&>svg]:size-full',
+        family === 'codex' && 'text-foreground',
+        family === 'gemini' && 'text-primary',
+        family === 'claude' && 'text-[#d97757]',
+      )}
       style={{ width: size, height: size }}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
@@ -108,7 +137,16 @@ export function ProviderMark({ family, size = 16 }: { family: string; size?: num
 // ---------------------------------------------------------------------------
 // Where a provider stands
 
-type Standing = 'off' | 'checking' | 'ready' | 'authenticated' | 'unchecked' | 'uncheckedCreds' | 'unauthenticated' | 'signedOut' | 'missing'
+type Standing =
+  | 'off'
+  | 'checking'
+  | 'ready'
+  | 'authenticated'
+  | 'unchecked'
+  | 'uncheckedCreds'
+  | 'unauthenticated'
+  | 'signedOut'
+  | 'missing'
 
 function standingOf(p: Provider, d: Diagnostic | undefined, on: boolean): Standing {
   if (!on) return 'off'
@@ -117,7 +155,8 @@ function standingOf(p: Provider, d: Diagnostic | undefined, on: boolean): Standi
   const l = d?.login
   if (!l) return 'ready'
   if (l.status === 'authenticated') return 'authenticated'
-  if (l.status === 'unknown') return l.method === 'gemini-api-key' || l.method === 'agent-platform' ? 'uncheckedCreds' : 'unchecked'
+  if (l.status === 'unknown')
+    return l.method === 'gemini-api-key' || l.method === 'agent-platform' ? 'uncheckedCreds' : 'unchecked'
   if (l.status === 'unauthenticated') return 'unauthenticated'
   if (!l.signedIn) return 'signedOut'
   return 'ready'
@@ -153,7 +192,8 @@ const methodName = (m: string | undefined): string | undefined => {
 }
 
 /** `ChatGPT account · me@x.com · ChatGPT Plus`. */
-const loginSummary = (l: NonNullable<Diagnostic['login']>): string => [methodName(l.method) ?? t('Signed in'), l.email, l.plan].filter(Boolean).join(' · ')
+const loginSummary = (l: NonNullable<Diagnostic['login']>): string =>
+  [methodName(l.method) ?? t('Signed in'), l.email, l.plan].filter(Boolean).join(' · ')
 
 /** The host's home folder: from Claude Code's config folder, else this Mac's. */
 function useAgentHome(): string | null {
@@ -209,7 +249,13 @@ export function AgentsSection() {
           {t('Add provider')}
         </Button>
         <span className="flex-1" />
-        <Button variant="ghost" size="icon-sm" aria-label={t('Check again')} title={t('Check again')} onClick={() => refreshProviders(providers.map((p) => p.id))}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('Check again')}
+          title={t('Check again')}
+          onClick={() => refreshProviders(providers.map((p) => p.id))}
+        >
           <RotateCw />
         </Button>
       </div>
@@ -218,7 +264,19 @@ export function AgentsSection() {
   )
 }
 
-function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { provider: Provider; diagnostic?: Diagnostic; config: Json | null; open: boolean; onToggle: () => void }) {
+function AgentRow({
+  provider: p,
+  diagnostic: d,
+  config,
+  open,
+  onToggle,
+}: {
+  provider: Provider
+  diagnostic?: Diagnostic
+  config: Json | null
+  open: boolean
+  onToggle: () => void
+}) {
   const local = useLocal((st) => st.models)
   const family = familyOf(config, p.id)
   const on = enabledOf(config, p)
@@ -235,7 +293,8 @@ function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { prov
   const models = offeredModels(p, localModels(p.id, local)).length
 
   const summary: string[] = []
-  if (standing === 'missing') summary.push(p.error ?? d?.error ?? t("Not installed, or not found on the service's PATH"))
+  if (standing === 'missing')
+    summary.push(p.error ?? d?.error ?? t("Not installed, or not found on the service's PATH"))
   else if (standing === 'unchecked' || standing === 'uncheckedCreds' || standing === 'unauthenticated') {
     const m = methodName(d?.login?.method)
     if (m) summary.push(m)
@@ -257,7 +316,12 @@ function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { prov
         >
           <span className="relative flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted">
             <ProviderMark family={family} />
-            {accent && <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card" style={{ background: accent }} />}
+            {accent && (
+              <span
+                className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card"
+                style={{ background: accent }}
+              />
+            )}
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <span className="flex flex-wrap items-center gap-2">
@@ -279,22 +343,47 @@ function AgentRow({ provider: p, diagnostic: d, config, open, onToggle }: { prov
                 </span>
               )}
               {gateway && (
-                <span className={cn('rounded-full border px-2 text-[11px] leading-5', native ? 'border-warning/50 text-warning' : 'text-muted-foreground')}>{t('Through a gateway')}</span>
+                <span
+                  className={cn(
+                    'rounded-full border px-2 text-[11px] leading-5',
+                    native ? 'border-warning/50 text-warning' : 'text-muted-foreground',
+                  )}
+                >
+                  {t('Through a gateway')}
+                </span>
               )}
             </span>
             <span className="flex items-center gap-1.5">
               <span className={cn('size-[7px] shrink-0 rounded-full', STANDING_DOT[standing])} />
-              <span className={cn('line-clamp-2 min-w-0 flex-1 text-[12px]', standing === 'missing' ? 'text-destructive' : 'text-muted-foreground')}>
+              <span
+                className={cn(
+                  'line-clamp-2 min-w-0 flex-1 text-[12px]',
+                  standing === 'missing' ? 'text-destructive' : 'text-muted-foreground',
+                )}
+              >
                 {[t(STANDING_LABEL[standing]), ...summary].join(' · ')}
               </span>
             </span>
           </span>
         </button>
-        <Switch className="relative" checked={on} onCheckedChange={(next) => void patchConfig(enablePatch(p.id, next), t('Could not save the setting'))} aria-label={tf('{} on', p.label)} />
+        <Switch
+          className="relative"
+          checked={on}
+          onCheckedChange={(next) => void patchConfig(enablePatch(p.id, next), t('Could not save the setting'))}
+          aria-label={tf('{} on', p.label)}
+        />
       </div>
       {open && (
         <div className="-mt-1 px-4 pb-4">
-          <Details provider={p} diagnostic={d} config={config} family={family} gateway={gateway} latest={latest} update={update} />
+          <Details
+            provider={p}
+            diagnostic={d}
+            config={config}
+            family={family}
+            gateway={gateway}
+            latest={latest}
+            update={update}
+          />
         </div>
       )}
     </div>
@@ -311,8 +400,12 @@ function Field({ label, children, center }: { label: string; children: ReactNode
   )
 }
 
-const Muted = ({ children, className }: { children: ReactNode; className?: string }) => <span className={cn('text-[12px] text-muted-foreground', className)}>{children}</span>
-const Mono = ({ children }: { children: ReactNode }) => <span className="selectable font-mono text-[12px] break-all">{children}</span>
+const Muted = ({ children, className }: { children: ReactNode; className?: string }) => (
+  <span className={cn('text-[12px] text-muted-foreground', className)}>{children}</span>
+)
+const Mono = ({ children }: { children: ReactNode }) => (
+  <span className="selectable font-mono text-[12px] break-all">{children}</span>
+)
 
 function WarningLine({ children }: { children: ReactNode }) {
   return (
@@ -354,7 +447,11 @@ function Details({
   return (
     <div className="flex flex-col gap-3 pl-10">
       {gateway && nativeClaude(p.id, config) && (
-        <WarningLine>{t('Some of its models come through a gateway. Claude Code must run natively, on your own account: use its own models')}</WarningLine>
+        <WarningLine>
+          {t(
+            'Some of its models come through a gateway. Claude Code must run natively, on your own account: use its own models',
+          )}
+        </WarningLine>
       )}
       {(() => {
         // This Codex CLI older than the Codex that fetched its model list.
@@ -377,7 +474,9 @@ function Details({
           {update.command && <Muted className="font-mono">{tf('Run it yourself: {}', update.command)}</Muted>}
         </div>
       )}
-      {!update?.updating && !update?.error && latest && <span className="text-[12px] text-primary">{tf('Version {} is out', latest)}</span>}
+      {!update?.updating && !update?.error && latest && (
+        <span className="text-[12px] text-primary">{tf('Version {} is out', latest)}</span>
+      )}
       <Field label={t('Account')} center={!!way}>
         {way ? (
           <SignInBlock id={p.id} way={way} />
@@ -385,7 +484,11 @@ function Details({
           <div className="flex flex-wrap items-center gap-2">
             <LoginLine diagnostic={d} />
             {canLogout && (
-              <button type="button" className="h-[22px] rounded-md px-2 text-[12px] font-medium text-muted-foreground hover:bg-accent" onClick={() => void signOut(p.id)}>
+              <button
+                type="button"
+                className="h-[22px] rounded-md px-2 text-[12px] font-medium text-muted-foreground hover:bg-accent"
+                onClick={() => void signOut(p.id)}
+              >
                 {t('Sign out')}
               </button>
             )}
@@ -410,8 +513,12 @@ function Details({
           <Mono>{d.files}</Mono>
         </Field>
       )}
-      {(providerAvailable(p) || offeredModels(p, localModels(p.id, local)).length > 0 || hasFavorites) && <ModelsSection provider={p} />}
-      {install?.error && <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>}
+      {(providerAvailable(p) || offeredModels(p, localModels(p.id, local)).length > 0 || hasFavorites) && (
+        <ModelsSection provider={p} />
+      )}
+      {install?.error && (
+        <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
+      )}
       {(installableHere || (latest && d?.path && !update?.updating) || removable) && (
         <div className="flex flex-wrap items-center gap-2">
           {installableHere && (
@@ -445,10 +552,20 @@ function LoginLine({ diagnostic: d }: { diagnostic?: Diagnostic }) {
   if (!l) return <Muted>{d ? t('Not reported') : t('Checking…')}</Muted>
   if (!l.signedIn) {
     const m = methodName(l.method)
-    const label = l.status === 'unauthenticated' ? (m ? `${t('Not authenticated')} · ${m}` : t('Not authenticated')) : t('Not signed in')
+    const label =
+      l.status === 'unauthenticated'
+        ? m
+          ? `${t('Not authenticated')} · ${m}`
+          : t('Not authenticated')
+        : t('Not signed in')
     return <span className="text-[12px] text-warning">{label}</span>
   }
-  const parts = [methodName(l.method) ?? t('Signed in'), l.email, l.plan, l.expires ? tf('until {}', l.expires) : undefined].filter(Boolean)
+  const parts = [
+    methodName(l.method) ?? t('Signed in'),
+    l.email,
+    l.plan,
+    l.expires ? tf('until {}', l.expires) : undefined,
+  ].filter(Boolean)
   return <Muted>{parts.join(' · ')}</Muted>
 }
 
@@ -461,7 +578,12 @@ function NameField({ id, label }: { id: string; label: string }) {
   }
   return (
     <div className="flex items-center gap-2">
-      <Input className="h-8 flex-1" value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      <Input
+        className="h-8 flex-1"
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && save()}
+      />
       {changed && (
         <Button size="sm" variant="secondary" onClick={save}>
           {t('Save')}
@@ -482,7 +604,10 @@ function AccentSwatches({ id, current }: { id: string; current: string | null })
         aria-label={t(name)}
         title={t(name)}
         onClick={() => void patchConfig(accentPatch(id, color))}
-        className={cn('flex size-[22px] items-center justify-center rounded-full border-2 hover:opacity-70', on ? 'border-foreground' : 'border-transparent')}
+        className={cn(
+          'flex size-[22px] items-center justify-center rounded-full border-2 hover:opacity-70',
+          on ? 'border-foreground' : 'border-transparent',
+        )}
       >
         {color ? (
           <span className="size-4 rounded-full" style={{ background: color }} />
@@ -552,12 +677,15 @@ function ModelsSection({ provider: p }: { provider: Provider }) {
   if (hiddenCount > 0) stats.push(tf('{} hidden', hiddenCount))
 
   let display: Listed[] = raw.map((m) => ({ id: m.id, name: m.name, reported: true }))
-  for (const k of unreportedFavs) display.push({ id: k.slice(prefix.length), name: k.slice(prefix.length), reported: false })
+  for (const k of unreportedFavs)
+    display.push({ id: k.slice(prefix.length), name: k.slice(prefix.length), reported: false })
   display = groupProviderModels(display, (m) => m.id, isFav, placedHidden, order)
   const groupOf = (m: Listed) => (isFav(m.id) ? 0 : m.reported && placedHidden(m.id) ? 2 : 1)
   const needle = filter.trim().toLowerCase()
   const filtering = showFilter && !!needle
-  const visible = display.map((m, idx) => ({ m, idx })).filter(({ m }) => !filtering || m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle))
+  const visible = display
+    .map((m, idx) => ({ m, idx }))
+    .filter(({ m }) => !filtering || m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle))
   const ids = display.map((m) => m.id)
 
   const small = 'h-6 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-accent'
@@ -590,7 +718,12 @@ function ModelsSection({ provider: p }: { provider: Provider }) {
       </div>
       {showFilter && (
         <div className="flex items-center gap-2">
-          <Input className="h-8 w-[220px]" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('Filter models…')} />
+          <Input
+            className="h-8 w-[220px]"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={t('Filter models…')}
+          />
           {filter && (
             <Button size="icon-xs" variant="ghost" aria-label={t('Clear')} onClick={() => setFilter('')}>
               <X />
@@ -608,7 +741,15 @@ function ModelsSection({ provider: p }: { provider: Provider }) {
             {visible.map(({ m, idx }, pos) => {
               const g = groupOf(m)
               const starts = pos === 0 || groupOf(visible[pos - 1].m) !== g
-              const heading = !starts ? null : g === 0 && favCount > 0 ? t('Favorites') : g === 1 && favCount > 0 ? t('All') : g === 2 ? t('Hidden from picker') : null
+              const heading = !starts
+                ? null
+                : g === 0 && favCount > 0
+                  ? t('Favorites')
+                  : g === 1 && favCount > 0
+                    ? t('All')
+                    : g === 2
+                      ? t('Hidden from picker')
+                      : null
               const fav = g === 0
               const mHidden = m.reported && isHidden(m.id)
               const up = !filtering && idx > 0 && groupOf(display[idx - 1]) === g
@@ -620,26 +761,71 @@ function ModelsSection({ provider: p }: { provider: Provider }) {
               }
               return (
                 <div key={m.id}>
-                  {heading && <div className={cn('px-2 pb-0.5 text-[11px] font-medium text-muted-foreground/70', pos === 0 ? 'pt-1' : 'pt-2.5')}>{heading}</div>}
-                  <div className={cn('group flex h-[34px] items-center gap-2 rounded-md px-2 hover:bg-accent/60', mHidden && 'opacity-55')}>
+                  {heading && (
+                    <div
+                      className={cn(
+                        'px-2 pb-0.5 text-[11px] font-medium text-muted-foreground/70',
+                        pos === 0 ? 'pt-1' : 'pt-2.5',
+                      )}
+                    >
+                      {heading}
+                    </div>
+                  )}
+                  <div
+                    className={cn(
+                      'group flex h-[34px] items-center gap-2 rounded-md px-2 hover:bg-accent/60',
+                      mHidden && 'opacity-55',
+                    )}
+                  >
                     <Tip label={fav ? t('Remove from favorites') : t('Add to favorites')}>
-                      <button type="button" aria-label={fav ? t('Remove from favorites') : t('Add to favorites')} className="flex size-6 items-center justify-center rounded-md hover:bg-accent" onClick={() => toggleFav(m.id)}>
-                        <Star className={cn('size-[13px]', fav ? 'fill-warning text-warning' : 'text-muted-foreground/60')} />
+                      <button
+                        type="button"
+                        aria-label={fav ? t('Remove from favorites') : t('Add to favorites')}
+                        className="flex size-6 items-center justify-center rounded-md hover:bg-accent"
+                        onClick={() => toggleFav(m.id)}
+                      >
+                        <Star
+                          className={cn('size-[13px]', fav ? 'fill-warning text-warning' : 'text-muted-foreground/60')}
+                        />
                       </button>
                     </Tip>
                     <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                      <span className={cn('truncate text-[12px]', mHidden ? 'text-muted-foreground' : 'text-foreground')}>{m.name}</span>
-                      {m.id !== m.name && <span className="truncate font-mono text-[11px] text-muted-foreground/70">{m.id}</span>}
+                      <span
+                        className={cn('truncate text-[12px]', mHidden ? 'text-muted-foreground' : 'text-foreground')}
+                      >
+                        {m.name}
+                      </span>
+                      {m.id !== m.name && (
+                        <span className="truncate font-mono text-[11px] text-muted-foreground/70">{m.id}</span>
+                      )}
                     </span>
                     {!mHidden && !filtering && (
                       <span className="flex shrink-0 items-center gap-0.5">
                         <Tip label={t('Move up')}>
-                          <button type="button" aria-label={t('Move up')} disabled={!up} onClick={() => swap(idx, idx - 1)} className={cn('flex size-[22px] items-center justify-center rounded-md', up ? 'hover:bg-accent' : 'opacity-25')}>
+                          <button
+                            type="button"
+                            aria-label={t('Move up')}
+                            disabled={!up}
+                            onClick={() => swap(idx, idx - 1)}
+                            className={cn(
+                              'flex size-[22px] items-center justify-center rounded-md',
+                              up ? 'hover:bg-accent' : 'opacity-25',
+                            )}
+                          >
                             <ArrowUp className="size-3 text-muted-foreground" />
                           </button>
                         </Tip>
                         <Tip label={t('Move down')}>
-                          <button type="button" aria-label={t('Move down')} disabled={!down} onClick={() => swap(idx, idx + 1)} className={cn('flex size-[22px] items-center justify-center rounded-md', down ? 'hover:bg-accent' : 'opacity-25')}>
+                          <button
+                            type="button"
+                            aria-label={t('Move down')}
+                            disabled={!down}
+                            onClick={() => swap(idx, idx + 1)}
+                            className={cn(
+                              'flex size-[22px] items-center justify-center rounded-md',
+                              down ? 'hover:bg-accent' : 'opacity-25',
+                            )}
+                          >
                             <ArrowDown className="size-3 text-muted-foreground" />
                           </button>
                         </Tip>
@@ -758,7 +944,12 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
   const [reply, setReply] = useState('')
   // From another computer than the host, ChatGPT's sign-in takes a code on any device.
   const device = brand === 'chatgpt' && !isThisMac()
-  const [label, family] = brand === 'chatgpt' ? [t('Continue with ChatGPT'), 'codex'] : brand === 'google' ? [t('Continue with Google'), 'antigravity'] : [t('Connect and load models'), 'antigravity']
+  const [label, family] =
+    brand === 'chatgpt'
+      ? [t('Continue with ChatGPT'), 'codex']
+      : brand === 'google'
+        ? [t('Continue with Google'), 'antigravity']
+        : [t('Connect and load models'), 'antigravity']
   const start = () => void signIn(id, device)
   const cancel = (
     <Button size="sm" variant="ghost" onClick={() => cancelSignIn(id)}>
@@ -789,7 +980,9 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
     return (
       <div className="flex flex-wrap items-center gap-2">
         <Spinner className="size-3.5" />
-        <Muted>{state.step === 'starting' ? t('Opening the sign-in…') : t('Verifying sign-in and loading models…')}</Muted>
+        <Muted>
+          {state.step === 'starting' ? t('Opening the sign-in…') : t('Verifying sign-in and loading models…')}
+        </Muted>
         {cancel}
       </div>
     )
@@ -806,7 +999,12 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
         <Muted>{tf('On any device, open {} and enter this code:', state.url)}</Muted>
         <div className="flex flex-wrap items-center gap-2">
           <span className="selectable font-mono text-[16px] font-semibold">{state.code}</span>
-          <Button size="icon-sm" variant="ghost" aria-label={t('Copy')} onClick={() => void navigator.clipboard.writeText(state.code!).then(() => notify(t('Code copied')))}>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={t('Copy')}
+            onClick={() => void navigator.clipboard.writeText(state.code!).then(() => notify(t('Code copied')))}
+          >
             <Copy />
           </Button>
           {cancel}
@@ -818,7 +1016,9 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
     <div className="flex flex-col gap-2">
       <Muted>
         {state.codeLogin
-          ? t("Finish signing in in your browser, then paste the code from the Antigravity page (or that page's full URL) here:")
+          ? t(
+              "Finish signing in in your browser, then paste the code from the Antigravity page (or that page's full URL) here:",
+            )
           : t('Finish signing in in your browser. Choose the account this provider is for')}
       </Muted>
       <div className="flex flex-wrap items-center gap-2">
@@ -827,7 +1027,11 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
           {t('Open the page again')}
         </Button>
         {state.codeLogin && (
-          <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard.writeText(state.url).then(() => notify(t('Link copied')))}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void navigator.clipboard.writeText(state.url).then(() => notify(t('Link copied')))}
+          >
             <Copy />
             {t('Copy link')}
           </Button>
@@ -836,14 +1040,20 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
       </div>
       {state.paste && (
         <div className="flex flex-col gap-1">
-          {!state.codeLogin && <Muted>{t('Signing in on another device? Paste the address its page went to after you signed in:')}</Muted>}
+          {!state.codeLogin && (
+            <Muted>{t('Signing in on another device? Paste the address its page went to after you signed in:')}</Muted>
+          )}
           <div className="flex items-center gap-2">
             <Input
               className="h-8 flex-1 font-mono"
               value={reply}
               onChange={(e) => setReply(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && send()}
-              placeholder={state.codeLogin ? 'Code or https://antigravity.google/oauth-callback?…' : 'http://127.0.0.1:…/?state=…&code=…'}
+              placeholder={
+                state.codeLogin
+                  ? 'Code or https://antigravity.google/oauth-callback?…'
+                  : 'http://127.0.0.1:…/?state=…&code=…'
+              }
             />
             <Button size="sm" variant="secondary" disabled={!reply.trim()} onClick={send}>
               {t('Send')}
@@ -859,9 +1069,14 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
 // Adding a provider, in steps
 
 type Kind = { kind: 'account'; base: Base } | { kind: 'endpoint'; preset: number | null }
-const sameKind = (a: Kind, b: Kind) => (a.kind === 'account' && b.kind === 'account' ? a.base === b.base : a.kind === 'endpoint' && b.kind === 'endpoint' && a.preset === b.preset)
+const sameKind = (a: Kind, b: Kind) =>
+  a.kind === 'account' && b.kind === 'account'
+    ? a.base === b.base
+    : a.kind === 'endpoint' && b.kind === 'endpoint' && a.preset === b.preset
 
-const Hint = ({ children, className }: { children: ReactNode; className?: string }) => <p className={cn('text-[12px] leading-[18px] text-muted-foreground', className)}>{children}</p>
+const Hint = ({ children, className }: { children: ReactNode; className?: string }) => (
+  <p className={cn('text-[12px] leading-[18px] text-muted-foreground', className)}>{children}</p>
+)
 
 function Labelled({ label, about, children }: { label: string; about: string; children: ReactNode }) {
   return (
@@ -938,7 +1153,11 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
       if (!target) return
       const [id] = accountIdAndDir(kind.base, name, ids, config, home)
       const label = `${BASE_LABEL[kind.base]} (${name.trim()})`
-      void patchConfig(kind.base === 'antigravity' ? agyPatch(id, label, target, agyAuth, key, project, location) : accountPatch(id, kind.base, label, target))
+      void patchConfig(
+        kind.base === 'antigravity'
+          ? agyPatch(id, label, target, agyAuth, key, project, location)
+          : accountPatch(id, kind.base, label, target),
+      )
       clearSignIn(id)
       setAdded({ id, label, base: kind.base, dir: target })
       setStep(2)
@@ -985,21 +1204,41 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
       <div className="min-w-0">{b}</div>
     </div>
   )
-  const endpointCards = [...PRESETS.map((p, i) => card({ kind: 'endpoint', preset: i }, p.base === 'codex' ? 'codex' : 'claude', p.label, 'API key')), card({ kind: 'endpoint', preset: null }, 'custom', 'Custom endpoint', 'API key')]
+  const endpointCards = [
+    ...PRESETS.map((p, i) =>
+      card({ kind: 'endpoint', preset: i }, p.base === 'codex' ? 'codex' : 'claude', p.label, 'API key'),
+    ),
+    card({ kind: 'endpoint', preset: null }, 'custom', 'Custom endpoint', 'API key'),
+  ]
 
   return (
     <Sheet title={t('Add provider')} width={600} onOpenChange={(o) => !o && onClose()}>
-      <Hint>{t('Another account, signed in on its own, or an API endpoint. Aries never switches accounts on its own')}</Hint>
+      <Hint>
+        {t('Another account, signed in on its own, or an API endpoint. Aries never switches accounts on its own')}
+      </Hint>
       <div className="flex gap-2">
         {steps.map((label, i) => {
           const current = i === step
           const done = i < step
           return (
-            <div key={label} className={cn('flex flex-1 items-center gap-2 rounded-lg border px-3 py-2', current ? 'border-primary bg-primary/[0.06]' : 'bg-card')}>
-              <span className={cn('flex size-5 items-center justify-center rounded-full border text-[11px]', current || done ? 'border-primary text-primary' : 'text-muted-foreground')}>
+            <div
+              key={label}
+              className={cn(
+                'flex flex-1 items-center gap-2 rounded-lg border px-3 py-2',
+                current ? 'border-primary bg-primary/[0.06]' : 'bg-card',
+              )}
+            >
+              <span
+                className={cn(
+                  'flex size-5 items-center justify-center rounded-full border text-[11px]',
+                  current || done ? 'border-primary text-primary' : 'text-muted-foreground',
+                )}
+              >
                 {done ? <Check className="size-3" /> : i + 1}
               </span>
-              <span className={cn('text-[12px] font-medium', current ? 'text-foreground' : 'text-muted-foreground')}>{t(label)}</span>
+              <span className={cn('text-[12px] font-medium', current ? 'text-foreground' : 'text-muted-foreground')}>
+                {t(label)}
+              </span>
             </div>
           )
         })}
@@ -1008,7 +1247,10 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
         {step === 0 && (
           <>
             <div className="text-[12px] font-medium text-muted-foreground">{t('Accounts')}</div>
-            {pair(card({ kind: 'account', base: 'claude' }, 'claude', 'Claude Code', 'Claude account'), card({ kind: 'account', base: 'codex' }, 'codex', 'Codex', 'ChatGPT account'))}
+            {pair(
+              card({ kind: 'account', base: 'claude' }, 'claude', 'Claude Code', 'Claude account'),
+              card({ kind: 'account', base: 'codex' }, 'codex', 'Codex', 'ChatGPT account'),
+            )}
             {pair(card({ kind: 'account', base: 'antigravity' }, 'antigravity', 'Antigravity', 'Google account'))}
             <div className="flex flex-col gap-2">
               <div>
@@ -1037,40 +1279,94 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
               </div>
             )}
             <Labelled label={t('Name')} about={t('Shown in the provider list and the model picker')}>
-              <Input data-testid="provider-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t('e.g. Work')} />
+              <Input
+                data-testid="provider-name"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t('e.g. Work')}
+              />
             </Labelled>
-            <Labelled label={t('Config folder')} about={t('Where this account keeps its sign-in and settings, on that computer')}>
-              <Input className="font-mono" value={dir} onChange={(e) => setDir(e.target.value)} placeholder={plan?.[1]} />
+            <Labelled
+              label={t('Config folder')}
+              about={t('Where this account keeps its sign-in and settings, on that computer')}
+            >
+              <Input
+                className="font-mono"
+                value={dir}
+                onChange={(e) => setDir(e.target.value)}
+                placeholder={plan?.[1]}
+              />
             </Labelled>
-            <Hint>{target ? tf('Its config folder on that computer: {}', target) : t("Use a full path: Aries does not know that computer's home folder")}</Hint>
+            <Hint>
+              {target
+                ? tf('Its config folder on that computer: {}', target)
+                : t("Use a full path: Aries does not know that computer's home folder")}
+            </Hint>
             {kind.base === 'antigravity' && (
               <>
-                <Labelled label={t('How it signs in')} about={t('A Google account uses its subscription; an API key and Agent Platform are billed by use')}>
+                <Labelled
+                  label={t('How it signs in')}
+                  about={t('A Google account uses its subscription; an API key and Agent Platform are billed by use')}
+                >
                   <Seg<AgyAuth>
                     className="max-w-full [&>button]:px-2 [&>button]:text-[13px]"
                     value={agyAuth}
                     onChange={setAgyAuth}
                     options={AGY_AUTHS.map((a) => ({
                       id: a,
-                      label: a === 'oauth-personal' ? t('Google account') : a === 'oauth-business' ? 'Gemini Enterprise' : a === 'gemini-api-key' ? t('Gemini API key') : 'Agent Platform (Vertex AI)',
+                      label:
+                        a === 'oauth-personal'
+                          ? t('Google account')
+                          : a === 'oauth-business'
+                            ? 'Gemini Enterprise'
+                            : a === 'gemini-api-key'
+                              ? t('Gemini API key')
+                              : 'Agent Platform (Vertex AI)',
                     }))}
                   />
                 </Labelled>
                 {(agyAuth === 'gemini-api-key' || agyAuth === 'agent-platform') && (
                   <Labelled
                     label={t('API key')}
-                    about={agyAuth === 'gemini-api-key' ? t('A Gemini or Vertex AI express key, kept on that computer') : t("Optional: without one, the project below and that computer's Google Cloud sign-in")}
+                    about={
+                      agyAuth === 'gemini-api-key'
+                        ? t('A Gemini or Vertex AI express key, kept on that computer')
+                        : t("Optional: without one, the project below and that computer's Google Cloud sign-in")
+                    }
                   >
-                    <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t('API key')} />
+                    <Input
+                      type="password"
+                      value={key}
+                      onChange={(e) => setKey(e.target.value)}
+                      placeholder={t('API key')}
+                    />
                   </Labelled>
                 )}
                 {(agyAuth === 'oauth-business' || agyAuth === 'agent-platform') && (
                   <>
-                    <Labelled label={t('Google Cloud project')} about={agyAuth === 'oauth-business' ? t('Gemini Enterprise needs it') : t('Used when there is no API key')}>
-                      <Input className="font-mono" value={project} onChange={(e) => setProject(e.target.value)} placeholder="my-project-id" />
+                    <Labelled
+                      label={t('Google Cloud project')}
+                      about={
+                        agyAuth === 'oauth-business'
+                          ? t('Gemini Enterprise needs it')
+                          : t('Used when there is no API key')
+                      }
+                    >
+                      <Input
+                        className="font-mono"
+                        value={project}
+                        onChange={(e) => setProject(e.target.value)}
+                        placeholder="my-project-id"
+                      />
                     </Labelled>
                     <Labelled label={t('Google Cloud location')} about={t('The region it runs in')}>
-                      <Input className="font-mono" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="us-central1" />
+                      <Input
+                        className="font-mono"
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder="us-central1"
+                      />
                     </Labelled>
                   </>
                 )}
@@ -1099,11 +1395,20 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
                     className="font-mono"
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
-                    placeholder={base === 'claude' ? t('Anthropic-compatible endpoint, e.g. https://example.com/anthropic') : t('OpenAI Responses endpoint, e.g. https://example.com/v1')}
+                    placeholder={
+                      base === 'claude'
+                        ? t('Anthropic-compatible endpoint, e.g. https://example.com/anthropic')
+                        : t('OpenAI Responses endpoint, e.g. https://example.com/v1')
+                    }
                   />
                 </Labelled>
                 <Labelled label={t('Models')} about={t('Their ids, the default first')}>
-                  <Input className="font-mono" value={models} onChange={(e) => setModels(e.target.value)} placeholder={t('Model ids, the default first, e.g. model-a, model-b')} />
+                  <Input
+                    className="font-mono"
+                    value={models}
+                    onChange={(e) => setModels(e.target.value)}
+                    placeholder={t('Model ids, the default first, e.g. model-a, model-b')}
+                  />
                 </Labelled>
               </>
             )}
@@ -1116,7 +1421,10 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
                 placeholder={kind.preset !== null ? tf('Name (default: {})', PRESETS[kind.preset].label) : t('Name')}
               />
             </Labelled>
-            <Labelled label={t('API key')} about={t("Kept in the service's config file on that computer, like any provider's")}>
+            <Labelled
+              label={t('API key')}
+              about={t("Kept in the service's config file on that computer, like any provider's")}
+            >
               <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t('API key')} />
             </Labelled>
           </>
@@ -1140,7 +1448,9 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
             </Button>
             <Button disabled={!!problem} onClick={add}>
               <Plus />
-              {kind.kind === 'account' && !(kind.base === 'antigravity' && !agyBrowser(agyAuth)) ? t('Add and sign in') : t('Add')}
+              {kind.kind === 'account' && !(kind.base === 'antigravity' && !agyBrowser(agyAuth))
+                ? t('Add and sign in')
+                : t('Add')}
             </Button>
           </>
         )}
@@ -1151,8 +1461,17 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
 }
 
 /** The last step of adding an account: signing it in. */
-function SignInStep({ added, agyAuth }: { added: { id: string; label: string; base: Base; dir: string }; agyAuth: AgyAuth }) {
-  if (added.base === 'antigravity' && !agyBrowser(agyAuth)) return <Hint>{tf('“{}” is added. It signs in with its key or Google Cloud project when it starts', added.label)}</Hint>
+function SignInStep({
+  added,
+  agyAuth,
+}: {
+  added: { id: string; label: string; base: Base; dir: string }
+  agyAuth: AgyAuth
+}) {
+  if (added.base === 'antigravity' && !agyBrowser(agyAuth))
+    return (
+      <Hint>{tf('“{}” is added. It signs in with its key or Google Cloud project when it starts', added.label)}</Hint>
+    )
   return (
     <div className="flex flex-col gap-3">
       <Hint>{tf('“{}” is added. Sign it in: it uses this account until you remove it', added.label)}</Hint>
@@ -1202,11 +1521,27 @@ export function DefaultModelCard() {
   const model = p && d ? offeredModels(p, localModels(p.id, local)).find((m) => m.id === d.model) : undefined
   const label = !d ? t('Last used') : model && p ? `${model.name} · ${p.label}` : d.model
   const groups = [
-    { items: [{ id: 'last', label: t('Last used'), hint: t('The model the last conversation was started with'), checked: !d, onSelect: () => updateSettings({ defaultModel: null }) }] },
+    {
+      items: [
+        {
+          id: 'last',
+          label: t('Last used'),
+          hint: t('The model the last conversation was started with'),
+          checked: !d,
+          onSelect: () => updateSettings({ defaultModel: null }),
+        },
+      ],
+    },
     ...available
       .map((x) => {
         const isFav = (id: string) => s.favoriteModels.includes(`${x.id}:${id}`)
-        const list = sortProviderModels(offeredModels(x, localModels(x.id, local)), (m) => m.id, isFav, s.modelOrder[x.id] ?? [], true)
+        const list = sortProviderModels(
+          offeredModels(x, localModels(x.id, local)),
+          (m) => m.id,
+          isFav,
+          s.modelOrder[x.id] ?? [],
+          true,
+        )
         return {
           heading: x.label,
           items: list.map((m) => ({
@@ -1219,11 +1554,15 @@ export function DefaultModelCard() {
       })
       .filter((g) => g.items.length > 0),
   ]
-  const levelNow = model && (d?.thinking && model.levels.some(([id]) => id === d.thinking) ? d.thinking : model.defaultLevel)
+  const levelNow =
+    model && (d?.thinking && model.levels.some(([id]) => id === d.thinking) ? d.thinking : model.defaultLevel)
   const levelLabel = model?.levels.find(([id]) => id === levelNow)?.[1] ?? ''
   return (
     <SCard>
-      <SRow title={t('Default model')} hint={t('What a new conversation starts with. It can still be changed in the conversation')}>
+      <SRow
+        title={t('Default model')}
+        hint={t('What a new conversation starts with. It can still be changed in the conversation')}
+      >
         <Select icon={<Cpu />} label={label} groups={groups} ariaLabel={t('Default model')} />
       </SRow>
       {d && model && model.levels.length > 0 && (
@@ -1234,7 +1573,12 @@ export function DefaultModelCard() {
             ariaLabel={t('Reasoning')}
             groups={[
               {
-                items: model.levels.map(([id, l]) => ({ id, label: l, checked: id === levelNow, onSelect: () => updateSettings({ defaultModel: { ...d, thinking: id } }) })),
+                items: model.levels.map(([id, l]) => ({
+                  id,
+                  label: l,
+                  checked: id === levelNow,
+                  onSelect: () => updateSettings({ defaultModel: { ...d, thinking: id } }),
+                })),
               },
             ]}
           />
@@ -1253,14 +1597,27 @@ export function TextGenerationCard() {
   const first = (() => {
     const list = (config?.metadataGeneration as Json | undefined)?.providers
     const f = Array.isArray(list) ? (list[0] as Json | undefined) : undefined
-    return f && typeof f.provider === 'string' ? { provider: f.provider, model: typeof f.model === 'string' ? f.model : '' } : null
+    return f && typeof f.provider === 'string'
+      ? { provider: f.provider, model: typeof f.model === 'string' ? f.model : '' }
+      : null
   })()
-  const set = (choice: { provider: string; model: string } | null) => void patchConfig({ metadataGeneration: { providers: choice ? [choice] : [] } }, t('Could not save the setting'))
+  const set = (choice: { provider: string; model: string } | null) =>
+    void patchConfig({ metadataGeneration: { providers: choice ? [choice] : [] } }, t('Could not save the setting'))
   const p = first ? providers.find((x) => x.id === first.provider) : undefined
   const m = p && first ? p.models.find((x) => x.id === first.model) : undefined
   const label = !first ? t('Default') : m && p ? `${m.label} · ${p.label}` : first.model || first.provider
   const groups = [
-    { items: [{ id: 'default', label: t('Default'), hint: t('The service picks'), checked: !first, onSelect: () => set(null) }] },
+    {
+      items: [
+        {
+          id: 'default',
+          label: t('Default'),
+          hint: t('The service picks'),
+          checked: !first,
+          onSelect: () => set(null),
+        },
+      ],
+    },
     ...providers
       .filter(providerAvailable)
       .map((x) => ({
@@ -1279,8 +1636,15 @@ export function TextGenerationCard() {
   void TEXT_GENERATION
   return (
     <SCard>
-      <SRow title={t('Text generation model')} hint={t('Names chats and branches. A small, fast model is plenty and costs less')}>
-        {config ? <Select icon={<Cpu />} label={label} groups={groups} ariaLabel={t('Text generation model')} /> : <Spinner />}
+      <SRow
+        title={t('Text generation model')}
+        hint={t('Names chats and branches. A small, fast model is plenty and costs less')}
+      >
+        {config ? (
+          <Select icon={<Cpu />} label={label} groups={groups} ariaLabel={t('Text generation model')} />
+        ) : (
+          <Spinner />
+        )}
       </SRow>
     </SCard>
   )

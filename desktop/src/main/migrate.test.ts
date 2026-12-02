@@ -19,7 +19,8 @@ function put(path: string, text: string): void {
   writeFileSync(path, text)
 }
 
-const git = (...args: string[]): string => execFileSync('git', args, { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+const git = (...args: string[]): string =>
+  execFileSync('git', args, { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
 const encode = (path: string): string => path.replace(/[^a-zA-Z0-9]/g, '-')
 
 describe('moveEarlierData', () => {
@@ -39,10 +40,25 @@ describe('moveEarlierData', () => {
     git('-C', repo, 'worktree', 'add', '-q', '-b', 'w1', join(service, 'worktrees', 'w1'))
     put(
       join(service, 'state.json'),
-      JSON.stringify({ workspaces: { w1: { workspaceDirectory: join(service, 'worktrees', 'w1') } }, agents: { a: { labels: { 'sophon.pinned': '1', 'sophon.schedule-id': 's' } } } }),
+      JSON.stringify({
+        workspaces: { w1: { workspaceDirectory: join(service, 'worktrees', 'w1') } },
+        agents: { a: { labels: { 'sophon.pinned': '1', 'sophon.schedule-id': 's' } } },
+      }),
     )
     put(join(service, 'timelines', 'a.jsonl'), `{"path":"${join(service, 'uploads', 'p.png')}"}\n`)
-    put(join(service, 'config.json'), JSON.stringify({ providers: { work: { extends: 'claude', description: 'Added by Sophon', env: { CLAUDE_CONFIG_DIR: join(home, '.claude-work') } }, agy: { extends: 'antigravity', env: { GEMINI_HOME: join(home, '.sophon-antigravity-work') } } } }))
+    put(
+      join(service, 'config.json'),
+      JSON.stringify({
+        providers: {
+          work: {
+            extends: 'claude',
+            description: 'Added by Sophon',
+            env: { CLAUDE_CONFIG_DIR: join(home, '.claude-work') },
+          },
+          agy: { extends: 'antigravity', env: { GEMINI_HOME: join(home, '.sophon-antigravity-work') } },
+        },
+      }),
+    )
     put(join(service, 'plugins', 'mine', '.sophon-plugin', 'plugin.json'), '{"id":"mine"}')
     put(join(service, 'sophon.pid'), '{}')
     put(join(old, 'spaces', 'lin', 'state.json'), '{}')
@@ -53,12 +69,22 @@ describe('moveEarlierData', () => {
     put(join(home, '.claude', 'projects', encode(join(service, 'worktrees', 'w1')), 's.jsonl'), '{}')
     put(join(home, '.claude-work', 'projects', encode(join(service, 'worktrees', 'w1')), 't.jsonl'), '{}')
     // A side-by-side beta's: not this one's.
-    put(join(home, '.claude', 'projects', encode(join(home, '.sophon-beta', 'service', 'worktrees', 'b')), 'b.jsonl'), '{}')
+    put(
+      join(home, '.claude', 'projects', encode(join(home, '.sophon-beta', 'service', 'worktrees', 'b')), 'b.jsonl'),
+      '{}',
+    )
     put(join(home, '.sophon-antigravity', 'antigravity-acp', 'sophon-auth.json'), '{}')
     put(join(home, '.sophon-antigravity-work', 'antigravity-acp', 'sophon-models.json'), '{}')
 
     const stopped: string[] = []
-    const moved = moveEarlierData({ home, appData, data: true, packaged: true, stop: (h) => stopped.push(h), git: gitRunner })
+    const moved = moveEarlierData({
+      home,
+      appData,
+      data: true,
+      packaged: true,
+      stop: (h) => stopped.push(h),
+      git: gitRunner,
+    })
 
     const now = join(home, '.aries')
     const newService = join(now, 'service')
@@ -73,7 +99,9 @@ describe('moveEarlierData', () => {
     expect(state).toContain(join(newService, 'worktrees', 'w1'))
     expect(state).not.toContain('.sophon')
     expect(JSON.parse(state).agents.a.labels).toEqual({ 'aries.pinned': '1', 'aries.schedule-id': 's' })
-    expect(readFileSync(join(newService, 'timelines', 'a.jsonl'), 'utf8')).toContain(join(newService, 'uploads', 'p.png'))
+    expect(readFileSync(join(newService, 'timelines', 'a.jsonl'), 'utf8')).toContain(
+      join(newService, 'uploads', 'p.png'),
+    )
     expect(readFileSync(join(now, 'hosts.json'), 'utf8')).toContain(`space:${join(now, 'spaces', 'lin')}`)
     expect(readFileSync(join(newService, 'config.json'), 'utf8')).toContain('"Added by Aries"')
 
@@ -86,16 +114,26 @@ describe('moveEarlierData', () => {
     expect(readFileSync(join(now, 'aries.log'), 'utf8')).toBe('line')
     expect(existsSync(join(now, 'sophon-mcp.mjs'))).toBe(false)
 
-    expect(existsSync(join(home, '.claude', 'projects', encode(join(newService, 'worktrees', 'w1')), 's.jsonl'))).toBe(true)
-    expect(existsSync(join(home, '.claude-work', 'projects', encode(join(newService, 'worktrees', 'w1')), 't.jsonl'))).toBe(true)
-    expect(existsSync(join(home, '.claude', 'projects', encode(join(home, '.sophon-beta', 'service', 'worktrees', 'b'))))).toBe(true)
+    expect(existsSync(join(home, '.claude', 'projects', encode(join(newService, 'worktrees', 'w1')), 's.jsonl'))).toBe(
+      true,
+    )
+    expect(
+      existsSync(join(home, '.claude-work', 'projects', encode(join(newService, 'worktrees', 'w1')), 't.jsonl')),
+    ).toBe(true)
+    expect(
+      existsSync(join(home, '.claude', 'projects', encode(join(home, '.sophon-beta', 'service', 'worktrees', 'b')))),
+    ).toBe(true)
 
-    expect(existsSync(join(now, 'providers', 'antigravity', 'default', 'antigravity-acp', 'aries-auth.json'))).toBe(true)
+    expect(existsSync(join(now, 'providers', 'antigravity', 'default', 'antigravity-acp', 'aries-auth.json'))).toBe(
+      true,
+    )
     expect(existsSync(join(home, '.sophon-antigravity'))).toBe(false)
     expect(existsSync(join(home, '.sophon-antigravity-work', 'antigravity-acp', 'aries-models.json'))).toBe(true)
 
     // Once: a second start finds nothing to do.
-    expect(moveEarlierData({ home, appData, data: true, packaged: true, stop: (h) => stopped.push(h), git: gitRunner })).toEqual([])
+    expect(
+      moveEarlierData({ home, appData, data: true, packaged: true, stop: (h) => stopped.push(h), git: gitRunner }),
+    ).toEqual([])
     expect(stopped).toHaveLength(2)
   })
 
@@ -113,7 +151,9 @@ describe('moveEarlierData', () => {
     const home = scratch()
     put(join(home, '.sophon', 'hosts.json'), '{}')
     put(join(home, '.aries', 'hosts.json'), '{}')
-    expect(moveEarlierData({ home, appData: join(home, 'app'), data: true, packaged: true, stop: () => {}, git: () => {} })).toEqual([])
+    expect(
+      moveEarlierData({ home, appData: join(home, 'app'), data: true, packaged: true, stop: () => {}, git: () => {} }),
+    ).toEqual([])
     expect(existsSync(join(home, '.sophon', 'hosts.json'))).toBe(true)
   })
 })

@@ -42,7 +42,8 @@ export const STAR = 'M' + Array.from({ length: 9 }, (_, i) => at(POINTS[(i * 3) 
 export const STAR_LENGTH = Math.ceil(8 * 2 * STAR_R * Math.sin((67.5 * Math.PI) / 180))
 
 /** The octagon at the star's heart. */
-export const OCTAGON = 'M' + Array.from({ length: 8 }, (_, i) => at(pol(150 * S, -90 + 22.5 + i * 45))).join(' L') + ' Z'
+export const OCTAGON =
+  'M' + Array.from({ length: 8 }, (_, i) => at(pol(150 * S, -90 + 22.5 + i * 45))).join(' L') + ' Z'
 
 /** The runes, as the icon has them. */
 export const RUNES = '</>  { }  λ  ⌘  0 1  ⟨ ⟩  ;  #  ∑  ⋯  =>  0 1 1  { }  </>  λ  ⌘  ;  #  ∑  =>  '.repeat(2)

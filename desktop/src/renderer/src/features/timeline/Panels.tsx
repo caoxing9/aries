@@ -18,7 +18,14 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { t, tf } from '@/i18n'
 import { isRunning } from '@aries/core/model'
 import { cn } from '@/lib/utils'
@@ -50,21 +57,36 @@ import { WorkingMark } from '@/features/shell/Mark'
 export function EmptyState({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-12 text-center">
-      <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-secondary text-muted-foreground [&_svg]:size-5">{icon}</span>
+      <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-secondary text-muted-foreground [&_svg]:size-5">
+        {icon}
+      </span>
       <span className="text-[14px] font-semibold text-foreground">{title}</span>
       <span className="text-[12px] leading-[19px] text-muted-foreground">{detail}</span>
     </div>
   )
 }
 
-function Nav({ label, enabled, onClick, children }: { label: string; enabled: boolean; onClick: () => void; children: React.ReactNode }) {
+function Nav({
+  label,
+  enabled,
+  onClick,
+  children,
+}: {
+  label: string
+  enabled: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       onClick={() => enabled && onClick()}
-      className={cn('flex size-[26px] shrink-0 items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-[15px]', enabled ? 'text-muted-foreground' : 'text-(--fg-faint)')}
+      className={cn(
+        'flex size-[26px] shrink-0 items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-[15px]',
+        enabled ? 'text-muted-foreground' : 'text-(--fg-faint)',
+      )}
     >
       {children}
     </button>
@@ -92,7 +114,13 @@ export function BrowserPanel() {
     if (!view) return
     const update = (loading: boolean) => () => {
       try {
-        browserNavigated({ url: view.getURL(), title: view.getTitle(), loading, canBack: view.canGoBack(), canForward: view.canGoForward() })
+        browserNavigated({
+          url: view.getURL(),
+          title: view.getTitle(),
+          loading,
+          canBack: view.canGoBack(),
+          canForward: view.canGoForward(),
+        })
       } catch {}
     }
     const start = update(true)
@@ -141,16 +169,29 @@ export function BrowserPanel() {
             className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground"
           />
         </div>
-        <Nav label={t('Open in default browser')} enabled={!!browser.url} onClick={() => void window.aries.openExternal(browser.url)}>
+        <Nav
+          label={t('Open in default browser')}
+          enabled={!!browser.url}
+          onClick={() => void window.aries.openExternal(browser.url)}
+        >
           <ExternalLink />
         </Nav>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {browser.source ? (
           // `<webview>`: the page in a process of its own, no Node, no preload (`will-attach-webview`).
-          <webview ref={page as never} src={browser.source} className="absolute inset-0 flex" partition="persist:browser" />
+          <webview
+            ref={page as never}
+            src={browser.source}
+            className="absolute inset-0 flex"
+            partition="persist:browser"
+          />
         ) : (
-          <EmptyState icon={<Globe />} title={t('Browser')} detail={t('Type an address, or open a link from a reply here.')} />
+          <EmptyState
+            icon={<Globe />}
+            title={t('Browser')}
+            detail={t('Type an address, or open a link from a reply here.')}
+          />
         )}
       </div>
     </div>
@@ -179,19 +220,59 @@ const stamp = (ms: number) => {
 function dayOf(ms: number): string {
   const d = new Date(ms)
   const today = new Date()
-  const days = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000)
+  const days = Math.round(
+    (new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000,
+  )
   if (days === 0) return t('Today')
   if (days === 1) return t('Yesterday')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
-const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(bytes / 1024))} KB`)
+const size = (bytes: number) =>
+  bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.ceil(bytes / 1024))} KB`
 
 /** Files shown as their text: Markdown rendered, the others as they are, in a fixed-width font. */
 const MARKDOWN = new Set(['md', 'markdown', 'mdx'])
 const TEXT = new Set([
-  'txt', 'log', 'csv', 'tsv', 'json', 'jsonl', 'yaml', 'yml', 'toml', 'ini', 'xml', 'env',
-  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'rs', 'go', 'rb', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'cs', 'php',
-  'sh', 'zsh', 'bash', 'sql', 'css', 'scss', 'vue', 'svelte', 'diff', 'patch',
+  'txt',
+  'log',
+  'csv',
+  'tsv',
+  'json',
+  'jsonl',
+  'yaml',
+  'yml',
+  'toml',
+  'ini',
+  'xml',
+  'env',
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'py',
+  'rs',
+  'go',
+  'rb',
+  'java',
+  'kt',
+  'swift',
+  'c',
+  'h',
+  'cpp',
+  'cs',
+  'php',
+  'sh',
+  'zsh',
+  'bash',
+  'sql',
+  'css',
+  'scss',
+  'vue',
+  'svelte',
+  'diff',
+  'patch',
 ])
 const textKind = (a: Artifact): 'markdown' | 'text' | null => {
   const ext = extOf(a.name || a.path) || a.extension.replace(/^\./, '').toLowerCase()
@@ -225,14 +306,18 @@ function TextPreview({ artifact, kind }: { artifact: Artifact; kind: 'markdown' 
   return (
     <div className="relative h-[170px] overflow-hidden bg-background text-left">
       {text === null ? (
-        <div className="flex size-full items-center justify-center font-mono text-[16px] font-semibold text-muted-foreground">{badge(artifact)}</div>
+        <div className="flex size-full items-center justify-center font-mono text-[16px] font-semibold text-muted-foreground">
+          {badge(artifact)}
+        </div>
       ) : kind === 'markdown' ? (
         <Markdown
           text={withoutFrontMatter(text).slice(0, 4000)}
           className="pointer-events-none px-4 pt-3 text-[12px] leading-[18px] [&_h1]:mt-0 [&_h1]:text-[15px] [&_h2]:mt-3 [&_h2]:text-[13.5px] [&_h3]:text-[12.5px] [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_pre]:text-[11px] [&_ul]:my-1.5"
         />
       ) : (
-        <pre className="px-4 pt-3 font-mono text-[11px] leading-[16px] whitespace-pre-wrap text-foreground/85">{text.slice(0, 4000)}</pre>
+        <pre className="px-4 pt-3 font-mono text-[11px] leading-[16px] whitespace-pre-wrap text-foreground/85">
+          {text.slice(0, 4000)}
+        </pre>
       )}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-card to-transparent" />
     </div>
@@ -250,11 +335,19 @@ async function attach(path: string): Promise<void> {
 }
 
 function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] }) {
-  const meta = artifact.width && artifact.height ? `${artifact.width} × ${artifact.height} · ${stamp(artifact.modified)}` : `${size(artifact.size)} · ${stamp(artifact.modified)}`
+  const meta =
+    artifact.width && artifact.height
+      ? `${artifact.width} × ${artifact.height} · ${stamp(artifact.modified)}`
+      : `${size(artifact.size)} · ${stamp(artifact.modified)}`
   const large = () => viewArtifacts(list, artifact.path)
   return (
     <div className="mb-2 overflow-hidden rounded-xl border bg-card shadow-sm">
-      <button type="button" aria-label={t('Preview large')} onClick={large} className="block w-full hover:opacity-[0.72]">
+      <button
+        type="button"
+        aria-label={t('Preview large')}
+        onClick={large}
+        className="block w-full hover:opacity-[0.72]"
+      >
         {artifact.kind === 'image' ? (
           <div className="h-[170px] overflow-hidden bg-foreground/[0.04]">
             <img src={fileUrl(artifact.path)} alt="" className="size-full object-cover" />
@@ -264,21 +357,41 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
         ) : artifact.kind === 'page' ? (
           // The page at half size (scripts off, as shown large), not to be pressed into: the card opens it large.
           <div className="pointer-events-none relative h-[170px] overflow-hidden bg-white">
-            <iframe title={artifact.name} src={fileUrl(artifact.path)} sandbox="" tabIndex={-1} className="absolute top-0 left-0 h-[340px] w-[200%] origin-top-left scale-50 border-0" />
+            <iframe
+              title={artifact.name}
+              src={fileUrl(artifact.path)}
+              sandbox=""
+              tabIndex={-1}
+              className="absolute top-0 left-0 h-[340px] w-[200%] origin-top-left scale-50 border-0"
+            />
           </div>
         ) : (
-          <div className="flex h-24 items-center justify-center bg-foreground/[0.04] font-mono text-[16px] font-semibold text-muted-foreground">{badge(artifact)}</div>
+          <div className="flex h-24 items-center justify-center bg-foreground/[0.04] font-mono text-[16px] font-semibold text-muted-foreground">
+            {badge(artifact)}
+          </div>
         )}
       </button>
       <div className="flex flex-col gap-2 p-3">
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{artifact.name}</span>
           {artifact.kind === 'page' && (
-            <Button variant="ghost" size="icon-xs" aria-label={t('Open')} title={t('Open')} onClick={() => openPath(artifact.path)}>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t('Open')}
+              title={t('Open')}
+              onClick={() => openPath(artifact.path)}
+            >
               <ExternalLink className="size-3.5" />
             </Button>
           )}
-          <Button variant="ghost" size="icon-xs" aria-label={t('Preview large')} title={t('Preview large')} onClick={large}>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t('Preview large')}
+            title={t('Preview large')}
+            onClick={large}
+          >
             <Maximize2 className="size-3.5" />
           </Button>
         </div>
@@ -304,7 +417,9 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
         </div>
         <div className="flex items-start gap-[5px]">
           <Info className="mt-[2px] size-3 shrink-0 text-(--fg-faint)" />
-          <span className="text-[11px] leading-[15px] text-(--fg-faint)">{t('A file being there does not mean it was checked')}</span>
+          <span className="text-[11px] leading-[15px] text-(--fg-faint)">
+            {t('A file being there does not mean it was checked')}
+          </span>
         </div>
       </div>
     </div>
@@ -337,7 +452,10 @@ export function ArtifactsPanel() {
             key={String(p)}
             type="button"
             onClick={() => setArtifactsScope(p)}
-            className={cn('h-8 rounded-lg text-[12px] font-medium', project === p ? 'text-foreground' : 'text-(--fg-faint)')}
+            className={cn(
+              'h-8 rounded-lg text-[12px] font-medium',
+              project === p ? 'text-foreground' : 'text-(--fg-faint)',
+            )}
           >
             {p ? t('This project') : t('This conversation')}
           </button>
@@ -350,13 +468,19 @@ export function ArtifactsPanel() {
       </div>
       {kinds.length > 1 && (
         <div className="flex flex-wrap gap-1 px-3 pb-2">
-          {[[null, tf('All {}', all?.length ?? 0)] as const, ...kinds.map(([k, w]) => [k, `${t(w)} ${(all ?? []).filter((a) => a.kind === k).length}`] as const)].map(([k, label]) => (
+          {[
+            [null, tf('All {}', all?.length ?? 0)] as const,
+            ...kinds.map(([k, w]) => [k, `${t(w)} ${(all ?? []).filter((a) => a.kind === k).length}`] as const),
+          ].map(([k, label]) => (
             <button
               key={k ?? 'all'}
               type="button"
               aria-pressed={kind === k}
               onClick={() => setArtifactsKind(k)}
-              className={cn('h-7 rounded-md px-2 text-[12px] hover:bg-accent', kind === k ? 'bg-accent text-foreground' : 'text-muted-foreground')}
+              className={cn(
+                'h-7 rounded-md px-2 text-[12px] hover:bg-accent',
+                kind === k ? 'bg-accent text-foreground' : 'text-muted-foreground',
+              )}
             >
               {label}
             </button>
@@ -371,7 +495,9 @@ export function ArtifactsPanel() {
         <EmptyState
           icon={<Layers />}
           title={t('Nothing made yet')}
-          detail={t('Files a conversation writes or names (pages, pictures, documents) show here once they are on the computer')}
+          detail={t(
+            'Files a conversation writes or names (pages, pictures, documents) show here once they are on the computer',
+          )}
         />
       ) : (
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pt-1 pb-4">
@@ -382,19 +508,28 @@ export function ArtifactsPanel() {
             day = thisDay
             return (
               <div key={a.path} className="flex flex-col">
-                {head && <span className="px-1 pt-3 pb-1.5 text-[11px] leading-4 font-medium text-(--fg-faint)">{thisDay}</span>}
+                {head && (
+                  <span className="px-1 pt-3 pb-1.5 text-[11px] leading-4 font-medium text-(--fg-faint)">
+                    {thisDay}
+                  </span>
+                )}
                 <button
                   type="button"
                   aria-label={a.name}
                   onClick={() => pickArtifact(a.path)}
-                  className={cn('flex items-center gap-2 rounded-lg px-1 py-[5px] text-left hover:bg-(--hl)', card?.path === a.path && picked && 'bg-(--hl)')}
+                  className={cn(
+                    'flex items-center gap-2 rounded-lg px-1 py-[5px] text-left hover:bg-(--hl)',
+                    card?.path === a.path && picked && 'bg-(--hl)',
+                  )}
                 >
                   {a.kind === 'image' ? (
                     <span className="h-7 w-10 shrink-0 overflow-hidden rounded-sm bg-foreground/[0.05]">
                       <img src={fileUrl(a.path)} alt="" className="size-full object-cover" />
                     </span>
                   ) : (
-                    <span className="flex h-7 w-10 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-[9px] font-bold text-primary">{badge(a)}</span>
+                    <span className="flex h-7 w-10 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-[9px] font-bold text-primary">
+                      {badge(a)}
+                    </span>
                   )}
                   <span className="flex min-w-0 flex-1 flex-col gap-px">
                     <span className="truncate text-[12px] text-foreground">{a.name}</span>
@@ -414,12 +549,17 @@ export function ArtifactsPanel() {
 /** An artifact as it is: a picture, a page (scripts off), a PDF, a video; anything else its kind and its app. */
 function Shown({ artifact }: { artifact: Artifact }) {
   const ext = extOf(artifact.name || artifact.path) || artifact.extension.replace(/^\./, '').toLowerCase()
-  if (artifact.kind === 'image') return <img src={fileUrl(artifact.path)} alt={artifact.name} className="max-h-full max-w-full object-contain" />
+  if (artifact.kind === 'image')
+    return <img src={fileUrl(artifact.path)} alt={artifact.name} className="max-h-full max-w-full object-contain" />
   let inner: React.ReactNode
   if (artifact.kind === 'page' || ext === 'html' || ext === 'htm')
-    inner = <iframe title={artifact.name} src={fileUrl(artifact.path)} sandbox="" className="size-full border-0 bg-white" />
-  else if (ext === 'pdf') inner = <iframe title={artifact.name} src={fileUrl(artifact.path)} className="size-full border-0" />
-  else if (artifact.kind === 'video') inner = <video src={fileUrl(artifact.path)} controls className="size-full bg-black" />
+    inner = (
+      <iframe title={artifact.name} src={fileUrl(artifact.path)} sandbox="" className="size-full border-0 bg-white" />
+    )
+  else if (ext === 'pdf')
+    inner = <iframe title={artifact.name} src={fileUrl(artifact.path)} className="size-full border-0" />
+  else if (artifact.kind === 'video')
+    inner = <video src={fileUrl(artifact.path)} controls className="size-full bg-black" />
   else if (textKind(artifact)) inner = <TextShown artifact={artifact} kind={textKind(artifact)!} />
   else
     inner = (
@@ -478,7 +618,11 @@ export function ArtifactsViewer() {
       aria-label={label}
       title={label}
       onClick={() => enabled && onClick()}
-      className={cn('flex items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/70', big ? 'size-10' : 'size-8', !enabled && 'opacity-30')}
+      className={cn(
+        'flex items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/70',
+        big ? 'size-10' : 'size-8',
+        !enabled && 'opacity-30',
+      )}
     >
       {icon}
     </button>
@@ -486,20 +630,33 @@ export function ArtifactsViewer() {
   return (
     <div className="fixed inset-0 z-50 flex bg-black/55" data-testid="artifacts-viewer">
       {/* A press on the dark around the file closes it, as Quick Look's. */}
-      <div className={cn('flex flex-1 items-center justify-center px-[72px] pt-16 pb-6', artifact.kind === 'image' && 'p-16')} onClick={(e) => e.target === e.currentTarget && closeArtifacts()}>
+      <div
+        className={cn(
+          'flex flex-1 items-center justify-center px-[72px] pt-16 pb-6',
+          artifact.kind === 'image' && 'p-16',
+        )}
+        onClick={(e) => e.target === e.currentTarget && closeArtifacts()}
+      >
         <Shown artifact={artifact} />
       </div>
       <div className="pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3">
         <div className="pointer-events-auto flex h-8 min-w-0 shrink items-center gap-2 rounded-full bg-black/45 px-3">
           <span className="truncate text-[12px] font-medium text-white">{artifact.name}</span>
-          {list.length > 1 && <span className="font-mono text-[11px] text-white/70">{`${at + 1} / ${list.length}`}</span>}
+          {list.length > 1 && (
+            <span className="font-mono text-[11px] text-white/70">{`${at + 1} / ${list.length}`}</span>
+          )}
         </div>
         <span className="flex-1" />
         <div className="pointer-events-auto flex items-center gap-2">
-          {round(t('Attach to message'), true, () => {
-            void attach(artifact.path)
-            closeArtifacts()
-          }, <Plus className="size-3.5" />)}
+          {round(
+            t('Attach to message'),
+            true,
+            () => {
+              void attach(artifact.path)
+              closeArtifacts()
+            },
+            <Plus className="size-3.5" />,
+          )}
           {round(t('Open in its app'), true, () => openPath(artifact.path), <ExternalLink className="size-3.5" />)}
           {round(t('Show in Finder'), true, () => openPath(artifact.path, true), <FolderOpen className="size-3.5" />)}
           {round(t('Close'), true, closeArtifacts, <X className="size-3.5" />)}
@@ -507,9 +664,17 @@ export function ArtifactsViewer() {
       </div>
       {list.length > 1 && (
         <>
-          <div className="absolute inset-y-0 left-4 flex items-center">{round(t('Previous'), at > 0, () => stepArtifact(-1), <ChevronLeft className="size-[18px]" />, true)}</div>
+          <div className="absolute inset-y-0 left-4 flex items-center">
+            {round(t('Previous'), at > 0, () => stepArtifact(-1), <ChevronLeft className="size-[18px]" />, true)}
+          </div>
           <div className="absolute inset-y-0 right-4 flex items-center">
-            {round(t('Next file'), at + 1 < list.length, () => stepArtifact(1), <ChevronRight className="size-[18px]" />, true)}
+            {round(
+              t('Next file'),
+              at + 1 < list.length,
+              () => stepArtifact(1),
+              <ChevronRight className="size-[18px]" />,
+              true,
+            )}
           </div>
         </>
       )}
@@ -526,7 +691,9 @@ export function LinkDialog() {
         <DialogHeader>
           <DialogTitle className="text-[15px]">{t('Where should links open?')}</DialogTitle>
           <DialogDescription className="text-[14px] leading-5">
-            {t('Links in replies can open beside the conversation, or in your default browser. You can change this in Settings.')}
+            {t(
+              'Links in replies can open beside the conversation, or in your default browser. You can change this in Settings.',
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

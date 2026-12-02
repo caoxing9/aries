@@ -40,9 +40,22 @@ async function earlierApp(): Promise<Partial<HostsState> | null> {
   try {
     const file = earliestHostsFile()
     if (!file.exists) return null
-    const v = JSON.parse(await file.text()) as { current?: string | null; hosts?: { id?: string; name?: string; url?: string; password?: string | null }[] }
+    const v = JSON.parse(await file.text()) as {
+      current?: string | null
+      hosts?: { id?: string; name?: string; url?: string; password?: string | null }[]
+    }
     const hosts: Host[] = (v.hosts ?? []).flatMap((h) =>
-      h.id && h.url ? [{ id: h.id, url: h.url, name: h.name || nameOf(h.url), ...(h.password ? { password: h.password } : {}), ...(h.name ? { named: true } : {}) }] : [],
+      h.id && h.url
+        ? [
+            {
+              id: h.id,
+              url: h.url,
+              name: h.name || nameOf(h.url),
+              ...(h.password ? { password: h.password } : {}),
+              ...(h.name ? { named: true } : {}),
+            },
+          ]
+        : [],
     )
     return hosts.length ? { hosts, current: v.current ?? hosts[0].id } : null
   } catch {
@@ -67,7 +80,9 @@ export async function loadHosts(): Promise<void> {
 
 function save(): void {
   const { hosts, current } = useHosts.getState()
-  SecureStore.setItemAsync(KEY, JSON.stringify({ hosts, current })).catch((error: Error) => console.warn('Could not keep the hosts', error.message))
+  SecureStore.setItemAsync(KEY, JSON.stringify({ hosts, current })).catch((error: Error) =>
+    console.warn('Could not keep the hosts', error.message),
+  )
 }
 
 /** The computer's name a pairing link carries, else its address. */
@@ -88,7 +103,13 @@ function idOf(url: string): string {
 export function addHost(url: string, password?: string, name?: string): Host {
   const id = idOf(url)
   const named = !!name?.trim()
-  const host: Host = { id, url, name: name?.trim() || nameOf(url), ...(password ? { password } : {}), ...(named ? { named } : {}) }
+  const host: Host = {
+    id,
+    url,
+    name: name?.trim() || nameOf(url),
+    ...(password ? { password } : {}),
+    ...(named ? { named } : {}),
+  }
   useHosts.setState((s) => ({ hosts: [...s.hosts.filter((h) => h.id !== id), host], current: id }))
   save()
   return host
@@ -100,7 +121,9 @@ export function switchHost(id: string | null): void {
 }
 
 export function renameHost(id: string, name: string): void {
-  useHosts.setState((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, name: name.trim() || h.name, named: true } : h)) }))
+  useHosts.setState((s) => ({
+    hosts: s.hosts.map((h) => (h.id === id ? { ...h, name: name.trim() || h.name, named: true } : h)),
+  }))
   save()
 }
 

@@ -39,7 +39,12 @@ export function dirOf(path: string): string {
 function entryOf(v: unknown): Entry | null {
   const e = v as Json
   if (typeof e?.name !== 'string' || typeof e.path !== 'string') return null
-  return { name: e.name, path: e.path.replace(/^\.\//, ''), isDir: e.kind === 'directory', size: typeof e.size === 'number' ? e.size : 0 }
+  return {
+    name: e.name,
+    path: e.path.replace(/^\.\//, ''),
+    isDir: e.kind === 'directory',
+    size: typeof e.size === 'number' ? e.size : 0,
+  }
 }
 
 /** Folder `dir`'s entries: folders first, then by name as Finder sorts them. */
@@ -47,7 +52,11 @@ export async function listDir(cwd: string, dir: string): Promise<Entry[]> {
   const p = await client().request('file_explorer_request', { cwd, path: dir, mode: 'list' })
   const raw = (p.directory as Json | undefined)?.entries
   const entries = (Array.isArray(raw) ? raw : []).map(entryOf).filter((e): e is Entry => !!e && !HIDDEN.has(e.name))
-  entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+  entries.sort(
+    (a, b) =>
+      Number(b.isDir) - Number(a.isDir) ||
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+  )
   return entries
 }
 
@@ -212,12 +221,17 @@ function listen(c: ServiceClient): void {
     }
   })
   c.onState((state) => {
-    if (state.status !== 'open') for (const id of [...pending.keys()]) fail(id, new Error(t('The connection to the service closed')))
+    if (state.status !== 'open')
+      for (const id of [...pending.keys()]) fail(id, new Error(t('The connection to the service closed')))
   })
 }
 
 /** The file's bytes, whole (up to 64 MB). */
-export function fetchBytes(cwd: string, path: string, onProgress?: (received: number, size?: number) => void): Promise<Uint8Array> {
+export function fetchBytes(
+  cwd: string,
+  path: string,
+  onProgress?: (received: number, size?: number) => void,
+): Promise<Uint8Array> {
   let c: ServiceClient
   try {
     c = client()
@@ -235,4 +249,3 @@ export function fetchBytes(cwd: string, path: string, onProgress?: (received: nu
   c.send('file_explorer_request', { cwd, path, mode: 'file', acceptBinary: true, requestId })
   return done
 }
-

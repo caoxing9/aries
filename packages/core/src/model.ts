@@ -110,7 +110,10 @@ function optOf(v: unknown): Opt | null {
   if (!id) return null
   return { id, label: str(v, 'label') || id, description: str(v, 'description') ?? '' }
 }
-const opts = (v: unknown, key: string): Opt[] => arr(v, key).map(optOf).filter((o): o is Opt => !!o)
+const opts = (v: unknown, key: string): Opt[] =>
+  arr(v, key)
+    .map(optOf)
+    .filter((o): o is Opt => !!o)
 
 /** An agent's switch (Claude's fast mode) or choice, as the service lists it. */
 export interface Feature {

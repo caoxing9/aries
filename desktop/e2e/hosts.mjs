@@ -46,7 +46,10 @@ function run(bin, args, env = {}) {
       lines.find((l) => l.event === event) ??
       new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error(`no ${event}: ${JSON.stringify(lines)}`)), 60_000)
-        waiting.push({ event, resolve: (l) => (clearTimeout(timer), l.event === 'error' ? reject(new Error(l.error)) : resolve(l)) })
+        waiting.push({
+          event,
+          resolve: (l) => (clearTimeout(timer), l.event === 'error' ? reject(new Error(l.error)) : resolve(l)),
+        })
       }),
   }
 }
@@ -63,7 +66,11 @@ const freePort = () =>
 /** Settings scrolled to `text` (its section's label), or to the top. */
 const scroll = (page, text) =>
   text
-    ? page.locator('main').getByText(text, { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'start' }))
+    ? page
+        .locator('main')
+        .getByText(text, { exact: true })
+        .first()
+        .evaluate((el) => el.scrollIntoView({ block: 'start' }))
     : page.evaluate(() => document.querySelector('main .overflow-y-auto')?.scrollTo(0, 0))
 
 const until = async (check, ms = 20_000) => {
@@ -98,7 +105,9 @@ try {
   // Phones away from home: through a relay (a local one), set in Settings › Connections.
   await main.getByPlaceholder('relay.example.com:443').fill(`127.0.0.1:${relayPort}`)
   await main.getByRole('button', { name: 'Save', exact: true }).click()
-  await until(async () => (await page.evaluate(() => window.aries.hosts.pairing(null))).relay === `127.0.0.1:${relayPort}`)
+  await until(
+    async () => (await page.evaluate(() => window.aries.hosts.pairing(null))).relay === `127.0.0.1:${relayPort}`,
+  )
   await main.getByRole('button', { name: 'Pair…', exact: true }).click()
   await dialog.getByText('Anywhere · relay').waitFor()
   await dialog.locator('[data-testid=pairing-qr] svg').waitFor()
@@ -112,12 +121,19 @@ try {
   if (!link.includes('#offer=')) throw new Error(`the link has no relay: ${link}`)
   const lan = run(INTEROP, ['phone', link, 'lan', 'Lin’s iPhone'], { INTEROP_STAY_MS: '8000' })
   const projects = await lan.next('projects')
-  if (!projects.payload.projects.some((p) => p.projectDisplayName === 'proj-a')) throw new Error(`projects: ${JSON.stringify(projects)}`)
-  await main.getByText(/Connected now, over the LAN/).first().waitFor()
+  if (!projects.payload.projects.some((p) => p.projectDisplayName === 'proj-a'))
+    throw new Error(`projects: ${JSON.stringify(projects)}`)
+  await main
+    .getByText(/Connected now, over the LAN/)
+    .first()
+    .waitFor()
   // And one away from home, through the relay.
   const away = run(INTEROP, ['phone', link, 'relay', 'Studio iPad'], { INTEROP_STAY_MS: '8000' })
   await away.next('projects')
-  await main.getByText(/Connected now, through the relay/).first().waitFor()
+  await main
+    .getByText(/Connected now, through the relay/)
+    .first()
+    .waitFor()
   await scroll(page, 'Devices')
   await page.waitForTimeout(300)
   await t.shot('hosts-2-connected')
@@ -145,7 +161,11 @@ try {
   const projB = join(t.home, 'proj-b')
   mkdirSync(projB, { recursive: true })
   writeFileSync(join(projB, 'README.md'), '# B\n')
-  for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.email=e@s', '-c', 'user.name=e', 'commit', '-qm', 'init']])
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['add', '.'],
+    ['-c', 'user.email=e@s', '-c', 'user.name=e', 'commit', '-qm', 'init'],
+  ])
     execFileSync('git', args, { cwd: projB, stdio: 'ignore' })
   const other = spawn(SERVICE, ['daemon', 'run', '--home', otherHome], {
     env: { PATH: '/usr/bin:/bin', HOME: t.home, ARIES_SERVICE_LISTEN: '127.0.0.1:0' },
@@ -158,7 +178,9 @@ try {
   await new Promise((resolve, reject) => {
     const ws = new WebSocket(otherUrl)
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token: otherCred } }))
+      ws.send(
+        JSON.stringify({ type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token: otherCred } }),
+      )
       ws.send(JSON.stringify({ type: 'session', message: { type: 'project.add.request', requestId: 'b', cwd: projB } }))
     }
     ws.onmessage = (e) => JSON.parse(e.data).message?.payload?.requestId === 'b' && (ws.close(), resolve())
@@ -194,7 +216,10 @@ try {
   await main.getByRole('button', { name: 'New space…', exact: true }).click()
   await dialog.getByPlaceholder('Name, e.g. Lin').fill('Lin')
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
-  await main.getByText(/port 67\d\d · Running/).first().waitFor({ timeout: 30_000 })
+  await main
+    .getByText(/port 67\d\d · Running/)
+    .first()
+    .waitFor({ timeout: 30_000 })
   await main.getByText('Lin', { exact: true }).waitFor({ timeout: 30_000 })
   for (const d of readdirSync(join(t.home, '.aries', 'spaces'))) stopLater.push(join(t.home, '.aries', 'spaces', d))
   await scroll(page, 'Spaces')
@@ -211,7 +236,10 @@ try {
 } finally {
   for (const home of stopLater) {
     try {
-      execFileSync(SERVICE, ['daemon', 'stop', '--home', home], { env: { ...process.env, HOME: t.home }, stdio: 'ignore' })
+      execFileSync(SERVICE, ['daemon', 'stop', '--home', home], {
+        env: { ...process.env, HOME: t.home },
+        stdio: 'ignore',
+      })
     } catch {}
   }
   for (const c of children) c.kill()

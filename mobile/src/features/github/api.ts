@@ -82,7 +82,9 @@ export const fetchChecks = (repo: string, number: number) => ask({ op: 'checks',
 export const fetchDiff = (repo: string, number: number) => ask({ op: 'diff', repo, number })
 
 /** Merges, converts, closes or reopens it; answers the pull request as it is after. */
-export const actOnPullRequest = (repo: string, number: number, action: PrAction) => ask({ op: 'act', repo, number, action }, 150_000)
+export const actOnPullRequest = (repo: string, number: number, action: PrAction) =>
+  ask({ op: 'act', repo, number, action }, 150_000)
 
 /** Comments `body` as the signed-in user; answers the pull request as it is after. */
-export const commentOnPullRequest = (repo: string, number: number, body: string) => ask({ op: 'comment', repo, number, body })
+export const commentOnPullRequest = (repo: string, number: number, body: string) =>
+  ask({ op: 'comment', repo, number, body })

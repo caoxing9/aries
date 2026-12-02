@@ -26,7 +26,10 @@ export function stop(server) {
 /** How long a request may take. */
 export const TIMEOUT = 30_000
 `
-const CHANGED = APP.replace("const port = 3000\nconst host = 'localhost'", "const port = Number(process.env.PORT ?? 3000)\nconst host = '127.0.0.1'")
+const CHANGED = APP.replace(
+  "const port = 3000\nconst host = 'localhost'",
+  "const port = Number(process.env.PORT ?? 3000)\nconst host = '127.0.0.1'",
+)
   .replace("  console.log('listening on', port)\n", '  console.info(`listening on http://${host}:${port}`)\n')
   .replace('export const TIMEOUT = 30_000', 'export const TIMEOUT = 10_000\nexport const RETRIES = 3')
 
@@ -40,7 +43,11 @@ async function run(lang) {
     await page.waitForTimeout(250)
     await t.shot(`parity-explorer-${lang}-${name}`)
   }
-  const git = (...args) => execFileSync('git', ['-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', ...args], { cwd: t.project, stdio: 'pipe' }).toString()
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', ...args], {
+      cwd: t.project,
+      stdio: 'pipe',
+    }).toString()
   const write = (path, text) => {
     mkdirSync(join(t.project, path, '..'), { recursive: true })
     writeFileSync(join(t.project, path), text)
@@ -101,7 +108,10 @@ async function run(lang) {
     step('the review goes to the agent')
     await page.getByLabel(L('Review note', '评审备注')).fill('Otherwise fine.')
     await page.getByLabel(L('Review note', '评审备注')).press('Enter')
-    await page.getByText(zh ? /评审已发送|已发送/ : /Review sent to/).first().waitFor({ timeout: 15_000 })
+    await page
+      .getByText(zh ? /评审已发送|已发送/ : /Review sent to/)
+      .first()
+      .waitFor({ timeout: 15_000 })
     await page.getByRole('button', { name: L('Close diff', '关闭差异') }).click()
     await pane.waitFor({ state: 'detached' })
 
@@ -148,10 +158,15 @@ async function run(lang) {
     const command = async (en, cn) => {
       await page.keyboard.press('Meta+k')
       await page.keyboard.type('git')
-      await page.getByRole('option', { name: new RegExp(`^(${en}|${cn})`) }).first().click()
+      await page
+        .getByRole('option', { name: new RegExp(`^(${en}|${cn})`) })
+        .first()
+        .click()
     }
     await command('Commit all changes', '提交全部更改')
-    await page.getByPlaceholder(L('Commit message (leave empty to generate one)', '提交信息（留空则自动生成）')).waitFor()
+    await page
+      .getByPlaceholder(L('Commit message (leave empty to generate one)', '提交信息（留空则自动生成）'))
+      .waitFor()
     await shot('14-commit-modal')
     await page.keyboard.press('Escape')
     await command('Switch branch', '切换分支')

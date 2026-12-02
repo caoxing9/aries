@@ -30,7 +30,11 @@ export interface PushPrefs {
   events: { finished: boolean; permission: boolean; attention: boolean; usage: boolean }
 }
 
-let prefs: () => PushPrefs = () => ({ on: true, hide: false, events: { finished: true, permission: true, attention: true, usage: true } })
+let prefs: () => PushPrefs = () => ({
+  on: true,
+  hide: false,
+  events: { finished: true, permission: true, attention: true, usage: true },
+})
 /** Where the preferences come from (the settings store); registration is sent again when they change. */
 export function setPushPrefs(get: () => PushPrefs): void {
   prefs = get
@@ -66,10 +70,19 @@ const writeJson = (key: string, value: unknown) => SecureStore.setItemAsync(key,
 /** The categories a notification's actions come from (the service names them). */
 async function categories(): Promise<void> {
   await Notifications.setNotificationCategoryAsync('PERMISSION', [
-    { identifier: 'allow', buttonTitle: t('Allow'), options: { isAuthenticationRequired: true, opensAppToForeground: false } },
+    {
+      identifier: 'allow',
+      buttonTitle: t('Allow'),
+      options: { isAuthenticationRequired: true, opensAppToForeground: false },
+    },
     { identifier: 'deny', buttonTitle: t('Deny'), options: { isDestructive: true, opensAppToForeground: false } },
   ])
-  const reply = { identifier: 'reply', buttonTitle: t('Reply'), textInput: { submitButtonTitle: t('Send'), placeholder: t('Message') }, options: { opensAppToForeground: false } }
+  const reply = {
+    identifier: 'reply',
+    buttonTitle: t('Reply'),
+    textInput: { submitButtonTitle: t('Send'), placeholder: t('Message') },
+    options: { opensAppToForeground: false },
+  }
   await Notifications.setNotificationCategoryAsync('FINISHED', [reply])
   await Notifications.setNotificationCategoryAsync('ATTENTION', [reply])
   await Notifications.setNotificationCategoryAsync('USAGE', [])
@@ -78,7 +91,9 @@ async function categories(): Promise<void> {
 /** The `aries` fields a notification carries: the computer's id at the gateway, the agent, the permission. */
 function fieldsOf(request: Notifications.NotificationRequest): { host?: string; agent?: string; permission?: string } {
   const trigger = request.trigger as { payload?: Json } | null
-  const raw = (trigger?.payload?.aries ?? (request.content.data as Json | undefined)?.aries ?? request.content.data) as Json | undefined
+  const raw = (trigger?.payload?.aries ?? (request.content.data as Json | undefined)?.aries ?? request.content.data) as
+    | Json
+    | undefined
   const s = (k: string) => (typeof raw?.[k] === 'string' ? (raw[k] as string) : undefined)
   return { host: s('host'), agent: s('agent'), permission: s('permission') }
 }
@@ -108,7 +123,8 @@ function act(g: Gateway, key: Uint8Array, action: Json): Promise<boolean> {
       } catch {
         return
       }
-      if (frame.type === 'hello') ws.send(JSON.stringify({ type: 'act', ref: 1, sealed: seal(key, utf8(JSON.stringify(action))) }))
+      if (frame.type === 'hello')
+        ws.send(JSON.stringify({ type: 'act', ref: 1, sealed: seal(key, utf8(JSON.stringify(action))) }))
       else if (frame.type === 'acted') done(frame.ok === true)
     }
     ws.onerror = () => done(false)
@@ -122,7 +138,12 @@ function credentialsOf(host: Host): { key: Uint8Array; token: string } | null {
 }
 
 /** An action from a notification: through the session when the app is connected to that computer, else the gateway. */
-async function answer(host: Host, fields: { agent?: string; permission?: string }, kind: 'allow' | 'deny' | 'reply', text?: string): Promise<void> {
+async function answer(
+  host: Host,
+  fields: { agent?: string; permission?: string },
+  kind: 'allow' | 'deny' | 'reply',
+  text?: string,
+): Promise<void> {
   const s = session()
   const live = s && useHosts.getState().current === host.id && s.store.getState().conn.status === 'open'
   if (live && fields.agent) {
@@ -137,7 +158,14 @@ async function answer(host: Host, fields: { agent?: string; permission?: string 
   const action: Json =
     kind === 'reply'
       ? { token: cred.token, at, kind: 'reply', agent: fields.agent, text: text ?? '' }
-      : { token: cred.token, at, kind: 'permission', agent: fields.agent, permission: fields.permission, allow: kind === 'allow' }
+      : {
+          token: cred.token,
+          at,
+          kind: 'permission',
+          agent: fields.agent,
+          permission: fields.permission,
+          allow: kind === 'allow',
+        }
   await act(g, cred.key, action)
 }
 
@@ -164,15 +192,29 @@ export async function register(): Promise<void> {
   let token = ''
   if (p.on) {
     const { status } = await Notifications.getPermissionsAsync()
-    const granted = status === 'granted' || (await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: true } })).status === 'granted'
+    const granted =
+      status === 'granted' ||
+      (await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: true } }))
+        .status === 'granted'
     if (granted) token = (await Notifications.getDevicePushTokenAsync().catch(() => null))?.data ?? ''
   }
-  const env = (await Application.getIosPushNotificationServiceEnvironmentAsync().catch(() => null)) === 'development' ? 'development' : 'production'
+  const env =
+    (await Application.getIosPushNotificationServiceEnvironmentAsync().catch(() => null)) === 'development'
+      ? 'development'
+      : 'production'
   const reply = await s.client
-    .ask({ type: 'aries_push_register', device, token, env, lang: isZh() ? 'zh' : 'en', hide: p.hide, events: p.events }, 'aries_push_info', () => true, 15_000)
+    .ask(
+      { type: 'aries_push_register', device, token, env, lang: isZh() ? 'zh' : 'en', hide: p.hide, events: p.events },
+      'aries_push_info',
+      () => true,
+      15_000,
+    )
     .catch(() => null)
   if (reply && typeof reply.id === 'string') {
-    gateways = { ...gateways, [host.id]: { gateway: String(reply.gateway ?? ''), tls: reply.tls === true, id: reply.id } }
+    gateways = {
+      ...gateways,
+      [host.id]: { gateway: String(reply.gateway ?? ''), tls: reply.tls === true, id: reply.id },
+    }
     void writeJson(GATEWAYS, gateways)
   }
 }
@@ -190,7 +232,12 @@ export function forgetPushes(host: Host): void {
 async function retryForgotten(): Promise<void> {
   const left: typeof forgotten = []
   for (const f of forgotten) {
-    const ok = await act(f.gateway, unb64(f.key), { token: f.token, at: Math.floor(Date.now() / 1000), kind: 'forget', device: f.device })
+    const ok = await act(f.gateway, unb64(f.key), {
+      token: f.token,
+      at: Math.floor(Date.now() / 1000),
+      kind: 'forget',
+      device: f.device,
+    })
     if (!ok) left.push(f)
   }
   forgotten = left

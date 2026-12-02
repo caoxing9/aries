@@ -59,7 +59,9 @@ export function ProjectList({
       projectGroups({ projects, workspaces, agents }, query).map(({ project, workspaces: list }) => {
         // A search shows what it found, folded or not.
         const isFolded = !searching && folded.includes(project.id)
-        const items: Item[] = list.length ? list.map((w) => ({ kind: 'workspace', workspace: w })) : [{ kind: 'start', project }]
+        const items: Item[] = list.length
+          ? list.map((w) => ({ kind: 'workspace', workspace: w }))
+          : [{ kind: 'start', project }]
         return { key: project.id, project, count: list.length, folded: isFolded, data: isFolded ? [] : items }
       }),
     [projects, workspaces, agents, query, folded, searching],
@@ -80,7 +82,8 @@ export function ProjectList({
       renderItem={({ item, index, section }) => {
         const first = index === 0
         const last = index === section.data.length - 1
-        if (item.kind === 'start') return <StartRow project={item.project} first={first} last={last} onPress={() => onProject(item.project)} />
+        if (item.kind === 'start')
+          return <StartRow project={item.project} first={first} last={last} onPress={() => onProject(item.project)} />
         const w = item.workspace
         return (
           <WorkspaceRow
@@ -98,10 +101,14 @@ export function ProjectList({
           {conn.status !== 'open' || !loaded ? (
             <>
               <WorkingMark size={24} />
-              <Text className="text-center text-sm text-muted-foreground">{conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}</Text>
+              <Text className="text-center text-sm text-muted-foreground">
+                {conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}
+              </Text>
             </>
           ) : (
-            <Text className="text-center text-sm text-muted-foreground">{searching ? t('No results') : t('No projects yet')}</Text>
+            <Text className="text-center text-sm text-muted-foreground">
+              {searching ? t('No results') : t('No projects yet')}
+            </Text>
           )}
         </View>
       }
@@ -138,7 +145,8 @@ const TONE: Record<RowStatus, { fill: string; color: string }> = {
 }
 
 /** Grouped rows' corners and dividers, as iOS's inset lists. */
-const cardRow = (first: boolean, last: boolean) => `mx-4 bg-card ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`
+const cardRow = (first: boolean, last: boolean) =>
+  `mx-4 bg-card ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`
 
 function WorkspaceRow({
   workspace: w,
@@ -158,11 +166,20 @@ function WorkspaceRow({
   const tone = TONE[status]
   const name = w.name || w.branch || w.projectName
   return (
-    <Pressable onPress={onPress} className={`${cardRow(first, last)} flex-row items-center gap-3 pl-4 active:bg-accent`}>
+    <Pressable
+      onPress={onPress}
+      className={`${cardRow(first, last)} flex-row items-center gap-3 pl-4 active:bg-accent`}
+    >
       <View className={`size-9 items-center justify-center rounded-full ${tone.fill}`}>
-        {w.branch ? <Icon sf="arrow.triangle.branch" md="call-split" size={17} color={tone.color} /> : <Icon sf="folder" md="folder" size={17} color={tone.color} />}
+        {w.branch ? (
+          <Icon sf="arrow.triangle.branch" md="call-split" size={17} color={tone.color} />
+        ) : (
+          <Icon sf="folder" md="folder" size={17} color={tone.color} />
+        )}
       </View>
-      <View className={`min-h-[60px] flex-1 flex-row items-center gap-2 py-2.5 pr-4 ${last ? '' : 'border-b border-border'}`}>
+      <View
+        className={`min-h-[60px] flex-1 flex-row items-center gap-2 py-2.5 pr-4 ${last ? '' : 'border-b border-border'}`}
+      >
         <View className="flex-1 gap-0.5">
           <Text className="text-base font-semibold text-foreground" numberOfLines={1}>
             {name}
@@ -178,9 +195,23 @@ function WorkspaceRow({
   )
 }
 
-function StartRow({ project, first, last, onPress }: { project: Project; first: boolean; last: boolean; onPress: () => void }) {
+function StartRow({
+  project,
+  first,
+  last,
+  onPress,
+}: {
+  project: Project
+  first: boolean
+  last: boolean
+  onPress: () => void
+}) {
   return (
-    <Pressable onPress={onPress} className={`${cardRow(first, last)} flex-row items-center gap-3 pl-4 active:bg-accent`} accessibilityLabel={`${t('New conversation')} · ${project.name}`}>
+    <Pressable
+      onPress={onPress}
+      className={`${cardRow(first, last)} flex-row items-center gap-3 pl-4 active:bg-accent`}
+      accessibilityLabel={`${t('New conversation')} · ${project.name}`}
+    >
       <View className="size-9 items-center justify-center rounded-full bg-primary/15">
         <Icon sf="square.and.pencil" md="edit-square" size={17} color="primary" />
       </View>

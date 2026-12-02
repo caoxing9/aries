@@ -55,14 +55,23 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
       onPress={() => router.push({ pathname: '/background', params: { agentId: agent.id } })}
       className="mt-1 mb-2 flex-row items-center gap-2 rounded-xl py-1.5 active:opacity-60"
     >
-      <Icon sf={commandsOnly ? 'terminal' : 'circle.dashed'} md={commandsOnly ? 'terminal' : 'data-usage'} size={14} color="muted-foreground" />
+      <Icon
+        sf={commandsOnly ? 'terminal' : 'circle.dashed'}
+        md={commandsOnly ? 'terminal' : 'data-usage'}
+        size={14}
+        color="muted-foreground"
+      />
       <Text className="shrink text-sm text-muted-foreground" numberOfLines={1}>
         {work.title}
       </Text>
       <View className="flex-1" />
       {!!only && <Text className="text-xs text-faint tabular-nums">{runTime(secs)}</Text>}
       {stoppable && (
-        <Pressable hitSlop={8} onPress={() => stopAll(agent.id, work.pieces)} className="rounded-full px-2 py-1 active:bg-accent">
+        <Pressable
+          hitSlop={8}
+          onPress={() => stopAll(agent.id, work.pieces)}
+          className="rounded-full px-2 py-1 active:bg-accent"
+        >
           <Text className="text-xs font-medium text-muted-foreground">{t('Stop')}</Text>
         </Pressable>
       )}
@@ -91,7 +100,10 @@ export function BackgroundWorkSheet({ agentId }: { agentId: string }) {
             <Text className="text-xs text-muted-foreground">{t('Running')}</Text>
           </View>
           {!!p.command && (
-            <Text selectable className="rounded-xl border border-border bg-secondary px-3 py-2 font-mono text-[13px] text-foreground">
+            <Text
+              selectable
+              className="rounded-xl border border-border bg-secondary px-3 py-2 font-mono text-[13px] text-foreground"
+            >
               {p.command}
             </Text>
           )}
@@ -106,7 +118,10 @@ export function BackgroundWorkSheet({ agentId }: { agentId: string }) {
               </Pressable>
             )}
             {!!p.stopToken && (
-              <Pressable onPress={() => stopBackground(agentId, p.id, p.stopToken!)} className="h-9 items-center justify-center rounded-full border border-border px-4 active:bg-accent">
+              <Pressable
+                onPress={() => stopBackground(agentId, p.id, p.stopToken!)}
+                className="h-9 items-center justify-center rounded-full border border-border px-4 active:bg-accent"
+              >
                 <Text className="text-sm text-destructive">{t('Stop')}</Text>
               </Pressable>
             )}

@@ -76,7 +76,10 @@ export function ProjectMenu({ project, className }: { project: Project; classNam
           size="icon-xs"
           title={t('Project actions')}
           aria-label={t('Project actions')}
-          className={cn('text-muted-foreground opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100', className)}
+          className={cn(
+            'text-muted-foreground opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100',
+            className,
+          )}
         >
           <MoreHorizontal className="size-3.5" />
         </Button>
@@ -176,12 +179,16 @@ function AddProjectDialog() {
         />
       ) : mode === 'open' && !local ? (
         <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-muted-foreground">{t('Pick a folder on the connected computer; Aries lists it with your projects')}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {t('Pick a folder on the connected computer; Aries lists it with your projects')}
+          </p>
           <HostFolders confirm="Add “{}”" onPick={add} />
         </div>
       ) : mode === 'open' ? (
         <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-muted-foreground">{t('Pick a folder on this computer; Aries lists it with your projects')}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {t('Pick a folder on this computer; Aries lists it with your projects')}
+          </p>
           <Actions onCancel={close}>
             <Button
               onClick={() => {
@@ -258,7 +265,11 @@ function ProjectSettingsDialog() {
       return
     }
     try {
-      const p = await client.request('write_project_config_request', { repoRoot: project.rootPath, config, expectedRevision: revision })
+      const p = await client.request('write_project_config_request', {
+        repoRoot: project.rootPath,
+        config,
+        expectedRevision: revision,
+      })
       if (p.ok !== true) throw new Error(errorText(p))
       setRevision(p.revision ?? null)
       close()
@@ -268,8 +279,15 @@ function ProjectSettingsDialog() {
   }
 
   return (
-    <Sheet open={!!project} onOpenChange={(open) => !open && close()} title={project ? `${project.name} · aries.json` : ''} width={680}>
-      <p className="text-[13px] text-muted-foreground">{t('Setup and teardown scripts, services and other project settings, saved in the project')}</p>
+    <Sheet
+      open={!!project}
+      onOpenChange={(open) => !open && close()}
+      title={project ? `${project.name} · aries.json` : ''}
+      width={680}
+    >
+      <p className="text-[13px] text-muted-foreground">
+        {t('Setup and teardown scripts, services and other project settings, saved in the project')}
+      </p>
       {text === null && !error ? (
         <div className="flex h-[360px] items-center justify-center">
           <Spinner />
@@ -327,6 +345,19 @@ export function ProjectDialogs() {
 }
 
 registerCommands([
-  { id: 'project.add', label: 'Add project…', group: 'Projects', shortcut: '⇧⌘O', keywords: ['folder', 'open'], run: () => openAddProject('open') },
-  { id: 'project.create', label: 'New project folder…', group: 'Projects', keywords: ['folder', 'create'], run: () => openAddProject('create') },
+  {
+    id: 'project.add',
+    label: 'Add project…',
+    group: 'Projects',
+    shortcut: '⇧⌘O',
+    keywords: ['folder', 'open'],
+    run: () => openAddProject('open'),
+  },
+  {
+    id: 'project.create',
+    label: 'New project folder…',
+    group: 'Projects',
+    keywords: ['folder', 'create'],
+    run: () => openAddProject('create'),
+  },
 ])

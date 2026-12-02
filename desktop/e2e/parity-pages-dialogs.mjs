@@ -25,7 +25,10 @@ for (const lang of langs) {
   const step = (name) => console.log(`parity-dialogs ${lang}: ${name}`)
   const esc = async () => {
     await page.keyboard.press('Escape')
-    await dialog.first().waitFor({ state: 'detached' }).catch(() => {})
+    await dialog
+      .first()
+      .waitFor({ state: 'detached' })
+      .catch(() => {})
   }
   try {
     await t.request('project.add.request', { cwd: t.project })
@@ -35,7 +38,18 @@ for (const lang of langs) {
     step('palette')
     await page.keyboard.press('Meta+k')
     await dialog.getByPlaceholder(tr('Search workspaces, agents and actions…', '搜索对话和操作…')).waitFor()
-    for (const word of zh ? ['操作', '新对话', '设置', '历史', '自动化', '用量', '导入项目', '切换侧边栏'] : ['Actions', 'New conversation', 'Settings', 'History', 'Automations', 'Usage', 'Import projects', 'Toggle sidebar'])
+    for (const word of zh
+      ? ['操作', '新对话', '设置', '历史', '自动化', '用量', '导入项目', '切换侧边栏']
+      : [
+          'Actions',
+          'New conversation',
+          'Settings',
+          'History',
+          'Automations',
+          'Usage',
+          'Import projects',
+          'Toggle sidebar',
+        ])
       await dialog.getByText(word, { exact: true }).first().waitFor()
     await shot('palette')
     await page.keyboard.type(zh ? '拉取' : 'pull')
@@ -48,7 +62,14 @@ for (const lang of langs) {
     await page.getByTestId('project-picker').click()
     await page.getByRole('menuitem', { name: tr('New project folder…', '新建项目文件夹…') }).click()
     await dialog.getByRole('radio', { name: tr('Existing folder', '已有文件夹') }).click()
-    await dialog.getByText(tr('Pick a folder on this computer; Aries lists it with your projects', '选择这台电脑上的文件夹，Aries 会把它列入你的项目')).waitFor()
+    await dialog
+      .getByText(
+        tr(
+          'Pick a folder on this computer; Aries lists it with your projects',
+          '选择这台电脑上的文件夹，Aries 会把它列入你的项目',
+        ),
+      )
+      .waitFor()
     await shot('add-project-open')
     await dialog.getByRole('radio', { name: tr('New folder', '新建文件夹') }).click()
     await dialog.getByPlaceholder(tr('Folder name', '文件夹名称')).fill('notes-app')
@@ -57,7 +78,10 @@ for (const lang of langs) {
     await aside.getByText('notes-app').first().waitFor()
 
     step('project menu')
-    const row = aside.getByText('proj-a', { exact: true }).first().locator('xpath=ancestor::div[contains(@class,"group")][1]')
+    const row = aside
+      .getByText('proj-a', { exact: true })
+      .first()
+      .locator('xpath=ancestor::div[contains(@class,"group")][1]')
     await row.hover()
     await row.getByRole('button', { name: tr('Project actions', '项目操作') }).click()
     await shot('project-menu')
@@ -78,13 +102,23 @@ for (const lang of langs) {
     mkdirSync(old, { recursive: true })
     mkdirSync(kept, { recursive: true })
     const id = '11111111-1111-4111-8111-111111111111'
-    const line = (type, message, k) => JSON.stringify({ type, sessionId: id, cwd: old, uuid: `${id.slice(0, 8)}-${k}`, timestamp: new Date().toISOString(), message })
+    const line = (type, message, k) =>
+      JSON.stringify({
+        type,
+        sessionId: id,
+        cwd: old,
+        uuid: `${id.slice(0, 8)}-${k}`,
+        timestamp: new Date().toISOString(),
+        message,
+      })
     writeFileSync(join(kept, `${id}.jsonl`), `${line('user', { role: 'user', content: 'Refactor the parser' }, 1)}\n`)
     await page.keyboard.press('Meta+n')
     // On the new workspace page, from the project chip under the composer.
     await page.getByTestId('project-picker').click()
     await page.getByRole('menuitem', { name: tr('Import projects', '导入项目') }).click()
-    await dialog.getByText(tr('From your Claude Code and Codex history', '来自 Claude Code 和 Codex 的历史记录')).waitFor({ timeout: 60_000 })
+    await dialog
+      .getByText(tr('From your Claude Code and Codex history', '来自 Claude Code 和 Codex 的历史记录'))
+      .waitFor({ timeout: 60_000 })
     await shot('import-projects')
     await dialog.getByRole('button', { name: tr('Review all 1', '查看全部 1 个') }).click()
     await dialog.getByText(tr('Other folders', '其他文件夹')).click()

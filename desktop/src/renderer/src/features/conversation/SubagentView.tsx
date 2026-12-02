@@ -58,10 +58,16 @@ export function SubagentView({ parentId, id }: { parentId: string; id: string })
         <Bot className="size-[15px] shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate text-[14px]">{sub?.title ?? t('Subagent')}</span>
         {sub?.subtitle && sub.subtitle !== sub.title && (
-          <span className="min-w-0 truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">{sub.subtitle}</span>
+          <span className="min-w-0 truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            {sub.subtitle}
+          </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground">
-          <StatusDot status={running ? 'running' : sub?.status === 'failed' ? 'failed' : sub?.status === 'completed' ? 'done' : ''} />
+          <StatusDot
+            status={
+              running ? 'running' : sub?.status === 'failed' ? 'failed' : sub?.status === 'completed' ? 'done' : ''
+            }
+          />
           {STATUS[sub?.status ?? ''] ? t(STATUS[sub?.status ?? '']) : (sub?.status ?? '')}
         </span>
         {running && sub?.stopToken && (
@@ -70,7 +76,8 @@ export function SubagentView({ parentId, id }: { parentId: string; id: string })
             {t('Stop')}
           </Button>
         )}
-        <Button variant="ghost"
+        <Button
+          variant="ghost"
           size="icon"
           className="text-muted-foreground"
           title={t('Refresh')}

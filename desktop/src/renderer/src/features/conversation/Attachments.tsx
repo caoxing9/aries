@@ -33,7 +33,10 @@ export function PictureHover({ url, name, children }: { url?: string; name: stri
     <Tooltip delayDuration={250}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       {/* The arrow (the tooltip's dark one, in a span of its own) hidden: a card, not a tip. */}
-      <TooltipContent side="top" className="flex max-w-none flex-col items-center gap-1.5 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg [&>span]:hidden">
+      <TooltipContent
+        side="top"
+        className="flex max-w-none flex-col items-center gap-1.5 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg [&>span]:hidden"
+      >
         <img src={url} alt={name} className="max-h-[220px] max-w-[320px] rounded-lg object-contain" />
         <div className="max-w-[300px] truncate px-1 pb-0.5 text-[11.5px] text-muted-foreground">{name}</div>
       </TooltipContent>

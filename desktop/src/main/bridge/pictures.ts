@@ -14,7 +14,11 @@ import { dataPath, isObject } from './files'
 const dir = (): string => dataPath('sent-pictures')
 
 /** A name a file can have, whatever the id holds. */
-const idKey = (id: string): string => [...id].filter((c) => /[A-Za-z0-9-]/.test(c)).slice(0, 80).join('')
+const idKey = (id: string): string =>
+  [...id]
+    .filter((c) => /[A-Za-z0-9-]/.test(c))
+    .slice(0, 80)
+    .join('')
 
 /** The same for the same words on every run (FNV-1a over the trimmed words). */
 export function textKey(text: string): string {
@@ -26,7 +30,12 @@ export function textKey(text: string): string {
 function sameWords(words: string): string[] {
   try {
     const v = JSON.parse(readFileSync(join(dir(), `${words}.json`), 'utf8')) as { see?: unknown }
-    return Array.isArray(v.see) ? v.see.filter((i): i is string => typeof i === 'string').map(idKey).filter(Boolean) : []
+    return Array.isArray(v.see)
+      ? v.see
+          .filter((i): i is string => typeof i === 'string')
+          .map(idKey)
+          .filter(Boolean)
+      : []
   } catch {
     return []
   }
@@ -83,7 +92,9 @@ export function keepFrom(frame: unknown): void {
   const m = isObject(frame) ? frame.message : undefined
   if (!isObject(m) || !Array.isArray(m.images)) return
   const pictures = m.images.flatMap((i) =>
-    isObject(i) && typeof i.mimeType === 'string' && typeof i.data === 'string' ? [`data:${i.mimeType};base64,${i.data}`] : [],
+    isObject(i) && typeof i.mimeType === 'string' && typeof i.data === 'string'
+      ? [`data:${i.mimeType};base64,${i.data}`]
+      : [],
   )
   if (pictures.length === 0) return
   if (typeof m.messageId === 'string') keep(m.messageId, typeof m.text === 'string' ? m.text : '', pictures)
@@ -140,7 +151,9 @@ function claudePictures(line: string): string[] {
     return blocks.flatMap((b) => {
       if (!isObject(b) || b.type !== 'image' || !isObject(b.source)) return []
       const { media_type: media, data } = b.source
-      return typeof media === 'string' && typeof data === 'string' && media.startsWith('image/') ? [`data:${media};base64,${data}`] : []
+      return typeof media === 'string' && typeof data === 'string' && media.startsWith('image/')
+        ? [`data:${media};base64,${data}`]
+        : []
     })
   } catch {
     return []
@@ -154,9 +167,12 @@ function codexPictures(line: string, id: string, text: string): string[] | null 
     if (!isObject(message) || message.role !== 'user' || !Array.isArray(message.content)) return null
     const content = message.content
     const of = (kind: string, field: string) =>
-      content.flatMap((c) => (isObject(c) && c.type === kind && typeof c[field] === 'string' ? [c[field] as string] : []))
+      content.flatMap((c) =>
+        isObject(c) && c.type === kind && typeof c[field] === 'string' ? [c[field] as string] : [],
+      )
     const sameId = !!id && message.id === id
-    const words = (t: string) => t.replaceAll('</image>', ' ').replaceAll('<image>', ' ').split(/\s+/).filter(Boolean).join(' ')
+    const words = (t: string) =>
+      t.replaceAll('</image>', ' ').replaceAll('<image>', ' ').split(/\s+/).filter(Boolean).join(' ')
     const texts = of('input_text', 'text')
     const sameWordsHere = !!text && (texts.some((t) => t.trim() === text) || words(texts.join(' ')) === words(text))
     if (!sameId && !sameWordsHere) return null

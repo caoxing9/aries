@@ -77,8 +77,20 @@ export function parseCodex(text: string): LocalModel[] | null {
         const effort = str(l, 'effort')
         return effort ? [[effort, title(effort)]] : []
       })
-      const priority = typeof (m as Json).priority === 'number' ? ((m as Json).priority as number) : Number.MAX_SAFE_INTEGER
-      return [[priority, { id, name: str(m, 'display_name') ?? id, main: true, thinking, defaultThinking: str(m, 'default_reasoning_level') }]]
+      const priority =
+        typeof (m as Json).priority === 'number' ? ((m as Json).priority as number) : Number.MAX_SAFE_INTEGER
+      return [
+        [
+          priority,
+          {
+            id,
+            name: str(m, 'display_name') ?? id,
+            main: true,
+            thinking,
+            defaultThinking: str(m, 'default_reasoning_level'),
+          },
+        ],
+      ]
     })
   shown.sort((a, b) => a[0] - b[0])
   const list = shown.map(([, m]) => m)
@@ -111,7 +123,13 @@ export function claudeConfigured(settingsJson: string): [LocalModel[], boolean] 
   const env = ((parse(settingsJson) as Json | null)?.env ?? {}) as Json
   const at = (key: string) => (typeof env[key] === 'string' ? (env[key] as string).trim() : '') || undefined
   const list: LocalModel[] = []
-  for (const key of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL']) {
+  for (const key of [
+    'ANTHROPIC_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL',
+    'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+    'ANTHROPIC_SMALL_FAST_MODEL',
+  ]) {
     const id = at(key)
     if (id && !list.some((m) => m.id === id)) list.push({ id, name: id, main: true, thinking: [] })
   }
@@ -126,18 +144,31 @@ export function codexConfigured(configToml: string): LocalModel | null {
       if (line.startsWith('[')) return undefined
       const m = new RegExp(`^${key}\\s*=\\s*(.*)$`).exec(line)
       if (!m) continue
-      const value = m[1].split('#')[0].trim().replace(/^["']|["']$/g, '')
+      const value = m[1]
+        .split('#')[0]
+        .trim()
+        .replace(/^["']|["']$/g, '')
       return value || undefined
     }
     return undefined
   }
   const id = top('model')
   if (!id) return null
-  return { id, name: id, main: true, thinking: ['low', 'medium', 'high'].map((l): [string, string] => [l, title(l)]), defaultThinking: top('model_reasoning_effort') }
+  return {
+    id,
+    name: id,
+    main: true,
+    thinking: ['low', 'medium', 'high'].map((l): [string, string] => [l, title(l)]),
+    defaultThinking: top('model_reasoning_effort'),
+  }
 }
 
 /** `configured` first, then the catalog's others (not first-section ones when on another endpoint). */
-export function withConfigured(configured: LocalModel[], catalog: LocalModel[] | null, anotherEndpoint: boolean): LocalModel[] | null {
+export function withConfigured(
+  configured: LocalModel[],
+  catalog: LocalModel[] | null,
+  anotherEndpoint: boolean,
+): LocalModel[] | null {
   const rest = [...(catalog ?? [])]
   const list: LocalModel[] = []
   for (const model of configured) {

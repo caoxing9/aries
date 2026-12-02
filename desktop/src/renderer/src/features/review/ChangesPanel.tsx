@@ -46,7 +46,11 @@ function Changes({ workspace }: { workspace: Workspace }) {
   }
   if (!files.length) {
     return changes.tooLarge ? (
-      <EmptyState icon={<FileDiff />} title={t('Too many changes to show')} detail={t('Commit some of them, or look in a terminal.')} />
+      <EmptyState
+        icon={<FileDiff />}
+        title={t('Too many changes to show')}
+        detail={t('Commit some of them, or look in a terminal.')}
+      />
     ) : (
       <EmptyState icon={<FileDiff />} title={t('No changes')} detail={t('What the agents change shows here.')} />
     )
@@ -79,7 +83,10 @@ function Changes({ workspace }: { workspace: Workspace }) {
 export function ChangesBadge({ workspace }: { workspace: Workspace }) {
   // While the page shows them, the live changes; else the workspace's record.
   const live = useReview((s) => (s.watching === workspace.directory ? s.changes[workspace.directory] : undefined))
-  const sum = live?.loaded && !live.error ? totals(live.files) : { additions: workspace.additions, deletions: workspace.deletions }
+  const sum =
+    live?.loaded && !live.error
+      ? totals(live.files)
+      : { additions: workspace.additions, deletions: workspace.deletions }
   if (!sum.additions && !sum.deletions) return null
   return <Stat {...sum} className="gap-1" />
 }

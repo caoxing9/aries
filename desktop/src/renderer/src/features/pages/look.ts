@@ -19,14 +19,62 @@ interface Tone {
 
 /** The colour themes: (key, name, swatch, light, dark). Ivory & Clay (`''`) is the stylesheet's own. */
 export const THEME_PRESETS: [string, string, number, Tone, Tone][] = [
-  ['', 'Ivory & Clay', 0xc96442, { bg: 0xfaf9f5, fg: 0x1f1e1d, accent: 0xc96442 }, { bg: 0x262624, fg: 0xf5f4ee, accent: 0xd97757 }],
-  ['graphite', 'Graphite', 0x6b7280, { bg: 0xffffff, fg: 0x1a1a1a, accent: 0x339cff }, { bg: 0x181818, fg: 0xececec, accent: 0x339cff }],
-  ['midnight', 'Midnight', 0x3b82f6, { bg: 0xf5f7fb, fg: 0x111827, accent: 0x3b82f6 }, { bg: 0x0f1420, fg: 0xe5e9f0, accent: 0x60a5fa }],
-  ['forest', 'Forest', 0x2f855a, { bg: 0xf4f7f2, fg: 0x1c2a1f, accent: 0x2f855a }, { bg: 0x141c17, fg: 0xe6efe8, accent: 0x48bb78 }],
-  ['rose', 'Rose', 0xd6336c, { bg: 0xfbf6f7, fg: 0x2a1d21, accent: 0xd6336c }, { bg: 0x1f1719, fg: 0xf4e9ec, accent: 0xf06595 }],
-  ['mono', 'Mono', 0x000000, { bg: 0xffffff, fg: 0x000000, accent: 0x000000 }, { bg: 0x000000, fg: 0xffffff, accent: 0xffffff }],
-  ['nord', 'Nord', 0x5e81ac, { bg: 0xeceff4, fg: 0x2e3440, accent: 0x5e81ac }, { bg: 0x2e3440, fg: 0xeceff4, accent: 0x88c0d0 }],
-  ['sand', 'Sand', 0xb7791f, { bg: 0xf6f1e7, fg: 0x2b2620, accent: 0xb7791f }, { bg: 0x1e1b16, fg: 0xf1eadc, accent: 0xd69e2e }],
+  [
+    '',
+    'Ivory & Clay',
+    0xc96442,
+    { bg: 0xfaf9f5, fg: 0x1f1e1d, accent: 0xc96442 },
+    { bg: 0x262624, fg: 0xf5f4ee, accent: 0xd97757 },
+  ],
+  [
+    'graphite',
+    'Graphite',
+    0x6b7280,
+    { bg: 0xffffff, fg: 0x1a1a1a, accent: 0x339cff },
+    { bg: 0x181818, fg: 0xececec, accent: 0x339cff },
+  ],
+  [
+    'midnight',
+    'Midnight',
+    0x3b82f6,
+    { bg: 0xf5f7fb, fg: 0x111827, accent: 0x3b82f6 },
+    { bg: 0x0f1420, fg: 0xe5e9f0, accent: 0x60a5fa },
+  ],
+  [
+    'forest',
+    'Forest',
+    0x2f855a,
+    { bg: 0xf4f7f2, fg: 0x1c2a1f, accent: 0x2f855a },
+    { bg: 0x141c17, fg: 0xe6efe8, accent: 0x48bb78 },
+  ],
+  [
+    'rose',
+    'Rose',
+    0xd6336c,
+    { bg: 0xfbf6f7, fg: 0x2a1d21, accent: 0xd6336c },
+    { bg: 0x1f1719, fg: 0xf4e9ec, accent: 0xf06595 },
+  ],
+  [
+    'mono',
+    'Mono',
+    0x000000,
+    { bg: 0xffffff, fg: 0x000000, accent: 0x000000 },
+    { bg: 0x000000, fg: 0xffffff, accent: 0xffffff },
+  ],
+  [
+    'nord',
+    'Nord',
+    0x5e81ac,
+    { bg: 0xeceff4, fg: 0x2e3440, accent: 0x5e81ac },
+    { bg: 0x2e3440, fg: 0xeceff4, accent: 0x88c0d0 },
+  ],
+  [
+    'sand',
+    'Sand',
+    0xb7791f,
+    { bg: 0xf6f1e7, fg: 0x2b2620, accent: 0xb7791f },
+    { bg: 0x1e1b16, fg: 0xf1eadc, accent: 0xd69e2e },
+  ],
 ]
 
 export const presetOf = (key: string) => THEME_PRESETS.find((p) => p[0] === key) ?? THEME_PRESETS[0]
@@ -134,11 +182,22 @@ export function themeCss(theme: ColorTheme): { css: string; scheme: 'light' | 'd
   if (!theme.preset) {
     // Ivory & Clay's hand-made colours with another accent.
     const [l, d] = [readableAccent(accent!, p[3].bg, p[3].fg), readableAccent(accent!, p[4].bg, p[4].fg)]
-    const acc = (c: number) => ({ primary: hexOf(c), 'primary-foreground': hexOf(onColor(c)), ring: hexOf(c), 'sidebar-primary': hexOf(c), 'sidebar-primary-foreground': hexOf(onColor(c)), 'sidebar-ring': hexOf(c) })
-    return { css: `${block(':root', acc(l))}@media (prefers-color-scheme: dark){${block(':root', acc(d))}}`, scheme: null }
+    const acc = (c: number) => ({
+      primary: hexOf(c),
+      'primary-foreground': hexOf(onColor(c)),
+      ring: hexOf(c),
+      'sidebar-primary': hexOf(c),
+      'sidebar-primary-foreground': hexOf(onColor(c)),
+      'sidebar-ring': hexOf(c),
+    })
+    return {
+      css: `${block(':root', acc(l))}@media (prefers-color-scheme: dark){${block(':root', acc(d))}}`,
+      scheme: null,
+    }
   }
   const [light, dark] = [variables(p[3], false, accent), variables(p[4], true, accent)]
-  const tinted = (vars: Record<string, string>, amount: number) => `html.vibrant{--sidebar:color-mix(in oklab, ${vars.sidebar} ${amount}%, transparent);}`
+  const tinted = (vars: Record<string, string>, amount: number) =>
+    `html.vibrant{--sidebar:color-mix(in oklab, ${vars.sidebar} ${amount}%, transparent);}`
   return {
     css: `${block(':root', light)}${tinted(light, 45)}@media (prefers-color-scheme: dark){${block(':root', dark)}${tinted(dark, 40)}}`,
     scheme: null,
@@ -149,7 +208,8 @@ export function themeCss(theme: ColorTheme): { css: string; scheme: 'light' | 'd
 const STANDARD = '868px'
 
 /** Wide's share of the room as set, in percent: 50 to 100, by fives. */
-export const widePercentOf = (p: number): number => Math.round(Math.min(100, Math.max(50, Number.isFinite(p) ? p : 80)) / 5) * 5
+export const widePercentOf = (p: number): number =>
+  Math.round(Math.min(100, Math.max(50, Number.isFinite(p) ? p : 80)) / 5) * 5
 
 /** How wide the column goes: wide is a share of the room, never narrower than standard. */
 function widthOf(s: Settings): string {
@@ -194,7 +254,8 @@ export function applyLook(s: Settings): void {
   root.dataset.tableLines = s.tableLines
   styleElement('aries-tone').textContent = TONES[s.sidebarTone] ?? ''
   const vars: Record<string, string> = {
-    '--link': s.linkColor === 'blue' ? 'var(--link-blue)' : s.linkColor === 'text' ? 'var(--foreground)' : 'var(--primary)',
+    '--link':
+      s.linkColor === 'blue' ? 'var(--link-blue)' : s.linkColor === 'text' ? 'var(--foreground)' : 'var(--primary)',
     '--message-size': `${numberIn(s.messageSize, 13, 19, 15)}px`,
     '--message-leading': String(LEADINGS[s.lineHeight] ?? 1.6),
     '--para': String(PARAGRAPHS[s.paragraph] ?? 1),
@@ -218,7 +279,8 @@ export function applyLook(s: Settings): void {
 }
 
 /** A number setting within its bounds, else its default. */
-const numberIn = (v: number, min: number, max: number, d: number): number => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d)
+const numberIn = (v: number, min: number, max: number, d: number): number =>
+  Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d
 
 const LEADINGS = { tight: 1.45, normal: 1.6, loose: 1.85 } as const
 const PARAGRAPHS = { small: 0.6, normal: 1, large: 1.5 } as const
@@ -276,9 +338,18 @@ type SimpleKey = keyof typeof SIMPLE
 const SIMPLE_KEYS = Object.keys(SIMPLE) as SimpleKey[]
 
 /** The settings the file holds. */
-const FILE_SETTINGS = [...SIMPLE_KEYS, 'colorTheme', 'fontFamily', 'monoFontFamily', 'fontSize'] as const satisfies readonly (keyof Settings)[]
+const FILE_SETTINGS = [
+  ...SIMPLE_KEYS,
+  'colorTheme',
+  'fontFamily',
+  'monoFontFamily',
+  'fontSize',
+] as const satisfies readonly (keyof Settings)[]
 
-const DEFAULTS = Object.fromEntries(FILE_SETTINGS.map((k) => [k, defaultSettings[k]])) as Pick<Settings, (typeof FILE_SETTINGS)[number]>
+const DEFAULTS = Object.fromEntries(FILE_SETTINGS.map((k) => [k, defaultSettings[k]])) as Pick<
+  Settings,
+  (typeof FILE_SETTINGS)[number]
+>
 const defaults = (): Partial<Settings> => ({ ...DEFAULTS, colorTheme: { ...DEFAULTS.colorTheme } })
 
 const color = (v: unknown): string | null | undefined => {
@@ -318,7 +389,11 @@ export function fromFile(v: Record<string, unknown>, whole = false): Partial<Set
   const background = color(v.backgroundColor)
   if (preset !== undefined || accent !== undefined || background !== undefined || whole) {
     const now = whole ? DEFAULTS.colorTheme : useSettings.getState().colorTheme
-    out.colorTheme = { preset: preset ?? now.preset, accent: accent !== undefined ? accent : now.accent, background: background !== undefined ? background : now.background }
+    out.colorTheme = {
+      preset: preset ?? now.preset,
+      accent: accent !== undefined ? accent : now.accent,
+      background: background !== undefined ? background : now.background,
+    }
   }
   if (typeof v.fontFamily === 'string') out.fontFamily = fontName(v.fontFamily)
   if (typeof v.monoFontFamily === 'string') out.monoFontFamily = fontName(v.monoFontFamily)
@@ -346,7 +421,9 @@ export const resetLook = (): void => updateSettings(defaults())
 /** Of `patch`, what differs from now (so the file's own news is not written back to it). */
 function changes(patch: Partial<Settings>): Partial<Settings> {
   const now = useSettings.getState() as unknown as Record<string, unknown>
-  return Object.fromEntries(Object.entries(patch).filter(([k, v]) => JSON.stringify(now[k]) !== JSON.stringify(v))) as Partial<Settings>
+  return Object.fromEntries(
+    Object.entries(patch).filter(([k, v]) => JSON.stringify(now[k]) !== JSON.stringify(v)),
+  ) as Partial<Settings>
 }
 
 let fileRead = false

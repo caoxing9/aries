@@ -8,7 +8,17 @@ import { Icon } from '@/components/Icon'
 import { session, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 
-function Section({ title, options, current, onPick }: { title: string; options: { id: string; label: string; description?: string }[]; current?: string; onPick: (id: string) => void }) {
+function Section({
+  title,
+  options,
+  current,
+  onPick,
+}: {
+  title: string
+  options: { id: string; label: string; description?: string }[]
+  current?: string
+  onPick: (id: string) => void
+}) {
   if (!options.length) return null
   return (
     <View className="gap-1.5">
@@ -48,7 +58,11 @@ export default function AgentOptions() {
   const s = session()
   const patch = (fields: Partial<typeof agent>) => s?.upsertAgent({ ...agent, ...fields })
   return (
-    <ScrollView className="flex-1 bg-grouped" contentInsetAdjustmentBehavior="automatic" contentContainerClassName="gap-6 p-4">
+    <ScrollView
+      className="flex-1 bg-grouped"
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerClassName="gap-6 p-4"
+    >
       <Section
         title={t('Model')}
         current={agent.model}

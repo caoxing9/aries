@@ -27,22 +27,50 @@ function widthOf(s: string): number {
 }
 
 function useColors() {
-  const names = ['success', 'destructive', 'warning', 'muted-foreground', 'faint', 'foreground', 'secondary', 'primary'] as const
+  const names = [
+    'success',
+    'destructive',
+    'warning',
+    'muted-foreground',
+    'faint',
+    'foreground',
+    'secondary',
+    'primary',
+  ] as const
   const values = useCSSVariable(names.map((n) => `--color-${n}`))
-  return Object.fromEntries(names.map((n, i) => [n, String(values[i] ?? '#888888')])) as Record<(typeof names)[number], string>
+  return Object.fromEntries(names.map((n, i) => [n, String(values[i] ?? '#888888')])) as Record<
+    (typeof names)[number],
+    string
+  >
 }
 
 /** A 6-digit hex colour with an alpha (`0`–`1`) after it. */
 export function alpha(hex: string, a: number): string {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex
-  return hex + Math.round(a * 255).toString(16).padStart(2, '0')
+  return (
+    hex +
+    Math.round(a * 255)
+      .toString(16)
+      .padStart(2, '0')
+  )
 }
 
-export function DiffView({ files, heads = false, header }: { files: DiffFile[]; heads?: boolean; header?: React.ReactElement }) {
+export function DiffView({
+  files,
+  heads = false,
+  header,
+}: {
+  files: DiffFile[]
+  heads?: boolean
+  header?: React.ReactElement
+}) {
   useZh()
   const c = useColors()
   const { width: screen } = useWindowDimensions()
-  const rows = useMemo(() => unifiedRows(files, heads, { binary: t('Binary file'), tooLarge: t('This diff is too large to show') }), [files, heads])
+  const rows = useMemo(
+    () => unifiedRows(files, heads, { binary: t('Binary file'), tooLarge: t('This diff is too large to show') }),
+    [files, heads],
+  )
   const { gutter, width } = useMemo(() => {
     let last = 0
     let widest = 0
@@ -63,7 +91,10 @@ export function DiffView({ files, heads = false, header }: { files: DiffFile[]; 
         const badge = badgeOf(item.file)
         const tone = badge === 'A' ? c.success : badge === 'D' ? c.destructive : c.warning
         return (
-          <View className="flex-row items-center gap-2 border-y border-border bg-secondary px-4 py-2" style={{ width: full }}>
+          <View
+            className="flex-row items-center gap-2 border-y border-border bg-secondary px-4 py-2"
+            style={{ width: full }}
+          >
             <Text style={{ fontFamily: MONO, fontSize: 12, fontWeight: '600', color: tone }}>{badge}</Text>
             <Text className="text-sm font-medium text-foreground" numberOfLines={1} style={{ maxWidth: screen - 140 }}>
               {item.file.path}
@@ -76,10 +107,21 @@ export function DiffView({ files, heads = false, header }: { files: DiffFile[]; 
       case 'hunk':
         return (
           <View style={{ width: full, backgroundColor: alpha(c.primary, 0.07) }} className="flex-row py-1">
-            <Text style={{ width: gutter * 2 + 16, fontFamily: MONO, fontSize: 11, lineHeight: LINE, color: c.faint, textAlign: 'center' }}>
+            <Text
+              style={{
+                width: gutter * 2 + 16,
+                fontFamily: MONO,
+                fontSize: 11,
+                lineHeight: LINE,
+                color: c.faint,
+                textAlign: 'center',
+              }}
+            >
               {item.hidden > 0 ? '⋯' : ''}
             </Text>
-            <Text style={{ fontFamily: MONO, fontSize: SIZE, lineHeight: LINE, color: c['muted-foreground'] }}>{item.label}</Text>
+            <Text style={{ fontFamily: MONO, fontSize: SIZE, lineHeight: LINE, color: c['muted-foreground'] }}>
+              {item.label}
+            </Text>
           </View>
         )
       case 'note':
@@ -92,7 +134,14 @@ export function DiffView({ files, heads = false, header }: { files: DiffFile[]; 
         const add = item.kind === 'add'
         const remove = item.kind === 'remove'
         const tint = add ? alpha(c.success, 0.14) : remove ? alpha(c.destructive, 0.14) : undefined
-        const number = { width: gutter, fontFamily: MONO, fontSize: 11, lineHeight: LINE, color: c.faint, textAlign: 'right' as const }
+        const number = {
+          width: gutter,
+          fontFamily: MONO,
+          fontSize: 11,
+          lineHeight: LINE,
+          color: c.faint,
+          textAlign: 'right' as const,
+        }
         return (
           <View className="flex-row" style={{ width: full, backgroundColor: tint }}>
             <Text style={number}>{item.oldLine ?? ''}</Text>
@@ -109,7 +158,10 @@ export function DiffView({ files, heads = false, header }: { files: DiffFile[]; 
             >
               {add ? '+' : remove ? '−' : ' '}
             </Text>
-            <Text selectable style={{ fontFamily: MONO, fontSize: SIZE, lineHeight: LINE, color: c.foreground, paddingRight: 24 }}>
+            <Text
+              selectable
+              style={{ fontFamily: MONO, fontSize: SIZE, lineHeight: LINE, color: c.foreground, paddingRight: 24 }}
+            >
               {expand(item.content) || ' '}
             </Text>
           </View>

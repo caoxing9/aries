@@ -16,7 +16,10 @@ async function pass(lang) {
   const shot = (name) => t.shot(`organize-${lang}-${name}`)
   const sidebar = page.getByTestId('sidebar')
   const organize = async (...path) => {
-    await sidebar.getByRole('button', { name: T('Organize sidebar', '整理侧边栏') }).first().click()
+    await sidebar
+      .getByRole('button', { name: T('Organize sidebar', '整理侧边栏') })
+      .first()
+      .click()
     for (const [i, item] of path.entries()) {
       // Submenus by the keyboard (→), as one would without a pointer; the last item pressed.
       const entry = page.getByRole('menuitem', { name: item, exact: i === path.length - 1 })
@@ -37,7 +40,10 @@ async function pass(lang) {
     await page.locator('[data-organize="list"]').waitFor()
     await sidebar.getByText(T('Recents', '最近')).first().waitFor()
     const rows = await sidebar.getByTestId('conversation-row').count()
-    check(rows >= 4 && (await sidebar.getByTestId('workspace-row').count()) === 0, `in one list: ${rows} conversations, each on its own`)
+    check(
+      rows >= 4 && (await sidebar.getByTestId('workspace-row').count()) === 0,
+      `in one list: ${rows} conversations, each on its own`,
+    )
     await shot('1-list')
 
     // By agent: a group per agent.
@@ -53,9 +59,15 @@ async function pass(lang) {
     check(sort === 'created', 'sorted by date created, and kept')
 
     // No sections of one's own (Claude has none): the organize menu has no New section.
-    await sidebar.getByRole('button', { name: T('Organize sidebar', '整理侧边栏') }).first().click()
+    await sidebar
+      .getByRole('button', { name: T('Organize sidebar', '整理侧边栏') })
+      .first()
+      .click()
     await page.getByRole('menuitem', { name: T('Sort by', '排序方式') }).waitFor()
-    check((await page.getByRole('menuitem', { name: T('New section', '新建分组') }).count()) === 0, 'no New section in the organize menu')
+    check(
+      (await page.getByRole('menuitem', { name: T('New section', '新建分组') }).count()) === 0,
+      'no New section in the organize menu',
+    )
     await page.keyboard.press('Escape')
     if (t.errors.length) throw new Error(`Errors in the page:\n${t.errors.join('\n')}`)
     console.log(`sidebar-organize ${lang}: ok`)

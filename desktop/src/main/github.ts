@@ -36,7 +36,14 @@ export function repoOfRemote(remote: string): string | null {
 /** Where `gh` is: an app opened from the Finder has only the system's PATH. */
 function ghPath(): string | null {
   const home = homedir()
-  const dirs = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', join(home, '.local/bin'), join(home, 'bin'), ...(process.env.PATH ?? '').split(delimiter)]
+  const dirs = [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/bin',
+    join(home, '.local/bin'),
+    join(home, 'bin'),
+    ...(process.env.PATH ?? '').split(delimiter),
+  ]
   return dirs.map((d) => join(d, 'gh')).find((p) => existsSync(p)) ?? null
 }
 
@@ -45,8 +52,18 @@ function exec(file: string, args: string[], cwd?: string): Promise<{ code: numbe
     execFile(
       file,
       args,
-      { cwd, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' } },
-      (error, stdout, stderr) => resolve({ code: error ? ((error as { code?: number }).code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) }),
+      {
+        cwd,
+        timeout: 60_000,
+        maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' },
+      },
+      (error, stdout, stderr) =>
+        resolve({
+          code: error ? ((error as { code?: number }).code ?? 1) : 0,
+          stdout: String(stdout),
+          stderr: String(stderr),
+        }),
     )
   })
 }
@@ -56,8 +73,14 @@ async function gh(args: string[]): Promise<string> {
   if (!path) throw new Error('GitHub CLI (gh) is not installed on the computer: brew install gh, then gh auth login')
   const out = await exec(path, args)
   if (out.code === 0) return out.stdout
-  if (out.stderr.includes('gh auth login')) throw new Error('GitHub CLI on the computer is not signed in: run gh auth login')
-  throw new Error(out.stderr.split('\n').map((l) => l.trim()).find(Boolean) ?? 'gh failed')
+  if (out.stderr.includes('gh auth login'))
+    throw new Error('GitHub CLI on the computer is not signed in: run gh auth login')
+  throw new Error(
+    out.stderr
+      .split('\n')
+      .map((l) => l.trim())
+      .find(Boolean) ?? 'gh failed',
+  )
 }
 
 async function ghJson(args: string[]): Promise<unknown> {
@@ -91,7 +114,12 @@ const login = (x: unknown): string => s((x as Json | null)?.author, 'login')
 
 /** A pull request's conversation: its comments and its reviews (those that say something, or decide), oldest first. */
 export function discussion(v: unknown): Json[] {
-  const out: Json[] = arr(v, 'comments').map((c) => ({ author: login(c), body: s(c, 'body'), at: s(c, 'createdAt'), review: '' }))
+  const out: Json[] = arr(v, 'comments').map((c) => ({
+    author: login(c),
+    body: s(c, 'body'),
+    at: s(c, 'createdAt'),
+    review: '',
+  }))
   for (const r of arr(v, 'reviews')) {
     const state = s(r, 'state')
     if (!s(r, 'body').trim() && state !== 'APPROVED' && state !== 'CHANGES_REQUESTED') continue
@@ -107,12 +135,19 @@ export function checkJson(c: unknown): Json {
   const how =
     ended === 'SUCCESS' || state === 'SUCCESS'
       ? 'passed'
-      : ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(ended) || state === 'FAILURE' || state === 'ERROR'
+      : ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(ended) ||
+          state === 'FAILURE' ||
+          state === 'ERROR'
         ? 'failed'
         : ['SKIPPED', 'NEUTRAL', 'STALE'].includes(ended)
           ? 'skipped'
           : 'running'
-  return { name: s(c, 'name') || s(c, 'context'), workflow: s(c, 'workflowName'), state: how, url: s(c, 'detailsUrl') || s(c, 'targetUrl') }
+  return {
+    name: s(c, 'name') || s(c, 'context'),
+    workflow: s(c, 'workflowName'),
+    state: how,
+    url: s(c, 'detailsUrl') || s(c, 'targetUrl'),
+  }
 }
 
 async function view(repo: string, number: number): Promise<Json> {
@@ -137,7 +172,9 @@ async function view(repo: string, number: number): Promise<Json> {
     reviewDecision: s(v, 'reviewDecision'),
     labels: names(arr(v, 'labels')),
     createdAt: s(v, 'createdAt'),
-    assignees: arr(v, 'assignees').map((a) => s(a, 'login')).filter(Boolean),
+    assignees: arr(v, 'assignees')
+      .map((a) => s(a, 'login'))
+      .filter(Boolean),
     comments: discussion(v),
   }
 }
@@ -151,16 +188,42 @@ export async function runGithub(op: GithubOp): Promise<Json> {
   switch (op.op) {
     case 'inbox': {
       const limit = String(Math.min(500, Math.max(1, Math.floor(op.limit) || 80)))
-      const args = ['search', 'prs', '--involves', '@me', '--sort', 'updated', '--limit', limit, '--json', 'number,title,repository,updatedAt,createdAt,isDraft,author,url,labels']
+      const args = [
+        'search',
+        'prs',
+        '--involves',
+        '@me',
+        '--sort',
+        'updated',
+        '--limit',
+        limit,
+        '--json',
+        'number,title,repository,updatedAt,createdAt,isDraft,author,url,labels',
+      ]
       if (op.state === 'merged') args.push('--merged')
       else if (op.state === 'closed') args.push('--state', 'closed', '--', '-is:merged')
       else args.push('--state', 'open')
       const open = op.state !== 'merged' && op.state !== 'closed'
       const asking = open
-        ? ghJson(['search', 'prs', '--state', 'open', '--review-requested', '@me', '--limit', '60', '--json', 'number,repository']).catch(() => [])
+        ? ghJson([
+            'search',
+            'prs',
+            '--state',
+            'open',
+            '--review-requested',
+            '@me',
+            '--limit',
+            '60',
+            '--json',
+            'number,repository',
+          ]).catch(() => [])
         : Promise.resolve([])
       const [involved, asked] = await Promise.all([ghJson(args), asking])
-      const askedKeys = new Set((Array.isArray(asked) ? asked : []).map((p) => `${s((p as Json).repository, 'nameWithOwner')}#${n(p, 'number')}`))
+      const askedKeys = new Set(
+        (Array.isArray(asked) ? asked : []).map(
+          (p) => `${s((p as Json).repository, 'nameWithOwner')}#${n(p, 'number')}`,
+        ),
+      )
       const items = (Array.isArray(involved) ? involved : []).flatMap((p) => {
         const repo = s((p as Json).repository, 'nameWithOwner')
         const number = n(p, 'number')

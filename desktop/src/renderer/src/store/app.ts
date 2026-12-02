@@ -139,8 +139,7 @@ export const failed = (what: string) => (error: unknown) => notify(`${what}: ${(
 // ---------------------------------------------------------------------------
 // Records
 
-const byId = <T extends { id: string }>(list: T[]): Record<string, T> =>
-  Object.fromEntries(list.map((x) => [x.id, x]))
+const byId = <T extends { id: string }>(list: T[]): Record<string, T> => Object.fromEntries(list.map((x) => [x.id, x]))
 
 export function upsertAgent(agent: Agent): void {
   set((s) => ({ agents: { ...s.agents, [agent.id]: agent } }))
@@ -277,7 +276,8 @@ export function loadLabels(): void {
     .then((p) => {
       const list = Array.isArray(p.labels) ? (p.labels as Json[]) : []
       const colors: Record<string, string> = {}
-      for (const l of list) if (typeof l.name === 'string') colors[l.name] = typeof l.color === 'string' ? l.color : 'violet'
+      for (const l of list)
+        if (typeof l.name === 'string') colors[l.name] = typeof l.color === 'string' ? l.color : 'violet'
       set({ labelColors: colors })
     })
     .catch(() => {})
@@ -285,7 +285,11 @@ export function loadLabels(): void {
 
 function setProviders(payload: Json): void {
   if (payload.notModified === true) return
-  const list = Array.isArray(payload.entries) ? payload.entries : Array.isArray(payload.providers) ? payload.providers : []
+  const list = Array.isArray(payload.entries)
+    ? payload.entries
+    : Array.isArray(payload.providers)
+      ? payload.providers
+      : []
   set({ providers: list.map(providerOf).filter((p): p is Provider => !!p) })
 }
 
@@ -453,7 +457,11 @@ export function showHome(): void {
 export function showPage(page: string, params?: Record<string, string>): void {
   const { view, drafting, returnTo } = useApp.getState()
   // From one page to another, Back still goes to where the first was opened from.
-  set({ view: { kind: 'page', page, params }, drafting: null, returnTo: view.kind === 'page' ? returnTo : { view, drafting } })
+  set({
+    view: { kind: 'page', page, params },
+    drafting: null,
+    returnTo: view.kind === 'page' ? returnTo : { view, drafting },
+  })
 }
 
 /** A page's Back: to where it was opened from (the home screen, if nothing). */
@@ -484,7 +492,11 @@ export function onNewChat(listener: (projectId: string) => void): () => void {
 export function newChatHere(): void {
   const { view, workspaces } = get()
   const projectId =
-    view.kind === 'workspace' ? workspaces[view.workspaceId]?.projectId : view.kind === 'new' && view.scoped ? view.projectId : undefined
+    view.kind === 'workspace'
+      ? workspaces[view.workspaceId]?.projectId
+      : view.kind === 'new' && view.scoped
+        ? view.projectId
+        : undefined
   if (projectId) newChatIn(projectId)
   else showNewWorkspace()
 }
@@ -630,9 +642,16 @@ function openBeside(gone: (row: SidebarRow) => boolean): boolean {
   const view = get().view
   if (view.kind !== 'workspace') return false
   const rows = sidebarRows()
-  const at = rows.findIndex((r) => (r.kind === 'conversation' ? r.agentId === view.agentId : r.workspaceId === view.workspaceId))
+  const at = rows.findIndex((r) =>
+    r.kind === 'conversation' ? r.agentId === view.agentId : r.workspaceId === view.workspaceId,
+  )
   if (at < 0) return false
-  const next = rows.slice(at + 1).find((r) => !gone(r)) ?? rows.slice(0, at).reverse().find((r) => !gone(r))
+  const next =
+    rows.slice(at + 1).find((r) => !gone(r)) ??
+    rows
+      .slice(0, at)
+      .reverse()
+      .find((r) => !gone(r))
   if (!next) return false
   if (next.kind === 'conversation') openAgent(next.agentId)
   else openWorkspace(next.workspaceId)
@@ -647,7 +666,10 @@ export function archiveAgent(agentId: string): void {
     const ownRow = sidebarRows().some((r) => r.kind === 'workspace' && r.workspaceId === workspaceId)
     // Its workspace's other conversations stay where they are (one row); else the row beside it.
     if (others && ownRow) openWorkspace(workspaceId)
-    else if (!openBeside((r) => (r.kind === 'conversation' ? r.agentId === agentId : r.workspaceId === workspaceId && !others))) showHome()
+    else if (
+      !openBeside((r) => (r.kind === 'conversation' ? r.agentId === agentId : r.workspaceId === workspaceId && !others))
+    )
+      showHome()
   }
   client.request('archive_agent_request', { agentId }).catch(failed('Could not archive'))
 }
@@ -764,7 +786,8 @@ export function pinWorkspace(workspaceId: string, pinned: boolean): void {
 export function archiveWorkspace(workspaceId: string): void {
   const { view, agents } = get()
   if (view.kind === 'workspace' && view.workspaceId === workspaceId) {
-    const gone = (r: SidebarRow) => (r.kind === 'workspace' ? r.workspaceId === workspaceId : agents[r.agentId]?.workspaceId === workspaceId)
+    const gone = (r: SidebarRow) =>
+      r.kind === 'workspace' ? r.workspaceId === workspaceId : agents[r.agentId]?.workspaceId === workspaceId
     if (!openBeside(gone)) showHome()
   }
   client.request('archive_workspace_request', { workspaceId }).catch(failed('Could not archive'))

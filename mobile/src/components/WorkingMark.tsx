@@ -8,7 +8,15 @@
 
 import { useEffect, useId } from 'react'
 import { Platform, View } from 'react-native'
-import Animated, { Easing, useAnimatedProps, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
+import Animated, {
+  Easing,
+  useAnimatedProps,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated'
 import Svg, { Circle, Defs, LinearGradient, Path, Stop, Text as SvgText, TextPath } from 'react-native-svg'
 import { useCSSVariable, useUniwind } from 'uniwind'
 import * as mark from '@aries/core/mark'
@@ -72,13 +80,33 @@ export function WorkingMark({ size = 16 }: { size?: number }) {
   const svg = { width: size, height: size, viewBox: `0 0 ${V} ${V}` }
 
   return (
-    <View style={{ width: size, height: size }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <View
+      style={{ width: size, height: size }}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
       <Animated.View style={[layer, ringsStyle]}>
         <Svg {...svg}>
           {gradient('rings')}
-          <Circle cx={C} cy={C} r={mark.OUTER_R} fill="none" stroke={paint('rings')} strokeWidth={halo(W.outer)} strokeOpacity={mark.HALO.opacity} />
+          <Circle
+            cx={C}
+            cy={C}
+            r={mark.OUTER_R}
+            fill="none"
+            stroke={paint('rings')}
+            strokeWidth={halo(W.outer)}
+            strokeOpacity={mark.HALO.opacity}
+          />
           <Circle cx={C} cy={C} r={mark.OUTER_R} fill="none" stroke={paint('rings')} strokeWidth={W.outer * m} />
-          <Circle cx={C} cy={C} r={mark.INNER_R} fill="none" stroke={paint('rings')} strokeWidth={W.inner * m} strokeOpacity={mark.OPACITY.inner} />
+          <Circle
+            cx={C}
+            cy={C}
+            r={mark.INNER_R}
+            fill="none"
+            stroke={paint('rings')}
+            strokeWidth={W.inner * m}
+            strokeOpacity={mark.OPACITY.inner}
+          />
         </Svg>
       </Animated.View>
       <Animated.View style={[layer, runesStyle]}>
@@ -115,8 +143,22 @@ export function WorkingMark({ size = 16 }: { size?: number }) {
       </Animated.View>
       <Svg {...svg} style={{ position: 'absolute' }}>
         {gradient('heart')}
-        <Path d={mark.OCTAGON} fill="none" stroke={paint('heart')} strokeWidth={halo(W.octagon)} strokeOpacity={mark.HALO.opacity * mark.OPACITY.octagon} strokeLinejoin="round" />
-        <Path d={mark.OCTAGON} fill="none" stroke={paint('heart')} strokeWidth={W.octagon * m} strokeOpacity={mark.OPACITY.octagon} strokeLinejoin="round" />
+        <Path
+          d={mark.OCTAGON}
+          fill="none"
+          stroke={paint('heart')}
+          strokeWidth={halo(W.octagon)}
+          strokeOpacity={mark.HALO.opacity * mark.OPACITY.octagon}
+          strokeLinejoin="round"
+        />
+        <Path
+          d={mark.OCTAGON}
+          fill="none"
+          stroke={paint('heart')}
+          strokeWidth={W.octagon * m}
+          strokeOpacity={mark.OPACITY.octagon}
+          strokeLinejoin="round"
+        />
         <AnimatedPath
           d={mark.STAR}
           fill="none"

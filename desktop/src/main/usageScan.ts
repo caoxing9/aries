@@ -56,7 +56,13 @@ function roots(): [Source, string][] {
   return out
 }
 
-async function walk(dir: string, source: Source, since: number, depth: number, out: [string, Source, number, number][]): Promise<void> {
+async function walk(
+  dir: string,
+  source: Source,
+  since: number,
+  depth: number,
+  out: [string, Source, number, number][],
+): Promise<void> {
   let names: string[]
   try {
     names = await readdir(dir)
@@ -129,7 +135,8 @@ async function scanLogs(): Promise<void> {
     for (const [path, source, size, modified] of files) {
       let state = cache.get(path)
       if (state && state.size === size && state.modified === modified && state.consumed > 0) continue
-      if (!state || size < state.consumed) state = { size: 0, modified: 0, consumed: 0, codex: codexState(), entries: [] }
+      if (!state || size < state.consumed)
+        state = { size: 0, modified: 0, consumed: 0, codex: codexState(), entries: [] }
       state.size = size
       state.modified = modified
       await readNew(path, source, state, since)
@@ -221,7 +228,9 @@ export const measuredSpends = (): Record<string, Spend> => Object.fromEntries(me
 export function spaceCaps(): Record<string, number> {
   const v = readJson(dataPath('space-limits.json'))
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
-  return Object.fromEntries(Object.entries(v).filter((e): e is [string, number] => typeof e[1] === 'number' && e[1] > 0))
+  return Object.fromEntries(
+    Object.entries(v).filter((e): e is [string, number] => typeof e[1] === 'number' && e[1] > 0),
+  )
 }
 
 export async function setSpaceCap(home: string, cap: number | null): Promise<void> {
@@ -272,7 +281,9 @@ export async function measureSpaces(): Promise<void> {
   const next = new Map<string, Spend>()
   for (const [home, cap] of Object.entries(caps)) {
     const ids = await sessionIds(home)
-    const entries = [...cache].filter(([path]) => ids.some((id) => path.split('/').pop()!.includes(id))).flatMap(([, f]) => f.entries)
+    const entries = [...cache]
+      .filter(([path]) => ids.some((id) => path.split('/').pop()!.includes(id)))
+      .flatMap(([, f]) => f.entries)
     next.set(home, { spent: ids.length ? monthCost(entries, nowSecs()) : 0, cap })
   }
   measured = next
@@ -294,6 +305,10 @@ export function runInTerminal(command: string): void {
   if (process.platform !== 'darwin' || typeof command !== 'string' || !command.trim()) return
   const path = join(tmpdir(), 'aries-sign-in.command')
   const shown = command.replace(/'/g, '')
-  writeFileSync(path, `#!/bin/bash\nclear\necho '${shown}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Aries.'\n`, { mode: 0o700 })
+  writeFileSync(
+    path,
+    `#!/bin/bash\nclear\necho '${shown}'\necho\n${command}\necho\necho 'Done: you can close this window and go back to Aries.'\n`,
+    { mode: 0o700 },
+  )
   execFile('/usr/bin/open', [path], () => {})
 }

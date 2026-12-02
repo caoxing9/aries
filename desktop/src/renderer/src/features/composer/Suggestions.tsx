@@ -39,7 +39,11 @@ const ROWS = 8
 const ROW_H = 32
 
 /** The suggestions for the composer's state; `menu` answers the editor's keys, `apply` an edit. */
-export function useSuggestions(state: EditorState | null, ctx: SuggestContext, apply: (spec: (s: EditorState) => object) => void) {
+export function useSuggestions(
+  state: EditorState | null,
+  ctx: SuggestContext,
+  apply: (spec: (s: EditorState) => object) => void,
+) {
   const caret = state ? beforeCaret(state) : null
   const trigger = caret ? triggerOf(caret.before) : null
   const triggerId = trigger ? `${trigger.kind}:${trigger.query}` : null
@@ -78,7 +82,13 @@ export function useSuggestions(state: EditorState | null, ctx: SuggestContext, a
         .map((c) => {
           const h = hint(c.name)
           const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
-          return { id: c.name, label: `/${c.name}`, detail, code: true, pick: { kind: 'slash' as const, insert: `/${c.name} ` } }
+          return {
+            id: c.name,
+            label: `/${c.name}`,
+            detail,
+            code: true,
+            pick: { kind: 'slash' as const, insert: `/${c.name} ` },
+          }
         })
         .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i)
     }
@@ -105,7 +115,14 @@ export function useSuggestions(state: EditorState | null, ctx: SuggestContext, a
     if (ctx.cwd && files && files.cwd === ctx.cwd) {
       for (const e of files.entries.slice(0, Math.max(0, 9 - out.length))) {
         const rel = relativeTo(e.path, ctx.cwd)
-        out.push({ id: e.path, icon: e.directory ? 'folder' : 'file', label: rel, detail: '', code: true, pick: { kind: 'mention', path: rel, dir: e.directory } })
+        out.push({
+          id: e.path,
+          icon: e.directory ? 'folder' : 'file',
+          label: rel,
+          detail: '',
+          code: true,
+          pick: { kind: 'mention', path: rel, dir: e.directory },
+        })
       }
     }
     // One row per thing: a path listed twice is shown once.
@@ -124,7 +141,10 @@ export function useSuggestions(state: EditorState | null, ctx: SuggestContext, a
       if (!at || !tr) return {}
       if (row.pick.kind === 'slash') {
         // A command replaces what was typed.
-        return { changes: { from: 0, to: at.head, insert: row.pick.insert }, selection: { anchor: row.pick.insert.length } }
+        return {
+          changes: { from: 0, to: at.head, insert: row.pick.insert },
+          selection: { anchor: row.pick.insert.length },
+        }
       }
       // A path becomes a chip in place of its query.
       const from = at.head - tr.query.length - 1
@@ -145,7 +165,17 @@ export function useSuggestions(state: EditorState | null, ctx: SuggestContext, a
   return { panel, menu }
 }
 
-function Panel({ rows, selected, onHover, onPick }: { rows: Row[]; selected: number; onHover: (i: number) => void; onPick: (i: number) => void }) {
+function Panel({
+  rows,
+  selected,
+  onHover,
+  onPick,
+}: {
+  rows: Row[]
+  selected: number
+  onHover: (i: number) => void
+  onPick: (i: number) => void
+}) {
   const list = useRef<HTMLDivElement>(null)
   // The keyboard's row kept in the window.
   useLayoutEffect(() => {
@@ -168,7 +198,10 @@ function Panel({ rows, selected, onHover, onPick }: { rows: Row[]; selected: num
             aria-selected={i === selected}
             onMouseMove={() => i !== selected && onHover(i)}
             onClick={() => onPick(i)}
-            className={cn('flex h-8 cursor-default items-center gap-2 rounded-xl px-2', i === selected ? 'bg-accent/70' : 'hover:bg-accent/70')}
+            className={cn(
+              'flex h-8 cursor-default items-center gap-2 rounded-xl px-2',
+              i === selected ? 'bg-accent/70' : 'hover:bg-accent/70',
+            )}
           >
             {row.icon === 'bot' ? (
               <Bot className="size-[15px] shrink-0 text-muted-foreground" />
@@ -177,9 +210,18 @@ function Panel({ rows, selected, onHover, onPick }: { rows: Row[]; selected: num
             ) : row.icon === 'file' ? (
               <FileText className="size-[15px] shrink-0 text-muted-foreground" />
             ) : null}
-            <span className={cn('text-[14px]', row.code ? 'shrink-0 font-mono' : 'min-w-0 shrink truncate')}>{row.label}</span>
+            <span className={cn('text-[14px]', row.code ? 'shrink-0 font-mono' : 'min-w-0 shrink truncate')}>
+              {row.label}
+            </span>
             {row.detail && (
-              <span className={cn('truncate text-[13px] text-muted-foreground', row.code ? 'min-w-0 flex-1' : 'ml-2 shrink-0')}>{row.detail}</span>
+              <span
+                className={cn(
+                  'truncate text-[13px] text-muted-foreground',
+                  row.code ? 'min-w-0 flex-1' : 'ml-2 shrink-0',
+                )}
+              >
+                {row.detail}
+              </span>
             )}
           </div>
         ))}

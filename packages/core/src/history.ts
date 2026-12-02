@@ -25,7 +25,11 @@ export function visit<T>(history: History<T>, view: T, same: (a: T, b: T) => boo
  * archived workspace, …) and dropping them. `null` when there is nowhere
  * to go.
  */
-export function step<T>(history: History<T>, direction: 'back' | 'forward', valid: (view: T) => boolean): History<T> | null {
+export function step<T>(
+  history: History<T>,
+  direction: 'back' | 'forward',
+  valid: (view: T) => boolean,
+): History<T> | null {
   const from = direction === 'back' ? [...history.back] : [...history.forward]
   while (from.length) {
     const view = direction === 'back' ? from.pop()! : from.shift()!

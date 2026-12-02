@@ -15,18 +15,26 @@ export default function ToolSheet() {
   const { agentId, index, subId } = useLocalSearchParams<{ agentId: string; index: string; subId?: string }>()
   const mainItem = useApp((s) => s.timelines[agentId]?.items[Number(index)])
   const subItem = useChat((s) => (subId ? s.subTimelines[subId]?.items[Number(index)] : undefined))
-  const known = useChat((s) => (mainItem?.kind === 'tool' ? !!s.subagents[agentId]?.some((x) => x.id === mainItem.callId) : false))
+  const known = useChat((s) =>
+    mainItem?.kind === 'tool' ? !!s.subagents[agentId]?.some((x) => x.id === mainItem.callId) : false,
+  )
   const item = subId ? subItem : mainItem
   if (item?.kind !== 'tool') return null
   return (
-    <ScrollView className="flex-1 bg-background" contentInsetAdjustmentBehavior="automatic" contentContainerClassName="gap-4 p-4">
+    <ScrollView
+      className="flex-1 bg-background"
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerClassName="gap-4 p-4"
+    >
       <Stack.Screen options={{ title: toolVerb(item.detailType, item.name) }} />
       <View className="flex-row items-center gap-2">
         <ToolGlyph kind={item.detailType} name={item.name} size={16} />
         <Text selectable className="flex-1 font-mono text-sm text-foreground">
           {item.summary.trim() ? targetShown(item.detailType, item.summary) : item.name}
         </Text>
-        <Text className="text-xs text-muted-foreground">{item.status === 'running' ? t('Running') : item.status === 'failed' ? t('Failed') : ''}</Text>
+        <Text className="text-xs text-muted-foreground">
+          {item.status === 'running' ? t('Running') : item.status === 'failed' ? t('Failed') : ''}
+        </Text>
       </View>
       <ToolBody tool={item} agentId={agentId} subagent={!subId && known} />
     </ScrollView>

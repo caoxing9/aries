@@ -18,7 +18,17 @@ export const FILE_SCHEME = 'aries-file'
 /** Before the app is ready: the scheme loads like a page's own files (images, frames, PDFs). */
 export function registerFileScheme(): void {
   protocol.registerSchemesAsPrivileged([
-    { scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true, corsEnabled: true } },
+    {
+      scheme: FILE_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        stream: true,
+        bypassCSP: true,
+        corsEnabled: true,
+      },
+    },
   ])
 }
 
@@ -46,7 +56,9 @@ function roots(kind: 'claude' | 'codex'): string[] {
   const home = homedir()
   if (kind === 'claude') {
     const config = process.env.CLAUDE_CONFIG_DIR?.trim()
-    const list = config ? config.split(',').map((d) => join(d.trim(), 'projects')) : [join(home, '.config/claude/projects'), join(home, '.claude/projects')]
+    const list = config
+      ? config.split(',').map((d) => join(d.trim(), 'projects'))
+      : [join(home, '.config/claude/projects'), join(home, '.claude/projects')]
     return list.filter((d) => existsSync(d))
   }
   const codex = process.env.CODEX_HOME || join(home, '.codex')
@@ -100,9 +112,17 @@ function codexPictures(line: string, id: string, text: string): string[] | null 
     const message = JSON.parse(line)?.payload
     if (message?.role !== 'user' || !Array.isArray(message.content)) return null
     const of = (kind: string, key: string): string[] =>
-      message.content.filter((c: { type?: string }) => c?.type === kind).map((c: Record<string, unknown>) => c[key]).filter((x: unknown) => typeof x === 'string')
+      message.content
+        .filter((c: { type?: string }) => c?.type === kind)
+        .map((c: Record<string, unknown>) => c[key])
+        .filter((x: unknown) => typeof x === 'string')
     const sameId = !!id && message.id === id
-    const words = (t: string) => t.replace(/<\/?image>/g, ' ').split(/\s+/).filter(Boolean).join(' ')
+    const words = (t: string) =>
+      t
+        .replace(/<\/?image>/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean)
+        .join(' ')
     const texts = of('input_text', 'text')
     const sameWords = !!text && (texts.some((t) => t.trim() === text) || words(texts.join(' ')) === words(text))
     if (!sameId && !sameWords) return null
@@ -129,7 +149,9 @@ async function agentPictures(cwd: string, messageId: string, text: string): Prom
   }
   const t = text.trim()
   if (messageId || t) {
-    const files = roots('codex').flatMap((r) => records(r)).slice(0, 300)
+    const files = roots('codex')
+      .flatMap((r) => records(r))
+      .slice(0, 300)
     for (const file of files) {
       const body = await readFile(file.path, 'utf8').catch(() => '')
       const lines = body.split('\n')
@@ -209,7 +231,10 @@ function recordOf(provider: string, cwd: string, session: string): string | null
     }
   } else if (provider === 'codex') {
     const wanted = `${session}.jsonl`
-    found = roots('codex').flatMap((r) => records(r)).find((f) => f.path.endsWith(wanted))?.path ?? null
+    found =
+      roots('codex')
+        .flatMap((r) => records(r))
+        .find((f) => f.path.endsWith(wanted))?.path ?? null
   }
   paths.set(session, { path: found, at: Date.now() })
   return found
@@ -242,7 +267,11 @@ export function registerTimeline(): void {
   ipcMain.handle('pictures:keep', (_event, messageId: unknown, text: unknown, pictures: unknown) => {
     if (typeof messageId !== 'string' || !Array.isArray(pictures)) return
     try {
-      keepSent(messageId, String(text ?? ''), pictures.filter((p): p is string => typeof p === 'string'))
+      keepSent(
+        messageId,
+        String(text ?? ''),
+        pictures.filter((p): p is string => typeof p === 'string'),
+      )
     } catch {}
   })
   ipcMain.handle('follow:stamps', (_event, list: unknown) => {

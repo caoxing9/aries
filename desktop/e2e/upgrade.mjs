@@ -10,7 +10,10 @@ import { launch } from './harness.mjs'
 const built = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'target', 'debug', 'aries-service')
 const dir = mkdtempSync(join(tmpdir(), 'aries-upgrade-'))
 const wrapper = join(dir, 'aries-service')
-writeFileSync(wrapper, `#!/bin/sh\n[ "$1" = --version ] && { echo "aries-service 9.9.9"; exit 0; }\nexec "${built}" "$@"\n`)
+writeFileSync(
+  wrapper,
+  `#!/bin/sh\n[ "$1" = --version ] && { echo "aries-service 9.9.9"; exit 0; }\nexec "${built}" "$@"\n`,
+)
 chmodSync(wrapper, 0o755)
 
 const t = await launch({ serviceBin: wrapper })

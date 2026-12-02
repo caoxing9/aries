@@ -7,7 +7,13 @@
 
 import { Activity, ChevronDown, RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { t, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { showPage } from '@/store/app'
@@ -104,8 +110,12 @@ export function UsageSummary() {
                   <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-muted">
                     <span className={cn('block h-full rounded-full', fill(w.left))} style={{ width: `${w.left}%` }} />
                   </span>
-                  <span className={cn('w-9 text-right font-mono text-[11.5px]', tone(w.left))}>{Math.round(w.left)}%</span>
-                  <span className="w-[54px] text-right font-mono text-[11.5px] text-(--fg-faint)">{w.resetsIn ? timeLeft(w.resetsIn) : ''}</span>
+                  <span className={cn('w-9 text-right font-mono text-[11.5px]', tone(w.left))}>
+                    {Math.round(w.left)}%
+                  </span>
+                  <span className="w-[54px] text-right font-mono text-[11.5px] text-(--fg-faint)">
+                    {w.resetsIn ? timeLeft(w.resetsIn) : ''}
+                  </span>
                 </div>
               ))}
             </div>

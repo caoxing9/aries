@@ -22,7 +22,17 @@ export type Native =
 export const LIMIT_RESET = 'limit-reset'
 
 /** The commands that open Claude Code's own screens, done in a terminal. */
-const IN_TERMINAL = ['agents', 'hooks', 'plugin', 'plugins', 'login', 'logout', 'doctor', 'install-github-app', LIMIT_RESET]
+const IN_TERMINAL = [
+  'agents',
+  'hooks',
+  'plugin',
+  'plugins',
+  'login',
+  'logout',
+  'doctor',
+  'install-github-app',
+  LIMIT_RESET,
+]
 
 /** The commands with no place in Aries (its own terminal, editor and window take care of them). */
 const HIDDEN = ['vim', 'terminal-setup', 'ide', 'exit', 'quit', 'theme', 'statusline', 'output-style', 'upgrade']

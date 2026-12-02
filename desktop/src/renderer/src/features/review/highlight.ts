@@ -85,7 +85,10 @@ async function tokenize(file: DiffFile, lang: string): Promise<Tokens | null> {
         const at = map[i]
         // A context line is in both sides: the new one's colours serve.
         if (at === undefined || (side === 'old' && hunk.lines[at]?.kind === 'context')) return
-        out.set(`${hi}:${at}`, line.map((t) => ({ content: t.content, style: t.htmlStyle })))
+        out.set(
+          `${hi}:${at}`,
+          line.map((t) => ({ content: t.content, style: t.htmlStyle })),
+        )
       })
     }
   })

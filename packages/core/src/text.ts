@@ -112,7 +112,8 @@ export function extOf(name: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
 
-export const isPicture = (ext: string): boolean => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'bmp', 'tiff', 'svg'].includes(ext)
+export const isPicture = (ext: string): boolean =>
+  ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'bmp', 'tiff', 'svg'].includes(ext)
 
 /** A kind of file's colour, as the apps that make it use: [light, dark]. */
 export function colorOf(ext: string): [string, string] {
@@ -138,13 +139,19 @@ export function fileKind(name: string): { icon: string; tone: string; word: stri
   let icon = 'file'
   let tone = 'var(--muted-foreground)'
   let word = t('File')
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic'].includes(ext)) [icon, tone, word] = ['image', 'var(--primary)', t('Image')]
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic'].includes(ext))
+    [icon, tone, word] = ['image', 'var(--primary)', t('Image')]
   else if (ext === 'pdf') [icon, tone, word] = ['text', 'light-dark(#c2412d,#f08a74)', 'PDF']
-  else if (['xls', 'xlsx', 'csv', 'numbers'].includes(ext)) [icon, tone, word] = ['text', 'light-dark(#2f7d4a,#7cc994)', t('Spreadsheet')]
-  else if (['ppt', 'pptx', 'key'].includes(ext)) [icon, tone, word] = ['layers', 'light-dark(#c76a1c,#f0a868)', t('Slides')]
-  else if (['doc', 'docx', 'rtf', 'pages', 'epub'].includes(ext)) [icon, tone, word] = ['text', 'light-dark(#2f5fb3,#8fb3f0)', t('Document')]
-  else if (['zip', 'tar', 'gz', 'tgz', '7z', 'dmg'].includes(ext)) [icon, tone, word] = ['archive', 'var(--muted-foreground)', t('Archive')]
-  else if (['mp3', 'wav', 'm4a', 'aac', 'flac', 'mp4', 'mov', 'webm'].includes(ext)) [icon, tone, word] = ['play', 'var(--primary)', t('Media')]
+  else if (['xls', 'xlsx', 'csv', 'numbers'].includes(ext))
+    [icon, tone, word] = ['text', 'light-dark(#2f7d4a,#7cc994)', t('Spreadsheet')]
+  else if (['ppt', 'pptx', 'key'].includes(ext))
+    [icon, tone, word] = ['layers', 'light-dark(#c76a1c,#f0a868)', t('Slides')]
+  else if (['doc', 'docx', 'rtf', 'pages', 'epub'].includes(ext))
+    [icon, tone, word] = ['text', 'light-dark(#2f5fb3,#8fb3f0)', t('Document')]
+  else if (['zip', 'tar', 'gz', 'tgz', '7z', 'dmg'].includes(ext))
+    [icon, tone, word] = ['archive', 'var(--muted-foreground)', t('Archive')]
+  else if (['mp3', 'wav', 'm4a', 'aac', 'flac', 'mp4', 'mov', 'webm'].includes(ext))
+    [icon, tone, word] = ['play', 'var(--primary)', t('Media')]
   else if (['html', 'htm'].includes(ext)) [icon, tone, word] = ['globe', 'var(--primary)', t('Web page')]
   if (word !== 'PDF' && ext) word = `${word} · ${ext.toUpperCase()}`
   return { icon, tone, word }
@@ -264,7 +271,9 @@ export function chatTime(iso: string | undefined, now = new Date(), zh = isZh())
   if (days === 0) return hhmm
   if (days === 1) return zh ? `昨天 ${hhmm}` : `Yesterday ${hhmm}`
   if (at.getFullYear() === now.getFullYear()) {
-    return zh ? `${at.getMonth() + 1}月${at.getDate()}日 ${hhmm}` : `${MONTHS_EN[at.getMonth()]} ${at.getDate()}, ${hhmm}`
+    return zh
+      ? `${at.getMonth() + 1}月${at.getDate()}日 ${hhmm}`
+      : `${MONTHS_EN[at.getMonth()]} ${at.getDate()}, ${hhmm}`
   }
   return zh
     ? `${at.getFullYear()}年${at.getMonth() + 1}月${at.getDate()}日 ${hhmm}`
@@ -306,7 +315,14 @@ export function runTime(secs: number, zh = isZh()): string {
 /** What a retry row says: while Claude Code waits, the attempt, of how many, and why; afterwards, how many it took. */
 export function retryWords(item: Extract<Item, { kind: 'retry' }>, waiting: boolean): string {
   const why = (item.status !== undefined ? `${item.status} ${item.error}` : item.error).trim()
-  if (waiting) return tf('Request failed ({}) · retrying {}/{} in {} s', why, item.attempt, item.max, Math.max(1, Math.ceil(item.delayMs / 1000)))
+  if (waiting)
+    return tf(
+      'Request failed ({}) · retrying {}/{} in {} s',
+      why,
+      item.attempt,
+      item.max,
+      Math.max(1, Math.ceil(item.delayMs / 1000)),
+    )
   return tf('Request retried {} times ({})', item.attempt, why)
 }
 
@@ -317,11 +333,44 @@ export function gist(text: string, latest: boolean, max = 160): string {
     .map((l) => l.trim())
     .filter(Boolean)
   const line = (latest ? lines[lines.length - 1] : lines[0]) ?? ''
-  const plain = line.replace(/[#*`_>]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim()
+  const plain = line
+    .replace(/[#*`_>]/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .trim()
   const chars = Array.from(plain)
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : plain
 }
 
 /** The words a turn goes by while no step has one, as Claude Code's status line has them. */
-export const VERBS_EN = ['Thinking', 'Pondering', 'Brewing', 'Fermenting', 'Percolating', 'Mulling', 'Simmering', 'Tinkering', 'Crafting', 'Musing', 'Conjuring', 'Noodling', 'Ruminating', 'Whirring', 'Cogitating', 'Marinating']
-export const VERBS_ZH = ['思考中', '琢磨中', '酝酿中', '发酵中', '推敲中', '构思中', '打磨中', '冥想中', '捣鼓中', '盘算中', '斟酌中', '沉吟中']
+export const VERBS_EN = [
+  'Thinking',
+  'Pondering',
+  'Brewing',
+  'Fermenting',
+  'Percolating',
+  'Mulling',
+  'Simmering',
+  'Tinkering',
+  'Crafting',
+  'Musing',
+  'Conjuring',
+  'Noodling',
+  'Ruminating',
+  'Whirring',
+  'Cogitating',
+  'Marinating',
+]
+export const VERBS_ZH = [
+  '思考中',
+  '琢磨中',
+  '酝酿中',
+  '发酵中',
+  '推敲中',
+  '构思中',
+  '打磨中',
+  '冥想中',
+  '捣鼓中',
+  '盘算中',
+  '斟酌中',
+  '沉吟中',
+]

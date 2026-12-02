@@ -78,14 +78,25 @@ export function localModels(provider: string): LocalModel[] | null {
 
 function claudeProgram(): string | null {
   const home = homedir()
-  const dirs = [join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', join(home, '.claude', 'local'), ...(process.env.PATH ?? '').split(delimiter).filter(Boolean)]
+  const dirs = [
+    join(home, '.local', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    join(home, '.claude', 'local'),
+    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean),
+  ]
   return dirs.map((d) => join(d, 'claude')).find((p) => existsSync(p)) ?? null
 }
 
 /** The Agent SDK installed globally, if anywhere. */
 function agentSdk(): string | null {
   const home = homedir()
-  const roots = ['/opt/homebrew/lib/node_modules', '/usr/local/lib/node_modules', join(home, '.npm-global', 'lib', 'node_modules'), join(home, '.bun', 'install', 'global', 'node_modules')]
+  const roots = [
+    '/opt/homebrew/lib/node_modules',
+    '/usr/local/lib/node_modules',
+    join(home, '.npm-global', 'lib', 'node_modules'),
+    join(home, '.bun', 'install', 'global', 'node_modules'),
+  ]
   return roots.map((r) => join(r, '@anthropic-ai', 'claude-agent-sdk', 'sdk.mjs')).find((p) => existsSync(p)) ?? null
 }
 
@@ -99,7 +110,8 @@ export function runInTerminal(command: string): void {
 }
 
 /** The command a Terminal window runs for `claude /<command>` in the project `dir`. */
-export const terminalCommand = (dir: string, command: string): string => `cd '${dir.replace(/'/g, "'\\''")}' && claude /${command}`
+export const terminalCommand = (dir: string, command: string): string =>
+  `cd '${dir.replace(/'/g, "'\\''")}' && claude /${command}`
 
 const SCRIPT = `
 const [sdkPath, claude, mode, cwd, server] = process.argv.slice(2);
@@ -148,7 +160,12 @@ try {
 `
 
 /** Runs the SDK script with Electron's own Node: each line it prints, as JSON, to `line`. */
-function runScript(sdk: string, claude: string, args: string[], line: (v: Record<string, unknown>) => void): Promise<void> {
+function runScript(
+  sdk: string,
+  claude: string,
+  args: string[],
+  line: (v: Record<string, unknown>) => void,
+): Promise<void> {
   const path = join(app.getPath('userData'), 'aries-mcp.mjs')
   writeFileSync(path, SCRIPT)
   return new Promise((resolve) => {
@@ -176,9 +193,12 @@ function runScript(sdk: string, claude: string, args: string[], line: (v: Record
   })
 }
 
-export const validServer = (name: string): boolean => !!name && name.length <= 120 && /^[\p{L}\p{N} ._:\-@/]+$/u.test(name)
+export const validServer = (name: string): boolean =>
+  !!name && name.length <= 120 && /^[\p{L}\p{N} ._:\-@/]+$/u.test(name)
 
-async function mcpStatus(cwd: string): Promise<{ servers: McpServer[]; signIn: 'browser' | 'terminal' } | { error: string }> {
+async function mcpStatus(
+  cwd: string,
+): Promise<{ servers: McpServer[]; signIn: 'browser' | 'terminal' } | { error: string }> {
   const claude = claudeProgram()
   if (!claude) return { error: 'Claude Code is not installed on the computer' }
   const sdk = agentSdk()
@@ -192,13 +212,17 @@ async function mcpStatus(cwd: string): Promise<{ servers: McpServer[]; signIn: '
   return new Promise((resolve) => {
     execFile(claude, ['mcp', 'list'], { cwd, timeout: 60_000, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
       const servers = parseMcpList(String(stdout))
-      if (error && !servers.length && !/No MCP servers/i.test(String(stdout))) resolve({ error: String(stderr).trim() || error.message })
+      if (error && !servers.length && !/No MCP servers/i.test(String(stdout)))
+        resolve({ error: String(stderr).trim() || error.message })
       else resolve({ servers, signIn: 'terminal' })
     })
   })
 }
 
-async function mcpSignIn(cwd: string, server: string): Promise<{ done: true } | { error: string } | { terminal: true }> {
+async function mcpSignIn(
+  cwd: string,
+  server: string,
+): Promise<{ done: true } | { error: string } | { terminal: true }> {
   if (!validServer(server)) return { error: 'Not a server name' }
   const claude = claudeProgram()
   if (!claude) return { error: 'Claude Code is not installed on the computer' }
@@ -217,7 +241,9 @@ async function mcpSignIn(cwd: string, server: string): Promise<{ done: true } | 
 }
 
 export function registerComposer(): void {
-  ipcMain.handle('composer:localModels', (_e, provider: unknown) => (typeof provider === 'string' ? localModels(provider) : null))
+  ipcMain.handle('composer:localModels', (_e, provider: unknown) =>
+    typeof provider === 'string' ? localModels(provider) : null,
+  )
   ipcMain.handle('composer:codexCatalogClient', () => {
     const dir = codexDir()
     return codexCatalogClient(read(codexCatalogPath(read(join(dir, 'config.toml')), dir, homedir())))
@@ -234,7 +260,9 @@ export function registerComposer(): void {
     runInTerminal(terminalCommand(dir, command))
     return true
   })
-  ipcMain.handle('composer:mcpStatus', (_e, cwd: unknown) => (typeof cwd === 'string' ? mcpStatus(cwd) : { error: 'No folder' }))
+  ipcMain.handle('composer:mcpStatus', (_e, cwd: unknown) =>
+    typeof cwd === 'string' ? mcpStatus(cwd) : { error: 'No folder' },
+  )
   ipcMain.handle('composer:mcpSignIn', (_e, cwd: unknown, server: unknown) =>
     typeof cwd === 'string' && typeof server === 'string' ? mcpSignIn(cwd, server) : { error: 'No server' },
   )

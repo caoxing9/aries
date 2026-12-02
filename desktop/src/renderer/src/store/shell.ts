@@ -5,15 +5,7 @@ import { create } from 'zustand'
 import type { UpdateState, WindowState } from '../../../shared/bridge'
 import { type History, startHistory, step, visit } from '@aries/core/history'
 import { useRegistry } from '@/lib/registry'
-import {
-  draftAgent,
-  openAgent,
-  showHome,
-  showNewWorkspace,
-  showPage,
-  useApp,
-  type View,
-} from './app'
+import { draftAgent, openAgent, showHome, showNewWorkspace, showPage, useApp, type View } from './app'
 
 interface Shell {
   window: WindowState

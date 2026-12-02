@@ -34,7 +34,12 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
 )
 chmodSync(join(bin, 'codex'), 0o755)
 const profile = `export PATH="${bin}:$PATH"\n`
-const t = await launch({ width: 1400, height: 860, env: { PATH: `${bin}:${process.env.PATH}` }, files: { '.zshrc': profile, '.bash_profile': profile } })
+const t = await launch({
+  width: 1400,
+  height: 860,
+  env: { PATH: `${bin}:${process.env.PATH}` },
+  files: { '.zshrc': profile, '.bash_profile': profile },
+})
 const { page } = t
 const layout = () => page.evaluate(() => JSON.parse(localStorage.getItem('aries.layout') ?? '{}'))
 const width = async (testId) => (await page.getByTestId(testId).boundingBox())?.width ?? 0
@@ -89,7 +94,10 @@ try {
   // At the header's right: what is left of each plan this week, and under the chevron each window.
   const usage = page.getByTestId('usage-summary')
   await usage.getByText('Codex').waitFor({ timeout: 60_000 })
-  check((await usage.innerText()).includes('58%'), `what is left of Codex's week: ${(await usage.innerText()).replace(/\s+/g, ' ')}`)
+  check(
+    (await usage.innerText()).includes('58%'),
+    `what is left of Codex's week: ${(await usage.innerText()).replace(/\s+/g, ' ')}`,
+  )
   await usage.getByRole('button', { name: 'Usage details' }).click()
   const details = page.getByTestId('usage-details')
   await details.getByText('80%').waitFor()
@@ -109,7 +117,9 @@ try {
   const bottomEdge = page.getByTestId('bottom-edge')
   await bottomEdge.waitFor()
   // Opened, it settles at its height a frame later.
-  await page.waitForFunction(() => (document.querySelector('[data-testid="bottom-pane"]')?.getBoundingClientRect().height ?? 0) > 100)
+  await page.waitForFunction(
+    () => (document.querySelector('[data-testid="bottom-pane"]')?.getBoundingClientRect().height ?? 0) > 100,
+  )
   await page.waitForTimeout(200)
   const heightBefore = (await layout()).bottomHeight
   await drag(bottomEdge, 0, -100)
@@ -124,7 +134,9 @@ try {
   const header = (name) => rows.filter({ hasText: name }).getByRole('button', { name, exact: true })
   const unfolded = await header(top).getAttribute('aria-expanded')
   const from = await centre(header(top))
-  const nextGroup = await page.locator(`[data-project="${await rows.filter({ hasText: next }).getAttribute('data-project-row')}"]`).boundingBox()
+  const nextGroup = await page
+    .locator(`[data-project="${await rows.filter({ hasText: next }).getAttribute('data-project-row')}"]`)
+    .boundingBox()
   await drag(header(top), 0, nextGroup.y + nextGroup.height - from.y)
   const second = await order()
   check(second.indexOf(top) > second.indexOf(next), `${top} dragged under ${next}: ${second.join(', ')}`)
@@ -146,7 +158,10 @@ try {
   const expanded = () => header(top).getAttribute('aria-expanded')
   const was = await expanded()
   await header(top).click()
-  await page.waitForFunction(([n, w]) => document.querySelector(`[aria-label="${n}"][role="button"]`)?.getAttribute('aria-expanded') !== w, [top, was])
+  await page.waitForFunction(
+    ([n, w]) => document.querySelector(`[aria-label="${n}"][role="button"]`)?.getAttribute('aria-expanded') !== w,
+    [top, was],
+  )
   await header(top).click()
   check((await expanded()) === was, 'a press folds and unfolds a project')
   await t.shot('panes')

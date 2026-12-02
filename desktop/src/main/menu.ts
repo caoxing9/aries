@@ -34,7 +34,12 @@ import { mainWindow, sendToRenderer, showMainWindow } from './window'
 const REPOSITORY = 'https://github.com/caoxing9/aries'
 
 /** An item that asks the renderer to run the command `id`. */
-function command(id: string, label: string, accelerator?: string, extra: Partial<MenuItemConstructorOptions> = {}): MenuItemConstructorOptions {
+function command(
+  id: string,
+  label: string,
+  accelerator?: string,
+  extra: Partial<MenuItemConstructorOptions> = {},
+): MenuItemConstructorOptions {
   return {
     id,
     label: t(label),
@@ -49,7 +54,8 @@ function command(id: string, label: string, accelerator?: string, extra: Partial
 
 function updateItem(): MenuItemConstructorOptions {
   const state = updateState()
-  if (state.status === 'ready') return { label: tf('Restart to Update to {}', state.version ?? ''), click: () => installUpdate() }
+  if (state.status === 'ready')
+    return { label: tf('Restart to Update to {}', state.version ?? ''), click: () => installUpdate() }
   if (state.status === 'downloading') return { label: tf('Downloading Aries {}…', state.version ?? ''), enabled: false }
   return { label: t('Check for Updates…'), click: () => void checkForUpdatesFromMenu() }
 }
@@ -113,7 +119,13 @@ function template(): MenuItemConstructorOptions[] {
         ...(mac
           ? ([
               { type: 'separator' },
-              { label: t('Speech'), submenu: [{ role: 'startSpeaking', label: t('Start Speaking') }, { role: 'stopSpeaking', label: t('Stop Speaking') }] },
+              {
+                label: t('Speech'),
+                submenu: [
+                  { role: 'startSpeaking', label: t('Start Speaking') },
+                  { role: 'stopSpeaking', label: t('Stop Speaking') },
+                ],
+              },
             ] satisfies MenuItemConstructorOptions[])
           : []),
       ],
@@ -132,13 +144,21 @@ function template(): MenuItemConstructorOptions[] {
         command('text.reset', 'Actual Size', 'CmdOrCtrl+0'),
         command('text.larger', 'Zoom In', 'CmdOrCtrl+Plus'),
         // ⌘= as well, the key + is on without Shift.
-        command('text.larger', 'Zoom In', 'CmdOrCtrl+=', { id: 'text.larger.equal', visible: false, acceleratorWorksWhenHidden: true }),
+        command('text.larger', 'Zoom In', 'CmdOrCtrl+=', {
+          id: 'text.larger.equal',
+          visible: false,
+          acceleratorWorksWhenHidden: true,
+        }),
         command('text.smaller', 'Zoom Out', 'CmdOrCtrl+-'),
         { type: 'separator' },
         { role: 'togglefullscreen', label: t('Toggle Full Screen') },
         // Reload and the inspector: in development, or on demand.
         ...(!app.isPackaged || process.env.ARIES_DEVTOOLS
-          ? ([{ type: 'separator' }, { role: 'reload', label: t('Reload') }, { role: 'toggleDevTools', label: t('Toggle Developer Tools') }] satisfies MenuItemConstructorOptions[])
+          ? ([
+              { type: 'separator' },
+              { role: 'reload', label: t('Reload') },
+              { role: 'toggleDevTools', label: t('Toggle Developer Tools') },
+            ] satisfies MenuItemConstructorOptions[])
           : []),
       ],
     },
@@ -149,7 +169,12 @@ function template(): MenuItemConstructorOptions[] {
         { role: 'minimize', label: t('Minimize') },
         { role: 'zoom', label: t('Zoom') },
         ...(mac
-          ? ([{ type: 'separator' }, { role: 'front', label: t('Bring All to Front') }, { type: 'separator' }, { role: 'window' }] satisfies MenuItemConstructorOptions[])
+          ? ([
+              { type: 'separator' },
+              { role: 'front', label: t('Bring All to Front') },
+              { type: 'separator' },
+              { role: 'window' },
+            ] satisfies MenuItemConstructorOptions[])
           : [{ role: 'close', label: t('Close Window') } satisfies MenuItemConstructorOptions]),
       ],
     },

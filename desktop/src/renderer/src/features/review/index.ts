@@ -88,8 +88,22 @@ registerCommands([
     },
     when: inWorkspace,
   },
-  { id: 'review.stash', label: 'Stash changes', group: 'Git', keywords: ['git'], run: git({ kind: 'stash' }), when: inWorkspace },
-  { id: 'review.pop', label: 'Pop latest stash', group: 'Git', keywords: ['git', 'stash'], run: git({ kind: 'pop' }), when: inWorkspace },
+  {
+    id: 'review.stash',
+    label: 'Stash changes',
+    group: 'Git',
+    keywords: ['git'],
+    run: git({ kind: 'stash' }),
+    when: inWorkspace,
+  },
+  {
+    id: 'review.pop',
+    label: 'Pop latest stash',
+    group: 'Git',
+    keywords: ['git', 'stash'],
+    run: git({ kind: 'pop' }),
+    when: inWorkspace,
+  },
   // An open pull request is merged; without one, one is made.
   {
     id: 'review.create-pr',

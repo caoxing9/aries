@@ -18,9 +18,7 @@ export interface Changes {
   error?: string
 }
 
-export type Dialog =
-  | { kind: 'commit'; cwd: string }
-  | { kind: 'branch'; cwd: string }
+export type Dialog = { kind: 'commit'; cwd: string } | { kind: 'branch'; cwd: string }
 
 interface ReviewState {
   changes: Record<string, Changes>
@@ -83,7 +81,12 @@ function subscribe(cwd: string): void {
       if (watched === cwd) setChanges(cwd, p)
     })
     .catch((error: Error) => {
-      if (watched === cwd) patch('changes', cwd, { ...(get().changes[cwd] ?? { files: [], tooLarge: false }), loaded: true, error: error.message })
+      if (watched === cwd)
+        patch('changes', cwd, {
+          ...(get().changes[cwd] ?? { files: [], tooLarge: false }),
+          loaded: true,
+          error: error.message,
+        })
     })
 }
 
@@ -205,7 +208,10 @@ function requestOf(cwd: string, a: GitAction): [string, Json] {
   switch (a.kind) {
     case 'commit':
       // Without a message, the service writes one.
-      return ['checkout_commit_request', a.message.trim() ? { cwd, addAll: true, message: a.message } : { cwd, addAll: true }]
+      return [
+        'checkout_commit_request',
+        a.message.trim() ? { cwd, addAll: true, message: a.message } : { cwd, addAll: true },
+      ]
     case 'push':
       return ['checkout_push_request', { cwd }]
     case 'pull':
@@ -265,11 +271,19 @@ export function addComment(cwd: string, comment: Omit<LineComment, 'id'>): void 
 }
 
 export function removeComment(cwd: string, id: string): void {
-  patch('comments', cwd, (get().comments[cwd] ?? []).filter((c) => c.id !== id))
+  patch(
+    'comments',
+    cwd,
+    (get().comments[cwd] ?? []).filter((c) => c.id !== id),
+  )
 }
 
 export function editComment(cwd: string, id: string, text: string): void {
-  patch('comments', cwd, (get().comments[cwd] ?? []).map((c) => (c.id === id ? { ...c, text } : c)))
+  patch(
+    'comments',
+    cwd,
+    (get().comments[cwd] ?? []).map((c) => (c.id === id ? { ...c, text } : c)),
+  )
 }
 
 /** Where a note is kept: a diff tab's own, of one file or of all (`null`). */
@@ -288,9 +302,12 @@ export function commentsFor(cwd: string, path: string | null): LineComment[] {
 /** The conversation a review goes to: the one open, else the last spoken to. */
 export function reviewTarget(workspace: Workspace): string | undefined {
   const { view, agents } = useApp.getState()
-  if (view.kind === 'workspace' && view.workspaceId === workspace.id && view.agentId && agents[view.agentId]) return view.agentId
+  if (view.kind === 'workspace' && view.workspaceId === workspace.id && view.agentId && agents[view.agentId])
+    return view.agentId
   const list = agentsOfWorkspace(agents, workspace.id)
-  return [...list].sort((a, b) => (b.lastUserMessageAt || b.updatedAt).localeCompare(a.lastUserMessageAt || a.updatedAt))[0]?.id
+  return [...list].sort((a, b) =>
+    (b.lastUserMessageAt || b.updatedAt).localeCompare(a.lastUserMessageAt || a.updatedAt),
+  )[0]?.id
 }
 
 /** Sends a diff tab's comments and note as one message (steering a turn underway); `true` once sent. */
@@ -307,7 +324,11 @@ export async function sendReview(workspace: Workspace, path: string | null): Pro
   const sent = await sendMessage(agentId, reviewMessage(comments, note, path))
   if (sent) {
     const gone = new Set(comments.map((c) => c.id))
-    patch('comments', cwd, (get().comments[cwd] ?? []).filter((c) => !gone.has(c.id)))
+    patch(
+      'comments',
+      cwd,
+      (get().comments[cwd] ?? []).filter((c) => !gone.has(c.id)),
+    )
     patch('notes', noteKey(cwd, path), '')
     notify(tf('Review sent to “{}”', useApp.getState().agents[agentId]?.title ?? ''))
   }

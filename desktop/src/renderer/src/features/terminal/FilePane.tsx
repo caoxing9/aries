@@ -57,7 +57,9 @@ function ImagePreview({ file }: { file: OpenFile }) {
         alt={nameOf(file.path)}
         onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
         className="max-h-full max-w-full object-contain"
-        style={scale > 1 && size ? { width: size.w * scale, height: size.h * scale, imageRendering: 'pixelated' } : undefined}
+        style={
+          scale > 1 && size ? { width: size.w * scale, height: size.h * scale, imageRendering: 'pixelated' } : undefined
+        }
         draggable={false}
       />
     </div>
@@ -72,7 +74,8 @@ function Body({ cwd, path, file }: { cwd: string; path: string; file: OpenFile }
       </div>
     )
   }
-  if (file.status === 'error') return <Fallback icon={<CircleAlert />} why={file.error ?? t('Could not open it')} cwd={cwd} path={path} />
+  if (file.status === 'error')
+    return <Fallback icon={<CircleAlert />} why={file.error ?? t('Could not open it')} cwd={cwd} path={path} />
   if (file.kind === 'image') return <ImagePreview file={file} />
   // A PDF, a video, a sound: shown as the conversation's previews show them.
   const type = previewType(path)
@@ -120,7 +123,12 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
         </Button>
         {/* Only what can be edited here has a Save. */}
         {file.kind === 'text' && (
-          <Button size="sm" disabled={!dirty || file.saving} title={t('Save') + ' (⌘S)'} onClick={() => void saveFile(cwd, path)}>
+          <Button
+            size="sm"
+            disabled={!dirty || file.saving}
+            title={t('Save') + ' (⌘S)'}
+            onClick={() => void saveFile(cwd, path)}
+          >
             {file.saving ? t('Saving…') : t('Save')}
           </Button>
         )}
@@ -128,11 +136,20 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
       {file.conflict && (
         <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12.5px]">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0 self-start text-warning" />
-          <span className="min-w-0 flex-1">{t('This file changed on disk since you opened it. Reload it to see the latest, or overwrite it with yours.')}</span>
+          <span className="min-w-0 flex-1">
+            {t(
+              'This file changed on disk since you opened it. Reload it to see the latest, or overwrite it with yours.',
+            )}
+          </span>
           <Button size="sm" variant="outline" className="h-6 px-2" onClick={() => void reloadFile(cwd, path)}>
             {t('Reload')}
           </Button>
-          <Button size="sm" variant="outline" className="h-6 px-2" onClick={() => void saveFile(cwd, path, { overwrite: true })}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 px-2"
+            onClick={() => void saveFile(cwd, path, { overwrite: true })}
+          >
             {t('Overwrite')}
           </Button>
         </div>

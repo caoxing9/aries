@@ -35,7 +35,9 @@ export default function SubagentPage() {
           data={rows}
           keyExtractor={rowKey}
           contentContainerClassName="px-4 pt-3 pb-8"
-          renderItem={({ item }) => <RowView row={item} items={items} agent={parent} onToggle={() => {}} onAttach={() => {}} subId={id} />}
+          renderItem={({ item }) => (
+            <RowView row={item} items={items} agent={parent} onToggle={() => {}} onAttach={() => {}} subId={id} />
+          )}
         />
       )}
     </View>

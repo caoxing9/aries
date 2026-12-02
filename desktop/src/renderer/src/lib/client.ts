@@ -32,7 +32,8 @@ export function loopback(endpoint: () => Promise<EndpointResult>): Opener {
           if (socket.readyState === WebSocket.OPEN) socket.send(frame as string | Uint8Array<ArrayBuffer>)
         },
         onFrame: (listener) => {
-          socket.onmessage = (event) => listener(event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : String(event.data))
+          socket.onmessage = (event) =>
+            listener(event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : String(event.data))
         },
         close: () => socket.close(),
         closed,

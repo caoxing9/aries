@@ -29,11 +29,22 @@ function sessionLogs() {
           message: {
             model: models[(d + k) % 3],
             id: `msg_${d}_${k}`,
-            usage: { input_tokens: 1200 + d * 50, output_tokens: 3000 + k * 400, cache_read_input_tokens: 90000 + d * 1000, cache_creation_input_tokens: 4000 },
+            usage: {
+              input_tokens: 1200 + d * 50,
+              output_tokens: 3000 + k * 400,
+              cache_read_input_tokens: 90000 + d * 1000,
+              cache_creation_input_tokens: 4000,
+            },
           },
         }),
       )
-  const codex = [JSON.stringify({ type: 'turn_context', timestamp: new Date(now - 7_200_000).toISOString(), payload: { model: 'gpt-5-codex' } })]
+  const codex = [
+    JSON.stringify({
+      type: 'turn_context',
+      timestamp: new Date(now - 7_200_000).toISOString(),
+      payload: { model: 'gpt-5-codex' },
+    }),
+  ]
   let total = 0
   for (let k = 0; k < 6; k++) {
     total += 21500 + k * 100
@@ -41,7 +52,13 @@ function sessionLogs() {
       JSON.stringify({
         type: 'event_msg',
         timestamp: new Date(now - 7_000_000 + k * 60_000).toISOString(),
-        payload: { type: 'token_count', info: { total_token_usage: { total_tokens: total }, last_token_usage: { input_tokens: 20000, cached_input_tokens: 15000, output_tokens: 1500 + k * 100 } } },
+        payload: {
+          type: 'token_count',
+          info: {
+            total_token_usage: { total_tokens: total },
+            last_token_usage: { input_tokens: 20000, cached_input_tokens: 15000, output_tokens: 1500 + k * 100 },
+          },
+        },
       }),
     )
   }
@@ -59,7 +76,8 @@ async function run(lang) {
   const zh = lang === 'zh'
   const tr = (en, cn) => (zh ? cn : en)
   /** Runs one of the app's commands, as the menu bar does. */
-  const command = (id) => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('menu', id), id)
+  const command = (id) =>
+    app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows()[0].webContents.send('menu', id), id)
   const step = (name) => console.log(`parity-plugins ${lang}: ${name}`)
   let space = null
   try {
@@ -78,7 +96,13 @@ async function run(lang) {
           { name: 'token', label: 'API token', secret: true },
           { name: 'team', label: 'Team', hint: 'Whose issues it watches' },
           { name: 'mentions', label: 'Only mentions', type: 'switch', value: false },
-          { name: 'labels', label: 'Labels', type: 'multi', optional: true, options: [{ value: 'bug' }, { value: 'docs' }, { value: 'feature' }] },
+          {
+            name: 'labels',
+            label: 'Labels',
+            type: 'multi',
+            optional: true,
+            options: [{ value: 'bug' }, { value: 'docs' }, { value: 'feature' }],
+          },
         ],
         triggers: [{ id: 'issue', label: 'New issue', probe: 'true', everyMs: 300000 }],
       }),
@@ -88,7 +112,9 @@ async function run(lang) {
     await command('page.integrations')
     await main.getByText(tr('Add an integration', '添加集成')).waitFor({ timeout: 30_000 })
     await shot('01-integrations-empty')
-    const field = main.getByPlaceholder(tr('Settings someone sent you, a git address, or a folder', '别人发来的配置、Git 地址，或文件夹'))
+    const field = main.getByPlaceholder(
+      tr('Settings someone sent you, a git address, or a folder', '别人发来的配置、Git 地址，或文件夹'),
+    )
     for (const [source, name] of [
       [acme, 'Acme Tracker'],
       [join(repo, 'plugins', 'github'), 'GitHub'],
@@ -108,16 +134,28 @@ async function run(lang) {
 
     step('choices')
     await main.getByText('Acme Tracker', { exact: true }).scrollIntoViewIfNeeded()
-    await main.getByRole('button', { name: tr('Choose…', '选择…') }).first().click()
+    await main
+      .getByRole('button', { name: tr('Choose…', '选择…') })
+      .first()
+      .click()
     await page.getByRole('dialog').waitFor()
     await page.getByRole('dialog').getByText('docs', { exact: true }).click()
     await page.waitForTimeout(200)
     await shot('05-modal-choices')
-    await page.getByRole('dialog').getByRole('button', { name: tr('Done', '完成') }).click()
-    await main.getByRole('button', { name: tr('Remove', '移除'), exact: true }).first().waitFor()
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: tr('Done', '完成') })
+      .click()
+    await main
+      .getByRole('button', { name: tr('Remove', '移除'), exact: true })
+      .first()
+      .waitFor()
 
     step('hand on')
-    await main.getByRole('button', { name: tr('Save as a file to share', '存为文件用于分享') }).first().click()
+    await main
+      .getByRole('button', { name: tr('Save as a file to share', '存为文件用于分享') })
+      .first()
+      .click()
     await page.getByRole('dialog').waitFor()
     await page.waitForTimeout(300)
     await shot('06-modal-handon')
@@ -125,7 +163,10 @@ async function run(lang) {
     await page.getByRole('dialog').waitFor({ state: 'detached' })
 
     step('remove')
-    await main.getByRole('button', { name: tr('Remove integration', '删除集成') }).first().click()
+    await main
+      .getByRole('button', { name: tr('Remove integration', '删除集成') })
+      .first()
+      .click()
     await page.getByRole('dialog').waitFor()
     await page.waitForTimeout(300)
     await shot('07-modal-remove')
@@ -142,7 +183,10 @@ async function run(lang) {
     await main.getByText('GitHub PR 值守', { exact: true }).waitFor({ timeout: 60_000 })
     await page.waitForTimeout(500)
     await shot('09-plugins')
-    await main.getByRole('button', { name: tr('Save as a file to share', '存为文件用于分享') }).first().click()
+    await main
+      .getByRole('button', { name: tr('Save as a file to share', '存为文件用于分享') })
+      .first()
+      .click()
     await page.getByRole('dialog').waitFor()
     await page.waitForTimeout(300)
     await shot('10-modal-plugin-handon')
@@ -174,7 +218,9 @@ async function run(lang) {
 
     step('history')
     await command('page.history')
-    await main.getByPlaceholder(tr('Search agents, workspaces, branches and projects', '搜索对话、分支和项目')).waitFor()
+    await main
+      .getByPlaceholder(tr('Search agents, workspaces, branches and projects', '搜索对话、分支和项目'))
+      .waitFor()
     await page.waitForTimeout(500)
     await shot('15-history')
 
@@ -189,13 +235,22 @@ async function run(lang) {
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'detached' })
     await main.getByText('Team', { exact: true }).first().waitFor({ timeout: 30_000 })
-    await main.getByRole('button', { name: tr('Monthly limit', '每月限额') }).first().click()
+    await main
+      .getByRole('button', { name: tr('Monthly limit', '每月限额') })
+      .first()
+      .click()
     await page.getByRole('dialog').waitFor()
     await page.getByRole('dialog').getByRole('textbox').fill('50')
     await page.waitForTimeout(200)
     await shot('16-modal-space-cap')
-    await page.getByRole('dialog').getByRole('button', { name: tr('Save', '保存') }).click()
-    await main.getByText(/\$0\.00 of \$50 this month|本月 \$0\.00 \/ \$50/).first().waitFor({ timeout: 30_000 })
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: tr('Save', '保存') })
+      .click()
+    await main
+      .getByText(/\$0\.00 of \$50 this month|本月 \$0\.00 \/ \$50/)
+      .first()
+      .waitFor({ timeout: 30_000 })
     await shot('17-hosts-space-capped')
     const errors = t.errors.filter((e) => !/favicon|ERR_|Failed to load resource/.test(e))
     if (errors.length) throw new Error(`page errors: ${errors.join('\n')}`)
@@ -205,7 +260,10 @@ async function run(lang) {
     // The space's own service, which the harness does not know of.
     if (space) {
       try {
-        execFileSync(join(repo, 'target', 'debug', 'aries-service'), ['daemon', 'stop', '--home', space], { stdio: 'ignore', env: { ...process.env, HOME: t.home } })
+        execFileSync(join(repo, 'target', 'debug', 'aries-service'), ['daemon', 'stop', '--home', space], {
+          stdio: 'ignore',
+          env: { ...process.env, HOME: t.home },
+        })
       } catch {}
     }
   }

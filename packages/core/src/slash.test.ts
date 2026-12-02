@@ -10,7 +10,16 @@ describe("Claude Code's interactive commands", () => {
     expect(native('/clear')).toEqual({ kind: 'clear' })
     expect(native('/allowed-tools')).toEqual({ kind: 'permissions' })
     expect(native('/memory')).toEqual({ kind: 'memory' })
-    for (const passes of ['/compact', '/context', '/cost', '/review', '/init', '/my-command', '/frontend-design:frontend-design']) expect(native(passes)).toBeNull()
+    for (const passes of [
+      '/compact',
+      '/context',
+      '/cost',
+      '/review',
+      '/init',
+      '/my-command',
+      '/frontend-design:frontend-design',
+    ])
+      expect(native(passes)).toBeNull()
     expect(native('/model is what I want to ask about')).toBeNull()
     expect(native('model')).toBeNull()
     expect(native('/')).toBeNull()

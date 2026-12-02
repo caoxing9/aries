@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { Item } from './timeline'
-import { changes, commandShown, describe as describeSummary, foldAs, made, rowKey, rowOf, shortPath, summarize, turnMade, turnStats, workChanges } from './fold'
+import {
+  changes,
+  commandShown,
+  describe as describeSummary,
+  foldAs,
+  made,
+  rowKey,
+  rowOf,
+  shortPath,
+  summarize,
+  turnMade,
+  turnStats,
+  workChanges,
+} from './fold'
 
 const tool = (id: string, kind: string, status: string, path: string, detail: Record<string, unknown> = {}): Item => ({
   kind: 'tool',
@@ -13,14 +26,24 @@ const tool = (id: string, kind: string, status: string, path: string, detail: Re
 })
 const said = (text: string): Item => ({ kind: 'assistant', text })
 const asked = (text: string): Item => ({ kind: 'user', text })
-const keys = (items: Item[], running: boolean, choice: Record<string, boolean> = {}, display: 'quiet' | 'stream' = 'stream') =>
-  foldAs(items, running, choice, display).map(rowKey)
-const edit = (id: string, path: string, diff: string) => tool(id, 'edit', 'completed', path, { filePath: path, unifiedDiff: diff })
+const keys = (
+  items: Item[],
+  running: boolean,
+  choice: Record<string, boolean> = {},
+  display: 'quiet' | 'stream' = 'stream',
+) => foldAs(items, running, choice, display).map(rowKey)
+const edit = (id: string, path: string, diff: string) =>
+  tool(id, 'edit', 'completed', path, { filePath: path, unifiedDiff: diff })
 const wrote = (id: string, path: string) => tool(id, 'write', 'completed', path, { filePath: path, content: 'x' })
 
 describe('fold', () => {
   it('folds three calls in a row into one line, not two', () => {
-    const three = [tool('a', 'shell', 'completed', 'ls'), tool('b', 'read', 'completed', 'a'), tool('c', 'shell', 'completed', 'pwd'), said('done')]
+    const three = [
+      tool('a', 'shell', 'completed', 'ls'),
+      tool('b', 'read', 'completed', 'a'),
+      tool('c', 'shell', 'completed', 'pwd'),
+      said('done'),
+    ]
     // While the turn goes on (done, the turn is one line).
     const rows = foldAs(three, true, {}, 'stream')
     expect(rows.map(rowKey)).toEqual(['g:a', '3'])
@@ -28,7 +51,11 @@ describe('fold', () => {
   })
 
   it('shows a call still going under its line', () => {
-    const items = [tool('a', 'shell', 'completed', 'ls'), tool('b', 'shell', 'completed', 'ls'), tool('c', 'shell', 'running', 'ls')]
+    const items = [
+      tool('a', 'shell', 'completed', 'ls'),
+      tool('b', 'shell', 'completed', 'ls'),
+      tool('c', 'shell', 'running', 'ls'),
+    ]
     const rows = foldAs(items, true, {}, 'stream')
     expect(rows.map(rowKey)).toEqual(['g:a', '2'])
     expect(rows[1]).toMatchObject({ kind: 'item', grouped: true })
@@ -36,7 +63,14 @@ describe('fold', () => {
   })
 
   it('makes a done turn one line, its reply and its changes', () => {
-    const items = [asked('fix it'), said('Let me look.'), tool('a', 'read', 'completed', 'src/a.rs'), { kind: 'reasoning', text: 'hm' } as Item, edit('b', 'src/a.rs', '@@\n-old\n+new\n+more'), said('Fixed.')]
+    const items = [
+      asked('fix it'),
+      said('Let me look.'),
+      tool('a', 'read', 'completed', 'src/a.rs'),
+      { kind: 'reasoning', text: 'hm' } as Item,
+      edit('b', 'src/a.rs', '@@\n-old\n+new\n+more'),
+      said('Fixed.'),
+    ]
     // Quiet: its words in full, the steps between them one line (the thinking in it).
     expect(keys(items, false, {}, 'quiet')).toEqual(['0', '1', 'g:a', '5', 'c:w:a'])
     expect(keys(items, false, { a: true }, 'quiet')).toEqual(['0', '1', 'g:a', '2', '3', '4', '5', 'c:w:a'])
@@ -94,7 +128,13 @@ describe('fold', () => {
   })
 
   it('counts by kind, files once, and says it as a sentence', () => {
-    const run = [tool('a', 'shell', 'completed', 'ls'), tool('b', 'shell', 'failed', 'x'), edit('c', 'a.rs', '+a'), edit('d', 'a.rs', '+b'), tool('e', 'read', 'completed', 'b.rs')]
+    const run = [
+      tool('a', 'shell', 'completed', 'ls'),
+      tool('b', 'shell', 'failed', 'x'),
+      edit('c', 'a.rs', '+a'),
+      edit('d', 'a.rs', '+b'),
+      tool('e', 'read', 'completed', 'b.rs'),
+    ]
     const s = summarize(run)
     expect([s.commands, s.edited, s.read, s.failed]).toEqual([2, 1, 1, 1])
     expect(describeSummary(s)).toBe('Ran 2 commands, edited 1 file, read 1 file')
@@ -108,7 +148,8 @@ describe('fold', () => {
   })
 
   it('shows centered time dividers only on first turn, after 5+ minute gaps, or across days', () => {
-    const at = (y: number, m: number, d: number, h: number, min: number, s = 0) => new Date(y, m - 1, d, h, min, s).toISOString()
+    const at = (y: number, m: number, d: number, h: number, min: number, s = 0) =>
+      new Date(y, m - 1, d, h, min, s).toISOString()
     const items: Item[] = [
       { kind: 'user', text: 'first', messageId: 'm1', at: at(2026, 12, 1, 16, 30, 0) },
       { kind: 'assistant', text: 'r1', at: at(2026, 12, 1, 16, 31, 0) },

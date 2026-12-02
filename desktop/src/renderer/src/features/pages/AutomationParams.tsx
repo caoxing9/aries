@@ -35,13 +35,31 @@ export function ParamRows({
     <>
       {params.map((param) => {
         const key = paramKey(param)
-        return <ParamRow key={key} plugin={plugin} param={param} value={drafts[key] ?? param.value} onChange={(v) => onDraft(key, v)} />
+        return (
+          <ParamRow
+            key={key}
+            plugin={plugin}
+            param={param}
+            value={drafts[key] ?? param.value}
+            onChange={(v) => onDraft(key, v)}
+          />
+        )
       })}
     </>
   )
 }
 
-function ParamRow({ plugin, param, value, onChange }: { plugin: string; param: PluginParam; value: string; onChange: (value: string) => void }) {
+function ParamRow({
+  plugin,
+  param,
+  value,
+  onChange,
+}: {
+  plugin: string
+  param: PluginParam
+  value: string
+  onChange: (value: string) => void
+}) {
   const [choosing, setChoosing] = useState(false)
   const words = (
     <div className="min-w-0 flex-1">
@@ -92,7 +110,12 @@ function ParamRow({ plugin, param, value, onChange }: { plugin: string; param: P
           </div>
         )}
         {choosing && (
-          <ChoicesDialog plugin={plugin} param={{ ...param, value }} onClose={() => setChoosing(false)} onDone={(v) => onChange(v)} />
+          <ChoicesDialog
+            plugin={plugin}
+            param={{ ...param, value }}
+            onClose={() => setChoosing(false)}
+            onDone={(v) => onChange(v)}
+          />
         )}
       </div>
     )
@@ -111,7 +134,17 @@ function ParamRow({ plugin, param, value, onChange }: { plugin: string; param: P
 }
 
 /** Picking some of a parameter's choices: those its manifest gives, and those the host lists when asked. */
-function ChoicesDialog({ plugin, param, onClose, onDone }: { plugin: string; param: PluginParam; onClose: () => void; onDone: (value: string) => void }) {
+function ChoicesDialog({
+  plugin,
+  param,
+  onClose,
+  onDone,
+}: {
+  plugin: string
+  param: PluginParam
+  onClose: () => void
+  onDone: (value: string) => void
+}) {
   const [query, setQuery] = useState('')
   const [chosen, setChosen] = useState(() => picked(param.value))
   const [listed, setListed] = useState<PluginChoice[] | string | null>(param.dynamic ? null : [])
@@ -140,9 +173,12 @@ function ChoicesDialog({ plugin, param, onClose, onDone }: { plugin: string; par
     const all: PluginChoice[] = [...param.options]
     for (const c of Array.isArray(listed) ? listed : []) if (!all.some((k) => k.value === c.value)) all.push(c)
     // What is picked already and no longer listed stays to untick.
-    for (const v of picked(param.value)) if (!all.some((k) => k.value === v)) all.unshift({ value: v, label: v, hint: '' })
+    for (const v of picked(param.value))
+      if (!all.some((k) => k.value === v)) all.unshift({ value: v, label: v, hint: '' })
     const needle = query.trim().toLowerCase()
-    return all.filter((c) => !needle || c.value.toLowerCase().includes(needle) || c.label.toLowerCase().includes(needle)).slice(0, 300)
+    return all
+      .filter((c) => !needle || c.value.toLowerCase().includes(needle) || c.label.toLowerCase().includes(needle))
+      .slice(0, 300)
   }, [param, listed, query])
   return (
     <Modal
@@ -176,7 +212,9 @@ function ChoicesDialog({ plugin, param, onClose, onDone }: { plugin: string; par
         ) : (
           <>
             {typeof listed === 'string' && <p className="px-2 py-2 text-[12.5px] text-destructive">{listed}</p>}
-            {choices.length === 0 && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">{t('Nothing matches')}</p>}
+            {choices.length === 0 && (
+              <p className="px-2 py-2 text-[12.5px] text-muted-foreground">{t('Nothing matches')}</p>
+            )}
             {choices.map((c) => {
               const on = chosen.includes(c.value)
               return (

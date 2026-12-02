@@ -10,7 +10,19 @@
 type Json = unknown
 
 /** The keys that hold a path, in requests and in the service's frames. */
-const PATH_KEYS = ['cwd', 'path', 'paths', 'directory', 'dir', 'rootPath', 'root', 'filePath', 'workspaceDirectory', 'projectRootPath', 'target']
+const PATH_KEYS = [
+  'cwd',
+  'path',
+  'paths',
+  'directory',
+  'dir',
+  'rootPath',
+  'root',
+  'filePath',
+  'workspaceDirectory',
+  'projectRootPath',
+  'target',
+]
 
 const isObject = (v: Json): v is Record<string, Json> => typeof v === 'object' && v !== null && !Array.isArray(v)
 

@@ -20,7 +20,9 @@ function nameOf(hostId: string): string {
   return `h-${(h >>> 0).toString(36)}.json`
 }
 
-type Kept = Pick<SessionState, 'projects' | 'workspaces' | 'agents' | 'providers' | 'labelColors'> & { timelines: Record<string, Timeline> }
+type Kept = Pick<SessionState, 'projects' | 'workspaces' | 'agents' | 'providers' | 'labelColors'> & {
+  timelines: Record<string, Timeline>
+}
 
 /** What was kept of `hostId`, if anything. */
 export function readCache(hostId: string): Partial<SessionState> | undefined {
@@ -28,7 +30,12 @@ export function readCache(hostId: string): Partial<SessionState> | undefined {
     const file = new File(dir(), nameOf(hostId))
     if (!file.exists) return undefined
     const kept = JSON.parse(file.textSync()) as Kept
-    return { ...kept, timelines: Object.fromEntries(Object.entries(kept.timelines ?? {}).map(([id, t]) => [id, { ...t, loading: false, loadingOlder: false }])) }
+    return {
+      ...kept,
+      timelines: Object.fromEntries(
+        Object.entries(kept.timelines ?? {}).map(([id, t]) => [id, { ...t, loading: false, loadingOlder: false }]),
+      ),
+    }
   } catch {
     return undefined
   }
@@ -42,7 +49,13 @@ export function writeCache(hostId: string, state: SessionState, recent: string[]
     const timelines: Record<string, Timeline> = {}
     for (const id of recent.slice(0, TIMELINES)) {
       const t = state.timelines[id]
-      if (t?.items.length) timelines[id] = { items: t.items.slice(-ROWS), hasOlder: t.hasOlder || t.items.length > ROWS, loading: false, loadingOlder: false }
+      if (t?.items.length)
+        timelines[id] = {
+          items: t.items.slice(-ROWS),
+          hasOlder: t.hasOlder || t.items.length > ROWS,
+          loading: false,
+          loadingOlder: false,
+        }
     }
     const kept: Kept = {
       projects: state.projects,

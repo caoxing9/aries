@@ -41,7 +41,9 @@ const message = (id) => ({
 
 const textBlock = (index, text) => [
   ['content_block_start', { index, content_block: { type: 'text', text: '' } }],
-  ...text.match(/[\s\S]{1,18}/g).map((chunk) => ['content_block_delta', { index, delta: { type: 'text_delta', text: chunk } }]),
+  ...text
+    .match(/[\s\S]{1,18}/g)
+    .map((chunk) => ['content_block_delta', { index, delta: { type: 'text_delta', text: chunk } }]),
   ['content_block_stop', { index }],
 ]
 
@@ -72,7 +74,11 @@ $ cat README.md
 
 /** A message's words (its text blocks; a tool's result is not words). */
 const textOf = (m) =>
-  !m ? '' : typeof m.content === 'string' ? m.content : (m.content ?? []).map((b) => (b.type === 'text' ? b.text : '')).join(' ')
+  !m
+    ? ''
+    : typeof m.content === 'string'
+      ? m.content
+      : (m.content ?? []).map((b) => (b.type === 'text' ? b.text : '')).join(' ')
 
 /** Starts the mock on a free port; resolves to its server and port. */
 export function startMock() {
@@ -95,7 +101,15 @@ function handle(req, res) {
     const hasResult = Array.isArray(last?.content) && last.content.some((b) => b.type === 'tool_result')
     const tools = (json.tools ?? []).map((t) => t.name)
     if (hasResult && process.env.MOCK_LOG) log('result:', JSON.stringify(last.content).slice(0, 600))
-    log(req.method, req.url, `stream=${!!json.stream}`, `tools=${tools.join(",")}`, `result=${hasResult}`, JSON.stringify(textOf(messages.find((m) => m.role === 'user'))).slice(0, 80), JSON.stringify(textOf(last)).slice(0, 80))
+    log(
+      req.method,
+      req.url,
+      `stream=${!!json.stream}`,
+      `tools=${tools.join(',')}`,
+      `result=${hasResult}`,
+      JSON.stringify(textOf(messages.find((m) => m.role === 'user'))).slice(0, 80),
+      JSON.stringify(textOf(last)).slice(0, 80),
+    )
     if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ input_tokens: 100 }))
@@ -104,7 +118,11 @@ function handle(req, res) {
     if (!json.stream) {
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(
-        JSON.stringify({ ...message(id).message, content: [{ type: 'text', text: 'Listing files' }], stop_reason: 'end_turn' }),
+        JSON.stringify({
+          ...message(id).message,
+          content: [{ type: 'text', text: 'Listing files' }],
+          stop_reason: 'end_turn',
+        }),
       )
     }
     const end = (reason) => [
@@ -118,7 +136,10 @@ function handle(req, res) {
     // The timeline's tour (`e2e/parity-timeline.mjs`): a turn of every kind
     // of step, one step per request, then a reply naming what it made.
     const tourOf = textOf([...messages].reverse().find(written))
-    if (tools.includes('Bash') && (/Tour the timeline/.test(tourOf) || /Ask me a question/.test(tourOf) || /Plan the change/.test(tourOf))) {
+    if (
+      tools.includes('Bash') &&
+      (/Tour the timeline/.test(tourOf) || /Ask me a question/.test(tourOf) || /Plan the change/.test(tourOf))
+    ) {
       const cwd = /working directory: ([^\n"\\]+)/i.exec(body)?.[1]?.trim() ?? '/tmp'
       const events = tour(tourOf, tourStep(messages), cwd, tools)
       return sse(res, [['message_start', message(id)], ...events.blocks(id), ...end(events.stop)])
@@ -159,7 +180,10 @@ function handle(req, res) {
     sse(res, [
       ['message_start', message(id)],
       ...textBlock(0, 'Let me look at the folder.'),
-      ['content_block_start', { index: 1, content_block: { type: 'tool_use', id: `toolu_${id}`, name: tool, input: {} } }],
+      [
+        'content_block_start',
+        { index: 1, content_block: { type: 'tool_use', id: `toolu_${id}`, name: tool, input: {} } },
+      ],
       ['content_block_delta', { index: 1, delta: { type: 'input_json_delta', partial_json: input } }],
       ['content_block_stop', { index: 1 }],
       ...end('tool_use'),
@@ -169,7 +193,9 @@ function handle(req, res) {
 
 /** A message the user wrote: words, no tool's result. */
 const written = (m) =>
-  m.role === 'user' && !(Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result')) && !!textOf(m).trim()
+  m.role === 'user' &&
+  !(Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result')) &&
+  !!textOf(m).trim()
 
 /** How many of the agent's requests this turn has made: its replies since the latest message written. */
 function tourStep(messages) {
@@ -182,7 +208,9 @@ function tourStep(messages) {
 
 const thinkingBlock = (index, text) => [
   ['content_block_start', { index, content_block: { type: 'thinking', thinking: '' } }],
-  ...text.match(/[\s\S]{1,24}/g).map((chunk) => ['content_block_delta', { index, delta: { type: 'thinking_delta', thinking: chunk } }]),
+  ...text
+    .match(/[\s\S]{1,24}/g)
+    .map((chunk) => ['content_block_delta', { index, delta: { type: 'thinking_delta', thinking: chunk } }]),
   ['content_block_delta', { index, delta: { type: 'signature_delta', signature: 'c2lnbmF0dXJl' } }],
   ['content_block_stop', { index }],
 ]
@@ -193,7 +221,8 @@ const toolBlock = (index, id, name, input) => [
   ['content_block_stop', { index }],
 ]
 
-const REPORT = '<!doctype html><html><body style="font-family:-apple-system;padding:24px;background:#f5f2ea"><h1>Report</h1><p>The folder holds one file.</p></body></html>'
+const REPORT =
+  '<!doctype html><html><body style="font-family:-apple-system;padding:24px;background:#f5f2ea"><h1>Report</h1><p>The folder holds one file.</p></body></html>'
 
 /** The tour's step `step` (`null`: the usual turn). */
 function tour(latest, step, cwd, tools) {
@@ -219,7 +248,9 @@ function tour(latest, step, cwd, tools) {
   if (/Plan the change/.test(latest)) {
     if (step > 0) return one('end_turn', () => textBlock(0, 'Plan noted.'))
     return one('tool_use', (id) =>
-      toolBlock(0, id, 'ExitPlanMode', { plan: '## Plan\n\n1. Read `README.md`\n2. Add a line under its heading\n3. Write `report.html`' }),
+      toolBlock(0, id, 'ExitPlanMode', {
+        plan: '## Plan\n\n1. Read `README.md`\n2. Add a line under its heading\n3. Write `report.html`',
+      }),
     )
   }
   const steps = [
@@ -233,7 +264,11 @@ function tour(latest, step, cwd, tools) {
     (id) => toolBlock(0, id, 'Bash', { command: 'cat missing.txt', description: 'Read a file that is not there' }),
     (id) => [
       ...thinkingBlock(0, 'The readme is one heading. Add a line under it.'),
-      ...toolBlock(1, id, 'Edit', { file_path: `${cwd}/README.md`, old_string: '# A', new_string: '# A\n\nA line added by the tour.' }),
+      ...toolBlock(1, id, 'Edit', {
+        file_path: `${cwd}/README.md`,
+        old_string: '# A',
+        new_string: '# A\n\nA line added by the tour.',
+      }),
     ],
     (id) => toolBlock(0, id, 'Write', { file_path: `${cwd}/report.html`, content: REPORT }),
   ]

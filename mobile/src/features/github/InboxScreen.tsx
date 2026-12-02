@@ -52,7 +52,12 @@ export default function InboxScreen() {
       <Stack.Screen
         options={{
           title: t('Pull requests'),
-          headerRight: () => (loading ? <WorkingMark size={24} /> : <HeaderButton sf="arrow.clockwise" md="refresh" label={t('Refresh')} onPress={refreshInbox} />),
+          headerRight: () =>
+            loading ? (
+              <WorkingMark size={24} />
+            ) : (
+              <HeaderButton sf="arrow.clockwise" md="refresh" label={t('Refresh')} onPress={refreshInbox} />
+            ),
         }}
       />
       <SectionList
@@ -66,7 +71,9 @@ export default function InboxScreen() {
           <View className="px-4 pt-3 pb-1">
             <Segmented<Pick>
               value={pick}
-              onChange={(v) => setInboxFilter(v === 'draft' ? { state: 'open', drafts: true } : { state: v, drafts: false })}
+              onChange={(v) =>
+                setInboxFilter(v === 'draft' ? { state: 'open', drafts: true } : { state: v, drafts: false })
+              }
               options={[
                 { value: 'open', label: t('Open') },
                 { value: 'draft', label: t('Draft') },
@@ -78,7 +85,12 @@ export default function InboxScreen() {
         }
         renderSectionHeader={({ section }) => (
           <View className="flex-row items-center gap-2 px-6 pt-5 pb-1.5">
-            <Icon sf={section.project ? 'folder' : 'arrow.triangle.pull'} md={section.project ? 'folder' : 'merge-type'} size={13} color="muted-foreground" />
+            <Icon
+              sf={section.project ? 'folder' : 'arrow.triangle.pull'}
+              md={section.project ? 'folder' : 'merge-type'}
+              size={13}
+              color="muted-foreground"
+            />
             <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
               {section.project ?? section.repo}
             </Text>
@@ -90,11 +102,17 @@ export default function InboxScreen() {
             <Text className="text-xs text-faint">{section.data.length}</Text>
           </View>
         )}
-        renderItem={({ item, index, section }) => <Row item={item} first={index === 0} last={index === section.data.length - 1} />}
+        renderItem={({ item, index, section }) => (
+          <Row item={item} first={index === 0} last={index === section.data.length - 1} />
+        )}
         ListFooterComponent={
           more ? (
             <View className="items-center pt-5">
-              <Pressable onPress={inboxLoadMore} disabled={loading} className="rounded-full bg-card px-5 py-2.5 active:opacity-70">
+              <Pressable
+                onPress={inboxLoadMore}
+                disabled={loading}
+                className="rounded-full bg-card px-5 py-2.5 active:opacity-70"
+              >
                 <Text className="text-sm font-medium text-primary">{loading ? t('Loading…') : t('Load more')}</Text>
               </Pressable>
             </View>

@@ -21,7 +21,12 @@ export function PictureViewer({ uri, onClose }: { uri: string | null; onClose: (
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ width, height }}
         >
-          <Pressable onPress={onClose} style={{ width, height }} accessibilityRole="button" accessibilityLabel={t('Close')}>
+          <Pressable
+            onPress={onClose}
+            style={{ width, height }}
+            accessibilityRole="button"
+            accessibilityLabel={t('Close')}
+          >
             {uri && <Image source={{ uri }} style={{ width, height }} contentFit="contain" />}
           </Pressable>
         </ScrollView>

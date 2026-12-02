@@ -35,13 +35,21 @@ export function toolVerb(kind: string, name: string): string {
 
 /** Whether a call has anything to show beyond its row. */
 export function hasBody(tool: Tool): boolean {
-  return tool.error !== undefined || Object.entries(tool.detail).some(([k, v]) => k !== 'type' && v !== null && v !== undefined)
+  return (
+    tool.error !== undefined ||
+    Object.entries(tool.detail).some(([k, v]) => k !== 'type' && v !== null && v !== undefined)
+  )
 }
 
 /** What the agent does now, as its live line says it: its step's kind, a word for it and its detail. */
 export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: string; detail: string } {
   const p = agent.pending[0]
-  if (p) return { kind: '', word: p.kind === 'question' ? t('Waiting for your answer') : t('Waiting for approval'), detail: p.title }
+  if (p)
+    return {
+      kind: '',
+      word: p.kind === 'question' ? t('Waiting for your answer') : t('Waiting for approval'),
+      detail: p.title,
+    }
   // Prefer any still-running tool in the current turn over an interim reply or
   // earlier thought (e.g. a background command or parallel call that outlives
   // a progress update).

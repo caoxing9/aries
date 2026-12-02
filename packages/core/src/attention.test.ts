@@ -56,7 +56,10 @@ describe('alertsBetween', () => {
 
   it('leaves sub-agents and archived agents to their parent', () => {
     const before = { a1: agent({ status: 'running', parentId: 'a0' }), a2: agent({ id: 'a2', status: 'running' }) }
-    const after = { a1: agent({ status: 'idle', parentId: 'a0' }), a2: agent({ id: 'a2', status: 'idle', archived: true }) }
+    const after = {
+      a1: agent({ status: 'idle', parentId: 'a0' }),
+      a2: agent({ id: 'a2', status: 'idle', archived: true }),
+    }
     expect(alertsBetween(before, after)).toEqual([])
   })
 })
@@ -64,7 +67,10 @@ describe('alertsBetween', () => {
 describe('notificationText', () => {
   it('words each kind', () => {
     const a = agent()
-    expect(notificationText({ kind: 'finished', agent: a }, 'aries')).toEqual({ title: 'Fix the tests', body: 'Finished · aries' })
+    expect(notificationText({ kind: 'finished', agent: a }, 'aries')).toEqual({
+      title: 'Fix the tests',
+      body: 'Finished · aries',
+    })
     expect(notificationText({ kind: 'needs-you', agent: a, permission: permission({ kind: 'question' }) }).body).toBe(
       'Has a question for you',
     )

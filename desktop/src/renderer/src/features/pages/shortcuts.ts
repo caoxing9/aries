@@ -39,10 +39,23 @@ const SHORTCUT_LIST: [boolean, string, string[]][] = [
   [false, 'p', ['review.changed-files', 'changes.find']],
 ]
 
-
 registerCommands([
-  { id: 'palette.open', label: 'Command palette', group: 'Actions', shortcut: '⌘K', keywords: ['commands'], run: () => openPalette(true) },
-  { id: 'workspace.new', label: 'New conversation', group: 'Actions', shortcut: '⌘N', keywords: ['create', 'start'], run: () => showNewWorkspace() },
+  {
+    id: 'palette.open',
+    label: 'Command palette',
+    group: 'Actions',
+    shortcut: '⌘K',
+    keywords: ['commands'],
+    run: () => openPalette(true),
+  },
+  {
+    id: 'workspace.new',
+    label: 'New conversation',
+    group: 'Actions',
+    shortcut: '⌘N',
+    keywords: ['create', 'start'],
+    run: () => showNewWorkspace(),
+  },
   {
     id: 'conversation.new',
     label: 'New conversation',
@@ -51,7 +64,14 @@ registerCommands([
     keywords: ['chat', 'agent', 'tab'],
     run: newConversation,
   },
-  { id: 'sidebar.toggle', label: 'Toggle sidebar', group: 'Actions', shortcut: '⌘B', keywords: ['hide', 'show'], run: toggleSidebar },
+  {
+    id: 'sidebar.toggle',
+    label: 'Toggle sidebar',
+    group: 'Actions',
+    shortcut: '⌘B',
+    keywords: ['hide', 'show'],
+    run: toggleSidebar,
+  },
   { id: 'app.home', label: 'Home', group: 'Go to', keywords: ['start'], run: () => showNewWorkspace() },
 ])
 
@@ -109,7 +129,9 @@ export function useShortcuts(): void {
       if (e.metaKey && !e.ctrlKey && !e.altKey) {
         const bound = SHORTCUT_LIST.find(([shift, k]) => shift === e.shiftKey && k === key)
         const commands = useRegistry.getState().commands
-        const command = bound?.[2].map((id) => commands.find((c) => c.id === id)).find((c) => !!c && (!c.when || c.when()))
+        const command = bound?.[2]
+          .map((id) => commands.find((c) => c.id === id))
+          .find((c) => !!c && (!c.when || c.when()))
         if (command) {
           setTimeout(() => {
             if (!e.defaultPrevented) runCommand(command)
@@ -135,7 +157,9 @@ export function useShortcuts(): void {
       // had the press, and only if none took it.
       const command = useRegistry
         .getState()
-        .commands.find((c) => !CORE.has(c.id) && c.shortcut && parseShortcut(c.shortcut) && matches(e, parseShortcut(c.shortcut)!))
+        .commands.find(
+          (c) => !CORE.has(c.id) && c.shortcut && parseShortcut(c.shortcut) && matches(e, parseShortcut(c.shortcut)!),
+        )
       if (command) {
         setTimeout(() => {
           if (!e.defaultPrevented) runCommand(command)

@@ -28,7 +28,16 @@ export function parseMcpList(out: string): McpServer[] {
     const m = /^(.+?): (.+) - ([✓⚠✗!]) (.+)$/u.exec(raw.trim())
     if (!m) continue
     const word = m[4].toLowerCase()
-    const status = m[3] === '✓' ? 'connected' : /auth/.test(word) ? 'needs-auth' : /disabled/.test(word) ? 'disabled' : /pending|connecting/.test(word) ? 'pending' : 'failed'
+    const status =
+      m[3] === '✓'
+        ? 'connected'
+        : /auth/.test(word)
+          ? 'needs-auth'
+          : /disabled/.test(word)
+            ? 'disabled'
+            : /pending|connecting/.test(word)
+              ? 'pending'
+              : 'failed'
     list.push({
       name: m[1].trim(),
       status,

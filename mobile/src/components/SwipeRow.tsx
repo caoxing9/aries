@@ -47,7 +47,15 @@ function Actions({ actions, methods }: { actions: SwipeAction[]; methods: Swipea
   )
 }
 
-export function SwipeRow({ leading = [], trailing = [], children }: { leading?: SwipeAction[]; trailing?: SwipeAction[]; children: ReactNode }) {
+export function SwipeRow({
+  leading = [],
+  trailing = [],
+  children,
+}: {
+  leading?: SwipeAction[]
+  trailing?: SwipeAction[]
+  children: ReactNode
+}) {
   const ref = useRef<SwipeableMethods>(null)
   return (
     <Swipeable
@@ -65,8 +73,12 @@ export function SwipeRow({ leading = [], trailing = [], children }: { leading?: 
       onSwipeableClose={() => {
         if (openRow === ref.current) openRow = null
       }}
-      renderLeftActions={leading.length ? (_p, _t, methods) => <Actions actions={leading} methods={methods} /> : undefined}
-      renderRightActions={trailing.length ? (_p, _t, methods) => <Actions actions={trailing} methods={methods} /> : undefined}
+      renderLeftActions={
+        leading.length ? (_p, _t, methods) => <Actions actions={leading} methods={methods} /> : undefined
+      }
+      renderRightActions={
+        trailing.length ? (_p, _t, methods) => <Actions actions={trailing} methods={methods} /> : undefined
+      }
     >
       {children}
     </Swipeable>

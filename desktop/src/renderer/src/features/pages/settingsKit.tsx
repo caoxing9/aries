@@ -5,12 +5,24 @@
 
 import { Check, ChevronDown } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
 /** A card: rounded, bordered, on the card colour. */
 export function SCard({ className, ...props }: ComponentProps<'div'>) {
-  return <div className={cn('overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm', className)} {...props} />
+  return (
+    <div
+      className={cn('overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm', className)}
+      {...props}
+    />
+  )
 }
 
 /** A section: its small label over its card. */
@@ -37,12 +49,24 @@ export function SSectionAbout({ title, about, children }: { title: ReactNode; ab
 }
 
 /** A settings row: title and hint on the left, the control on the right; a line above all but the first. */
-export function SRow({ title, hint, children, className }: { title: ReactNode; hint?: ReactNode; children?: ReactNode; className?: string }) {
+export function SRow({
+  title,
+  hint,
+  children,
+  className,
+}: {
+  title: ReactNode
+  hint?: ReactNode
+  children?: ReactNode
+  className?: string
+}) {
   return (
     <div className={cn('flex items-center gap-4 p-4 [&+&]:border-t', className)} data-slot="settings-row">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="text-[14px] text-foreground">{title}</div>
-        {hint !== undefined && hint !== '' && <div className="text-[12px] leading-snug text-muted-foreground">{hint}</div>}
+        {hint !== undefined && hint !== '' && (
+          <div className="text-[12px] leading-snug text-muted-foreground">{hint}</div>
+        )}
       </div>
       {children}
     </div>
@@ -51,7 +75,11 @@ export function SRow({ title, hint, children, className }: { title: ReactNode; h
 
 /** A row of its own shape (a field under its words): the same padding and line. */
 export function SBlock({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('flex flex-col gap-2 p-4 [&+&]:border-t [[data-slot=settings-row]+&]:border-t', className)}>{children}</div>
+  return (
+    <div className={cn('flex flex-col gap-2 p-4 [&+&]:border-t [[data-slot=settings-row]+&]:border-t', className)}>
+      {children}
+    </div>
+  )
 }
 
 /** One of a few choices: shadcn's tabs list, as a segmented control. */
@@ -69,7 +97,14 @@ export function Seg<T extends string | number | boolean | null>({
   className?: string
 }) {
   return (
-    <div role="tablist" aria-label={label} className={cn('inline-flex h-9 w-fit shrink-0 items-center rounded-lg bg-muted p-[3px] text-muted-foreground', className)}>
+    <div
+      role="tablist"
+      aria-label={label}
+      className={cn(
+        'inline-flex h-9 w-fit shrink-0 items-center rounded-lg bg-muted p-[3px] text-muted-foreground',
+        className,
+      )}
+    >
       {options.map((o) => {
         const on = o.id === value
         return (
@@ -93,7 +128,12 @@ export function Seg<T extends string | number | boolean | null>({
 }
 
 /** A select's trigger: its icon, what is chosen, a chevron. */
-export function SelectTrigger({ icon, label, className, ...props }: { icon?: ReactNode; label: ReactNode } & ComponentProps<'button'>) {
+export function SelectTrigger({
+  icon,
+  label,
+  className,
+  ...props
+}: { icon?: ReactNode; label: ReactNode } & ComponentProps<'button'>) {
   return (
     <button
       type="button"
@@ -124,7 +164,19 @@ export interface MenuGroup {
 }
 
 /** A select: its trigger and a menu of groups, the chosen one checked. */
-export function Select({ icon, label, groups, ariaLabel, maxHeight = 420 }: { icon?: ReactNode; label: ReactNode; groups: MenuGroup[]; ariaLabel?: string; maxHeight?: number }) {
+export function Select({
+  icon,
+  label,
+  groups,
+  ariaLabel,
+  maxHeight = 420,
+}: {
+  icon?: ReactNode
+  label: ReactNode
+  groups: MenuGroup[]
+  ariaLabel?: string
+  maxHeight?: number
+}) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -134,7 +186,11 @@ export function Select({ icon, label, groups, ariaLabel, maxHeight = 420 }: { ic
         {groups.map((g, gi) => (
           <div key={gi}>
             {gi > 0 && <DropdownMenuSeparator />}
-            {g.heading && <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{g.heading}</DropdownMenuLabel>}
+            {g.heading && (
+              <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">
+                {g.heading}
+              </DropdownMenuLabel>
+            )}
             {g.items.map((item) => (
               <DropdownMenuItem key={item.id} onSelect={item.onSelect} className="items-start gap-2 text-[13px]">
                 <span className="flex min-w-0 flex-1 flex-col">

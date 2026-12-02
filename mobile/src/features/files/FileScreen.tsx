@@ -81,10 +81,20 @@ export default function FileScreen({ workspaceId, path, size }: { workspaceId: s
         const f = await readText(cwd, path)
         if (f.text === null) return { kind: 'none', why: t("This file can't be shown here") } as const
         const shown = cut(f.text, SHOWN_BYTES)
-        return { kind: 'text', text: shown.text, cut: shown.cut || f.size > f.text.length * 3, markdown: kind === 'markdown' } as const
+        return {
+          kind: 'text',
+          text: shown.text,
+          cut: shown.cut || f.size > f.text.length * 3,
+          markdown: kind === 'markdown',
+        } as const
       }
-      if (size !== undefined && size > PREVIEW_MAX_BYTES) return { kind: 'none', why: t('Too large to preview here') } as const
-      const bytes = await fetchBytes(cwd, path, (received, total) => live && setState({ kind: 'loading', received, size: total }))
+      if (size !== undefined && size > PREVIEW_MAX_BYTES)
+        return { kind: 'none', why: t('Too large to preview here') } as const
+      const bytes = await fetchBytes(
+        cwd,
+        path,
+        (received, total) => live && setState({ kind: 'loading', received, size: total }),
+      )
       const file = cacheCopy(cwd, path, bytes)
       return { kind: kind === 'page' ? 'page' : 'image', file } as const
     }
@@ -114,8 +124,24 @@ export default function FileScreen({ workspaceId, path, size }: { workspaceId: s
           headerTitle: () => <TwoLineTitle title={name} subtitle={dirOf(path)} />,
           headerRight: () => (
             <View className="flex-row items-center gap-2">
-              <HeaderButton sf="square.and.arrow.up" md="ios-share" label={t('Share')} disabled={!cwd} onPress={() => cwd && void share(cwd, path, kept)} />
-              {busy ? <ActivityIndicator /> : <HeaderButton sf="arrow.down.circle" md="download" label={t('Download')} disabled={!cwd} onPress={() => void save()} />}
+              <HeaderButton
+                sf="square.and.arrow.up"
+                md="ios-share"
+                label={t('Share')}
+                disabled={!cwd}
+                onPress={() => cwd && void share(cwd, path, kept)}
+              />
+              {busy ? (
+                <ActivityIndicator />
+              ) : (
+                <HeaderButton
+                  sf="arrow.down.circle"
+                  md="download"
+                  label={t('Download')}
+                  disabled={!cwd}
+                  onPress={() => void save()}
+                />
+              )}
             </View>
           ),
         }}
@@ -125,7 +151,17 @@ export default function FileScreen({ workspaceId, path, size }: { workspaceId: s
   )
 }
 
-function Body({ state, onDownload, onRetry, busy }: { state: State; onDownload: () => void; onRetry: () => void; busy: boolean }) {
+function Body({
+  state,
+  onDownload,
+  onRetry,
+  busy,
+}: {
+  state: State
+  onDownload: () => void
+  onRetry: () => void
+  busy: boolean
+}) {
   const parts = useMemo(() => (state.kind === 'text' && !state.markdown ? pieces(state.text) : []), [state])
   switch (state.kind) {
     case 'loading':
@@ -142,7 +178,12 @@ function Body({ state, onDownload, onRetry, busy }: { state: State; onDownload: 
     case 'none':
       return (
         <View className="flex-1 items-center justify-center gap-3 px-8 pb-24">
-          <Icon sf={state.error ? 'exclamationmark.circle' : 'doc'} md={state.error ? 'error-outline' : 'insert-drive-file'} size={40} color="faint" />
+          <Icon
+            sf={state.error ? 'exclamationmark.circle' : 'doc'}
+            md={state.error ? 'error-outline' : 'insert-drive-file'}
+            size={40}
+            color="faint"
+          />
           <Text className="text-center text-base text-muted-foreground">{state.why}</Text>
           <View className="flex-row gap-3 pt-2">
             {state.error && (
@@ -150,7 +191,11 @@ function Body({ state, onDownload, onRetry, busy }: { state: State; onDownload: 
                 <Text className="text-base font-medium text-foreground">{t('Try again')}</Text>
               </Pressable>
             )}
-            <Pressable onPress={onDownload} disabled={busy} className="flex-row items-center gap-2 rounded-full bg-primary px-5 py-2.5 active:opacity-80">
+            <Pressable
+              onPress={onDownload}
+              disabled={busy}
+              className="flex-row items-center gap-2 rounded-full bg-primary px-5 py-2.5 active:opacity-80"
+            >
               <Icon sf="arrow.down.circle" md="download" size={16} color="primary-foreground" />
               <Text className="text-base font-medium text-primary-foreground">{t('Download')}</Text>
             </Pressable>
@@ -159,7 +204,13 @@ function Body({ state, onDownload, onRetry, busy }: { state: State; onDownload: 
       )
     case 'image':
       return (
-        <ScrollView className="flex-1" contentContainerClassName="flex-1" maximumZoomScale={5} minimumZoomScale={1} centerContent>
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName="flex-1"
+          maximumZoomScale={5}
+          minimumZoomScale={1}
+          centerContent
+        >
           <Image source={{ uri: state.file.uri }} contentFit="contain" style={{ flex: 1 }} />
         </ScrollView>
       )
@@ -182,10 +233,18 @@ function Body({ state, onDownload, onRetry, busy }: { state: State; onDownload: 
         />
       )
     case 'text': {
-      const tail = state.cut ? <Text className="px-4 pt-3 pb-10 text-sm text-muted-foreground">{t('The rest of the file is in its download')}</Text> : undefined
+      const tail = state.cut ? (
+        <Text className="px-4 pt-3 pb-10 text-sm text-muted-foreground">
+          {t('The rest of the file is in its download')}
+        </Text>
+      ) : undefined
       if (state.markdown) {
         return (
-          <ScrollView className="flex-1" contentInsetAdjustmentBehavior="automatic" contentContainerClassName="p-4 pb-12">
+          <ScrollView
+            className="flex-1"
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerClassName="p-4 pb-12"
+          >
             <Markdown text={state.text} />
             {tail}
           </ScrollView>

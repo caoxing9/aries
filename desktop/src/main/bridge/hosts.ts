@@ -47,7 +47,8 @@ export function saveHosts(file: HostsFile): void {
 }
 
 /** The folder of a `space:` address. */
-export const spaceHomeOf = (url: string): string | null => (url.startsWith('space:') ? url.slice('space:'.length) : null)
+export const spaceHomeOf = (url: string): string | null =>
+  url.startsWith('space:') ? url.slice('space:'.length) : null
 
 /** A pasted address rather than a name. */
 const isAddress = (text: string): boolean => {

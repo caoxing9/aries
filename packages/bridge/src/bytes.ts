@@ -34,7 +34,8 @@ export function b64(bytes: Uint8Array): string {
 }
 
 /** URL-safe base64 without padding. */
-export const b64url = (bytes: Uint8Array): string => b64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+export const b64url = (bytes: Uint8Array): string =>
+  b64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 
 /**
  * Base64 (standard or URL-safe, padded or not) to bytes; what is not of
@@ -67,7 +68,7 @@ export const utf8 = (s: string): Uint8Array => encoder.encode(s)
 /** UTF-8 to a string; `strict`: throws on bytes that are not UTF-8, else puts U+FFFD for them. */
 export function fromUtf8(bytes: Uint8Array, strict = false): string {
   let out = ''
-  for (let i = 0; i < bytes.length; ) {
+  for (let i = 0; i < bytes.length;) {
     const b = bytes[i]
     let need = 0
     let cp = 0

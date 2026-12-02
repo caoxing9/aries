@@ -129,7 +129,17 @@ function Screen({ id, active }: { id: string; active: boolean }) {
 }
 
 /** A terminal in the panel's strip: its title, and × to end it. */
-function Tab({ cwd, terminal, active, onClose }: { cwd: string; terminal: TerminalInfo; active: boolean; onClose: () => void }) {
+function Tab({
+  cwd,
+  terminal,
+  active,
+  onClose,
+}: {
+  cwd: string
+  terminal: TerminalInfo
+  active: boolean
+  onClose: () => void
+}) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -157,7 +167,9 @@ function Tab({ cwd, terminal, active, onClose }: { cwd: string; terminal: Termin
       title={label}
     >
       <SquareTerminal className="size-[13px] shrink-0 text-muted-foreground" />
-      <span className={cn('min-w-0 truncate text-[12px]', active ? 'text-foreground' : 'text-muted-foreground')}>{label}</span>
+      <span className={cn('min-w-0 truncate text-[12px]', active ? 'text-foreground' : 'text-muted-foreground')}>
+        {label}
+      </span>
       <button
         type="button"
         aria-label={t('Close terminal')}
@@ -179,8 +191,12 @@ function Empty({ workspace, error }: { workspace: Workspace; error?: string }) {
   return (
     <UIEmpty className="h-full gap-3 px-6">
       <EmptyHeader className="gap-1.5">
-        <EmptyMedia variant="icon">{error ? <CircleAlert className="text-destructive" /> : <SquareTerminal />}</EmptyMedia>
-        <EmptyTitle className="text-[13px]">{error ? t('Could not load the terminals') : t('No terminal open')}</EmptyTitle>
+        <EmptyMedia variant="icon">
+          {error ? <CircleAlert className="text-destructive" /> : <SquareTerminal />}
+        </EmptyMedia>
+        <EmptyTitle className="text-[13px]">
+          {error ? t('Could not load the terminals') : t('No terminal open')}
+        </EmptyTitle>
         <EmptyDescription className="text-[12.5px]">
           {error ?? t('A shell in this workspace’s folder, kept running while you work elsewhere.')}
         </EmptyDescription>
@@ -224,7 +240,11 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
   return (
     <div className="flex h-full flex-col bg-background" data-panel="terminal">
       <div className="flex h-[34px] shrink-0 items-center gap-1 border-b border-border/60 pr-2 pl-3">
-        <div role="tablist" aria-label={t('Terminal')} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+        <div
+          role="tablist"
+          aria-label={t('Terminal')}
+          className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+        >
           {list?.map((term) => (
             <Tab key={term.id} cwd={cwd} terminal={term} active={term.id === active} onClose={() => close(term.id)} />
           ))}

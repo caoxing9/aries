@@ -109,7 +109,13 @@ export default function AddProject() {
           </View>
         }
         renderItem={({ item, index }) => (
-          <FolderRow path={item} first={index === 0} last={index === (list?.length ?? 0) - 1} showPath={searching} onPress={() => go(item)} />
+          <FolderRow
+            path={item}
+            first={index === 0}
+            last={index === (list?.length ?? 0) - 1}
+            showPath={searching}
+            onPress={() => go(item)}
+          />
         )}
         ListEmptyComponent={
           !searching && error ? (
@@ -119,7 +125,9 @@ export default function AddProject() {
               <WorkingMark size={24} />
             </View>
           ) : (
-            <Text className="px-8 pt-6 text-center text-sm text-muted-foreground">{searching ? t('No matching folders') : t('No folders here')}</Text>
+            <Text className="px-8 pt-6 text-center text-sm text-muted-foreground">
+              {searching ? t('No matching folders') : t('No folders here')}
+            </Text>
           )
         }
       />
@@ -130,7 +138,11 @@ export default function AddProject() {
           accessibilityRole="button"
           className={`h-[52px] flex-row items-center justify-center gap-2 rounded-full bg-primary active:opacity-80 ${canAdd || adding ? '' : 'opacity-40'}`}
         >
-          {adding ? <ActivityIndicator color="#fff" /> : <Icon sf="folder.badge.plus" md="create-new-folder" size={18} color="primary-foreground" />}
+          {adding ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <Icon sf="folder.badge.plus" md="create-new-folder" size={18} color="primary-foreground" />
+          )}
           <Text className="shrink text-[17px] font-semibold text-primary-foreground" numberOfLines={1}>
             {tf('Add “{}”', name || '/')}
           </Text>
@@ -141,11 +153,28 @@ export default function AddProject() {
 }
 
 /** A folder as a row of the card; a tap goes into it. */
-function FolderRow({ path, first, last, showPath, onPress }: { path: string; first: boolean; last: boolean; showPath: boolean; onPress: () => void }) {
+function FolderRow({
+  path,
+  first,
+  last,
+  showPath,
+  onPress,
+}: {
+  path: string
+  first: boolean
+  last: boolean
+  showPath: boolean
+  onPress: () => void
+}) {
   return (
-    <Pressable onPress={onPress} className={`mx-4 flex-row items-center gap-3 bg-card pl-4 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`}>
+    <Pressable
+      onPress={onPress}
+      className={`mx-4 flex-row items-center gap-3 bg-card pl-4 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`}
+    >
       <Icon sf="folder.fill" md="folder" size={20} color="primary" />
-      <View className={`min-h-[52px] flex-1 flex-row items-center gap-2 py-2 pr-4 ${last ? '' : 'border-b border-border'}`}>
+      <View
+        className={`min-h-[52px] flex-1 flex-row items-center gap-2 py-2 pr-4 ${last ? '' : 'border-b border-border'}`}
+      >
         <View className="flex-1">
           <Text className="text-base text-foreground" numberOfLines={1}>
             {folderName(path)}

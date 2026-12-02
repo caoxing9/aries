@@ -33,28 +33,46 @@ for (const lang of ['en', 'zh']) {
 
     await step('a finished turn, folded', async () => {
       await open('Tour the timeline')
-      await page.getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/).first().waitFor({ timeout: 20_000 })
+      await page
+        .getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/)
+        .first()
+        .waitFor({ timeout: 20_000 })
       await page.getByText(zh ? '改动了 1 个文件' : 'Changed 1 file').waitFor()
       await page.getByText('report.html').first().waitFor()
       await shot('turn')
     })
 
     await step('its work opened, a call and a thought', async () => {
-      await page.getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/).first().click()
-      await page.getByText(zh ? '读取' : 'Read file', { exact: true }).first().waitFor()
+      await page
+        .getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/)
+        .first()
+        .click()
+      await page
+        .getByText(zh ? '读取' : 'Read file', { exact: true })
+        .first()
+        .waitFor()
       await shot('work-open')
       await page.getByText('grep -n A README.md').first().click()
       await page.getByText(zh ? '输出' : 'Output', { exact: true }).waitFor()
-      await page.getByRole('button', { name: zh ? '思考' : 'Thinking' }).first().click()
+      await page
+        .getByRole('button', { name: zh ? '思考' : 'Thinking' })
+        .first()
+        .click()
       await shot('call-open')
     })
 
     await step('the reply and the message under the pointer', async () => {
       await page.getByTestId('assistant-message').last().hover()
-      await page.getByRole('button', { name: zh ? '复制消息' : 'Copy message' }).last().waitFor()
+      await page
+        .getByRole('button', { name: zh ? '复制消息' : 'Copy message' })
+        .last()
+        .waitFor()
       await shot('reply-hover')
       await page.getByTestId('user-message').first().locator('.selectable').hover()
-      await page.getByRole('button', { name: zh ? '消息操作' : 'Message actions' }).first().click()
+      await page
+        .getByRole('button', { name: zh ? '消息操作' : 'Message actions' })
+        .first()
+        .click()
       await page.getByText(zh ? '回退到这里' : 'Rewind to here').waitFor()
       await shot('rewind-menu')
       await page.keyboard.press('Escape')
@@ -62,16 +80,19 @@ for (const lang of ['en', 'zh']) {
 
     await step('a note on words of the reply', async () => {
       // The words chosen as a drag would: then the pointer let go over them.
-      await page.getByText('It reads well.').first().evaluate((el) => {
-        const node = [...el.childNodes].find((c) => c.nodeType === 3 && c.nodeValue.includes('It reads well.'))
-        const at = node.nodeValue.indexOf('It reads well.')
-        const range = document.createRange()
-        range.setStart(node, at)
-        range.setEnd(node, at + 'It reads well.'.length)
-        getSelection().removeAllRanges()
-        getSelection().addRange(range)
-        el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-      })
+      await page
+        .getByText('It reads well.')
+        .first()
+        .evaluate((el) => {
+          const node = [...el.childNodes].find((c) => c.nodeType === 3 && c.nodeValue.includes('It reads well.'))
+          const at = node.nodeValue.indexOf('It reads well.')
+          const range = document.createRange()
+          range.setStart(node, at)
+          range.setEnd(node, at + 'It reads well.'.length)
+          getSelection().removeAllRanges()
+          getSelection().addRange(range)
+          el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+        })
       await page.getByRole('button', { name: zh ? '引用' : 'Note', exact: true }).click()
       await page.getByPlaceholder(zh ? '回复' : 'Reply').fill('Say more')
       await page.keyboard.press('Enter')
@@ -92,14 +113,19 @@ for (const lang of ['en', 'zh']) {
 
     await step('the artifacts page', async () => {
       // From the explorer's "+" (the browser is open in it already).
-      await page.getByRole('button', { name: zh ? '打开面板' : 'Open a panel' }).first().click()
+      await page
+        .getByRole('button', { name: zh ? '打开面板' : 'Open a panel' })
+        .first()
+        .click()
       await page.getByRole('menuitem', { name: zh ? '产物' : 'Artifacts' }).click()
       await page.getByTestId('artifacts-panel').waitFor()
       await page.waitForTimeout(1500)
       await shot('artifacts')
       // A file's card in the narrow panel: each button's label on one line.
       await page.getByTestId('artifacts-panel').getByText('README.md').first().click()
-      const attach = page.getByTestId('artifacts-panel').getByRole('button', { name: zh ? '附加到输入框' : 'Attach to message' })
+      const attach = page
+        .getByTestId('artifacts-panel')
+        .getByRole('button', { name: zh ? '附加到输入框' : 'Attach to message' })
       await attach.waitFor()
       const box = await attach.boundingBox()
       if (!box || box.height > 36) throw new Error(`the Attach button wraps (${box?.height}px tall)`)

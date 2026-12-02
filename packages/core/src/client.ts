@@ -62,7 +62,6 @@ interface Pending {
 
 export class ServiceError extends Error {}
 
-
 export class ServiceClient {
   private link: Link | null = null
   /** Whether the link is open past its hello (the service answered `server_info`). */
@@ -317,7 +316,9 @@ export class ServiceClient {
       if (type === 'rpc_error') {
         pending.reject(new ServiceError(typeof payload.error === 'string' ? payload.error : t('The service refused')))
       } else if (typeof payload.error === 'string' || payload.status === 'agent_create_failed') {
-        pending.reject(new ServiceError(typeof payload.error === 'string' ? payload.error : t('Could not start the agent')))
+        pending.reject(
+          new ServiceError(typeof payload.error === 'string' ? payload.error : t('Could not start the agent')),
+        )
       } else {
         pending.resolve(payload)
       }

@@ -36,7 +36,10 @@ export function serviceProgram(): string | null {
     // `desktop/` sits in the Cargo workspace.
     join(app.getAppPath(), '..', 'target', 'debug', 'aries-service'),
     join(app.getAppPath(), '..', 'target', 'release', 'aries-service'),
-    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, 'aries-service')),
+    ...(process.env.PATH ?? '')
+      .split(delimiter)
+      .filter(Boolean)
+      .map((dir) => join(dir, 'aries-service')),
   ]
   return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
 }
@@ -120,7 +123,12 @@ function readEndpoint(home: string): { url: string; token: string } | null {
 /** `daemon stop` for `home`, waited for (an old home, before it moves: `migrate.ts`). */
 export function stopNow(home: string): void {
   const program = serviceProgram()
-  if (program) spawnSync(program, ['daemon', 'stop', '--home', home], { env: serviceEnv(program), timeout: 20_000, stdio: 'ignore' })
+  if (program)
+    spawnSync(program, ['daemon', 'stop', '--home', home], {
+      env: serviceEnv(program),
+      timeout: 20_000,
+      stdio: 'ignore',
+    })
 }
 
 /** The start under way, by home. */

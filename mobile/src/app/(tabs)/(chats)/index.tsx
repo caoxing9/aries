@@ -54,8 +54,13 @@ export default function Chats() {
           // iOS: the computer, then a new conversation; search, the bar's magnifier after them.
           unstable_headerRightItems: () =>
             hostFirst([
-            { type: 'button', label: t('New conversation'), icon: { type: 'sfSymbol', name: 'square.and.pencil' }, onPress: compose },
-          ]),
+              {
+                type: 'button',
+                label: t('New conversation'),
+                icon: { type: 'sfSymbol', name: 'square.and.pencil' },
+                onPress: compose,
+              },
+            ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
           // The bar's own magnifier (iOS 26), not a field under the title: the list keeps the room.
           headerSearchBarOptions: {
@@ -86,10 +91,14 @@ export default function Chats() {
             {conn.status !== 'open' || !loaded ? (
               <>
                 <WorkingMark size={24} />
-                <Text className="text-center text-sm text-muted-foreground">{conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}</Text>
+                <Text className="text-center text-sm text-muted-foreground">
+                  {conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}
+                </Text>
               </>
             ) : (
-              <Text className="text-center text-sm text-muted-foreground">{query.trim() ? t('No results') : t('No conversations yet')}</Text>
+              <Text className="text-center text-sm text-muted-foreground">
+                {query.trim() ? t('No results') : t('No conversations yet')}
+              </Text>
             )}
           </View>
         }
@@ -119,7 +128,17 @@ function AndroidActions() {
  * is doing when it is doing something, else how long ago; its workspace
  * under it. Pinned ones carry a pin.
  */
-function Row({ agent, last, pinned, workspaceName }: { agent: Agent; last: boolean; pinned: boolean; workspaceName: string }) {
+function Row({
+  agent,
+  last,
+  pinned,
+  workspaceName,
+}: {
+  agent: Agent
+  last: boolean
+  pinned: boolean
+  workspaceName: string
+}) {
   const s = session()
   const status = rowStatus(agent)
   return (
@@ -141,7 +160,10 @@ function Row({ agent, last, pinned, workspaceName }: { agent: Agent; last: boole
         },
       ]}
     >
-      <Pressable onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })} className="bg-background active:bg-accent">
+      <Pressable
+        onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
+        className="bg-background active:bg-accent"
+      >
         <View className="gap-1 px-5 py-2.5">
           <View className="flex-row items-start gap-3">
             <Text className="flex-1 text-base font-medium text-foreground" numberOfLines={2}>

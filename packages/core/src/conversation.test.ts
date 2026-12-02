@@ -92,7 +92,14 @@ describe('commands', () => {
 
 describe('suggestions', () => {
   it('reads entries, else an older service’s directories', () => {
-    expect(suggestionsOf({ entries: [{ path: '/p/a', kind: 'directory' }, { path: '/p/b.ts', kind: 'file' }] })).toEqual([
+    expect(
+      suggestionsOf({
+        entries: [
+          { path: '/p/a', kind: 'directory' },
+          { path: '/p/b.ts', kind: 'file' },
+        ],
+      }),
+    ).toEqual([
       { path: '/p/a', directory: true },
       { path: '/p/b.ts', directory: false },
     ])
@@ -176,7 +183,14 @@ describe('attachment names', () => {
   })
 
   it('keeps a name of its own', () => {
-    for (const name of ['shot.png', '林晗 简历.pdf', 'Screenshot 2026-12-02 at 10.00.00.png', 'cafe.png', 'IMG_1234.JPG', 'README']) {
+    for (const name of [
+      'shot.png',
+      '林晗 简历.pdf',
+      'Screenshot 2026-12-02 at 10.00.00.png',
+      'cafe.png',
+      'IMG_1234.JPG',
+      'README',
+    ]) {
       expect(readableName(name, 'image', [name])).toBe(name)
     }
   })
@@ -184,7 +198,9 @@ describe('attachment names', () => {
 
 describe('sub-agents and background work', () => {
   it('reads a sub-agent with its fallbacks', () => {
-    expect(subagentOf({ id: 't1', parentAgentId: 'p', description: 'Survey', status: 'running', stopToken: 'k' })).toEqual({
+    expect(
+      subagentOf({ id: 't1', parentAgentId: 'p', description: 'Survey', status: 'running', stopToken: 'k' }),
+    ).toEqual({
       id: 't1',
       parentId: 'p',
       title: 'Survey',
@@ -224,11 +240,17 @@ describe('sub-agents and background work', () => {
 
   it("says the work outside the turn in one line, as T3 Code's end of the conversation", () => {
     setZh(false)
-    const sub = (id: string, status: string) => subagentOf({ id, description: `Survey ${id}`, subtitle: 'general-purpose', status, stopToken: id })!
+    const sub = (id: string, status: string) =>
+      subagentOf({ id, description: `Survey ${id}`, subtitle: 'general-purpose', status, stopToken: id })!
     expect(backgroundWork([], [sub('a', 'completed')])).toBeNull()
     // One: named, by the agent's words, else its command.
-    expect(backgroundWork([{ id: '1', kind: 'shell', label: 'Dev server', command: 'npm run dev', stopToken: '1' }], [])?.title).toBe('Running · Dev server')
-    expect(backgroundWork([{ id: '1', kind: 'shell', label: '', command: 'npm run dev' }], [])?.title).toBe('Running · npm run dev')
+    expect(
+      backgroundWork([{ id: '1', kind: 'shell', label: 'Dev server', command: 'npm run dev', stopToken: '1' }], [])
+        ?.title,
+    ).toBe('Running · Dev server')
+    expect(backgroundWork([{ id: '1', kind: 'shell', label: '', command: 'npm run dev' }], [])?.title).toBe(
+      'Running · npm run dev',
+    )
     expect(backgroundWork([{ id: '1', kind: 'shell', label: '' }], [])?.title).toBe('Running a command')
     // Several: counted, commands first; only the sub-agents still at work.
     const many = backgroundWork(
@@ -247,9 +269,15 @@ describe('sub-agents and background work', () => {
     expect(many.pieces[2]).toMatchObject({ detail: 'general-purpose', stopToken: 'a' })
     setZh(true)
     expect(backgroundWork([], [sub('a', 'running'), sub('c', 'running')])?.title).toBe('正在运行 2 个子 Agent')
-    expect(backgroundWork([{ id: '1', kind: 'shell', label: '', command: 'ls' }, { id: '2', kind: 'shell', label: '' }], [sub('a', 'running')])?.title).toBe(
-      '正在运行 2 条命令和 1 个子 Agent',
-    )
+    expect(
+      backgroundWork(
+        [
+          { id: '1', kind: 'shell', label: '', command: 'ls' },
+          { id: '2', kind: 'shell', label: '' },
+        ],
+        [sub('a', 'running')],
+      )?.title,
+    ).toBe('正在运行 2 条命令和 1 个子 Agent')
     setZh(false)
   })
 })
@@ -274,13 +302,37 @@ describe('rewind and find', () => {
 describe('lists rendered by id hold each id once', () => {
   it('keeps the first place and the last word', async () => {
     const { uniqueBy, enqueue, backgroundOf, suggestionsOf } = await import('./conversation')
-    expect(uniqueBy([{ id: 'a', v: 1 }, { id: 'b', v: 1 }, { id: 'a', v: 2 }], (x) => x.id)).toEqual([{ id: 'a', v: 2 }, { id: 'b', v: 1 }])
+    expect(
+      uniqueBy(
+        [
+          { id: 'a', v: 1 },
+          { id: 'b', v: 1 },
+          { id: 'a', v: 2 },
+        ],
+        (x) => x.id,
+      ),
+    ).toEqual([
+      { id: 'a', v: 2 },
+      { id: 'b', v: 1 },
+    ])
     const q = { id: 'e855d507-b662-4fe8-8e5e-a302d3914b96', text: 'hi', images: [], attachments: [] }
     expect(enqueue(enqueue([], q), q)).toHaveLength(1)
-    expect(backgroundOf({ items: [{ id: 'w1', description: 'one' }, { id: 'w1', description: 'one, again' }] })).toEqual([
-      { id: 'w1', kind: '', label: 'one, again', stopToken: undefined },
-    ])
-    expect(suggestionsOf({ entries: [{ path: '/p/a.md', kind: 'file' }, { path: '/p/a.md', kind: 'file' }] })).toHaveLength(1)
+    expect(
+      backgroundOf({
+        items: [
+          { id: 'w1', description: 'one' },
+          { id: 'w1', description: 'one, again' },
+        ],
+      }),
+    ).toEqual([{ id: 'w1', kind: '', label: 'one, again', stopToken: undefined }])
+    expect(
+      suggestionsOf({
+        entries: [
+          { path: '/p/a.md', kind: 'file' },
+          { path: '/p/a.md', kind: 'file' },
+        ],
+      }),
+    ).toHaveLength(1)
   })
 })
 

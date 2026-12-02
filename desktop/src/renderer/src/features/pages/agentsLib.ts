@@ -13,7 +13,17 @@ export const ARIES_MARK = 'Added by Aries'
 export const BUILTIN = ['claude', 'codex', 'antigravity', 'copilot', 'opencode', 'pi', 'omp']
 /** Families whose own model ids are `provider/model`. */
 const SLASHED_FAMILIES = ['opencode', 'pi', 'omp']
-const SUBSCRIPTION_PREFIXES = ['claude', 'codex', 'copilot', 'devin', 'grok', 'cursor', 'gemini', 'antigravity', 'qoder']
+const SUBSCRIPTION_PREFIXES = [
+  'claude',
+  'codex',
+  'copilot',
+  'devin',
+  'grok',
+  'cursor',
+  'gemini',
+  'antigravity',
+  'qoder',
+]
 
 const o = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {})
 const s = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
@@ -78,10 +88,20 @@ export const labelPatch = (id: string, label: string): Json => ({ providers: { [
 
 export type Base = 'claude' | 'codex' | 'antigravity' | 'gemini'
 
-export const BASE_LABEL: Record<Base, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', gemini: 'Gemini CLI' }
+export const BASE_LABEL: Record<Base, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+  gemini: 'Gemini CLI',
+}
 
 /** The variable that points the CLI at its own config folder. */
-export const HOME_VAR: Record<Base, string> = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', antigravity: 'GEMINI_HOME', gemini: 'GEMINI_CLI_HOME' }
+export const HOME_VAR: Record<Base, string> = {
+  claude: 'CLAUDE_CONFIG_DIR',
+  codex: 'CODEX_HOME',
+  antigravity: 'GEMINI_HOME',
+  gemini: 'GEMINI_CLI_HOME',
+}
 
 export function defaultDir(base: Base, slug: string): string {
   switch (base) {
@@ -101,7 +121,8 @@ export function sameFolder(config: Json | null, base: Base, dir: string): string
   const want = dir.replace(/\/+$/, '')
   for (const [id, e] of Object.entries(o(o(config).providers))) {
     const entry = o(e)
-    if (entry.extends === base && s(o(entry.env)[HOME_VAR[base]])?.replace(/\/+$/, '') === want) return s(entry.label) ?? id
+    if (entry.extends === base && s(o(entry.env)[HOME_VAR[base]])?.replace(/\/+$/, '') === want)
+      return s(entry.label) ?? id
   }
   return null
 }
@@ -118,7 +139,15 @@ export function agyProblem(auth: AgyAuth, key: string, project: string): string 
   return null
 }
 
-export function agyPatch(id: string, label: string, dir: string, auth: AgyAuth, key: string, project: string, location: string): Json {
+export function agyPatch(
+  id: string,
+  label: string,
+  dir: string,
+  auth: AgyAuth,
+  key: string,
+  project: string,
+  location: string,
+): Json {
   const env: Json = { GEMINI_HOME: dir }
   if (auth === 'gemini-api-key' && key.trim()) env.GEMINI_API_KEY = key.trim()
   if (auth === 'agent-platform' && key.trim()) env.GOOGLE_API_KEY = key.trim()
@@ -153,10 +182,20 @@ export function absoluteDir(dir: string, home: string | null): string | null {
 }
 
 /** The new account's id and suggested folder, not colliding with any provider or folder in use. */
-export function accountIdAndDir(base: Base, name: string, taken: string[], config: Json | null, home: string | null): [string, string] {
+export function accountIdAndDir(
+  base: Base,
+  name: string,
+  taken: string[],
+  config: Json | null,
+  home: string | null,
+): [string, string] {
   const id = newId(name, base, taken)
   const used = Object.values(o(o(config).providers))
-    .map((e) => s(o(o(e).env)[HOME_VAR[base]])?.trim().replace(/\/+$/, ''))
+    .map((e) =>
+      s(o(o(e).env)[HOME_VAR[base]])
+        ?.trim()
+        .replace(/\/+$/, ''),
+    )
     .filter((d): d is string => !!d)
   const dirTaken = (candidate: string) => {
     const norm = candidate.replace(/\/+$/, '')
@@ -259,7 +298,8 @@ export function parseModels(text: string): [string, string][] {
 
 export function keyInstanceProblem(k: KeyInstance): string | null {
   if (!k.label.trim()) return 'Give it a name'
-  if (!(k.baseUrl.startsWith('https://') || k.baseUrl.startsWith('http://'))) return 'The endpoint is a URL starting with https://'
+  if (!(k.baseUrl.startsWith('https://') || k.baseUrl.startsWith('http://')))
+    return 'The endpoint is a URL starting with https://'
   if (!k.key.trim()) return 'Paste the API key'
   if (!k.models.length) return 'List at least one model'
   if (k.base === 'claude' && !k.claudeDir) return "Aries does not know that computer's home folder yet"
@@ -338,13 +378,21 @@ export function offeredModels(p: Provider, local?: LocalModel[] | null): Offered
         defaultLevel: m.defaultThinking ?? known?.defaultThinking,
       }
     })
-    for (const m of p.models) if (!['opus', 'sonnet', 'haiku', 'fable', 'default'].includes(m.id) && !list.some((o) => o.id === m.id)) list.push(service(m))
+    for (const m of p.models)
+      if (!['opus', 'sonnet', 'haiku', 'fable', 'default'].includes(m.id) && !list.some((o) => o.id === m.id))
+        list.push(service(m))
   } else list = p.models.map(service)
   return list.filter((m) => (p.id !== 'claude' || !m.id.includes('/')) && !forbiddenModel(m.id, m.name))
 }
 
 /** Favorites first (when grouped), then the order set, then as they came. */
-export function sortProviderModels<T>(items: T[], idOf: (t: T) => string, isFavorite: (id: string) => boolean, order: string[], groupFavorites: boolean): T[] {
+export function sortProviderModels<T>(
+  items: T[],
+  idOf: (t: T) => string,
+  isFavorite: (id: string) => boolean,
+  order: string[],
+  groupFavorites: boolean,
+): T[] {
   const rank = (id: string) => {
     const i = order.indexOf(id)
     return i < 0 ? Number.MAX_SAFE_INTEGER : i
@@ -360,7 +408,13 @@ export function sortProviderModels<T>(items: T[], idOf: (t: T) => string, isFavo
 }
 
 /** For Settings' list: favorites, then shown, then hidden, each in the order set. */
-export function groupProviderModels<T>(items: T[], idOf: (t: T) => string, isFavorite: (id: string) => boolean, isHidden: (id: string) => boolean, order: string[]): T[] {
+export function groupProviderModels<T>(
+  items: T[],
+  idOf: (t: T) => string,
+  isFavorite: (id: string) => boolean,
+  isHidden: (id: string) => boolean,
+  order: string[],
+): T[] {
   const rank = (id: string) => {
     const i = order.indexOf(id)
     return i < 0 ? Number.MAX_SAFE_INTEGER : i
@@ -377,13 +431,16 @@ export function groupProviderModels<T>(items: T[], idOf: (t: T) => string, isFav
 
 /** The version alone, out of what a CLI says (`2.1.321 (Claude Code)`, `codex-cli 0.163.0`). */
 export function versionOf(text: string): string | null {
-  return text.split(/[\s()v-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
+  return (
+    text.split(/[\s()v-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
+  )
 }
 
 export function newer(installed: string, latest: string): boolean {
   const a = installed.split('.').map((n) => Number.parseInt(n, 10) || 0)
   const b = latest.split('.').map((n) => Number.parseInt(n, 10) || 0)
-  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((b[i] ?? 0) !== (a[i] ?? 0)) return (b[i] ?? 0) > (a[i] ?? 0)
+  for (let i = 0; i < Math.max(a.length, b.length); i++)
+    if ((b[i] ?? 0) !== (a[i] ?? 0)) return (b[i] ?? 0) > (a[i] ?? 0)
   return false
 }
 

@@ -77,7 +77,10 @@ function listen(client: ServiceClient): void {
 function watch(cwd: string): () => void {
   if (watched === cwd) watchers++
   else {
-    if (watched) session()?.client.request('unsubscribe_checkout_diff_request', { subscriptionId: watched }).catch(() => {})
+    if (watched)
+      session()
+        ?.client.request('unsubscribe_checkout_diff_request', { subscriptionId: watched })
+        .catch(() => {})
     watched = cwd
     watchers = 1
     subscribe(cwd)
@@ -85,7 +88,9 @@ function watch(cwd: string): () => void {
   return () => {
     if (watched !== cwd || --watchers > 0) return
     watched = null
-    session()?.client.request('unsubscribe_checkout_diff_request', { subscriptionId: cwd }).catch(() => {})
+    session()
+      ?.client.request('unsubscribe_checkout_diff_request', { subscriptionId: cwd })
+      .catch(() => {})
   }
 }
 

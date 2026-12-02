@@ -65,7 +65,11 @@ const theme = EditorView.theme({
   },
   '.md-code-first': { borderTopLeftRadius: '8px', borderTopRightRadius: '8px', paddingTop: '8px !important' },
   '.md-code-last': { borderBottomLeftRadius: '8px', borderBottomRightRadius: '8px', paddingBottom: '8px !important' },
-  '.md-quote': { borderLeft: '2px solid var(--border)', paddingLeft: '12px !important', color: 'var(--muted-foreground)' },
+  '.md-quote': {
+    borderLeft: '2px solid var(--border)',
+    paddingLeft: '12px !important',
+    color: 'var(--muted-foreground)',
+  },
   '.md-inline-code': { backgroundColor: 'var(--muted)', borderRadius: '4px', padding: '1px 3px' },
   '.md-bullet': { color: 'var(--muted-foreground)', display: 'inline-block', width: '1.1em' },
   '.md-list-mark': { color: 'var(--muted-foreground)' },
@@ -113,7 +117,8 @@ function decorate(view: EditorView): DecorationSet {
   }
   const onCaret = (pos: number) => caretLines.has(state.doc.lineAt(pos).number)
   const ranges: Range<Decoration>[] = []
-  const lineClass = (pos: number, cls: string) => ranges.push(Decoration.line({ class: cls }).range(state.doc.lineAt(pos).from))
+  const lineClass = (pos: number, cls: string) =>
+    ranges.push(Decoration.line({ class: cls }).range(state.doc.lineAt(pos).from))
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(state).iterate({
       from,
@@ -149,7 +154,9 @@ function decorate(view: EditorView): DecorationSet {
           const first = state.doc.lineAt(node.from).number
           const last = state.doc.lineAt(Math.max(node.from, node.to - 1)).number
           for (let l = first; l <= last; l++) {
-            const cls = ['md-code-line', l === first && 'md-code-first', l === last && 'md-code-last'].filter(Boolean).join(' ')
+            const cls = ['md-code-line', l === first && 'md-code-first', l === last && 'md-code-last']
+              .filter(Boolean)
+              .join(' ')
             ranges.push(Decoration.line({ class: cls }).range(state.doc.line(l).from))
           }
           return
@@ -157,7 +164,8 @@ function decorate(view: EditorView): DecorationSet {
         if (name === 'Blockquote') {
           const first = state.doc.lineAt(node.from).number
           const last = state.doc.lineAt(Math.max(node.from, node.to - 1)).number
-          for (let l = first; l <= last; l++) ranges.push(Decoration.line({ class: 'md-quote' }).range(state.doc.line(l).from))
+          for (let l = first; l <= last; l++)
+            ranges.push(Decoration.line({ class: 'md-quote' }).range(state.doc.line(l).from))
           return
         }
         if (name === 'QuoteMark') {
@@ -168,7 +176,8 @@ function decorate(view: EditorView): DecorationSet {
         }
         if (name === 'ListMark') {
           const bullet = node.node.parent?.parent?.name === 'BulletList'
-          if (bullet && !onCaret(node.from)) ranges.push(Decoration.replace({ widget: new Bullet() }).range(node.from, node.to))
+          if (bullet && !onCaret(node.from))
+            ranges.push(Decoration.replace({ widget: new Bullet() }).range(node.from, node.to))
           else ranges.push(listMark.range(node.from, node.to))
           return
         }
@@ -188,7 +197,13 @@ const livePreview = ViewPlugin.fromClass(
       this.decorations = decorate(view)
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state))
+      if (
+        update.docChanged ||
+        update.selectionSet ||
+        update.focusChanged ||
+        update.viewportChanged ||
+        syntaxTree(update.startState) !== syntaxTree(update.state)
+      )
         this.decorations = decorate(update.view)
     }
   },
@@ -256,12 +271,16 @@ export function MarkdownEditor({
   // A change from outside (a template picked): shown, unless it is what is there.
   useEffect(() => {
     const v = view.current
-    if (v && v.state.doc.toString() !== value && !v.hasFocus) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } })
+    if (v && v.state.doc.toString() !== value && !v.hasFocus)
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } })
   }, [value])
   return (
     <div
       ref={host}
-      className={cn('flex w-full flex-col [&_.cm-editor]:flex-1 [&_.cm-editor]:min-h-[inherit] [&_.cm-editor]:max-h-[inherit]', className)}
+      className={cn(
+        'flex w-full flex-col [&_.cm-editor]:flex-1 [&_.cm-editor]:min-h-[inherit] [&_.cm-editor]:max-h-[inherit]',
+        className,
+      )}
       style={{ minHeight: least, maxHeight: most }}
       onMouseDown={(e) => {
         // A press below the last line puts the caret at the end, as a page does.

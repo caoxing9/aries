@@ -22,7 +22,12 @@ interface ComposerUi {
   shown: string | null
 }
 
-export const useComposerUi = create<ComposerUi>(() => ({ preview: null, dropping: false, dictating: false, shown: null }))
+export const useComposerUi = create<ComposerUi>(() => ({
+  preview: null,
+  dropping: false,
+  dictating: false,
+  shown: null,
+}))
 
 /** Every attachment made in this run, by id: a chip undone back finds its attachment here. */
 const kept = new Map<string, Attachment>()
@@ -37,10 +42,13 @@ export function syncFromDoc(key: string): void {
   const now = useConversation.getState().attachments[key] ?? []
   now.forEach((a) => kept.set(a.id, a))
   const byId = new Map(now.map((a) => [a.id, a]))
-  const next = [...now.filter((a) => !isChipped(a)), ...ids.flatMap((id) => {
-    const a = byId.get(id) ?? kept.get(id)
-    return a ? [a] : []
-  })]
+  const next = [
+    ...now.filter((a) => !isChipped(a)),
+    ...ids.flatMap((id) => {
+      const a = byId.get(id) ?? kept.get(id)
+      return a ? [a] : []
+    }),
+  ]
   if (next.length === now.length && next.every((a, i) => a === now[i])) return
   useConversation.setState((s) => ({ attachments: { ...s.attachments, [key]: next } }))
 }
@@ -61,11 +69,13 @@ useConversation.subscribe((s, prev) => {
     const gone = [...had].filter((id) => !nowIds.has(id) && inDoc.has(id))
     if (gone.length) edit(key, (st) => removeChipsSpec(st, (id) => gone.includes(id)))
     if (added.length) {
-      edit(key, (st) =>
-        insertChipsSpec(
-          st,
-          added.map((a) => ({ kind: 'attachment' as const, id: a.id, type: a.kind, name: a.name, mime: a.mime })),
-        ),
+      edit(
+        key,
+        (st) =>
+          insertChipsSpec(
+            st,
+            added.map((a) => ({ kind: 'attachment' as const, id: a.id, type: a.kind, name: a.name, mime: a.mime })),
+          ),
         useApp.getState().drafts[key] ?? '',
       )
       viewOf(key)?.focus()
@@ -88,7 +98,11 @@ export function onThisMac(): boolean {
 export function insertText(key: string, text: string): void {
   edit(key, (st) => {
     const sel = st.selection.main
-    return { changes: { from: sel.from, to: sel.to, insert: text }, selection: { anchor: sel.from + text.length }, scrollIntoView: true }
+    return {
+      changes: { from: sel.from, to: sel.to, insert: text },
+      selection: { anchor: sel.from + text.length },
+      scrollIntoView: true,
+    }
   })
 }
 
@@ -104,7 +118,8 @@ export function installWindowDrop(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
   let depth = 0
-  const set = (dropping: boolean) => useComposerUi.getState().dropping !== dropping && useComposerUi.setState({ dropping })
+  const set = (dropping: boolean) =>
+    useComposerUi.getState().dropping !== dropping && useComposerUi.setState({ dropping })
   window.addEventListener('dragenter', (e) => {
     if (!hasFiles(e)) return
     depth += 1

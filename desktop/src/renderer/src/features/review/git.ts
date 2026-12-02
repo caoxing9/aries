@@ -4,8 +4,10 @@
 
 type Json = Record<string, unknown>
 
-const str = (o: Json | undefined, k: string): string | undefined => (typeof o?.[k] === 'string' ? (o[k] as string) : undefined)
-const num = (o: Json | undefined, k: string): number | undefined => (typeof o?.[k] === 'number' ? (o[k] as number) : undefined)
+const str = (o: Json | undefined, k: string): string | undefined =>
+  typeof o?.[k] === 'string' ? (o[k] as string) : undefined
+const num = (o: Json | undefined, k: string): number | undefined =>
+  typeof o?.[k] === 'number' ? (o[k] as number) : undefined
 const obj = (o: Json | undefined, k: string): Json | undefined => {
   const x = o?.[k]
   return x && typeof x === 'object' && !Array.isArray(x) ? (x as Json) : undefined
@@ -65,7 +67,9 @@ export interface PullRequest {
 export function pullRequestOf(p: Json): PullRequest | null {
   const st = obj(p, 'status')
   if (!st) return null
-  const checks = (Array.isArray(st.checks) ? st.checks : Array.isArray(st.statusCheckRollup) ? st.statusCheckRollup : [])
+  const checks = (
+    Array.isArray(st.checks) ? st.checks : Array.isArray(st.statusCheckRollup) ? st.statusCheckRollup : []
+  )
     .map((c): Check | null => {
       const cj = c as Json
       const name = str(cj, 'name') ?? str(cj, 'context')
@@ -98,20 +102,26 @@ export function prTone(pr: PullRequest): PrTone {
   return pr.draft ? 'draft' : 'open'
 }
 
-export const prIsOpen = (pr: PullRequest | null | undefined): pr is PullRequest => !!pr && prTone(pr) !== 'merged' && prTone(pr) !== 'closed'
+export const prIsOpen = (pr: PullRequest | null | undefined): pr is PullRequest =>
+  !!pr && prTone(pr) !== 'merged' && prTone(pr) !== 'closed'
 
 export type CheckTone = 'pass' | 'fail' | 'pending' | 'skip'
 
 export function checkTone(status: string): CheckTone {
   const s = status.toLowerCase()
   if (['success', 'pass', 'passed', 'completed', 'neutral'].includes(s)) return 'pass'
-  if (['failure', 'fail', 'failed', 'error', 'timed_out', 'cancelled', 'action_required', 'startup_failure'].includes(s)) return 'fail'
+  if (
+    ['failure', 'fail', 'failed', 'error', 'timed_out', 'cancelled', 'action_required', 'startup_failure'].includes(s)
+  )
+    return 'fail'
   if (['skipped', 'skipping', 'stale'].includes(s)) return 'skip'
   return 'pending'
 }
 
 /** All the checks at once: failing if one fails, pending while one runs, else passing. */
-export function checksSummary(checks: Check[]): { tone: CheckTone; passed: number; failed: number; pending: number } | null {
+export function checksSummary(
+  checks: Check[],
+): { tone: CheckTone; passed: number; failed: number; pending: number } | null {
   if (!checks.length) return null
   let passed = 0
   let failed = 0

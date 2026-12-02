@@ -182,7 +182,6 @@ function load(): Settings {
   }
 }
 
-
 export const useSettings = create<Settings>(load)
 
 useSettings.subscribe((settings) => localStorage.setItem(KEY, JSON.stringify(settings)))

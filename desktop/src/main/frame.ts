@@ -65,7 +65,9 @@ function keepLog(): void {
     const l = level === 'ERROR' || level === 'WARN' ? level : 'INFO'
     appLog(l, typeof target === 'string' ? target : 'page', message.slice(0, 4000))
   })
-  app.on('render-process-gone', (_event, _contents, details) => appLog('ERROR', 'page', `the page went away: ${details.reason}`))
+  app.on('render-process-gone', (_event, _contents, details) =>
+    appLog('ERROR', 'page', `the page went away: ${details.reason}`),
+  )
   appLog('INFO', 'app', `Aries ${app.getVersion()} started${app.isPackaged ? '' : ' (development)'}`)
 }
 
@@ -121,7 +123,10 @@ export interface IssueReport {
 }
 
 /** Files the issue through the relay: its page on GitHub, or why not (`NotConfigured`, `BadRequest`, `RateLimited`, `Unreachable`). */
-export function fileIssue(report: IssueReport, url = process.env.ARIES_FEEDBACK_URL || FILER): Promise<{ ok: true; url: string } | { ok: false; reason: string }> {
+export function fileIssue(
+  report: IssueReport,
+  url = process.env.ARIES_FEEDBACK_URL || FILER,
+): Promise<{ ok: true; url: string } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
     let done = false
     const finish = (result: { ok: true; url: string } | { ok: false; reason: string }) => {
@@ -142,7 +147,8 @@ export function fileIssue(report: IssueReport, url = process.env.ARIES_FEEDBACK_
       resolve({ ok: false, reason: 'Unreachable' })
       return
     }
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'report', title: report.title, body: report.body, label: report.label }))
+    ws.onopen = () =>
+      ws.send(JSON.stringify({ type: 'report', title: report.title, body: report.body, label: report.label }))
     ws.onmessage = (event) => {
       if (typeof event.data !== 'string') return
       try {
@@ -166,7 +172,8 @@ export function setUpFrame(): void {
     keepAwake(value === 'on' ? { display: false } : value === 'display' ? { display: true } : null)
   })
   ipcMain.handle('feedback:file', (_event, report: IssueReport) => {
-    if (!report || typeof report.title !== 'string' || typeof report.body !== 'string') return { ok: false, reason: 'BadRequest' }
+    if (!report || typeof report.title !== 'string' || typeof report.body !== 'string')
+      return { ok: false, reason: 'BadRequest' }
     return fileIssue({ title: report.title, body: report.body, label: String(report.label ?? '') })
   })
   ipcMain.on('app:quit', () => app.quit())

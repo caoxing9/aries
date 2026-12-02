@@ -143,7 +143,13 @@ function NotificationsSection() {
         value={push.on}
         onChange={(on) => setPush({ on })}
       />
-      <SwitchRow title={t('Hide content')} hint={t('Notifications say only that something needs you, not what')} value={push.hide} onChange={(hide) => setPush({ hide })} disabled={off} />
+      <SwitchRow
+        title={t('Hide content')}
+        hint={t('Notifications say only that something needs you, not what')}
+        value={push.hide}
+        onChange={(hide) => setPush({ hide })}
+        disabled={off}
+      />
       <SwitchRow
         title={t('Turn finished')}
         hint={t('An agent finished its turn while you were away from the computer')}
@@ -165,7 +171,13 @@ function NotificationsSection() {
         onChange={(on) => setPushEvent('attention', on)}
         disabled={off}
       />
-      <SwitchRow title={t('Plan limits')} hint={t("A plan's limit passes 80% and 95%")} value={push.events.usage} onChange={(on) => setPushEvent('usage', on)} disabled={off} />
+      <SwitchRow
+        title={t('Plan limits')}
+        hint={t("A plan's limit passes 80% and 95%")}
+        value={push.events.usage}
+        onChange={(on) => setPushEvent('usage', on)}
+        disabled={off}
+      />
     </Section>
   )
 }
@@ -189,12 +201,23 @@ function StorageSection() {
   }
   return (
     <Section title={t('Storage')}>
-      <Row title={t('Sent pictures')} hint={!pictures?.count ? t('Nothing kept yet') : tf('{} messages · {} on this device', pictures.count, fileSize(pictures.bytes))}>
+      <Row
+        title={t('Sent pictures')}
+        hint={
+          !pictures?.count
+            ? t('Nothing kept yet')
+            : tf('{} messages · {} on this device', pictures.count, fileSize(pictures.bytes))
+        }
+      >
         <RowButton label={t('Clear')} onPress={clear(clearSentPictures)} />
       </Row>
       <Row
         title={t('Offline copies')}
-        hint={!copies?.bytes ? t('Nothing kept yet') : tf('Lists and recent conversations, shown before the computer answers · {}', fileSize(copies.bytes))}
+        hint={
+          !copies?.bytes
+            ? t('Nothing kept yet')
+            : tf('Lists and recent conversations, shown before the computer answers · {}', fileSize(copies.bytes))
+        }
       >
         <RowButton label={t('Clear')} onPress={clear(clearCache)} />
       </Row>
@@ -219,7 +242,8 @@ function ComputerSection() {
         ? t('Connecting…')
         : `${t('Offline')} · ${conn.error}`
   const rename = () => {
-    if (Platform.OS === 'ios') Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
+    if (Platform.OS === 'ios')
+      Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
     else notify('Renaming is not available on Android yet')
   }
   const forget = () =>

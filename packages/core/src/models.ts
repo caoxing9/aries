@@ -19,15 +19,24 @@ export function modelLabel(provider: Provider | undefined, model: string | undef
 
 /** The thinking levels of `model` (its provider's default model's when none). */
 export function thinkingOptions(provider: Provider | undefined, model: string | undefined): Opt[] {
-  const m = (model && provider?.models.find((x) => x.id === model)) || provider?.models.find((x) => x.isDefault) || provider?.models[0]
+  const m =
+    (model && provider?.models.find((x) => x.id === model)) ||
+    provider?.models.find((x) => x.isDefault) ||
+    provider?.models[0]
   return m?.thinking ?? []
 }
 
 /** The modes an agent can be in: its own list, else its provider's. */
-export const modesOf = (agent: Agent, provider: Provider | undefined): Opt[] => (agent.modes.length ? agent.modes : (provider?.modes ?? []))
+export const modesOf = (agent: Agent, provider: Provider | undefined): Opt[] =>
+  agent.modes.length ? agent.modes : (provider?.modes ?? [])
 
 /** What a new agent on `provider` starts with: its default model, that model's level, its default mode. */
-export function defaultsFor(provider: Provider | undefined): { provider: string; model?: string; thinkingId?: string; modeId?: string } {
+export function defaultsFor(provider: Provider | undefined): {
+  provider: string
+  model?: string
+  thinkingId?: string
+  modeId?: string
+} {
   if (!provider) return { provider: '' }
   const model = provider.models.find((m) => m.isDefault) ?? provider.models[0]
   return {

@@ -40,7 +40,12 @@ export function TitledPage({
 }
 
 export function SectionCard({ className, ...props }: ComponentProps<'div'>) {
-  return <div className={cn('overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm', className)} {...props} />
+  return (
+    <div
+      className={cn('overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm', className)}
+      {...props}
+    />
+  )
 }
 
 export function SectionLabel({ children, className }: { children: ReactNode; className?: string }) {
@@ -51,7 +56,8 @@ export type Tone = 'success' | 'warning' | 'danger' | 'muted' | 'accent'
 
 /** A badge in a tone: an error destructive, a quiet word secondary, a warning outlined, the rest the primary. */
 export function ToneBadge({ tone, children, className }: { tone: Tone; children: ReactNode; className?: string }) {
-  const variant = tone === 'danger' ? 'destructive' : tone === 'muted' ? 'secondary' : tone === 'warning' ? 'outline' : 'default'
+  const variant =
+    tone === 'danger' ? 'destructive' : tone === 'muted' ? 'secondary' : tone === 'warning' ? 'outline' : 'default'
   return (
     <Badge variant={variant} className={cn('h-5 px-2 text-[11.5px]', className)}>
       {children}
@@ -61,4 +67,12 @@ export function ToneBadge({ tone, children, className }: { tone: Tone; children:
 
 /** Text in a tone. */
 export const toneText = (tone: Tone): string =>
-  tone === 'danger' ? 'text-destructive' : tone === 'warning' ? 'text-warning' : tone === 'success' ? 'text-success' : tone === 'accent' ? 'text-primary' : 'text-muted-foreground'
+  tone === 'danger'
+    ? 'text-destructive'
+    : tone === 'warning'
+      ? 'text-warning'
+      : tone === 'success'
+        ? 'text-success'
+        : tone === 'accent'
+          ? 'text-primary'
+          : 'text-muted-foreground'

@@ -74,7 +74,8 @@ export const useSettings = create<SettingsState>(() => ({ ...DEFAULTS, ready: fa
 /** The settings now (outside React). */
 export const settings = (): Settings => useSettings.getState()
 
-const oneOf = <T extends string>(v: unknown, choices: readonly T[], fallback: T): T => (choices.includes(v as T) ? (v as T) : fallback)
+const oneOf = <T extends string>(v: unknown, choices: readonly T[], fallback: T): T =>
+  choices.includes(v as T) ? (v as T) : fallback
 const bool = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean' ? v : fallback)
 const clampSize = (n: number): number => Math.min(MAX_TEXT_SIZE, Math.max(MIN_TEXT_SIZE, Math.round(n)))
 
@@ -117,7 +118,9 @@ function apply(s: Settings): void {
 
 function save(): void {
   const { ready: _ready, ...s } = useSettings.getState()
-  SecureStore.setItemAsync(KEY, JSON.stringify(s)).catch((error: Error) => console.warn('Could not keep the settings', error.message))
+  SecureStore.setItemAsync(KEY, JSON.stringify(s)).catch((error: Error) =>
+    console.warn('Could not keep the settings', error.message),
+  )
 }
 
 let loading: Promise<void> | null = null

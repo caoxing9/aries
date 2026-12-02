@@ -25,7 +25,15 @@ export function AgentPickers({ agent }: { agent: Agent }) {
 }
 
 /** The choices for an agent not started yet: its agent and model (one picker), reasoning, features and mode. */
-export function DraftPickers({ value, onChange, cwd }: { value: NewAgentChoice; onChange: (value: NewAgentChoice) => void; cwd?: string }) {
+export function DraftPickers({
+  value,
+  onChange,
+  cwd,
+}: {
+  value: NewAgentChoice
+  onChange: (value: NewAgentChoice) => void
+  cwd?: string
+}) {
   const providers = useApp((s) => s.providers)
   const features = useDraftFeatureList(value, cwd)
   const target = draftTarget(value, onChange, providers, features)
@@ -48,7 +56,8 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
   const dp = d && usable.find((p) => p.id === d.provider)
   const dm = dp ? offeredModels(dp, localModels(dp.id)).find((m) => m.id === d!.model) : undefined
   if (d && dp && dm) {
-    const thinking = d.thinking && dm.levels.some(([id]) => id === d.thinking) ? d.thinking : (dm.defaultLevel ?? dm.levels[0]?.[0])
+    const thinking =
+      d.thinking && dm.levels.some(([id]) => id === d.thinking) ? d.thinking : (dm.defaultLevel ?? dm.levels[0]?.[0])
     return { provider: dp.id, model: dm.id, thinkingId: thinking, modeId: dp.defaultMode }
   }
   if (last && usable.some((p) => p.id === last.provider)) return ownAgent(usable, last)
@@ -61,11 +70,17 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
  * goes back to that agent, with its defaults.
  */
 export function ownAgent(usable: Provider[], choice: NewAgentChoice): NewAgentChoice {
-  const offers = (p: Provider) => !!choice.model && offeredModels(p, localModels(p.id)).some((m) => m.id === choice.model)
+  const offers = (p: Provider) =>
+    !!choice.model && offeredModels(p, localModels(p.id)).some((m) => m.id === choice.model)
   const own = usable.find((p) => p.id === choice.provider)
   if (!own || !choice.model || offers(own)) return choice
   const other = usable.find((p) => p.id !== own.id && offers(p))
   if (!other) return choice
   const m = offeredModels(other, localModels(other.id)).find((x) => x.id === choice.model)!
-  return { provider: other.id, model: m.id, thinkingId: m.defaultLevel ?? m.levels[0]?.[0], modeId: other.defaultMode ?? other.modes[0]?.id }
+  return {
+    provider: other.id,
+    model: m.id,
+    thinkingId: m.defaultLevel ?? m.levels[0]?.[0],
+    modeId: other.defaultMode ?? other.modes[0]?.id,
+  }
 }

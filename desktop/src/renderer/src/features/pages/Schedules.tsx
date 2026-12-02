@@ -33,7 +33,13 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { isZh, t, tf, useZh } from '@/i18n'
 import { agentOf, folderName } from '@aries/core/model'
 import { registerCommands, registerPage } from '@/lib/registry'
@@ -41,11 +47,31 @@ import { cn } from '@/lib/utils'
 import { client, failed, type NewAgentChoice, notify, onConnected, showPage, useApp } from '@/store/app'
 import { DraftPickers, initialChoice } from '../agent/pickers'
 import { ParamRows } from './AutomationParams'
-import { cadenceJson, daily, dayName, describe, every, formatTime, localZone, parseTime, picked, weekly } from './cadence'
+import {
+  cadenceJson,
+  daily,
+  dayName,
+  describe,
+  every,
+  formatTime,
+  localZone,
+  parseTime,
+  picked,
+  weekly,
+} from './cadence'
 import { openFromHistory } from './History'
 import { MarkdownEditor } from './MarkdownEditor'
 import { takeHandedAutomation, useHandedAutomation } from './Plugins'
-import { type Plugin, type PluginParam, paramKey, pluginOf, runOf, type Schedule, type ScheduleRun, scheduleOf } from './records'
+import {
+  type Plugin,
+  type PluginParam,
+  paramKey,
+  pluginOf,
+  runOf,
+  type Schedule,
+  type ScheduleRun,
+  scheduleOf,
+} from './records'
 import { Badge, Input, Segmented, Spinner, Switch } from '@/components/blocks'
 
 type Json = Record<string, unknown>
@@ -57,7 +83,8 @@ type Json = Record<string, unknown>
 type Starts = { kind: 'time' } | { kind: 'event'; integration: string; trigger: string }
 
 const sameStarts = (a: Starts, b: Starts): boolean =>
-  a.kind === b.kind && (a.kind === 'time' || (b.kind === 'event' && a.integration === b.integration && a.trigger === b.trigger))
+  a.kind === b.kind &&
+  (a.kind === 'time' || (b.kind === 'event' && a.integration === b.integration && a.trigger === b.trigger))
 
 /** An automation to begin from: filled in, and all of it to change. */
 interface Template {
@@ -80,7 +107,16 @@ interface Template {
   command?: string
 }
 
-const SCRATCH: Template = { title: '', about: '', prompt: '', starts: { kind: 'time' }, cadence: '', when: '', review: false, said: [] }
+const SCRATCH: Template = {
+  title: '',
+  about: '',
+  prompt: '',
+  starts: { kind: 'time' },
+  cadence: '',
+  when: '',
+  review: false,
+  said: [],
+}
 
 /** A command tried from the editor: on its way, or how it went. */
 type Trial = null | 'running' | { ok: boolean; output: string; tookMs: number }
@@ -98,13 +134,21 @@ interface SchedulesState {
   trial: Trial
 }
 
-const useSchedules = create<SchedulesState>(() => ({ list: null, runs: {}, plugins: [], pane: { kind: 'gallery' }, trial: null }))
+const useSchedules = create<SchedulesState>(() => ({
+  list: null,
+  runs: {},
+  plugins: [],
+  pane: { kind: 'gallery' },
+  trial: null,
+}))
 const set = useSchedules.setState
 
 export async function loadSchedules(): Promise<void> {
   try {
     const payload = await client.request('schedule/list')
-    const list = (Array.isArray(payload.schedules) ? payload.schedules : []).map(scheduleOf).filter((s): s is Schedule => !!s)
+    const list = (Array.isArray(payload.schedules) ? payload.schedules : [])
+      .map(scheduleOf)
+      .filter((s): s is Schedule => !!s)
     set({ list, error: undefined })
   } catch (error) {
     set({ error: (error as Error).message })
@@ -114,7 +158,9 @@ export async function loadSchedules(): Promise<void> {
 async function loadPlugins(): Promise<void> {
   try {
     const payload = await client.request('plugin/list')
-    set({ plugins: (Array.isArray(payload.plugins) ? payload.plugins : []).map(pluginOf).filter((p): p is Plugin => !!p) })
+    set({
+      plugins: (Array.isArray(payload.plugins) ? payload.plugins : []).map(pluginOf).filter((p): p is Plugin => !!p),
+    })
   } catch {
     // Without them the triggers are named by their ids.
   }
@@ -138,7 +184,9 @@ async function loadRuns(id: string): Promise<void> {
 async function scheduleOp(id: string, op: 'pause' | 'resume' | 'run-once' | 'delete'): Promise<void> {
   // Shown at once; the list says again what it is.
   if (op === 'pause' || op === 'resume')
-    set((s) => ({ list: s.list?.map((x) => (x.id === id ? { ...x, status: op === 'pause' ? 'paused' : 'active' } : x)) ?? null }))
+    set((s) => ({
+      list: s.list?.map((x) => (x.id === id ? { ...x, status: op === 'pause' ? 'paused' : 'active' } : x)) ?? null,
+    }))
   try {
     await client.request(`schedule/${op}`, { scheduleId: id }, op === 'run-once' ? 60_000 : 30_000)
     if (op === 'run-once') setTimeout(() => void loadRuns(id), 800)
@@ -154,7 +202,13 @@ async function tryCommand(command: string, cwd: string): Promise<void> {
   set({ trial: 'running' })
   try {
     const p = await client.request('automation/try', { command: command.trim(), cwd }, 11 * 60_000)
-    set({ trial: { ok: p.ok === true, output: typeof p.output === 'string' ? p.output : '', tookMs: typeof p.tookMs === 'number' ? p.tookMs : 0 } })
+    set({
+      trial: {
+        ok: p.ok === true,
+        output: typeof p.output === 'string' ? p.output : '',
+        tookMs: typeof p.tookMs === 'number' ? p.tookMs : 0,
+      },
+    })
   } catch (error) {
     set({ trial: { ok: false, output: (error as Error).message, tookMs: 0 } })
   }
@@ -176,7 +230,8 @@ export function openHandedAutomation(v: unknown): void {
       .filter((e): e is [string, string] => typeof e[1] === 'string')
       .map(([name, value]) => [`${under}/${name}`, value])
   const cadence = o(o(v).cadence)
-  const limit = typeof o(v).dailyLimit === 'number' && (o(v).dailyLimit as number) > 0 ? (o(v).dailyLimit as number) : undefined
+  const limit =
+    typeof o(v).dailyLimit === 'number' && (o(v).dailyLimit as number) > 0 ? (o(v).dailyLimit as number) : undefined
   set({
     pane: {
       kind: 'new',
@@ -186,8 +241,15 @@ export function openHandedAutomation(v: unknown): void {
         about: '',
         prompt: s('prompt'),
         command: s('command') || undefined,
-        starts: s('integration') ? { kind: 'event', integration: s('integration'), trigger: s('trigger') } : { kind: 'time' },
-        cadence: cadence.type === 'every' ? `every:${cadence.everyMs ?? 0}` : typeof cadence.expression === 'string' ? cadence.expression : '',
+        starts: s('integration')
+          ? { kind: 'event', integration: s('integration'), trigger: s('trigger') }
+          : { kind: 'time' },
+        cadence:
+          cadence.type === 'every'
+            ? `every:${cadence.everyMs ?? 0}`
+            : typeof cadence.expression === 'string'
+              ? cadence.expression
+              : '',
         when: '',
         review: false,
         madeOf: s('plugin') ? [s('plugin'), s('template')] : undefined,
@@ -206,7 +268,13 @@ export function openHandedAutomation(v: unknown): void {
 function templates(plugins: Plugin[]): Template[] {
   const zh = isZh()
   const pick = (words: [string, string]) => (zh ? words[1] : words[0])
-  const timed = (title: [string, string], about: [string, string], prompt: [string, string], cron: string, review: boolean): Template => ({
+  const timed = (
+    title: [string, string],
+    about: [string, string],
+    prompt: [string, string],
+    cron: string,
+    review: boolean,
+  ): Template => ({
     title: pick(title),
     about: pick(about),
     prompt: pick(prompt),
@@ -230,7 +298,9 @@ function templates(plugins: Plugin[]): Template[] {
         title: automation.name,
         about: automation.description,
         prompt: automation.prompt,
-        starts: automation.integration ? { kind: 'event', integration: automation.integration, trigger: automation.trigger } : { kind: 'time' },
+        starts: automation.integration
+          ? { kind: 'event', integration: automation.integration, trigger: automation.trigger }
+          : { kind: 'time' },
         cadence: trigger && trigger.everyMs >= 60_000 ? `every:${trigger.everyMs}` : '',
         when: needs.length ? `${startsOn} · ${tf('Needs {}', needs.join(zh ? '、' : ', '))}` : startsOn,
         review: automation.category === 'review',
@@ -242,7 +312,10 @@ function templates(plugins: Plugin[]): Template[] {
   list.push(
     timed(
       ['Find bugs in recent commits', '找出最近提交里的 bug'],
-      ['Reads what was committed since the last working day and reports what would break', '读上一个工作日以来的提交，报告会出问题的地方'],
+      [
+        'Reads what was committed since the last working day and reports what would break',
+        '读上一个工作日以来的提交，报告会出问题的地方',
+      ],
       [
         'Read the commits on the default branch since the last working day (`git log --since`), and look for bugs that would break things: wrong logic, data loss, security holes, missed edge cases. For each, say the file and line, why it is wrong, and how to fix it. Do not change any files. If nothing is wrong, say so in one line.',
         '读默认分支上自上一个工作日以来的提交（`git log --since`），找会出问题的 bug：逻辑错误、数据丢失、安全漏洞、漏掉的边界情况。每个问题写清文件和行号、为什么错、怎么改。不要修改任何文件。没有问题就用一句话说明。',
@@ -252,7 +325,10 @@ function templates(plugins: Plugin[]): Template[] {
     ),
     timed(
       ['Add tests for risky changes', '给有风险的改动补测试'],
-      ['Finds recent logic without tests and writes them on a branch of its own', '找出最近没有测试覆盖的逻辑，在单独的分支上补上'],
+      [
+        'Finds recent logic without tests and writes them on a branch of its own',
+        '找出最近没有测试覆盖的逻辑，在单独的分支上补上',
+      ],
       [
         'Look at the changes of the last few days and find logic that matters and has no test. Write focused tests for the riskiest of it, run them, and leave them on a new branch with a summary of what each covers. Do not change the code under test.',
         '看最近几天的改动，找出重要但没有测试的逻辑。给风险最高的部分写针对性的测试并运行，放在一个新分支上，附上每个测试覆盖了什么。不要改被测试的代码。',
@@ -297,7 +373,9 @@ function templates(plugins: Plugin[]): Template[] {
 /** The mark of a trigger or a template: its glyph on a soft square. */
 function GlyphTile({ children }: { children: ReactNode }) {
   return (
-    <span className="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-foreground/6 text-muted-foreground [&_svg]:size-4">{children}</span>
+    <span className="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-foreground/6 text-muted-foreground [&_svg]:size-4">
+      {children}
+    </span>
   )
 }
 
@@ -332,7 +410,9 @@ function Gallery() {
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-[820px] flex-col gap-4 px-6 pt-6 pb-16">
         <h1 className="text-[24px] leading-tight font-semibold tracking-tight">{t('New automation')}</h1>
-        <p className="text-[14px] text-muted-foreground">{t('Begin from one of these, or from nothing. All of it can be changed')}</p>
+        <p className="text-[14px] text-muted-foreground">
+          {t('Begin from one of these, or from nothing. All of it can be changed')}
+        </p>
         <Seg<Kind>
           value={kind}
           onChange={setKind}
@@ -389,7 +469,21 @@ function Gallery() {
   )
 }
 
-function TemplateCard({ icon, title, about, when, event, onClick }: { icon: ReactNode; title: string; about: string; when?: string; event?: boolean; onClick: () => void }) {
+function TemplateCard({
+  icon,
+  title,
+  about,
+  when,
+  event,
+  onClick,
+}: {
+  icon: ReactNode
+  title: string
+  about: string
+  when?: string
+  event?: boolean
+  onClick: () => void
+}) {
   return (
     <button
       type="button"
@@ -407,7 +501,11 @@ function TemplateCard({ icon, title, about, when, event, onClick }: { icon: Reac
       <span className="flex-1" />
       {when && (
         <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-          {event ? <Zap className="size-3 text-muted-foreground/70" /> : <CalendarClock className="size-3 text-muted-foreground/70" />}
+          {event ? (
+            <Zap className="size-3 text-muted-foreground/70" />
+          ) : (
+            <CalendarClock className="size-3 text-muted-foreground/70" />
+          )}
           <span className="truncate">{when}</span>
         </span>
       )}
@@ -421,7 +519,9 @@ function TemplateCard({ icon, title, about, when, event, onClick }: { icon: Reac
 /** What starts `s`, in a few words. */
 function startsWords(s: Schedule, plugins: Plugin[]): string {
   if (s.integration) {
-    const label = plugins.find((p) => p.id === s.integration)?.triggers.find((x) => !s.trigger || x.id === s.trigger)?.label
+    const label = plugins
+      .find((p) => p.id === s.integration)
+      ?.triggers.find((x) => !s.trigger || x.id === s.trigger)?.label
     return label ?? s.integration
   }
   if (s.probe) return t('When a script finds something')
@@ -437,7 +537,12 @@ function projectName(path: string): string {
 /** What a conversation of `s` runs on: its model, else its provider by name; in full, the provider, the model and the access mode. */
 function runsOnWords(s: Schedule, full: boolean): string {
   const provider = s.provider ? s.provider.charAt(0).toUpperCase() + s.provider.slice(1) : ''
-  const model = s.model ? (useApp.getState().providers.find((p) => p.id === s.provider)?.models.find((m) => m.id === s.model)?.label ?? s.model) : ''
+  const model = s.model
+    ? (useApp
+        .getState()
+        .providers.find((p) => p.id === s.provider)
+        ?.models.find((m) => m.id === s.model)?.label ?? s.model)
+    : ''
   if (!full) return model || provider
   return [provider, model, s.mode].filter(Boolean).join(' · ')
 }
@@ -476,14 +581,28 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const plugins = useSchedules((s) => s.plugins)
   const trial = useSchedules((s) => s.trial)
   const live = useSchedules((s) => (existing ? s.list?.find((x) => x.id === existing.id) : undefined)) ?? existing
-  const projectList = useMemo(() => Object.values(projects).filter((p) => p.rootPath).sort((a, b) => a.name.localeCompare(b.name)), [projects])
+  const projectList = useMemo(
+    () =>
+      Object.values(projects)
+        .filter((p) => p.rootPath)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [projects],
+  )
 
   const isEdit = !!existing
   // The plugin's automation it was made from: that stays what it is for as long as the automation is.
-  const madeOf: [string, string] | undefined = existing ? (existing.plugin ? [existing.plugin, existing.template] : undefined) : template.madeOf
+  const madeOf: [string, string] | undefined = existing
+    ? existing.plugin
+      ? [existing.plugin, existing.template]
+      : undefined
+    : template.madeOf
   // One that messages an agent it already has: no folder to pick.
   const noFolder = !!existing && !existing.cwd
-  const expressionWas = existing ? (existing.timed && existing.expression ? existing.expression : template.cadence || undefined) : template.cadence || undefined
+  const expressionWas = existing
+    ? existing.timed && existing.expression
+      ? existing.expression
+      : template.cadence || undefined
+    : template.cadence || undefined
   const was = expressionWas ? picked(expressionWas) : undefined
 
   const [name, setName] = useState(existing ? existing.givenName : template.title)
@@ -491,7 +610,11 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const [path, setPath] = useState(existing?.cwd || projectList[0]?.rootPath || '')
   const [worktree, setWorktree] = useState(existing?.worktree ?? false)
   const [starts, setStarts] = useState<Starts>(
-    existing ? (existing.integration ? { kind: 'event', integration: existing.integration, trigger: existing.trigger } : { kind: 'time' }) : template.starts,
+    existing
+      ? existing.integration
+        ? { kind: 'event', integration: existing.integration, trigger: existing.trigger }
+        : { kind: 'time' }
+      : template.starts,
   )
   // Scripts of its own are not the editor's to write; one made elsewhere keeps what it has through an edit here.
   const probe = existing?.probe ?? ''
@@ -503,7 +626,9 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const [repicking, setRepicking] = useState(false)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [limit, setLimit] = useState(String(existing?.dailyLimit ?? template.limit ?? ''))
-  const [repeat, setRepeat] = useState<Repeat>(was?.kind === 'every' ? 'every' : was?.kind === 'weekly' ? 'weekly' : was?.kind === 'custom' ? 'custom' : 'daily')
+  const [repeat, setRepeat] = useState<Repeat>(
+    was?.kind === 'every' ? 'every' : was?.kind === 'weekly' ? 'weekly' : was?.kind === 'custom' ? 'custom' : 'daily',
+  )
   // Every `count` of a unit: 1 a minute, 60 an hour, 1440 a day.
   const [count, setCount] = useState(was?.kind === 'every' ? String(was.count) : '1')
   const [unit, setUnit] = useState<1 | 60 | 1440>(was?.kind === 'every' ? was.unit : 60)
@@ -515,7 +640,10 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const [drafts, setDrafts] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       existing
-        ? [...existing.triggerOptions.map(([n, v]) => [`trigger/${n}`, v]), ...existing.options.map(([n, v]) => [`automation/${n}`, v])]
+        ? [
+            ...existing.triggerOptions.map(([n, v]) => [`trigger/${n}`, v]),
+            ...existing.options.map(([n, v]) => [`automation/${n}`, v]),
+          ]
         : template.said,
     ),
   )
@@ -562,9 +690,15 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     const trigger = starts.kind === 'event' ? starts.trigger : ''
     const [plugin, tpl] = madeOf ?? ['', '']
     // What it says for what each asks: as it stands in the editor, said or left as the manifest gives it.
-    const stands = (params: PluginParam[]) => Object.fromEntries(params.map((p) => [p.name, drafts[paramKey(p)] ?? p.value]))
-    const triggerParams = plugins.find((p) => p.kind === 'integration' && p.id === integration)?.triggers.find((x) => !trigger || x.id === trigger)?.params ?? []
-    const automationParams = plugins.find((p) => p.kind === 'plugin' && p.id === plugin)?.automations.find((x) => !tpl || x.id === tpl)?.params ?? []
+    const stands = (params: PluginParam[]) =>
+      Object.fromEntries(params.map((p) => [p.name, drafts[paramKey(p)] ?? p.value]))
+    const triggerParams =
+      plugins
+        .find((p) => p.kind === 'integration' && p.id === integration)
+        ?.triggers.find((x) => !trigger || x.id === trigger)?.params ?? []
+    const automationParams =
+      plugins.find((p) => p.kind === 'plugin' && p.id === plugin)?.automations.find((x) => !tpl || x.id === tpl)
+        ?.params ?? []
     const scripted = !integration && !plugin
     const cmd = commanding ? command.trim() : ''
     const dailyLimit = Number(limit.trim()) > 0 && Number.isInteger(Number(limit.trim())) ? Number(limit.trim()) : null
@@ -591,13 +725,24 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           dailyLimit,
         }
         // Only a schedule that starts an agent has a folder to change.
-        if (!noFolder && path) msg.newAgentConfig = { cwd: path, isolation: !commanding && worktree ? 'worktree' : 'local' }
+        if (!noFolder && path)
+          msg.newAgentConfig = { cwd: path, isolation: !commanding && worktree ? 'worktree' : 'local' }
         // What it runs on, when that was picked again: the rest of how it was made stays.
-        if (repicking) msg.newAgentConfig = { ...(msg.newAgentConfig as Json | undefined), provider, model: choice.model ?? null, modeId: mode ?? null }
+        if (repicking)
+          msg.newAgentConfig = {
+            ...(msg.newAgentConfig as Json | undefined),
+            provider,
+            model: choice.model ?? null,
+            modeId: mode ?? null,
+          }
         await client.request('schedule/update', msg)
         notify(t('Saved'))
       } else {
-        const config: Json = { provider, cwd: noFolder ? '' : path, isolation: !commanding && worktree ? 'worktree' : 'local' }
+        const config: Json = {
+          provider,
+          cwd: noFolder ? '' : path,
+          isolation: !commanding && worktree ? 'worktree' : 'local',
+        }
         if (choice.model) config.model = choice.model
         if (mode) config.modeId = mode
         if (choice.thinkingId) config.thinkingOptionId = choice.thinkingId
@@ -620,7 +765,11 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           if (value.trim()) msg[key] = value.trim()
         const payload = await client.request('schedule/create', msg)
         const made = scheduleOf(payload.schedule)
-        if (made) set((s) => ({ list: [...(s.list ?? []).filter((x) => x.id !== made.id), made], pane: { kind: 'edit', id: made.id } }))
+        if (made)
+          set((s) => ({
+            list: [...(s.list ?? []).filter((x) => x.id !== made.id), made],
+            pane: { kind: 'edit', id: made.id },
+          }))
       }
       void loadSchedules()
     } catch (error) {
@@ -669,7 +818,11 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           {existing && (
             <>
               <label className="flex items-center gap-2">
-                <Switch checked={active} onCheckedChange={(on) => void scheduleOp(existing.id, on ? 'resume' : 'pause')} aria-label={t('Active')} />
+                <Switch
+                  checked={active}
+                  onCheckedChange={(on) => void scheduleOp(existing.id, on ? 'resume' : 'pause')}
+                  aria-label={t('Active')}
+                />
                 <span className="text-[13px] text-muted-foreground">{active ? t('Active') : t('Paused')}</span>
               </label>
               {rule}
@@ -735,7 +888,9 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             </>
           )}
         </div>
-        {live?.probeError && <p className="text-[13px] text-destructive">{`${t('Probe failed: ')}${live.probeError}`}</p>}
+        {live?.probeError && (
+          <p className="text-[13px] text-destructive">{`${t('Probe failed: ')}${live.probeError}`}</p>
+        )}
         {isEdit && (
           <div className="flex gap-5 pt-2" role="tablist">
             {[
@@ -765,7 +920,15 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
 
   // ------------------------------------------------------------ what starts it
   type Option = { starts: Starts; glyph: ReactNode; title: string; about: string; picked: () => void }
-  const options: Option[] = [{ starts: { kind: 'time' }, glyph: <CalendarClock />, title: t('On time'), about: t('At the times you set below'), picked: () => {} }]
+  const options: Option[] = [
+    {
+      starts: { kind: 'time' },
+      glyph: <CalendarClock />,
+      title: t('On time'),
+      about: t('At the times you set below'),
+      picked: () => {},
+    },
+  ]
   // Of those turned on: one turned off starts nothing.
   for (const plugin of plugins.filter((p) => p.kind === 'integration' && !p.error && p.enabled)) {
     for (const trigger of plugin.triggers) {
@@ -838,15 +1001,19 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   )
   // What it counts on, when that is not ready yet: the integration behind the trigger picked, then those its plugin names.
   const unready = (() => {
-    const behindTrigger = starts.kind === 'event' ? plugins.find((p) => p.kind === 'integration' && p.id === starts.integration) : undefined
+    const behindTrigger =
+      starts.kind === 'event' ? plugins.find((p) => p.kind === 'integration' && p.id === starts.integration) : undefined
     if (behindTrigger) {
-      const ready = behindTrigger.params.every((p) => p.filled || p.optional) && (!behindTrigger.setup || !!behindTrigger.account)
-      if (!behindTrigger.enabled) return tf('“{}” is turned off under Integrations: this starts nothing until it is on again', behindTrigger.name)
+      const ready =
+        behindTrigger.params.every((p) => p.filled || p.optional) && (!behindTrigger.setup || !!behindTrigger.account)
+      if (!behindTrigger.enabled)
+        return tf('“{}” is turned off under Integrations: this starts nothing until it is on again', behindTrigger.name)
       if (!ready) return tf('Set “{}” up under Integrations first, or this never starts', behindTrigger.name)
     }
     const plugin = madeOf ? plugins.find((p) => p.kind === 'plugin' && p.id === madeOf[0]) : undefined
     if (plugin) {
-      if (!plugin.enabled) return tf('“{}” is turned off under Plugins: this does nothing until it is on again', plugin.name)
+      if (!plugin.enabled)
+        return tf('“{}” is turned off under Plugins: this does nothing until it is on again', plugin.name)
       const need = plugin.requires.find((n) => !n.ready)
       if (need) return tf('“{}” needs {}: set that up under Integrations first', plugin.name, need.name)
     }
@@ -883,7 +1050,13 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const timeRow = (
     <div className="flex items-center gap-2">
       {lead(t('At'))}
-      <Input className={cn(short, 'w-[76px]')} value={time} onChange={(e) => setTime(e.target.value)} placeholder="9:00" aria-label={t('At')} />
+      <Input
+        className={cn(short, 'w-[76px]')}
+        value={time}
+        onChange={(e) => setTime(e.target.value)}
+        placeholder="9:00"
+        aria-label={t('At')}
+      />
     </div>
   )
   const picking = (
@@ -901,7 +1074,13 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
       {repeat === 'every' && (
         <div className="flex items-center gap-2">
           {lead(t('Every'))}
-          <Input className={cn(short, 'w-14')} value={count} onChange={(e) => setCount(e.target.value)} placeholder="1" aria-label={t('Every')} />
+          <Input
+            className={cn(short, 'w-14')}
+            value={count}
+            onChange={(e) => setCount(e.target.value)}
+            placeholder="1"
+            aria-label={t('Every')}
+          />
           <Seg<1 | 60 | 1440>
             value={unit}
             onChange={setUnit}
@@ -1006,8 +1185,15 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             </p>
             <div className={foot}>
               <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground/70" />
-              <span className={cn(said, 'flex-1')}>{t('No conversation and no model: it does the same each time, and what it prints is kept with the run')}</span>
-              <Button variant="outline" size="sm" disabled={!command.trim() || trial === 'running'} onClick={() => void tryCommand(command, path)}>
+              <span className={cn(said, 'flex-1')}>
+                {t('No conversation and no model: it does the same each time, and what it prints is kept with the run')}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!command.trim() || trial === 'running'}
+                onClick={() => void tryCommand(command, path)}
+              >
                 <Play />
                 {t('Try it')}
               </Button>
@@ -1059,7 +1245,11 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                     variant="ghost"
                     size="sm"
                     onClick={() => {
-                      setChoice({ provider: existing.provider, model: existing.model || undefined, modeId: existing.mode || undefined })
+                      setChoice({
+                        provider: existing.provider,
+                        model: existing.model || undefined,
+                        modeId: existing.mode || undefined,
+                      })
                       setRepicking(true)
                     }}
                   >
@@ -1081,12 +1271,25 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   // --------------------------------------------------------------- where
   const session = (
     <div className="overflow-hidden rounded-xl border bg-card">
-      <SettingRow title={t('Runs a day')} hint={t('The most it may start in a day, whatever starts it. Empty: no limit')}>
-        <Input className={cn(short, 'w-[72px]')} value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="∞" aria-label={t('Runs a day')} />
+      <SettingRow
+        title={t('Runs a day')}
+        hint={t('The most it may start in a day, whatever starts it. Empty: no limit')}
+      >
+        <Input
+          className={cn(short, 'w-[72px]')}
+          value={limit}
+          onChange={(e) => setLimit(e.target.value)}
+          placeholder="∞"
+          aria-label={t('Runs a day')}
+        />
       </SettingRow>
       {/* A command runs in the folder itself: a worktree is a conversation's. */}
       {!commanding && !noFolder && (
-        <SettingRow title={t('Working copy')} hint={t("The project's own folder, or a new worktree for each run")} border>
+        <SettingRow
+          title={t('Working copy')}
+          hint={t("The project's own folder, or a new worktree for each run")}
+          border
+        >
           <Seg<boolean>
             value={worktree}
             onChange={setWorktree}
@@ -1112,7 +1315,13 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             </div>
           )}
           {paramBlocks.map((b) => (
-            <ParamRows key={b.plugin} plugin={b.plugin} params={b.params} drafts={drafts} onDraft={(k, v) => setDrafts((d) => ({ ...d, [k]: v }))} />
+            <ParamRows
+              key={b.plugin}
+              plugin={b.plugin}
+              params={b.params}
+              drafts={drafts}
+              onDraft={(k, v) => setDrafts((d) => ({ ...d, [k]: v }))}
+            />
           ))}
           {times}
         </div>
@@ -1126,9 +1335,13 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     <div className="flex min-h-0 flex-1 flex-col">
       {head}
       {/* Both are there and one has the room: what was typed in the settings is still there on coming back from the runs. */}
-      <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]', history && 'hidden')}>{settings}</div>
+      <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]', history && 'hidden')}>
+        {settings}
+      </div>
       {existing && (
-        <div className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]', !history && 'hidden')}>
+        <div
+          className={cn('scroll-thin min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]', !history && 'hidden')}
+        >
           <div className="mx-auto w-full max-w-[820px] px-6 py-6">
             <Runs id={existing.id} skipped={live?.skipped ?? 0} />
           </div>
@@ -1147,7 +1360,17 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function SettingRow({ title, hint, border, children }: { title: string; hint: string; border?: boolean; children: ReactNode }) {
+function SettingRow({
+  title,
+  hint,
+  border,
+  children,
+}: {
+  title: string
+  hint: string
+  border?: boolean
+  children: ReactNode
+}) {
   return (
     <div className={cn('flex items-center gap-4 p-4', border && 'border-t')}>
       <div className="min-w-0 flex-1">
@@ -1178,12 +1401,17 @@ function Runs({ id, skipped }: { id: string; skipped: number }) {
         <div className="flex items-center gap-2 rounded-lg bg-primary/8 px-3 py-2">
           <Info className="size-3.5 shrink-0 text-primary" />
           <span className="flex-1 text-[13px]">
-            {tf('{} were already waiting when this automation began, and were left: it handles what comes after. Run now handles them.', skipped)}
+            {tf(
+              '{} were already waiting when this automation began, and were left: it handles what comes after. Run now handles them.',
+              skipped,
+            )}
           </span>
         </div>
       )}
       {runs.length === 0 ? (
-        <div className="flex h-[180px] items-center justify-center rounded-lg border text-[13px] text-muted-foreground">{t('This automation has not run yet')}</div>
+        <div className="flex h-[180px] items-center justify-center rounded-lg border text-[13px] text-muted-foreground">
+          {t('This automation has not run yet')}
+        </div>
       ) : (
         // The last fifty: more is the conversations' own history.
         runs.slice(0, 50).map((run) => <RunEntry key={run.id} run={run} />)
@@ -1226,10 +1454,17 @@ function RunEntry({ run }: { run: ScheduleRun }) {
       {run.error && <p className="line-clamp-3 text-[13px] leading-[18px] text-destructive">{t(run.error)}</p>}
       {/* What it said to whoever caused it. */}
       {run.replies.map(([action, words], i) => (
-        <p key={i} className="line-clamp-2 text-[13px] leading-[18px]">{`${action === 'react' ? '☺' : '↩'} ${words}`}</p>
+        <p
+          key={i}
+          className="line-clamp-2 text-[13px] leading-[18px]"
+        >{`${action === 'react' ? '☺' : '↩'} ${words}`}</p>
       ))}
       {/* What the agent answered: usually all there is to read of a run. */}
-      {run.output && <p className="line-clamp-4 text-[13px] leading-[18px] whitespace-pre-wrap text-muted-foreground">{run.output}</p>}
+      {run.output && (
+        <p className="line-clamp-4 text-[13px] leading-[18px] whitespace-pre-wrap text-muted-foreground">
+          {run.output}
+        </p>
+      )}
     </div>
   )
   return run.agentId ? (
@@ -1306,7 +1541,9 @@ function SchedulesPage() {
     if (handed) openHandedAutomation(takeHandedAutomation())
   }, [handed])
   const needle = filter.trim().toLowerCase()
-  const shown = (list ?? []).filter((s) => !needle || s.name.toLowerCase().includes(needle) || s.prompt.toLowerCase().includes(needle))
+  const shown = (list ?? []).filter(
+    (s) => !needle || s.name.toLowerCase().includes(needle) || s.prompt.toLowerCase().includes(needle),
+  )
   const editing = pane.kind === 'edit' ? list?.find((s) => s.id === pane.id) : undefined
 
   return (
@@ -1327,7 +1564,12 @@ function SchedulesPage() {
           </Button>
         </div>
         <div className="px-2 pb-2">
-          <Input className="h-[34px] text-[13px]" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('Filter automations')} />
+          <Input
+            className="h-[34px] text-[13px]"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={t('Filter automations')}
+          />
         </div>
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-4">
           {error && !list && (
@@ -1343,7 +1585,9 @@ function SchedulesPage() {
               <Spinner />
             </div>
           )}
-          {list && shown.length === 0 && <p className="px-2 py-4 text-[13px] text-muted-foreground">{t('No automations yet')}</p>}
+          {list && shown.length === 0 && (
+            <p className="px-2 py-4 text-[13px] text-muted-foreground">{t('No automations yet')}</p>
+          )}
           {shown.map((s) => (
             <ListRow key={s.id} s={s} plugins={plugins} selected={pane.kind === 'edit' && pane.id === s.id} />
           ))}
@@ -1360,7 +1604,13 @@ function SchedulesPage() {
   )
 }
 
-registerPage({ id: 'schedules', label: 'Automations', icon: <CalendarClock />, component: SchedulesPage, sidebarOrder: 30 })
+registerPage({
+  id: 'schedules',
+  label: 'Automations',
+  icon: <CalendarClock />,
+  component: SchedulesPage,
+  sidebarOrder: 30,
+})
 registerCommands([
   {
     id: 'page.schedules',

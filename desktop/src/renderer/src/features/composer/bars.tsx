@@ -3,7 +3,19 @@
 // where the agent works and its context, a plan near its limit over it, a
 // session open elsewhere, and a chip's preview.
 
-import { ArrowUp, Check, ChevronDown, ChevronUp, Clock, FileText, History, ImageIcon, Pencil, Trash2, X } from 'lucide-react'
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  FileText,
+  History,
+  ImageIcon,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Dialog as D } from 'radix-ui'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -39,7 +51,11 @@ export function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string
         thumb && onOpen && 'cursor-pointer hover:border-primary/60',
       )}
     >
-      {thumb ? <img src={thumb} alt="" className="size-3.5 rounded-[3px] object-cover" /> : <FileText className="ml-[3px] size-[13px] text-muted-foreground" />}
+      {thumb ? (
+        <img src={thumb} alt="" className="size-3.5 rounded-[3px] object-cover" />
+      ) : (
+        <FileText className="ml-[3px] size-[13px] text-muted-foreground" />
+      )}
       <span className="min-w-0 truncate">{chipName(name)}</span>
     </span>
   )
@@ -54,7 +70,12 @@ function RowButton({ label, onClick, children }: { label: string; onClick: () =>
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" aria-label={label} onClick={onClick} className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/70 hover:text-foreground [&_svg]:size-3.5">
+        <button
+          type="button"
+          aria-label={label}
+          onClick={onClick}
+          className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/70 hover:text-foreground [&_svg]:size-3.5"
+        >
           {children}
         </button>
       </TooltipTrigger>
@@ -95,7 +116,9 @@ export function QueueTrack({ agent }: { agent: Agent }) {
         >
           <History className="size-3 shrink-0 text-muted-foreground/70" />
           <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground/70">{state}</span>
-          <ChevronDown className={cn('size-3 shrink-0 text-muted-foreground/70 transition-transform', open && 'rotate-180')} />
+          <ChevronDown
+            className={cn('size-3 shrink-0 text-muted-foreground/70 transition-transform', open && 'rotate-180')}
+          />
         </button>
       ) : (
         // One message: nothing to open, so not a button.
@@ -200,7 +223,17 @@ export function Ring({ pct, className }: { pct: number; className?: string }) {
   return (
     <svg viewBox="0 0 16 16" className={cn('size-3.5 shrink-0', className)} aria-hidden>
       <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.5" />
-      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={`${on.toFixed(2)} ${c.toFixed(2)}`} transform="rotate(-90 8 8)" />
+      <circle
+        cx="8"
+        cy="8"
+        r={r}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeDasharray={`${on.toFixed(2)} ${c.toFixed(2)}`}
+        transform="rotate(-90 8 8)"
+      />
     </svg>
   )
 }
@@ -224,14 +257,23 @@ export function ContextMeter({ agent }: { agent: Agent }) {
           <span className="font-mono text-[12px]">{label}</span>
         </button>
       </TooltipTrigger>
-      <TooltipContent side="top" className="w-[260px] rounded-lg border bg-card px-4 py-3 text-foreground shadow-md [&>span]:hidden">
+      <TooltipContent
+        side="top"
+        className="w-[260px] rounded-lg border bg-card px-4 py-3 text-foreground shadow-md [&>span]:hidden"
+      >
         <div className="flex flex-col gap-2">
           <div className="flex items-center">
             <span className="flex-1 text-[13px] font-semibold">{t('Context')}</span>
             <span className="text-[12px] text-muted-foreground">{tf('{}% used', pct.toFixed(0))}</span>
           </div>
           <div className="h-[5px] rounded-full bg-muted">
-            <div className={cn('h-full rounded-full', pct >= 80 ? (pct >= 90 ? 'bg-destructive' : 'bg-warning') : 'bg-muted-foreground')} style={{ width: `${pct}%` }} />
+            <div
+              className={cn(
+                'h-full rounded-full',
+                pct >= 80 ? (pct >= 90 ? 'bg-destructive' : 'bg-warning') : 'bg-muted-foreground',
+              )}
+              style={{ width: `${pct}%` }}
+            />
           </div>
           <span className="text-[12px] text-muted-foreground">
             {tokens(agent.contextUsed)} / {tokens(agent.contextMax)}
@@ -324,7 +366,9 @@ export function LimitBanner({ provider }: { provider: string }) {
     const d = new Date(found.w.resets)
     const pad = (n: number) => String(n).padStart(2, '0')
     const soon = found.w.resets - Date.now() < 20 * 3600_000
-    when = soon ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    when = soon
+      ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
+      : `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
   return (
     <div className="mb-2 flex h-10 items-center gap-2 rounded-xl border bg-card pr-1 pl-3" data-testid="limit-banner">
@@ -375,7 +419,10 @@ export function ChipPreview() {
       <D.Root open onOpenChange={(open) => !open && close()}>
         <D.Portal>
           <D.Overlay className="fixed inset-0 z-50 bg-black/[0.78]" onClick={close} />
-          <D.Content className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 px-12 pt-12 pb-8 outline-none" onClick={close}>
+          <D.Content
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 px-12 pt-12 pb-8 outline-none"
+            onClick={close}
+          >
             <D.Title className="sr-only">{a.name}</D.Title>
             <D.Description className="sr-only">{a.name}</D.Description>
             <img src={a.url} alt={a.name} className="min-h-0 max-w-full flex-1 object-contain" />
@@ -392,7 +439,11 @@ export function ChipPreview() {
         <D.Content className="fixed top-1/2 left-1/2 z-50 flex w-[360px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-[22px] border bg-popover p-6 shadow-xl outline-none">
           <div className="flex items-center gap-3">
             <span className="flex size-9 items-center justify-center rounded-lg bg-primary/[0.08]">
-              {a.mime.startsWith('image/') ? <ImageIcon className="size-[18px] text-primary" /> : <FileText className="size-[18px] text-primary" />}
+              {a.mime.startsWith('image/') ? (
+                <ImageIcon className="size-[18px] text-primary" />
+              ) : (
+                <FileText className="size-[18px] text-primary" />
+              )}
             </span>
             <D.Title className="line-clamp-2 flex-1 text-[16px] font-medium">{a.name}</D.Title>
             <D.Description className="sr-only">{a.name}</D.Description>
@@ -408,7 +459,12 @@ export function ChipPreview() {
             </div>
             <div className="flex gap-3">
               <span className="w-16 text-muted-foreground">{t('Status')}</span>
-              <span className={cn('flex-1', uploading ? 'text-muted-foreground' : a.status === 'failed' ? 'text-destructive' : 'text-success')}>
+              <span
+                className={cn(
+                  'flex-1',
+                  uploading ? 'text-muted-foreground' : a.status === 'failed' ? 'text-destructive' : 'text-success',
+                )}
+              >
                 {uploading ? t('Uploading…') : a.status === 'failed' ? t('Upload failed') : t('Ready to send')}
               </span>
             </div>

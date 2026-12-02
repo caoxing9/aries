@@ -239,7 +239,13 @@ async function upload(key: string, file: File): Promise<void> {
       setTimeout(() => {
         if (uploads.delete(id)) resolve({ error: 'The upload timed out' })
       }, 120_000)
-      client.send('file.upload.request', { requestId: id, fileName: name, mimeType: mime, size: bytes.length, modifiedAt })
+      client.send('file.upload.request', {
+        requestId: id,
+        fileName: name,
+        mimeType: mime,
+        size: bytes.length,
+        modifiedAt,
+      })
       for (const frame of fileFrames(id, name, mime, modifiedAt, bytes)) client.sendBinary(frame)
     })
     if (result.file) mark({ status: 'ready', file: result.file })
@@ -365,7 +371,8 @@ export async function firstMessage(
   const messageId = crypto.randomUUID()
   // A fork's context alone says what to do with it.
   const prompt =
-    textToSend(text, images) || (attachments.length ? 'Read the attached file first, then wait for what I ask next.' : '')
+    textToSend(text, images) ||
+    (attachments.length ? 'Read the attached file first, then wait for what I ask next.' : '')
   void keepSent(
     messageId,
     prompt,
@@ -411,10 +418,21 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
   const running = isRunning(agent)
   // One waiting on a permission would never end its turn: it is not queued.
   if (running && behavior === 'queue' && agent.pending.length === 0) {
-    set((s) => ({ queues: { ...s.queues, [key]: enqueue(s.queues[key], { id: crypto.randomUUID(), text: text.trim(), images, attachments }) } }))
+    set((s) => ({
+      queues: {
+        ...s.queues,
+        [key]: enqueue(s.queues[key], { id: crypto.randomUUID(), text: text.trim(), images, attachments }),
+      },
+    }))
     return true
   }
-  void deliver(agent.id, text, images, attachments, running ? (behavior === 'steer' ? 'steer' : 'interrupt') : undefined)
+  void deliver(
+    agent.id,
+    text,
+    images,
+    attachments,
+    running ? (behavior === 'steer' ? 'steer' : 'interrupt') : undefined,
+  )
   return true
 }
 
@@ -574,7 +592,7 @@ export async function editFrom(
   const whole = sent?.images.length
     ? sent.images
     : sent?.thumbs.length
-      ? await window.aries?.pictures?.find(agent.cwd, item.messageId, item.text).catch(() => []) ?? []
+      ? ((await window.aries?.pictures?.find(agent.cwd, item.messageId, item.text).catch(() => [])) ?? [])
       : []
   // Its words with its pictures where their `[name]` stood, as it was sent (the text set first and
   // the pictures after raced: the pictures' chips took the place of the words).
@@ -622,7 +640,10 @@ export function loadAgentWork(agentId: string): void {
   client
     .request('agent.provider_subagents.list.request', { parentAgentId: agentId })
     .then((p) => {
-      const list = uniqueBy(Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [], (s) => s.id)
+      const list = uniqueBy(
+        Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [],
+        (s) => s.id,
+      )
       set((s) => ({ subagents: { ...s.subagents, [agentId]: list } }))
     })
     .catch(() => {})
@@ -664,7 +685,9 @@ export function closeSubagent(): void {
 
 export async function loadSubTimeline(parentId: string, id: string, quiet = false): Promise<void> {
   if (!quiet)
-    set((s) => ({ subTimelines: { ...s.subTimelines, [id]: { items: s.subTimelines[id]?.items ?? [], loading: true } } }))
+    set((s) => ({
+      subTimelines: { ...s.subTimelines, [id]: { items: s.subTimelines[id]?.items ?? [], loading: true } },
+    }))
   try {
     const p = await client.request('agent.provider_subagents.timeline.get.request', {
       parentAgentId: parentId,
@@ -675,11 +698,17 @@ export async function loadSubTimeline(parentId: string, id: string, quiet = fals
     const rows = (Array.isArray(p.rows) ? p.rows : Array.isArray(p.entries) ? p.entries : []) as Json[]
     let items = settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i))
     // Deltas the record keeps as separate rows join up as the live view does.
-    items = items.reduce<Item[]>((out, item) => (item.kind === 'assistant' || item.kind === 'reasoning' ? applyLive(out, item) : [...out, item]), [])
+    items = items.reduce<Item[]>(
+      (out, item) => (item.kind === 'assistant' || item.kind === 'reasoning' ? applyLive(out, item) : [...out, item]),
+      [],
+    )
     set((s) => ({ subTimelines: { ...s.subTimelines, [id]: { items, loading: false } } }))
   } catch (error) {
     set((s) => ({
-      subTimelines: { ...s.subTimelines, [id]: { items: s.subTimelines[id]?.items ?? [], loading: false, error: (error as Error).message } },
+      subTimelines: {
+        ...s.subTimelines,
+        [id]: { items: s.subTimelines[id]?.items ?? [], loading: false, error: (error as Error).message },
+      },
     }))
   }
 }
