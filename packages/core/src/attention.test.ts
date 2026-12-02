@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { alertsBetween, notificationText, waitingCount } from './attention'
-import type { Agent, Permission } from './model'
+import { alertsBetween, notificationText, placeName, waitingCount } from './attention'
+import type { Agent, Permission, Workspace } from './model'
 
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -89,5 +89,36 @@ describe('waitingCount', () => {
         a3: agent({ id: 'a3', pending: [permission()], archived: true }),
       }),
     ).toBe(1)
+  })
+})
+
+describe('placeName', () => {
+  const ws = (over: Partial<Workspace>): Workspace => ({
+    id: 'w1',
+    projectId: 'p1',
+    projectName: 'sophon',
+    projectRoot: '/x/aries',
+    name: 'manish erp',
+    directory: '/x/aries',
+    kind: 'directory',
+    status: '',
+    additions: 0,
+    deletions: 0,
+    activityAt: '',
+    pinned: false,
+    archiving: false,
+    scripts: [],
+    ...over,
+  })
+  const projects = { p1: { id: 'p1', name: 'aries', rootPath: '/x/aries', kind: 'git' } }
+
+  it('names the project as it is now, not the copy the workspace was made with', () => {
+    expect(placeName(ws({}), projects)).toBe('aries')
+    expect(placeName(ws({}), {})).toBe('sophon')
+    expect(placeName(ws({ projectName: '' }), {})).toBe('aries')
+  })
+
+  it("adds a worktree's branch", () => {
+    expect(placeName(ws({ kind: 'worktree', branch: 'feat' }), projects)).toBe('aries / feat')
   })
 })

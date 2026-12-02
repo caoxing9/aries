@@ -214,13 +214,26 @@ fn take(shared: &Shared, token: &str, act: Act) {
 /// What an agent's record says of it for a notification.
 pub fn note_of(state: &crate::state::State, agent: &str, kind: Kind, detail: String, permission: Option<String>) -> Option<Note> {
     let record = state.agents.get(agent)?;
-    let project = record["workspaceId"]
-        .as_str()
-        .and_then(|ws| state.workspaces.get(ws))
-        .and_then(|ws| ws["name"].as_str().or(ws["projectDisplayName"].as_str()))
-        .unwrap_or_default()
-        .to_owned();
+    let project = record["workspaceId"].as_str().and_then(|ws| state.workspaces.get(ws)).map(|ws| place(state, ws)).unwrap_or_default();
     Some(Note { kind, agent: agent.to_owned(), title: record["title"].as_str().unwrap_or_default().to_owned(), project, detail, permission })
+}
+
+/// Where an agent works, as the sidebar names it: its project's own record
+/// (a workspace keeps a copy of the names it was made with, which a rename
+/// leaves behind), and a worktree's branch.
+fn place(state: &crate::state::State, workspace: &Value) -> String {
+    let named = |v: &Value| v["projectDisplayName"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+    let project = workspace["projectId"]
+        .as_str()
+        .and_then(|id| state.projects.get(id))
+        .and_then(named)
+        .or_else(|| named(workspace))
+        .or_else(|| workspace["projectRootPath"].as_str().and_then(|p| std::path::Path::new(p).file_name()?.to_str().map(str::to_owned)))
+        .unwrap_or_default();
+    match workspace.pointer("/gitRuntime/currentBranch").and_then(Value::as_str) {
+        Some(branch) if workspace["workspaceKind"] == "worktree" && !branch.is_empty() => format!("{project} / {branch}"),
+        _ => project,
+    }
 }
 
 /// An approval's or a question's words: the question asked, else what it
@@ -325,6 +338,19 @@ mod tests {
         assert!(!quiet(&scheduled, Kind::Failed));
         assert!(quiet(&json!({ "parentAgentId": "p" }), Kind::Permission));
         assert!(!quiet(&json!({ "parentAgentId": null }), Kind::Finished));
+    }
+
+    #[test]
+    fn a_notification_names_the_project_as_it_is_now_named() {
+        let mut state = crate::state::State::default();
+        state.projects.insert("p".into(), json!({ "projectId": "p", "projectDisplayName": "aries", "projectRootPath": "/x/aries" }));
+        // Made before the rename, and named after an imported conversation.
+        state.workspaces.insert("w".into(), json!({ "projectId": "p", "name": "manish erp", "projectDisplayName": "sophon", "workspaceKind": "directory" }));
+        state.workspaces.insert("t".into(), json!({ "projectId": "p", "name": "x", "workspaceKind": "worktree", "gitRuntime": { "currentBranch": "feat" } }));
+        state.agents.insert("a".into(), json!({ "title": "t", "workspaceId": "w" }));
+        state.agents.insert("b".into(), json!({ "title": "t", "workspaceId": "t" }));
+        assert_eq!(note_of(&state, "a", Kind::Finished, String::new(), None).unwrap().project, "aries");
+        assert_eq!(note_of(&state, "b", Kind::Finished, String::new(), None).unwrap().project, "aries / feat");
     }
 
     #[test]
