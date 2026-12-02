@@ -61,7 +61,9 @@ jobs:
   build:
     needs: changes
     if: needs.changes.outputs.build == 'true'
-    runs-on: macos-15
+    # Not macos-15: its newest Xcode (26.3) fails to compile expo-modules-jsi
+    # ("sending 'slot' risks causing data races"); Xcode 26.6 on macos-26 builds it.
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && secrets.IOS_PROFILE != '' }}
