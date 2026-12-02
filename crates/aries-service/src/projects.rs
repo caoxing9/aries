@@ -75,7 +75,7 @@ pub fn create_dir(request: &Value) -> Result<String, String> {
         return Err("Expected a folder name".into());
     }
     // `unique`: a conversation started with no project gets a folder of its
-    // own in the home folder, the name taken from its first words; a name
+    // own in Documents, the name taken from its first words; a name
     // already there gets `-2`, `-3`, … (a parent not there yet is made).
     if request["unique"] != true {
         let path = parent.join(name);

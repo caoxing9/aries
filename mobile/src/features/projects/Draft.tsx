@@ -3,7 +3,7 @@
 // choices), then the composer: the message, the agent and model it runs on
 // (with its thinking level and mode) and Send. Sent, the conversation
 // takes this screen's place. With no project on the computer yet, it runs
-// in a folder of its own, made in the home folder as it is sent.
+// in a folder of its own, made in Documents as it is sent.
 
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
@@ -35,7 +35,7 @@ export function Draft({
 }: {
   workspace?: Workspace
   project?: Project
-  /** No project yet: a new folder in the home folder, named from the message. */
+  /** No project yet: a new folder in Documents, named from the message. */
   fresh?: boolean
   /** The whole list of workspaces, to choose another. */
   onChangePlace: () => void
@@ -69,7 +69,7 @@ export function Draft({
     : project
       ? project.name
       : fresh
-        ? t('New folder in your home folder')
+        ? t('New folder in Documents')
         : ''
   const projectName = workspace
     ? workspace.projectName
@@ -172,7 +172,7 @@ export function Draft({
   )
 }
 
-/** A conversation in a new folder in the home folder, added as a project first; the agent's id, or null. */
+/** A conversation in a new folder in Documents, added as a project first; the agent's id, or null. */
 async function inNewFolder(input: Parameters<typeof createInProject>[1]): Promise<string | null> {
   const s = session()
   if (!s) return null

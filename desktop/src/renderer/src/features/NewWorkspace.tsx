@@ -130,7 +130,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   }, [providers, lastChoice, choice.provider])
 
   const chosen = project ? projects[project] : undefined
-  // No project yet: the conversation gets a folder of its own in the home folder, made as it is sent.
+  // No project yet: the conversation gets a folder of its own in Documents, made as it is sent.
   const fresh = !chosen && list.length === 0
   const isGit = chosen?.kind === 'git'
   const asWorktree = worktree && isGit
@@ -295,7 +295,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
             <>
               <StartRow
                 icon={<FolderPlus />}
-                label={t('New folder in your home folder')}
+                label={t('New folder in Documents')}
                 title={t('A folder of its own, named from your first message')}
                 checked
                 onClick={() => {}}
