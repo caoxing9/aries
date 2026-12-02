@@ -2,7 +2,7 @@
 // project), then its draft. Opened with a workspace (`workspaceId`) or a
 // project that has none yet (`projectId`), it starts at the draft.
 
-import { Stack, useLocalSearchParams } from 'expo-router'
+import { Stack, router, useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { NEW_DRAFT, setDraft } from '@/features/chat/store'
@@ -54,10 +54,12 @@ export default function NewConversation() {
   const workspace = useApp((s) => (place && 'workspaceId' in place ? s.workspaces[place.workspaceId] : undefined))
   const project = useApp((s) => (place && 'projectId' in place ? s.projects[place.projectId] : undefined))
   const loaded = useApp((s) => s.loaded)
+  // Nothing on the computer yet: the draft at once, in a new folder of its own (Draft's `fresh`).
+  const empty = useApp((s) => s.loaded && !Object.keys(s.projects).length && !Object.keys(s.workspaces).length)
 
   const c = useColors()
   // The bar in the colour of what is under it: the list's grouped backdrop, or the draft's plain one.
-  const choosing = !(workspace || project) && !(place && !loaded)
+  const choosing = !(workspace || project) && !(place && !loaded) && !(empty && !place)
   const title = (
     <Stack.Screen
       options={{ title: t('New conversation'), headerStyle: { backgroundColor: choosing ? c.grouped : c.background } }}
@@ -72,14 +74,17 @@ export default function NewConversation() {
       </View>
     )
   }
-  if (workspace || project) {
+  if (workspace || project || (empty && !place)) {
     return (
       <>
         {title}
         <Draft
           workspace={workspace}
           project={project}
+          fresh={!workspace && !project}
           onChangePlace={() => {
+            // Nothing to list yet: a folder of the computer's to add instead.
+            if (!workspace && !project) return router.push('/add-project')
             setListing(true)
             setPlace(null)
           }}

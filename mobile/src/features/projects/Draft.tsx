@@ -2,7 +2,8 @@
 // runs (the computer and the workspace, each a row that opens its
 // choices), then the composer: the message, the agent and model it runs on
 // (with its thinking level and mode) and Send. Sent, the conversation
-// takes this screen's place.
+// takes this screen's place. With no project on the computer yet, it runs
+// in a folder of its own, made in Documents/Aries as it is sent.
 
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
@@ -13,6 +14,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Project, type Provider, providerAvailable, type Workspace } from '@aries/core/model'
 import { defaultsFor, modelLabel, thinkingOptions } from '@aries/core/models'
+import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import type { NewAgentChoice } from '@aries/core/session'
 import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
@@ -20,17 +22,21 @@ import { AttachButton, Chips, useCanSend } from '@/features/chat/Composer'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft } from '@/features/chat/store'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
-import { t, useZh } from '@/lib/i18n'
+import { t, tf, useZh } from '@/lib/i18n'
+import { notify } from '@/lib/notice'
 import { createInProject, initialChoice, loadLastChoice, rememberChoice, useLastChoice } from './store'
 
 export function Draft({
   workspace,
   project,
+  fresh,
   onChangePlace,
   onPickWorkspace,
 }: {
   workspace?: Workspace
   project?: Project
+  /** No project yet: a new folder in Documents/Aries, named from the message. */
+  fresh?: boolean
   /** The whole list of workspaces, to choose another. */
   onChangePlace: () => void
   /** One of the recent workspaces, picked from the row's menu. */
@@ -58,9 +64,22 @@ export function Draft({
     setChoice(next)
   }
 
-  const placeName = workspace ? workspace.name || workspace.branch || workspace.projectName : (project?.name ?? '')
-  const projectName = workspace ? workspace.projectName : (project?.rootPath ?? '')
-  const canSend = hasContent && !!choice.provider && !busy && (!!workspace || !!project) && conn.status === 'open'
+  const placeName = workspace
+    ? workspace.name || workspace.branch || workspace.projectName
+    : project
+      ? project.name
+      : fresh
+        ? tf('New folder in {}', NEW_FOLDER_PARENT)
+        : ''
+  const projectName = workspace
+    ? workspace.projectName
+    : project
+      ? project.rootPath
+      : fresh
+        ? t('A folder of its own, named from your first message')
+        : ''
+  const canSend =
+    hasContent && !!choice.provider && !busy && (!!workspace || !!project || !!fresh) && conn.status === 'open'
 
   const send = async () => {
     if (!canSend) return
@@ -76,7 +95,9 @@ export function Draft({
       ? await session()?.createAgent(workspace.id, input)
       : project
         ? await createInProject(project, input)
-        : null
+        : fresh
+          ? await inNewFolder(input)
+          : null
     setBusy(false)
     if (!id) return
     setDraft(NEW_DRAFT, '', 0)
@@ -149,6 +170,21 @@ export function Draft({
       </KeyboardStickyView>
     </View>
   )
+}
+
+/** A conversation in a new folder in Documents/Aries, added as a project first; the agent's id, or null. */
+async function inNewFolder(input: Parameters<typeof createInProject>[1]): Promise<string | null> {
+  const s = session()
+  if (!s) return null
+  try {
+    const project = await newFolderProject(s.client, input.prompt)
+    if (!project) return null
+    s.store.setState((st) => ({ projects: { ...st.projects, [project.id]: project } }))
+    return await createInProject(project, input)
+  } catch (error) {
+    notify(`Could not make the folder: ${(error as Error).message}`, 'error')
+    return null
+  }
 }
 
 /** Where it runs, large in the middle: it fades as the keyboard comes up and the composer rises over it. */
@@ -237,7 +273,10 @@ function WorkspaceRow({
       image: w.branch ? 'arrow.triangle.branch' : 'folder',
       state: (w.id === current ? 'on' : 'off') as 'on' | 'off',
     })),
-    { id: '__more', title: t('All workspaces…'), image: 'list.bullet' },
+    // None yet (a first conversation, in a new folder): a folder of the computer's instead.
+    recent.length
+      ? { id: '__more', title: t('All workspaces…'), image: 'list.bullet' }
+      : { id: '__more', title: t('Choose folder…'), image: 'folder.badge.plus' },
   ]
   return (
     <MenuView
