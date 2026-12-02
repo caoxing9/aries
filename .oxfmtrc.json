@@ -5,6 +5,25 @@
   "tabWidth": 2,
   "printWidth": 120,
   "trailingComma": "all",
+  "endOfLine": "lf",
   "sortPackageJson": false,
-  "ignorePatterns": ["**/node_modules/**", "**/out/**", "**/dist/**", "**/target/**", "desktop/e2e/shots/**", "package-lock.json"]
+  "overrides": [
+    {
+      "files": ["*.md", "**/*.md"],
+      "options": {
+        "singleQuote": false,
+        "quoteProps": "preserve"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/out/**",
+    "**/dist/**",
+    "**/target/**",
+    "**/.expo/**",
+    "**/__snapshots__/**",
+    "desktop/e2e/shots/**",
+    "package-lock.json"
+  ]
 }
