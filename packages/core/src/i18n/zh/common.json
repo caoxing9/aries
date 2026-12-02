@@ -459,7 +459,6 @@
  "Full": "完整",
  "Full Access": "完全访问",
  "Full width": "全屏",
- "Full: each step as it happens. Quiet: the steps folded into one line, what the agent says and thinks in full": "完整：每一步依次显示；精简：步骤收成一行，agent 说的话和思考照常显示",
  "Gemini API key": "Gemini API 密钥",
  "Gemini CLI account": "Gemini CLI 账号",
  "Gemini Enterprise needs it": "Gemini Enterprise 必填",
@@ -1509,5 +1508,11 @@
  "“{}” leaves the agent list. Its config folder and login stay on that computer": "「{}」将从 Agent 列表移除。它的配置文件夹和登录仍留在那台电脑上",
  "“{}” needs {}: set that up under Integrations first": "「{}」需要「{}」：先到「集成」页把它设置好",
  "“{}” on this network asks to connect to this Mac. Allowed, it can use your agents here, from anywhere": "同一网络中的「{}」请求连接这台 Mac。允许后，它在任何地方都能使用这里的 Agent",
- "⌘-click to show in Finder": "⌘ 点按在访达中显示"
+ "⌘-click to show in Finder": "⌘ 点按在访达中显示",
+ "Quiet: what the agent says in full, each run of steps one line. Full: each step as it happens": "精简：agent 说的话完整显示，连续的步骤收成一行；完整：每一步依次显示",
+ "Lid closed": "合盖不休眠",
+ "Plugged in": "仅插电时",
+ "Keeps agents running with the lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag": "合上屏幕时 Agent 继续运行。第一次开启时 macOS 会要你输入密码；用电池时合盖放进包里，Mac 可能会发热",
+ "Not turned on: the Mac did not allow it": "没有开启：Mac 没有授权",
+ "Aries wants to keep this Mac awake with its lid closed while agents run.": "Aries 想在 Agent 运行时，让 Mac 合盖也不休眠。"
 }

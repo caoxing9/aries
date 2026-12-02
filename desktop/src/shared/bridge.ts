@@ -130,6 +130,12 @@ export interface AriesBridge {
   setLanguage(zh: boolean): void
   /** Holds this Mac awake while its agents run (`on`: idle sleep held off; `display`: the screen on too), or lets it sleep (`off`). */
   setKeepAwake(mode: 'off' | 'on' | 'display'): void
+  /** Awake with the lid closed (`power`: only plugged in; `always`), held only while `running`. */
+  setLidAwake(mode: 'off' | 'power' | 'always', running: boolean): void
+  /** Puts in place, once, with the user's admin password, what lets the app hold off lid sleep; whether it is. */
+  lidSetup(): Promise<boolean>
+  /** Whether that is in place. */
+  lidReady(): Promise<boolean>
   /** How much the page is scaled (the text size): the traffic lights move to stay on the title bar row. */
   setZoom(zoom: number): void
   /** A line in the app's own log (`~/.aries/aries.log`). */

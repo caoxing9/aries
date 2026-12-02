@@ -109,12 +109,12 @@ function SendingSection() {
     <Section title={t('Sending')}>
       <ChoiceRow
         title={t('Tool calls')}
-        hint={t('Full: each step as it happens. Quiet: the steps folded into one line, what the agent says and thinks in full')}
+        hint={t('Quiet: what the agent says in full, each run of steps one line. Full: each step as it happens')}
         value={tools}
         onChange={setToolDisplay}
         choices={[
-          { id: 'stream', label: t('Full') },
           { id: 'quiet', label: t('Quiet') },
+          { id: 'stream', label: t('Full') },
         ]}
       />
       <ChoiceRow

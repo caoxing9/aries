@@ -317,15 +317,22 @@ function start(): void {
     }
   })
 
-  // Awake while an agent of this Mac's runs, as the setting says.
+  // Awake while an agent of this Mac's runs, as the settings say (the lid closed too: the app decides by the power).
   let last: string | undefined
+  let lastLid: string | undefined
   const awake = () => {
-    const mode = useSettings.getState().keepAwake
+    const { keepAwake: mode, lidAwake } = useSettings.getState()
     const busy = Object.values(useApp.getState().agents).some(isRunning)
     const want = busy ? mode : 'off'
-    if (want === last) return
-    last = want
-    bridge?.setKeepAwake?.(want)
+    if (want !== last) {
+      last = want
+      bridge?.setKeepAwake?.(want)
+    }
+    const lid = `${lidAwake}:${busy}`
+    if (lid !== lastLid) {
+      lastLid = lid
+      bridge?.setLidAwake?.(lidAwake ?? 'off', busy)
+    }
   }
   useApp.subscribe((s, b) => s.agents !== b.agents && awake())
   useSettings.subscribe(awake)

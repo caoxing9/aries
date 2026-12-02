@@ -11,7 +11,7 @@ import { type Lang, setLang } from '@/lib/i18n'
 import { movedEarlier } from '@/lib/earlier'
 
 export type Appearance = 'system' | 'light' | 'dark'
-/** `quiet`: a turn's tool calls folded into one line; `stream`: each as it happens. */
+/** `quiet`: what the agent says in full, each run of steps one line (as Claude's apps); `stream`: each step as it happens. */
 export type ToolDisplay = 'quiet' | 'stream'
 /** What Send does while the agent runs: into the turn, stopping it first, or held until it ends. */
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
@@ -44,6 +44,8 @@ export interface Settings {
   toolDisplay: ToolDisplay
   sendBehavior: SendBehavior
   push: PushPrefs
+  /** Moved to quiet as it reads now (once). */
+  quietAsClaude: boolean
 }
 
 export const DEFAULT_TEXT_SIZE = 16
@@ -56,6 +58,7 @@ const DEFAULTS: Settings = {
   textSize: DEFAULT_TEXT_SIZE,
   toolDisplay: 'quiet',
   sendBehavior: 'queue',
+  quietAsClaude: true,
   push: { on: true, hide: false, events: { finished: true, permission: true, attention: true, usage: true } },
 }
 
@@ -85,7 +88,9 @@ function parse(v: unknown): Settings {
     lang: oneOf(o.lang, ['auto', 'en', 'zh'] as const, d.lang),
     appearance: oneOf(o.appearance, ['system', 'light', 'dark'] as const, d.appearance),
     textSize: typeof o.textSize === 'number' && Number.isFinite(o.textSize) ? clampSize(o.textSize) : d.textSize,
-    toolDisplay: oneOf(o.toolDisplay, ['quiet', 'stream'] as const, d.toolDisplay),
+    // Quiet came to read as Claude's apps do: everyone starts there, once (`quietAsClaude` kept after).
+    toolDisplay: o.quietAsClaude === true ? oneOf(o.toolDisplay, ['quiet', 'stream'] as const, d.toolDisplay) : 'quiet',
+    quietAsClaude: true,
     sendBehavior: oneOf(o.sendBehavior, ['steer', 'interrupt', 'queue'] as const, d.sendBehavior),
     push: {
       on: bool(push.on, d.push.on),

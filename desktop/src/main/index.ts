@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electro
 import type { Appearance } from '../shared/bridge'
 import { setUpDiagnostics } from './diagnostics'
 import { setUpFrame } from './frame'
+import { setUpLid } from './lid'
 import { openUrl, setUpLinks, urlsIn } from './links'
 import { registerLanguage } from './i18n'
 import { setUpMenu } from './menu'
@@ -83,6 +84,7 @@ function start(): void {
     })
   }
   setUpFrame()
+  setUpLid()
   setUpLinks()
   registerFileScheme()
 

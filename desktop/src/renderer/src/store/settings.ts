@@ -67,6 +67,8 @@ export interface Settings {
   linkOpen: 'ask' | 'aries' | 'system'
   /** This Mac stays awake while its agents run: not, idle sleep held off, or the display on too. */
   keepAwake: 'off' | 'on' | 'display'
+  /** …and with its lid closed: not, only while plugged in, or always (it asks for the admin password once). */
+  lidAwake: 'off' | 'power' | 'always'
   /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
   numberShortcuts: boolean
   /** The interface's font family (`fontFamily`); empty, the system's. */
@@ -78,6 +80,7 @@ export interface Settings {
 }
 
 const KEY = 'aries.settings'
+const QUIET_KEY = 'aries.quiet-as-claude'
 
 export const defaultSettings: Settings = {
   // A message written while the agent works waits its turn.
@@ -102,6 +105,7 @@ export const defaultSettings: Settings = {
   toolCalls: 'quiet',
   linkOpen: 'ask',
   keepAwake: 'on',
+  lidAwake: 'off',
   numberShortcuts: true,
   fontFamily: '',
   monoFontFamily: '',
@@ -113,6 +117,14 @@ function load(): Settings {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>
     // Kept before there was a choice of when: off stays off.
     if (saved.notifyFinished === undefined && saved.notifyOnFinish === false) saved.notifyFinished = 'never'
+    // Quiet came to read as Claude's apps do (words in full, each run of steps a line): everyone starts there, once.
+    if (localStorage.getItem(QUIET_KEY) !== '1') {
+      if (saved.toolCalls && saved.toolCalls !== 'quiet') {
+        saved.toolCalls = 'quiet'
+        localStorage.setItem(KEY, JSON.stringify(saved))
+      }
+      localStorage.setItem(QUIET_KEY, '1')
+    }
     return { ...defaultSettings, ...saved }
   } catch {
     return defaultSettings
