@@ -31,6 +31,7 @@ import { Timeline } from '../timeline/Timeline'
 import { Composer, ComposerHint } from './Composer'
 import { PermissionCard } from './PermissionCard'
 import { AgentPickers, DraftPickers, initialChoice } from './pickers'
+import { WhereChip } from './WhereChip'
 
 /** A conversation: its rows, what it waits on you for, and the message box. */
 export function AgentView({ agent }: { agent: Agent }) {
@@ -168,6 +169,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           autoFocus
           suggestion={agent.promptSuggestion}
           inside={<ComposerNotes agentId={agent.id} />}
+          left={<WhereChip workspaceId={agent.workspaceId} cwd={cwd} />}
           controls={
             <>
               <AgentPickers agent={agent} />
@@ -256,6 +258,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
           onSubmit={submit}
           busy={busy || !choice.provider}
           autoFocus
+          left={<WhereChip workspaceId={workspaceId} cwd={cwd} />}
           controls={<DraftPickers value={choice} onChange={setChoice} cwd={cwd} />}
         />
         <ComposerHint message={hint} error={!!error} />

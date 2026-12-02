@@ -11,7 +11,7 @@ import { showPane } from '../tabs/store'
 import { totals } from './diff'
 import { DiffFiles } from './DiffFiles'
 import { EmptyState, Spinner, Stat } from './parts'
-import { reloadChanges, useReview, watchChanges } from './store'
+import { quoteDiff, reloadChanges, useReview, watchChanges } from './store'
 
 export function ChangesPanel({ workspace }: { workspace: Workspace }) {
   return (
@@ -73,7 +73,12 @@ function Changes({ workspace }: { workspace: Workspace }) {
         </Button>
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-        <DiffFiles files={files} layout="unified" className="text-[12px]" />
+        <DiffFiles
+          files={files}
+          layout="unified"
+          className="text-[12px]"
+          onQuote={(path, r, words) => quoteDiff(workspace, path, r, words)}
+        />
       </div>
     </>
   )

@@ -44,6 +44,7 @@ export function DiffFiles({
   comments,
   onComment,
   onRemoveComment,
+  onQuote,
 }: {
   files: DiffFile[]
   layout: 'unified' | 'split'
@@ -53,6 +54,7 @@ export function DiffFiles({
   comments?: LineComment[]
   onComment?: (path: string, range: LineRange, text: string) => void
   onRemoveComment?: (id: string) => void
+  onQuote?: (path: string, range: LineRange, words: string) => void
 }) {
   const [folded, setFolded] = useState<Record<string, boolean>>({})
   const isFolded = (f: DiffFile) => folded[f.path] ?? f.hunks.reduce((n, h) => n + h.lines.length, 0) > FOLD_LINES
@@ -77,6 +79,7 @@ export function DiffFiles({
                 comments={byFile.get(f.path)}
                 onComment={onComment && ((r, text) => onComment(f.path, r, text))}
                 onRemoveComment={onRemoveComment}
+                onQuote={onQuote && ((r, words) => onQuote(f.path, r, words))}
               />
             )}
           </section>

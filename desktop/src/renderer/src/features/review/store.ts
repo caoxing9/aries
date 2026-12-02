@@ -8,7 +8,9 @@ import type { Workspace } from '@aries/core/model'
 import { t, tf } from '@/i18n'
 import { agentsOfWorkspace, client, notify, onConnected, onServiceEvent, sendMessage, useApp } from '@/store/app'
 import { openPullRequestInApp } from '../github/store'
-import { type DiffFile, diffSetOf, errorOf, type LineComment, reviewMessage } from './diff'
+import { quoteInComposer } from '../conversation/MessageActions'
+import { viewOf } from '../composer/editor'
+import { type DiffFile, diffSetOf, errorOf, type LineComment, reviewMessage, type Side } from './diff'
 import { type GitStatus, gitStatusOf, type PullRequest, pullRequestOf } from './git'
 
 type Json = Record<string, unknown>
@@ -318,6 +320,28 @@ export function reviewTarget(workspace: Workspace): string | undefined {
   return [...list].sort((a, b) =>
     (b.lastUserMessageAt || b.updatedAt).localeCompare(a.lastUserMessageAt || a.updatedAt),
   )[0]?.id
+}
+
+/**
+ * Words selected in a diff, quoted at the start of the conversation's
+ * composer under where they are from: `` `src/a.ts:12-14` ``.
+ */
+export function quoteDiff(
+  workspace: Workspace,
+  path: string,
+  range: { side: Side; start: number; end: number },
+  words: string,
+): void {
+  const agentId = reviewTarget(workspace)
+  if (!agentId) {
+    notify(t('Start an agent in this workspace to quote in it'), 'error')
+    return
+  }
+  const lines = range.start === range.end ? `${range.start}` : `${range.start}-${range.end}`
+  quoteInComposer(agentId, words, `\`${path}:${lines}\`${range.side === 'old' ? ' (old)' : ''}`)
+  const { view, agents } = useApp.getState()
+  if (view.kind === 'workspace' && view.agentId === agentId) viewOf(agentId)?.focus()
+  else notify(tf('Quoted in “{}”', agents[agentId]?.title ?? ''))
 }
 
 /** Sends a diff tab's comments and note as one message (steering a turn underway); `true` once sent. */

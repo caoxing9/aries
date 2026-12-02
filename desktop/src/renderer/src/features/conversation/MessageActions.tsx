@@ -41,18 +41,18 @@ function addToDraft(agentId: string, text: string, first = false): void {
   else setDraft(agentId, first ? `${text}\n\n${draft.trimStart()}` : `${draft.trimEnd()}\n\n${text}`)
 }
 
-/** Words as a quote at the composer's start ("Attach as context"). */
-export function quoteInComposer(agentId: string, words: string): void {
-  const body = words.trim()
-  if (!body) return
-  addToDraft(
-    agentId,
-    body
-      .split('\n')
-      .map((l) => (l ? `> ${l}` : '>'))
-      .join('\n'),
-    true,
-  )
+/** Words as a quote at the composer's start ("Attach as context"); `source`, a line over it (where they are from). */
+export function quoteInComposer(agentId: string, words: string, source?: string): void {
+  const body = words.replace(/^\n+|\s+$/g, '')
+  if (!body.trim()) return
+  // A fenced block (a diff) goes as it is.
+  const quote = body.startsWith('```')
+    ? body
+    : body
+        .split('\n')
+        .map((l) => (l ? `> ${l}` : '>'))
+        .join('\n')
+  addToDraft(agentId, source ? `${source}\n${quote}` : quote, true)
 }
 
 const copy = (text: string) => {

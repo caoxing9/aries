@@ -3,7 +3,7 @@
 // selection of lines) opens a comment under them; the comments made show
 // where they were left.
 
-import { FileWarning, Pencil, Plus, Trash2 } from 'lucide-react'
+import { FileWarning, Pencil, Plus, TextQuote, Trash2 } from 'lucide-react'
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
@@ -56,6 +56,27 @@ const wordTone: Record<LineKind, string> = {
   remove: 'bg-[color-mix(in_oklab,var(--destructive)_26%,transparent)]',
   context: '',
 }
+
+/**
+ * What a quote of a selection takes: its words; over removed lines and added
+ * ones at once, those whole lines as a diff (`-` and `+` before them), so
+ * which is the old text and which the new stays plain.
+ */
+function selectedWords(rows: HTMLElement[], words: string): string {
+  const kinds = new Set(rows.map((r) => r.dataset.kind))
+  if (!kinds.has('add') || !kinds.has('remove')) return words
+  const sign: Record<string, string> = { add: '+', remove: '-', context: ' ' }
+  const lines = rows.map(
+    (r) => `${sign[r.dataset.kind ?? 'context'] ?? ' '}${r.querySelector('[data-code]')?.textContent ?? ''}`,
+  )
+  const body = lines.join('\n')
+  const ticks = Math.max(3, ...[...body.matchAll(/`+/g)].map((m) => m[0].length + 1))
+  const fence = '`'.repeat(ticks)
+  return `${fence}diff\n${body}\n${fence}`
+}
+
+const PILL =
+  'flex h-7 items-center gap-1.5 rounded-full border bg-popover px-2.5 text-[12px] font-medium shadow-md hover:bg-accent'
 
 /** "Line 4", "Lines 9–11". */
 export function linesLabel(r: { start: number; end: number }): string {
@@ -234,12 +255,15 @@ export function DiffView({
   comments = [],
   onComment,
   onRemoveComment,
+  onQuote,
   wrap = true,
 }: {
   file: DiffFile
   layout: 'unified' | 'split'
   comments?: LineComment[]
   onComment?: (range: LineRange, text: string) => void
+  /** Words selected over lines, quoted in the conversation's composer. */
+  onQuote?: (range: LineRange, words: string) => void
   onRemoveComment?: (id: string) => void
   /** Long lines wrap (the explorer's page) or run on (a tab, its split clipping each side). */
   wrap?: boolean
@@ -248,9 +272,10 @@ export function DiffView({
   const marks = useMemo(() => wordMarks(file), [file])
   const [draft, setDraft] = useState<LineRange | null>(null)
   const [drag, setDrag] = useState<{ side: Side; from: number; to: number } | null>(null)
-  const [pill, setPill] = useState<(LineRange & { x: number; y: number }) | null>(null)
+  const [pill, setPill] = useState<(LineRange & { x: number; y: number; words: string }) | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const commentable = !!onComment
+  const selectable = commentable || !!onQuote
 
   // A drag over the gutter ends where the pointer is let go.
   useEffect(() => {
@@ -286,31 +311,34 @@ export function DiffView({
     if (drag && a && a.side === drag.side) setDrag({ ...drag, to: a.line })
   }
 
-  // Text selected over lines: a "Comment" button where it ends.
+  // Text selected over lines: "Quote" and "Comment" buttons where it ends.
   const onMouseUp = () => {
-    if (!commentable || drag) return
+    if (!selectable || drag) return
     const sel = window.getSelection()
     const el = box.current
     if (!sel || sel.isCollapsed || !el || !el.contains(sel.anchorNode)) {
       setPill(null)
       return
     }
-    const anchors = [...el.querySelectorAll<HTMLElement>('[data-anchor]')]
-      .filter((n) => sel.containsNode(n, true))
-      .map((n) => {
-        const [side, line] = (n.dataset.anchor ?? '').split(':')
-        return { side: side as Side, line: Number(line) }
-      })
+    const rows = [...el.querySelectorAll<HTMLElement>('[data-anchor]')].filter((n) => sel.containsNode(n, true))
+    const anchors = rows.map((n) => {
+      const [side, line] = (n.dataset.anchor ?? '').split(':')
+      return { side: side as Side, line: Number(line) }
+    })
     const side: Side = anchors.some((a) => a.side === 'new') ? 'new' : 'old'
     const lines = anchors.filter((a) => a.side === side).map((a) => a.line)
     if (!lines.length) return setPill(null)
+    const words = selectedWords(rows, sel.toString().replace(/\n+$/, ''))
+    if (!words.trim()) return setPill(null)
     const rect = sel.getRangeAt(0).getBoundingClientRect()
     const outer = el.getBoundingClientRect()
+    const width = (onQuote ? 80 : 0) + (commentable ? 100 : 0)
     setPill({
       side,
+      words,
       start: Math.min(...lines),
       end: Math.max(...lines),
-      x: Math.min(rect.right - outer.left, outer.width - 96),
+      x: Math.min(rect.right - outer.left, outer.width - width + 40),
       y: rect.bottom - outer.top + 4,
     })
   }
@@ -389,6 +417,7 @@ export function DiffView({
       <Fragment key={anchor ? `u:${anchor.side}:${anchor.line}` : i}>
         <div
           data-anchor={anchor ? `${anchor.side}:${anchor.line}` : undefined}
+          data-kind={r.kind}
           onPointerEnter={() => enter(anchor)}
           className={cn('group/row relative grid', rowTone[r.kind], on && 'bg-primary/15')}
           style={{ gridTemplateColumns: `${numW} ${numW} 3px minmax(0,1fr)` }}
@@ -396,7 +425,7 @@ export function DiffView({
           <span className="pr-1.5 text-right text-muted-foreground tabular-nums select-none">{r.oldLine ?? ''}</span>
           <span className="pr-2 text-right text-muted-foreground tabular-nums select-none">{r.newLine ?? ''}</span>
           <span className={barTone[r.kind]} />
-          <span className={codeClass}>
+          <span className={codeClass} data-code="">
             <Code content={r.content} tokens={tok(r.hunk, r.index)} marks={mark(r.hunk, r.index)} kind={r.kind} />
           </span>
           {commentable && anchor && (
@@ -422,6 +451,7 @@ export function DiffView({
     return (
       <div
         data-anchor={anchor ? `${anchor.side}:${anchor.line}` : undefined}
+        data-kind={cell.kind}
         onPointerEnter={() => enter(anchor)}
         className={cn(
           'group/row relative grid min-w-0',
@@ -433,7 +463,7 @@ export function DiffView({
       >
         <span className="pr-2 text-right text-muted-foreground tabular-nums select-none">{cell.line}</span>
         <span className={barTone[cell.kind]} />
-        <span className={codeClass}>
+        <span className={codeClass} data-code="">
           <Code
             content={cell.content}
             tokens={tok(cell.hunk, cell.index)}
@@ -485,20 +515,41 @@ export function DiffView({
         </div>
       )}
       {pill && (
-        <button
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            setDraft({ side: pill.side, start: pill.start, end: pill.end })
-            setPill(null)
-            window.getSelection()?.removeAllRanges()
-          }}
-          className="absolute z-20 flex h-7 items-center gap-1.5 rounded-full border bg-popover px-2.5 font-sans text-[12px] font-medium shadow-md hover:bg-accent"
+        <div
+          className="absolute z-20 flex items-center gap-1 font-sans"
           style={{ left: Math.max(8, pill.x - 40), top: pill.y }}
         >
-          <Plus className="size-3.5 text-primary" />
-          {t('Comment')}
-        </button>
+          {onQuote && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onQuote({ side: pill.side, start: pill.start, end: pill.end }, pill.words)
+                setPill(null)
+                window.getSelection()?.removeAllRanges()
+              }}
+              className={PILL}
+            >
+              <TextQuote className="size-3.5 text-primary" />
+              {t('Quote')}
+            </button>
+          )}
+          {commentable && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setDraft({ side: pill.side, start: pill.start, end: pill.end })
+                setPill(null)
+                window.getSelection()?.removeAllRanges()
+              }}
+              className={PILL}
+            >
+              <Plus className="size-3.5 text-primary" />
+              {t('Comment')}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )

@@ -13,7 +13,7 @@ import { updateSettings, useSettings } from '@/store/settings'
 import { oneSided, splitPath, totals } from './diff'
 import { DiffFiles } from './DiffFiles'
 import { Segmented, Spinner, Stat } from './parts'
-import { addComment, noteKey, removeComment, sendReview, setNote, useReview, watchChanges } from './store'
+import { addComment, noteKey, quoteDiff, removeComment, sendReview, setNote, useReview, watchChanges } from './store'
 import { WorkingMark } from '@/features/shell/Mark'
 
 const NONE: never[] = []
@@ -125,6 +125,7 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
                 addComment(cwd, { path: file, side: r.side, start: r.start, end: r.end, text })
               }
               onRemoveComment={(id) => removeComment(cwd, id)}
+              onQuote={(file, r, words) => quoteDiff(workspace, file, r, words)}
             />
           </div>
         )}
