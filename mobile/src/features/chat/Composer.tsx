@@ -21,6 +21,7 @@ import { hidden, hint, native, type Native } from '@aries/core/slash'
 import { ChipInput } from '@/components/ChipInput'
 import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
+import { ProviderMark } from '@/components/ProviderMark'
 import { session, useApp } from '@/lib/app'
 import { isZh, t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
@@ -43,6 +44,7 @@ import {
   suggestFiles,
   useChat,
 } from './store'
+import { MicButton, stopDictation } from './Dictation'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 
 const NO_LIST: never[] = []
@@ -184,18 +186,12 @@ function Queue({ agent }: { agent: Agent }) {
   )
 }
 
-/** "+": a picture from the library or the camera, or files, into composer `chatKey` (the system's menu, from the button). */
-/**
- * The + of a composer: pictures, files (a picture pastes in the field itself); and, last, the model with
- * its thinking level and mode (seldom changed: off the composer's row), which
- * opens their sheet.
- */
-export function AttachButton({ chatKey, model }: { chatKey: string; model?: { current: string; open: () => void } }) {
+/** The pill's +: a picture from the library or the camera, or files, into composer `chatKey` (the system's menu). */
+export function AttachButton({ chatKey }: { chatKey: string }) {
   const run: Record<string, () => void> = {
     library: () => void pickImages(chatKey, false),
     camera: () => void pickImages(chatKey, true),
     files: () => void pickFiles(chatKey),
-    model: () => model?.open(),
   }
   return (
     <MenuView
@@ -204,21 +200,40 @@ export function AttachButton({ chatKey, model }: { chatKey: string; model?: { cu
         { id: 'library', title: t('Photo Library'), image: 'photo.on.rectangle' },
         { id: 'camera', title: t('Take Photo'), image: 'camera' },
         { id: 'files', title: t('Choose Files'), image: 'folder' },
-        ...(model ? [{ id: 'model', title: t('Model'), subtitle: model.current || undefined, image: 'cpu' }] : []),
       ]}
       onPressAction={({ nativeEvent }) => run[nativeEvent.event]?.()}
       onOpenMenu={() => void Haptics.selectionAsync()}
     >
-      <Glass interactive style={{ width: FIELD, height: FIELD, borderRadius: FIELD / 2 }}>
-        <View
-          accessibilityRole="button"
-          accessibilityLabel={t('Attach')}
-          className="flex-1 items-center justify-center rounded-full"
-        >
-          <Icon sf="plus" md="add" size={20} color="foreground" />
-        </View>
-      </Glass>
+      <View
+        accessibilityRole="button"
+        accessibilityLabel={t('Attach')}
+        className="size-10 items-center justify-center rounded-full"
+      >
+        <Icon sf="plus" md="add" size={24} color="foreground" />
+      </View>
     </MenuView>
+  )
+}
+
+/**
+ * The agent's model in the pill: its mark and a chevron, opening the sheet of
+ * model, thinking level and mode. `label` (what is chosen) is read out.
+ */
+export function ModelChip({ family, label, onPress }: { family: string; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={() => {
+        void Haptics.selectionAsync()
+        onPress()
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={label ? `${t('Model')}: ${label}` : t('Model')}
+      hitSlop={4}
+      className="h-9 flex-row items-center gap-1 rounded-full pr-1 pl-1.5 active:bg-accent"
+    >
+      <ProviderMark family={family} size={20} />
+      <Icon sf="chevron.down" md="expand-more" size={12} color="muted-foreground" weight="semibold" />
+    </Pressable>
   )
 }
 
@@ -337,13 +352,13 @@ function ContextMeter({ agent }: { agent: Agent }) {
   )
 }
 
-/** The field's height on one line, and the + beside it: Messages' 40. */
-export const FIELD = 40
+/** The pill's height on one line. */
+export const FIELD = 52
 
 /**
- * A composer's row as Messages' on iOS 26: a round glass + outside, the
- * field a glass pill with what goes at its end (send, stop) inside it,
- * kept at its last line as it grows. 28 from each side of the screen.
+ * A composer's row: one glass pill, the + at its start, the field, then what
+ * goes at its end (the model, the microphone, send / stop), the ends kept at
+ * the last line as the field grows. 16 from each side of the screen.
  */
 export function ComposerBar({
   attach,
@@ -355,12 +370,14 @@ export function ComposerBar({
   trailing: React.ReactNode
 }) {
   return (
-    <View className="mx-7 flex-row items-end gap-3">
-      {attach}
-      <Glass interactive style={{ flex: 1, minHeight: FIELD, borderRadius: FIELD / 2 }}>
+    <View className="mx-4">
+      <Glass interactive style={{ minHeight: FIELD, borderRadius: FIELD / 2 }}>
         <View className="flex-row items-end">
+          <View className="items-center justify-center pl-1.5" style={{ height: FIELD }}>
+            {attach}
+          </View>
           <View className="flex-1">{field}</View>
-          <View className="flex-row items-center gap-0.5 pr-1" style={{ height: FIELD }}>
+          <View className="flex-row items-center gap-0.5 pr-2" style={{ height: FIELD }}>
             {trailing}
           </View>
         </View>
@@ -384,12 +401,12 @@ export function SendButton({
       disabled={!enabled}
       accessibilityRole="button"
       accessibilityLabel={t('Send')}
-      className={`size-8 items-center justify-center rounded-full bg-primary ${enabled ? 'active:opacity-80' : busy ? '' : 'opacity-40'}`}
+      className={`size-9 items-center justify-center rounded-full bg-primary ${enabled ? 'active:opacity-80' : busy ? '' : 'opacity-40'}`}
     >
       {busy ? (
         <ActivityIndicator size="small" color="#fff" />
       ) : (
-        <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />
+        <Icon sf="arrow.up" md="arrow-upward" size={18} color="primary-foreground" weight="semibold" />
       )}
     </Pressable>
   )
@@ -453,6 +470,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   }, [trigger?.kind, trigger?.query, commands, suggestions, cwd, fam])
 
   const send = () => {
+    stopDictation()
     const attached = useChat.getState().attachments[key] ?? NO_LIST
     const cmd = attached.length ? null : native(messageOf(key), fam)
     if (cmd) {
@@ -481,7 +499,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     <View style={{ paddingBottom: bottom }}>
       <Queue agent={agent} />
       {picks.length > 0 && (
-        <View className="mx-7 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
+        <View className="mx-4 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
           {picks.map((p, i) => (
             <Pressable
               key={p.id}
@@ -519,22 +537,14 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
       )}
       <RecentPhoto chatKey={key} />
       <ComposerBar
-        attach={
-          <AttachButton
-            chatKey={key}
-            model={{
-              current: chip,
-              open: () => router.push({ pathname: '/agent-options', params: { agentId: agent.id } }),
-            }}
-          />
-        }
+        attach={<AttachButton chatKey={key} />}
         field={
           <ChipInput
             chatKey={key}
             placeholder={offered ? suggestion : running ? t('Working · a message waits for this turn') : t('Message')}
             minHeight={FIELD}
             maxHeight={160}
-            insetX={14}
+            insetX={8}
             insetY={(FIELD - 22) / 2}
             onCaret={setCaret}
           />
@@ -542,6 +552,12 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         trailing={
           <>
             <ContextMeter agent={agent} />
+            <ModelChip
+              family={fam}
+              label={chip}
+              onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
+            />
+            <MicButton chatKey={key} />
             {offered && (
               <Pressable
                 onPress={() => {
@@ -581,7 +597,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
                 onPress={() => session()?.stopAgent(agent.id)}
                 accessibilityRole="button"
                 accessibilityLabel={t('Stop')}
-                className="size-8 items-center justify-center rounded-full bg-foreground active:opacity-70"
+                className="size-9 items-center justify-center rounded-full bg-foreground active:opacity-70"
               >
                 <View className="size-3 rounded-sm bg-background" />
               </Pressable>

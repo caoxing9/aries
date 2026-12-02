@@ -6,7 +6,9 @@
 import { isLiquidGlassAvailable } from 'expo-glass-effect'
 import { Stack } from 'expo-router'
 import type { NativeStackHeaderItem } from 'expo-router/native-stack'
-import { Platform } from 'react-native'
+import { useRef } from 'react'
+import { Platform, type SectionList } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useColors } from '@/lib/theme'
 import { HostChip } from './HostChip'
 
@@ -38,6 +40,27 @@ export function TabStack() {
 export function hostFirst(items: NativeStackHeaderItem[] = []): NativeStackHeaderItem[] {
   // Off the bar's shared glass: the chip draws its own, so the buttons keep theirs to themselves.
   return [{ type: 'custom', element: <HostChip ownGlass />, hidesSharedBackground: true }, ...items]
+}
+
+/** The bar's own height under the status bar, its title on one line (UIKit's compact bar). */
+const BAR = 44
+
+/**
+ * The search under a tab's title out of sight until the list is pulled down, as Notes' and Mail's:
+ * UIKit shows it as the screen first opens, so once the list has rows it is scrolled by the search's
+ * height, the rows' top just under the bar (the bar folds the search away as the list goes up). iOS
+ * only; spread on the list.
+ */
+export function useTuckedSearch<T, S>(enabled = true) {
+  const top = useSafeAreaInsets().top
+  const ref = useRef<SectionList<T, S>>(null)
+  const done = useRef(false)
+  const onContentSizeChange = (_w: number, h: number) => {
+    if (!IOS || !enabled || done.current || h <= 0) return
+    done.current = true
+    ref.current?.getScrollResponder()?.scrollTo({ y: -(top + BAR), animated: false })
+  }
+  return { ref, onContentSizeChange }
 }
 
 /** The computer in use alone on the bar's right. */

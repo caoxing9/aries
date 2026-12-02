@@ -165,7 +165,7 @@ function UserBubble({
           ]}
           onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
         >
-          <View className="rounded-[18px] bg-bubble px-4 py-3">
+          <View className="rounded-[18px] bg-bubble px-4 py-2.5">
             {/* The lines as far apart as the reply's (`Markdown`'s body), a chip among them not pressing on
                 its neighbours. Room under the last line for a chip's lower edge (it sits 4pt low, centred on
                 the words), which the text's own bounds would clip; given back so the bubble keeps its size. */}
@@ -206,9 +206,21 @@ function UserBubble({
                   )
                 }
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
-                return (
-                  <SentChip key={i} name={p.chip} thumb={thumb} scale={scale} onOpen={() => thumb && setShown(thumb)} />
-                )
+                // iOS takes a paragraph's line height from its first character: a chip opening one (a view, without
+                // the text's style) would leave its lines at the font's own, closer than 24. A zero-width space
+                // before it carries the style.
+                const prev = parts[i - 1]
+                const opens = !prev || ('text' in prev && prev.text.endsWith('\n'))
+                return [
+                  opens ? '\u200B' : null,
+                  <SentChip
+                    key={i}
+                    name={p.chip}
+                    thumb={thumb}
+                    scale={scale}
+                    onOpen={() => thumb && setShown(thumb)}
+                  />,
+                ]
               })}
             </Text>
           </View>

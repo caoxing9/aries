@@ -36,9 +36,14 @@ import { WorkingMark } from '@/components/WorkingMark'
 const NO_ITEMS: Item[] = []
 const NO_SUBS: Subagent[] = []
 
-function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
+/** What once stood beside the menu in the bar, now at its head: a new conversation here, the project's pull requests. */
+type Firsts = { newHere?: () => void; pulls?: () => void }
+
+function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): void {
   const s = session()
   const actions = [
+    ...(firsts.newHere ? [{ label: t('New conversation here'), run: firsts.newHere }] : []),
+    ...(firsts.pulls ? [{ label: t('Pull requests'), run: firsts.pulls }] : []),
     ...(others.length
       ? [
           {
@@ -67,6 +72,7 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
           },
         ]
       : []),
+    { label: t('Artifacts'), run: () => router.push({ pathname: '/artifacts', params: { agentId: agent.id } }) },
     {
       label: t('Fork into new agent'),
       run: () =>
@@ -132,9 +138,24 @@ type SubMenu = {
 const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 
 /** The same actions as `menu`, as iOS's own pull-down menu from the bar's button: icons, submenus, sections. */
-function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem | SubMenu)[] {
+function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): (MenuItem | SubMenu)[] {
   const s = session()
   const go = (id: string) => router.replace({ pathname: '/chat/[agentId]', params: { agentId: id } })
+  const head: MenuItem[] = [
+    ...(firsts.newHere
+      ? [
+          {
+            type: 'action' as const,
+            label: t('New conversation here'),
+            icon: sf('square.and.pencil'),
+            onPress: firsts.newHere,
+          },
+        ]
+      : []),
+    ...(firsts.pulls
+      ? [{ type: 'action' as const, label: t('Pull requests'), icon: sf('arrow.triangle.pull'), onPress: firsts.pulls }]
+      : []),
+  ]
   const top: (MenuItem | SubMenu)[] = [
     ...(others.length
       ? [
@@ -185,6 +206,12 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
       : []),
     {
       type: 'action',
+      label: t('Artifacts'),
+      icon: sf('square.stack.3d.up'),
+      onPress: () => router.push({ pathname: '/artifacts', params: { agentId: agent.id } }),
+    },
+    {
+      type: 'action',
       label: t('Fork into new agent'),
       icon: sf('arrow.triangle.branch'),
       onPress: () =>
@@ -226,7 +253,11 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
     },
   ]
   // Sections, as UIKit draws them: an inline submenu is a group with a divider over it.
-  return [...top, { type: 'submenu', label: '', inline: true, items: manage }]
+  return [
+    ...(head.length ? [{ type: 'submenu' as const, label: '', inline: true, items: head }] : []),
+    ...top,
+    { type: 'submenu', label: '', inline: true, items: manage },
+  ]
 }
 
 const IOS = Platform.OS === 'ios'
@@ -295,7 +326,7 @@ export default function Chat() {
     )
   }
   const others = agent.workspaceId ? agentsOfWorkspace(agents, agent.workspaceId).filter((a) => a.id !== agent.id) : []
-  // A new conversation in this one's workspace, a tap away (T3 Code's and Claude's header button).
+  // A new conversation in this one's workspace, at the head of the bar's menu.
   const newHere = () => {
     Keyboard.dismiss()
     router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } })
@@ -303,6 +334,7 @@ export default function Chat() {
   const pulls = () => {
     if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })
   }
+  const firsts: Firsts = { newHere: agent.workspaceId ? newHere : undefined, pulls: gitRoot ? pulls : undefined }
   const attach = (text: string) =>
     setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
 
@@ -339,63 +371,22 @@ export default function Chat() {
           ),
           // iOS: the bar's own button and pull-down menu (UIKit's, with icons and sections).
           unstable_headerRightItems: () => [
-            ...(agent.workspaceId
-              ? [
-                  {
-                    type: 'button' as const,
-                    label: t('New conversation here'),
-                    icon: sf('square.and.pencil'),
-                    onPress: newHere,
-                  },
-                ]
-              : []),
-            ...(gitRoot
-              ? [
-                  {
-                    type: 'button' as const,
-                    label: t('Pull requests'),
-                    icon: sf('arrow.triangle.pull'),
-                    onPress: pulls,
-                  },
-                ]
-              : []),
             {
               type: 'menu' as const,
               label: t('More'),
               icon: sf('ellipsis'),
-              menu: { items: nativeMenu(agent, others, subs) as never },
+              menu: { items: nativeMenu(agent, others, subs, firsts) as never },
             },
           ],
           headerRight: () => (
-            <View className="flex-row items-center gap-1">
-              {!!agent.workspaceId && (
-                <Pressable
-                  hitSlop={6}
-                  onPress={newHere}
-                  accessibilityLabel={t('New conversation here')}
-                  className="size-9 items-center justify-center"
-                >
-                  <Icon sf="square.and.pencil" md="edit" size={18} />
-                </Pressable>
-              )}
-              {!!gitRoot && (
-                <Pressable
-                  hitSlop={6}
-                  onPress={pulls}
-                  accessibilityLabel={t('Pull requests')}
-                  className="size-9 items-center justify-center"
-                >
-                  <Icon sf="arrow.triangle.pull" md="merge-type" size={18} />
-                </Pressable>
-              )}
-              <Pressable
-                hitSlop={6}
-                onPress={() => menu(agent, others, subs)}
-                className="size-9 items-center justify-center"
-              >
-                <Icon sf="ellipsis" md="more-horiz" size={18} />
-              </Pressable>
-            </View>
+            <Pressable
+              hitSlop={6}
+              onPress={() => menu(agent, others, subs, firsts)}
+              accessibilityLabel={t('More')}
+              className="size-9 items-center justify-center"
+            >
+              <Icon sf="ellipsis" md="more-horiz" size={18} />
+            </Pressable>
           ),
         }}
       />

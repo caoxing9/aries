@@ -228,7 +228,8 @@ async fn session(stream: TcpStream, shared: Shared, token: Rc<String>) -> Result
                             }
                             "file_explorer_request" if request["acceptBinary"] == true => {
                                 let cwd = request["cwd"].as_str().unwrap_or_default();
-                                if shared.borrow().state.workspaces.values().any(|workspace|workspace["workspaceDirectory"] == cwd) {
+                                let known = shared.borrow().state.workspaces.values().any(|workspace|workspace["workspaceDirectory"] == cwd);
+                                if known || host::artifact_read(&mut shared.borrow_mut(),cwd,request) {
                                     match transfer::download(&mut socket,cwd,request).await {
                                         Ok(()) => continue,
                                         Err(error) => Err(error.to_string())

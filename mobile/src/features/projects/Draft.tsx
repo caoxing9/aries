@@ -14,7 +14,7 @@ import { Keyboard, Pressable, Text, View } from 'react-native'
 import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import type { Project, Provider, Workspace } from '@aries/core/model'
+import { type Project, type Provider, providerFamily, type Workspace } from '@aries/core/model'
 import { modelLabel, thinkingOptions } from '@aries/core/models'
 import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import type { NewAgentChoice } from '@aries/core/session'
@@ -26,11 +26,13 @@ import {
   Chips,
   ComposerBar,
   FIELD,
+  ModelChip,
   restingBottom,
   SendButton,
   useCanSend,
 } from '@/features/chat/Composer'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
+import { MicButton, stopDictation } from '@/features/chat/Dictation'
 import { RecentPhoto } from '@/features/chat/RecentPhoto'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
@@ -107,6 +109,7 @@ export function Draft({
 
   const send = async () => {
     if (!canSend) return
+    stopDictation()
     setBusy(true)
     rememberChoice(choice)
     const first = firstMessage(NEW_DRAFT, contextKey)
@@ -166,8 +169,8 @@ export function Draft({
           className={`gap-2 ${pending !== null ? 'hidden' : ''}`}
           style={{ paddingBottom: restingBottom(insets.bottom) }}
         >
-          {/* The field's edges, 28 in from the screen's as Messages': the chips over it line up with them. */}
-          <View className="gap-2 px-7">
+          {/* The pill's edges, 16 in from the screen's: the chips over it line up with them. */}
+          <View className="gap-2 px-4">
             <View className="flex-row flex-wrap gap-2">
               <WorkspaceChip
                 current={workspace?.id}
@@ -182,30 +185,32 @@ export function Draft({
           </View>
           <RecentPhoto chatKey={NEW_DRAFT} />
           <ComposerBar
-            attach={
-              <AttachButton
-                chatKey={NEW_DRAFT}
-                model={{
-                  current: modelChip(providers, choice),
-                  open: () => {
-                    Keyboard.dismiss()
-                    router.push('/new-options')
-                  },
-                }}
-              />
-            }
+            attach={<AttachButton chatKey={NEW_DRAFT} />}
             field={
               <ChipInput
                 chatKey={NEW_DRAFT}
                 placeholder={t('What should the agent do?')}
                 minHeight={FIELD}
                 maxHeight={192}
-                insetX={14}
+                insetX={8}
                 insetY={(FIELD - 22) / 2}
                 autoFocus
               />
             }
-            trailing={<SendButton onPress={send} enabled={canSend} busy={busy} />}
+            trailing={
+              <>
+                <ModelChip
+                  family={providerFamily(choice.provider, providers)}
+                  label={modelChip(providers, choice)}
+                  onPress={() => {
+                    Keyboard.dismiss()
+                    router.push('/new-options')
+                  }}
+                />
+                <MicButton chatKey={NEW_DRAFT} />
+                <SendButton onPress={send} enabled={canSend} busy={busy} />
+              </>
+            }
           />
         </View>
       </KeyboardStickyView>
@@ -354,7 +359,7 @@ function ComputerChip() {
   )
 }
 
-/** The agent's model and thinking level, as the + menu's model row says them. */
+/** The agent's model and thinking level, read out by the model chip. */
 function modelChip(providers: Provider[], choice: NewAgentChoice): string {
   const provider = providers.find((p) => p.id === choice.provider)
   if (!provider) return ''

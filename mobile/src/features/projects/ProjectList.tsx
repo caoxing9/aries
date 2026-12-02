@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
+import { useTuckedSearch } from '@/components/TabStack'
 import { router } from 'expo-router'
 import type { Agent, Project, Workspace } from '@aries/core/model'
 import { agentsOfWorkspace } from '@aries/core/session'
@@ -132,8 +133,11 @@ export function ProjectList({
     [projects, workspaces, agents, query, folded, searching, conversations],
   )
 
+  const tucked = useTuckedSearch<Item, Section>(underBar && sections.length > 0)
+
   return (
     <SectionList
+      {...tucked}
       sections={sections}
       keyExtractor={itemKey}
       keyboardDismissMode="on-drag"

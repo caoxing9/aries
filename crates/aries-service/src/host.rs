@@ -111,6 +111,21 @@ pub fn envelope(kind: &str, payload: Value) -> Value {
     json!({"type":"session","message":{"type":kind,"payload":payload}})
 }
 
+/// A read of a file a conversation made, wherever it is (`artifactOf`: the
+/// conversation; `cwd`: the file's folder, `path` its name): one file's
+/// contents, and only when it is among that conversation's artifacts.
+pub fn artifact_read(host: &mut Host, cwd: &str, request: &Value) -> bool {
+    let (Some(agent), Some(name)) = (request["artifactOf"].as_str(), request["path"].as_str()) else {
+        return false;
+    };
+    let dir = std::path::Path::new(cwd);
+    request["type"] == "file_explorer_request"
+        && request["mode"] == "file"
+        && dir.is_absolute()
+        && std::path::Path::new(name).file_name().and_then(|n| n.to_str()) == Some(name)
+        && host.is_artifact(agent, &dir.join(name))
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value[key]
         .as_str()
@@ -252,6 +267,88 @@ impl Host {
 
     fn publish(&self, kind: &str, payload: Value) {
         let _ = self.events.send(envelope(kind, payload));
+    }
+
+    /// What a conversation made (`project_scope`: every conversation of its
+    /// project): the files their records say they wrote or named, that are
+    /// on this computer now, newest first.
+    pub fn artifacts(&mut self, agent: &str, project_scope: bool) -> Result<Vec<Value>, String> {
+        let record = self
+            .state
+            .agents
+            .get(agent)
+            .ok_or("Unknown conversation")?
+            .clone();
+        let project = record["workspaceId"]
+            .as_str()
+            .and_then(|ws| self.state.workspaces.get(ws))
+            .and_then(|ws| ws["projectId"].as_str())
+            .map(str::to_owned);
+        let mut agents: Vec<(String, Value)> =
+            if project_scope && project.is_some() {
+                let workspaces: Vec<String> = self
+                    .state
+                    .workspaces
+                    .iter()
+                    .filter(|(_, ws)| ws["projectId"].as_str() == project.as_deref())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                self.state
+                    .agents
+                    .iter()
+                    .filter(|(_, a)| a["archivedAt"].is_null())
+                    .filter(|(_, a)| {
+                        a["workspaceId"]
+                            .as_str()
+                            .is_some_and(|ws| workspaces.iter().any(|w| w == ws))
+                    })
+                    .map(|(id, a)| (id.clone(), a.clone()))
+                    .collect()
+            } else {
+                vec![(agent.to_owned(), record)]
+            };
+        // The latest conversations of a large project: their records
+        // are read to find them.
+        agents.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
+        agents.truncate(60);
+        let mut artifacts: Vec<Value> = Vec::new();
+        for (id, record) in agents {
+            let Ok(timeline) = self.timeline(&id) else {
+                continue;
+            };
+            let found = crate::artifacts::candidates(timeline.items());
+            let since = record["createdAt"]
+                .as_str()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| at.timestamp_millis());
+            let cwd = record["cwd"].as_str().unwrap_or_default();
+            for artifact in crate::artifacts::existing(&found, cwd, since, &id) {
+                if !artifacts
+                    .iter()
+                    .any(|known| known["path"] == artifact["path"])
+                {
+                    artifacts.push(artifact);
+                }
+            }
+        }
+        artifacts.sort_by_key(|a| std::cmp::Reverse(a["modifiedAt"].as_i64().unwrap_or(0)));
+        artifacts.truncate(300);
+        Ok(artifacts)
+    }
+
+    /// Whether `path` (absolute) is among what conversation `agent`, or its
+    /// project, made: such a file may be read by those who see the
+    /// conversation (the phone, whose reads are else kept to a workspace).
+    pub fn is_artifact(&mut self, agent: &str, path: &std::path::Path) -> bool {
+        let Ok(real) = std::fs::canonicalize(path) else {
+            return false;
+        };
+        [false, true].into_iter().any(|project| {
+            self.artifacts(agent, project).is_ok_and(|list| {
+                list.iter()
+                    .any(|a| a["path"].as_str().map(std::path::Path::new) == Some(real.as_path()))
+            })
+        })
     }
 
     /// The agent's conversation, read from its log the first time. A
@@ -1740,66 +1837,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // wrote or named, that are on this computer now, newest first.
         "agent.artifacts.request" => {
             let agent = text(request, "agentId")?;
-            let record = host
-                .state
-                .agents
-                .get(agent)
-                .ok_or("Unknown conversation")?
-                .clone();
-            let project = record["workspaceId"]
-                .as_str()
-                .and_then(|ws| host.state.workspaces.get(ws))
-                .and_then(|ws| ws["projectId"].as_str())
-                .map(str::to_owned);
-            let mut agents: Vec<(String, Value)> =
-                if request["scope"] == "project" && project.is_some() {
-                    let workspaces: Vec<String> = host
-                        .state
-                        .workspaces
-                        .iter()
-                        .filter(|(_, ws)| ws["projectId"].as_str() == project.as_deref())
-                        .map(|(id, _)| id.clone())
-                        .collect();
-                    host.state
-                        .agents
-                        .iter()
-                        .filter(|(_, a)| a["archivedAt"].is_null())
-                        .filter(|(_, a)| {
-                            a["workspaceId"]
-                                .as_str()
-                                .is_some_and(|ws| workspaces.iter().any(|w| w == ws))
-                        })
-                        .map(|(id, a)| (id.clone(), a.clone()))
-                        .collect()
-                } else {
-                    vec![(agent.to_owned(), record)]
-                };
-            // The latest conversations of a large project: their records
-            // are read to find them.
-            agents.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
-            agents.truncate(60);
-            let mut artifacts: Vec<Value> = Vec::new();
-            for (id, record) in agents {
-                let Ok(timeline) = host.timeline(&id) else {
-                    continue;
-                };
-                let found = crate::artifacts::candidates(timeline.items());
-                let since = record["createdAt"]
-                    .as_str()
-                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                    .map(|at| at.timestamp_millis());
-                let cwd = record["cwd"].as_str().unwrap_or_default();
-                for artifact in crate::artifacts::existing(&found, cwd, since, &id) {
-                    if !artifacts
-                        .iter()
-                        .any(|known| known["path"] == artifact["path"])
-                    {
-                        artifacts.push(artifact);
-                    }
-                }
-            }
-            artifacts.sort_by_key(|a| std::cmp::Reverse(a["modifiedAt"].as_i64().unwrap_or(0)));
-            artifacts.truncate(300);
+            let artifacts = host.artifacts(agent, request["scope"] == "project")?;
             json!({"agentId":agent,"scope":request["scope"],"artifacts":artifacts})
         }
         "fetch_agent_timeline_request" => {
@@ -2336,7 +2374,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     .projects
                     .values()
                     .any(|project| project["projectRootPath"] == cwd);
-            if known {
+            if known || artifact_read(&mut host, cwd, request) {
                 crate::files::execute(std::path::Path::new(cwd), request).unwrap_or_else(|error| {
                     json!({
                     "cwd":cwd,"path":request["path"],"mode":request["mode"],"error":error.to_string(),
