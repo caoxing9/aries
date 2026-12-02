@@ -1,4 +1,4 @@
-# Builds Aries for macOS (Apple silicon: the Electron app in desktop/) and,
+# Builds Aries for macOS (Apple silicon and Intel: the Electron app in desktop/) and,
 # with the signing secrets, the iPhone app (Expo, in mobile/), publishes a GitHub Release with
 # the update manifest the Mac app checks (`latest-mac.yml`), and, when the
 # App Store secrets are set, uploads the iOS build to TestFlight.
@@ -24,6 +24,8 @@ env:
 jobs:
   # Aries for the Mac: the Electron app (desktop/) with the release
   # service inside; an installed one updates itself from `latest-mac.yml`.
+  # Both architectures come from one run of electron-builder: that is what
+  # puts both zips in the one `latest-mac.yml`, of which an app takes its own.
   macos:
     runs-on: macos-26
     timeout-minutes: 90
@@ -37,9 +39,11 @@ jobs:
           sudo xcode-select -s "$X"
           xcodebuild -version
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          key: desktop-arm64
+          key: desktop-universal
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -59,11 +63,12 @@ jobs:
         run: |
           scripts/release-notes.sh "$(scripts/version.sh)" "${{ github.sha }}" > desktop/build/release-notes.md
           [ -s desktop/build/release-notes.md ] || rm desktop/build/release-notes.md
-      # The release service and the plugins that come with Aries, into
+      # The release service (arm64 and x86_64 in one binary, the same in both
+      # apps) and the plugins that come with Aries, into
       # desktop/build/service/ (Resources/service/ in the app).
       - name: The service
         working-directory: desktop
-        run: scripts/stage-service.sh
+        run: scripts/stage-service.sh --universal
       - name: Notarization key
         if: env.HAS_MAC_SIGNING == 'true'
         env:
@@ -91,30 +96,44 @@ jobs:
             EXTRA="-c.mac.identity=-"
           fi
           npx electron-vite build
-          npx electron-builder --mac --arm64 --publish never $EXTRA
-      - name: Check the app
+          npx electron-builder --mac --arm64 --x64 --publish never $EXTRA
+      # electron-builder puts the arm64 app in dist/mac-arm64, the x64 one in
+      # dist/mac.
+      - name: Check the apps
         working-directory: desktop
         run: |
-          APP=dist/mac-arm64/Aries.app
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.sophon.app
-          test -x "$APP/Contents/MacOS/Aries"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")" = Aries
-          test -x "$APP/Contents/Resources/service/aries-service"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          if [ "$HAS_MAC_SIGNING" = true ]; then xcrun stapler validate "$APP"; fi
-      # The archive and disk image the installer and the Homebrew cask
-      # download, and the zip and `latest-mac.yml` electron-updater reads.
+          check() {
+            APP="$1/Aries.app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = dev.sophon.app
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")" = Aries
+            test -x "$APP/Contents/MacOS/Aries"
+            test "$(lipo -archs "$APP/Contents/MacOS/Aries")" = "$2"
+            test -x "$APP/Contents/Resources/service/aries-service"
+            lipo "$APP/Contents/Resources/service/aries-service" -verify_arch "$2"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            if [ "$HAS_MAC_SIGNING" = true ]; then xcrun stapler validate "$APP"; fi
+          }
+          check dist/mac-arm64 arm64
+          check dist/mac x86_64
+          # An update for each: a Mac whose zip is missing here never updates.
+          V=$(../scripts/version.sh)
+          grep -F "url: Aries-$V-mac-arm64.zip" dist/latest-mac.yml
+          grep -F "url: Aries-$V-mac-x64.zip" dist/latest-mac.yml
+      # The archives and disk images the installer and the Homebrew cask
+      # download, and the zips and `latest-mac.yml` electron-updater reads.
       - name: The release files
         run: |
           V=$(scripts/version.sh)
           mkdir -p out
           COPYFILE_DISABLE=1 tar -czf "out/Aries-$V-macos-aarch64.tar.gz" -C desktop/dist/mac-arm64 Aries.app
+          COPYFILE_DISABLE=1 tar -czf "out/Aries-$V-macos-x86_64.tar.gz" -C desktop/dist/mac Aries.app
           cp "desktop/dist/Aries-$V-mac-arm64.dmg" "out/Aries-$V-macos-aarch64.dmg"
+          cp "desktop/dist/Aries-$V-mac-x64.dmg" "out/Aries-$V-macos-x86_64.dmg"
           cp desktop/dist/*.zip desktop/dist/*.zip.blockmap desktop/dist/latest-mac.yml out/
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-aarch64
+          name: macos
           path: out/*
 
   ios:
@@ -221,9 +240,11 @@ jobs:
           # The tag names the commit that was built, not main as it is by
           # now: a merge that landed during the build is not in this
           # release, and the next one must still see it as new.
-          # The same archive under a name without the version: what the
+          # The same archives under names without the version: what the
           # Homebrew cask downloads (releases/latest/download/…), so the
           # cask is the same file for every release and nothing is
           # committed to main for it.
-          cp "dist/Aries-$V-macos-aarch64.tar.gz" dist/Aries-macos-aarch64.tar.gz
+          for arch in aarch64 x86_64; do
+            cp "dist/Aries-$V-macos-$arch.tar.gz" "dist/Aries-macos-$arch.tar.gz"
+          done
           gh release create "v$V" dist/* --title "Aries $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber

@@ -249,6 +249,20 @@ export function applyLive(items: Item[], incoming: Item): Item[] {
   return out
 }
 
+// Joins a live item at its place in the stream (the event's `epoch` and `seq`). `null` when the rows already
+// hold it: the service sends a page ahead of the events still queued for this client, so a page loaded
+// mid-turn is followed by deltas it already has, and joining them again would show their text twice.
+export function joinLive(
+  rows: { items: Item[]; endCursor?: Cursor },
+  item: Item,
+  event: Json,
+): { items: Item[]; endCursor?: Cursor } | null {
+  const epoch = str(event, 'epoch')
+  const at = epoch && typeof event.seq === 'number' ? { epoch, seq: event.seq } : undefined
+  if (at && rows.endCursor?.epoch === at.epoch && at.seq <= rows.endCursor.seq) return null
+  return { items: applyLive(rows.items, item), endCursor: at ?? rows.endCursor }
+}
+
 /** A page of the service's rows, each compaction and turn's task list as its one row. */
 export function settled(rows: Item[]): Item[] {
   let items: Item[] = []

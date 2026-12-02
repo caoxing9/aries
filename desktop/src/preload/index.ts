@@ -85,6 +85,7 @@ const bridge: AriesBridge = {
 
   appInfo: () => ipcRenderer.invoke('app:info'),
   setAppearance: (appearance) => ipcRenderer.send('app:appearance', appearance),
+  setAppIcon: (id) => ipcRenderer.send('app:icon', id),
   setLanguage: (zh) => ipcRenderer.send('app:language', zh),
   setKeepAwake: (mode) => ipcRenderer.send('app:keepAwake', mode),
   setLidAwake: (mode, running) => ipcRenderer.send('app:lidAwake', mode, running),

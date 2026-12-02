@@ -55,7 +55,7 @@ macOS 应用包自带 `aries-service`，按需启动。源码开发时先运行 
 
 **从 Paseo 迁移。** 先保留旧目录，再将项目、工作区和会话 ID 导入空的目标服务。提供商的本地会话仍在时，可以接着聊。迁移前的逐条消息和定时任务仍需通过旧宿主查看。[导入步骤](docs/native-service.md#导入旧数据)
 
-### macOS（14 Sonoma 及以上，Apple 芯片）
+### macOS（14 Sonoma 及以上，Apple 芯片或 Intel）
 
 **Homebrew**
 
@@ -74,7 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh
 `ARIES_DIR=…` 指定目录，`ARIES_NO_OPEN=1` 装完不自动打开。
 
 **手动安装**：在 [Releases](https://github.com/caoxing9/aries/releases/latest) 下载
-`Aries-<版本>-macos-aarch64.dmg`。
+`Aries-<版本>-macos-aarch64.dmg`（Apple 芯片）或 `…-x86_64.dmg`（Intel）。
 
 > Aries 用 Developer ID 签名，并通过了 Apple 公证：下载后双击即可打开，不需要先在系统设置里放行。
 
@@ -112,7 +112,7 @@ cd desktop
 npm install
 ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev   # 热重载，用单独的服务目录
 npm run typecheck && npm test    # 类型检查和单元测试
-npm run dist                     # 打包为 dist/Aries-<版本>-mac-arm64.dmg
+npm run dist                     # 按本机架构打包为 dist/Aries-<版本>-mac-<arm64|x64>.dmg
 ```
 
 开发时请用单独的服务目录，默认目录是已安装应用在用的。更多见 [`desktop/README.md`](desktop/README.md)。
@@ -159,15 +159,15 @@ Auto release → Run workflow。
 版本号会在构建发布之前提交到 `main`（根目录和两个应用的 `package.json`、服务的 `Cargo.toml`），所以本地构建的版本号就是最近一次发布的版本，
 不会把这次发布当成更新。也可以手动运行 `scripts/release.sh patch|minor|major|<x.y.z>`，它会开一个设置版本号的 PR，合并即发布。
 
-[发布工作流](.github/workflows/release.yml) 会构建 Mac 应用（Apple 芯片）并发布 GitHub Release。Homebrew cask 不随版本改写，
+[发布工作流](.github/workflows/release.yml) 会构建 Mac 应用（Apple 芯片和 Intel）并发布 GitHub Release。Homebrew cask 不随版本改写，
 它按每个版本都带的固定文件名下载最新版本。每个版本包含：
 
 | 文件 | 用途 |
 |---|---|
-| `Aries-<v>-macos-aarch64.dmg` | 手动安装 |
-| `Aries-<v>-macos-aarch64.tar.gz` | 安装脚本 |
-| `Aries-macos-aarch64.tar.gz` | 同一个安装包，供 Homebrew cask 下载 |
-| `Aries-<v>-mac-arm64.zip`、`latest-mac.yml` | Mac 应用自动更新 |
+| `Aries-<v>-macos-{aarch64,x86_64}.dmg` | 手动安装 |
+| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | 安装脚本 |
+| `Aries-macos-{aarch64,x86_64}.tar.gz` | 同一个安装包，供 Homebrew cask 下载 |
+| `Aries-<v>-mac-{arm64,x64}.zip`、`latest-mac.yml` | Mac 应用自动更新 |
 
 配置了 App Store 签名密钥（`IOS_CERT_P12`、`IOS_CERT_PASSWORD`、`IOS_PROFILE`、`ASC_APP_ID`、`ASC_ISSUER_ID`、
 `ASC_KEY_ID`、`ASC_KEY_P8`）后，还会构建手机应用的签名 `Aries.ipa`（[`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)）并上传到 TestFlight。Android 的 APK 手动构建：Actions → Android → Run workflow。

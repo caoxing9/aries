@@ -3,6 +3,7 @@
 
 import { create } from 'zustand'
 
+import type { AppIconId } from '@aries/core/appIcons'
 import type { Lang } from '@/i18n'
 
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
@@ -82,6 +83,8 @@ export interface Settings {
   dictationKey: string | null
   /** `system` follows macOS. */
   appearance: 'system' | 'light' | 'dark'
+  /** The Dock's icon while the app runs: the magic circle in one of its colours. */
+  appIcon: AppIconId
   /** Diffs side by side or in one column. */
   diffLayout: 'split' | 'unified'
   /** The UI's language: the system's, English or Chinese. */
@@ -147,6 +150,7 @@ export const defaultSettings: Settings = {
   defaultModel: null,
   dictationKey: 'Fn',
   appearance: 'system',
+  appIcon: 'ember',
   // A diff tab opens side by side.
   diffLayout: 'split',
   language: 'auto',

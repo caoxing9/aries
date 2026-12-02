@@ -159,7 +159,7 @@ the lists' logic in `lib/sidebar.ts`:
 
 ```sh
 cd desktop
-npm run dist          # release service, then dist/Aries-<version>-mac-arm64.{dmg,zip}
+npm run dist          # release service, then dist/Aries-<version>-mac-<arm64|x64>.{dmg,zip}, for this Mac
 ```
 
 `scripts/stage-service.sh` builds `aries-service` in release mode and puts
@@ -169,15 +169,16 @@ it, with the plugins in `plugins/` that come with Aries, in
 is carried: the service runs the agents' CLIs, which it finds on the login
 shell's `PATH`, in the usual install folders and inside the Claude and Codex
 apps. `--universal` builds an arm64 and x86_64 service
-in one binary (needs `rustup target add x86_64-apple-darwin`), for
-`npm run package -- --arm64 --x64`.
+in one binary (needs both targets: `rustup target add aarch64-apple-darwin
+x86_64-apple-darwin`), for `npm run package -- --arm64 --x64`, as a release
+does. Both in one run: it writes one `latest-mac.yml` with both zips.
 
 Signing uses a "Developer ID Application" identity from the keychain, or
 `CSC_LINK` (base64 .p12) and `CSC_KEY_PASSWORD`; every Mach-O file is signed
 with the hardened runtime and `build/entitlements.mac.plist`, the service in
 Resources too. Notarization runs when `APPLE_API_KEY` (path to the .p8),
 `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set. Without an identity, sign
-ad hoc so the arm64 app opens:
+ad hoc so the arm64 app opens (`--x64` on an Intel Mac):
 
 ```sh
 CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --publish never -c.mac.identity=-
@@ -200,10 +201,10 @@ and this app, signs and notarizes it when the secrets are set
 
 | File | Who reads it |
 |---|---|
-| `Aries-<v>-macos-aarch64.dmg` | People installing by hand |
-| `Aries-<v>-macos-aarch64.tar.gz` | `install.sh` |
-| `Aries-macos-aarch64.tar.gz` | The Homebrew cask |
-| `Aries-<v>-mac-arm64.zip`, `latest-mac.yml` | This app updating itself (electron-updater) |
+| `Aries-<v>-macos-{aarch64,x86_64}.dmg` | People installing by hand |
+| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | `install.sh` |
+| `Aries-macos-{aarch64,x86_64}.tar.gz` | The Homebrew cask |
+| `Aries-<v>-mac-{arm64,x64}.zip`, `latest-mac.yml` | This app updating itself (electron-updater) |
 
 The iOS job builds the phone app (Expo, in `mobile/`). An app updates itself only when it
 is signed with a Developer ID (Squirrel checks the new app's signature

@@ -4,7 +4,7 @@
 
 import './serviceUpgrade'
 import './frame'
-import { alertsBetween, notificationText, waitingCount } from '@aries/core/attention'
+import { alertsBetween, notificationText, placeName, waitingCount } from '@aries/core/attention'
 import { registerCommands, useRegistry } from '@/lib/registry'
 import {
   addProject,
@@ -100,6 +100,11 @@ if (bridge?.onMenu) {
   useSettings.subscribe((settings, before) => {
     if (settings.appearance !== before.appearance) bridge.setAppearance(settings.appearance)
   })
+  // The Dock's icon too (the main process shows the one kept before this page loads).
+  bridge.setAppIcon?.(useSettings.getState().appIcon)
+  useSettings.subscribe((settings, before) => {
+    if (settings.appIcon !== before.appIcon) bridge.setAppIcon?.(settings.appIcon)
+  })
 
   // The sidebar shows the window's material through: on macOS only, where there is one.
   if (bridge.platform === 'darwin') document.documentElement.classList.add('vibrant')
@@ -129,7 +134,7 @@ if (bridge?.onMenu) {
       if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && document.hasFocus()) continue
       if (approval && document.hasFocus() && openAgentId() === alert.agent.id) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined
-      const name = workspace ? workspace.name || workspace.branch || workspace.projectName : undefined
+      const name = workspace ? placeName(workspace, state.projects) : undefined
       void bridge.notify({
         ...notificationText(alert, name),
         agentId: alert.agent.id,

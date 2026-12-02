@@ -17,7 +17,7 @@ import {
   type Workspace,
   workspaceOf,
 } from './model'
-import { applyLive, type Cursor, type Item, itemOf, pageOf } from './timeline'
+import { applyLive, type Cursor, type Item, itemOf, joinLive, pageOf } from './timeline'
 import { messagePictures } from './conversation'
 
 type Json = Record<string, unknown>
@@ -29,6 +29,8 @@ export interface Timeline {
   items: Item[]
   hasOlder: boolean
   startCursor?: Cursor
+  // Where the rows end in the service's stream: live events at or before it are already in them.
+  endCursor?: Cursor
   loading: boolean
   loadingOlder: boolean
   error?: string
@@ -325,7 +327,9 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         switch (event.type) {
           case 'timeline': {
             const item = itemOf(event.item)
-            if (item && get().timelines[agentId]) patchTimeline(agentId, (t) => ({ items: applyLive(t.items, item) }))
+            const t = get().timelines[agentId]
+            const next = item && t ? joinLive(t, item, payload) : null
+            if (next) patchTimeline(agentId, () => next)
             return
           }
           // A finished turn: the service's own record replaces the rows the deltas built.
@@ -379,6 +383,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         items: keepUnconfirmed(t.items, page.items),
         hasOlder: page.hasOlder,
         startCursor: page.startCursor,
+        endCursor: page.endCursor,
         loading: false,
       }))
       const agent = agentOf(payload.agent)

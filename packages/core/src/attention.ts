@@ -3,7 +3,7 @@
 // plan to approve, a question). Found by comparing the agents before and
 // after a change, so it does not matter which event brought it.
 
-import type { Agent, Permission } from './model'
+import { type Agent, folderName, type Permission, type Project, type Workspace } from './model'
 
 export type Alert =
   | { kind: 'finished' | 'failed'; agent: Agent }
@@ -47,6 +47,16 @@ export function notificationText(alert: Alert, workspaceName?: string): { title:
     permission.description.length > 120 ? `${permission.description.slice(0, 119)}…` : permission.description
   const what = detail ? `${permission.title}: ${detail}` : permission.title
   return { title, body: `Needs your permission${where}\n${what}` }
+}
+
+/**
+ * Where an agent works, as a notification says it: its project's name as
+ * the sidebar shows it (the project's record, renamed or not: a workspace
+ * keeps a copy of the names it was made with), and a worktree's branch.
+ */
+export function placeName(workspace: Workspace, projects: Record<string, Project>): string {
+  const project = projects[workspace.projectId]?.name || workspace.projectName || folderName(workspace.projectRoot)
+  return workspace.kind === 'worktree' && workspace.branch ? `${project} / ${workspace.branch}` : project
 }
 
 /** How many agents wait for an answer: the Dock's badge. */
