@@ -1,7 +1,10 @@
 // GitHub's answers, kept by their op's key while the app runs (shown at
 // once the next time a page opens, while they are asked for again), the
 // keys being asked for, the inbox's filter and how many of each state it
-// asks for. As `src/store.rs`'s GitHub part.
+// asks for. A list is the inbox (those that involve the user, everywhere) or
+// one project's (`root`: its folder, the repository it pushes to). As
+// `src/store.rs`'s GitHub part. GitHub is asked once per list shown, never
+// ahead: `gh`'s search is rate-limited.
 
 import { create } from 'zustand'
 import { session } from '@/lib/app'
@@ -13,6 +16,7 @@ import {
   fetchDiff,
   fetchInbox,
   fetchPullRequest,
+  fetchRepoPulls,
   type PrAction,
 } from './api'
 import { INBOX_MAX, INBOX_PAGE } from './model'
@@ -33,7 +37,8 @@ interface GitHub {
   data: Record<string, Answer>
   loading: Record<string, boolean>
   filter: InboxFilter
-  limits: Partial<Record<InboxState, number>>
+  /** How many of a list's state it asks for, by `listKey`. */
+  limits: Record<string, number>
 }
 
 export const useGitHub = create<GitHub>(() => ({
@@ -64,6 +69,8 @@ async function fetchInto(key: string, asked: () => Promise<Json>, { keepOnError 
 }
 
 export const inboxKey = (state: InboxState): string => `inbox:${state}`
+/** The inbox's list in `state`, or with `root` that project's. */
+export const listKey = (state: InboxState, root?: string): string => (root ? `repo:${root}:${state}` : inboxKey(state))
 export const viewKey = (repo: string, number: number): string => `view:${repo}#${number}`
 export const checksKey = (repo: string, number: number): string => `checks:${repo}#${number}`
 export const diffKey = (repo: string, number: number): string => `diff:${repo}#${number}`
@@ -76,38 +83,36 @@ function roots(): string[] {
     .filter(Boolean)
 }
 
-export const inboxLimit = (state: InboxState): number => get().limits[state] ?? INBOX_PAGE
+export const inboxLimit = (state: InboxState, root?: string): number => get().limits[listKey(state, root)] ?? INBOX_PAGE
 
-function fetchState(state: InboxState): Promise<boolean> {
-  return fetchInto(inboxKey(state), () => fetchInbox(state, inboxLimit(state), roots()))
+function fetchState(state: InboxState, root?: string): Promise<boolean> {
+  const limit = inboxLimit(state, root)
+  return fetchInto(listKey(state, root), () =>
+    root ? fetchRepoPulls(state, limit, root) : fetchInbox(state, limit, roots()),
+  )
 }
 
-let prefetched = false
-
-/** The inbox opened: its state asked for again, then (once a run) the others, so a switch shows them at once. */
-export function inboxOpened(): void {
-  const current = get().filter.state
-  void fetchState(current)
-  if (!prefetched) {
-    prefetched = true
-    for (const state of ['open', 'merged', 'closed'] as const) if (state !== current) void fetchState(state)
-  }
+/** A list opened: its state asked for again (the others when switched to: `gh` is rate-limited). */
+export function inboxOpened(root?: string): void {
+  void fetchState(get().filter.state, root)
 }
 
-export function refreshInbox(): void {
-  void fetchState(get().filter.state)
+export function refreshInbox(root?: string): void {
+  void fetchState(get().filter.state, root)
 }
 
-export function setInboxFilter(filter: InboxFilter): void {
+export function setInboxFilter(filter: InboxFilter, root?: string): void {
   set({ filter })
-  if (!get().data[inboxKey(filter.state)] && !get().loading[inboxKey(filter.state)]) void fetchState(filter.state)
+  const key = listKey(filter.state, root)
+  if (!get().data[key] && !get().loading[key]) void fetchState(filter.state, root)
 }
 
 /** The next page of the filter's state. */
-export function inboxLoadMore(): void {
+export function inboxLoadMore(root?: string): void {
   const state = get().filter.state
-  set((s) => ({ limits: { ...s.limits, [state]: Math.min(inboxLimit(state) + INBOX_PAGE, INBOX_MAX) } }))
-  void fetchState(state)
+  const key = listKey(state, root)
+  set((s) => ({ limits: { ...s.limits, [key]: Math.min(inboxLimit(state, root) + INBOX_PAGE, INBOX_MAX) } }))
+  void fetchState(state, root)
 }
 
 /** Asks for the pull request and its checks again (its diff when its Code is opened). */
@@ -129,7 +134,13 @@ export async function pullRequestAct(repo: string, number: number, action: PrAct
   // What its checks and the inbox say may change with it.
   setTimeout(() => {
     void fetchInto(checksKey(repo, number), () => fetchChecks(repo, number), { keepOnError: true })
+    const state = get().filter.state
     if (Object.keys(get().data).some((k) => k.startsWith('inbox:'))) refreshInbox()
+    // The projects' lists open this run, in the state shown.
+    for (const key of Object.keys(get().data)) {
+      const m = /^repo:(.*):(open|merged|closed)$/.exec(key)
+      if (m && m[2] === state) refreshInbox(m[1])
+    }
   }, 4000)
 }
 

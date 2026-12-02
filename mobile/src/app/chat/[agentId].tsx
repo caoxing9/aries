@@ -1,7 +1,9 @@
 // A conversation: its timeline (the agent's work folded into lines), the
 // line of what the agent does outside its turn at its end, the first
-// pending permission and the composer; its header's menu for the rest
-// (switch agent, files, fork, rename, pin, sub-agents, stop, archive).
+// pending permission and the composer. Its header: a new conversation in
+// its workspace, its project's pull requests (a git project's) and the menu
+// for the rest (switch agent, files, changes, fork, rename, pin,
+// sub-agents, archive); stopping is the composer's own button.
 
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
@@ -59,6 +61,10 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
             run: () =>
               router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }),
           },
+          {
+            label: t('Changes'),
+            run: () => router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
+          },
         ]
       : []),
     {
@@ -96,7 +102,6 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
           },
         ]
       : []),
-    ...(isRunning(agent) ? [{ label: t('Stop'), run: () => s?.stopAgent(agent.id) }] : []),
     {
       label: t('Archive agent'),
       destructive: true,
@@ -169,6 +174,13 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
             onPress: () =>
               router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }),
           },
+          {
+            type: 'action' as const,
+            label: t('Changes'),
+            icon: sf('plusminus'),
+            onPress: () =>
+              router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
+          },
         ]
       : []),
     {
@@ -202,16 +214,6 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
       icon: sf(agent.pinned ? 'pin.slash' : 'pin'),
       onPress: () => s?.pinAgent(agent.id, !agent.pinned),
     },
-    ...(isRunning(agent)
-      ? [
-          {
-            type: 'action' as const,
-            label: t('Stop'),
-            icon: sf('stop.circle'),
-            onPress: () => void s?.stopAgent(agent.id),
-          },
-        ]
-      : []),
     {
       type: 'action',
       label: t('Archive agent'),
@@ -239,6 +241,10 @@ export default function Chat() {
   }, [agentId, draft])
   const agent = useApp((s) => s.agents[agentId])
   const workspace = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId] : undefined))
+  // Its project's pull requests, a git project's alone (one with no GitHub remote says so on their page).
+  const gitRoot = useApp((s) =>
+    workspace && s.projects[workspace.projectId]?.kind === 'git' ? workspace.projectRoot : undefined,
+  )
   const agents = useApp((s) => s.agents)
   const timeline = useApp((s) => s.timelines[agentId])
   const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
@@ -294,6 +300,9 @@ export default function Chat() {
     Keyboard.dismiss()
     router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } })
   }
+  const pulls = () => {
+    if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })
+  }
   const attach = (text: string) =>
     setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
 
@@ -338,12 +347,15 @@ export default function Chat() {
                     icon: sf('square.and.pencil'),
                     onPress: newHere,
                   },
+                ]
+              : []),
+            ...(gitRoot
+              ? [
                   {
                     type: 'button' as const,
-                    label: t('Changes'),
-                    icon: sf('plusminus'),
-                    onPress: () =>
-                      router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
+                    label: t('Pull requests'),
+                    icon: sf('arrow.triangle.pull'),
+                    onPress: pulls,
                   },
                 ]
               : []),
@@ -366,15 +378,14 @@ export default function Chat() {
                   <Icon sf="square.and.pencil" md="edit" size={18} />
                 </Pressable>
               )}
-              {!!agent.workspaceId && (
+              {!!gitRoot && (
                 <Pressable
                   hitSlop={6}
-                  onPress={() =>
-                    router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } })
-                  }
+                  onPress={pulls}
+                  accessibilityLabel={t('Pull requests')}
                   className="size-9 items-center justify-center"
                 >
-                  <Icon sf="plusminus" md="difference" size={18} />
+                  <Icon sf="arrow.triangle.pull" md="merge-type" size={18} />
                 </Pressable>
               )}
               <Pressable

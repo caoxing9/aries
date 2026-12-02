@@ -60,7 +60,7 @@ export default function Chats() {
       <Stack.Screen
         options={{
           title: t('Chats'),
-          // iOS: the computer, then a new conversation; search, the bar's magnifier after them.
+          // iOS: the computer, then a new conversation; search comes with a pull on the list.
           unstable_headerRightItems: () =>
             hostFirst([
               {
@@ -71,11 +71,11 @@ export default function Chats() {
               },
             ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
-          // The bar's own magnifier (iOS 26), not a field under the title: the list keeps the room.
+          // Under the title, out of sight until the list is pulled down (Messages'): no button in the bar.
           headerSearchBarOptions: {
             placeholder: t('Search'),
-            placement: 'integratedButton',
-            allowToolbarIntegration: false,
+            placement: 'stacked',
+            hideWhenScrolling: true,
             onChangeText: (e) => setQuery(e.nativeEvent.text),
             onCancelButtonPress: () => setQuery(''),
           },

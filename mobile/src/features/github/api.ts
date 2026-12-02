@@ -19,6 +19,8 @@ type Json = Record<string, unknown>
 
 export type GithubOp =
   | { op: 'inbox'; roots: string[]; state: string; limit: number }
+  /** The pull requests of the GitHub repository a project folder pushes to (`origin`). */
+  | { op: 'repo'; root: string; state: string; limit: number }
   | { op: 'view'; repo: string; number: number }
   | { op: 'diff'; repo: string; number: number }
   | { op: 'checks'; repo: string; number: number }
@@ -32,6 +34,8 @@ export function keyOf(op: GithubOp): string {
   switch (op.op) {
     case 'inbox':
       return `inbox:${op.state}`
+    case 'repo':
+      return `repo:${op.root}:${op.state}`
     case 'diff':
       return `diff:${op.repo}#${op.number}`
     case 'checks':
@@ -71,6 +75,9 @@ function ask(op: GithubOp, timeoutMs = 90_000): Promise<Json> {
 
 /** The pull requests that involve the user in `state` (`open` | `merged` | `closed`), the newest `limit`; `roots`: the projects' folders, matched to their repositories. Answer: `{items, local}`. */
 export const fetchInbox = (state: string, limit: number, roots: string[]) => ask({ op: 'inbox', roots, state, limit })
+
+/** The pull requests of the repository the project folder `root` pushes to, in `state`, the newest `limit`. Answer: `{items, local}`. */
+export const fetchRepoPulls = (state: string, limit: number, root: string) => ask({ op: 'repo', root, state, limit })
 
 /** One pull request (`Detail` of `model.ts`). */
 export const fetchPullRequest = (repo: string, number: number) => ask({ op: 'view', repo, number })
