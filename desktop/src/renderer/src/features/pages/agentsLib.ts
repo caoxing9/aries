@@ -10,7 +10,7 @@ type Json = Record<string, unknown>
 
 export const ARIES_MARK = 'Added by Aries'
 /** Providers the service has built in: their entries are never removed. */
-export const BUILTIN = ['claude', 'codex', 'antigravity', 'copilot', 'opencode', 'pi', 'omp']
+export const BUILTIN = ['claude', 'codex', 'antigravity', 'grok', 'copilot', 'opencode', 'pi', 'omp']
 /** Families whose own model ids are `provider/model`. */
 const SLASHED_FAMILIES = ['opencode', 'pi', 'omp']
 const SUBSCRIPTION_PREFIXES = [
@@ -217,7 +217,7 @@ export const accountPatch = (id: string, base: Base, label: string, dir: string)
   providers: { [id]: { extends: base, label: label.trim(), description: ARIES_MARK, env: { [HOME_VAR[base]]: dir } } },
 })
 
-const shellQuote = (v: string): string => (/^[A-Za-z0-9/._\-~+]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`)
+export const shellQuote = (v: string): string => (/^[A-Za-z0-9/._\-~+]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`)
 
 /** The command that signs the account in, run on the host. */
 export function loginCommand(base: Base, dir: string): string {

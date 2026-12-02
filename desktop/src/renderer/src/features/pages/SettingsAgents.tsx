@@ -74,6 +74,7 @@ import {
   PRESETS,
   removePatch,
   sameFolder,
+  shellQuote,
   sortProviderModels,
   throughGateway,
   versionOf,
@@ -697,7 +698,7 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
         <span className="text-[12px] font-medium">{t('Models')}</span>
         <span className="text-[11px] text-muted-foreground">{stats.join(' · ')}</span>
         <span className="flex-1" />
-        {family === 'antigravity' && providerAvailable(p) && (
+        {(family === 'antigravity' || family === 'grok') && providerAvailable(p) && (
           <button
             type="button"
             disabled={refreshing}
@@ -893,6 +894,12 @@ function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, 
   const env = (entry?.env as Json | undefined) ?? {}
   if (env.ANTHROPIC_BASE_URL !== undefined || env.OPENAI_BASE_URL !== undefined) return null
   const mine = createdByAries(config, p.id)
+  if (family === 'grok' && providerAvailable(p)) {
+    const binary = d?.path ?? 'grok'
+    const configDir = typeof env.GROK_HOME === 'string' ? env.GROK_HOME : d?.files
+    const scope = configDir ? `GROK_HOME=${shellQuote(configDir)} ` : ''
+    return { kind: 'command', command: `${scope}${shellQuote(binary)} login` }
+  }
   const signedOut = d?.login ? !d.login.signedIn : mine && !providerAvailable(p)
   if (!signedOut) return null
   const dir = (v: string) => (typeof env[v] === 'string' ? (env[v] as string) : d?.files)

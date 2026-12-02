@@ -1,7 +1,7 @@
-//! Agents: the host's own `claude`, `codex`, `gemini` and `antigravity`,
+//! Agents: the host's own coding CLIs,
 //! each driven over the protocol its CLI speaks to a program (Claude
 //! Code's stream of JSON with its control requests, Codex's app server,
-//! the Agent Client Protocol of Gemini CLI and of Antigravity CLI).
+//! the Agent Client Protocol of Gemini CLI, Grok Build and Antigravity CLI).
 //!
 //! An agent here is a session that outlives its process: it is given
 //! commands (a prompt, a stop, an answer to what it asked) and says what
@@ -14,7 +14,8 @@ pub(crate) mod antigravity;
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod diff;
-mod gemini;
+mod acp;
+pub(crate) mod grok;
 
 use serde_json::{Value, json};
 use std::{
@@ -77,6 +78,8 @@ pub enum Event {
     Title(String),
     /// The commands the CLI has where the agent runs.
     Commands(Value),
+    /// The provider discovered its model catalog.
+    ProviderModels,
     /// An agent this one started, by its id: what is known of it now
     /// (`title`, `subtitle`, `status`), to add to what was.
     Subagent(Value),
@@ -170,8 +173,8 @@ pub fn start(start: Start, emit: Emit) -> mpsc::UnboundedSender<Command> {
     let (commands, inbox) = mpsc::unbounded_channel();
     if start.family == "codex" {
         tokio::task::spawn_local(codex::run(start, inbox, emit));
-    } else if start.family == "gemini" {
-        tokio::task::spawn_local(gemini::run(start, inbox, emit));
+    } else if matches!(start.family, "gemini" | "grok") {
+        tokio::task::spawn_local(acp::run(start, inbox, emit));
     } else if start.family == "antigravity" {
         tokio::task::spawn_local(antigravity::run(start, inbox, emit));
     } else {
@@ -205,6 +208,7 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
     let name = match family {
         "codex" => "Codex",
         "gemini" => "Gemini CLI",
+        "grok" => "Grok Build",
         "antigravity" => "Antigravity CLI",
         _ => "Claude Code",
     };
@@ -228,6 +232,7 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
     let (variable, usual) = match family {
         "codex" => ("CODEX_HOME", ".codex"),
         "gemini" => ("GEMINI_CLI_HOME", ".gemini"),
+        "grok" => ("GROK_HOME", ".grok"),
         "antigravity" => (antigravity::HOME_VAR, antigravity::DEFAULT_HOME),
         _ => ("CLAUDE_CONFIG_DIR", ".claude"),
     };
@@ -282,7 +287,7 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
 }
 
 pub(crate) fn binary(provider: &str) -> Option<PathBuf> {
-    if !matches!(provider, "codex" | "claude" | "gemini" | "antigravity") {
+    if !matches!(provider, "codex" | "claude" | "gemini" | "antigravity" | "grok") {
         return None;
     }
     // Antigravity's CLI is `agy` (`antigravity` may be its editor's).
@@ -307,6 +312,9 @@ pub(crate) fn binary(provider: &str) -> Option<PathBuf> {
         ] {
             paths.push(home.join(dir).join(provider));
         }
+    }
+    if provider == "grok" && let Some(home) = env::var_os("HOME") {
+        paths.push(PathBuf::from(home).join(".grok/bin/grok"));
     }
     for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
         paths.push(PathBuf::from(dir).join(provider));
@@ -357,6 +365,7 @@ pub fn family(provider: &str, settings: &Value) -> Option<&'static str> {
         "claude" => Some("claude"),
         "codex" => Some("codex"),
         "gemini" => Some("gemini"),
+        "grok" => Some("grok"),
         "antigravity" => Some("antigravity"),
         _ => None,
     }
@@ -364,6 +373,10 @@ pub fn family(provider: &str, settings: &Value) -> Option<&'static str> {
 
 /// The modes an agent of `family` can be in, the first the default.
 pub fn modes(family: &str) -> Value {
+    if family == "grok" {
+        return json!([{ "id":"default", "label":"Default Permissions",
+            "description":"Use Grok Build’s permission settings and show its requests in Aries." }]);
+    }
     if family == "antigravity" {
         // As T3 Code runs it: Antigravity asks for each tool in its own
         // default mode and this host answers as the mode chosen here says
@@ -410,7 +423,7 @@ pub fn modes(family: &str) -> Value {
 pub fn offered_mode(family: &str) -> &'static str {
     // Gemini CLI has no mode that reviews its own prompts, and
     // Antigravity's is not every account's: they ask.
-    if matches!(family, "gemini" | "antigravity") {
+    if matches!(family, "gemini" | "antigravity" | "grok") {
         "default"
     } else {
         "auto"
@@ -436,7 +449,7 @@ pub fn mode(family: &str, wanted: Option<&str>) -> String {
 
 pub fn snapshot(config: &Value) -> Value {
     let mut providers =
-        std::collections::BTreeSet::from(["codex", "claude", "antigravity"]);
+        std::collections::BTreeSet::from(["codex", "claude", "antigravity", "grok"]);
     if let Some(settings) = config["providers"].as_object() {
         providers.extend(settings.keys().map(String::as_str));
     }
@@ -455,7 +468,8 @@ pub fn snapshot(config: &Value) -> Value {
                 (_, Some(family)) => json!(crate::models::list(family, settings)),
                 _ => json!([]),
             };
-            json!({"provider":provider,"family":family,"label":settings["label"],
+            let label = settings["label"].as_str().or_else(|| (provider == "grok").then_some("Grok Build"));
+            json!({"provider":provider,"family":family,"label":label,
                 "enabled":settings["enabled"].as_bool().unwrap_or(true),"models":models,
                 "defaultModeId":family.map(offered_mode),"modes":modes,
                 "status":if ready {"ready"} else {"unavailable"}})
@@ -709,8 +723,8 @@ mod tests {
         assert!(!names.contains(&"gemini"), "gemini is hidden from default list: {names:?}");
         for entry in snapshot["entries"].as_array().unwrap() {
             let offered = entry["defaultModeId"].as_str().unwrap();
-            // Gemini CLI has no auto mode: it is offered the one that asks.
-            let wanted = if matches!(entry["provider"].as_str(), Some("gemini" | "antigravity")) {
+            // These providers start in their own default mode.
+            let wanted = if matches!(entry["provider"].as_str(), Some("gemini" | "antigravity" | "grok")) {
                 "default"
             } else {
                 "auto"

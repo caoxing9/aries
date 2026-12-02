@@ -1,4 +1,4 @@
-//! Gemini CLI, through the Agent Client Protocol (`gemini --acp`):
+//! Gemini CLI and Grok Build, through the Agent Client Protocol:
 //! JSON-RPC over the process's input and output, a session for the
 //! conversation and a prompt request for each turn, which is answered
 //! once the turn is over.
@@ -8,7 +8,7 @@
 //! in this mode, are handed to it, and the way of signing in its
 //! settings name is the one asked for.
 
-use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, diff, tool};
+use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, diff, grok, tool};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -19,7 +19,7 @@ enum Sent {
     Other,
 }
 
-struct Gemini {
+struct Acp {
     start: Start,
     emit: Emit,
     process: Option<Process>,
@@ -45,10 +45,11 @@ struct Gemini {
     retried: bool,
     /// The modes the session has, by id.
     modes: Vec<String>,
+    grok_options: Value,
 }
 
 pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
-    let mut gemini = Gemini {
+    let mut acp = Acp {
         session: start.session.clone(),
         start,
         emit,
@@ -67,24 +68,25 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         fresh: false,
         retried: false,
         modes: Vec::new(),
+        grok_options: Value::Null,
     };
     loop {
         tokio::select! {
             command = inbox.recv() => {
                 let Some(command) = command else { break };
-                if let Err(error) = gemini.command(command).await {
-                    gemini.fail(error.to_string());
+                if let Err(error) = acp.command(command).await {
+                    acp.fail(error.to_string());
                 }
             }
-            line = super::line(&mut gemini.process) => match line {
+            line = super::line(&mut acp.process) => match line {
                 Some(line) => {
-                    if let Err(error) = gemini.read(&line).await {
-                        gemini.fail(error.to_string());
+                    if let Err(error) = acp.read(&line).await {
+                        acp.fail(error.to_string());
                     }
                 }
-                None => gemini.stopped().await,
+                None => acp.stopped().await,
             },
-            _ = tokio::time::sleep(IDLE), if gemini.process.is_some() && !gemini.busy => gemini.close(),
+            _ = tokio::time::sleep(IDLE), if acp.process.is_some() && !acp.busy => acp.close(),
         }
     }
 }
@@ -115,7 +117,9 @@ fn with_agents_md(mut existing: Value) -> Option<Value> {
         Value::String(name) if name == AGENTS => return None,
         Value::String(name) => vec![json!(AGENTS), json!(name)],
         Value::Array(names) if names.iter().any(|name| name == AGENTS) => return None,
-        Value::Array(names) => std::iter::once(json!(AGENTS)).chain(names.iter().cloned()).collect(),
+        Value::Array(names) => std::iter::once(json!(AGENTS))
+            .chain(names.iter().cloned())
+            .collect(),
         _ => return None,
     };
     if !existing.is_object() {
@@ -137,7 +141,12 @@ fn system_defaults(settings: &Value, env: &[(&str, &str)]) -> Option<PathBuf> {
         env.iter()
             .find(|(own, _)| *own == name)
             .map(|(_, value)| value.to_string())
-            .or_else(|| settings.pointer(&format!("/env/{name}")).and_then(Value::as_str).map(str::to_owned))
+            .or_else(|| {
+                settings
+                    .pointer(&format!("/env/{name}"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
             .or_else(|| std::env::var(name).ok())
             .filter(|value| !value.is_empty())
     };
@@ -145,22 +154,26 @@ fn system_defaults(settings: &Value, env: &[(&str, &str)]) -> Option<PathBuf> {
         return None;
     }
     // Where Gemini CLI looks for them: beside its system settings.
-    let system = named("GEMINI_CLI_SYSTEM_SETTINGS_PATH").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(if cfg!(target_os = "macos") {
-            "/Library/Application Support/GeminiCli/settings.json"
-        } else if cfg!(windows) {
-            "C:\\ProgramData\\gemini-cli\\settings.json"
-        } else {
-            "/etc/gemini-cli/settings.json"
-        })
-    });
+    let system = named("GEMINI_CLI_SYSTEM_SETTINGS_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(if cfg!(target_os = "macos") {
+                "/Library/Application Support/GeminiCli/settings.json"
+            } else if cfg!(windows) {
+                "C:\\ProgramData\\gemini-cli\\settings.json"
+            } else {
+                "/etc/gemini-cli/settings.json"
+            })
+        });
     let existing = system
         .parent()
         .and_then(|dir| std::fs::read_to_string(dir.join("system-defaults.json")).ok())
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(json!({}));
     let defaults = with_agents_md(existing)?;
-    let path = std::env::temp_dir().join("aries").join("gemini-system-defaults.json");
+    let path = std::env::temp_dir()
+        .join("aries")
+        .join("gemini-system-defaults.json");
     std::fs::create_dir_all(path.parent()?).ok()?;
     std::fs::write(&path, defaults.to_string()).ok()?;
     Some(path)
@@ -297,10 +310,7 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
             ),
             many if !many.is_empty() => {
                 let first_path = many[0]["path"].clone();
-                let multi_path = many
-                    .iter()
-                    .skip(1)
-                    .any(|block| block["path"] != first_path);
+                let multi_path = many.iter().skip(1).any(|block| block["path"] != first_path);
                 let mut combined = String::new();
                 let mut total_added = 0u64;
                 let mut total_removed = 0u64;
@@ -383,7 +393,7 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
     )
 }
 
-impl Gemini {
+impl Acp {
     fn item(&mut self, item: Value) {
         self.spoke = false;
         (self.emit)(Event::Item(item));
@@ -431,9 +441,13 @@ impl Gemini {
         let id = self.request(method, params, Sent::Other).await?;
         self.sent.remove(&id);
         loop {
-            let line = super::line(&mut self.process)
-                .await
-                .ok_or_else(|| io::Error::other("Gemini CLI stopped while starting"))?;
+            let Some(line) = super::line(&mut self.process).await else {
+                let why = self.process.take().expect("ACP process").ended().await;
+                return Err(io::Error::other(format!(
+                    "{} stopped ({why})",
+                    self.cli_name()
+                )));
+            };
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
@@ -445,6 +459,12 @@ impl Gemini {
                         "error":{"code":-32601,"message":"Not supported by this host"}}))
                         .await?;
                 }
+                if self.start.family == "grok" && message["method"] == "session/update" {
+                    let update = &message["params"]["update"];
+                    if update["sessionUpdate"] == "available_commands_update" {
+                        self.update(update);
+                    }
+                }
                 continue;
             }
             return Ok(match message.get("error") {
@@ -452,7 +472,7 @@ impl Gemini {
                     error["code"].as_i64().unwrap_or(0),
                     error["message"]
                         .as_str()
-                        .unwrap_or("Gemini CLI refused")
+                        .unwrap_or("The ACP request failed")
                         .to_owned(),
                 )),
                 _ => Ok(message["result"].clone()),
@@ -465,21 +485,17 @@ impl Gemini {
         self.sent.clear();
         self.calls.clear();
         self.restart = false;
+        self.grok_options = Value::Null;
     }
 
-    /// Starts Gemini CLI and opens the conversation's session in it:
-    /// the one it had, else a new one.
-    async fn open(&mut self) -> io::Result<()> {
-        if self.process.is_some() {
-            return Ok(());
-        }
-        let settings = self.start.settings.clone();
+    fn spawn_gemini(&self) -> io::Result<(Process, Option<String>)> {
+        let settings = &self.start.settings;
         let mut args = vec!["--acp".to_owned()];
         if let Some(model) = self.start.model.clone().filter(|model| !model.is_empty()) {
             args.extend(["--model".to_owned(), model]);
         }
         // Its `.env`, under what the host and the agent's run already say.
-        let kept = folder(&settings)
+        let kept = folder(settings)
             .and_then(|dir| std::fs::read_to_string(dir.join(".env")).ok())
             .map(|text| dotenv(&text))
             .unwrap_or_default();
@@ -488,25 +504,32 @@ impl Gemini {
             .filter(|(name, _)| std::env::var_os(name).is_none())
             .filter(|(name, _)| !self.start.env.iter().any(|(own, _)| own == name))
             .collect();
-        let way = sign_in(&settings, &given);
+        let way = sign_in(settings, &given);
         let mut env: Vec<_> = given
             .iter()
             .chain(self.start.env.iter())
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
         // The project's `AGENTS.md`, read as every other agent reads it.
-        let defaults = system_defaults(&settings, &env);
+        let defaults = system_defaults(settings, &env);
         let defaults = defaults.as_deref().and_then(|path| path.to_str());
         if let Some(path) = defaults {
             env.push(("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", path));
         }
-        self.process = Some(Process::spawn(
-            "gemini",
-            &settings,
-            &self.start.cwd,
-            &args,
-            &env,
-        )?);
+        let process = Process::spawn("gemini", settings, &self.start.cwd, &args, &env)?;
+        Ok((process, way))
+    }
+
+    /// Opens the conversation once for the lifetime of the process.
+    async fn open(&mut self) -> io::Result<()> {
+        if self.process.is_some() {
+            return Ok(());
+        }
+        if self.start.family == "grok" {
+            return self.open_grok().await;
+        }
+        let (process, way) = self.spawn_gemini()?;
+        self.process = Some(process);
         let cwd = self.start.cwd.clone();
         let wanted = self.session.clone();
         let opening = async {
@@ -613,6 +636,130 @@ impl Gemini {
         Ok(())
     }
 
+    fn cli_name(&self) -> &'static str {
+        if self.start.family == "grok" {
+            "Grok Build"
+        } else {
+            "Gemini CLI"
+        }
+    }
+
+    async fn open_grok(&mut self) -> io::Result<()> {
+        let env: Vec<_> = self
+            .start
+            .env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        self.process = Some(grok::spawn(&self.start.settings, &self.start.cwd, &env).await?);
+        let cwd = self.start.cwd.clone();
+        let opening = async {
+            let initialized = self.grok_call("initialize", grok::initialize()).await?;
+            let mut params = json!({"cwd":cwd,"mcpServers":[]});
+            let (session, opened) = if let Some(session) = self.session.clone() {
+                if initialized["agentCapabilities"]["loadSession"] != true {
+                    return Err(io::Error::other(
+                        "This Grok Build CLI cannot reload the conversation",
+                    ));
+                }
+                params["sessionId"] = json!(session);
+                let opened = self.grok_call("session/load", params).await?;
+                (session, opened)
+            } else {
+                if let Some(rules) = &self.start.append_system_prompt {
+                    params["_meta"] = json!({"rules":rules});
+                }
+                let opened = self.grok_call("session/new", params).await?;
+                let session = opened["sessionId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| io::Error::other("Grok Build opened no session"))?;
+                (session.to_owned(), opened)
+            };
+            self.grok_options = opened;
+            Ok::<_, io::Error>(session)
+        };
+        let session = tokio::time::timeout(Duration::from_secs(45), opening)
+            .await
+            .map_err(|_| io::Error::other("Grok Build did not start in time"))??;
+        if self.start.session.as_deref() != Some(&session) {
+            self.start.session = Some(session.clone());
+            (self.emit)(Event::Session(session.clone()));
+        }
+        self.session = Some(session);
+        self.publish_grok_models();
+        Ok(())
+    }
+
+    async fn grok_call(&mut self, method: &str, params: Value) -> io::Result<Value> {
+        match self.call(method, params).await? {
+            Ok(value) => Ok(value),
+            Err((-32000, _)) => Err(io::Error::other(grok::SIGN_IN)),
+            Err((_, message)) => Err(io::Error::other(message)),
+        }
+    }
+
+    fn publish_grok_models(&mut self) {
+        if grok::remember(&self.start.settings, &self.grok_options, false) {
+            (self.emit)(Event::ProviderModels);
+        }
+    }
+
+    async fn apply_grok_options(&mut self) -> io::Result<()> {
+        for (kind, wanted) in [
+            (
+                "model",
+                self.start
+                    .model
+                    .clone()
+                    .filter(|model| model != grok::DEFAULT_MODEL),
+            ),
+            ("thought_level", self.start.thinking.clone()),
+        ] {
+            let Some(option) = grok::choice(&self.grok_options, kind) else {
+                continue;
+            };
+            if let Some(wanted) = wanted.filter(|value| option["currentValue"] != *value) {
+                let available = grok::values(option).any(|entry| entry["value"] == wanted);
+                if !available && kind == "model" {
+                    return Err(io::Error::other(format!(
+                        "Grok Build does not offer model {wanted} in this session"
+                    )));
+                }
+                if available {
+                    let params =
+                        json!({"sessionId":self.session,"configId":option["id"],"value":wanted});
+                    let result = self.grok_call("session/set_config_option", params).await?;
+                    if result["configOptions"].is_array() {
+                        self.grok_options["configOptions"] = result["configOptions"].clone();
+                        self.publish_grok_models();
+                    }
+                }
+            }
+        }
+        self.report_grok_options();
+        Ok(())
+    }
+
+    fn report_grok_options(&mut self) {
+        for (kind, field, event) in [
+            (
+                "model",
+                &mut self.start.model,
+                Event::Model as fn(String) -> Event,
+            ),
+            ("thought_level", &mut self.start.thinking, Event::Thinking),
+        ] {
+            if let Some(value) = grok::choice(&self.grok_options, kind)
+                .and_then(|option| option["currentValue"].as_str())
+                .filter(|value| field.as_deref() != Some(*value))
+            {
+                *field = Some(value.to_owned());
+                (self.emit)(event(value.to_owned()));
+            }
+        }
+    }
+
     async fn set_mode(&mut self) -> io::Result<()> {
         if self.session.is_none() || !self.modes.contains(&self.start.mode) {
             return Ok(());
@@ -669,7 +816,7 @@ impl Gemini {
             self.outcome = if self.stopping {
                 Outcome::Canceled
             } else {
-                Outcome::Failed(format!("Gemini CLI stopped ({why})"))
+                Outcome::Failed(format!("{} stopped ({why})", self.cli_name()))
             };
             self.idle();
         }
@@ -678,6 +825,13 @@ impl Gemini {
     /// A turn of its own for `prompt`.
     async fn prompt(&mut self, prompt: Value) -> io::Result<()> {
         self.open().await?;
+        if self.start.family == "grok" {
+            tokio::time::timeout(Duration::from_secs(20), self.apply_grok_options())
+                .await
+                .map_err(|_| {
+                    io::Error::other("Grok Build did not apply session settings in time")
+                })??;
+        }
         self.begin();
         let params = json!({"sessionId":self.session,"prompt":prompt});
         self.request("session/prompt", params, Sent::Prompt)
@@ -761,6 +915,9 @@ impl Gemini {
             // it again on the session it has.
             Command::Model(model) => {
                 self.start.model = model;
+                if self.start.family == "grok" {
+                    return Ok(());
+                }
                 if self.busy {
                     self.restart = true;
                 } else {
@@ -774,9 +931,11 @@ impl Gemini {
             }
             Command::StopTask(_) => Ok(()),
             Command::Rewind { .. } => {
-                (self.emit)(Event::Rewound(Err(
-                    "Gemini CLI cannot go back in a conversation from here".into(),
-                )));
+                let message = format!(
+                    "{} cannot go back in a conversation from here",
+                    self.cli_name()
+                );
+                (self.emit)(Event::Rewound(Err(message)));
                 Ok(())
             }
         }
@@ -803,13 +962,16 @@ impl Gemini {
                 self.outcome = match (error, message["result"]["stopReason"].as_str()) {
                     (Some(error), _) => Outcome::Failed(error.to_owned()),
                     (None, Some("cancelled")) => Outcome::Canceled,
-                    (None, Some("refusal")) => Outcome::Failed("Gemini refused to go on".into()),
+                    (None, Some("refusal")) => {
+                        Outcome::Failed(format!("{} refused to go on", self.cli_name()))
+                    }
                     _ if self.stopping => Outcome::Canceled,
                     _ => std::mem::replace(&mut self.outcome, Outcome::Completed),
                 };
                 self.idle();
                 // The next of those sent meanwhile, as a turn of its own.
-                if !self.held.is_empty() && self.process.is_some() {
+                if !self.held.is_empty() && (self.process.is_some() || self.start.family == "grok")
+                {
                     let next = self.held.remove(0);
                     self.prompt(next).await?;
                 }
@@ -853,7 +1015,7 @@ impl Gemini {
         }
         actions.push(json!({"id":"deny","label":"Deny","behavior":"deny"}));
         (self.emit)(Event::Asked(
-            json!({"id":asked,"provider":"gemini","name":shown["name"],
+            json!({"id":asked,"provider":self.start.family,"name":shown["name"],
             "kind":"tool","input":if input.is_object() { input.clone() } else { json!({"description":known["title"]}) },
             "detail":shown["detail"],"actions":actions}),
         ));
@@ -883,7 +1045,7 @@ impl Gemini {
                 };
                 // Its retries are said as thoughts: said once a turn, as a
                 // retry, not as its thinking.
-                if text.starts_with("[Retry ") {
+                if self.start.family == "gemini" && text.starts_with("[Retry ") {
                     if !self.retried {
                         self.retried = true;
                         let why = text.split_once("] ").map_or(text, |(_, rest)| rest);
@@ -930,7 +1092,21 @@ impl Gemini {
                     .collect();
                 self.item(json!({"type":"todo","items":items,"tasks":true}));
             }
-            Some("current_mode_update") => {
+            Some("available_commands_update") if self.start.family == "grok" => {
+                if let Some(list) = super::antigravity::available_commands(update) {
+                    (self.emit)(Event::Commands(list));
+                }
+            }
+            Some("config_option_update") if self.start.family == "grok" => {
+                self.grok_options["configOptions"] = update["configOptions"].clone();
+                self.publish_grok_models();
+            }
+            Some("session_info_update") if self.start.family == "grok" => {
+                if let Some(title) = update["title"].as_str().filter(|title| !title.is_empty()) {
+                    (self.emit)(Event::Title(title.to_owned()));
+                }
+            }
+            Some("current_mode_update") if self.start.family != "grok" => {
                 if let Some(mode) = update["currentModeId"].as_str() {
                     self.start.mode = mode.to_owned();
                     (self.emit)(Event::Mode(mode.to_owned()));
@@ -960,8 +1136,14 @@ mod tests {
             with_agents_md(json!({"ui":{"theme":"x"},"context":{"fileName":"RULES.md"}})),
             Some(json!({"ui":{"theme":"x"},"context":{"fileName":["AGENTS.md","RULES.md"]}}))
         );
-        assert_eq!(with_agents_md(json!({"context":{"fileName":["GEMINI.md","AGENTS.md"]}})), None);
-        assert_eq!(with_agents_md(json!({"context":{"fileName":"AGENTS.md"}})), None);
+        assert_eq!(
+            with_agents_md(json!({"context":{"fileName":["GEMINI.md","AGENTS.md"]}})),
+            None
+        );
+        assert_eq!(
+            with_agents_md(json!({"context":{"fileName":"AGENTS.md"}})),
+            None
+        );
     }
 
     #[test]
@@ -1037,7 +1219,14 @@ mod tests {
         assert_eq!(big["detail"]["removedLines"], 1);
         assert!(big["detail"].get("oldString").is_none());
         assert!(big["detail"].get("newString").is_none());
-        assert!(big["detail"]["unifiedDiff"].as_str().unwrap().lines().count() < 15);
+        assert!(
+            big["detail"]["unifiedDiff"]
+                .as_str()
+                .unwrap()
+                .lines()
+                .count()
+                < 15
+        );
 
         let multi = row(
             "c6",
@@ -1049,8 +1238,14 @@ mod tests {
         assert_eq!(multi["detail"]["addedLines"], 3);
         assert_eq!(multi["detail"]["removedLines"], 1);
         let diff = multi["detail"]["unifiedDiff"].as_str().unwrap();
-        assert!(diff.contains("--- a//w/one.rs\n+++ b//w/one.rs\n"), "{diff}");
-        assert!(diff.contains("--- a//w/two.rs\n+++ b//w/two.rs\n"), "{diff}");
+        assert!(
+            diff.contains("--- a//w/one.rs\n+++ b//w/one.rs\n"),
+            "{diff}"
+        );
+        assert!(
+            diff.contains("--- a//w/two.rs\n+++ b//w/two.rs\n"),
+            "{diff}"
+        );
     }
 
     #[test]
@@ -1073,8 +1268,18 @@ mod tests {
         assert_eq!(edit["detail"]["filePath"], "/w/a.ts");
         assert_eq!(edit["detail"]["addedLines"], 1);
         assert_eq!(edit["detail"]["removedLines"], 1);
-        assert!(edit["detail"]["unifiedDiff"].as_str().unwrap().contains("-const a = 1"));
-        assert!(edit["detail"]["unifiedDiff"].as_str().unwrap().contains("+const a = 2"));
+        assert!(
+            edit["detail"]["unifiedDiff"]
+                .as_str()
+                .unwrap()
+                .contains("-const a = 1")
+        );
+        assert!(
+            edit["detail"]["unifiedDiff"]
+                .as_str()
+                .unwrap()
+                .contains("+const a = 2")
+        );
 
         let write = row(
             "ag3",

@@ -16,7 +16,7 @@
 
 ---
 
-Aries 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你可以
+Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex 和 Grok Build。你可以
 在 Mac 或手机上启动智能体、跟进进度、审查改动、回答它们的提问，所有设备连的都是同一个守护进程。
 服务用 Rust 编写（[`crates/aries-service/`](crates/aries-service)），Mac 应用用 Electron 和 React 编写（[`desktop/`](desktop/README.md)），手机应用（iPhone 和 Android）用 Expo 和 React Native 编写（[`mobile/`](mobile/README.md)），两端共用的代码在 [`packages/`](packages)。
 
@@ -40,6 +40,8 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code 和 Codex。你�
 ## 安装
 
 macOS 应用包自带 `aries-service`，按需启动。源码开发时先运行 `cargo build -p aries-service`，在存放代码的电脑上安装并登录要使用的 Agent CLI。智能体使用 CLI 自己的登录和配置，和在终端里直接运行 `claude`、`codex` 一致。
+
+使用 Grok Build 时，在宿主机上安装 [Grok Build 2.x CLI](https://docs.grok.com/build/overview) 并运行 `grok login`。Aries 通过 `grok acp` 启动会话。仍在使用 1.x 的宿主机可按[官方指南](https://docs.grok.com/build/whats-new)升级。
 
 ### 会话存在哪里？
 
