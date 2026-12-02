@@ -1,12 +1,12 @@
 // A conversation started with no project yet runs in a folder of its own,
-// made for it in Documents (`~/Documents/build-a-todo-app`) and named from its
+// made for it in Documents/Aries (`~/Documents/Aries/build-a-todo-app`) and named from its
 // first words: nobody has to pick a folder before saying what they want.
 
 import type { ServiceClient } from './client'
 import { type Project, projectOf } from './model'
 
-/** Where those folders go, on the computer the service runs on: its user's Documents. */
-export const NEW_FOLDER_PARENT = '~/Documents'
+/** Where those folders go, on the computer the service runs on: one folder in its user's Documents. */
+export const NEW_FOLDER_PARENT = '~/Documents/Aries'
 
 /**
  * A folder name from a message's first words: letters and digits (any

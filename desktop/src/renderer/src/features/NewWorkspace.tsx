@@ -36,7 +36,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t, tf } from '@/i18n'
 import { type Project, projectOf, providerFamily } from '@aries/core/model'
-import { newFolderProject } from '@aries/core/newFolder'
+import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import { groups } from '@aries/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import {
@@ -130,7 +130,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   }, [providers, lastChoice, choice.provider])
 
   const chosen = project ? projects[project] : undefined
-  // No project yet: the conversation gets a folder of its own in Documents, made as it is sent.
+  // No project yet: the conversation gets a folder of its own in Documents/Aries, made as it is sent.
   const fresh = !chosen && list.length === 0
   const isGit = chosen?.kind === 'git'
   const asWorktree = worktree && isGit
@@ -295,7 +295,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
             <>
               <StartRow
                 icon={<FolderPlus />}
-                label={t('New folder in Documents')}
+                label={tf('New folder in {}', NEW_FOLDER_PARENT)}
                 title={t('A folder of its own, named from your first message')}
                 checked
                 onClick={() => {}}
