@@ -6,6 +6,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
+import type { AppIconId } from '@aries/core/appIcons'
 import type { Appearance } from '../shared/bridge'
 
 export interface WindowBounds {
@@ -20,6 +21,8 @@ export interface WindowBounds {
 interface Prefs {
   window?: WindowBounds
   appearance?: Appearance
+  /** The Dock's icon (`appIcon.ts`); unset: the app's own. */
+  appIcon?: AppIconId
   /** This Mac runs agents of its own (Settings › Connections); unset: it does. */
   localService?: boolean
 }

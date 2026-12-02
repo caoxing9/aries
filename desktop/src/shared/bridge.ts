@@ -2,6 +2,7 @@
 // renderer talks to the service itself, over its WebSocket; the main
 // process only finds it, starts it and does what needs the system.
 
+import type { AppIconId } from '@aries/core/appIcons'
 import type { HostsBridge } from './hosts'
 import type { GithubAnswer, GithubOp } from './github'
 import type { McpServer } from './mcp'
@@ -136,6 +137,8 @@ export interface AriesBridge {
   appInfo(): Promise<AppInfo>
   /** Light, dark or the system's: for the window, its menus and `prefers-color-scheme`. */
   setAppearance(appearance: Appearance): void
+  /** The Dock's icon while the app runs (`@aries/core/appIcons`). */
+  setAppIcon(id: AppIconId): void
   /** The page's language, for the menu bar: Chinese or not. */
   setLanguage(zh: boolean): void
   /** Holds this Mac awake while its agents run (`on`: idle sleep held off; `display`: the screen on too), or lets it sleep (`off`). */

@@ -4,9 +4,11 @@
 
 import * as Application from 'expo-application'
 import Constants from 'expo-constants'
+import * as Haptics from 'expo-haptics'
+import { Image } from 'expo-image'
 import { Stack } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Platform, ScrollView, Text, View } from 'react-native'
+import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/text'
 import { withHostChip } from '@/components/TabStack'
 import { AgentsCard } from '@/features/settings/agents'
@@ -25,6 +27,14 @@ import {
   useSettings,
 } from '@/features/settings/store'
 import { ChoiceRow, Dot, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
+import {
+  APP_ICONS,
+  APP_ICON_THUMBS,
+  type AppIconId,
+  canChangeAppIcon,
+  changeAppIcon,
+  currentAppIcon,
+} from '@/lib/appIcon'
 import { useLink } from '@/lib/link'
 import { currentHost, removeHost, renameHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
@@ -67,7 +77,55 @@ function AppearanceSection() {
           { id: 'dark', label: t('Dark') },
         ]}
       />
+      {canChangeAppIcon() ? <AppIconRow /> : null}
     </Section>
+  )
+}
+
+/** The Home Screen icon: the magic circle in each colour, the one in use ringed. */
+function AppIconRow() {
+  const [current, setCurrent] = useState<AppIconId>(currentAppIcon)
+  const pick = (id: AppIconId) => {
+    if (id === current) return
+    void Haptics.selectionAsync()
+    const before = current
+    setCurrent(id)
+    changeAppIcon(id).then(setCurrent, (error: Error) => {
+      setCurrent(before)
+      notify(`${t('Could not change the icon')}: ${error.message}`, 'error')
+    })
+  }
+  return (
+    <View className="gap-3 py-3">
+      <View className="gap-0.5 px-4">
+        <Text className="text-base text-foreground">{t('App icon')}</Text>
+        <Text className="text-xs leading-4 text-muted-foreground">
+          {t('The magic circle in another colour on the Home Screen')}
+        </Text>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-3 px-4">
+        {APP_ICONS.map((icon) => {
+          const on = icon.id === current
+          return (
+            <Pressable
+              key={icon.id}
+              onPress={() => pick(icon.id)}
+              className="items-center gap-1.5"
+              accessibilityRole="radio"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={t(icon.name)}
+            >
+              <View className={`rounded-[18px] border-2 p-0.5 ${on ? 'border-primary' : 'border-transparent'}`}>
+                <Image source={APP_ICON_THUMBS[icon.id]} style={{ width: 56, height: 56, borderRadius: 13 }} />
+              </View>
+              <Text className={`text-xs ${on ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+                {t(icon.name)}
+              </Text>
+            </Pressable>
+          )
+        })}
+      </ScrollView>
+    </View>
   )
 }
 

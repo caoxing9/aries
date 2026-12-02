@@ -25,6 +25,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
+import { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -534,6 +535,17 @@ function Appearance() {
               onChange={(background) => editTheme({ background })}
             />
           </SRow>
+          {window.aries?.platform === 'darwin' && (
+            <SBlock>
+              <div className="flex flex-col gap-0.5">
+                <div className="text-[14px] text-foreground">{t('App icon')}</div>
+                <div className="text-[12px] leading-snug text-muted-foreground">
+                  {t('The magic circle in another colour in the Dock, while Aries is open')}
+                </div>
+              </div>
+              <AppIconPicker current={s.appIcon} onPick={(appIcon) => updateSettings({ appIcon })} />
+            </SBlock>
+          )}
         </SCard>
       </SSectionAbout>
       <SSectionAbout title={t('Text')} about={t("The interface's language, fonts and size.")}>
@@ -1136,6 +1148,46 @@ function ThemeChip({ preset, size = 18 }: { preset: string; size?: number }) {
         />
       </span>
     </span>
+  )
+}
+
+// The Dock's icons, 512 across (`assets/app-icon/build.sh`), by their id.
+const APP_ICON_IMAGES = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>('../../../../../resources/app-icons/*.png', { eager: true, import: 'default' }),
+  ).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1, -'.png'.length), url]),
+) as Record<AppIconId, string>
+
+/** The magic circle in each of its colours, the one in the Dock ringed. */
+function AppIconPicker({ current, onPick }: { current: AppIconId; onPick: (id: AppIconId) => void }) {
+  return (
+    <div role="radiogroup" aria-label={t('App icon')} className="flex flex-wrap gap-3">
+      {APP_ICONS.map((icon) => {
+        const on = icon.id === current
+        return (
+          <button
+            key={icon.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onPick(icon.id)}
+            className="group flex w-[64px] flex-col items-center gap-1 outline-none"
+          >
+            <span
+              className={cn(
+                'rounded-[14px] p-0.5 ring-2 transition-shadow group-focus-visible:ring-ring/60',
+                on ? 'ring-primary' : 'ring-transparent group-hover:ring-border',
+              )}
+            >
+              <img src={APP_ICON_IMAGES[icon.id]} alt="" draggable={false} className="block size-14" />
+            </span>
+            <span className={cn('text-[11px]', on ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+              {t(icon.name)}
+            </span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
