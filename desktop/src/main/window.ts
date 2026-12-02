@@ -23,10 +23,11 @@ export function trafficLightsAt(zoom: number): { x: number; y: number } {
   return { x: TRAFFIC_LIGHTS.x, y: Math.round(TRAFFIC_LIGHTS.y + 20 * (zoom - 1)) }
 }
 
-/** The page's zoom changed: the traffic lights move to stay on its title bar row. */
+/** The page's zoom (the text size): set on the page, and the traffic lights move to stay on its title bar row. */
 export function setPageZoom(window: BrowserWindow, zoom: number): void {
   if (!Number.isFinite(zoom) || zoom < 0.5 || zoom > 2) return
   pageZoom = zoom
+  if (!window.isDestroyed()) window.webContents.setZoomFactor(zoom)
   if (mac && !window.isDestroyed()) window.setWindowButtonPosition(trafficLightsAt(zoom))
 }
 

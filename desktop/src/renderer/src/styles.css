@@ -21,6 +21,8 @@
 /* Aries Ivory & Clay. */
 :root {
   --radius: 8px;
+  /* The conversation's column (Settings › Appearance › Content width; features/pages/look.ts). */
+  --content-width: 868px;
   --background: #faf9f5;
   --foreground: #1f1e1d;
   --card: #fdfcf9;
@@ -273,13 +275,13 @@ html.vibrant body {
    none when the column is centred with room to spare. The same on both,
    so the composer lines up with the text. */
 .rail-gutter {
-  padding-inline: clamp(0px, calc(20px - (100% - 868px) / 2), 20px);
+  padding-inline: clamp(0px, calc(20px - (100% - var(--content-width, 868px)) / 2), 20px);
 }
 /* The same, over a column's own 24px (the composer's); `--sb`, the timeline's
    scrollbar over it, kept free on the right so both columns' edges line up. */
 .rail-gutter-6 {
-  padding-left: calc(24px + clamp(0px, calc(20px - (100% - var(--sb, 0px) - 868px) / 2), 20px));
-  padding-right: calc(24px + var(--sb, 0px) + clamp(0px, calc(20px - (100% - var(--sb, 0px) - 868px) / 2), 20px));
+  padding-left: calc(24px + clamp(0px, calc(20px - (100% - var(--sb, 0px) - var(--content-width, 868px)) / 2), 20px));
+  padding-right: calc(24px + var(--sb, 0px) + clamp(0px, calc(20px - (100% - var(--sb, 0px) - var(--content-width, 868px)) / 2), 20px));
 }
 
 /* The mark cast while Aries loads (features/shell/Mark.tsx): the rings turn,

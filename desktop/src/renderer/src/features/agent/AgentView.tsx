@@ -129,7 +129,7 @@ export function AgentView({ agent }: { agent: Agent }) {
       </TimelineActionsContext.Provider>
       <div
         className="rail-gutter-6 relative mx-auto w-full pb-4"
-        style={{ '--sb': `${scrollbar}px`, maxWidth: `${868 + scrollbar}px` } as React.CSSProperties}
+        style={{ '--sb': `${scrollbar}px`, maxWidth: `calc(var(--content-width, 868px) + ${scrollbar}px)` } as React.CSSProperties}
       >
         <JumpToEnd
           shown={far}
@@ -229,10 +229,10 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const hint = error ?? (busy ? t('Starting…') : context && cwd ? tf('Continues from “{}” · runs in {}', context.name, cwd) : null)
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 px-6 pb-8">
-      <div className="mx-auto w-full max-w-[820px] px-2">
+      <div className="mx-auto w-full max-w-[calc(var(--content-width,868px)-48px)] px-2">
         <h2 className="text-[22px] font-semibold">{t('New agent')}</h2>
       </div>
-      <div className="mx-auto w-full max-w-[820px]">
+      <div className="mx-auto w-full max-w-[calc(var(--content-width,868px)-48px)]">
         <Composer
           ctx={{ key, cwd, provider: choice.provider }}
           placeholder={t('What should the agent do?')}
