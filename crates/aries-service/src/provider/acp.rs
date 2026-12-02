@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+/// What stands for a plan to approve among the permissions asked.
+const PLAN: &str = "plan";
+
 /// What a request of ours was, for when its answer comes.
 enum Sent {
     Prompt,
@@ -46,6 +49,10 @@ struct Acp {
     /// The modes the session has, by id.
     modes: Vec<String>,
     grok_options: Value,
+    /// Who this host is to Grok Build, for its permission mode.
+    grok_client: String,
+    /// The session mode Grok Build is in (`default`, `plan`…).
+    grok_mode: String,
 }
 
 pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
@@ -69,6 +76,8 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         retried: false,
         modes: Vec::new(),
         grok_options: Value::Null,
+        grok_client: format!("aries:{}", crate::state::id()),
+        grok_mode: String::new(),
     };
     loop {
         tokio::select! {
@@ -692,7 +701,8 @@ impl Acp {
         let cwd = self.start.cwd.clone();
         let opening = async {
             let initialized = self.grok_call("initialize", grok::initialize()).await?;
-            let mut params = json!({"cwd":cwd,"mcpServers":[]});
+            let mut params = json!({"cwd":cwd,"mcpServers":[],
+                "_meta":grok::session_meta(&self.grok_client, &self.start.mode)});
             let (session, opened) = if let Some(session) = self.session.clone() {
                 if initialized["agentCapabilities"]["loadSession"] != true {
                     return Err(io::Error::other(
@@ -704,7 +714,7 @@ impl Acp {
                 (session, opened)
             } else {
                 if let Some(rules) = &self.start.append_system_prompt {
-                    params["_meta"] = json!({"rules":rules});
+                    params["_meta"]["rules"] = json!(rules);
                 }
                 let opened = self.grok_call("session/new", params).await?;
                 let session = opened["sessionId"]
@@ -724,8 +734,35 @@ impl Acp {
             (self.emit)(Event::Session(session.clone()));
         }
         self.session = Some(session);
+        self.grok_mode = self.grok_options["modes"]["currentModeId"]
+            .as_str()
+            .unwrap_or("default")
+            .to_owned();
+        self.modes = self.grok_options["modes"]["availableModes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|mode| mode["id"].as_str().map(str::to_owned))
+            .collect();
         self.publish_grok_models();
-        Ok(())
+        self.set_grok_mode().await
+    }
+
+    /// The session mode the conversation's mode is, if Grok Build is in
+    /// another.
+    async fn set_grok_mode(&mut self) -> io::Result<()> {
+        let wanted = grok::session_mode(&self.start.mode);
+        if self.session.is_none()
+            || self.grok_mode == wanted
+            || !self.modes.iter().any(|mode| mode == wanted)
+        {
+            return Ok(());
+        }
+        self.grok_mode = wanted.to_owned();
+        let params = json!({"sessionId":self.session,"modeId":wanted});
+        self.request("session/set_mode", params, Sent::Other)
+            .await
+            .map(drop)
     }
 
     async fn grok_call(&mut self, method: &str, params: Value) -> io::Result<Value> {
@@ -907,10 +944,14 @@ impl Acp {
                 self.held.clear();
                 // What it waits on is answered as cancelled, as the
                 // protocol asks of a client that cancels.
-                for (id, (request, _)) in std::mem::take(&mut self.asks) {
+                for (id, (request, options)) in std::mem::take(&mut self.asks) {
                     (self.emit)(Event::Settled(id));
-                    self.send(json!({"jsonrpc":"2.0","id":request,
-                        "result":{"outcome":{"outcome":"cancelled"}}}))
+                    let result = if options == PLAN {
+                        json!({"outcome":"cancelled"})
+                    } else {
+                        json!({"outcome":{"outcome":"cancelled"}})
+                    };
+                    self.send(json!({"jsonrpc":"2.0","id":request,"result":result}))
                         .await?;
                 }
                 let session = self.session.clone();
@@ -922,6 +963,22 @@ impl Acp {
                     return Ok(());
                 };
                 let allowed = response["behavior"] == "allow";
+                // A plan: carried out, or planned on (with what was said
+                // of it, if anything).
+                if options == PLAN {
+                    let mut result =
+                        json!({"outcome":if allowed { "approved" } else { "cancelled" }});
+                    if let Some(said) = response["message"]
+                        .as_str()
+                        .filter(|said| !allowed && !said.trim().is_empty())
+                    {
+                        result["feedback"] = json!(said);
+                    }
+                    (self.emit)(Event::Settled(id));
+                    return self
+                        .send(json!({"jsonrpc":"2.0","id":request,"result":result}))
+                        .await;
+                }
                 let wanted = match (allowed, response["selectedActionId"].as_str()) {
                     (false, _) => ["reject_once", "reject_always"],
                     (true, Some("allow_always")) => ["allow_always", "allow_once"],
@@ -942,8 +999,12 @@ impl Acp {
             }
             Command::Mode(mode) => {
                 self.start.mode = mode.clone();
-                (self.emit)(Event::Mode(mode));
-                if self.process.is_some() {
+                (self.emit)(Event::Mode(mode.clone()));
+                if self.process.is_some() && self.start.family == "grok" {
+                    self.send(grok::permissions_changed(&self.grok_client, &mode))
+                        .await?;
+                    self.set_grok_mode().await?;
+                } else if self.process.is_some() {
                     self.set_mode().await?;
                 }
                 Ok(())
@@ -995,7 +1056,21 @@ impl Acp {
                     return Ok(());
                 };
                 let Sent::Prompt = sent else { return Ok(()) };
-                let error = message["error"]["message"].as_str();
+                if self.start.family == "grok"
+                    && let Some(used) = message["result"]["_meta"]["totalTokens"].as_u64()
+                {
+                    let model = message["result"]["_meta"]["modelId"].as_str();
+                    let window = grok::context_window(&self.grok_options, model);
+                    (self.emit)(Event::Usage(
+                        json!({"contextWindowUsedTokens":used,"contextWindowMaxTokens":window}),
+                    ));
+                }
+                // What went wrong as it says it in full, where it does
+                // (`Rate limited`: why, and what to do).
+                let error = message["error"]["data"]
+                    .as_str()
+                    .filter(|said| !said.trim().is_empty())
+                    .or_else(|| message["error"]["message"].as_str());
                 self.outcome = match (error, message["result"]["stopReason"].as_str()) {
                     (Some(error), _) => Outcome::Failed(error.to_owned()),
                     (None, Some("cancelled")) => Outcome::Canceled,
@@ -1021,6 +1096,21 @@ impl Acp {
     /// refused (this host offers it no files or terminals of its own:
     /// it uses its own), so Gemini does not wait.
     async fn asked(&mut self, method: &str, request: &Value, params: &Value) -> io::Result<()> {
+        if self.start.family == "grok"
+            && matches!(method, "_x.ai/exit_plan_mode" | "x.ai/exit_plan_mode")
+        {
+            let plan = grok::plan_text(params["planContent"].as_str().unwrap_or_default());
+            let asked = crate::state::id();
+            (self.emit)(Event::Asked(
+                json!({"id":asked,"provider":"grok","name":"ExitPlanMode",
+                "kind":"plan","title":"Plan","input":{"plan":plan},
+                "detail":{"type":"plan","text":plan},
+                "actions":[{"id":"reject","label":"Reject","behavior":"deny"},
+                    {"id":"implement","label":"Implement","behavior":"allow"}]}),
+            ));
+            self.asks.insert(asked, (request.clone(), json!(PLAN)));
+            return Ok(());
+        }
         if method != "session/request_permission" {
             return self
                 .send(json!({"jsonrpc":"2.0","id":request,
@@ -1038,6 +1128,26 @@ impl Acp {
                 }
             }
         }
+        // What the mode lets through is let through here, unasked.
+        if self.start.family == "grok"
+            && super::antigravity::answered(&self.start.mode, &known, &self.start.cwd, &[])
+            && let Some(option) = params["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|option| option["kind"] == "allow_once")
+                .and_then(|option| option["optionId"].as_str())
+        {
+            return self
+                .send(json!({"jsonrpc":"2.0","id":request,
+                    "result":{"outcome":{"outcome":"selected","optionId":option}}}))
+                .await;
+        }
+        let known = if self.start.family == "grok" {
+            grok::tidy(&known)
+        } else {
+            known
+        };
         let shown = row(id, &known);
         let input = &known["rawInput"];
         let asked = crate::state::id();
@@ -1109,7 +1219,26 @@ impl Acp {
                         }
                     }
                 }
-                let shown = row(&id, &self.calls[&id]);
+                let call = &self.calls[&id];
+                if self.start.family == "grok" && grok::hidden(call) {
+                    return;
+                }
+                let shown = if self.start.family == "grok" && call["title"] == "CreatePlan" {
+                    // The plan it wrote, kept in the conversation as Claude
+                    // Code's is once it is approved or not.
+                    let plan = grok::plan_text(&content_text(call));
+                    tool(
+                        &id,
+                        "ExitPlanMode",
+                        status(call),
+                        json!({"type":"plan","text":plan}),
+                        None,
+                    )
+                } else if self.start.family == "grok" {
+                    row(&id, &grok::tidy(call))
+                } else {
+                    row(&id, call)
+                };
                 self.fresh = true;
                 self.item(shown);
             }
@@ -1143,7 +1272,24 @@ impl Acp {
                     (self.emit)(Event::Title(title.to_owned()));
                 }
             }
-            Some("current_mode_update") if self.start.family != "grok" => {
+            Some("current_mode_update") if self.start.family == "grok" => {
+                let Some(mode) = update["currentModeId"].as_str() else {
+                    return;
+                };
+                self.grok_mode = mode.to_owned();
+                // Out of planning once its plan is carried out; into it
+                // as Grok Build goes there itself.
+                let shown = match (mode, self.start.mode.as_str()) {
+                    ("plan", current) if current != "plan" => Some("plan"),
+                    (other, "plan") if other != "plan" => Some("default"),
+                    _ => None,
+                };
+                if let Some(shown) = shown {
+                    self.start.mode = shown.to_owned();
+                    (self.emit)(Event::Mode(shown.to_owned()));
+                }
+            }
+            Some("current_mode_update") => {
                 if let Some(mode) = update["currentModeId"].as_str() {
                     self.start.mode = mode.to_owned();
                     (self.emit)(Event::Mode(mode.to_owned()));
