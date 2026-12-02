@@ -378,8 +378,17 @@ pub fn family(provider: &str, settings: &Value) -> Option<&'static str> {
 /// The modes an agent of `family` can be in, the first the default.
 pub fn modes(family: &str) -> Value {
     if family == "grok" {
-        return json!([{ "id":"default", "label":"Default Permissions",
-            "description":"Use Grok Build’s permission settings and show its requests in Aries." }]);
+        // Grok Build's own: plan is its session mode, auto and bypass the
+        // auto and always-approve permission modes of its sessions
+        // (`grok::permissions`); edits in the workspace are let through
+        // here (`antigravity::answered`).
+        return json!([
+            {"id":"default","label":"Always Ask","description":"Prompts for approval before edits and commands"},
+            {"id":"acceptEdits","label":"Accept File Edits","description":"Approves edits inside the workspace; asks before the rest"},
+            {"id":"plan","label":"Plan Mode","description":"Plans before it changes anything"},
+            {"id":"auto","label":"Auto mode","description":"Grok Build reviews its own permission requests"},
+            {"id":"bypassPermissions","label":"Bypass","description":"Skip all permission prompts (use with caution)"},
+        ]);
     }
     if family == "antigravity" {
         // As T3 Code runs it: Antigravity asks for each tool in its own
@@ -406,6 +415,8 @@ pub fn modes(family: &str) -> Value {
         json!([
             {"id":"auto","label":"Default Permissions","description":"Edit files and run commands with Codex's own approval settings."},
             {"id":"read-only","label":"Read Only","description":"Read files and answer; edits and commands ask first."},
+            {"id":"plan","label":"Plan Mode","description":"Plans before it changes anything"},
+            {"id":"auto-review","label":"Auto mode","description":"A Codex reviewer approves or denies its requests by their risk"},
             {"id":"full-access","label":"Full Access","description":"Edit files, run commands, and access the network without additional prompts."},
         ])
     } else {
@@ -426,8 +437,9 @@ pub fn modes(family: &str) -> Value {
 /// still gets the first, which asks ([`mode`]).
 pub fn offered_mode(family: &str) -> &'static str {
     // Gemini CLI has no mode that reviews its own prompts, and
-    // Antigravity's is not every account's: they ask.
-    if matches!(family, "gemini" | "antigravity" | "grok") {
+    // Antigravity's is not every account's: they ask. Grok Build's auto
+    // mode reviews its own, as Claude Code's does.
+    if matches!(family, "gemini" | "antigravity") {
         "default"
     } else {
         "auto"
@@ -728,7 +740,7 @@ mod tests {
         for entry in snapshot["entries"].as_array().unwrap() {
             let offered = entry["defaultModeId"].as_str().unwrap();
             // These providers start in their own default mode.
-            let wanted = if matches!(entry["provider"].as_str(), Some("gemini" | "antigravity" | "grok")) {
+            let wanted = if matches!(entry["provider"].as_str(), Some("gemini" | "antigravity")) {
                 "default"
             } else {
                 "auto"

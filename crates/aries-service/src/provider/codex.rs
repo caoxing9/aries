@@ -57,6 +57,15 @@ struct Codex {
     images: Vec<tempfile::NamedTempFile>,
     /// The skills Codex has where the agent runs, by name: their files.
     skills: HashMap<String, String>,
+    /// The model the thread runs on, as Codex said when it opened.
+    model: Option<String>,
+    /// The plan the turn underway wrote, in plan mode.
+    plan: Option<String>,
+    /// The plan offered to carry out once its turn is over: the id it is
+    /// asked by.
+    plan_ask: Option<String>,
+    /// The mode to carry a plan out in: the one before plan mode.
+    before_plan: String,
 }
 
 pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
@@ -80,6 +89,10 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         retried: false,
         images: Vec::new(),
         skills: HashMap::new(),
+        model: None,
+        plan: None,
+        plan_ask: None,
+        before_plan: String::new(),
     };
     loop {
         tokio::select! {
@@ -115,6 +128,17 @@ fn status(item: &Value) -> &'static str {
 fn rows(item: &Value) -> Vec<Value> {
     let id = item["id"].as_str().unwrap_or_default();
     match item["type"].as_str() {
+        // A plan written in plan mode, as Claude Code's is shown.
+        Some("plan") => match item["text"].as_str().map(str::trim) {
+            Some(text) if !text.is_empty() => vec![tool(
+                id,
+                "ExitPlanMode",
+                if item["completedAtMs"].is_null() { "running" } else { "completed" },
+                json!({"type":"plan","text":text}),
+                None,
+            )],
+            _ => vec![],
+        },
         Some("commandExecution") => vec![tool(
             id,
             "shell",
@@ -508,6 +532,10 @@ impl Codex {
             retried: false,
             images: Vec::new(),
             skills: HashMap::new(),
+            model: None,
+            plan: None,
+            plan_ask: None,
+            before_plan: String::new(),
         })
     }
 
@@ -620,8 +648,9 @@ impl Codex {
         let opening = async {
             self.call(
                 "initialize",
+                // Its collaboration modes (plan mode) are experimental.
                 json!({"clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")},
-                    "capabilities":null}),
+                    "capabilities":{"experimentalApi":true}}),
             )
             .await?;
             self.send(json!({"method":"initialized"})).await?;
@@ -637,6 +666,17 @@ impl Codex {
                     params["approvalPolicy"] = json!("never");
                     params["sandbox"] = json!("danger-full-access");
                 }
+                // Its requests reviewed by a Codex reviewer, not asked.
+                "auto-review" => {
+                    params["approvalPolicy"] = json!("on-request");
+                    params["sandbox"] = json!("workspace-write");
+                    params["approvalsReviewer"] = json!("auto_review");
+                }
+                // Planning reads; what it would change waits for the plan.
+                "plan" => {
+                    params["approvalPolicy"] = json!("on-request");
+                    params["sandbox"] = json!("read-only");
+                }
                 _ => {}
             }
             let opened = match self.start.session.clone() {
@@ -646,14 +686,16 @@ impl Codex {
                 }
                 None => self.call("thread/start", params).await?,
             };
+            let model = opened["model"].as_str().map(str::to_owned);
             opened["thread"]["id"]
                 .as_str()
-                .map(str::to_owned)
+                .map(|thread| (thread.to_owned(), model))
                 .ok_or_else(|| io::Error::other("Codex opened no thread"))
         };
-        let thread = tokio::time::timeout(Duration::from_secs(45), opening)
+        let (thread, model) = tokio::time::timeout(Duration::from_secs(45), opening)
             .await
             .map_err(|_| io::Error::other("Codex did not start in time"))??;
+        self.model = model;
         if self.start.session.as_deref() != Some(thread.as_str()) {
             self.start.session = Some(thread.clone());
             (self.emit)(Event::Session(thread.clone()));
@@ -706,12 +748,29 @@ impl Codex {
         for id in std::mem::take(&mut self.asks).into_keys() {
             (self.emit)(Event::Settled(id));
         }
-        (self.emit)(Event::Idle(std::mem::replace(
-            &mut self.outcome,
-            Outcome::Completed,
-        )));
+        let outcome = std::mem::replace(&mut self.outcome, Outcome::Completed);
+        let planned = matches!(outcome, Outcome::Completed) && self.start.mode == "plan";
+        (self.emit)(Event::Idle(outcome));
+        // The plan the turn wrote, offered to carry out, as Codex's
+        // terminal offers it.
+        if let Some(plan) = self.plan.take().filter(|_| planned) {
+            let id = crate::state::id();
+            (self.emit)(Event::Asked(json!({"id":id,"provider":"codex","name":"ExitPlanMode",
+                "kind":"plan","title":"Plan","input":{"plan":plan},
+                "detail":{"type":"plan","text":plan},
+                "actions":[{"id":"reject","label":"Reject","behavior":"deny"},
+                    {"id":"implement","label":"Implement","behavior":"allow"}]})));
+            self.plan_ask = Some(id);
+        }
         if self.restart {
             self.close();
+        }
+    }
+
+    /// The plan offered to carry out, no longer: something else was asked.
+    fn drop_plan(&mut self) {
+        if let Some(id) = self.plan_ask.take() {
+            (self.emit)(Event::Settled(id));
         }
     }
 
@@ -742,8 +801,16 @@ impl Codex {
         if !self.busy {
             self.begin();
         }
-        let params = json!({"threadId":self.thread,"input":input,
+        let mut params = json!({"threadId":self.thread,"input":input,
             "model":self.start.model,"effort":self.start.thinking});
+        // Plan mode, or out of it: said each turn, as a thread keeps the
+        // one it was last in.
+        if let Some(model) = self.start.model.clone().or_else(|| self.model.clone()) {
+            params["collaborationMode"] = json!({
+                "mode": if self.start.mode == "plan" { "plan" } else { "default" },
+                "settings": {"model":model,"reasoning_effort":self.start.thinking,"developer_instructions":null},
+            });
+        }
         self.request("turn/start", params, Sent::Turn)
             .await
             .map(drop)
@@ -759,6 +826,8 @@ impl Codex {
     async fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
             Command::Prompt { text, images, .. } => {
+                // Said instead of carrying the plan out: planned on.
+                self.drop_plan();
                 self.open().await?;
                 // Codex's own commands, done by its app server: the
                 // terminal's, which the model would only read as words.
@@ -851,6 +920,24 @@ impl Codex {
                 self.stopping = true;
                 self.interrupt().await
             }
+            Command::Answer { id, response } if self.plan_ask.as_deref() == Some(id.as_str()) => {
+                self.drop_plan();
+                if response["behavior"] != "allow" || self.busy {
+                    return Ok(());
+                }
+                // Carried out in the mode before planning, as a turn of
+                // its own (the thread opened again as that mode says).
+                let mode = match self.before_plan.as_str() {
+                    "" | "plan" => "auto".to_owned(),
+                    before => before.to_owned(),
+                };
+                self.start.mode = mode.clone();
+                (self.emit)(Event::Mode(mode));
+                self.close();
+                self.open().await?;
+                self.turn(json!([{"type":"text","text":"Implement the plan.","text_elements":[]}]))
+                    .await
+            }
             Command::Answer { id, response } => {
                 let Some(ask) = self.asks.remove(&id) else {
                     return Ok(());
@@ -892,6 +979,10 @@ impl Codex {
             }
             // What a thread may do is set as it is opened.
             Command::Mode(mode) => {
+                self.drop_plan();
+                if mode == "plan" && self.start.mode != "plan" {
+                    self.before_plan = self.start.mode.clone();
+                }
                 self.start.mode = mode.clone();
                 (self.emit)(Event::Mode(mode));
                 if self.busy {
@@ -1226,6 +1317,18 @@ impl Codex {
                     Some("enteredReviewMode") => {}
                     Some("contextCompaction") if method == "item/completed" => {
                         self.item(json!({"type":"compaction","status":"completed"}));
+                    }
+                    Some("plan") => {
+                        if method == "item/completed" {
+                            self.plan = item["text"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|text| !text.is_empty())
+                                .map(str::to_owned);
+                        }
+                        for row in rows(item) {
+                            self.item(row);
+                        }
                     }
                     _ => {
                         for row in rows(item) {

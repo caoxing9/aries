@@ -4,6 +4,7 @@ import antigravity from './marks/antigravity.svg?raw'
 import claude from './marks/claude.svg?raw'
 import codex from './marks/codex.svg?raw'
 import gemini from './marks/gemini.svg?raw'
+import grok from './marks/grok.svg?raw'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 
@@ -19,6 +20,7 @@ const SVGS: Record<string, string> = {
   codex: clean(codex),
   antigravity: clean(antigravity),
   gemini: clean(gemini),
+  grok: clean(grok),
 }
 
 /** An agent's family from snapshot metadata (`extends`) else its id prefix (`claude-work` is Claude Code's). */
@@ -26,7 +28,7 @@ export function family(provider: string, providers?: readonly Provider[]): strin
   return providerFamily(provider, providers)
 }
 
-/** The agent's mark: Claude's, Codex's (OpenAI's), Antigravity's or Gemini's, else a glyph. */
+/** The agent's mark: Claude's, Codex's (OpenAI's), Antigravity's, Gemini's or Grok's (xAI's), else a glyph. */
 export function Mark({ provider, size = 16, className }: { provider: string; size?: number; className?: string }) {
   const providers = useApp((s) => s.providers)
   const f = family(provider, providers)
@@ -38,7 +40,7 @@ export function Mark({ provider, size = 16, className }: { provider: string; siz
       aria-hidden
       className={cn(
         'inline-flex shrink-0 items-center justify-center',
-        f === 'codex' && 'text-foreground',
+        (f === 'codex' || f === 'grok') && 'text-foreground',
         f === 'gemini' && 'text-primary',
         className,
       )}

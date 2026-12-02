@@ -108,6 +108,8 @@
   "Analyze the codebase without executing tools or edits": "只分析代码，不执行工具也不改动",
   "Another account, signed in on its own, or an API endpoint. Aries never switches accounts on its own": "另一个单独登录的账号，或一个 API 接口。Aries 不会自动切换账号",
   "Anthropic-compatible endpoint, e.g. https://example.com/anthropic": "兼容 Anthropic 的端点，如 https://example.com/anthropic",
+  "A Codex reviewer approves or denies its requests by their risk": "由 Codex 审核员按风险批准或拒绝请求",
+  "Grok Build reviews its own permission requests": "由 Grok Build 自己审核权限请求",
   "Antigravity reviews its own requests where the account offers it": "账号支持时由 Antigravity 自己审核请求",
   "Any": "不限",
   "Any font installed on this device": "从本机已安装的字体里选",
