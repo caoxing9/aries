@@ -1658,7 +1658,6 @@
   "ran 1 workflow": "运行了 1 个工作流",
   "ran {} workflows": "运行了 {} 个工作流",
   "{} working": "{} 工作中",
-  "New folder in {}": "在 {} 里新建文件夹",
   "A folder of its own, named from your first message": "单独一个文件夹，名字取自你的第一条消息",
-  "New folder in ~/Aries": "在 ~/Aries 里新建文件夹"
+  "New folder in your home folder": "在用户目录里新建文件夹"
 }

@@ -1,13 +1,12 @@
 // A conversation started with no project yet runs in a folder of its own,
-// made for it under `~/Aries` and named from its first words (Codex's
-// chats without a project work the same way): nobody has to pick a folder
-// before saying what they want.
+// made for it in the home folder (`~/build-a-todo-app`) and named from its
+// first words: nobody has to pick a folder before saying what they want.
 
 import type { ServiceClient } from './client'
 import { type Project, projectOf } from './model'
 
-/** Where those folders go, on the computer the service runs on. */
-export const NEW_FOLDER_PARENT = '~/Aries'
+/** Where those folders go, on the computer the service runs on: its user's home folder. */
+export const NEW_FOLDER_PARENT = '~'
 
 /**
  * A folder name from a message's first words: letters and digits (any

@@ -3,7 +3,7 @@
 // choices), then the composer: the message, the agent and model it runs on
 // (with its thinking level and mode) and Send. Sent, the conversation
 // takes this screen's place. With no project on the computer yet, it runs
-// in a folder of its own, made under ~/Aries as it is sent.
+// in a folder of its own, made in the home folder as it is sent.
 
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
@@ -14,7 +14,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Project, type Provider, providerAvailable, type Workspace } from '@aries/core/model'
 import { defaultsFor, modelLabel, thinkingOptions } from '@aries/core/models'
-import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
+import { newFolderProject } from '@aries/core/newFolder'
 import type { NewAgentChoice } from '@aries/core/session'
 import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
@@ -22,7 +22,7 @@ import { AttachButton, Chips, useCanSend } from '@/features/chat/Composer'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft } from '@/features/chat/store'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
-import { t, tf, useZh } from '@/lib/i18n'
+import { t, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { createInProject, initialChoice, loadLastChoice, rememberChoice, useLastChoice } from './store'
 
@@ -35,7 +35,7 @@ export function Draft({
 }: {
   workspace?: Workspace
   project?: Project
-  /** No project yet: a new folder under ~/Aries, named from the message. */
+  /** No project yet: a new folder in the home folder, named from the message. */
   fresh?: boolean
   /** The whole list of workspaces, to choose another. */
   onChangePlace: () => void
@@ -69,7 +69,7 @@ export function Draft({
     : project
       ? project.name
       : fresh
-        ? tf('New folder in {}', NEW_FOLDER_PARENT)
+        ? t('New folder in your home folder')
         : ''
   const projectName = workspace
     ? workspace.projectName
@@ -172,7 +172,7 @@ export function Draft({
   )
 }
 
-/** A conversation in a new folder under ~/Aries, added as a project first; the agent's id, or null. */
+/** A conversation in a new folder in the home folder, added as a project first; the agent's id, or null. */
 async function inNewFolder(input: Parameters<typeof createInProject>[1]): Promise<string | null> {
   const s = session()
   if (!s) return null
