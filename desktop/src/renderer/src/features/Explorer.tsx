@@ -21,8 +21,8 @@ import { type PanelDef, useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { closeExplorerTab, showExplorerTab, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 
-/** The order: Artifacts, Changes, Browser, Files; others after them by their own order. */
-const ORDER = ['artifacts', 'changes', 'browser', 'files']
+/** The order: Artifacts, Changes, Browser, Pull request, Files; others after them by their own order. */
+const ORDER = ['artifacts', 'changes', 'browser', 'pull-request', 'files']
 const rank = (p: PanelDef) => {
   const i = ORDER.indexOf(p.id)
   return i < 0 ? ORDER.length + p.order / 1000 : i
@@ -37,7 +37,8 @@ function useTerminalPanel(): PanelDef | undefined {
   return useRegistry((s) => s.panels.find((p) => p.placement === 'bottom'))
 }
 
-function PanelTab({ panel, on }: { panel: PanelDef; on: boolean }) {
+function PanelTab({ panel, workspace, on }: { panel: PanelDef; workspace: Workspace; on: boolean }) {
+  const TabLabel = panel.tabLabel
   return (
     <div
       className={cn(
@@ -52,7 +53,7 @@ function PanelTab({ panel, on }: { panel: PanelDef; on: boolean }) {
         className="min-w-0 truncate text-left"
       >
         <span className={cn('text-[12px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')}>
-          {t(panel.label)}
+          {TabLabel ? <TabLabel workspace={workspace} /> : t(panel.label)}
         </span>
       </button>
       <button
@@ -73,6 +74,7 @@ function PanelTab({ panel, on }: { panel: PanelDef; on: boolean }) {
 function AddMenu({ panels }: { panels: PanelDef[] }) {
   const tabs = useLayout((l) => l.explorerTabs)
   const terminal = useTerminalPanel()
+  const shown = panels.filter((p) => !p.ephemeral || tabs.includes(p.id))
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -86,7 +88,7 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-52">
-        {panels.map((p) => (
+        {shown.map((p) => (
           <DropdownMenuItem key={p.id} onSelect={() => showExplorerTab(p.id)}>
             <span className="flex [&>svg]:size-4">{p.icon}</span>
             <span className="flex-1">{t(p.label)}</span>
@@ -138,10 +140,11 @@ function LauncherRow({
 /** Nothing opened: what the explorer can show, each a row with its shortcut. */
 function Launcher({ panels, workspace }: { panels: PanelDef[]; workspace: Workspace }) {
   const terminal = useTerminalPanel()
+  const visible = panels.filter((p) => !p.ephemeral)
   return (
     <div className="absolute inset-0 flex flex-col justify-center px-4 pb-12" data-testid="explorer-launcher">
       <div className="mx-auto flex w-full max-w-[320px] flex-col gap-0.5">
-        {panels.map((p) => {
+        {visible.map((p) => {
           const Badge = p.badge
           return (
             <LauncherRow
@@ -179,7 +182,7 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
       <div className="drag flex h-10 shrink-0 items-center gap-0.5 px-2">
         <div className="flex min-w-0 shrink items-center gap-0.5">
           {opened.map((p) => (
-            <PanelTab key={p.id} panel={p} on={p.id === shown?.id} />
+            <PanelTab key={p.id} panel={p} workspace={workspace} on={p.id === shown?.id} />
           ))}
         </div>
         <AddMenu panels={panels} />

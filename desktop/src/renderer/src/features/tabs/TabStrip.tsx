@@ -3,13 +3,14 @@
 // sidebar; the one last open has a tab here to come back to. Then the open
 // files, the diff, a new chat being written, and "+" for a new chat.
 
-import { FileDiff, FileText, Plus, SquarePen, X } from 'lucide-react'
+import { FileDiff, FileText, GitPullRequest, Plus, SquarePen, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
 import { t } from '@/i18n'
 import type { Agent, Workspace } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { agentsOfWorkspace, draftAgent, openAgent, useApp } from '@/store/app'
+import { useInbox, viewKey } from '../github/store'
 import { StatusDot } from '../StatusDot'
 import { closeFile, fileKey, isDirty, useFiles } from '../terminal/files'
 import { closePane, type Pane, samePane, showPane, usePanes } from './store'
@@ -103,7 +104,24 @@ function FileTab({ cwd, path, on, onClose }: { cwd: string; path: string; on: bo
   )
 }
 
-/** Whether the strip shows: a file open, or a file or diff shown. */
+function PrTab({ pane, onClose }: { pane: Extract<Pane, { kind: 'pr' }>; onClose: () => void }) {
+  const cached = useInbox((s) => s.data[viewKey(pane.repo, pane.number)])
+  const title = cached?.ok && typeof cached.value.title === 'string' ? cached.value.title : ''
+  const label = title ? `#${pane.number} · ${title}` : `#${pane.number}`
+  return (
+    <Shell
+      on
+      title={title ? `${pane.repo}#${pane.number} — ${title}` : `${pane.repo}#${pane.number}`}
+      onClick={() => {}}
+    >
+      <GitPullRequest />
+      <Label on>{label}</Label>
+      <Close label={t('Close pull request tab')} onClose={onClose} />
+    </Shell>
+  )
+}
+
+/** Whether the strip shows: a file open, or a file, diff, or PR shown. */
 export function useHasTabs(workspace: Workspace | undefined): boolean {
   const cwd = workspace?.directory ?? ''
   const files = useFiles((s) => (s.tabs[cwd] ?? NONE).length)
@@ -172,6 +190,7 @@ export function TabStrip({
           <Close label={t('Close diff')} onClose={() => closePane(cwd)} />
         </Shell>
       )}
+      {pane?.kind === 'pr' && <PrTab pane={pane} onClose={() => closePane(cwd)} />}
       <div className="ml-0.5 flex shrink-0 items-center gap-1">
         {drafting && !pane && (
           <Shell on onClick={() => {}}>

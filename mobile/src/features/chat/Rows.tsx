@@ -29,6 +29,7 @@ import {
   turnStats,
   workChanges,
 } from '@aries/core/fold'
+import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import type { Agent } from '@aries/core/model'
 import { chatTime, tookLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
@@ -165,7 +166,32 @@ function UserBubble({
           <View className="rounded-[18px] bg-bubble px-3.5 py-2.5">
             <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
               {parts.map((p, i) => {
-                if ('text' in p) return p.text
+                if ('text' in p) {
+                  return splitPullRequestLinks(p.text).map((part, j) =>
+                    'text' in part ? (
+                      part.text
+                    ) : (
+                      <Text
+                        key={`${i}-${j}`}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/pr',
+                            params: {
+                              repo: part.pr.repo,
+                              number: String(part.pr.number),
+                              ...(part.pr.tab ? { tab: part.pr.tab } : {}),
+                              url: part.pr.url,
+                              agentId: agent.id,
+                            },
+                          })
+                        }
+                        className="font-medium text-primary underline"
+                      >
+                        {shortPullRequestLabel(part.pr.repo, part.pr.number)}
+                      </Text>
+                    ),
+                  )
+                }
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
                 return (
                   <SentChip key={i} name={p.chip} thumb={thumb} scale={scale} onOpen={() => thumb && setShown(thumb)} />
@@ -229,11 +255,13 @@ function Reply({
   text,
   streaming,
   footer,
+  agentId,
   onAttach,
 }: {
   text: string
   streaming: boolean
   footer?: string
+  agentId: string
   onAttach: (text: string) => void
 }) {
   const menu = useMemo(
@@ -248,7 +276,7 @@ function Reply({
   )
   return (
     <View className="py-1.5">
-      <Markdown text={text} streaming={streaming} menu={menu} />
+      <Markdown text={text} streaming={streaming} menu={menu} agentId={agentId} />
       {!!footer && !streaming && <Text className="mt-1 text-xs text-faint">{footer}</Text>}
     </View>
   )
@@ -521,6 +549,7 @@ export function RowView({
               text={item.text}
               streaming={row.turnEnd === false && row.index === items.length - 1}
               footer={footer}
+              agentId={agent.id}
               onAttach={onAttach}
             />
           )

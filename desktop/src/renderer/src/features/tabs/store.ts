@@ -4,12 +4,16 @@
 // is shown. Opening a conversation (or a new one) shows it again.
 
 import { create } from 'zustand'
+import type { PullRequestTab } from '@aries/core/github'
 import { useApp } from '@/store/app'
 
-export type Pane = { kind: 'file'; path: string } | { kind: 'diff'; path: string | null }
+export type Pane =
+  | { kind: 'file'; path: string }
+  | { kind: 'diff'; path: string | null }
+  | { kind: 'pr'; repo: string; number: number; url?: string; tab?: PullRequestTab; openedAt?: number }
 
 interface Panes {
-  /** By workspace directory: the file or diff shown; absent, the conversation. */
+  /** By workspace directory: the file, diff, or PR shown; absent, the conversation. */
   shown: Record<string, Pane | undefined>
 }
 
@@ -24,8 +28,12 @@ export function closePane(cwd: string): void {
   usePanes.setState((s) => (s.shown[cwd] ? { shown: { ...s.shown, [cwd]: undefined } } : s))
 }
 
-export const samePane = (a: Pane | undefined, b: Pane | undefined): boolean =>
-  !!a && !!b && a.kind === b.kind && a.path === b.path
+export function samePane(a: Pane | undefined, b: Pane | undefined): boolean {
+  if (!a || !b || a.kind !== b.kind) return false
+  if (a.kind === 'pr' && b.kind === 'pr') return a.repo === b.repo && a.number === b.number
+  if (a.kind !== 'pr' && b.kind !== 'pr') return a.path === b.path
+  return false
+}
 
 /** The directory of the workspace open now, if one is. */
 export function openCwd(): string | undefined {

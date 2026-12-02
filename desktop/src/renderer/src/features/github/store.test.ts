@@ -1,0 +1,270 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Agent, Workspace } from '@aries/core/model'
+import { useApp } from '@/store/app'
+import { useLayout } from '@/store/layout'
+import { usePanes } from '../tabs/store'
+import {
+  dockPrToPanel,
+  fetchOp,
+  NO_FILTERS,
+  openPullRequestInApp,
+  popPrHistory,
+  PR_PANEL,
+  promotePrToTab,
+  sendPrPromptToAgent,
+  useInbox,
+  viewKey,
+} from './store'
+
+const workspace: Workspace = {
+  id: 'ws-1',
+  projectId: 'proj-1',
+  projectName: 'aries',
+  projectRoot: '/Users/me/aries',
+  name: 'main',
+  kind: 'directory',
+  status: '',
+  directory: '/Users/me/aries',
+  additions: 0,
+  deletions: 0,
+  activityAt: '2026-12-01T00:00:00Z',
+  pinned: false,
+  archiving: false,
+  labels: [],
+  scripts: [],
+}
+
+const agent: Agent = {
+  id: 'agent-1',
+  workspaceId: 'ws-1',
+  provider: 'claude',
+  cwd: '/Users/me/aries',
+  title: 'Fix PR UX',
+  status: 'idle',
+  archived: false,
+  pinned: false,
+  requiresAttention: false,
+  createdAt: '2026-12-01T00:00:00Z',
+  updatedAt: '2026-12-01T00:00:00Z',
+  lastUserMessageAt: '2026-12-01T00:00:00Z',
+  modes: [],
+  pending: [],
+}
+
+describe('github PR navigation and store', () => {
+  beforeEach(() => {
+    useApp.setState({
+      workspaces: { [workspace.id]: workspace },
+      agents: { [agent.id]: agent },
+      projects: {},
+      view: { kind: 'workspace', workspaceId: workspace.id, agentId: agent.id },
+      drafting: null,
+      drafts: {},
+      returnTo: null,
+    })
+    useLayout.setState({
+      explorerOpen: false,
+      explorerTabs: [],
+      explorerTab: null,
+      right: null,
+    })
+    usePanes.setState({ shown: {} })
+    useInbox.setState({
+      data: {},
+      loading: {},
+      filters: NO_FILTERS,
+      selected: null,
+      limits: {},
+      seen: {},
+      panelPr: null,
+      panelHistory: [],
+    })
+  })
+
+  it('opens PR links from chat in the right Explorer panel and tracks history', () => {
+    openPullRequestInApp({
+      repo: 'caoxing9/aries',
+      number: 198,
+      tab: 'checks',
+      url: 'https://github.com/caoxing9/aries/pull/198/checks',
+    })
+    expect(useLayout.getState().explorerOpen).toBe(true)
+    expect(useLayout.getState().explorerTab).toBe(PR_PANEL)
+    expect(useLayout.getState().explorerTabs).toContain(PR_PANEL)
+    expect(useInbox.getState().panelPr).toMatchObject({
+      repo: 'caoxing9/aries',
+      number: 198,
+      tab: 'checks',
+      agentId: agent.id,
+      workspaceId: workspace.id,
+    })
+    expect(useInbox.getState().panelHistory).toHaveLength(0)
+
+    openPullRequestInApp({
+      repo: 'caoxing9/aries',
+      number: 199,
+      url: 'https://github.com/caoxing9/aries/pull/199',
+    })
+    expect(useInbox.getState().panelPr).toMatchObject({ repo: 'caoxing9/aries', number: 199 })
+    expect(useInbox.getState().panelHistory.map((p) => p.number)).toEqual([198])
+
+    popPrHistory()
+    expect(useInbox.getState().panelPr).toMatchObject({ repo: 'caoxing9/aries', number: 198 })
+    expect(useInbox.getState().panelHistory).toHaveLength(0)
+  })
+
+  it('promotes the side panel PR into a workspace tab and docks it back', () => {
+    openPullRequestInApp({
+      repo: 'caoxing9/aries',
+      number: 198,
+      url: 'https://github.com/caoxing9/aries/pull/198',
+    })
+    promotePrToTab(workspace.directory, 'code')
+    expect(usePanes.getState().shown[workspace.directory]).toMatchObject({
+      kind: 'pr',
+      repo: 'caoxing9/aries',
+      number: 198,
+      tab: 'code',
+    })
+    expect(useLayout.getState().explorerTabs).not.toContain(PR_PANEL)
+
+    // Clicking another PR link while viewing a PR tab navigates the tab in place.
+    openPullRequestInApp({
+      repo: 'caoxing9/aries',
+      number: 201,
+      tab: 'code',
+      url: 'https://github.com/caoxing9/aries/pull/201/files',
+    })
+    expect(usePanes.getState().shown[workspace.directory]).toMatchObject({
+      kind: 'pr',
+      repo: 'caoxing9/aries',
+      number: 201,
+      tab: 'code',
+    })
+
+    dockPrToPanel({ repo: 'caoxing9/aries', number: 201, tab: 'code' }, workspace.directory, {
+      agentId: agent.id,
+      workspaceId: workspace.id,
+    })
+    expect(usePanes.getState().shown[workspace.directory]).toBeUndefined()
+    expect(useLayout.getState().explorerTab).toBe(PR_PANEL)
+    expect(useInbox.getState().panelPr).toMatchObject({ repo: 'caoxing9/aries', number: 201, tab: 'code' })
+  })
+
+  it('opens PR links directly in a workspace tab when the window is too narrow for the Explorer', () => {
+    const prevWindow = globalThis.window
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { innerWidth: 760 },
+    })
+    try {
+      openPullRequestInApp({
+        repo: 'caoxing9/aries',
+        number: 202,
+        url: 'https://github.com/caoxing9/aries/pull/202',
+      })
+      expect(usePanes.getState().shown[workspace.directory]).toMatchObject({
+        kind: 'pr',
+        repo: 'caoxing9/aries',
+        number: 202,
+      })
+      expect(useLayout.getState().explorerTabs).not.toContain(PR_PANEL)
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
+    }
+  })
+
+  it('selects visible PRs inside Inbox and opens non-inbox PRs on the standalone page', () => {
+    useApp.setState({ view: { kind: 'page', page: 'inbox' } })
+    useInbox.setState({
+      data: {
+        'inbox:open': {
+          ok: true,
+          value: {
+            items: [
+              {
+                repo: 'caoxing9/aries',
+                number: 198,
+                title: 'Format',
+                url: 'https://github.com/caoxing9/aries/pull/198',
+                draft: false,
+                author: 'me',
+                updatedAt: '2026-12-01T00:00:00Z',
+                createdAt: '2026-12-01T00:00:00Z',
+                state: 'open',
+                labels: [],
+                reviewRequested: false,
+              },
+            ],
+            local: {},
+          },
+        },
+      },
+    })
+
+    openPullRequestInApp({
+      repo: 'caoxing9/aries',
+      number: 198,
+      url: 'https://github.com/caoxing9/aries/pull/198',
+    })
+    expect(useApp.getState().view).toEqual({ kind: 'page', page: 'inbox' })
+    expect(useInbox.getState().selected).toEqual(['caoxing9/aries', 198])
+
+    openPullRequestInApp({
+      repo: 'other/repo',
+      number: 42,
+      tab: 'code',
+      url: 'https://github.com/other/repo/pull/42/files',
+    })
+    expect(useApp.getState().view).toEqual({
+      kind: 'page',
+      page: 'pull-request',
+      params: {
+        repo: 'other/repo',
+        number: '42',
+        tab: 'code',
+        url: 'https://github.com/other/repo/pull/42/files',
+        from: 'inbox',
+      },
+    })
+  })
+
+  it('fills the active conversation composer on Ask / Fix with agent instead of leaving the chat', () => {
+    useApp.setState({ drafts: { [agent.id]: 'Please check this:' } })
+    usePanes.setState({ shown: { [workspace.directory]: { kind: 'pr', repo: 'caoxing9/aries', number: 198 } } })
+
+    sendPrPromptToAgent('About pull request https://github.com/caoxing9/aries/pull/198 (Test): ', 'caoxing9/aries', {
+      agentId: agent.id,
+      workspaceId: workspace.id,
+    })
+
+    expect(useApp.getState().drafts[agent.id]).toBe(
+      'Please check this:\n\nAbout pull request https://github.com/caoxing9/aries/pull/198 (Test): ',
+    )
+    expect(usePanes.getState().shown[workspace.directory]).toBeUndefined()
+    expect(useApp.getState().view).toEqual({ kind: 'workspace', workspaceId: workspace.id, agentId: agent.id })
+  })
+
+  it('keeps cached PR data when a background stale-while-revalidate refresh fails', async () => {
+    const key = viewKey('caoxing9/aries', 198)
+    const cached = { ok: true as const, value: { number: 198, title: 'Cached PR' } }
+    useInbox.setState({ data: { [key]: cached } })
+
+    const prevWindow = globalThis.window
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        aries: {
+          github: vi.fn().mockResolvedValue({ ok: false, error: 'offline' }),
+        },
+      },
+    })
+    try {
+      const ok = await fetchOp({ op: 'view', repo: 'caoxing9/aries', number: 198 }, { keepOnError: true })
+      expect(ok).toBe(false)
+      expect(useInbox.getState().data[key]).toEqual(cached)
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
+    }
+  })
+})

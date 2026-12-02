@@ -25,6 +25,10 @@ export interface PanelDef {
   component: ComponentType<{ workspace: Workspace }>
   /** A count or note beside its name (Changes' `+12`). */
   badge?: ComponentType<{ workspace: Workspace }>
+  /** Dynamic tab label shown in the explorer's tab strip instead of `t(label)`. */
+  tabLabel?: ComponentType<{ workspace: Workspace }>
+  /** Shown only once opened (omitted from the launcher and "+" menu while closed). */
+  ephemeral?: boolean
   shortcut?: string
 }
 

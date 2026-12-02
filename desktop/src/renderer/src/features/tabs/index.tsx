@@ -13,13 +13,14 @@ import {} from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
+import { WorkingMark } from '@/features/shell/Mark'
+import { PullRequestPane } from '../github'
 import { DiffPane } from '../review/DiffPane'
 import { ConfirmDialog } from '../terminal/ConfirmDialog'
 import { closeFile, fileKey, isDirty, useFiles } from '../terminal/files'
 import { nameOf } from '../terminal/paths'
 import { TabStrip as Strip, useHasTabs } from './TabStrip'
 import { usePanes } from './store'
-import { WorkingMark } from '@/features/shell/Mark'
 
 export { closePane, openCwd, showPane, usePanes } from './store'
 export { useHasTabs }
@@ -50,11 +51,13 @@ export function TabStrip(props: { workspace: Workspace; agentId?: string; drafti
   )
 }
 
-/** The file or diff shown in place of the conversation; `null` while the conversation shows. */
+/** The file, diff, or PR shown in place of the conversation; `null` while the conversation shows. */
 export function useWorkspacePane(workspace: Workspace | undefined): ReactNode | null {
   const pane = usePanes((s) => (workspace ? s.shown[workspace.directory] : undefined))
   if (!pane || !workspace) return null
   if (pane.kind === 'diff') return <DiffPane key={pane.path ?? ''} workspace={workspace} path={pane.path} />
+  if (pane.kind === 'pr')
+    return <PullRequestPane key={`${pane.repo}#${pane.number}`} workspace={workspace} pane={pane} />
   return (
     <Suspense
       fallback={

@@ -3,9 +3,11 @@
 // action running, and the review being written.
 
 import { create } from 'zustand'
+import { parsePullRequestUrl } from '@aries/core/github'
 import type { Workspace } from '@aries/core/model'
 import { t, tf } from '@/i18n'
 import { agentsOfWorkspace, client, notify, onConnected, onServiceEvent, sendMessage, useApp } from '@/store/app'
+import { openPullRequestInApp } from '../github/store'
 import { type DiffFile, diffSetOf, errorOf, type LineComment, reviewMessage } from './diff'
 import { type GitStatus, gitStatusOf, type PullRequest, pullRequestOf } from './git'
 
@@ -237,7 +239,15 @@ export async function runGit(cwd: string, action: GitAction): Promise<boolean> {
   try {
     const p = await ask(type, body, 150_000)
     const url = typeof p.url === 'string' && /^https?:/.test(p.url) ? p.url : undefined
-    notify(url ? tf('Pull request created: {}', url) : tf('{} done', t(label)))
+    const pr = url ? parsePullRequestUrl(url) : null
+    if (pr) {
+      notify(tf('Pull request created: {}', url!), 'info', {
+        label: 'Open',
+        run: () => openPullRequestInApp(pr),
+      })
+    } else {
+      notify(url ? tf('Pull request created: {}', url) : tf('{} done', t(label)))
+    }
     return true
   } catch (error) {
     notify(tf('{} failed: {}', t(label), (error as Error).message), 'error')

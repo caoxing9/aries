@@ -13,16 +13,13 @@ import type { Workspace } from '@aries/core/model'
 import { type PanelDef, useRegistry } from '@/lib/registry'
 import { conversationTitle } from '@aries/core/sidebar'
 import { useApp } from '@/store/app'
-import { EXPLORER_MAX, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
+import { EXPLORER_FITS, EXPLORER_MAX, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
 import { TabStrip, useHasTabs, useWorkspacePane } from './tabs'
 import { ChangesChip, TitleMenu } from './TitleMenu'
 import { UsageSummary } from './UsageSummary'
-
-/** Below this the window has no room for the explorer. */
-const EXPLORER_FITS = 900
 
 /** What feature modules put in the header (`registerHeaderItem`). */
 function HeaderItems({ workspace, slot }: { workspace: Workspace; slot: 'branch' | 'actions' }) {
