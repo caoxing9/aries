@@ -8,7 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
+import { dataPath, firstSpaceHome, isObject, knownSettings, readJson, simpleUuid, str, writePrivate } from './files'
 import { parsePairingLink } from '@aries/bridge/links'
 
 export interface HostProfile {
@@ -213,8 +213,8 @@ export function mySpaceName(): string | null {
 
 /** Renames the first space (empty: its default name back), keeping the rest of the file. */
 export function setMySpaceName(name: string): void {
-  const v = readJson(dataPath('settings.json'))
-  const settings: Record<string, unknown> = isObject(v) ? v : {}
-  settings.mySpaceName = name.trim() ? name.trim() : null
-  writePrivate(dataPath('settings.json'), settings)
+  const settings = knownSettings()
+  if (name.trim()) settings.mySpaceName = name.trim()
+  else delete settings.mySpaceName
+  writePrivate(dataPath('settings.json'), `${JSON.stringify(settings, null, 2)}\n`)
 }
