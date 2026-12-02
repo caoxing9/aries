@@ -7,6 +7,7 @@ import { router, Stack } from 'expo-router'
 import { useState } from 'react'
 import { Platform, Pressable, View } from 'react-native'
 import { HostChip } from '@/components/HostChip'
+import { hostFirst } from '@/components/TabStack'
 import { Icon } from '@/components/Icon'
 import { t, useZh } from '@/lib/i18n'
 import { ProjectList } from '@/features/projects/ProjectList'
@@ -20,8 +21,9 @@ export default function Projects() {
       <Stack.Screen
         options={{
           title: t('Projects'),
-          // iOS: the bar's own buttons (pull requests; adding a project, from its menu), then the computer.
-          unstable_headerRightItems: () => [
+          // iOS: the computer, then the bar's own buttons (pull requests; adding a project, from its menu).
+          unstable_headerRightItems: () =>
+            hostFirst([
             { type: 'button', label: t('Pull requests'), icon: { type: 'sfSymbol', name: 'arrow.triangle.pull' }, onPress: () => router.push('/inbox') },
             {
               type: 'menu',
@@ -29,8 +31,7 @@ export default function Projects() {
               icon: { type: 'sfSymbol', name: 'plus' },
               menu: { items: [{ type: 'action', label: t('Add a folder of the computer'), icon: { type: 'sfSymbol', name: 'folder.badge.plus' }, onPress: () => router.push('/add-project') }] },
             },
-            { type: 'custom', element: <HostChip />, hidesSharedBackground: true },
-          ],
+          ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
           headerSearchBarOptions: {
             placeholder: t('Search projects'),
@@ -49,6 +50,7 @@ export default function Projects() {
 function AndroidActions() {
   return (
     <View className="flex-row items-center gap-2">
+      <HostChip />
       <RoundButton label={t('Pull requests')} onPress={() => router.push('/inbox')}>
         <Icon sf="arrow.triangle.pull" md="merge-type" size={17} />
       </RoundButton>
@@ -62,7 +64,6 @@ function AndroidActions() {
           <Icon sf="plus" md="add" size={18} />
         </View>
       </MenuView>
-      <HostChip />
     </View>
   )
 }

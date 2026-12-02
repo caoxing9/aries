@@ -5,6 +5,7 @@
 
 import { isLiquidGlassAvailable } from 'expo-glass-effect'
 import { Stack } from 'expo-router'
+import type { NativeStackHeaderItem } from 'expo-router/native-stack'
 import { Platform } from 'react-native'
 import { useColors } from '@/lib/theme'
 import { HostChip } from './HostChip'
@@ -30,12 +31,17 @@ export function TabStack() {
 }
 
 /**
- * The computer in use, on the bar's right: on iOS an item of the bar's own (without the glass it would share
- * with the buttons beside it, the chip has its own fill); `items` before it.
+ * The bar's right on iOS: the computer in use first, then `items`, all on the bar's one glass (the
+ * system's magnifier, when there is one, comes last).
  */
-export function withHostChip<T>(items: T[] = []) {
+export function hostFirst(items: NativeStackHeaderItem[] = []): NativeStackHeaderItem[] {
+  return [{ type: 'custom', element: <HostChip /> }, ...items]
+}
+
+/** The computer in use alone on the bar's right. */
+export function withHostChip() {
   return {
-    unstable_headerRightItems: () => [...items, { type: 'custom' as const, element: <HostChip />, hidesSharedBackground: true }],
+    unstable_headerRightItems: () => hostFirst(),
     headerRight: () => <HostChip />,
   }
 }

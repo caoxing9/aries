@@ -9,6 +9,7 @@ import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
 import { HostChip } from '@/components/HostChip'
+import { hostFirst } from '@/components/TabStack'
 import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { session, useApp } from '@/lib/app'
@@ -50,11 +51,11 @@ export default function Chats() {
       <Stack.Screen
         options={{
           title: t('Chats'),
-          // iOS: a new conversation and the computer, the bar's own items; search, the bar's magnifier beside them.
-          unstable_headerRightItems: () => [
+          // iOS: the computer, then a new conversation; search, the bar's magnifier after them.
+          unstable_headerRightItems: () =>
+            hostFirst([
             { type: 'button', label: t('New conversation'), icon: { type: 'sfSymbol', name: 'square.and.pencil' }, onPress: compose },
-            { type: 'custom', element: <HostChip />, hidesSharedBackground: true },
-          ],
+          ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
           // The bar's own magnifier (iOS 26), not a field under the title: the list keeps the room.
           headerSearchBarOptions: {
@@ -100,6 +101,7 @@ export default function Chats() {
 function AndroidActions() {
   return (
     <View className="flex-row items-center gap-2">
+      <HostChip />
       <Pressable
         onPress={compose}
         accessibilityRole="button"
@@ -108,7 +110,6 @@ function AndroidActions() {
       >
         <Icon sf="square.and.pencil" md="edit" size={17} />
       </Pressable>
-      <HostChip />
     </View>
   )
 }
