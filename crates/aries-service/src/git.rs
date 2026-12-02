@@ -110,6 +110,7 @@ pub async fn worktree(home: &Path, project: &Value, source: &Value) -> Result<Va
     if branch.starts_with('-') || base.starts_with('-') || branch.is_empty() || base.is_empty() {
         return Err("Invalid branch name".into());
     }
+    refresh(root, base).await;
     let parent = home.join("worktrees");
     std::fs::create_dir_all(&parent).map_err(|error| error.to_string())?;
     let target = std::fs::canonicalize(parent)
@@ -119,7 +120,10 @@ pub async fn worktree(home: &Path, project: &Value, source: &Value) -> Result<Va
         Duration::from_secs(15 * 60),
         Command::new("git")
             .current_dir(root)
-            .args(["worktree", "add", "-b", branch, "--"])
+            // Not tracking what it started from: a worktree off `origin/main`
+            // would otherwise push to `main`, which `git push` refuses (and
+            // should); the branch gets its own upstream when first pushed.
+            .args(["worktree", "add", "--no-track", "-b", branch, "--"])
             .arg(&target)
             .arg(base)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -140,6 +144,41 @@ pub async fn worktree(home: &Path, project: &Value, source: &Value) -> Result<Va
     workspace["name"] = json!(branch);
     workspace["gitRuntime"] = json!({"currentBranch":branch,"baseBranch":base});
     Ok(workspace)
+}
+
+/// Brings a remote branch a worktree starts from (`origin/main`) up to
+/// what the remote has now: what was merged since the last fetch is in
+/// it. A remote that is slow or not there leaves it as it was, and the
+/// worktree starts from that; a local branch is left alone.
+async fn refresh(root: &str, base: &str) {
+    let Ok(remotes) = command(root, "git", &["remote"]).await else {
+        return;
+    };
+    let Some((remote, name)) = remotes.lines().find_map(|remote| {
+        let name = base.strip_prefix(remote)?.strip_prefix('/')?;
+        (!name.is_empty()).then_some((remote, name))
+    }) else {
+        return;
+    };
+    let tracked = format!("refs/remotes/{base}");
+    if command(root, "git", &["rev-parse", "--verify", "--quiet", &tracked])
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let _ = timeout(
+        Duration::from_secs(20),
+        Command::new("git")
+            .current_dir(root)
+            .args(["fetch", "--quiet", "--no-tags", "--", remote])
+            .arg(format!("+refs/heads/{name}:{tracked}"))
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
 }
 
 fn diff(path: &str, patch: &str) -> Value {
@@ -513,4 +552,67 @@ pub async fn restore(root: &str, folder: &str, branch: &str) -> Result<(), Strin
     command(root, "git", &["worktree", "add", "--", folder, branch])
         .await
         .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn run(cwd: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_worktree_off_the_remote_starts_from_what_it_has_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let upstream = dir.path().join("upstream");
+        std::fs::create_dir(&upstream).unwrap();
+        run(&upstream, &["init", "-q", "-b", "main"]);
+        run(&upstream, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        run(
+            dir.path(),
+            &["clone", "-q", upstream.to_str().unwrap(), "clone"],
+        );
+        let clone = dir.path().join("clone");
+        // Merged after the clone last fetched.
+        run(&upstream, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        let newest = run(&upstream, &["rev-parse", "HEAD"]);
+
+        let home = dir.path().join("home");
+        let project = json!({"projectRootPath": clone.to_str().unwrap()});
+        let source = json!({"branchName": "feat", "baseBranch": "origin/main"});
+        let workspace = worktree(&home, &project, &source).await.unwrap();
+        let folder = PathBuf::from(workspace["workspaceDirectory"].as_str().unwrap());
+
+        assert_eq!(run(&folder, &["rev-parse", "HEAD"]), newest);
+        // Its own upstream comes with its first push, not `origin/main`.
+        assert_eq!(
+            run(
+                &folder,
+                &["config", "--get", "--default", "", "branch.feat.remote"]
+            ),
+            ""
+        );
+        // The local `main` is not moved.
+        assert_ne!(run(&clone, &["rev-parse", "main"]), newest);
+    }
 }
