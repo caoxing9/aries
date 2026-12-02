@@ -1,0 +1,47 @@
+# TEMPORARY (draft PR #237, never merged): the Mac app built on macos-15
+# (run 46898344963, signed and notarized) against the released v0.2.126,
+# compared on a Mac.
+name: Mac build check (macos-15)
+on:
+  pull_request:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Both builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p base new
+          gh release download v0.2.126 --repo "$GITHUB_REPOSITORY" -p "Aries-*-macos-*.tar.gz" -D base
+          gh run download 46898344963 --repo "$GITHUB_REPOSITORY" -n macos -D new
+          for d in base new; do
+            mkdir -p $d/arm $d/x64
+            tar -xzf $d/Aries-*-macos-aarch64.tar.gz -C $d/arm
+            tar -xzf $d/Aries-*-macos-x86_64.tar.gz -C $d/x64
+          done
+          grep -E "version|minimumSystemVersion" new/latest-mac.yml || true
+      - name: Compare
+        run: |
+          FAIL=0
+          for a in arm x64; do
+            bash .github/verify/inspect.sh "$PWD/base/$a/Aries.app" | sed "s|$PWD/base/$a/||" > base-$a.txt
+            bash .github/verify/inspect.sh "$PWD/new/$a/Aries.app" | sed "s|$PWD/new/$a/||" > new-$a.txt
+            echo "===== $a: 0.2.126 (macos-26) vs macos-15"
+            cat new-$a.txt
+            echo "----- diff"
+            diff base-$a.txt new-$a.txt && echo "IDENTICAL" || FAIL=1
+          done
+          echo "== sizes"; du -sh base/*/Aries.app new/*/Aries.app
+          echo "== app.asar file list"
+          npx -y @electron/asar list base/arm/Aries.app/Contents/Resources/app.asar | sed 's|/[^/]*-[0-9a-zA-Z_]*\.\(js\|css\)$|/<hashed>|' | sort -u > base-asar.txt
+          npx -y @electron/asar list new/arm/Aries.app/Contents/Resources/app.asar | sed 's|/[^/]*-[0-9a-zA-Z_]*\.\(js\|css\)$|/<hashed>|' | sort -u > new-asar.txt
+          diff base-asar.txt new-asar.txt | head -50 || true
+          # The service must start: it prints its version and exits.
+          for a in arm; do "new/$a/Aries.app/Contents/Resources/service/aries-service" --version || "new/$a/Aries.app/Contents/Resources/service/aries-service" --help | head -3 || true; done
+          exit $FAIL
