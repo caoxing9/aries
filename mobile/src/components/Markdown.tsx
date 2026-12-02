@@ -12,6 +12,11 @@ import { useTextScale } from '@/features/settings/store'
 
 const MONO = 'Menlo'
 
+// A bare URL right after Chinese punctuation (`PR：https://…`, `（https://…`): Markdown links one only after a
+// space or `([{`, so the text's own are found too. ASCII only (it ends where Chinese starts), and not ending in
+// the sentence's punctuation.
+const BARE_URL = /https?:\/\/[A-Za-z0-9_.~:/?#@!$&*+,;=%-]+[A-Za-z0-9_~/#=&%-]/
+
 // Code's colours on the theme's own code background: GitHub's, light and dark (the library's are for a dark
 // block only, and fade to nothing on a light one).
 const SYNTAX_DARK = {
@@ -157,6 +162,7 @@ export function Markdown({
     <EnrichedMarkdownText
       markdown={text}
       flavor="github"
+      linkRecognition={{ text: BARE_URL }}
       markdownStyle={style}
       selectable
       contextMenuItems={menu}
