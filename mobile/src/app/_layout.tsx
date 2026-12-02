@@ -35,6 +35,7 @@ const GROUPED = new Set([
   'hosts',
   'agent-options',
   'feedback',
+  'new-options',
 ])
 
 export default function RootLayout() {
@@ -90,6 +91,7 @@ export default function RootLayout() {
               name="agent-options"
               options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: t('Model') }}
             />
+            <Stack.Screen name="new-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: t('Model') }} />
             <Stack.Screen
               name="hosts"
               options={{ ...sheet, headerShown: false, title: t('Computers'), sheetAllowedDetents: 'fitToContents' }}

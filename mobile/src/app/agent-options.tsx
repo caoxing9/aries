@@ -1,53 +1,11 @@
 // A conversation's model, thinking level and mode, each a list to pick in.
 
-import * as Haptics from 'expo-haptics'
 import { useLocalSearchParams } from 'expo-router'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import { ScrollView } from 'react-native'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
-import { Icon } from '@/components/Icon'
+import { OptionSection as Section } from '@/components/OptionSection'
 import { session, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
-
-function Section({
-  title,
-  options,
-  current,
-  onPick,
-}: {
-  title: string
-  options: { id: string; label: string; description?: string }[]
-  current?: string
-  onPick: (id: string) => void
-}) {
-  if (!options.length) return null
-  return (
-    <View className="gap-1.5">
-      <Text className="px-4 text-xs font-medium text-muted-foreground uppercase">{title}</Text>
-      <View className="overflow-hidden rounded-xl bg-card">
-        {options.map((o, i) => (
-          <Pressable
-            key={o.id}
-            onPress={() => {
-              void Haptics.selectionAsync()
-              onPick(o.id)
-            }}
-            className={`flex-row items-center gap-3 px-4 py-3 active:bg-accent ${i ? 'border-t border-border' : ''}`}
-          >
-            <View className="flex-1 gap-0.5">
-              <Text className="text-base text-foreground">{o.label}</Text>
-              {!!o.description && (
-                <Text className="text-xs text-muted-foreground" numberOfLines={2}>
-                  {o.description}
-                </Text>
-              )}
-            </View>
-            {o.id === current && <Icon sf="checkmark" md="check" size={16} color="primary" />}
-          </Pressable>
-        ))}
-      </View>
-    </View>
-  )
-}
 
 export default function AgentOptions() {
   useZh()

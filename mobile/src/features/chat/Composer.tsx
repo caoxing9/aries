@@ -20,6 +20,7 @@ import { type Agent, isRunning, type Provider, providerFamily } from '@aries/cor
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { hidden, hint, native, type Native } from '@aries/core/slash'
 import { ChipInput } from '@/components/ChipInput'
+import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { session, useApp } from '@/lib/app'
 import { isZh, t, tf } from '@/lib/i18n'
@@ -199,12 +200,18 @@ function Queue({ agent }: { agent: Agent }) {
 }
 
 /** "+": a picture from the library or the camera, files, or what is on the clipboard, into composer `chatKey` (the system's menu, from the button). */
-export function AttachButton({ chatKey }: { chatKey: string }) {
+/**
+ * The + of a composer: pictures, files, a paste; and, last, the model with
+ * its thinking level and mode (seldom changed: off the composer's row), which
+ * opens their sheet.
+ */
+export function AttachButton({ chatKey, model }: { chatKey: string; model?: { current: string; open: () => void } }) {
   const run: Record<string, () => void> = {
     library: () => void pickImages(chatKey, false),
     camera: () => void pickImages(chatKey, true),
     files: () => void pickFiles(chatKey),
     paste: () => void paste(chatKey),
+    model: () => model?.open(),
   }
   return (
     <MenuView
@@ -214,17 +221,20 @@ export function AttachButton({ chatKey }: { chatKey: string }) {
         { id: 'camera', title: t('Take Photo'), image: 'camera' },
         { id: 'files', title: t('Choose Files'), image: 'folder' },
         { id: 'paste', title: t('Paste'), image: 'doc.on.clipboard' },
+        ...(model ? [{ id: 'model', title: t('Model'), subtitle: model.current || undefined, image: 'cpu' }] : []),
       ]}
       onPressAction={({ nativeEvent }) => run[nativeEvent.event]?.()}
       onOpenMenu={() => void Haptics.selectionAsync()}
     >
-      <View
-        accessibilityRole="button"
-        accessibilityLabel={t('Attach')}
-        className="size-8 items-center justify-center rounded-full"
-      >
-        <Icon sf="plus" md="add" size={18} color="muted-foreground" />
-      </View>
+      <Glass interactive style={{ width: FIELD, height: FIELD, borderRadius: FIELD / 2 }}>
+        <View
+          accessibilityRole="button"
+          accessibilityLabel={t('Attach')}
+          className="flex-1 items-center justify-center rounded-full"
+        >
+          <Icon sf="plus" md="add" size={20} color="foreground" />
+        </View>
+      </Glass>
     </MenuView>
   )
 }
@@ -344,6 +354,71 @@ function ContextMeter({ agent }: { agent: Agent }) {
   )
 }
 
+/** The field's height on one line, and the + beside it: Messages' 40. */
+export const FIELD = 40
+
+/**
+ * A composer's row as Messages' on iOS 26: a round glass + outside, the
+ * field a glass pill with what goes at its end (send, stop) inside it,
+ * kept at its last line as it grows. 28 from each side of the screen.
+ */
+export function ComposerBar({
+  attach,
+  field,
+  trailing,
+}: {
+  attach: React.ReactNode
+  field: React.ReactNode
+  trailing: React.ReactNode
+}) {
+  return (
+    <View className="mx-7 flex-row items-end gap-3">
+      {attach}
+      <Glass interactive style={{ flex: 1, minHeight: FIELD, borderRadius: FIELD / 2 }}>
+        <View className="flex-row items-end">
+          <View className="flex-1">{field}</View>
+          <View className="flex-row items-center gap-0.5 pr-1" style={{ height: FIELD }}>
+            {trailing}
+          </View>
+        </View>
+      </Glass>
+    </View>
+  )
+}
+
+export function SendButton({
+  onPress,
+  enabled,
+  busy = false,
+}: {
+  onPress: () => void
+  enabled: boolean
+  busy?: boolean
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!enabled}
+      accessibilityRole="button"
+      accessibilityLabel={t('Send')}
+      className={`size-8 items-center justify-center rounded-full bg-primary ${enabled ? 'active:opacity-80' : busy ? '' : 'opacity-40'}`}
+    >
+      {busy ? (
+        <ActivityIndicator size="small" color="#fff" />
+      ) : (
+        <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />
+      )}
+    </Pressable>
+  )
+}
+
+/**
+ * The gap under a composer at rest: as Messages' field sits on iOS 26, 6
+ * into the home indicator's band (28 of 34 on an iPhone 17 Pro, the same as
+ * its gap at either side); 8 where there is no band.
+ */
+export const restingBottom = (inset: number): number => Math.max(inset - 6, 8)
+
 export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const key = agent.id
   const text = useChat((s) => s.drafts[key] ?? '')
@@ -419,7 +494,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     <View style={{ paddingBottom: bottom }}>
       <Queue agent={agent} />
       {picks.length > 0 && (
-        <View className="mx-3 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
+        <View className="mx-7 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
           {picks.map((p, i) => (
             <Pressable
               key={p.id}
@@ -455,63 +530,66 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
           ))}
         </View>
       )}
-      <View className="mx-3 gap-1.5 rounded-[22px] border border-border bg-card px-2.5 pt-2 pb-2 shadow-sm">
-        <ChipInput
-          chatKey={key}
-          placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
-          minHeight={36}
-          maxHeight={160}
-          onCaret={setCaret}
-        />
-        <View className="flex-row items-center gap-1">
-          <AttachButton chatKey={key} />
-          <Pressable
-            onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
-            className="h-8 max-w-[200px] shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
-          >
-            <Icon sf="sparkles" md="auto-awesome" size={13} color="muted-foreground" />
-            <Text className="shrink text-xs text-muted-foreground" numberOfLines={1}>
-              {chip}
-            </Text>
-          </Pressable>
-          <ContextMeter agent={agent} />
-          <View className="flex-1" />
-          {running && canSend && (
-            <MenuView
-              title={t('Send as')}
-              preferredMenuElementOrder="fixed"
-              actions={BEHAVIORS.map(([b, label, detail]) => ({
-                id: b,
-                title: t(label),
-                subtitle: t(detail),
-                image: BEHAVIOR_ICONS[b],
-              }))}
-              onPressAction={({ nativeEvent }) => sendAs(nativeEvent.event as SendBehavior)}
-            >
-              <View className="h-8 flex-row items-center justify-center gap-1 rounded-full px-2">
-                <Text className="text-xs text-muted-foreground">{t('Send as')}</Text>
-                <Icon sf="chevron.up.chevron.down" md="unfold-more" size={10} color="muted-foreground" />
-              </View>
-            </MenuView>
-          )}
-          {running && !canSend ? (
-            <Pressable
-              onPress={() => session()?.stopAgent(agent.id)}
-              className="size-8 items-center justify-center rounded-full bg-foreground active:opacity-70"
-            >
-              <View className="size-3 rounded-sm bg-background" />
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={send}
-              disabled={!canSend}
-              className={`size-8 items-center justify-center rounded-full bg-primary ${canSend ? 'active:opacity-80' : 'opacity-40'}`}
-            >
-              <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />
-            </Pressable>
-          )}
-        </View>
-      </View>
+      <ComposerBar
+        attach={
+          <AttachButton
+            chatKey={key}
+            model={{
+              current: chip,
+              open: () => router.push({ pathname: '/agent-options', params: { agentId: agent.id } }),
+            }}
+          />
+        }
+        field={
+          <ChipInput
+            chatKey={key}
+            placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
+            minHeight={FIELD}
+            maxHeight={160}
+            insetX={14}
+            insetY={(FIELD - 22) / 2}
+            onCaret={setCaret}
+          />
+        }
+        trailing={
+          <>
+            <ContextMeter agent={agent} />
+            {running && canSend && (
+              <MenuView
+                title={t('Send as')}
+                preferredMenuElementOrder="fixed"
+                actions={BEHAVIORS.map(([b, label, detail]) => ({
+                  id: b,
+                  title: t(label),
+                  subtitle: t(detail),
+                  image: BEHAVIOR_ICONS[b],
+                }))}
+                onPressAction={({ nativeEvent }) => sendAs(nativeEvent.event as SendBehavior)}
+              >
+                <View
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Send as')}
+                  className="size-8 items-center justify-center rounded-full"
+                >
+                  <Icon sf="chevron.up.chevron.down" md="unfold-more" size={12} color="muted-foreground" />
+                </View>
+              </MenuView>
+            )}
+            {running && !canSend ? (
+              <Pressable
+                onPress={() => session()?.stopAgent(agent.id)}
+                accessibilityRole="button"
+                accessibilityLabel={t('Stop')}
+                className="size-8 items-center justify-center rounded-full bg-foreground active:opacity-70"
+              >
+                <View className="size-3 rounded-sm bg-background" />
+              </Pressable>
+            ) : (
+              <SendButton onPress={send} enabled={canSend} />
+            )}
+          </>
+        }
+      />
     </View>
   )
 }

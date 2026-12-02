@@ -6,7 +6,7 @@
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, FlatList, Pressable, Text, View } from 'react-native'
+import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native'
 import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
@@ -15,11 +15,13 @@ import { type Agent, isRunning } from '@aries/core/model'
 import { agentsOfWorkspace } from '@aries/core/session'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
+import { EdgeFade, Glass, GLASS } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
+import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ToLatest } from '@/features/chat/ToLatest'
 import { useToolDisplay } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
-import { Composer } from '@/features/chat/Composer'
+import { Composer, restingBottom } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
@@ -238,6 +240,8 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
   return [...top, { type: 'submenu', label: '', inline: true, items: manage }]
 }
 
+const IOS = Platform.OS === 'ios'
+
 export default function Chat() {
   useZh()
   const insets = useSafeAreaInsets()
@@ -259,11 +263,14 @@ export default function Chat() {
   const [away, setAway] = useState(false)
   const display = useToolDisplay()
   const background = useCSSVariable('--color-background')
+  // iOS: the bar see-through and the conversation under it, as Messages'; the composer floats over its end.
+  const headerHeight = useHeaderHeight()
+  const [composerHeight, setComposerHeight] = useState(0)
   // The list lifts with the keyboard as the composer does (by the keyboard's height less the home indicator's
   // room, the sticky view's offset): the last messages stay above the composer, not under it and the keys.
   const renderScroll = useCallback(
     (props: React.ComponentProps<typeof KeyboardChatScrollView>) => (
-      <KeyboardChatScrollView {...props} inverted offset={insets.bottom} />
+      <KeyboardChatScrollView {...props} inverted offset={restingBottom(insets.bottom) - 6} />
     ),
     [insets.bottom],
   )
@@ -301,22 +308,32 @@ export default function Chat() {
     <View className="flex-1 bg-background">
       <Stack.Screen
         options={{
-          // A header of its own colour: see-through, the conversation scrolled under the title and the buttons
-          // (the inverted list never tells the header it is scrolled under it, so no blur comes either).
-          headerTransparent: false,
+          // iOS: see-through, the conversation under the title and the buttons, softened by the edge's blur below
+          // (the inverted list never tells the bar it is scrolled under it, so UIKit's own edge does not come).
+          // Elsewhere a bar of its own colour.
+          headerTransparent: IOS,
+          // UIKit's own edge would take the upside-down list's top for the screen's foot: the blur here instead.
+          scrollEdgeEffects: { top: 'hidden', bottom: 'hidden', left: 'hidden', right: 'hidden' },
           headerShadowVisible: false,
-          headerStyle: typeof background === 'string' ? { backgroundColor: background } : undefined,
+          headerStyle: !IOS && typeof background === 'string' ? { backgroundColor: background } : undefined,
           headerTitle: () => (
-            <View className="max-w-[230px] items-center">
-              <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
-                {conversationTitle(agent)}
-              </Text>
-              {!!workspace && (
-                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                  {workspace.name || workspace.projectName}
+            // On a glass capsule of its own, as Messages' name.
+            <Glass
+              style={
+                GLASS ? { height: 44, borderRadius: 22, justifyContent: 'center', paddingHorizontal: 16 } : undefined
+              }
+            >
+              <View className="max-w-[230px] items-center">
+                <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
+                  {conversationTitle(agent)}
                 </Text>
-              )}
-            </View>
+                {!!workspace && (
+                  <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+                    {workspace.name || workspace.projectName}
+                  </Text>
+                )}
+              </View>
+            </Glass>
           ),
           // iOS: the bar's own button and pull-down menu (UIKit's, with icons and sections).
           unstable_headerRightItems: () => [
@@ -380,7 +397,9 @@ export default function Chat() {
           keyExtractor={rowKey}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
-          contentContainerClassName="px-4 pt-3 pb-4"
+          contentContainerClassName="px-4"
+          // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
+          contentContainerStyle={{ paddingTop: composerHeight + 12, paddingBottom: (IOS ? headerHeight : 0) + 16 }}
           onEndReached={() => void session()?.loadOlder(agentId)}
           onEndReachedThreshold={0.6}
           ListFooterComponent={
@@ -403,12 +422,19 @@ export default function Chat() {
           )}
         />
       )}
-      <KeyboardStickyView offset={{ opened: insets.bottom }}>
+      {IOS && <EdgeFade edge="top" height={headerHeight + 12} />}
+      {/* Over the conversation's end, not under it; over the keyboard 6 between (the gap at rest, less those 6). */}
+      <KeyboardStickyView
+        offset={{ opened: restingBottom(insets.bottom) - 6 }}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
+        onLayout={(e) => setComposerHeight(e.nativeEvent.layout.height)}
+      >
+        <EdgeFade edge="bottom" height={composerHeight + 24} />
         <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
         {agent.pending[0] && (
           <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
         )}
-        <Composer agent={agent} bottom={insets.bottom + 6} />
+        <Composer agent={agent} bottom={restingBottom(insets.bottom)} />
       </KeyboardStickyView>
     </View>
   )

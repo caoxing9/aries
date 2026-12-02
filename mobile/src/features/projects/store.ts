@@ -61,6 +61,16 @@ const CHOICE_KEY = 'aries.lastChoice'
 
 export const useLastChoice = create<{ choice: NewAgentChoice | null }>(() => ({ choice: null }))
 
+/** The open draft's agent and model, thinking and mode: the draft and the sheet that picks them share it. `touched` once picked by hand. */
+export const useDraftChoice = create<{ choice: NewAgentChoice; touched: boolean }>(() => ({
+  choice: { provider: '' },
+  touched: false,
+}))
+
+export function chooseForDraft(choice: NewAgentChoice): void {
+  useDraftChoice.setState({ choice, touched: true })
+}
+
 let choiceRead = false
 
 export function loadLastChoice(): void {
