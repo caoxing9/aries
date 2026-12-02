@@ -37,7 +37,9 @@ describe('fold', () => {
 
   it('makes a done turn one line, its reply and its changes', () => {
     const items = [asked('fix it'), said('Let me look.'), tool('a', 'read', 'completed', 'src/a.rs'), { kind: 'reasoning', text: 'hm' } as Item, edit('b', 'src/a.rs', '@@\n-old\n+new\n+more'), said('Fixed.')]
-    expect(keys(items, false, {}, 'quiet')).toEqual(['0', 'w:a', '1', '3', '5', 'c:w:a'])
+    // Quiet: its words in full, the steps between them one line (the thinking in it).
+    expect(keys(items, false, {}, 'quiet')).toEqual(['0', '1', 'g:a', '5', 'c:w:a'])
+    expect(keys(items, false, { a: true }, 'quiet')).toEqual(['0', '1', 'g:a', '2', '3', '4', '5', 'c:w:a'])
     const rows = foldAs(items, false, {}, 'stream')
     expect(rows.map(rowKey)).toEqual(['0', 'w:a', '5', 'c:w:a'])
     expect(rows[2]).toMatchObject({ kind: 'item', index: 5, turnEnd: true })
@@ -45,13 +47,24 @@ describe('fold', () => {
     expect(rowOf(rows, 2)).toBe(1)
   })
 
-  it('shows a live turn step by step, or quietly its words in place', () => {
+  it('shows a live turn step by step, or quietly its words and a line for each run of steps', () => {
     const items = [asked('go'), said('Looking'), tool('a', 'shell', 'running', 'ls')]
     expect(keys(items, true)).toEqual(['0', '1', '2'])
-    expect(keys(items, true, {}, 'quiet')).toEqual(['0', 'w:a', '1'])
+    expect(keys(items, true, {}, 'quiet')).toEqual(['0', '1', 'g:a'])
     items.push(said('Now the tests'), tool('b', 'shell', 'running', 'cargo test'))
-    expect(keys(items, true, {}, 'quiet')).toEqual(['0', 'w:a', '1', '3'])
-    expect(keys([asked('go')], true, {}, 'quiet')).toEqual(['0', 'w:#1'])
+    expect(keys(items, true, {}, 'quiet')).toEqual(['0', '1', 'g:a', '3', 'g:b'])
+    // Opened while it works.
+    expect(keys(items, true, { a: true }, 'quiet')).toEqual(['0', '1', 'g:a', '2', '3', 'g:b'])
+    items.push(said('All green'))
+    expect(keys(items, true, {}, 'quiet')).toEqual(['0', '1', 'g:a', '3', 'g:b', '5'])
+    expect(keys([asked('go')], true, {}, 'quiet')).toEqual(['0'])
+  })
+
+  it('keeps an error of a quiet turn in sight, and thinking alone out of it', () => {
+    const failed = [asked('go'), tool('a', 'shell', 'completed', 'ls'), { kind: 'error', message: 'boom' } as Item]
+    expect(keys(failed, false, {}, 'quiet')).toEqual(['0', 'g:a', '2'])
+    const thought = [asked('hi'), { kind: 'reasoning', text: 'hm' } as Item, said('Hello')]
+    expect(keys(thought, false, {}, 'quiet')).toEqual(['0', '2'])
   })
 
   it('keeps a turn that broke open, to show where it ended', () => {

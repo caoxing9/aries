@@ -174,7 +174,6 @@ function AssistantRow({
   turnLive: boolean
   display: string
 }) {
-  const ctx = useContext(TimelineActionsContext)
   const me = useRef<HTMLDivElement>(null)
   // Written, a reply with quotes in it shows each quote apart, with a copy button of its own.
   const pieces = useMemo(() => (streaming ? [] : quotePieces(item.text)), [streaming, item.text])
@@ -195,7 +194,6 @@ function AssistantRow({
           {!turnLive && display !== 'quiet' && <TurnStats items={items} reply={index} />}
         </div>
       )}
-      {ctx && !ctx.readOnly && <NoteLayer agentId={ctx.agentId} root={me} />}
     </div>
   )
 }
@@ -343,6 +341,8 @@ export function Timeline({
 }) {
   const own = useRef<HTMLDivElement>(null)
   const scroller = scrollRef ?? own
+  const body = useRef<HTMLDivElement>(null)
+  const ctx = useContext(TimelineActionsContext)
   const far = useRef(false)
   const atEnd = useRef(true)
   // Kept while older rows are put above, so what is on screen stays put.
@@ -419,10 +419,6 @@ export function Timeline({
   }
 
   const loading = !!timeline?.loading && items.length === 0
-  // The line each row's steps hang from: a turn's work line (a 14px icon) or
-  // a run of calls (a 22px glyph), the thread under its icon.
-  const headers: ('work' | 'group' | undefined)[] = []
-  for (const row of rows) headers.push(row.kind === 'work' || row.kind === 'group' ? row.kind : headers[headers.length - 1])
 
   return (
     <div ref={scroller} onScroll={onScroll} className="timeline scroll-thin relative flex-1 overflow-y-auto" data-testid="timeline">
@@ -437,9 +433,8 @@ export function Timeline({
         </div>
       )}
       {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}
-      <div className="rail-gutter mx-auto w-full max-w-[868px] pt-4 pb-4">
-        {rows.map((row, i) => {
-          const header = headers[i]
+      <div ref={body} className="rail-gutter relative mx-auto w-full max-w-[868px] pt-4 pb-4">
+        {rows.map((row) => {
           const kind = row.kind === 'item' ? items[row.index]?.kind : undefined
           const step = row.kind === 'group' || row.kind === 'work' || kind === 'tool' || kind === 'reasoning'
           const grouped = row.kind === 'item' && row.grouped
@@ -447,15 +442,17 @@ export function Timeline({
             <div
               key={rowKey(row)}
               data-row={row.kind === 'item' ? row.index : undefined}
-              className={cn('relative px-6', step ? 'py-px' : 'py-0.5', kind === 'user' && row.kind === 'item' && row.index > 0 && 'pt-5', grouped && 'pl-12')}
+              className={cn('relative px-6', step ? (display === 'quiet' && row.kind === 'group' ? 'py-1' : 'py-px') : 'py-0.5', kind === 'user' && row.kind === 'item' && row.index > 0 && 'pt-5', grouped && 'pl-12')}
             >
               {/* Under an opened line, a turn's steps hang off a thread down its left. */}
-              {grouped && <span className={cn('absolute inset-y-0 w-px bg-border', header === 'work' ? 'left-[30px]' : 'left-[34px]')} />}
+              {grouped && <span className="absolute inset-y-0 left-[30px] w-px bg-border" />}
               <RowView row={row} items={items} agentId={agentId} agent={agent} running={running} display={display} cwd={cwd} readOnly={readOnly} />
             </div>
           )
         })}
         {footer}
+        {/* Words chosen in the replies, across the steps between them too: a note on them. */}
+        {ctx && !ctx.readOnly && <NoteLayer agentId={ctx.agentId} root={body} />}
       </div>
     </div>
   )

@@ -48,11 +48,9 @@ import { openPanel } from '@/store/layout'
 import { openPathFromConversation } from '@/features/terminal/files'
 import { StatusDot } from '../StatusDot'
 import {
-  counts,
   describe,
   type Group,
   shortCount,
-  summarize,
   targetShown,
   tokensIn,
   turnStart,
@@ -117,29 +115,27 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
   )
 }
 
-/** A run of three calls or more, one line: the first kind's glyph, what they did, how many failed. */
+/** A run of calls, one line, as Claude's apps write it: what they did ("Ran 6 commands"), the lines they changed, how many failed; pressed, the calls under it. */
 export function GroupLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
-  const summary = summarize(items.slice(group.start, group.end))
-  const first = counts(summary)[0]?.[0] ?? ''
+  const [summary, added, removed] = workSummary(items, group.start, group.end)
   return (
     <button
       type="button"
       data-find-skip=""
       onClick={() => setFold(agentId, group.id, !group.open)}
       aria-expanded={group.open}
-      className="group/run -mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
+      className="group/run -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-2 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
-      <ToolGlyph kind={first} />
-      <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground group-hover/run:text-foreground">{describe(summary)}</span>
-      <ChevronDown className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-180')} />
-      <span className="flex-1" />
+      <span className="min-w-0 shrink truncate text-[14px] text-muted-foreground group-hover/run:text-foreground">{describe(summary)}</span>
+      <Lines added={added} removed={removed} className="font-sans text-[13px]" />
       {summary.failed > 0 && (
-        <span className="flex shrink-0 items-center gap-1 text-(--fg-faint)">
+        <span className="flex shrink-0 items-center gap-0.5 text-(--danger)">
           <X className="size-3.5" />
-          <span className="mt-px text-[11px]">{summary.failed}</span>
+          <span className="mt-px text-[12px]">{summary.failed}</span>
         </span>
       )}
       {summary.running > 0 && <StatusDot status="running" />}
+      <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-90')} />
     </button>
   )
 }

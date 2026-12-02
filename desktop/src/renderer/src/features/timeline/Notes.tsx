@@ -188,12 +188,19 @@ const GAP = 6
 const CARD_W = 440
 const CARD_H = 124
 
-/** The words chosen in `root` now, and where (`null`: none, or not in it). */
+/**
+ * The words chosen in `root` now, and where (`null`: none, or not in it). In
+ * a conversation, at least some of them a reply's: from one reply into the
+ * next, the lines of steps between them chosen with them (their words are
+ * not the selection's, `select-none`).
+ */
 export function chosenIn(root: HTMLElement): { words: string; at: Anchor } | null {
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null
   const range = sel.getRangeAt(0)
   if (!root.contains(range.commonAncestorContainer)) return null
+  const replies = root.querySelectorAll('[data-testid="assistant-message"]')
+  if (replies.length && !Array.from(replies).some((r) => range.intersectsNode(r))) return null
   const words = sel.toString().trim()
   if (!words) return null
   const box = range.getBoundingClientRect()
