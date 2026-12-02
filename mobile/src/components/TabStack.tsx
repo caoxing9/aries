@@ -31,11 +31,13 @@ export function TabStack() {
 }
 
 /**
- * The bar's right on iOS: the computer in use first, then `items`, all on the bar's one glass (the
- * system's magnifier, when there is one, comes last).
+ * The bar's right on iOS: the computer in use first, on a glass of its own (it says where the
+ * phone is, the buttons act), then `items` on theirs (the system's magnifier, when there is one,
+ * comes last).
  */
 export function hostFirst(items: NativeStackHeaderItem[] = []): NativeStackHeaderItem[] {
-  return [{ type: 'custom', element: <HostChip /> }, ...items]
+  // Off the bar's shared glass: the chip draws its own, so the buttons keep theirs to themselves.
+  return [{ type: 'custom', element: <HostChip ownGlass />, hidesSharedBackground: true }, ...items]
 }
 
 /** The computer in use alone on the bar's right. */
