@@ -224,7 +224,7 @@ export function ContextMeter({ agent }: { agent: Agent }) {
           <span className="font-mono text-[12px]">{label}</span>
         </button>
       </TooltipTrigger>
-      <TooltipContent side="top" className="w-[260px] rounded-lg border bg-card px-4 py-3 text-foreground shadow-md">
+      <TooltipContent side="top" className="w-[260px] rounded-lg border bg-card px-4 py-3 text-foreground shadow-md [&>span]:hidden">
         <div className="flex flex-col gap-2">
           <div className="flex items-center">
             <span className="flex-1 text-[13px] font-semibold">{t('Context')}</span>
