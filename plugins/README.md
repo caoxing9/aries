@@ -11,12 +11,13 @@
 
 | 文件夹 | 种类 | 是什么 |
 |---|---|---|
-| `github` | 集成 | 用本机 `gh` 的登录。提供触发器「有人请求我 review」 |
+| `github` | 集成 | 用本机 `gh` 的登录。提供触发器「有人请求我 review」「仓库里有新 issue」（每 5 分钟看一次） |
 | `feishu` | 集成 | 用你本人的飞书身份登录一次，供自动化按名字找同事、给同事发消息 |
 | `github-pr-watch` | 插件 | 「GitHub PR 值守」：有人请求你 review 时，在飞书告诉请求的人你在 review，替你 review，结论提交在 PR 上，并在飞书通知作者。依赖上面两个集成 |
+| `github-issue-watch` | 插件 | 「GitHub Issue 值守」：仓库里有新 issue 时，判断是缺陷、功能建议还是提问，在 issue 里回复；能修的缺陷在新分支上修好并开 PR，等你合并。依赖 GitHub 集成 |
 
 清单的写法见 [服务指南](../docs/native-service.md#集成与插件)。在「集成」页里安装一个同 id 的包会替换这里自带的那个。
 
 要把配好的东西交给同事，不用替换自带的包：在卡片上点「存为文件用于分享」得到一个 `.aries` 文件，里面是设置（可以不带密钥）和一条配好的自动化；自带的包只记名字，不重复打包。对方在同一页点「选择文件…」导入。
 
-各自的测试：`python3 plugins/feishu/test_feishu.py`、`sh plugins/github-pr-watch/test_notify.sh`。
+各自的测试：`python3 plugins/feishu/test_feishu.py`、`sh plugins/github-pr-watch/test_notify.sh`、`sh plugins/github/test_watch.sh`。

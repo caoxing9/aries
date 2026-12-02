@@ -1,8 +1,8 @@
 {
   "id": "github",
   "name": "GitHub",
-  "description": "用这台电脑上 gh 的登录。提供触发器「有人请求我 review」",
-  "version": "0.7.0",
+  "description": "用这台电脑上 gh 的登录。提供触发器「有人请求我 review」「仓库里有新 issue」",
+  "version": "0.8.0",
   "status": "./watch status",
   "triggers": [
     {
@@ -17,6 +17,23 @@
           "type": "multi",
           "label": "只处理这些仓库",
           "hint": "不选就是所有请求你 review 的 PR",
+          "optionsFrom": "./watch repos",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "id": "issue-opened",
+      "label": "仓库里有新 issue",
+      "description": "所选仓库里有人新开了 issue 时（PR 不算；开始盯之前就有的不算）；别人在处理过的 issue 里接着评论时，接着原来的对话",
+      "probe": "./watch issues",
+      "everyMs": 300000,
+      "params": [
+        {
+          "name": "repos",
+          "type": "multi",
+          "label": "盯这些仓库",
+          "hint": "不选就是这条自动化所在项目自己的 GitHub 仓库",
           "optionsFrom": "./watch repos",
           "optional": true
         }

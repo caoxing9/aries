@@ -148,7 +148,9 @@ export function ReportIssueDialog() {
         ? t('Too many reports from here just now: try again in a while, or open it in GitHub')
         : filed.reason === 'BadRequest'
           ? t('The report needs a title and what happened, and must not be too long')
-          : t('It could not be sent now: try again, or open it in GitHub')
+          : filed.reason === 'NotConfigured'
+            ? t('Submitting from Aries is not set up yet: open it in GitHub')
+            : t('It could not be sent now: try again, or open it in GitHub')
       : null
   const area = (value: string, set: (v: string) => void, placeholder: string, height: number) => (
     <Textarea

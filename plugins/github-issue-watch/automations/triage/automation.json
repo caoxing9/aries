@@ -1,0 +1,40 @@
+{
+  "trigger": "github/issue-opened",
+  "modeId": "auto",
+  "concurrency": 2,
+  "params": [
+    {
+      "name": "fix",
+      "type": "switch",
+      "label": "能修的缺陷直接修好并开 PR",
+      "hint": "在新分支上修，开 PR 等你合并，不会直接改默认分支。关闭时只在 issue 里写分析",
+      "value": true,
+      "prompt": {
+        "yes": "按下面「修的做法」修好并开 PR，再在 issue 里回复原因和 PR 链接，说明合并并发布新版本后就能用上。",
+        "no": "不改代码。在 issue 里回复你找到的原因和建议的改法（涉及哪些文件、哪些函数），说明会由开发者来修。"
+      }
+    },
+    {
+      "name": "features",
+      "type": "switch",
+      "label": "小的功能建议也直接做成 PR",
+      "hint": "只做范围清楚、改动小、不用做产品取舍的；其余的只回复",
+      "value": false,
+      "prompt": {
+        "yes": "范围清楚、改动小、不需要做产品上取舍的，按下面「修的做法」做成 PR（标题用 feat:），再在 issue 里回复 PR 链接；其余的在 issue 里说明收到了、你理解的需求是什么，由开发者决定做不做。",
+        "no": "不改代码。在 issue 里说明收到了、你理解的需求是什么，由开发者决定做不做。"
+      }
+    },
+    {
+      "name": "close",
+      "type": "switch",
+      "label": "重复、已修好和无效的 issue 回复后关闭",
+      "hint": "关闭时都会先回复原因；提问和功能建议不会被关闭",
+      "value": true,
+      "prompt": {
+        "yes": "回复后关闭它：重复的用 `gh issue close <这个 issue 的地址> --duplicate-of <原来那个 issue 的编号>`，已修好的用 `--reason completed`，其余用 `--reason \"not planned\"`。",
+        "no": "不要关闭，留给开发者。"
+      }
+    }
+  ]
+}
