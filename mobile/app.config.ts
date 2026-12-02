@@ -4,6 +4,39 @@ import type { ExpoConfig } from 'expo/config'
 
 import pkg from './package.json'
 
+// The icons one can pick in Settings (the magic circle in other colours, as
+// slime or as the ram's sign,
+// `assets/app-icon/build.sh`): iOS's full-bleed one (tinted: the lines in
+// white, as the app's own) and Android's adaptive foreground over its dark.
+// The ids are `@aries/core/appIcons`' (which Expo's config loader cannot
+// import from here), each named in PascalCase as `nativeIconName` gives.
+const ALTERNATE_ICONS: Record<string, string> = {
+  arcane: '#0D0A18',
+  glacier: '#070E16',
+  verdant: '#060F0A',
+  aurum: '#0D0B07',
+  synthwave: '#090C1F',
+  chrome: '#0B0C0E',
+  slime: '#0A1F17',
+  jelly: '#170A24',
+  ram: '#140807',
+  nightram: '#0A1029',
+  ivory: '#F4EFE6',
+}
+// A slime's or the ram's tinted icon is its own (`gen_icon.py - - motifs`); the others' is the circle's.
+const OWN_TINTED = new Set(['slime', 'jelly', 'ram', 'nightram'])
+const tintedOf = (id: string) =>
+  OWN_TINTED.has(id) ? `./assets/icons/${id}-tinted.png` : '../assets/app-icon/icon-tinted-1024.png'
+const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) => ({
+  name: id[0].toUpperCase() + id.slice(1),
+  ios: {
+    light: `./assets/icons/${id}.png`,
+    dark: `./assets/icons/${id}.png`,
+    tinted: tintedOf(id),
+  },
+  android: { foregroundImage: `./assets/icons/${id}-android.png`, backgroundColor: background },
+}))
+
 const config: ExpoConfig = {
   name: 'Aries',
   slug: 'aries',
@@ -19,7 +52,8 @@ const config: ExpoConfig = {
     supportsTablet: true,
     infoPlist: {
       NSCameraUsageDescription: 'Aries uses the camera to scan the pairing QR code your computer shows.',
-      NSLocalNetworkUsageDescription: 'Aries finds and connects to the computers your agents run on over the local network.',
+      NSLocalNetworkUsageDescription:
+        'Aries finds and connects to the computers your agents run on over the local network.',
       NSBonjourServices: ['_aries._tcp'],
       NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
       UIFileSharingEnabled: true,
@@ -35,10 +69,23 @@ const config: ExpoConfig = {
   },
   plugins: [
     'expo-router',
+    ['expo-alternate-app-icons', alternateIcons],
     'expo-secure-store',
     'expo-localization',
-    ['expo-camera', { cameraPermission: 'Aries uses the camera to scan the pairing QR code your computer shows.', recordAudioAndroid: false }],
-    ['expo-image-picker', { photosPermission: 'Aries sends the pictures you pick to your agents.', cameraPermission: 'Aries takes the pictures you send to your agents.' }],
+    [
+      'expo-camera',
+      {
+        cameraPermission: 'Aries uses the camera to scan the pairing QR code your computer shows.',
+        recordAudioAndroid: false,
+      },
+    ],
+    [
+      'expo-image-picker',
+      {
+        photosPermission: 'Aries sends the pictures you pick to your agents.',
+        cameraPermission: 'Aries takes the pictures you send to your agents.',
+      },
+    ],
     ['expo-notifications', { mode: 'production' }],
     [
       'expo-speech-recognition',

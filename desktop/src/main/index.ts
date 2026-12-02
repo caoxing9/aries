@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import type { Appearance } from '../shared/bridge'
+import { setUpAppIcon } from './appIcon'
 import { setUpDiagnostics } from './diagnostics'
 import { setUpFrame } from './frame'
 import { setUpLid } from './lid'
@@ -111,6 +112,7 @@ function start(): void {
   registerUpgrade()
   registerSettings()
   registerComposer()
+  setUpAppIcon()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {
     if (value !== 'system' && value !== 'light' && value !== 'dark') return

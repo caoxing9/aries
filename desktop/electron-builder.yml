@@ -29,6 +29,9 @@ asar: true
 extraResources:
   - from: build/service
     to: service
+  # The Dock's icons one can pick (Settings › Appearance; `src/main/appIcon.ts`).
+  - from: resources/app-icons
+    to: app-icons
   # The name people read, in each language the bundle has (see extendInfo).
   - from: build/lproj/en.lproj
     to: en.lproj
