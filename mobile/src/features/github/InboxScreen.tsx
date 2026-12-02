@@ -1,41 +1,43 @@
 // Pull requests that involve the user, through the computer's `gh`: open,
 // drafts, merged or closed; by repository (the projects here first, in
-// each those asking for a review first); more on request.
+// each those asking for a review first); more on request. With `root` (a
+// project's folder) all of that project's repository's instead.
 
 import { router, Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useMemo } from 'react'
 import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
-import { t, useZh } from '@/lib/i18n'
+import { t, tn, useZh } from '@/lib/i18n'
 import { HeaderButton } from '@/features/changes/parts'
 import { byRepository, INBOX_MAX, type InboxItem, inboxOf, localOf } from './model'
 import { Chip, Message, Segmented, stateMark } from './parts'
-import { inboxKey, inboxLimit, inboxLoadMore, inboxOpened, refreshInbox, setInboxFilter, useGitHub } from './store'
+import { inboxLimit, inboxLoadMore, inboxOpened, listKey, refreshInbox, setInboxFilter, useGitHub } from './store'
 import { WorkingMark } from '@/components/WorkingMark'
 
 type Pick = 'open' | 'draft' | 'merged' | 'closed'
 
-export default function InboxScreen() {
+export default function InboxScreen({ root }: { root?: string } = {}) {
   useZh()
   const filter = useGitHub((s) => s.filter)
-  const key = inboxKey(filter.state)
+  const key = listKey(filter.state, root)
   const answer = useGitHub((s) => s.data[key])
   const loading = useGitHub((s) => !!s.loading[key])
   useGitHub((s) => s.limits)
 
-  useFocusEffect(useCallback(() => inboxOpened(), []))
+  useFocusEffect(useCallback(() => inboxOpened(root), [root]))
 
   const inbox = useMemo(() => (answer?.ok ? inboxOf(answer.data, filter.state) : null), [answer, filter.state])
   const sections = useMemo(() => {
     if (!inbox) return []
-    const items = inbox.items.filter((i) => !filter.drafts || i.draft)
+    // A project's closed ones are `gh pr list`'s, merged among them: those apart.
+    const items = inbox.items.filter((i) => (!filter.drafts || i.draft) && (!root || i.state === filter.state))
     return byRepository(inbox.local, items).map(([repo, data]) => {
       const root = localOf(inbox.local, repo)
       return { key: repo, repo, project: root ? root.slice(root.lastIndexOf('/') + 1) : undefined, data }
     })
-  }, [inbox, filter.drafts])
-  const limit = inboxLimit(filter.state)
+  }, [inbox, filter.drafts, filter.state, root])
+  const limit = inboxLimit(filter.state, root)
   const more = !!inbox && inbox.items.length >= limit && limit < INBOX_MAX
 
   const pick: Pick = filter.drafts ? 'draft' : filter.state
@@ -45,7 +47,9 @@ export default function InboxScreen() {
       ? t('No merged pull requests')
       : filter.state === 'closed'
         ? t('No closed pull requests')
-        : t('No open pull requests involve you')
+        : root
+          ? t('No open pull requests')
+          : t('No open pull requests involve you')
 
   return (
     <View className="flex-1 bg-grouped">
@@ -56,7 +60,7 @@ export default function InboxScreen() {
             loading ? (
               <WorkingMark size={24} />
             ) : (
-              <HeaderButton sf="arrow.clockwise" md="refresh" label={t('Refresh')} onPress={refreshInbox} />
+              <HeaderButton sf="arrow.clockwise" md="refresh" label={t('Refresh')} onPress={() => refreshInbox(root)} />
             ),
         }}
       />
@@ -66,13 +70,13 @@ export default function InboxScreen() {
         stickySectionHeadersEnabled={false}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="pb-16"
-        refreshControl={<RefreshControl refreshing={false} onRefresh={refreshInbox} />}
+        refreshControl={<RefreshControl refreshing={false} onRefresh={() => refreshInbox(root)} />}
         ListHeaderComponent={
           <View className="px-4 pt-3 pb-1">
             <Segmented<Pick>
               value={pick}
               onChange={(v) =>
-                setInboxFilter(v === 'draft' ? { state: 'open', drafts: true } : { state: v, drafts: false })
+                setInboxFilter(v === 'draft' ? { state: 'open', drafts: true } : { state: v, drafts: false }, root)
               }
               options={[
                 { value: 'open', label: t('Open') },
@@ -109,7 +113,7 @@ export default function InboxScreen() {
           more ? (
             <View className="items-center pt-5">
               <Pressable
-                onPress={inboxLoadMore}
+                onPress={() => inboxLoadMore(root)}
                 disabled={loading}
                 className="rounded-full bg-card px-5 py-2.5 active:opacity-70"
               >
@@ -131,7 +135,7 @@ export default function InboxScreen() {
           ) : !answer.ok ? (
             <View className="items-center gap-3 px-8 pt-16">
               <Icon sf="exclamationmark.circle" md="error-outline" size={28} color="destructive" />
-              <Text className="text-center text-sm text-destructive">{answer.error}</Text>
+              <Text className="text-center text-sm text-destructive">{tn(answer.error)}</Text>
             </View>
           ) : (
             <Message text={empty} />
