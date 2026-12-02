@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["AriesComposerModule"]
+  },
+  "android": {
+    "modules": ["dev.aries.composer.AriesComposerModule"]
+  }
+}

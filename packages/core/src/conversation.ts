@@ -217,6 +217,25 @@ export function onlyPictureNames(text: string, names: string[]): boolean {
   return names.length > 0 && text.trim() === names.map((n) => `[${n}]`).join(' ')
 }
 
+/** The pictures' and files' names in a sent message, `[name.png]`, where their chips stood (as the Mac's timeline reads them). */
+export function sentSegments(text: string): ({ text: string } | { chip: string })[] {
+  const out: ({ text: string } | { chip: string })[] = []
+  const re = /\[([^[\]\n]{1,160})\]/g
+  let at = 0
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const name = m[1]
+    if (!/\.[A-Za-z0-9]{1,8}$/.test(name) || name.trim() !== name) continue
+    if (m.index > at) out.push({ text: text.slice(at, m.index) })
+    out.push({ chip: name })
+    at = m.index + m[0].length
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
+  return out
+}
+
+/** Whether a chip's name is a picture's. */
+export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff|avif)$/i.test(name)
+
 // ---------------------------------------------------------------------------
 // Uploads: `file.upload.request`, then binary frames under its request id
 

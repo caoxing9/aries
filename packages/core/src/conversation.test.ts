@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { setZh } from './i18n'
 import {
+  isImageName,
+  sentSegments,
   applyPick,
   backgroundOf,
   backgroundWork,
@@ -259,5 +261,23 @@ describe('lists rendered by id hold each id once', () => {
       { id: 'w1', kind: '', label: 'one, again', stopToken: undefined },
     ])
     expect(suggestionsOf({ entries: [{ path: '/p/a.md', kind: 'file' }, { path: '/p/a.md', kind: 'file' }] })).toHaveLength(1)
+  })
+})
+
+describe('sent messages', () => {
+  it('reads each attachment named in brackets as a chip where it stood', () => {
+    expect(sentSegments('see [a b.png] and [notes.md], not [this]')).toEqual([
+      { text: 'see ' },
+      { chip: 'a b.png' },
+      { text: ' and ' },
+      { chip: 'notes.md' },
+      { text: ', not [this]' },
+    ])
+    expect(sentSegments('[x.png]')).toEqual([{ chip: 'x.png' }])
+    expect(sentSegments('[ x.png]')).toEqual([{ text: '[ x.png]' }])
+  })
+  it('tells a picture by its name', () => {
+    expect(isImageName('a.HEIC')).toBe(true)
+    expect(isImageName('a.md')).toBe(false)
   })
 })

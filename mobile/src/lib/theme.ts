@@ -6,7 +6,7 @@ import { DarkTheme, DefaultTheme, type Theme } from 'expo-router'
 import { useMemo } from 'react'
 import { useUniwind, useCSSVariable } from 'uniwind'
 
-const NAMES = ['background', 'grouped', 'card', 'foreground', 'border', 'primary', 'destructive'] as const
+const NAMES = ['background', 'grouped', 'card', 'foreground', 'muted-foreground', 'faint', 'border', 'primary', 'destructive'] as const
 
 /** The theme's colours by name (`primary`, `grouped`…), as the current light or dark look has them. */
 export function useColors(): Record<(typeof NAMES)[number], string> {

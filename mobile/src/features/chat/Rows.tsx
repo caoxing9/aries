@@ -10,12 +10,13 @@ import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated'
-import { onlyPictureNames, type RewindMode, rewindModes } from '@aries/core/conversation'
+import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
 import { describe, linesOf, made, type Row, shortPath, summarize, targetShown, turnStats, workChanges } from '@aries/core/fold'
 import type { Agent } from '@aries/core/model'
 import { chatTime, tookLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
+import { chipName } from '@/components/ChipInput'
 import { Icon, type IconProps } from '@/components/Icon'
 import { Image } from 'expo-image'
 import { Markdown } from '@/components/Markdown'
@@ -82,6 +83,12 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
   const [shown, setShown] = useState<string | null>(null)
   // Pictures alone: their names were sent as the words, the pictures say it.
   const words = pictures.length && onlyPictureNames(item.text, item.images ?? []) ? '' : item.text
+  // The pictures and files its words name stand in them as chips, as the composer had them; the pictures it does
+  // not name, over it.
+  const parts = sentSegments(words)
+  const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
+  const above = pictures.slice(named)
+  let picture = 0
   const scale = useTextScale()
   // The system's context menu: the bubble lifts out of the conversation with its actions under it, as Messages does.
   const actions: Record<string, () => void> = {
@@ -92,9 +99,9 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
   for (const mode of modes) actions[`rewind:${mode}`] = () => void rewind(agent.id, item.messageId!, mode)
   return (
     <View className="items-end gap-1.5 py-2">
-      {pictures.length > 0 && (
+      {above.length > 0 && (
         <View className="max-w-[85%] flex-row flex-wrap justify-end gap-1.5">
-          {pictures.map((uri) => (
+          {above.map((uri) => (
             <Pressable key={uri} onPress={() => setShown(uri)} accessibilityRole="imagebutton">
               <Image source={{ uri }} style={{ width: 120, height: 120, borderRadius: 14 }} contentFit="cover" />
             </Pressable>
@@ -115,12 +122,41 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
         >
           <View className="rounded-[18px] bg-bubble px-3.5 py-2.5">
             <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
-              {words}
+              {parts.map((p, i) => {
+                if ('text' in p) return p.text
+                const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
+                return <SentChip key={i} name={p.chip} thumb={thumb} scale={scale} onOpen={() => thumb && setShown(thumb)} />
+              })}
             </Text>
           </View>
         </MenuView>
       )}
     </View>
+  )
+}
+
+/** An attachment named in a sent message, in its words: its thumbnail (a file's glyph) and its name; a picture's opens large. */
+function SentChip({ name, thumb, scale, onOpen }: { name: string; thumb?: string; scale: number; onOpen: () => void }) {
+  const chip = (
+    <View
+      className="flex-row items-center rounded-md border border-primary/35 bg-background"
+      style={{ height: 20 * scale, gap: 5, paddingLeft: thumb ? 3 : 5, paddingRight: 7, marginHorizontal: 1, transform: [{ translateY: 4 * scale }] }}
+    >
+      {thumb ? (
+        <Image source={{ uri: thumb }} style={{ width: 16 * scale, height: 16 * scale, borderRadius: 3 }} contentFit="cover" />
+      ) : (
+        <Icon sf={isImageName(name) ? 'photo' : 'doc'} md={isImageName(name) ? 'image' : 'description'} size={12 * scale} color="muted-foreground" />
+      )}
+      <Text className="text-foreground" style={{ fontSize: 12.5 * scale }} numberOfLines={1}>
+        {chipName(name)}
+      </Text>
+    </View>
+  )
+  if (!thumb) return chip
+  return (
+    <Pressable onPress={onOpen} accessibilityRole="imagebutton" accessibilityLabel={name}>
+      {chip}
+    </Pressable>
   )
 }
 

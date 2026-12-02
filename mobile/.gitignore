@@ -4,8 +4,10 @@ dist/
 web-build/
 expo-env.d.ts
 # Made by `expo prebuild` from app.config.ts, not committed.
-ios/
-android/
+/ios/
+/android/
+# A local module's Gradle output.
+modules/*/android/build/
 *.jks
 *.p8
 *.p12

@@ -83,9 +83,6 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
   return defaultsFor(usable.find((p) => p.id === 'claude') ?? usable[0])
 }
 
-/** What is written in the new conversation's box: kept while another workspace is chosen. */
-export const useNewDraft = create<{ text: string }>(() => ({ text: '' }))
-
 // ---------------------------------------------------------------------------
 // The projects and their workspaces
 

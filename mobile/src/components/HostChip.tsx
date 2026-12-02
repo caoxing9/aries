@@ -1,12 +1,16 @@
 // The computer in use, how it is reached and whether it answers; pressed,
-// the sheet that switches computers.
+// the sheet that switches computers. On iOS 26 the bar's Liquid Glass is its
+// background, as the buttons beside it have; elsewhere a fill of its own.
 
+import { isLiquidGlassAvailable } from 'expo-glass-effect'
 import { router } from 'expo-router'
-import { Pressable, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 import { useApp } from '@/lib/app'
 import { currentHost, useHosts } from '@/lib/hosts'
 import { useZh } from '@/lib/i18n'
 import { Icon } from './Icon'
+
+const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable()
 
 export function HostChip() {
   useZh()
@@ -18,7 +22,7 @@ export function HostChip() {
   return (
     <Pressable
       onPress={() => router.push('/hosts')}
-      className="max-w-[200px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3 py-1.5 active:opacity-70"
+      className={`max-w-[200px] flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70 ${GLASS ? '' : 'bg-secondary'}`}
       accessibilityRole="button"
     >
       <View className={`size-2 rounded-full ${dot}`} />
