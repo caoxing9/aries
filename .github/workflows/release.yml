@@ -25,9 +25,17 @@ jobs:
   # service inside; an installed one updates itself from `latest-mac.yml`.
   # Both architectures come from one run of electron-builder: that is what
   # puts both zips in the one `latest-mac.yml`, of which an app takes its own.
+  #
+  # A newer release cancels this build while it is still building: the Mac
+  # is spent on the newest commit, which has everything this one had. Only
+  # the build, not the publishing (`release`, a minute): a release half
+  # uploaded would be the latest one with files missing.
   macos:
     runs-on: macos-26
     timeout-minutes: 90
+    concurrency:
+      group: release-macos
+      cancel-in-progress: true
     env:
       HAS_MAC_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.ASC_KEY_P8 != '' }}
     steps:
@@ -174,8 +182,7 @@ jobs:
           done
           gh release create "v$V" dist/* --title "Aries $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber
       # The iPhone app is built from this tag by a workflow of its own: its
-      # 20+ minutes hold back neither this release nor the next one (Auto
-      # release waits only for this workflow).
+      # 20+ minutes hold back neither this release nor the next one.
       - name: The iPhone app
         env:
           GH_TOKEN: ${{ github.token }}
