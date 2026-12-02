@@ -59,6 +59,7 @@ export default function RootLayout() {
   const c = useColors()
   if (!ready) return null
   const sheet = { presentation: 'formSheet', headerShown: true, sheetGrabberVisible: true } as const
+  const menu = { ...sheet, headerShown: false } as const
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>
@@ -87,15 +88,10 @@ export default function RootLayout() {
             />
             <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
             <Stack.Screen name="tool" options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: '' }} />
-            <Stack.Screen
-              name="agent-options"
-              options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: t('Model') }}
-            />
-            <Stack.Screen name="new-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: t('Model') }} />
-            <Stack.Screen
-              name="hosts"
-              options={{ ...sheet, headerShown: false, title: t('Computers'), sheetAllowedDetents: 'fitToContents' }}
-            />
+            {/* Menus: no title over what they offer. */}
+            <Stack.Screen name="agent-options" options={{ ...menu, sheetAllowedDetents: [0.6, 1] }} />
+            <Stack.Screen name="new-options" options={{ ...menu, sheetAllowedDetents: [0.6, 1] }} />
+            <Stack.Screen name="hosts" options={{ ...menu, sheetAllowedDetents: 'fitToContents' }} />
             <Stack.Screen name="feedback" options={{ ...sheet, title: t('Report an issue') }} />
             <Stack.Screen
               name="background"

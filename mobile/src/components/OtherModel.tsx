@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { Pressable, Text, TextInput, View } from 'react-native'
 import { t } from '@/lib/i18n'
 
-export function OtherModel({ onUse }: { onUse: (id: string) => void }) {
+export function OtherModel({ onUse, inline }: { onUse: (id: string) => void; inline?: boolean }) {
   const [id, setId] = useState('')
   const use = () => {
     const model = id.trim()
@@ -17,7 +17,7 @@ export function OtherModel({ onUse }: { onUse: (id: string) => void }) {
     setId('')
   }
   return (
-    <View className="-mt-4 flex-row items-center gap-2 rounded-xl bg-card py-1 pr-1.5 pl-4">
+    <View className={`flex-row items-center gap-2 py-1 pr-1.5 pl-4 ${inline ? '' : '-mt-4 rounded-xl bg-card'}`}>
       <TextInput
         value={id}
         onChangeText={setId}
