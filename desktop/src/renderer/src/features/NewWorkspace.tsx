@@ -66,12 +66,13 @@ function useProjectList(): Project[] {
   const workspaces = useApp((s) => s.workspaces)
   const agents = useApp((s) => s.agents)
   const order = useLayout((l) => l.projectOrder)
+  const sort = useLayout((l) => l.organize.sort)
   return useMemo(
     () =>
-      groups({ projects, workspaces, agents, order })
+      groups({ projects, workspaces, agents, order, sort })
         .flatMap((g) => (g.project ? [g.project] : []))
         .filter((p) => p.rootPath),
-    [projects, workspaces, agents, order],
+    [projects, workspaces, agents, order, sort],
   )
 }
 
