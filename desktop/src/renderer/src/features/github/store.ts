@@ -132,8 +132,12 @@ const set = useInbox.setState
 export const keyOf = (op: GithubOp): string =>
   op.op === 'inbox'
     ? `inbox:${op.state}`
-    : `${op.op === 'act' || op.op === 'comment' ? 'view' : op.op}:${op.repo}#${op.number}`
+    : op.op === 'repo'
+      ? repoKey(op.root, op.state)
+      : `${op.op === 'act' || op.op === 'comment' ? 'view' : op.op}:${op.repo}#${op.number}`
 
+/** A project folder's own pull requests, in one state (`open`, `merged`, `closed`, `all`). */
+export const repoKey = (root: string, state: string): string => `repo:${root}#${state}`
 export const viewKey = (repo: string, number: number): string => `view:${repo}#${number}`
 export const checksKey = (repo: string, number: number): string => `checks:${repo}#${number}`
 export const diffKey = (repo: string, number: number): string => `diff:${repo}#${number}`
@@ -147,7 +151,7 @@ interface FetchOptions {
 
 export async function fetchOp(op: GithubOp, options: FetchOptions = {}): Promise<boolean> {
   const key = keyOf(op)
-  const isRead = op.op === 'inbox' || op.op === 'view' || op.op === 'checks' || op.op === 'diff'
+  const isRead = op.op === 'inbox' || op.op === 'repo' || op.op === 'view' || op.op === 'checks' || op.op === 'diff'
   if (isRead && get().loading[key]) return false
   set((st) => ({ loading: { ...st.loading, [key]: true } }))
   const answer: Answer =
@@ -452,6 +456,25 @@ export function dockPrToPanel(
   })
   openPanel(PR_PANEL, 'right')
   closePane(cwd)
+}
+
+/** Refreshes the pull requests of the GitHub repository project folder `root` pushes to. */
+export function refreshRepoPrs(root: string, state: string): void {
+  void fetchOp({ op: 'repo', root, state, limit: INBOX_PAGE }, { keepOnError: true })
+}
+
+/** Shows pull request `repo#number` in the right Explorer panel, picked from its list. */
+export function showPrInPanel(
+  pr: { repo: string; number: number; url?: string },
+  opts: { agentId?: string; workspaceId?: string } = {},
+): void {
+  set({ panelPr: { ...pr, ...opts, openedAt: Date.now() }, panelHistory: [] })
+  refreshPullRequest(pr.repo, pr.number)
+}
+
+/** Back from a PR in the right Explorer panel to the folder's list. */
+export function closePrInPanel(): void {
+  set({ panelPr: null, panelHistory: [] })
 }
 
 /** Navigates back to the previous PR viewed in the right Explorer panel. */

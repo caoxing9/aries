@@ -181,7 +181,7 @@ async function view(repo: string, number: number): Promise<Json> {
 
 /** Does `op` with this computer's `gh`. */
 export async function runGithub(op: GithubOp): Promise<Json> {
-  if (op.op !== 'inbox') {
+  if (op.op !== 'inbox' && op.op !== 'repo') {
     if (!validRepo(op.repo)) throw new Error('Not a repository')
     if (!Number.isInteger(op.number) || op.number <= 0) throw new Error('Not a pull request')
   }
@@ -250,6 +250,46 @@ export async function runGithub(op: GithubOp): Promise<Json> {
         if (repo && !(repo in local)) local[repo] = root
       }
       return { items, local }
+    }
+    case 'repo': {
+      if (typeof op.root !== 'string' || !op.root.startsWith('/')) throw new Error('Not a folder')
+      const repo = await repoOfFolder(op.root)
+      if (!repo) throw new Error('This folder has no GitHub remote')
+      const state = ['open', 'closed', 'merged', 'all'].includes(op.state) ? op.state : 'open'
+      const limit = String(Math.min(500, Math.max(1, Math.floor(op.limit) || 80)))
+      const list = await ghJson([
+        'pr',
+        'list',
+        '--repo',
+        repo,
+        '--state',
+        state,
+        '--limit',
+        limit,
+        '--json',
+        'number,title,state,updatedAt,createdAt,isDraft,author,url,labels',
+      ])
+      const items = (Array.isArray(list) ? list : []).flatMap((p) => {
+        const number = n(p, 'number')
+        if (!number) return []
+        return [
+          {
+            repo,
+            number,
+            title: s(p, 'title'),
+            url: s(p, 'url'),
+            draft: (p as Json).isDraft === true,
+            author: login(p),
+            updatedAt: s(p, 'updatedAt'),
+            createdAt: s(p, 'createdAt'),
+            state: s(p, 'state').toLowerCase(),
+            labels: names(arr(p, 'labels')),
+            reviewRequested: false,
+          },
+        ]
+      })
+      items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      return { items, local: { [repo]: op.root } }
     }
     case 'view':
       return view(op.repo, op.number)
