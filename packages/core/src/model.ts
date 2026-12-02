@@ -157,6 +157,8 @@ export interface Model {
 
 export interface Provider {
   id: string
+  /** Underlying CLI family (`claude` | `codex` | `antigravity` | `gemini`), when known. */
+  family?: string
   label: string
   /** `ready` | `loading` | `error` | `unavailable` */
   status: string
@@ -188,6 +190,7 @@ export function providerOf(v: unknown): Provider | null {
     .filter((m): m is Model => !!m)
   return {
     id,
+    family: str(v, 'family'),
     label: str(v, 'label') || id.charAt(0).toUpperCase() + id.slice(1),
     status: str(v, 'status') ?? '',
     enabled: bool(v, 'enabled') ?? true,
@@ -196,6 +199,16 @@ export function providerOf(v: unknown): Provider | null {
     modes: opts(v, 'modes'),
     defaultMode: str(v, 'defaultModeId'),
   }
+}
+
+/** Underlying provider family (`claude` | `codex` | `antigravity` | `gemini`), preferring snapshot metadata over id prefix. */
+export function providerFamily(provider: string, providers?: readonly Provider[]): string {
+  const known = providers?.find((p) => p.id === provider)?.family
+  if (known) return known
+  const low = provider.toLowerCase()
+  for (const f of ['claude', 'codex', 'antigravity', 'gemini'])
+    if (low === f || low.startsWith(`${f}-`) || low.startsWith(`${f}_`)) return f
+  return provider
 }
 
 export const providerAvailable = (p: Provider): boolean =>
@@ -214,13 +227,31 @@ export interface Permission {
   /** `tool` | `plan` | `question` | `mode` | `other` */
   kind: string
   input?: Json
+  detail?: Json
+  detailType?: string
+  warning?: string
   title: string
   description: string
   actions: PermissionAction[]
 }
 
 function summarizeInput(input: Json): string {
-  for (const key of ['command', 'file_path', 'filePath', 'path', 'url', 'query', 'description']) {
+  for (const key of [
+    'command',
+    'CommandLine',
+    'command_line',
+    'commandLine',
+    'file_path',
+    'filePath',
+    'path',
+    'Path',
+    'url',
+    'Url',
+    'query',
+    'Query',
+    'description',
+    'Description',
+  ]) {
     const s = str(input, key)
     if (s) return s
   }
@@ -232,10 +263,14 @@ export function permissionOf(v: unknown): Permission | null {
   const id = str(v, 'id')
   if (!id) return null
   const input = obj(v, 'input')
+  const detail = obj(v, 'detail')
   return {
     id,
     kind: str(v, 'kind') ?? '',
     input,
+    detail,
+    detailType: detail ? str(detail, 'type') : undefined,
+    warning: str(v, 'warning'),
     title: str(v, 'title') ?? str(v, 'name') ?? 'Permission requested',
     description: str(v, 'description') ?? (input ? summarizeInput(input) : ''),
     actions: arr(v, 'actions')

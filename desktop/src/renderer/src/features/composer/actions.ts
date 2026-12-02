@@ -6,7 +6,7 @@
 // screen.
 
 import { t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isRunning, providerFamily } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { useRegistry } from '@/lib/registry'
 import { client, draftAgent, notify, setDraft, showPage, stopAgent, useApp } from '@/store/app'
@@ -74,13 +74,18 @@ export async function runNative(
         notify(t('Open a workspace to run it in a terminal'))
         return
       }
-      // AGENTS.md, which every agent reads; a project with only a CLAUDE.md, that.
+      // AGENTS.md, which every agent reads; else GEMINI.md or CLAUDE.md when the project uses one.
       let name = 'AGENTS.md'
       try {
         const p = await client.request('file_explorer_request', { cwd, path: '.', mode: 'list' })
         const raw = (p.directory as { entries?: unknown } | undefined)?.entries
         const names = (Array.isArray(raw) ? raw : []).map((e) => String((e as { name?: string }).name ?? ''))
-        if (!names.includes('AGENTS.md') && names.includes('CLAUDE.md')) name = 'CLAUDE.md'
+        const fam = providerFamily(agent?.provider ?? draft?.provider ?? '', useApp.getState().providers)
+        if (!names.includes('AGENTS.md')) {
+          if ((fam === 'antigravity' || fam === 'gemini') && names.includes('GEMINI.md')) name = 'GEMINI.md'
+          else if (names.includes('CLAUDE.md')) name = 'CLAUDE.md'
+          else if (names.includes('GEMINI.md')) name = 'GEMINI.md'
+        }
       } catch {
         // Unknown: the one every agent reads.
       }

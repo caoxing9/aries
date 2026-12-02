@@ -1,7 +1,18 @@
-import { Check, CircleDot, ListTodo, TriangleAlert } from 'lucide-react'
+import {
+  Check,
+  CircleDot,
+  FileText,
+  Globe,
+  ListTodo,
+  Pencil,
+  Search,
+  SquareTerminal,
+  TriangleAlert,
+} from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
+import { diffEntriesOf } from '@aries/core/diff'
 import { type Permission, questionsOf } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { answerPermission } from '@/store/app'
@@ -215,6 +226,136 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
   )
 }
 
+const MAX_PREVIEW_CHARS = 12_000
+const clipPreview = (s: string) => (s.length <= MAX_PREVIEW_CHARS ? s : `${s.slice(0, MAX_PREVIEW_CHARS)}\n…`)
+
+function detailStr(d: Record<string, unknown>, key: string): string | undefined {
+  return typeof d[key] === 'string' && d[key] ? (d[key] as string) : undefined
+}
+
+/** Structured preview of what a tool permission will do (command, file write, edit diff). */
+function PermissionPreview({ permission }: { permission: Permission }) {
+  const d = permission.detail
+  if (!d) return null
+  switch (permission.detailType) {
+    case 'shell': {
+      const cmd = detailStr(d, 'command')
+      const cwd = detailStr(d, 'cwd')
+      if (!cmd) return null
+      return (
+        <div className="flex flex-col gap-1.5">
+          {cwd && (
+            <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
+              <SquareTerminal className="size-3.5 shrink-0" />
+              <span className="selectable truncate font-mono">{cwd}</span>
+            </div>
+          )}
+          <div className="scroll-thin max-h-44 overflow-auto rounded-lg border bg-secondary px-3 py-2">
+            <pre className="selectable font-mono text-[12.5px] leading-[18px] break-words whitespace-pre-wrap text-foreground">
+              {clipPreview(`$ ${cmd}`)}
+            </pre>
+          </div>
+        </div>
+      )
+    }
+    case 'edit':
+    case 'write': {
+      const path = detailStr(d, 'filePath')
+      const diffLines = permission.detailType === 'edit' || detailStr(d, 'unifiedDiff') ? diffEntriesOf(d) : []
+      const content = permission.detailType === 'write' ? detailStr(d, 'content') : undefined
+      if (!path && !diffLines.length && !content) return null
+      const added = typeof d.addedLines === 'number' ? d.addedLines : 0
+      const removed = typeof d.removedLines === 'number' ? d.removedLines : 0
+      const Icon = permission.detailType === 'write' ? FileText : Pencil
+      let chars = 0
+      const shown = []
+      let cut = false
+      for (const line of diffLines) {
+        chars += line.text.length
+        if (chars > MAX_PREVIEW_CHARS) {
+          cut = true
+          break
+        }
+        shown.push(line)
+      }
+      return (
+        <div className="flex flex-col gap-1.5">
+          {path && (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">
+                {path}
+              </span>
+              {(added > 0 || removed > 0) && (
+                <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium">
+                  {added > 0 && <span className="text-(--ok)">+{added}</span>}
+                  {removed > 0 && <span className="text-(--danger)">-{removed}</span>}
+                </span>
+              )}
+            </div>
+          )}
+          {shown.length > 0 ? (
+            <div className="scroll-thin max-h-56 overflow-auto rounded-lg border bg-secondary py-1 font-mono text-[12px] leading-[18px]">
+              {shown.map((line, i) => (
+                <div
+                  key={i}
+                  className={cn(
+                    'px-3 break-words whitespace-pre-wrap',
+                    line.kind === 'add' && 'bg-(--ok)/12 text-(--ok)',
+                    line.kind === 'del' && 'bg-(--danger)/12 text-(--danger)',
+                    (line.kind === 'hunk' || line.kind === 'meta') && 'text-muted-foreground',
+                  )}
+                >
+                  {line.text || ' '}
+                </div>
+              ))}
+              {cut && <div className="px-3 text-muted-foreground">…</div>}
+            </div>
+          ) : content ? (
+            <div className="scroll-thin max-h-56 overflow-auto rounded-lg border bg-secondary px-3 py-2">
+              <pre className="selectable font-mono text-[12px] leading-[18px] break-words whitespace-pre-wrap text-foreground">
+                {clipPreview(content)}
+              </pre>
+            </div>
+          ) : null}
+        </div>
+      )
+    }
+    case 'read': {
+      const path = detailStr(d, 'filePath')
+      if (!path) return null
+      return (
+        <div className="flex min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-3 py-2">
+          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">{path}</span>
+        </div>
+      )
+    }
+    case 'fetch': {
+      const url = detailStr(d, 'url')
+      if (!url) return null
+      return (
+        <div className="flex min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-3 py-2">
+          <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">{url}</span>
+        </div>
+      )
+    }
+    case 'search': {
+      const q = detailStr(d, 'query')
+      if (!q) return null
+      return (
+        <div className="flex min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-3 py-2">
+          <Search className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">{q}</span>
+        </div>
+      )
+    }
+    default:
+      return null
+  }
+}
+
 /** The first thing the agent waits on you for, over the composer: a question form, a plan to approve, or a tool to allow. */
 export function PermissionCard({ agentId, permission }: { agentId: string; permission: Permission }) {
   const questions = questionsOf(permission.input)
@@ -233,13 +374,28 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
     )
   }
   const isQuestion = permission.kind === 'question'
+  const preview = !isQuestion ? <PermissionPreview permission={permission} /> : null
+  const hasRichDetail =
+    !isQuestion &&
+    !!permission.detail &&
+    ((permission.detailType === 'shell' && !!detailStr(permission.detail, 'command')) ||
+      ((permission.detailType === 'edit' || permission.detailType === 'write') &&
+        (!!detailStr(permission.detail, 'filePath') ||
+          !!detailStr(permission.detail, 'unifiedDiff') ||
+          !!detailStr(permission.detail, 'content') ||
+          diffEntriesOf(permission.detail).length > 0)) ||
+      (permission.detailType === 'read' && !!detailStr(permission.detail, 'filePath')) ||
+      (permission.detailType === 'fetch' && !!detailStr(permission.detail, 'url')) ||
+      (permission.detailType === 'search' && !!detailStr(permission.detail, 'query')))
   return (
     <Card
       icon={isQuestion ? <CircleDot className="text-primary" /> : <TriangleAlert className="text-(--warn)" />}
       title={t(permission.title)}
       warning={!isQuestion}
     >
-      {permission.description && (
+      {hasRichDetail ? (
+        preview
+      ) : permission.description ? (
         <div className="rounded-lg bg-secondary px-3 py-2">
           <p
             className="selectable font-mono text-[12.5px] leading-[18px] break-all whitespace-pre-wrap text-foreground"
@@ -247,6 +403,12 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
           >
             {permission.description}
           </p>
+        </div>
+      ) : null}
+      {permission.warning && (
+        <div className="flex items-start gap-2 rounded-lg border border-(--dot-warn)/40 bg-(--warn)/8 px-3 py-2 text-[12.5px] leading-[18px] text-(--warn)">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+          <span className="selectable flex-1 whitespace-pre-wrap">{permission.warning}</span>
         </div>
       )}
       <Actions agentId={agentId} permission={permission} />

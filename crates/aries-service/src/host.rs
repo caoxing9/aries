@@ -716,7 +716,31 @@ impl Host {
             // None: its next message begins a session of its own.
             Event::Session(session) if session.is_empty() => record["persistence"] = Value::Null,
             Event::Session(session) => record["persistence"] = json!({"sessionId":session}),
-            Event::Mode(mode) => record["currentModeId"] = json!(mode),
+            Event::Mode(mode) => {
+                if record["currentModeId"].as_str() == Some(mode.as_str()) {
+                    return;
+                }
+                record["currentModeId"] = json!(mode);
+            }
+            Event::Model(model) => {
+                if record["model"].as_str() == Some(model.as_str()) {
+                    return;
+                }
+                record["model"] = json!(model);
+            }
+            Event::Thinking(thinking) => {
+                if record["thinkingOptionId"].as_str() == Some(thinking.as_str()) {
+                    return;
+                }
+                record["thinkingOptionId"] = json!(thinking);
+            }
+            Event::Title(title) => {
+                if record["titleCustom"] == true || record["title"].as_str() == Some(title.as_str())
+                {
+                    return;
+                }
+                record["title"] = json!(title);
+            }
             // Kept with the turn's end; a client sees it now.
             Event::Usage(usage) => {
                 for (key, value) in usage
@@ -822,6 +846,11 @@ fn session(
                 .join("timelines")
                 .join(format!("{agent_id}.jsonl")),
         ),
+        append_system_prompt: config["appendSystemPrompt"]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned),
     };
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let commands = provider::start(
@@ -1238,6 +1267,55 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             ))
         }
         .await,
+        "refresh_providers_snapshot_request" => async {
+            let single = request["provider"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(name) = single {
+                let (settings, family) = provider_of(name)?;
+                if family == Some("antigravity") {
+                    provider::antigravity::refresh_models(&settings).await?;
+                }
+            } else {
+                let config = crate::config::read(&shared.borrow().home)
+                    .map_err(|error| error.to_string())?;
+                let mut names = std::collections::BTreeSet::from(["antigravity".to_owned()]);
+                if let Some(map) = config["providers"].as_object() {
+                    names.extend(map.keys().cloned());
+                }
+                let mut tasks = Vec::new();
+                for name in names {
+                    let settings = config["providers"][&name].clone();
+                    if settings["enabled"] == false {
+                        continue;
+                    }
+                    if provider::family(&name, &settings) != Some("antigravity") {
+                        continue;
+                    }
+                    if provider::executable("antigravity", &settings).is_none() {
+                        continue;
+                    }
+                    if provider::antigravity::auth_status(&settings)["loggedIn"] != true {
+                        continue;
+                    }
+                    tasks.push(tokio::task::spawn_local(async move {
+                        let _ = provider::antigravity::refresh_models(&settings).await;
+                    }));
+                }
+                for task in tasks {
+                    let _ = task.await;
+                }
+            }
+            let config =
+                crate::config::read(&shared.borrow().home).map_err(|error| error.to_string())?;
+            let snapshot = provider::snapshot(&config);
+            shared
+                .borrow()
+                .publish("providers_snapshot_update", snapshot.clone());
+            Ok(reply(snapshot))
+        }
+        .await,
         // A workspace whose folder went missing gets it back: a
         // worktree's from its branch, any other as an empty folder.
         "workspace.recovery.restore.request" => {
@@ -1381,7 +1459,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         "fetch_agent_request" => {
             json!({"agent":host.state.agents.get(text(request,"agentId")?).ok_or("Unknown agent")?})
         }
-        "get_providers_snapshot_request" | "refresh_providers_snapshot_request" => {
+        "get_providers_snapshot_request" => {
             provider::snapshot(&crate::config::read(&host.home).map_err(|error| error.to_string())?)
         }
         "get_daemon_config_request" => {
@@ -1777,7 +1855,8 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
                 _ => {
                     if let Some(name) = request["name"].as_str() {
-                        agent["title"] = json!(name)
+                        agent["title"] = json!(name);
+                        agent["titleCustom"] = json!(true);
                     }
                     if let Some(labels) = request["labels"].as_object() {
                         if !agent["labels"].is_object() {

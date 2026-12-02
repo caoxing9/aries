@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isRunning, providerFamily } from '@aries/core/model'
 import { createAgent, type NewAgentChoice, onConnected, rememberChoice, setDraft, stopAgent, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { FindBar } from '../conversation/Find'
@@ -84,7 +84,9 @@ export function AgentView({ agent }: { agent: Agent }) {
   // One of Claude Code's interactive commands is Aries's to do; the
   // conversations mentioned go with their words after the message.
   const submit = (out: Outgoing): boolean => {
-    const command = out.attachments.length ? null : native(out.message, agent.provider)
+    const command = out.attachments.length
+      ? null
+      : native(out.message, providerFamily(agent.provider, useApp.getState().providers))
     if (command) {
       setSendNextAs(null)
       void runNative(command, agent, cwd)
@@ -220,7 +222,9 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
 
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (!choice.provider || busy) return false
-    const command = out.attachments.length ? null : native(out.message, choice.provider)
+    const command = out.attachments.length
+      ? null
+      : native(out.message, providerFamily(choice.provider, useApp.getState().providers))
     if (command) {
       void runNative(command, undefined, cwd, choice)
       return true

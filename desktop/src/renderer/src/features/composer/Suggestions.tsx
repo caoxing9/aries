@@ -12,6 +12,7 @@ import { t } from '@/i18n'
 import { ago, cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { filterCommands, relativeTo, type SlashCommand, uniqueBy } from '@aries/core/conversation'
+import { providerFamily } from '@aries/core/model'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import { beforeCaret, CONVERSATION, insertMentionSpec, triggerOf } from './doc'
 import { hidden, hint } from '@aries/core/slash'
@@ -29,6 +30,7 @@ interface Row {
   id: string
   icon?: 'bot' | 'folder' | 'file'
   label: string
+  argHint?: string
   detail: string
   /** The label in code type (a command, a path). */
   code: boolean
@@ -52,6 +54,7 @@ export function slashRows(commands: SlashCommand[], query: string, provider?: st
       return {
         id: c.name,
         label: `/${c.name}`,
+        argHint: c.hint || undefined,
         detail,
         code: true,
         pick: { kind: 'slash' as const, insert: `/${c.name} ` },
@@ -75,6 +78,7 @@ export function useSuggestions(
   const commands = useConversation((s) => s.commands[cmdKey])
   const files = useConversation((s) => s.suggestions)
   const agents = useApp((s) => s.agents)
+  const providers = useApp((s) => s.providers)
   const workspaces = useApp((s) => s.workspaces)
 
   useEffect(() => {
@@ -99,7 +103,7 @@ export function useSuggestions(
     if (!trigger) return []
     if (trigger.kind === 'slash') {
       if (!Array.isArray(commands)) return []
-      return slashRows(commands, trigger.query, ctx.provider)
+      return slashRows(commands, trigger.query, ctx.provider ? providerFamily(ctx.provider, providers) : undefined)
     }
     const q = trigger.query.toLowerCase()
     const found = Object.values(agents)
@@ -136,7 +140,18 @@ export function useSuggestions(
     }
     // One row per thing: a path listed twice is shown once.
     return uniqueBy(out, (r) => r.id)
-  }, [trigger?.kind, trigger?.query, commands, files, agents, workspaces, ctx.agentId, ctx.cwd, ctx.provider])
+  }, [
+    trigger?.kind,
+    trigger?.query,
+    commands,
+    files,
+    agents,
+    providers,
+    workspaces,
+    ctx.agentId,
+    ctx.cwd,
+    ctx.provider,
+  ])
 
   const open = !!trigger && triggerId !== closedFor && rows.length > 0
   const count = rows.length
@@ -222,6 +237,9 @@ function Panel({
             <span className={cn('text-[14px]', row.code ? 'shrink-0 font-mono' : 'min-w-0 shrink truncate')}>
               {row.label}
             </span>
+            {row.argHint && (
+              <span className="shrink-0 font-mono text-[12px] text-muted-foreground/75">{row.argHint}</span>
+            )}
             {row.detail && (
               <span
                 className={cn(
