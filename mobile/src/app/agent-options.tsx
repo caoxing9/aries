@@ -1,11 +1,11 @@
-// A conversation's model, thinking level and mode, each a list to pick in;
-// a model the list lacks, by its ID.
+// A conversation's run settings, a row each: its agent (fixed once it has
+// begun), the model (a model the list lacks, by its ID), thinking level, mode.
 
 import { useLocalSearchParams } from 'expo-router'
 import { ScrollView } from 'react-native'
 import { modelLabel, modesOf, pickableModels, thinkingOptions } from '@aries/core/models'
-import { OptionSection as Section } from '@/components/OptionSection'
 import { OtherModel } from '@/components/OtherModel'
+import { type Setting, SettingRows } from '@/components/SettingRows'
 import { session, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 
@@ -21,40 +21,68 @@ export default function AgentOptions() {
     patch({ model: id })
     void s?.setAgentModel(agent.id, id)
   }
+  const levels = thinkingOptions(provider, agent.model)
+  const modes = modesOf(agent, provider)
+  const settings: Setting[] = [
+    {
+      key: 'agent',
+      title: 'Agent',
+      options: [{ id: agent.provider, label: provider?.label ?? agent.provider }],
+      current: agent.provider,
+      onPick: () => {},
+    },
+    {
+      key: 'model',
+      title: t('Model'),
+      options: pickableModels(provider, agent.model).map((m) => ({
+        id: m.id,
+        label: m.label || modelLabel(provider, m.id),
+        description: m.description || undefined,
+      })),
+      current: agent.model,
+      value: modelLabel(provider, agent.model),
+      onPick: pickModel,
+      footer: (close) => (
+        <OtherModel
+          inline
+          onUse={(id) => {
+            pickModel(id)
+            close()
+          }}
+        />
+      ),
+    },
+  ]
+  if (levels.length)
+    settings.push({
+      key: 'thinking',
+      title: t('Thinking'),
+      options: levels,
+      current: agent.thinkingId,
+      onPick: (id) => {
+        patch({ thinkingId: id })
+        void s?.setAgentThinking(agent.id, id)
+      },
+    })
+  if (modes.length)
+    settings.push({
+      key: 'mode',
+      title: t('Mode'),
+      options: modes,
+      current: agent.modeId,
+      onPick: (id) => {
+        patch({ modeId: id })
+        void s?.setAgentMode(agent.id, id)
+      },
+    })
   return (
     <ScrollView
       className="flex-1 bg-grouped"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-6 p-4"
+      contentContainerClassName="px-4 pt-6 pb-4"
+      keyboardShouldPersistTaps="handled"
     >
-      <Section
-        title={t('Model')}
-        current={agent.model}
-        options={pickableModels(provider, agent.model).map((m) => ({
-          id: m.id,
-          label: m.label || modelLabel(provider, m.id),
-        }))}
-        onPick={pickModel}
-      />
-      <OtherModel onUse={pickModel} />
-      <Section
-        title={t('Thinking')}
-        current={agent.thinkingId}
-        options={thinkingOptions(provider, agent.model)}
-        onPick={(id) => {
-          patch({ thinkingId: id })
-          void s?.setAgentThinking(agent.id, id)
-        }}
-      />
-      <Section
-        title={t('Mode')}
-        current={agent.modeId}
-        options={modesOf(agent, provider)}
-        onPick={(id) => {
-          patch({ modeId: id })
-          void s?.setAgentMode(agent.id, id)
-        }}
-      />
+      <SettingRows settings={settings} />
     </ScrollView>
   )
 }

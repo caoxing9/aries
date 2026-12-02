@@ -2,7 +2,7 @@
 // pairing another, renaming this one, forgetting it.
 
 import { router } from 'expo-router'
-import { Alert, Platform, Text, View } from 'react-native'
+import { Alert, Platform, View } from 'react-native'
 import { Icon } from '@/components/Icon'
 import { Row, Section } from '@/features/settings/ui'
 import { useLink } from '@/lib/link'
@@ -43,11 +43,8 @@ export default function Hosts() {
     ])
   }
   return (
-    // Its own title, not the navigation bar's: a sheet as tall as what it holds, the bar would sit over its first card.
+    // A menu: no title, only room for the grabber over the first card.
     <View className="bg-grouped pt-6 pb-2">
-      <Text className="pb-4 text-center text-[17px] font-semibold text-foreground" accessibilityRole="header">
-        {t('Computers')}
-      </Text>
       <Section>
         {hosts.map((h) =>
           h.id === current ? (
