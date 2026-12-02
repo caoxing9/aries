@@ -289,6 +289,8 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
   private val specs = HashMap<String, ChipSpec>()
   private var lastHeight = 0f
   private var applying = false
+  /** The chips each edit took out, in order, the latest last: an undo that puts their characters back gets them back. */
+  private val removed = ArrayList<List<ChipSpec>>()
 
   private val dm get() = resources.displayMetrics
   val lineHeightPx: Float get() = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, lineHeight, dm)
@@ -306,7 +308,16 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
     addView(editor, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     editor.addTextChangedListener(
       object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
+          if (applying || count <= 0 || s !is android.text.Spanned) return
+          val gone = s.getSpans(start, start + count, ChipSpan::class.java)
+            .filter { s.getSpanStart(it) >= start && s.getSpanEnd(it) <= start + count }
+            .sortedBy { s.getSpanStart(it) }
+            .map { it.spec }
+          if (gone.isEmpty()) return
+          removed.add(gone)
+          if (removed.size > 50) removed.removeAt(0)
+        }
 
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
 
@@ -437,9 +448,8 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
     }
     val keys = chips.map { it.key }
     val now = current()
-    val editable = editor.text
-    val composing = editable != null && BaseInputConnection.getComposingSpanStart(editable) >= 0
-    if (count < eventCount || composing || (now.first == text && now.second == keys)) {
+    // Stale (typed here since) or the same (what was typed, sent back): the chips' looks alone.
+    if (count < eventCount || (now.first == text && now.second == keys)) {
       refresh(changed)
       return
     }
@@ -452,11 +462,17 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
       if (spec != null) out.setSpan(ChipSpan(spec, this), i, i + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
       next += 1
     }
+    // Replaced from JavaScript (sent, a draft put back): what earlier edits took out no longer comes back.
+    removed.clear()
+    // A change made in JavaScript (a chip put in, a path picked) ends what an input method composes: its
+    // text is in the draft already; the keyboard is told to start over from the new text.
+    editor.text?.let { BaseInputConnection.removeComposingSpans(it) }
     applying = true
     editor.setText(out)
     val len = editor.text?.length ?: 0
     editor.setSelection(min(max(caret ?: len, 0), len))
     applying = false
+    (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).restartInput(editor)
     post { reportHeight() }
   }
 
@@ -491,10 +507,24 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
     return out.toString()
   }
 
-  /** An object character that is no chip of ours (pasted, dictated) is taken out. */
+  /**
+   * Object characters without their chip: an undo putting back what an edit took out gets those chips
+   * back (the latest batch of as many, none of them in the text now); any other is taken out (pasted).
+   */
   private fun sanitize(s: Editable) {
     // Nothing is touched while an input method composes.
     if (BaseInputConnection.getComposingSpanStart(s) >= 0) return
+    val stray = (0 until s.length).filter { i -> s[i] == OBJECT && s.getSpans(i, i + 1, ChipSpan::class.java).none { s.getSpanStart(it) == i } }
+    if (stray.isEmpty()) return
+    val present = s.getSpans(0, s.length, ChipSpan::class.java).map { it.spec.key }.toSet()
+    val batch = removed.indexOfLast { b -> b.size == stray.size && b.none { it.key in present } }
+    if (batch >= 0) {
+      val specsBack = removed.removeAt(batch)
+      applying = true
+      stray.forEachIndexed { n, i -> s.setSpan(ChipSpan(specs[specsBack[n].key] ?: specsBack[n], this), i, i + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE) }
+      applying = false
+      return
+    }
     var i = s.length - 1
     while (i >= 0) {
       if (s[i] == OBJECT && s.getSpans(i, i + 1, ChipSpan::class.java).none { s.getSpanStart(it) == i }) {

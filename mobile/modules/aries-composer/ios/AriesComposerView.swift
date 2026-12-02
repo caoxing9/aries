@@ -234,10 +234,17 @@ final class AriesComposerView: ExpoView, UITextViewDelegate {
     }
     let keys = chips.map(\.key)
     let now = current()
-    // Stale (typed here since), mid-composition (an input method's marked text), or the same: the chips' looks alone.
-    if count < eventCount || textView.markedTextRange != nil || (now.text == text && now.keys == keys) {
+    // Stale (typed here since) or the same (what was typed, sent back): the chips' looks alone.
+    if count < eventCount || (now.text == text && now.keys == keys) {
       refresh(changed)
       return
+    }
+    // A change made in JavaScript (a chip put in, a path picked) ends what an input method composes: its
+    // text is in the draft already.
+    if textView.markedTextRange != nil {
+      applying = true
+      textView.unmarkText()
+      applying = false
     }
 
     let out = NSMutableAttributedString()
