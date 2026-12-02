@@ -1,0 +1,722 @@
+//! Canonical diff construction, line counting, and clipping for file edits and
+//! writes across every provider (`claude`, `codex`, `gemini`, `antigravity`,
+//! and imported history).
+//!
+//! Providers report file changes in incompatible shapes: ACP sends full before
+//! and after file contents (`oldText`/`newText`), Claude Code sends local
+//! snippets (`old_string`/`new_string`) followed by `structuredPatch` hunks,
+//! and Codex sends unified diffs or raw file contents for `add`/`delete`.
+//! Normalizing every `edit`/`write` detail here guarantees:
+//! - `addedLines` and `removedLines` are always exact, computed on the full
+//!   unclipped content/diff before truncation.
+//! - `unifiedDiff` holds only the real changed hunks (with context), clipped to
+//!   [`KEPT`], instead of persisting multi-megabyte full-file copies.
+
+use serde_json::{Value, json};
+
+/// A tool's output or diff is kept to this many bytes: the agent has the whole
+/// of it, and a timeline row is for reading.
+pub(crate) const KEPT: usize = 60_000;
+
+/// Context lines kept around each changed hunk in generated unified diffs.
+const CONTEXT: usize = 3;
+
+/// Upper bound on Myers edit distance for the middle (post-prefix/suffix)
+/// region before falling back to replacing that region wholesale.
+const MYERS_MAX_D: usize = 2000;
+
+pub(crate) fn clip(text: &str) -> String {
+    if text.len() <= KEPT {
+        return text.to_owned();
+    }
+    format!("{}…", &text[..text.floor_char_boundary(KEPT)])
+}
+
+/// Splits text into logical lines: `""` is 0 lines, `"a\n"` is 1 line,
+/// `"a\nb\n"` is 2 lines, CRLF endings are normalized to LF.
+pub(crate) fn split_lines(text: &str) -> Vec<&str> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let trimmed = text.strip_suffix('\n').unwrap_or(text);
+    trimmed
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
+}
+
+/// Exact number of lines in `text` (POSIX-aware: trailing `\n` does not add an
+/// extra empty line).
+pub(crate) fn line_count(text: &str) -> u64 {
+    split_lines(text).len() as u64
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    Equal(usize, usize),
+    Delete(usize),
+    Insert(usize),
+}
+
+/// Myers O(ND) shortest edit script over `a` and `b` (indices are relative to
+/// `a` and `b`). Falls back to deleting all of `a` then inserting all of `b`
+/// if the edit distance exceeds [`MYERS_MAX_D`].
+fn myers(a: &[&str], b: &[&str]) -> Vec<Op> {
+    let n = a.len();
+    let m = b.len();
+    if n == 0 {
+        return (0..m).map(Op::Insert).collect();
+    }
+    if m == 0 {
+        return (0..n).map(Op::Delete).collect();
+    }
+    let max_d = (n + m).min(MYERS_MAX_D);
+    let off = max_d as isize;
+    let mut v = vec![0i32; 2 * max_d + 1];
+    // At step `d`, only diagonals `k = -d, -d+2, ..., d` (`d + 1` entries)
+    // are live, keeping memory O(d^2 / 2) in i32.
+    let mut trace: Vec<Vec<i32>> = Vec::new();
+
+    let mut found_d = None;
+    'outer: for d in 0..=max_d {
+        let d_i = d as isize;
+        let mut snap = vec![0i32; d + 1];
+        let mut k = -d_i;
+        while k <= d_i {
+            let mut x = if d == 0 {
+                0
+            } else if k == -d_i
+                || (k != d_i && v[(k - 1 + off) as usize] < v[(k + 1 + off) as usize])
+            {
+                v[(k + 1 + off) as usize]
+            } else {
+                v[(k - 1 + off) as usize] + 1
+            };
+            let mut y = x - k as i32;
+            while (x as usize) < n && (y as usize) < m && a[x as usize] == b[y as usize] {
+                x += 1;
+                y += 1;
+            }
+            v[(k + off) as usize] = x;
+            snap[((k + d_i) / 2) as usize] = x;
+            if (x as usize) == n && (y as usize) == m {
+                trace.push(snap);
+                found_d = Some(d);
+                break 'outer;
+            }
+            k += 2;
+        }
+        trace.push(snap);
+    }
+
+    let Some(final_d) = found_d else {
+        let mut fallback = Vec::with_capacity(n + m);
+        fallback.extend((0..n).map(Op::Delete));
+        fallback.extend((0..m).map(Op::Insert));
+        return fallback;
+    };
+
+    let mut ops = Vec::with_capacity(n.max(m) + final_d);
+    let mut x = n as i32;
+    let mut y = m as i32;
+    for d in (1..=final_d).rev() {
+        let d_i = d as isize;
+        let k = (x - y) as isize;
+        let prev = &trace[d - 1];
+        let prev_v = |kk: isize| prev[((kk + (d_i - 1)) / 2) as usize];
+        let prev_k = if k == -d_i || (k != d_i && prev_v(k - 1) < prev_v(k + 1)) {
+            k + 1
+        } else {
+            k - 1
+        };
+        let prev_x = prev_v(prev_k);
+        let mid_x = if prev_k == k + 1 { prev_x } else { prev_x + 1 };
+        let mid_y = mid_x - k as i32;
+        while x > mid_x && y > mid_y {
+            x -= 1;
+            y -= 1;
+            ops.push(Op::Equal(x as usize, y as usize));
+        }
+        if prev_k == k + 1 {
+            y -= 1;
+            ops.push(Op::Insert(y as usize));
+        } else {
+            x -= 1;
+            ops.push(Op::Delete(x as usize));
+        }
+    }
+    while x > 0 && y > 0 {
+        x -= 1;
+        y -= 1;
+        ops.push(Op::Equal(x as usize, y as usize));
+    }
+    ops.reverse();
+    ops
+}
+
+/// Computes a standard unified diff (with 3 lines of context and `@@` hunk
+/// headers) and exact `(added, removed)` line counts between `old` and `new`.
+pub(crate) fn unified_diff(old: &str, new: &str) -> (String, u64, u64) {
+    let a = split_lines(old);
+    let b = split_lines(new);
+
+    let mut prefix = 0;
+    while prefix < a.len() && prefix < b.len() && a[prefix] == b[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix + prefix < a.len()
+        && suffix + prefix < b.len()
+        && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let a_mid = &a[prefix..a.len() - suffix];
+    let b_mid = &b[prefix..b.len() - suffix];
+    if a_mid.is_empty() && b_mid.is_empty() {
+        return (String::new(), 0, 0);
+    }
+
+    let mid_ops = myers(a_mid, b_mid);
+
+    // Build the full edit script only around the middle region plus at most
+    // CONTEXT lines from prefix and suffix so huge unchanged files stay tiny.
+    let lead_keep = prefix.min(CONTEXT);
+    let tail_keep = suffix.min(CONTEXT);
+    let base_a = prefix - lead_keep;
+    let base_b = prefix - lead_keep;
+    let mut ops = Vec::with_capacity(lead_keep + mid_ops.len() + tail_keep);
+    for i in 0..lead_keep {
+        ops.push(Op::Equal(base_a + i, base_b + i));
+    }
+    let mut added = 0u64;
+    let mut removed = 0u64;
+    for op in mid_ops {
+        match op {
+            Op::Equal(i, j) => ops.push(Op::Equal(prefix + i, prefix + j)),
+            Op::Delete(i) => {
+                removed += 1;
+                ops.push(Op::Delete(prefix + i));
+            }
+            Op::Insert(j) => {
+                added += 1;
+                ops.push(Op::Insert(prefix + j));
+            }
+        }
+    }
+    let suf_a = a.len() - suffix;
+    let suf_b = b.len() - suffix;
+    for i in 0..tail_keep {
+        ops.push(Op::Equal(suf_a + i, suf_b + i));
+    }
+
+    // Group non-equal ops into hunks separated by more than `2 * CONTEXT`
+    // consecutive equal lines.
+    let mut diff = String::new();
+    let mut idx = 0;
+    while idx < ops.len() {
+        if matches!(ops[idx], Op::Equal(_, _)) {
+            idx += 1;
+            continue;
+        }
+        let hunk_start = idx.saturating_sub(CONTEXT);
+        let mut hunk_end = idx + 1;
+        let mut cursor = hunk_end;
+        while cursor < ops.len() {
+            if !matches!(ops[cursor], Op::Equal(_, _)) {
+                hunk_end = cursor + 1;
+                cursor += 1;
+            } else {
+                let mut eq_run = 0;
+                while cursor + eq_run < ops.len() && matches!(ops[cursor + eq_run], Op::Equal(_, _))
+                {
+                    eq_run += 1;
+                }
+                if cursor + eq_run < ops.len() && eq_run <= CONTEXT * 2 {
+                    cursor += eq_run;
+                } else {
+                    hunk_end = (cursor + CONTEXT).min(ops.len());
+                    break;
+                }
+            }
+        }
+        if cursor >= ops.len() {
+            hunk_end = (hunk_end + CONTEXT).min(ops.len());
+        }
+
+        let slice = &ops[hunk_start..hunk_end];
+        let mut old_count = 0usize;
+        let mut new_count = 0usize;
+        for &op in slice {
+            match op {
+                Op::Equal(_, _) => {
+                    old_count += 1;
+                    new_count += 1;
+                }
+                Op::Delete(_) => old_count += 1,
+                Op::Insert(_) => new_count += 1,
+            }
+        }
+        // Compute 0-based anchor coordinates before the hunk.
+        let mut old_anchor = base_a;
+        let mut new_anchor = base_b;
+        for &op in &ops[..hunk_start] {
+            match op {
+                Op::Equal(_, _) => {
+                    old_anchor += 1;
+                    new_anchor += 1;
+                }
+                Op::Delete(_) => old_anchor += 1,
+                Op::Insert(_) => new_anchor += 1,
+            }
+        }
+        let old_start = if old_count == 0 {
+            old_anchor
+        } else {
+            old_anchor + 1
+        };
+        let new_start = if new_count == 0 {
+            new_anchor
+        } else {
+            new_anchor + 1
+        };
+        diff.push_str(&format!(
+            "@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"
+        ));
+        for &op in slice {
+            match op {
+                Op::Equal(i, _) => {
+                    diff.push(' ');
+                    diff.push_str(a[i]);
+                    diff.push('\n');
+                }
+                Op::Delete(i) => {
+                    diff.push('-');
+                    diff.push_str(a[i]);
+                    diff.push('\n');
+                }
+                Op::Insert(j) => {
+                    diff.push('+');
+                    diff.push_str(b[j]);
+                    diff.push('\n');
+                }
+            }
+        }
+        idx = hunk_end;
+    }
+
+    (diff, added, removed)
+}
+
+/// Parses `@@ -a(,b)? +c(,d)? @@` returning `(old_lines, new_lines)`.
+/// Omitted counts default to `1` per the unified diff specification.
+fn parse_hunk_header(line: &str) -> Option<(u64, u64)> {
+    let rest = line.strip_prefix("@@ ")?;
+    let body = rest.split(" @@").next()?;
+    let mut parts = body.split_whitespace();
+    let old_part = parts.next()?.strip_prefix('-')?;
+    let new_part = parts.next()?.strip_prefix('+')?;
+    let parse_count = |part: &str| -> Option<u64> {
+        match part.split_once(',') {
+            Some((_, count)) => count.parse().ok(),
+            None => part.parse::<u64>().ok().map(|_| 1),
+        }
+    };
+    Some((parse_count(old_part)?, parse_count(new_part)?))
+}
+
+fn is_diff_file_header(line: &str) -> bool {
+    line.starts_with("--- ")
+        || line.starts_with("+++ ")
+        || line == "---"
+        || line == "+++"
+        || line.starts_with("diff --git ")
+        || line.starts_with("index ")
+        || line.starts_with("=== ")
+}
+
+/// Whether `text` looks like a unified diff rather than raw file contents.
+pub(crate) fn looks_like_unified_diff(text: &str) -> bool {
+    let mut has_diff_marker = false;
+    for line in split_lines(text) {
+        if line.starts_with("@@ ")
+            || line == "@@"
+            || line.starts_with("diff --git ")
+            || line.starts_with("--- ")
+            || line.starts_with("+++ ")
+        {
+            has_diff_marker = true;
+            break;
+        }
+    }
+    has_diff_marker
+}
+
+/// Hunk-aware line counter for unified diffs. Tracks remaining old/new lines
+/// inside `@@ -a,b +c,d @@` hunks so code lines like `+++i;` or `----` are
+/// counted accurately while `--- a/file` / `+++ b/file` headers outside hunks
+/// are ignored.
+pub(crate) fn count_unified_diff(diff: &str) -> (u64, u64) {
+    let mut added = 0u64;
+    let mut removed = 0u64;
+    let mut old_rem = 0u64;
+    let mut new_rem = 0u64;
+    let mut saw_hunk = false;
+    let mut in_uncounted_hunk = false;
+
+    for line in split_lines(diff) {
+        if old_rem > 0 || new_rem > 0 {
+            if line.starts_with('\\') {
+                continue;
+            }
+            if line.starts_with('+') {
+                added += 1;
+                new_rem = new_rem.saturating_sub(1);
+            } else if line.starts_with('-') {
+                removed += 1;
+                old_rem = old_rem.saturating_sub(1);
+            } else {
+                old_rem = old_rem.saturating_sub(1);
+                new_rem = new_rem.saturating_sub(1);
+            }
+            continue;
+        }
+
+        if line.starts_with("@@") {
+            saw_hunk = true;
+            if let Some((old_lines, new_lines)) = parse_hunk_header(line) {
+                old_rem = old_lines;
+                new_rem = new_lines;
+                in_uncounted_hunk = false;
+            } else {
+                in_uncounted_hunk = true;
+            }
+            continue;
+        }
+
+        if in_uncounted_hunk || !saw_hunk {
+            if line.starts_with('\\') || is_diff_file_header(line) {
+                continue;
+            }
+            if line.starts_with('+') {
+                added += 1;
+            } else if line.starts_with('-') {
+                removed += 1;
+            }
+        }
+    }
+
+    (added, removed)
+}
+
+/// Builds a unified diff string and exact `(added, removed)` line counts from
+/// Claude Code's `structuredPatch` hunks before clipping.
+pub(crate) fn from_hunks(hunks: &Value) -> Option<(String, u64, u64)> {
+    let hunks = hunks.as_array().filter(|hunks| !hunks.is_empty())?;
+    let mut diff = String::new();
+    let mut added = 0u64;
+    let mut removed = 0u64;
+    for hunk in hunks {
+        let number = |key: &str| hunk[key].as_u64().unwrap_or(0);
+        diff.push_str(&format!(
+            "@@ -{},{} +{},{} @@\n",
+            number("oldStart"),
+            number("oldLines"),
+            number("newStart"),
+            number("newLines")
+        ));
+        for line in hunk["lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if line.starts_with('+') {
+                added += 1;
+            } else if line.starts_with('-') {
+                removed += 1;
+            }
+            diff.push_str(line);
+            diff.push('\n');
+        }
+    }
+    Some((diff, added, removed))
+}
+
+/// Canonical `write` detail for a newly written file: computes exact
+/// `addedLines` before clipping `content`.
+pub(crate) fn write_detail(path: Value, content: &str) -> Value {
+    json!({
+        "type": "write",
+        "filePath": path,
+        "content": clip(content),
+        "addedLines": line_count(content),
+        "removedLines": 0,
+    })
+}
+
+/// Canonical `edit` detail built from before/after texts (whether full-file
+/// from ACP or local snippets from Claude Code). Persists only the clipped
+/// `unifiedDiff` and exact pre-clip line counts.
+pub(crate) fn edit_from_texts(path: Value, old: &str, new: &str) -> Value {
+    let (diff, added, removed) = unified_diff(old, new);
+    json!({
+        "type": "edit",
+        "filePath": path,
+        "unifiedDiff": clip(&diff),
+        "addedLines": added,
+        "removedLines": removed,
+    })
+}
+
+/// Canonical `edit` detail built from an already-formatted unified diff
+/// (e.g., Codex `update` or Claude `structuredPatch`).
+pub(crate) fn edit_from_diff(path: Value, diff: &str) -> Value {
+    let (added, removed) = count_unified_diff(diff);
+    json!({
+        "type": "edit",
+        "filePath": path,
+        "unifiedDiff": clip(diff),
+        "addedLines": added,
+        "removedLines": removed,
+    })
+}
+
+/// Canonical `edit` detail for a file deletion whose payload may be either a
+/// unified diff or raw deleted file content (e.g. Codex `delete`).
+pub(crate) fn edit_from_delete(path: Value, content_or_diff: &str) -> Value {
+    if looks_like_unified_diff(content_or_diff) {
+        edit_from_diff(path, content_or_diff)
+    } else {
+        edit_from_texts(path, content_or_diff, "")
+    }
+}
+
+/// Universal normalizer invoked at the single `tool_call` construction boundary
+/// so no provider (existing or future) can emit unclipped or un-diffed
+/// `oldString`/`newString` blobs without accurate line counts.
+pub(crate) fn normalize_tool_detail(mut detail: Value) -> Value {
+    let Some(obj) = detail.as_object_mut() else {
+        return detail;
+    };
+    let kind = obj.get("type").and_then(Value::as_str).unwrap_or_default();
+    let has_counts = obj.get("addedLines").and_then(Value::as_u64).is_some()
+        && obj.get("removedLines").and_then(Value::as_u64).is_some();
+
+    match kind {
+        "edit" => {
+            if let Some(diff) = obj
+                .get("unifiedDiff")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                if !has_counts {
+                    let (added, removed) = count_unified_diff(&diff);
+                    obj.insert("addedLines".into(), json!(added));
+                    obj.insert("removedLines".into(), json!(removed));
+                }
+                if diff.len() > KEPT {
+                    obj.insert("unifiedDiff".into(), json!(clip(&diff)));
+                }
+                obj.remove("oldString");
+                obj.remove("newString");
+            } else {
+                let has_old = obj.get("oldString").and_then(Value::as_str).is_some();
+                let has_new = obj.get("newString").and_then(Value::as_str).is_some();
+                if has_old || has_new {
+                    let old = obj
+                        .get("oldString")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let new = obj
+                        .get("newString")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let (diff, added, removed) = unified_diff(&old, &new);
+                    obj.insert("unifiedDiff".into(), json!(clip(&diff)));
+                    obj.insert("addedLines".into(), json!(added));
+                    obj.insert("removedLines".into(), json!(removed));
+                    obj.remove("oldString");
+                    obj.remove("newString");
+                }
+            }
+        }
+        "write" => {
+            if let Some(diff) = obj
+                .get("unifiedDiff")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                if !has_counts {
+                    let (added, removed) = count_unified_diff(&diff);
+                    obj.insert("addedLines".into(), json!(added));
+                    obj.insert("removedLines".into(), json!(removed));
+                }
+                if diff.len() > KEPT {
+                    obj.insert("unifiedDiff".into(), json!(clip(&diff)));
+                }
+            } else if let Some(content) = obj
+                .get("content")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                if !has_counts {
+                    obj.insert("addedLines".into(), json!(line_count(&content)));
+                    obj.insert("removedLines".into(), json!(0));
+                }
+                if content.len() > KEPT {
+                    obj.insert("content".into(), json!(clip(&content)));
+                }
+            }
+        }
+        _ => {}
+    }
+    detail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_count_ignores_trailing_newline() {
+        assert_eq!(line_count(""), 0);
+        assert_eq!(line_count("a"), 1);
+        assert_eq!(line_count("a\n"), 1);
+        assert_eq!(line_count("a\nb"), 2);
+        assert_eq!(line_count("a\nb\n"), 2);
+        assert_eq!(line_count("a\r\nb\r\n"), 2);
+        assert_eq!(line_count("a\n\n"), 2);
+        assert_eq!(line_count("\n"), 1);
+    }
+
+    #[test]
+    fn unified_diff_on_large_file_counts_only_changed_lines() {
+        let mut old_lines: Vec<String> = (1..=1000).map(|i| format!("line {i}")).collect();
+        let mut new_lines = old_lines.clone();
+        new_lines[499] = "line 500 modified".into();
+        new_lines.insert(500, "inserted line".into());
+        old_lines.push(String::new());
+        new_lines.push(String::new());
+        let old = old_lines.join("\n");
+        let new = new_lines.join("\n");
+
+        let (diff, added, removed) = unified_diff(&old, &new);
+        assert_eq!((added, removed), (2, 1));
+        assert!(diff.contains("@@ -497,7 +497,8 @@\n"), "{diff}");
+        assert!(diff.contains("-line 500\n+line 500 modified\n+inserted line\n"), "{diff}");
+        // Only the local hunk with 3 lines of context is emitted, not 1000 lines.
+        assert!(diff.lines().count() < 15, "{diff}");
+    }
+
+    #[test]
+    fn unified_diff_handles_noop_create_and_delete() {
+        assert_eq!(unified_diff("a\nb\n", "a\nb\n"), (String::new(), 0, 0));
+
+        let (added_diff, added, removed) = unified_diff("", "a\nb\n");
+        assert_eq!((added, removed), (2, 0));
+        assert_eq!(added_diff, "@@ -0,0 +1,2 @@\n+a\n+b\n");
+
+        let (del_diff, added, removed) = unified_diff("a\nb\n", "");
+        assert_eq!((added, removed), (0, 2));
+        assert_eq!(del_diff, "@@ -1,2 +0,0 @@\n-a\n-b\n");
+    }
+
+    #[test]
+    fn count_unified_diff_distinguishes_hunk_code_from_file_headers() {
+        let diff = "\
+--- a/foo.sql
++++ b/foo.sql
+@@ -1,3 +1,3 @@
+--- old sql comment
+----
+ same
++++counter;
++added
+--- a/bar.md
++++ b/bar.md
+@@ -1 +1 @@
+----
+++++
+";
+        assert_eq!(count_unified_diff(diff), (3, 3));
+    }
+
+    #[test]
+    fn normalize_tool_detail_converts_old_and_new_and_preserves_preclip_counts() {
+        let big = (1..=3000)
+            .map(|i| format!("line {i} with padding to exceed sixty kilobytes easily"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(big.len() > KEPT);
+
+        let write = normalize_tool_detail(json!({
+            "type": "write",
+            "filePath": "/w/big.txt",
+            "content": big,
+        }));
+        assert_eq!(write["addedLines"], 3000);
+        assert_eq!(write["removedLines"], 0);
+        assert!(write["content"].as_str().unwrap().len() <= KEPT + 3);
+
+        let edit = normalize_tool_detail(json!({
+            "type": "edit",
+            "filePath": "/w/a.rs",
+            "oldString": "ctx1\nold\nctx2\n",
+            "newString": "ctx1\nnew1\nnew2\nctx2\n",
+        }));
+        assert_eq!(edit["addedLines"], 2);
+        assert_eq!(edit["removedLines"], 1);
+        assert!(edit.get("oldString").is_none());
+        assert!(edit.get("newString").is_none());
+        assert!(edit["unifiedDiff"].as_str().unwrap().contains("-old\n+new1\n+new2\n"));
+    }
+
+    #[test]
+    fn myers_and_unified_diff_roundtrip_across_varied_inputs() {
+        let alphabet = ["a", "b", "c", "+++x", "---y", ""];
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 33) as usize
+        };
+        for _ in 0..300 {
+            let n = next() % 20;
+            let m = next() % 20;
+            let a_lines: Vec<&str> = (0..n).map(|_| alphabet[next() % alphabet.len()]).collect();
+            let b_lines: Vec<&str> = (0..m).map(|_| alphabet[next() % alphabet.len()]).collect();
+            let ops = myers(&a_lines, &b_lines);
+            let mut reconstructed_a = Vec::new();
+            let mut reconstructed_b = Vec::new();
+            for op in ops {
+                match op {
+                    Op::Equal(i, j) => {
+                        assert_eq!(a_lines[i], b_lines[j]);
+                        reconstructed_a.push(a_lines[i]);
+                        reconstructed_b.push(b_lines[j]);
+                    }
+                    Op::Delete(i) => reconstructed_a.push(a_lines[i]),
+                    Op::Insert(j) => reconstructed_b.push(b_lines[j]),
+                }
+            }
+            assert_eq!(reconstructed_a, a_lines);
+            assert_eq!(reconstructed_b, b_lines);
+
+            let old = if a_lines.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n", a_lines.join("\n"))
+            };
+            let new = if b_lines.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n", b_lines.join("\n"))
+            };
+            let (diff, added, removed) = unified_diff(&old, &new);
+            assert_eq!(count_unified_diff(&diff), (added, removed), "diff:\n{diff}");
+        }
+    }
+}

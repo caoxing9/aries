@@ -1,6 +1,7 @@
 // Runs of tool calls folded into one summary row, as the conversation shows
 // them: "Ran 3 commands, edited 2 files". Pure: items in, display rows out.
 
+import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
 import { tookLabel } from './text'
 import type { Item } from './timeline'
@@ -382,20 +383,7 @@ const field = (detail: Record<string, unknown>, key: string): string | undefined
 
 /** The lines a call of an edit or a write added and took out. */
 export function linesOf(tool: Tool): [number, number] {
-  const d = tool.detail
-  const diff = field(d, 'unifiedDiff')
-  if (diff) {
-    let a = 0
-    let r = 0
-    for (const l of diff.split('\n')) {
-      if (l.startsWith('+') && !l.startsWith('+++')) a++
-      else if (l.startsWith('-') && !l.startsWith('---')) r++
-    }
-    return [a, r]
-  }
-  const count = (s: string | undefined) => (s ? s.split('\n').length : 0)
-  if (tool.detailType === 'write') return [count(field(d, 'content')), 0]
-  return [count(field(d, 'newString')), count(field(d, 'oldString'))]
+  return editCountsOf(tool.detail, tool.detailType)
 }
 
 /** The files `run`'s calls edited or wrote, each once, in the order first changed. */
@@ -405,7 +393,8 @@ export function changes(run: Item[]): FileChange[] {
     if (
       item.kind !== 'tool' ||
       !(item.detailType === 'edit' || item.detailType === 'write') ||
-      item.status === 'failed'
+      item.status === 'failed' ||
+      item.status === 'canceled'
     )
       continue
     const path = (field(item.detail, 'filePath') ?? item.summary).trim()

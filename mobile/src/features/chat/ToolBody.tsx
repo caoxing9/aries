@@ -5,6 +5,7 @@
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
 import { Pressable, ScrollView, Text, View } from 'react-native'
+import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
 import { t, tf } from '@/lib/i18n'
@@ -18,7 +19,6 @@ const MAX_CHARS = 20_000
 const clip = (s: string) => (s.length <= MAX_CHARS ? s : `${s.slice(0, MAX_CHARS)}\n…`)
 const str = (d: Json, k: string): string | undefined =>
   typeof d[k] === 'string' && d[k] ? (d[k] as string) : undefined
-const lines = (s: string | undefined, sign: string): string[] => (s ? s.split('\n').map((l) => `${sign}${l}`) : [])
 
 function Panel({ title, copy, children }: { title: string; copy?: string; children: React.ReactNode }) {
   return (
@@ -53,31 +53,40 @@ function Code({ title, text }: { title: string; text: string }) {
   )
 }
 
-function Diff({ list }: { list: string[] }) {
+function Diff({ list }: { list: DiffLine[] }) {
   let chars = 0
-  const shown: string[] = []
+  const shown: DiffLine[] = []
+  let cut = false
   for (const line of list) {
-    chars += line.length
-    if (chars > MAX_CHARS) break
+    chars += line.text.length
+    if (chars > MAX_CHARS) {
+      cut = true
+      break
+    }
     shown.push(line)
   }
   return (
     <Panel title={t('Changes')}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View className="py-1">
-          {shown.map((line, i) => {
-            const add = line.startsWith('+') && !line.startsWith('+++')
-            const del = line.startsWith('-') && !line.startsWith('---')
-            return (
-              <Text
-                key={i}
-                selectable
-                className={`px-3 font-mono text-xs leading-[18px] ${add ? 'bg-success/10 text-success' : del ? 'bg-destructive/10 text-destructive' : line.startsWith('@@') ? 'text-muted-foreground' : 'text-foreground'}`}
-              >
-                {line || ' '}
-              </Text>
-            )
-          })}
+          {shown.map((line, i) => (
+            <Text
+              key={i}
+              selectable
+              className={`px-3 font-mono text-xs leading-[18px] ${
+                line.kind === 'add'
+                  ? 'bg-success/10 text-success'
+                  : line.kind === 'del'
+                    ? 'bg-destructive/10 text-destructive'
+                    : line.kind === 'hunk' || line.kind === 'meta'
+                      ? 'text-muted-foreground'
+                      : 'text-foreground'
+              }`}
+            >
+              {line.text || ' '}
+            </Text>
+          ))}
+          {cut && <Text className="px-3 font-mono text-xs leading-[18px] text-muted-foreground">…</Text>}
         </View>
       </ScrollView>
     </Panel>
@@ -121,19 +130,26 @@ export function ToolBody({
         )
       break
     }
-    case 'read':
-    case 'write': {
+    case 'read': {
       const path = str(d, 'filePath')
       const content = str(d, 'content')
       if (path) parts.push(<Path key="p" path={path} />)
       if (content) parts.push(<Code key="c" title={t('Content')} text={content} />)
       break
     }
+    case 'write': {
+      const path = str(d, 'filePath')
+      const diffEntries = str(d, 'unifiedDiff') ? diffEntriesOf(d) : []
+      const content = str(d, 'content')
+      if (path) parts.push(<Path key="p" path={path} />)
+      if (diffEntries.length) parts.push(<Diff key="d" list={diffEntries} />)
+      else if (content) parts.push(<Code key="c" title={t('Content')} text={content} />)
+      break
+    }
     case 'edit': {
       const path = str(d, 'filePath')
       if (path) parts.push(<Path key="p" path={path} />)
-      const diff = str(d, 'unifiedDiff')
-      const all = diff ? diff.split('\n') : [...lines(str(d, 'oldString'), '-'), ...lines(str(d, 'newString'), '+')]
+      const all = diffEntriesOf(d)
       if (all.length) parts.push(<Diff key="d" list={all} />)
       break
     }
