@@ -47,8 +47,10 @@ export function rowKey(row: Row): string {
 
 /**
  * How the conversation shows the agent's work (the `toolCalls` setting):
- * `quiet` (the default) folds a turn's calls into one line and reads as
- * words; `stream` shows each step as it happens, the turn one line once done.
+ * `quiet` (the default) reads as Claude's apps do: what the agent says in
+ * full, each run of steps between its words one line ("Ran 6 commands ›"),
+ * its thinking in that line; `stream` shows each step as it happens, the
+ * turn one line once done.
  */
 export type ToolDisplay = 'quiet' | 'stream'
 
@@ -85,8 +87,12 @@ function turn(
     rows.push({ kind: 'item', index: start, grouped: false, turnEnd: false })
     body++
   }
-  const work = (i: Item) => i.kind === 'tool' || i.kind === 'reasoning'
   const live = running && end === items.length
+  if (display === 'quiet') {
+    quietRange(items, body, end, running, choice, rows)
+    if (!live) cards(items, body, end, rows)
+    return
+  }
   // The reply: its last words, nothing done after them.
   let reply: number | undefined
   for (let i = end - 1; i >= body; i--) {
@@ -104,7 +110,6 @@ function turn(
     }
   }
   if (first < 0) {
-    if (display === 'quiet' && live) rows.push({ kind: 'work', group: { start: body, end: workEnd, id: `w:#${body}`, live, open: false } })
     foldRange(items, body, end, running, choice, rows)
     return
   }
@@ -113,21 +118,8 @@ function turn(
   // Stopped or failed: as it ran, to show where it ended.
   const broke =
     !live && items.slice(body, end).some((i) => i.kind === 'error' || (i.kind === 'tool' && i.status === 'canceled'))
-  if (display === 'stream' && (live || broke)) {
+  if (live || broke) {
     foldRange(items, body, end, running, choice, rows)
-  } else if (display === 'quiet') {
-    const open = !live && (choice[id] ?? false)
-    rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open } })
-    for (let i = body; i < end; i++) {
-      const it = items[i]
-      if (it.kind === 'assistant' || it.kind === 'error' || it.kind === 'notice' || it.kind === 'retry') {
-        rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i) })
-      } else if (open && i < workEnd) {
-        rows.push({ kind: 'item', index: i, grouped: true, turnEnd: false })
-      } else if (it.kind === 'reasoning' || it.kind === 'todo') {
-        rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
-      }
-    }
   } else {
     const open = choice[id] ?? false
     rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open } })
@@ -144,10 +136,44 @@ function turn(
       foldRange(items, reply + 1, end, running, choice, rows)
     }
   }
-  if (!live) {
-    const run = items.slice(body, end)
-    if (workChanges(run).length) rows.push({ kind: 'changes', start: body, end, id })
-    if (made(run).length) rows.push({ kind: 'made', start: body, end, id })
+  if (!live) cards(items, body, end, rows)
+}
+
+const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoning'
+
+/** A done turn's cards: the files it changed, the files it made. */
+function cards(items: Item[], start: number, end: number, rows: Row[]): void {
+  const run = items.slice(start, end)
+  const first = run.find((x): x is Tool => isTool(x) && !!x.callId)
+  const id = first ? `w:${first.callId}` : `w:#${start}`
+  if (workChanges(run).length) rows.push({ kind: 'changes', start, end, id })
+  if (made(run).length) rows.push({ kind: 'made', start, end, id })
+}
+
+/**
+ * Items `from..to` quietly: each run of steps one line (its thinking in it;
+ * thinking alone, between words, shows only in full mode), the rest as it is.
+ */
+function quietRange(items: Item[], from: number, to: number, running: boolean, choice: Record<string, boolean>, rows: Row[]): void {
+  let i = from
+  while (i < to) {
+    if (!work(items[i])) {
+      rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i) })
+      i++
+      continue
+    }
+    let end = i
+    while (end < to && work(items[end])) end++
+    const run = items.slice(i, end)
+    if (run.some(isTool)) {
+      const firstCall = run.find((x): x is Tool => isTool(x) && !!x.callId)
+      const id = firstCall?.callId ?? `#${i}`
+      const live = running && (end === items.length || run.some((x) => statusOf(x) === 'running'))
+      const open = choice[id] ?? false
+      rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
+      if (open) for (let index = i; index < end; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+    }
+    i = end
   }
 }
 

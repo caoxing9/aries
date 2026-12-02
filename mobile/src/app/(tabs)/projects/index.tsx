@@ -34,8 +34,8 @@ export default function Projects() {
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
           headerSearchBarOptions: {
             placeholder: t('Search projects'),
-            placement: 'stacked',
-            hideWhenScrolling: true,
+            placement: 'integratedButton',
+            allowToolbarIntegration: false,
             onChangeText: (e) => setQuery(e.nativeEvent.text),
             onCancelButtonPress: () => setQuery(''),
           },

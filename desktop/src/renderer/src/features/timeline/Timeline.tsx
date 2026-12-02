@@ -72,7 +72,7 @@ function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string; onOpe
   )
 }
 
-function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: string }) {
+function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>; cwd: string; agentId: string }) {
   // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
@@ -85,21 +85,21 @@ function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: st
   const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])
   const whole = sent?.images.length ? sent.images : pictures
   useEffect(() => {
-    if (!sent?.thumbs.length && (named > 0 || item.images?.length)) findPictures(cwd, item.messageId, item.text)
-  }, [sent, named, cwd, item.messageId, item.text, item.images])
-  // The pictures the text names show as chips in it; the rest stay above it.
-  const above = pictures.slice(named)
+    if (!sent?.thumbs.length && (named > 0 || item.images?.length)) findPictures(cwd, agentId, item.messageId, item.text)
+  }, [sent, named, cwd, agentId, item.messageId, item.text, item.images])
+  // The pictures the text names show as chips where it names them; the rest (sent from a phone) as chips after it,
+  // by the names they were sent with.
+  const unnamed = pictures.slice(named)
+  const unnamedNames = unnamed.map((_, i) => item.images?.[named + i] ?? `image-${named + i + 1}.png`)
   let picture = 0
   return (
     <div className="flex flex-col items-end" data-prompt="" data-testid="user-message">
       <div className="flex max-w-[82%] flex-col items-end gap-1.5">
         {notes.length > 0 && <SentNotes notes={notes} />}
-        {above.length > 0 && (
-          <div className="flex flex-wrap justify-end gap-1.5">
-            {above.map((url, i) => (
-              <button key={i} type="button" onClick={() => setShown(whole[named + i] ?? url)} className="overflow-hidden rounded-[14px] border border-border/80">
-                <img src={url} alt="" className="size-[132px] object-cover" />
-              </button>
+        {!body.trim() && unnamed.length > 0 && (
+          <div className="rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px]">
+            {unnamed.map((url, i) => (
+              <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} onOpen={() => setShown(whole[named + i] ?? url)} />
             ))}
           </div>
         )}
@@ -112,6 +112,10 @@ function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: st
                 const big = thumb ? (whole[picture - 1] ?? thumb) : undefined
                 return <SentChip key={i} name={p.chip} thumb={thumb} onOpen={() => big && setShown(big)} />
               })}
+              {unnamed.length > 0 && ' '}
+              {unnamed.map((url, i) => (
+                <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} onOpen={() => setShown(whole[named + i] ?? url)} />
+              ))}
               {/* Files sent from here the text does not name: their chips after it. */}
               {sent?.files
                 .filter((name) => !parts.some((p) => 'chip' in p && p.chip === name))
@@ -170,7 +174,6 @@ function AssistantRow({
   turnLive: boolean
   display: string
 }) {
-  const ctx = useContext(TimelineActionsContext)
   const me = useRef<HTMLDivElement>(null)
   // Written, a reply with quotes in it shows each quote apart, with a copy button of its own.
   const pieces = useMemo(() => (streaming ? [] : quotePieces(item.text)), [streaming, item.text])
@@ -191,7 +194,6 @@ function AssistantRow({
           {!turnLive && display !== 'quiet' && <TurnStats items={items} reply={index} />}
         </div>
       )}
-      {ctx && !ctx.readOnly && <NoteLayer agentId={ctx.agentId} root={me} />}
     </div>
   )
 }
@@ -275,7 +277,7 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, dis
   const last = row.index === items.length - 1
   switch (item.kind) {
     case 'user':
-      return <UserRow item={item} cwd={cwd} />
+      return <UserRow item={item} cwd={cwd} agentId={agentId} />
     case 'assistant': {
       const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
       return (
@@ -339,6 +341,8 @@ export function Timeline({
 }) {
   const own = useRef<HTMLDivElement>(null)
   const scroller = scrollRef ?? own
+  const body = useRef<HTMLDivElement>(null)
+  const ctx = useContext(TimelineActionsContext)
   const far = useRef(false)
   const atEnd = useRef(true)
   // Kept while older rows are put above, so what is on screen stays put.
@@ -415,10 +419,6 @@ export function Timeline({
   }
 
   const loading = !!timeline?.loading && items.length === 0
-  // The line each row's steps hang from: a turn's work line (a 14px icon) or
-  // a run of calls (a 22px glyph), the thread under its icon.
-  const headers: ('work' | 'group' | undefined)[] = []
-  for (const row of rows) headers.push(row.kind === 'work' || row.kind === 'group' ? row.kind : headers[headers.length - 1])
 
   return (
     <div ref={scroller} onScroll={onScroll} className="timeline scroll-thin relative flex-1 overflow-y-auto" data-testid="timeline">
@@ -433,9 +433,8 @@ export function Timeline({
         </div>
       )}
       {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}
-      <div className="rail-gutter mx-auto w-full max-w-[868px] pt-4 pb-4">
-        {rows.map((row, i) => {
-          const header = headers[i]
+      <div ref={body} className="rail-gutter relative mx-auto w-full max-w-[868px] pt-4 pb-4">
+        {rows.map((row) => {
           const kind = row.kind === 'item' ? items[row.index]?.kind : undefined
           const step = row.kind === 'group' || row.kind === 'work' || kind === 'tool' || kind === 'reasoning'
           const grouped = row.kind === 'item' && row.grouped
@@ -443,15 +442,17 @@ export function Timeline({
             <div
               key={rowKey(row)}
               data-row={row.kind === 'item' ? row.index : undefined}
-              className={cn('relative px-6', step ? 'py-px' : 'py-0.5', kind === 'user' && row.kind === 'item' && row.index > 0 && 'pt-5', grouped && 'pl-12')}
+              className={cn('relative px-6', step ? (display === 'quiet' && row.kind === 'group' ? 'py-1' : 'py-px') : 'py-0.5', kind === 'user' && row.kind === 'item' && row.index > 0 && 'pt-5', grouped && 'pl-12')}
             >
               {/* Under an opened line, a turn's steps hang off a thread down its left. */}
-              {grouped && <span className={cn('absolute inset-y-0 w-px bg-border', header === 'work' ? 'left-[30px]' : 'left-[34px]')} />}
+              {grouped && <span className="absolute inset-y-0 left-[30px] w-px bg-border" />}
               <RowView row={row} items={items} agentId={agentId} agent={agent} running={running} display={display} cwd={cwd} readOnly={readOnly} />
             </div>
           )
         })}
         {footer}
+        {/* Words chosen in the replies, across the steps between them too: a note on them. */}
+        {ctx && !ctx.readOnly && <NoteLayer agentId={ctx.agentId} root={body} />}
       </div>
     </div>
   )

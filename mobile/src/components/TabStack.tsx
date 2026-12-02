@@ -1,6 +1,7 @@
-// A tab's own navigation stack, as iOS draws one: a large title that folds
-// into the bar as the list scrolls under it (Liquid Glass's edge on iOS 26,
-// a blur before), the bar's buttons the system's own. Android: a plain bar.
+// A tab's own navigation stack, as iOS draws one: the title in the bar
+// itself (no large title over the list, as T3 Code's phone app has it), the
+// list scrolling under the bar (Liquid Glass's edge on iOS 26, a blur
+// before), the bar's buttons the system's own. Android: a plain bar.
 
 import { isLiquidGlassAvailable } from 'expo-glass-effect'
 import { Stack } from 'expo-router'
@@ -15,14 +16,12 @@ export function TabStack() {
   return (
     <Stack
       screenOptions={{
-        headerLargeTitleEnabled: true,
+        headerLargeTitleEnabled: false,
         headerTransparent: IOS,
         headerBlurEffect: IOS && !isLiquidGlassAvailable() ? 'systemChromeMaterial' : undefined,
         headerShadowVisible: false,
-        headerLargeTitleShadowVisible: false,
         headerStyle: IOS ? undefined : { backgroundColor: c.grouped },
         headerTitleStyle: { color: c.foreground },
-        headerLargeTitleStyle: { color: c.foreground },
         headerTintColor: c.primary,
         contentStyle: { backgroundColor: c.grouped },
       }}

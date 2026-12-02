@@ -4,6 +4,7 @@
 // for sub-agents and background work. Kept free of React and the store so
 // it can be tested on its own.
 
+import type { ServiceClient } from './client'
 import { plural, t, tf } from './i18n'
 
 type Json = Record<string, unknown>
@@ -183,6 +184,21 @@ export function moveEarlier(list: Queued[] | undefined, id: string): Queued[] {
   const i = out.findIndex((q) => q.id === id)
   if (i > 0) [out[i - 1], out[i]] = [out[i], out[i - 1]]
   return out
+}
+
+/**
+ * A message's pictures, as `data:` URLs (`agent.pictures.request`): kept by
+ * the service when it was sent, else read from the agent's own record of
+ * it. None from a service that does not keep them.
+ */
+export async function messagePictures(client: Pick<ServiceClient, 'request'>, agentId: string, messageId: string): Promise<string[]> {
+  try {
+    const p = await client.request('agent.pictures.request', { agentId, messageId })
+    const list = Array.isArray(p.pictures) ? (p.pictures as Json[]) : []
+    return list.flatMap((x) => (typeof x?.data === 'string' && typeof x?.mimeType === 'string' ? [`data:${x.mimeType};base64,${x.data}`] : []))
+  } catch {
+    return []
+  }
 }
 
 /**

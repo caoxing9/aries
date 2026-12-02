@@ -1,29 +1,35 @@
 // Chats: every conversation on the computer, pinned first, newest first;
-// a search over their titles and workspaces.
+// a search over their titles and workspaces. Plain rows the width of the
+// screen, as T3 Code's phone app lists threads.
 
 import { router, Stack } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { Pressable, SectionList, Text, View } from 'react-native'
+import { FlatList, Keyboard, Platform, Pressable, Text, View } from 'react-native'
 import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
-import { withHostChip } from '@/components/TabStack'
+import { HostChip } from '@/components/HostChip'
+import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { session, useApp } from '@/lib/app'
 import { SwipeRow } from '@/components/SwipeRow'
 import { archiveWithUndo } from '@/features/chat/store'
-import { NewConversationButton } from '@/features/projects/NewButton'
 import { t, useZh } from '@/lib/i18n'
 import { WorkingMark } from '@/components/WorkingMark'
 
+const compose = () => {
+  Keyboard.dismiss()
+  router.push('/new')
+}
+
 export default function Chats() {
-  const zh = useZh()
+  useZh()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const conn = useApp((s) => s.conn)
   const loaded = useApp((s) => s.loaded)
   const [query, setQuery] = useState('')
-  const sections = useMemo(() => {
+  const list = useMemo(() => {
     const all = Object.values(agents)
     const hidden = hiddenRuns(all)
     const q = query.trim().toLowerCase()
@@ -35,41 +41,44 @@ export default function Chats() {
         return [conversationTitle(a), w?.name ?? '', w?.projectName ?? ''].some((f) => f.toLowerCase().includes(q))
       })
       .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
-    const pinned = shown.filter((a) => a.pinned || (a.workspaceId && workspaces[a.workspaceId]?.pinned))
-    const recent = shown.filter((a) => !pinned.includes(a))
-    return [
-      ...(pinned.length ? [{ key: 'pinned', title: t('Pinned'), data: pinned }] : []),
-      ...(recent.length ? [{ key: 'recent', title: t('Recent'), data: recent }] : []),
-    ]
-    // The language too: the sections' titles are in it.
-  }, [agents, workspaces, query, zh])
+    const isPinned = (a: Agent) => !!(a.pinned || (a.workspaceId && workspaces[a.workspaceId]?.pinned))
+    return [...shown.filter(isPinned), ...shown.filter((a) => !isPinned(a))]
+  }, [agents, workspaces, query])
 
   return (
-    <View className="flex-1 bg-grouped">
+    <View className="flex-1 bg-background">
       <Stack.Screen
         options={{
           title: t('Chats'),
-          ...withHostChip(),
-          // The system's search field, under the large title (as Mail and Messages have it).
+          // iOS: a new conversation and the computer, the bar's own items; search, the bar's magnifier beside them.
+          unstable_headerRightItems: () => [
+            { type: 'button', label: t('New conversation'), icon: { type: 'sfSymbol', name: 'square.and.pencil' }, onPress: compose },
+            { type: 'custom', element: <HostChip />, hidesSharedBackground: true },
+          ],
+          headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
+          // The bar's own magnifier (iOS 26), not a field under the title: the list keeps the room.
           headerSearchBarOptions: {
             placeholder: t('Search'),
-            placement: 'stacked',
-            hideWhenScrolling: true,
+            placement: 'integratedButton',
+            allowToolbarIntegration: false,
             onChangeText: (e) => setQuery(e.nativeEvent.text),
             onCancelButtonPress: () => setQuery(''),
           },
         }}
       />
-      <SectionList
+      <FlatList
         contentInsetAdjustmentBehavior="automatic"
-        sections={sections}
+        data={list}
         keyExtractor={(a) => a.id}
         keyboardDismissMode="on-drag"
-        stickySectionHeadersEnabled={false}
-        contentContainerClassName="pb-32"
-        renderSectionHeader={({ section }) => <Text className="px-6 pt-4 pb-1.5 text-xs font-medium text-muted-foreground uppercase">{section.title}</Text>}
-        renderItem={({ item, index, section }) => (
-          <Row agent={item} first={index === 0} last={index === section.data.length - 1} workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''} />
+        contentContainerClassName="pb-8"
+        renderItem={({ item, index }) => (
+          <Row
+            agent={item}
+            last={index === list.length - 1}
+            pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
+            workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''}
+          />
         )}
         ListEmptyComponent={
           <View className="items-center gap-3 px-8 pt-20">
@@ -79,61 +88,87 @@ export default function Chats() {
                 <Text className="text-center text-sm text-muted-foreground">{conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}</Text>
               </>
             ) : (
-              <Text className="text-center text-sm text-muted-foreground">{t('No conversations yet')}</Text>
+              <Text className="text-center text-sm text-muted-foreground">{query.trim() ? t('No results') : t('No conversations yet')}</Text>
             )}
           </View>
         }
       />
-      <NewConversationButton />
     </View>
   )
 }
 
-function Row({ agent, first, last, workspaceName }: { agent: Agent; first: boolean; last: boolean; workspaceName: string }) {
-  const s = session()
+function AndroidActions() {
   return (
-    // The card's corners clip what the swipe shows behind the row.
-    <View className={`mx-4 overflow-hidden bg-card ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`}>
-      <SwipeRow
-        leading={[
-          {
-            label: agent.pinned ? t('Unpin') : t('Pin'),
-            icon: agent.pinned ? { sf: 'pin.slash.fill', md: 'push-pin' } : { sf: 'pin.fill', md: 'push-pin' },
-            tone: 'bg-primary',
-            run: () => s?.pinAgent(agent.id, !agent.pinned),
-          },
-        ]}
-        trailing={[
-          {
-            label: t('Archive'),
-            icon: { sf: 'archivebox.fill', md: 'archive' },
-            tone: 'bg-destructive',
-            run: () => void archiveWithUndo(agent.id),
-          },
-        ]}
+    <View className="flex-row items-center gap-2">
+      <Pressable
+        onPress={compose}
+        accessibilityRole="button"
+        accessibilityLabel={t('New conversation')}
+        className="size-9 items-center justify-center rounded-full bg-secondary active:opacity-60"
       >
-        <Pressable
-          onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
-          className="flex-row items-center gap-3 bg-card pl-4 active:bg-accent"
-        >
-          <View className="w-5 items-center">
-            <StatusGlyph status={rowStatus(agent)} />
-          </View>
-          <View className={`flex-1 flex-row items-center gap-3 py-3 pr-4 ${last ? '' : 'border-b border-border'}`}>
-            <View className="flex-1 gap-0.5">
-              <Text className="text-base text-foreground" numberOfLines={1}>
-                {conversationTitle(agent)}
-              </Text>
-              {!!workspaceName && (
-                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                  {workspaceName}
+        <Icon sf="square.and.pencil" md="edit" size={17} />
+      </Pressable>
+      <HostChip />
+    </View>
+  )
+}
+
+/**
+ * A conversation: its title (two lines at most) and, at the right, what it
+ * is doing when it is doing something, else how long ago; its workspace
+ * under it. Pinned ones carry a pin.
+ */
+function Row({ agent, last, pinned, workspaceName }: { agent: Agent; last: boolean; pinned: boolean; workspaceName: string }) {
+  const s = session()
+  const status = rowStatus(agent)
+  return (
+    <SwipeRow
+      leading={[
+        {
+          label: agent.pinned ? t('Unpin') : t('Pin'),
+          icon: agent.pinned ? { sf: 'pin.slash.fill', md: 'push-pin' } : { sf: 'pin.fill', md: 'push-pin' },
+          tone: 'bg-primary',
+          run: () => s?.pinAgent(agent.id, !agent.pinned),
+        },
+      ]}
+      trailing={[
+        {
+          label: t('Archive'),
+          icon: { sf: 'archivebox.fill', md: 'archive' },
+          tone: 'bg-destructive',
+          run: () => void archiveWithUndo(agent.id),
+        },
+      ]}
+    >
+      <Pressable onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })} className="bg-background active:bg-accent">
+        <View className="gap-1 px-5 py-2.5">
+          <View className="flex-row items-start gap-3">
+            <Text className="flex-1 text-base font-medium text-foreground" numberOfLines={2}>
+              {pinned && (
+                <>
+                  <Icon sf="pin.fill" md="push-pin" size={11} color="muted-foreground" />{' '}
+                </>
+              )}
+              {conversationTitle(agent)}
+            </Text>
+            <View className="h-[22px] min-w-5 items-end justify-center">
+              {status === 'idle' ? (
+                <Text className="text-[13px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
+                  {ago(agent.updatedAt || agent.createdAt)}
                 </Text>
+              ) : (
+                <StatusGlyph status={status} />
               )}
             </View>
-            <Text className="text-xs text-faint">{ago(agent.updatedAt || agent.createdAt)}</Text>
           </View>
-        </Pressable>
-      </SwipeRow>
-    </View>
+          {!!workspaceName && (
+            <Text className="text-[13px] text-muted-foreground" numberOfLines={1}>
+              {workspaceName}
+            </Text>
+          )}
+        </View>
+        {!last && <View className="ml-5 h-px bg-border" />}
+      </Pressable>
+    </SwipeRow>
   )
 }

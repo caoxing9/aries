@@ -122,20 +122,57 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
 // ---------------------------------------------------------------------------
 // General
 
+/**
+ * Awake with the lid closed while agents run: off, only while plugged in, or always. Turned on, the
+ * system asks for the admin password once (what lets the app hold off lid sleep); refused, it stays off.
+ */
+function LidRow() {
+  const mode = useSettings((s) => s.lidAwake ?? 'off')
+  const [asking, setAsking] = useState(false)
+  const choose = async (lidAwake: Settings['lidAwake']) => {
+    if (lidAwake === 'off' || !window.aries?.lidSetup) return updateSettings({ lidAwake })
+    setAsking(true)
+    const ok = await window.aries.lidSetup().catch(() => false)
+    setAsking(false)
+    if (ok) updateSettings({ lidAwake })
+    else notify(t('Not turned on: the Mac did not allow it'), 'error')
+  }
+  return (
+    <SRow
+      title={t('Lid closed')}
+      hint={t('Keeps agents running with the lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag')}
+    >
+      <div className="flex items-center gap-2">
+        {asking && <Spinner />}
+        <Seg<Settings['lidAwake']>
+          label={t('Lid closed')}
+          value={mode}
+          onChange={(v) => void choose(v)}
+          options={[
+            { id: 'off', label: t('Off') },
+            { id: 'power', label: t('Plugged in') },
+            { id: 'always', label: t('Always') },
+          ]}
+        />
+      </div>
+    </SRow>
+  )
+}
+
 function General() {
   const s = useSettings()
   return (
     <>
       <SSection title={t('Sending')}>
         <SCard>
-          <SRow title={t('Tool calls')} hint={t('Full: each step as it happens. Quiet: the steps folded into one line, what the agent says and thinks in full')}>
+          <SRow title={t('Tool calls')} hint={t('Quiet: what the agent says in full, each run of steps one line. Full: each step as it happens')}>
             <Seg
               label={t('Tool calls')}
               value={s.toolCalls}
               onChange={(toolCalls) => updateSettings({ toolCalls })}
               options={[
-                { id: 'stream', label: t('Full') },
                 { id: 'quiet', label: t('Quiet') },
+                { id: 'stream', label: t('Full') },
               ]}
             />
           </SRow>
@@ -198,6 +235,7 @@ function General() {
               ]}
             />
           </SRow>
+          {window.aries?.platform === 'darwin' && <LidRow />}
         </SCard>
       </SSection>
       <Updates />

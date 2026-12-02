@@ -9,6 +9,7 @@ import { t } from '@/i18n'
 import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
 import { openPanel } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
+import { messagePictures } from '@aries/core/conversation'
 import { extOf, fileOf, isPicture, nameOf, type Note } from '@aries/core/text'
 
 type Json = Record<string, unknown>
@@ -314,12 +315,14 @@ const looking = new Set<string>()
 
 export const picturesKey = (messageId: string | undefined, text: string): string => `${messageId ?? ''}|${text.trim()}`
 
-export function findPictures(cwd: string, messageId: string | undefined, text: string): void {
+export function findPictures(cwd: string, agentId: string, messageId: string | undefined, text: string): void {
   const key = picturesKey(messageId, text)
   if (key in get().pictures || looking.has(key) || !window.aries?.pictures) return
   looking.add(key)
   void window.aries.pictures
     .find(cwd, messageId ?? '', text)
+    // Not on this Mac (sent from a phone, or the computer is another): the service's.
+    .then(async (list) => (list.length || !messageId ? list : await messagePictures(client, agentId, messageId)))
     .then((list) => set((s) => ({ pictures: { ...s.pictures, [key]: list } })))
     .catch(() => set((s) => ({ pictures: { ...s.pictures, [key]: [] } })))
     .finally(() => looking.delete(key))

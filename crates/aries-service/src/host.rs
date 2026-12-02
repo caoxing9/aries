@@ -340,6 +340,28 @@ impl Host {
         crate::history::claude_subagent(settings, session, call).filter(|items| !items.is_empty())
     }
 
+    /// The pictures of `message`, by Claude Code's own record of the
+    /// agent's session; none when it is not a Claude Code one.
+    fn claude_pictures(&self, agent: &str, message: &str) -> Vec<Value> {
+        let Some(record) = self.state.agents.get(agent) else {
+            return Vec::new();
+        };
+        let (Some(session), Some(provider)) = (
+            record.pointer("/persistence/sessionId").and_then(Value::as_str),
+            record["provider"].as_str(),
+        ) else {
+            return Vec::new();
+        };
+        let Ok(config) = crate::config::read(&self.home) else {
+            return Vec::new();
+        };
+        let settings = &config["providers"][provider];
+        if provider::family(provider, settings) != Some("claude") {
+            return Vec::new();
+        }
+        crate::history::claude_pictures(settings, session, message)
+    }
+
     /// Adds what is `known` of an agent `agent` started to what was,
     /// and tells clients.
     fn subagent(&mut self, agent: &str, known: &Value) {
@@ -827,10 +849,14 @@ fn turn(
     if running && input["activeTurnBehavior"] == "interrupt" {
         let _ = commands.send(Command::Interrupt);
     }
-    let seq = host.append(
-        agent_id,
-        json!({"type":"user_message","text":prompt,"messageId":message_id,"at":now()}),
-    )?;
+    let images = input["images"].as_array().cloned().unwrap_or_default();
+    // Kept here, the pictures show on every client, not only the one that sent them.
+    let pictures = crate::pictures::keep(&host.home, agent_id, &message_id, &images);
+    let mut said = json!({"type":"user_message","text":prompt,"messageId":message_id,"at":now()});
+    if !pictures.is_empty() {
+        said["images"] = json!(pictures);
+    }
+    let seq = host.append(agent_id, said)?;
     host.stopping.remove(agent_id);
     // The last turn's end is no news now.
     host.push.began(agent_id);
@@ -852,7 +878,6 @@ fn turn(
             json!({"agentId":agent_id,"event":{"type":"turn_started"}}),
         );
     }
-    let images = input["images"].as_array().cloned().unwrap_or_default();
     if commands
         .send(Command::Prompt {
             id: message_id.clone(),
@@ -1413,6 +1438,16 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let mut page = host.timeline(agent)?.page(&epoch, request);
             page["agent"] = host.state.agents[agent].clone();
             page
+        }
+        // A message's pictures: kept here when it was sent, else in
+        // Claude Code's record of it.
+        "agent.pictures.request" => {
+            let (agent, message) = (text(request, "agentId")?, text(request, "messageId")?);
+            let mut pictures = crate::pictures::kept(&host.home, agent, message);
+            if pictures.is_empty() {
+                pictures = host.claude_pictures(agent, message);
+            }
+            json!({"agentId":agent,"messageId":message,"pictures":pictures})
         }
         "daemon.get_pairing_offer.request" => json!({"relayEnabled":false,"url":null}),
         // Back to before a message: asked of the agent's session, which
