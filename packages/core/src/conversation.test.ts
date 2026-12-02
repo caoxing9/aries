@@ -252,6 +252,20 @@ describe('sub-agents and background work', () => {
       'Running · npm run dev',
     )
     expect(backgroundWork([{ id: '1', kind: 'shell', label: '' }], [])?.title).toBe('Running a command')
+    // Schedule items get their own kind and title wording.
+    const sched = backgroundWork([{ id: 's1', kind: 'schedule', label: 'Check CI every 5m' }], [])!
+    expect(sched.pieces[0].kind).toBe('schedule')
+    expect(sched.title).toBe('Scheduled · Check CI every 5m')
+    expect(backgroundWork([{ id: 's2', kind: 'schedule', label: '' }], [])?.title).toBe('Scheduled task')
+    expect(
+      backgroundWork(
+        [
+          { id: '1', kind: 'shell', label: 'Dev server', command: 'npm run dev' },
+          { id: 's1', kind: 'schedule', label: 'Check CI' },
+        ],
+        [],
+      )?.title,
+    ).toBe('Running 1 command and 1 schedule')
     // Several: counted, commands first; only the sub-agents still at work.
     const many = backgroundWork(
       [

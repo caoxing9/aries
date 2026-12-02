@@ -4336,7 +4336,7 @@ done
     finished(&mut socket).await;
 
     let calls = fs::read_to_string(service.0.path().join("agy-ask-calls")).unwrap();
-    assert!(calls.contains(r#""elicitation":{"form":{}}"#), "{calls}");
+    assert!(calls.contains(r#""elicitation":{"form":{},"url":{}}"#), "{calls}");
     assert!(calls.contains(r#""action":"accept""#) && calls.contains(r#""style":"top""#), "{calls}");
     assert!(calls.contains("fallback ") && calls.contains("5 min"), "{calls}");
 }
@@ -4590,4 +4590,133 @@ done
     let sw_rows = sw_tl["payload"]["rows"].as_array().unwrap();
     assert_eq!(sw_rows[0]["item"]["text"], "Verify tests");
     assert_eq!(sw_rows[1]["item"]["text"], "All tests green.");
+}
+
+#[tokio::test]
+async fn antigravity_imports_sessions_manages_mcp_and_handles_url_elicitation() {
+    const ACP_WORKFLOW: &str = r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-wf\",\"update\":$1}}"; }
+while IFS= read -r line; do
+    method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$method" in
+        initialize)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"version\":\"1.5.21\"},\"agentCapabilities\":{\"loadSession\":true,\"mcpCapabilities\":{\"http\":true,\"sse\":true},\"sessionCapabilities\":{\"list\":{},\"load\":{},\"resume\":{},\"close\":{}}}}}" ;;
+        authenticate)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        session/list)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"sessions\":[{\"sessionId\":\"agy-old-1\",\"cwd\":\"$PWD_IMPORT\",\"title\":\"Fix MCP auth\",\"updatedAt\":\"2026-12-01T10:00:00Z\"}]}}" ;;
+        session/load)
+            update '{"sessionUpdate":"user_message_chunk","content":{"text":"Fix MCP auth"}}'
+            update '{"sessionUpdate":"agent_message_chunk","content":{"text":"Checking OAuth flow."}}'
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        session/new|session/resume)
+            printf '%s\n' "$line" > "$MCP_LOG"
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"sessionId\":\"s-wf\",\"modes\":{\"currentModeId\":\"default\",\"availableModes\":[{\"id\":\"default\"}]}}}" ;;
+        session/close)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        session/prompt)
+            say '{"jsonrpc":"2.0","id":77,"method":"elicitation/create","params":{"mode":"url","title":"Authorize GitHub","message":"Approve GitHub access in browser","url":"https://auth.example.com/oauth","elicitationId":"e-1"}}'
+            IFS= read -r answer
+            case "$answer" in
+                *'"action":"accept"'*)
+                    update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Authorized and done."}}' ;;
+                *)
+                    update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Declined."}}' ;;
+            esac
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+    esac
+done
+"#;
+    let service = Service(tempfile::tempdir().unwrap());
+    let project_dir = service.0.path().join("proj");
+    fs::create_dir_all(&project_dir).unwrap();
+    let mcp_log = service.0.path().join("session_new.log");
+    let script = ACP_WORKFLOW
+        .replace("$PWD_IMPORT", &project_dir.display().to_string())
+        .replace("$MCP_LOG", &mcp_log.display().to_string());
+    install(service.0.path(), "agy", &script);
+    let folder = service.0.path().join("agy-home");
+    fs::create_dir_all(folder.join("antigravity-acp")).unwrap();
+    fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
+    fs::write(
+        project_dir.join(".mcp.json"),
+        json!({"mcpServers":{"proj-mcp":{"command":"npx","args":["-y","demo-mcp"],"env":{"K":"V"}}}})
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":folder}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    // 1. Discover Antigravity sessions via ACP `session/list` and import via `session/load`.
+    let recent = ask(
+        &mut socket,
+        json!({"type":"fetch_recent_provider_sessions_request","limit":50}),
+    )
+    .await;
+    let entries = recent["payload"]["entries"].as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["providerId"] == "antigravity" && e["providerHandleId"] == "agy-old-1"),
+        "{recent}"
+    );
+    let imported = ask(
+        &mut socket,
+        json!({"type":"import_agent_request","providerId":"antigravity","providerHandleId":"agy-old-1","cwd":project_dir}),
+    )
+    .await;
+    assert_eq!(imported["payload"]["status"], "agent_created", "{imported}");
+    assert_eq!(imported["payload"]["agent"]["title"], "Fix MCP auth");
+    let imported_id = imported["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    let tl = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":imported_id}),
+    )
+    .await;
+    assert_eq!(tl["payload"]["entries"][0]["item"]["text"], "Fix MCP auth");
+    assert_eq!(
+        tl["payload"]["entries"][1]["item"]["text"],
+        "Checking OAuth flow."
+    );
+
+    // 2. Manage profile MCP servers via RPC + verify project `.mcp.json` passed to `session/new`.
+    let mutated = ask(
+        &mut socket,
+        json!({"type":"provider.mcp.mutate.request","provider":"antigravity","cwd":project_dir,"action":"add","name":"custom-api","target":"https://api.example.com/mcp"}),
+    )
+    .await;
+    let listed = mutated["payload"]["servers"].as_array().unwrap();
+    assert!(listed.iter().any(|s| s["name"] == "custom-api" && s["scope"] == "profile"), "{mutated}");
+    assert!(listed.iter().any(|s| s["name"] == "proj-mcp" && s["scope"] == "project"), "{mutated}");
+
+    // 3. URL-mode elicitation during a turn + check `mcpServers` in `session/new`.
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+            "source":{"kind":"directory","path":project_dir},
+            "agent":{"config":{"provider":"antigravity"},"initialPrompt":"connect"}}),
+    )
+    .await;
+    let agent_id = created["payload"]["agent"]["id"].clone();
+    let asked = until(&mut socket, "permission_requested").await;
+    let req = &asked["request"];
+    assert_eq!(req["kind"], "url", "{asked}");
+    assert_eq!(req["input"]["url"], "https://auth.example.com/oauth");
+    send(
+        &mut socket,
+        json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent_id,"requestId":req["id"],"response":{"behavior":"allow","selectedActionId":"accept"}}}),
+    )
+    .await;
+    finished(&mut socket).await;
+
+    let session_new_raw = fs::read_to_string(&mcp_log).unwrap();
+    assert!(session_new_raw.contains("\"proj-mcp\""), "{session_new_raw}");
+    assert!(session_new_raw.contains("\"name\":\"K\",\"value\":\"V\""), "{session_new_raw}");
 }

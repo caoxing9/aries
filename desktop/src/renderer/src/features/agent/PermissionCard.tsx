@@ -1,6 +1,7 @@
 import {
   Check,
   CircleDot,
+  ExternalLink,
   FileText,
   Globe,
   ListTodo,
@@ -361,6 +362,35 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
   const questions = questionsOf(permission.input)
   if (questions?.length && (permission.kind === 'question' || permission.actions.length === 0)) {
     return <Questions key={permission.id} agentId={agentId} permission={permission} />
+  }
+  const urlTarget =
+    permission.kind === 'url' && typeof permission.input?.url === 'string' && permission.input.url.trim()
+      ? permission.input.url.trim()
+      : null
+  if (urlTarget) {
+    return (
+      <Card icon={<ExternalLink className="text-primary" />} title={t(permission.title)}>
+        {permission.description && (
+          <p className="selectable text-[13.5px] leading-5 text-foreground">{permission.description}</p>
+        )}
+        <div className="flex items-center gap-2 rounded-lg border bg-secondary px-3 py-2">
+          <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="selectable min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground">
+            {urlTarget}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 shrink-0 px-2.5 text-[12px]"
+            onClick={() => void window.aries.openExternal(urlTarget)}
+          >
+            <ExternalLink className="size-3" />
+            {t('Open link')}
+          </Button>
+        </div>
+        <Actions agentId={agentId} permission={permission} />
+      </Card>
+    )
   }
   const plan = typeof permission.input?.plan === 'string' && permission.input.plan.trim() ? permission.input.plan : null
   if (plan) {

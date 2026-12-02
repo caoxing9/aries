@@ -823,6 +823,606 @@ pub async fn refresh_models(settings: &Value) -> Result<Vec<Value>, String> {
     Ok(models(settings))
 }
 
+fn mcp_config_path(settings: &Value) -> Option<PathBuf> {
+    Some(home(settings)?.join("config").join("mcp_config.json"))
+}
+
+fn read_mcp_file(path: &Path) -> serde_json::Map<String, Value> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return serde_json::Map::new();
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return serde_json::Map::new();
+    };
+    value["mcpServers"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn mcp_pairs(value: &Value) -> Vec<Value> {
+    if let Some(arr) = value.as_array() {
+        return arr
+            .iter()
+            .filter_map(|item| {
+                let name = item["name"].as_str()?.trim();
+                let val = item["value"].as_str()?;
+                (!name.is_empty()).then(|| json!({"name": name, "value": val}))
+            })
+            .collect();
+    }
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| {
+            let k = k.trim();
+            let s = v.as_str()?;
+            (!k.is_empty()).then(|| json!({"name": k, "value": s}))
+        })
+        .collect()
+}
+
+fn mcp_server_row(name: &str, entry: &Value, scope: &str, editable: bool) -> Value {
+    let disabled = entry["disabled"] == true;
+    let url = entry["serverUrl"]
+        .as_str()
+        .or_else(|| entry["url"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let (transport, target) = if let Some(url) = url {
+        let transport = if entry["type"].as_str() == Some("sse") {
+            "sse"
+        } else {
+            "http"
+        };
+        (transport, url.to_owned())
+    } else {
+        let cmd = entry["command"].as_str().unwrap_or_default().trim();
+        let args: Vec<&str> = entry["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut parts = Vec::new();
+        if !cmd.is_empty() {
+            parts.push(cmd);
+        }
+        parts.extend(args);
+        ("stdio", parts.join(" "))
+    };
+    json!({
+        "name": name,
+        "status": if disabled { "disabled" } else { "enabled" },
+        "scope": scope,
+        "target": target,
+        "transport": transport,
+        "editable": editable,
+        "tools": Value::Null,
+        "error": "",
+    })
+}
+
+/// Lists Antigravity MCP servers configured in the provider's profile
+/// (`<profile>/config/mcp_config.json`) plus project-level `.mcp.json` /
+/// `.gemini/mcp_config.json` servers for `cwd`.
+pub fn list_mcp_servers(settings: &Value, cwd: Option<&str>) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(path) = mcp_config_path(settings) {
+        let mut entries: Vec<_> = read_mcp_file(&path).into_iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, entry) in entries {
+            seen.insert(name.clone());
+            rows.push(mcp_server_row(&name, &entry, "profile", true));
+        }
+    }
+    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        let root = Path::new(dir);
+        for rel in [".mcp.json", ".gemini/mcp_config.json"] {
+            let mut entries: Vec<_> = read_mcp_file(&root.join(rel)).into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            for (name, entry) in entries {
+                if seen.insert(name.clone()) {
+                    rows.push(mcp_server_row(&name, &entry, "project", false));
+                }
+            }
+        }
+    }
+    rows
+}
+
+/// Updates `<profile>/config/mcp_config.json` (`add`, `remove`, or `toggle`)
+/// and returns the refreshed MCP server list.
+pub fn mutate_mcp_server(
+    settings: &Value,
+    action: &str,
+    params: &Value,
+    cwd: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let path = mcp_config_path(settings).ok_or_else(|| "No folder for Antigravity".to_owned())?;
+    let name = params["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 120 && !s.chars().any(|c| c.is_control()))
+        .ok_or_else(|| "Invalid MCP server name".to_owned())?;
+    let mut doc = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    if !doc["mcpServers"].is_object() {
+        doc["mcpServers"] = json!({});
+    }
+    let servers = doc["mcpServers"].as_object_mut().unwrap();
+    match action {
+        "add" => {
+            let target = params["target"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Command or URL is required".to_owned())?;
+            let is_url = target.starts_with("http://") || target.starts_with("https://");
+            let transport = match params["transport"].as_str() {
+                Some("http") => "http",
+                Some("sse") => "sse",
+                Some("stdio") => "stdio",
+                _ if is_url => "http",
+                _ => "stdio",
+            };
+            let entry = if matches!(transport, "http" | "sse") {
+                if !is_url {
+                    return Err("HTTP/SSE MCP server URL must start with http:// or https://".into());
+                }
+                let mut obj = json!({"serverUrl": target, "disabled": false});
+                if transport == "sse" {
+                    obj["type"] = json!("sse");
+                }
+                if let Some(headers) = params["headers"].as_object()
+                    && !headers.is_empty()
+                {
+                    obj["headers"] = Value::Object(headers.clone());
+                }
+                obj
+            } else {
+                let args: Vec<Value> = params["args"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(|s| json!(s)))
+                    .collect();
+                let mut obj = json!({"command": target, "args": args, "disabled": false});
+                if let Some(env) = params["env"].as_object()
+                    && !env.is_empty()
+                {
+                    obj["env"] = Value::Object(env.clone());
+                }
+                obj
+            };
+            servers.insert(name.to_owned(), entry);
+        }
+        "remove" => {
+            servers.remove(name);
+        }
+        "toggle" => {
+            let enabled = params["enabled"].as_bool().unwrap_or(true);
+            let entry = servers
+                .get_mut(name)
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| format!("MCP server {name} is not in this profile"))?;
+            entry.insert("disabled".to_owned(), json!(!enabled));
+        }
+        other => return Err(format!("Unsupported MCP action: {other}")),
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        private(parent, 0o700).map_err(|e| e.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
+    std::fs::write(&path, [bytes, b"\n".to_vec()].concat()).map_err(|e| e.to_string())?;
+    private(&path, 0o600).map_err(|e| e.to_string())?;
+    Ok(list_mcp_servers(settings, cwd))
+}
+
+/// Converts project-level `.mcp.json` / `.gemini/mcp_config.json` servers (that
+/// are enabled and not already defined in `<profile>/config/mcp_config.json`,
+/// which `agy acp` loads directly) into ACP `session/new` `mcpServers` entries.
+fn session_mcp_servers(
+    settings: &Value,
+    cwd: &str,
+    supports_http: bool,
+    supports_sse: bool,
+) -> Vec<Value> {
+    let mut seen: std::collections::HashSet<String> = mcp_config_path(settings)
+        .map(|p| read_mcp_file(&p).into_iter().map(|(k, _)| k).collect())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    let root = Path::new(cwd);
+    for rel in [".mcp.json", ".gemini/mcp_config.json"] {
+        let mut entries: Vec<_> = read_mcp_file(&root.join(rel)).into_iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, entry) in entries {
+            if entry["disabled"] == true || !seen.insert(name.clone()) {
+                continue;
+            }
+            let url = entry["serverUrl"]
+                .as_str()
+                .or_else(|| entry["url"].as_str())
+                .map(str::trim)
+                .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+            if let Some(url) = url {
+                let transport = if entry["type"].as_str() == Some("sse") {
+                    "sse"
+                } else {
+                    "http"
+                };
+                if (transport == "http" && !supports_http) || (transport == "sse" && !supports_sse)
+                {
+                    continue;
+                }
+                out.push(json!({
+                    "type": transport,
+                    "name": name,
+                    "url": url,
+                    "headers": mcp_pairs(&entry["headers"]),
+                }));
+            } else if let Some(cmd) = entry["command"].as_str().map(str::trim).filter(|s| !s.is_empty())
+            {
+                let args: Vec<Value> = entry["args"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(|s| json!(s)))
+                    .collect();
+                out.push(json!({
+                    "name": name,
+                    "command": cmd,
+                    "args": args,
+                    "env": mcp_pairs(&entry["env"]),
+                }));
+            }
+        }
+    }
+    out
+}
+
+/// Collects ACP `session/load` replayed `session/update` notifications into
+/// normalized Aries timeline items.
+#[derive(Default)]
+struct SessionReplay {
+    items: Vec<Value>,
+    calls: HashMap<String, Value>,
+    call_index: HashMap<String, usize>,
+    last_text_kind: Option<&'static str>,
+}
+
+impl SessionReplay {
+    fn push_text(&mut self, kind: &'static str, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if self.last_text_kind == Some(kind)
+            && let Some(last) = self.items.last_mut()
+            && last["type"] == kind
+            && let Some(prev) = last["text"].as_str()
+        {
+            let merged = format!("{prev}{text}");
+            last["text"] = json!(merged);
+            return;
+        }
+        self.items.push(json!({"type": kind, "text": text}));
+        self.last_text_kind = Some(kind);
+    }
+
+    fn apply(&mut self, update: &Value) {
+        match update["sessionUpdate"].as_str() {
+            Some("user_message_chunk") => {
+                if let Some(text) = update["content"]["text"].as_str() {
+                    self.push_text("user_message", text);
+                }
+            }
+            Some("agent_message_chunk") => {
+                if let Some(text) = update["content"]["text"].as_str() {
+                    self.push_text("assistant_message", text);
+                }
+            }
+            Some("agent_thought_chunk") => {
+                if let Some(text) = update["content"]["text"].as_str() {
+                    self.push_text("reasoning", text);
+                }
+            }
+            Some(kind @ ("tool_call" | "tool_call_update")) => {
+                let Some(id) = update["toolCallId"].as_str().map(str::to_owned) else {
+                    return;
+                };
+                let call = self.calls.entry(id.clone()).or_insert_with(|| json!({}));
+                if kind == "tool_call" {
+                    *call = json!({});
+                }
+                if let (Some(call), Some(update)) = (call.as_object_mut(), update.as_object()) {
+                    for (k, v) in update {
+                        if !v.is_null() && k != "sessionUpdate" {
+                            call.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+                let snapshot = self.calls[&id].clone();
+                let title = snapshot["title"].as_str().unwrap_or_default();
+                if title.ends_with("update_steps") {
+                    if let Some(steps) = snapshot["rawInput"]["steps"].as_array() {
+                        let list: Vec<_> = steps
+                            .iter()
+                            .map(|step| todo_item(&step["title"], step["status"].as_str()))
+                            .collect();
+                        self.items.push(json!({"type":"todo_list","items":list}));
+                        self.last_text_kind = None;
+                    }
+                    return;
+                }
+                let shown = row(&id, &snapshot);
+                if let Some(&idx) = self.call_index.get(&id) {
+                    self.items[idx] = shown;
+                } else {
+                    self.call_index.insert(id, self.items.len());
+                    self.items.push(shown);
+                    self.last_text_kind = None;
+                }
+            }
+            Some("plan") => {
+                let list: Vec<_> = update["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|entry| todo_item(&entry["content"], entry["status"].as_str()))
+                    .collect();
+                if !list.is_empty() {
+                    self.items.push(json!({"type":"todo_list","items":list}));
+                    self.last_text_kind = None;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Lists persisted sessions known to this Antigravity profile via ACP `session/list`.
+pub async fn list_sessions(
+    provider: &str,
+    settings: &Value,
+    limit: usize,
+    query: &str,
+) -> Vec<Value> {
+    let Some(home) = home(settings) else {
+        return Vec::new();
+    };
+    let method = method(settings);
+    let Ok(browser) = prepare(&home, settings, method) else {
+        return Vec::new();
+    };
+    let run = home.join("runs").join(crate::state::id());
+    if std::fs::create_dir_all(&run).is_err() || private(&run, 0o700).is_err() {
+        return Vec::new();
+    }
+    let _guard = RunDir(Some(run.clone()));
+    let given = environment(&home, &run, &browser, method);
+    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let args: Vec<String> = [
+        "acp",
+        "--gemini-dir",
+        &home.display().to_string(),
+        "--app-data-dir",
+        APP_DATA,
+    ]
+    .map(str::to_owned)
+    .into();
+    let clean = sanitized_settings(settings, method);
+    let cwd = std::env::temp_dir().display().to_string();
+    let Ok(spawned) = Process::spawn_without("antigravity", &clean, &cwd, &args, &env, REMOVED)
+    else {
+        return Vec::new();
+    };
+    let mut process = Some(spawned);
+    let label = settings["label"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Antigravity")
+        .to_owned();
+    let needle = query.trim().to_lowercase();
+    let listing = async {
+        if let Some(p) = process.as_mut() {
+            p.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,
+                "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+                "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}}))
+                .await
+                .ok()?;
+        }
+        let started = acp_answer(&mut process, 1, &mut None).await.ok()?.ok()?;
+        if !supported(started["agentInfo"]["version"].as_str().unwrap_or_default()) {
+            return Some(Vec::new());
+        }
+        if started
+            .pointer("/agentCapabilities/sessionCapabilities/list")
+            .is_none_or(Value::is_null)
+        {
+            return Some(Vec::new());
+        }
+        if let Some(p) = process.as_mut() {
+            p.send(&json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":method}}))
+                .await
+                .ok()?;
+        }
+        acp_answer(&mut process, 2, &mut None).await.ok()?.ok()?;
+
+        let mut sessions = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut req_id = 3u64;
+        for _ in 0..5 {
+            let mut params = json!({});
+            if let Some(c) = cursor.as_deref() {
+                params["cursor"] = json!(c);
+            }
+            if let Some(p) = process.as_mut() {
+                p.send(&json!({"jsonrpc":"2.0","id":req_id,"method":"session/list","params":params}))
+                    .await
+                    .ok()?;
+            }
+            let Ok(Ok(res)) = acp_answer(&mut process, req_id, &mut None).await else {
+                break;
+            };
+            req_id += 1;
+            for entry in res["sessions"].as_array().into_iter().flatten() {
+                let Some(id) = entry["sessionId"].as_str().filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let cwd = entry["cwd"].as_str().unwrap_or_default();
+                if cwd.is_empty() {
+                    continue;
+                }
+                let title = entry["title"].as_str().map(str::trim).unwrap_or_default();
+                if !needle.is_empty()
+                    && !title.to_lowercase().contains(&needle)
+                    && !cwd.to_lowercase().contains(&needle)
+                {
+                    continue;
+                }
+                let updated = entry["updatedAt"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+                sessions.push(json!({
+                    "providerId": provider,
+                    "providerLabel": label,
+                    "providerHandleId": id,
+                    "cwd": cwd,
+                    "title": if title.is_empty() { Value::Null } else { json!(title) },
+                    "lastActivityAt": updated,
+                }));
+                if sessions.len() >= limit {
+                    return Some(sessions);
+                }
+            }
+            cursor = res["nextCursor"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Some(sessions)
+    };
+    let out = tokio::time::timeout(Duration::from_secs(20), listing)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    drop(process);
+    out
+}
+
+/// Loads a historical Antigravity session's timeline items: reads its compact
+/// `transcript.jsonl` from disk first, falling back to ACP `session/load`
+/// replay when no on-disk transcript is available.
+pub async fn load_session(
+    settings: &Value,
+    cwd: &str,
+    session_id: &str,
+) -> Result<Vec<Value>, String> {
+    let local = crate::history::read("antigravity", settings, session_id);
+    if !local.is_empty() {
+        return Ok(local);
+    }
+    let home = home(settings).ok_or_else(|| "No folder for Antigravity".to_owned())?;
+    let method = method(settings);
+    let browser = prepare(&home, settings, method).map_err(|e| e.to_string())?;
+    let run = home.join("runs").join(crate::state::id());
+    std::fs::create_dir_all(&run).map_err(|e| e.to_string())?;
+    private(&run, 0o700).map_err(|e| e.to_string())?;
+    let _guard = RunDir(Some(run.clone()));
+    let given = environment(&home, &run, &browser, method);
+    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let args: Vec<String> = [
+        "acp",
+        "--gemini-dir",
+        &home.display().to_string(),
+        "--app-data-dir",
+        APP_DATA,
+    ]
+    .map(str::to_owned)
+    .into();
+    let clean = sanitized_settings(settings, method);
+    let mut process = Some(
+        Process::spawn_without("antigravity", &clean, cwd, &args, &env, REMOVED)
+            .map_err(|e| e.to_string())?,
+    );
+    let loading = async {
+        if let Some(p) = process.as_mut() {
+            p.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,
+                "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+                "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}}))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let started = acp_answer(&mut process, 1, &mut None)
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|(_, said)| said)?;
+        if !supported(started["agentInfo"]["version"].as_str().unwrap_or_default()) {
+            return Err("Antigravity CLI version is too old for session/load".to_owned());
+        }
+        let can_load = started["agentCapabilities"]["loadSession"] == true
+            || !started["agentCapabilities"]["sessionCapabilities"]["load"].is_null();
+        if !can_load {
+            return Err("Antigravity CLI does not support session/load".to_owned());
+        }
+        if let Some(p) = process.as_mut() {
+            p.send(&json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":method}}))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        acp_answer(&mut process, 2, &mut None)
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|(code, said)| auth_error(code, said, method))?;
+        if let Some(p) = process.as_mut() {
+            p.send(&json!({"jsonrpc":"2.0","id":3,"method":"session/load",
+                "params":{"sessionId":session_id,"cwd":cwd,"mcpServers":[]}}))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let mut replay = SessionReplay::default();
+        while let Some(line) = super::line(&mut process).await {
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if message["method"] == "session/update" {
+                replay.apply(&message["params"]["update"]);
+                continue;
+            }
+            if message["id"].as_u64() == Some(3) && message["method"].is_null() {
+                if let Some(err) = message.get("error").filter(|v| !v.is_null()) {
+                    return Err(err["message"].as_str().unwrap_or("session/load failed").to_owned());
+                }
+                break;
+            }
+        }
+        if let Some(p) = process.as_mut() {
+            let _ = p
+                .send(&json!({"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":session_id}}))
+                .await;
+        }
+        Ok(replay.items)
+    };
+    let result = tokio::time::timeout(Duration::from_secs(30), loading)
+        .await
+        .map_err(|_| "Antigravity timed out while loading session".to_owned())?;
+    drop(process);
+    result
+}
+
 /// Signs the provider in to Google through Antigravity's own sign-in flow:
 ///
 /// - For `oauth-personal` (Google account): runs `agy acp --login` in the
@@ -1263,9 +1863,10 @@ fn offered_models(opened: &Value) -> Vec<Value> {
 
 /// Aries's own UI commands offered alongside Antigravity's ACP slash commands
 /// when `/` is typed (handled locally by `slash::native` in the app).
-const COMMANDS: [(&str, &str); 6] = [
+const COMMANDS: [(&str, &str); 7] = [
     ("model", "Choose the model and its reasoning"),
     ("permissions", "Choose what Antigravity may do without asking"),
+    ("mcp", "Manage MCP servers"),
     ("new", "Start a new conversation"),
     ("resume", "Open an earlier conversation"),
     ("status", "Show the model, the mode and the computer"),
@@ -1603,6 +2204,8 @@ enum Ask {
         request: Value,
         fields: Vec<ElicitationField>,
     },
+    /// ACP `elicitation/create` in URL mode (out-of-band browser auth/consent).
+    UrlElicitation { request: Value },
     /// Fallback `ask_question` tool call that paused a turn without
     /// `elicitation/create`: answered by sending the next `session/prompt`.
     PromptQuestion {
@@ -3205,7 +3808,7 @@ impl Antigravity {
                 .call(
                     "initialize",
                     json!({"protocolVersion":1,
-                        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{}}},
+                        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{},"url":{}}},
                         "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}),
                 )
                 .await?
@@ -3217,6 +3820,11 @@ impl Antigravity {
                 )));
             }
             let resumes = !started["agentCapabilities"]["sessionCapabilities"]["resume"].is_null();
+            let supports_http =
+                started.pointer("/agentCapabilities/mcpCapabilities/http") == Some(&Value::Bool(true));
+            let supports_sse =
+                started.pointer("/agentCapabilities/mcpCapabilities/sse") == Some(&Value::Bool(true));
+            let mcp_servers = session_mcp_servers(&settings, &cwd, supports_http, supports_sse);
             let append_prompt = (started
                 .pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
                 == Some(&Value::Bool(true)))
@@ -3235,15 +3843,17 @@ impl Antigravity {
                     said
                 }));
             }
-            let fresh =
-                session_open_params(json!({"cwd":cwd,"mcpServers":[]}), append_prompt.as_deref());
+            let fresh = session_open_params(
+                json!({"cwd":cwd,"mcpServers":mcp_servers}),
+                append_prompt.as_deref(),
+            );
             let opened = match wanted.as_deref().filter(|_| resumes) {
                 Some(session) => {
                     let resumed = self
                         .call(
                             "session/resume",
                             session_open_params(
-                                json!({"sessionId":session,"cwd":cwd,"mcpServers":[]}),
+                                json!({"sessionId":session,"cwd":cwd,"mcpServers":mcp_servers}),
                                 append_prompt.as_deref(),
                             ),
                         )
@@ -3518,7 +4128,8 @@ impl Antigravity {
                                 "result":{"outcome":{"outcome":"cancelled"}}}))
                                 .await?;
                         }
-                        Ask::Elicitation { request, .. } => {
+                        Ask::Elicitation { request, .. }
+                        | Ask::UrlElicitation { request } => {
                             self.send(json!({"jsonrpc":"2.0","id":request,
                                 "result":{"action":"cancel"}}))
                                 .await?;
@@ -3588,6 +4199,20 @@ impl Antigravity {
                             json!({"action":"cancel"})
                         };
                         self.send(json!({"jsonrpc":"2.0","id":request,"result":result}))
+                            .await?;
+                        self.schedule_detached_idle(DETACHED_TOOL_WAIT);
+                        Ok(())
+                    }
+                    Ask::UrlElicitation { request } => {
+                        (self.emit)(Event::Settled(id));
+                        let action = if response["behavior"] == "allow" {
+                            "accept"
+                        } else if response["selectedActionId"].as_str() == Some("decline") {
+                            "decline"
+                        } else {
+                            "cancel"
+                        };
+                        self.send(json!({"jsonrpc":"2.0","id":request,"result":{"action":action}}))
                             .await?;
                         self.schedule_detached_idle(DETACHED_TOOL_WAIT);
                         Ok(())
@@ -3728,34 +4353,88 @@ impl Antigravity {
     /// with their options); anything else is refused, so it does not wait.
     async fn asked(&mut self, method: &str, request: &Value, params: &Value) -> io::Result<()> {
         if method == "elicitation/create" {
-            if params["mode"].as_str() != Some("form") {
-                return self
-                    .send(json!({"jsonrpc":"2.0","id":request,
-                        "error":{"code":-32602,"message":"Only form elicitation is supported"}}))
-                    .await;
+            match params["mode"].as_str() {
+                Some("form") => {
+                    self.wake_if_detached();
+                    self.detached_idle = None;
+                    let (title, questions, fields) = elicitation_form(params);
+                    let asked = crate::state::id();
+                    (self.emit)(Event::Asked(json!({
+                        "id": asked,
+                        "provider": "antigravity",
+                        "name": "ask_question",
+                        "kind": "question",
+                        "title": title,
+                        "input": {"questions": questions},
+                        "detail": Value::Null,
+                        "actions": []
+                    })));
+                    self.asks.insert(
+                        asked,
+                        Ask::Elicitation {
+                            request: request.clone(),
+                            fields,
+                        },
+                    );
+                    return Ok(());
+                }
+                Some("url") => {
+                    let Some(url) = params["url"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+                    else {
+                        return self
+                            .send(json!({"jsonrpc":"2.0","id":request,
+                                "error":{"code":-32602,"message":"URL elicitation requires an http or https URL"}}))
+                            .await;
+                    };
+                    self.wake_if_detached();
+                    self.detached_idle = None;
+                    let message = params["message"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Complete this step in your browser, then continue.");
+                    let title = params["title"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Authorization required");
+                    let asked = crate::state::id();
+                    (self.emit)(Event::Asked(json!({
+                        "id": asked,
+                        "provider": "antigravity",
+                        "name": "elicitation_url",
+                        "kind": "url",
+                        "title": title,
+                        "description": message,
+                        "input": {
+                            "url": url,
+                            "message": message,
+                            "elicitationId": params["elicitationId"],
+                        },
+                        "detail": {"type": "fetch", "url": url},
+                        "actions": [
+                            {"id": "accept", "label": "I've completed it", "behavior": "allow"},
+                            {"id": "decline", "label": "Decline", "behavior": "deny"}
+                        ]
+                    })));
+                    self.asks.insert(
+                        asked,
+                        Ask::UrlElicitation {
+                            request: request.clone(),
+                        },
+                    );
+                    return Ok(());
+                }
+                _ => {
+                    return self
+                        .send(json!({"jsonrpc":"2.0","id":request,
+                            "error":{"code":-32602,"message":"Only form and url elicitation are supported"}}))
+                        .await;
+                }
             }
-            self.wake_if_detached();
-            self.detached_idle = None;
-            let (title, questions, fields) = elicitation_form(params);
-            let asked = crate::state::id();
-            (self.emit)(Event::Asked(json!({
-                "id": asked,
-                "provider": "antigravity",
-                "name": "ask_question",
-                "kind": "question",
-                "title": title,
-                "input": {"questions": questions},
-                "detail": Value::Null,
-                "actions": []
-            })));
-            self.asks.insert(
-                asked,
-                Ask::Elicitation {
-                    request: request.clone(),
-                    fields,
-                },
-            );
-            return Ok(());
         }
         if method != "session/request_permission" {
             return self
@@ -4865,7 +5544,7 @@ mod tests {
         let names: Vec<&str> = list.iter().filter_map(|c| c["name"].as_str()).collect();
         assert_eq!(
             names,
-            ["plan", "swarm", "model", "permissions", "new", "resume", "status", "memory"]
+            ["plan", "swarm", "model", "permissions", "mcp", "new", "resume", "status", "memory"]
         );
         assert_eq!(list[0]["argumentHint"], "<task>");
         assert_eq!(list[2]["description"], "Pick a model");
@@ -5076,5 +5755,88 @@ mod tests {
         // `session_info_update` emits trimmed non-empty titles.
         agent.update(&json!({"sessionUpdate":"session_info_update","title":"  Fix OAuth flow  "}));
         assert_eq!(*titles.borrow(), vec!["Fix OAuth flow"]);
+    }
+
+    #[test]
+    fn mcp_config_mutates_profile_and_formats_project_acp_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("profile");
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let settings = json!({"env":{"GEMINI_HOME": profile.display().to_string()}});
+        let cwd = project.display().to_string();
+
+        // Project `.mcp.json` with one stdio server, one HTTP server, and one disabled server.
+        std::fs::write(
+            project.join(".mcp.json"),
+            serde_json::to_vec_pretty(&json!({
+                "mcpServers": {
+                    "proj-fs": {"command": "npx", "args": ["-y", "fs-mcp"], "env": {"ROOT": "/w"}},
+                    "proj-http": {"serverUrl": "https://mcp.example.com", "headers": {"Authorization": "Bearer k"}},
+                    "proj-off": {"command": "echo", "disabled": true}
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Add profile servers and verify toggle/remove.
+        let added = mutate_mcp_server(
+            &settings,
+            "add",
+            &json!({"name": "my-api", "target": "https://api.example.com/mcp"}),
+            Some(&cwd),
+        )
+        .unwrap();
+        assert!(added.iter().any(|s| s["name"] == "my-api" && s["scope"] == "profile" && s["status"] == "enabled"));
+        assert!(added.iter().any(|s| s["name"] == "proj-fs" && s["scope"] == "project" && s["editable"] == false));
+
+        let toggled = mutate_mcp_server(
+            &settings,
+            "toggle",
+            &json!({"name": "my-api", "enabled": false}),
+            Some(&cwd),
+        )
+        .unwrap();
+        assert!(toggled.iter().any(|s| s["name"] == "my-api" && s["status"] == "disabled"));
+
+        // ACP `session_mcp_servers` includes project servers with EnvVariable/HttpHeader arrays and respects capabilities.
+        let acp_stdio_only = session_mcp_servers(&settings, &cwd, false, false);
+        assert_eq!(acp_stdio_only.len(), 1);
+        assert_eq!(acp_stdio_only[0]["name"], "proj-fs");
+        assert_eq!(acp_stdio_only[0]["env"], json!([{"name":"ROOT","value":"/w"}]));
+
+        let acp_all = session_mcp_servers(&settings, &cwd, true, true);
+        assert_eq!(acp_all.len(), 2);
+        let http = acp_all.iter().find(|s| s["name"] == "proj-http").unwrap();
+        assert_eq!(http["type"], "http");
+        assert_eq!(http["url"], "https://mcp.example.com");
+        assert_eq!(http["headers"], json!([{"name":"Authorization","value":"Bearer k"}]));
+
+        // Removing profile server leaves project servers intact.
+        let after_rm = mutate_mcp_server(&settings, "remove", &json!({"name": "my-api"}), Some(&cwd)).unwrap();
+        assert!(!after_rm.iter().any(|s| s["name"] == "my-api"));
+    }
+
+    #[test]
+    fn session_replay_collects_chunks_tools_and_plans() {
+        let mut replay = SessionReplay::default();
+        replay.apply(&json!({"sessionUpdate":"user_message_chunk","content":{"text":"Fix "}}));
+        replay.apply(&json!({"sessionUpdate":"user_message_chunk","content":{"text":"bug"}}));
+        replay.apply(&json!({"sessionUpdate":"agent_thought_chunk","content":{"text":"checking..."}}));
+        replay.apply(&json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"run_command","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"cargo test"}}));
+        replay.apply(&json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}));
+        replay.apply(&json!({"sessionUpdate":"agent_message_chunk","content":{"text":"All good."}}));
+        replay.apply(&json!({"sessionUpdate":"plan","entries":[{"content":"Ship","status":"completed"}]}));
+
+        assert_eq!(replay.items.len(), 5);
+        assert_eq!(replay.items[0], json!({"type":"user_message","text":"Fix bug"}));
+        assert_eq!(replay.items[1], json!({"type":"reasoning","text":"checking..."}));
+        assert_eq!(replay.items[2]["type"], "tool_call");
+        assert_eq!(replay.items[2]["status"], "completed");
+        assert_eq!(replay.items[2]["detail"]["command"], "cargo test");
+        assert_eq!(replay.items[3], json!({"type":"assistant_message","text":"All good."}));
+        assert_eq!(replay.items[4]["type"], "todo_list");
     }
 }

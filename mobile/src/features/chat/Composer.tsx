@@ -14,6 +14,7 @@ import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
+import Svg, { Circle } from 'react-native-svg'
 import { applyPick, filterCommands, relativeTo, triggerAt } from '@aries/core/conversation'
 import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
@@ -21,8 +22,9 @@ import { hidden, hint, native, type Native } from '@aries/core/slash'
 import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
 import { session, useApp } from '@/lib/app'
-import { t, tf } from '@/lib/i18n'
+import { isZh, t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
+import { useColors } from '@/lib/theme'
 import {
   addFile,
   addImage,
@@ -292,6 +294,56 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
   }
 }
 
+function shortTokens(n: number): string {
+  if (isZh() && n >= 10_000) {
+    const w = n / 10_000
+    return `${(w >= 100 ? w.toFixed(0) : w.toFixed(1)).replace(/\.0$/, '')}万`
+  }
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K`
+  return String(n)
+}
+
+function ContextMeter({ agent }: { agent: Agent }) {
+  const colors = useColors()
+  if (!agent.contextUsed || !agent.contextMax) return null
+  const pct = Math.min(100, Math.max(0, (agent.contextUsed / agent.contextMax) * 100))
+  const r = 5.5
+  const c = 2 * Math.PI * r
+  const on = (c * pct) / 100
+  const stroke = pct >= 90 ? colors.destructive : pct >= 80 ? colors.warning : colors['muted-foreground']
+  const textTone = pct >= 90 ? 'text-destructive' : pct >= 80 ? 'text-warning' : 'text-muted-foreground'
+  const label = `${pct.toFixed(0)}%`
+  return (
+    <Pressable
+      accessibilityLabel={tf('{}% context used', pct.toFixed(0))}
+      onPress={() =>
+        notify(
+          `${t('Context')} · ${tf('{}% used', pct.toFixed(0))} (${shortTokens(agent.contextUsed!)} / ${shortTokens(agent.contextMax!)})`,
+        )
+      }
+      className="h-8 shrink-0 flex-row items-center gap-1 rounded-full px-1.5 active:bg-accent"
+    >
+      <Svg width={14} height={14} viewBox="0 0 16 16">
+        <Circle cx={8} cy={8} r={r} fill="none" stroke={stroke} strokeOpacity={0.22} strokeWidth={2.5} />
+        <Circle
+          cx={8}
+          cy={8}
+          r={r}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={2.5}
+          strokeLinecap="round"
+          strokeDasharray={`${on.toFixed(2)} ${c.toFixed(2)}`}
+          rotation={-90}
+          origin="8, 8"
+        />
+      </Svg>
+      <Text className={`font-mono text-[11px] ${textTone}`}>{label}</Text>
+    </Pressable>
+  )
+}
+
 export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const key = agent.id
   const text = useChat((s) => s.drafts[key] ?? '')
@@ -415,13 +467,14 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
           <AttachButton chatKey={key} />
           <Pressable
             onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
-            className="h-8 max-w-[220px] shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
+            className="h-8 max-w-[200px] shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
           >
             <Icon sf="sparkles" md="auto-awesome" size={13} color="muted-foreground" />
             <Text className="shrink text-xs text-muted-foreground" numberOfLines={1}>
               {chip}
             </Text>
           </Pressable>
+          <ContextMeter agent={agent} />
           <View className="flex-1" />
           {running && canSend && (
             <MenuView

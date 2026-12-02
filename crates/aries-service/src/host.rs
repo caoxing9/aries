@@ -1346,8 +1346,8 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             .await
         }
         // Sessions the CLIs have that are not conversations here yet.
-        // The projects to bring in from Claude Code's and Codex's own
-        // history, with their sessions Aries does not have yet.
+        // The projects to bring in from Claude Code's, Codex's and
+        // Antigravity's own history, with their sessions Aries does not have yet.
         "import.projects.request" => {
             async {
                 let known: HashSet<String> = shared
@@ -1357,16 +1357,42 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                     .values()
                     .filter_map(|agent| agent.pointer("/persistence/sessionId")?.as_str().map(str::to_owned))
                     .collect();
+                let config = crate::config::read(&shared.borrow().home)
+                    .map_err(|error| error.to_string())?;
+                let mut names = vec!["claude".to_owned(), "codex".to_owned(), "antigravity".to_owned()];
+                if let Some(map) = config["providers"].as_object() {
+                    for (name, settings) in map {
+                        if provider::family(name, settings) == Some("antigravity")
+                            && !names.iter().any(|existing| existing == name)
+                        {
+                            names.push(name.clone());
+                        }
+                    }
+                }
                 let mut sessions = Vec::new();
-                for name in ["claude", "codex"] {
-                    let (settings, Some(family)) = provider_of(name)? else {
+                for name in names {
+                    let (settings, Some(family)) = provider_of(&name)? else {
                         continue;
                     };
-                    let found = tokio::task::spawn_blocking(move || {
-                        crate::history::recent(name, family, &settings, IMPORT_SCAN, "")
-                    })
-                    .await
-                    .map_err(|error| error.to_string())?;
+                    if settings["enabled"] == false {
+                        continue;
+                    }
+                    let found = if family == "antigravity" {
+                        if provider::executable("antigravity", &settings).is_none()
+                            || provider::antigravity::auth_status(&settings)["loggedIn"] != true
+                        {
+                            Vec::new()
+                        } else {
+                            provider::antigravity::list_sessions(&name, &settings, IMPORT_SCAN, "")
+                                .await
+                        }
+                    } else {
+                        tokio::task::spawn_blocking(move || {
+                            crate::history::recent(&name, family, &settings, IMPORT_SCAN, "")
+                        })
+                        .await
+                        .map_err(|error| error.to_string())?
+                    };
                     sessions.extend(found.into_iter().filter(|session| {
                         session["providerHandleId"].as_str().is_some_and(|id| !known.contains(id))
                     }));
@@ -1388,7 +1414,25 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                         .filter_map(Value::as_str)
                         .map(str::to_owned)
                         .collect(),
-                    None => vec!["claude".to_owned(), "codex".to_owned()],
+                    None => {
+                        let config = crate::config::read(&shared.borrow().home)
+                            .map_err(|error| error.to_string())?;
+                        let mut list = vec![
+                            "claude".to_owned(),
+                            "codex".to_owned(),
+                            "antigravity".to_owned(),
+                        ];
+                        if let Some(map) = config["providers"].as_object() {
+                            for (name, settings) in map {
+                                if provider::family(name, settings) == Some("antigravity")
+                                    && !list.iter().any(|existing| existing == name)
+                                {
+                                    list.push(name.clone());
+                                }
+                            }
+                        }
+                        list
+                    }
                 };
                 let known: HashSet<String> = shared
                     .borrow()
@@ -1407,12 +1451,26 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                     let (settings, Some(family)) = provider_of(&name)? else {
                         continue;
                     };
+                    if settings["enabled"] == false {
+                        continue;
+                    }
                     let query = query.clone();
-                    let found = tokio::task::spawn_blocking(move || {
-                        crate::history::recent(&name, family, &settings, limit, &query)
-                    })
-                    .await
-                    .map_err(|error| error.to_string())?;
+                    let found = if family == "antigravity" {
+                        if provider::executable("antigravity", &settings).is_none()
+                            || provider::antigravity::auth_status(&settings)["loggedIn"] != true
+                        {
+                            Vec::new()
+                        } else {
+                            provider::antigravity::list_sessions(&name, &settings, limit, &query)
+                                .await
+                        }
+                    } else {
+                        tokio::task::spawn_blocking(move || {
+                            crate::history::recent(&name, family, &settings, limit, &query)
+                        })
+                        .await
+                        .map_err(|error| error.to_string())?
+                    };
                     entries.extend(found.into_iter().filter(|session| {
                         session["providerHandleId"]
                             .as_str()
@@ -1426,6 +1484,98 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 });
                 entries.truncate(limit);
                 Ok(reply(json!({"entries":entries})))
+            }
+            .await
+        }
+        // A conversation the CLI already has, taken as one of this
+        // service's: by its id, with what was said read from its record
+        // (or loaded via ACP `session/load` for Antigravity).
+        "import_agent_request" => {
+            async {
+                let provider = text(request, "providerId")?.to_owned();
+                let handle = text(request, "providerHandleId")?.to_owned();
+                let cwd = text(request, "cwd")?.to_owned();
+                let (settings, family) = provider_of(&provider)?;
+                let family = family
+                    .filter(|_| settings["enabled"] != false)
+                    .ok_or("Unknown provider")?;
+                if let Some(known) = shared.borrow().state.agents.values().find(|agent| {
+                    agent["provider"] == provider
+                        && agent
+                            .pointer("/persistence/sessionId")
+                            .and_then(Value::as_str)
+                            == Some(handle.as_str())
+                }) {
+                    return Ok(envelope(
+                        "status",
+                        json!({"requestId":request["requestId"],"status":"agent_resumed","agent":known}),
+                    ));
+                }
+                let said = if family == "antigravity" {
+                    provider::antigravity::load_session(&settings, &cwd, &handle).await?
+                } else {
+                    let (settings, handle) = (settings.clone(), handle.clone());
+                    tokio::task::spawn_blocking(move || {
+                        crate::history::read(family, &settings, &handle)
+                    })
+                    .await
+                    .map_err(|error| error.to_string())?
+                };
+                if said.is_empty() {
+                    return Err("That session has no record on this host".into());
+                }
+                let title: String = said
+                    .iter()
+                    .find(|item| item["type"] == "user_message")
+                    .and_then(|item| item["text"].as_str())
+                    .or_else(|| request["title"].as_str())
+                    .unwrap_or_default()
+                    .chars()
+                    .take(72)
+                    .collect();
+                let mut host = shared.borrow_mut();
+                if let Some(known) = host.state.agents.values().find(|agent| {
+                    agent["provider"] == provider
+                        && agent
+                            .pointer("/persistence/sessionId")
+                            .and_then(Value::as_str)
+                            == Some(handle.as_str())
+                }) {
+                    return Ok(envelope(
+                        "status",
+                        json!({"requestId":request["requestId"],"status":"agent_resumed","agent":known}),
+                    ));
+                }
+                let project = host.state.project(&cwd)?;
+                host.publish("project.update", json!({"kind":"upsert","project":project}));
+                let workspace = host.state.workspace(&project);
+                let agent_id = id();
+                let created = now();
+                let agent = json!({"id":agent_id,"provider":provider,"cwd":workspace["workspaceDirectory"],
+                    "workspaceId":workspace["id"],"status":"idle","labels":{},"persistence":{"sessionId":handle},
+                    "currentModeId":provider::mode(family, None),"availableModes":provider::modes(family),
+                    "pendingPermissions":[],"title":title,"createdAt":created,"updatedAt":created});
+                host.state.agents.insert(agent_id.clone(), agent);
+                if family == "antigravity" {
+                    let path = host.home.join("timelines").join(format!("{agent_id}.jsonl"));
+                    if let Ok(mut timeline) = Timeline::load(path) {
+                        for item in &said {
+                            timeline.push(item);
+                        }
+                        let _ = timeline.save();
+                        host.timelines.insert(agent_id.clone(), timeline);
+                    }
+                }
+                host.persist().map_err(|error| error.to_string())?;
+                host.publish(
+                    "workspace_update",
+                    json!({"kind":"upsert","workspace":workspace}),
+                );
+                host.update_agent(&agent_id);
+                Ok(envelope(
+                    "status",
+                    json!({"requestId":request["requestId"],"status":"agent_created","agent":host.state.agents[&agent_id]}),
+                ))
             }
             .await
         }
@@ -1674,59 +1824,45 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
             json!({"agentId":agent_id})
         }
-        // A conversation the CLI already has, taken as one of this
-        // service's: by its id, with what was said read from its record
-        // when it is opened.
-        "import_agent_request" => {
-            let provider = text(request, "providerId")?;
-            let handle = text(request, "providerHandleId")?;
+        "provider.mcp.list.request" => {
+            let name = text(request, "provider")?;
             let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
-            let settings = &config["providers"][provider];
-            let family = provider::family(provider, settings)
-                .filter(|_| settings["enabled"] != false)
-                .ok_or("Unknown provider")?;
-            if let Some(known) = host.state.agents.values().find(|agent| {
-                agent["provider"] == provider
-                    && agent
-                        .pointer("/persistence/sessionId")
-                        .and_then(Value::as_str)
-                        == Some(handle)
-            }) {
-                return Ok(envelope(
-                    "status",
-                    json!({"requestId":request["requestId"],"status":"agent_resumed","agent":known}),
-                ));
-            }
-            let said = crate::history::read(family, settings, handle);
-            if said.is_empty() {
-                return Err("That session has no record on this host".into());
-            }
-            let title: String = said
-                .iter()
-                .find(|item| item["type"] == "user_message")
-                .and_then(|item| item["text"].as_str())
-                .unwrap_or_default()
-                .chars()
-                .take(72)
+            let settings = &config["providers"][name];
+            let family = provider::family(name, settings).ok_or("Unknown provider")?;
+            let cwd = request["cwd"].as_str();
+            let servers = match family {
+                "antigravity" => provider::antigravity::list_mcp_servers(settings, cwd),
+                _ => return Err(format!("{name} MCP servers are not managed here")),
+            };
+            json!({"provider":name,"servers":servers})
+        }
+        "provider.mcp.mutate.request" => {
+            let name = text(request, "provider")?;
+            let action = text(request, "action")?;
+            let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
+            let settings = &config["providers"][name];
+            let family = provider::family(name, settings).ok_or("Unknown provider")?;
+            let cwd = request["cwd"].as_str();
+            let servers = match family {
+                "antigravity" => {
+                    provider::antigravity::mutate_mcp_server(settings, action, request, cwd)?
+                }
+                _ => return Err(format!("{name} MCP servers are not managed here")),
+            };
+            // Drop idle sessions for this provider so the next turn picks up the updated MCP config.
+            let agents = &host.state.agents;
+            let keep: HashSet<String> = host
+                .sessions
+                .keys()
+                .filter(|agent| {
+                    agents
+                        .get(*agent)
+                        .is_some_and(|record| record["provider"] != name || record["status"] == "running")
+                })
+                .cloned()
                 .collect();
-            let project = host.state.project(text(request, "cwd")?)?;
-            host.publish("project.update", json!({"kind":"upsert","project":project}));
-            let workspace = host.state.workspace(&project);
-            let agent_id = id();
-            let created = now();
-            let agent = json!({"id":agent_id,"provider":provider,"cwd":workspace["workspaceDirectory"],
-                "workspaceId":workspace["id"],"status":"idle","labels":{},"persistence":{"sessionId":handle},
-                "currentModeId":provider::mode(family, None),"availableModes":provider::modes(family),
-                "pendingPermissions":[],"title":title,"createdAt":created,"updatedAt":created});
-            host.state.agents.insert(agent_id.clone(), agent);
-            host.persist().map_err(|error| error.to_string())?;
-            host.publish(
-                "workspace_update",
-                json!({"kind":"upsert","workspace":workspace}),
-            );
-            host.update_agent(&agent_id);
-            response = "status".into();
-            json!({"status":"agent_created","agent":host.state.agents[&agent_id]})
+            host.sessions.retain(|agent, _| keep.contains(agent));
+            json!({"provider":name,"servers":servers})
         }
         // The service ships with the app: its newer version is the
         // app's, and starting again is how it is taken up.

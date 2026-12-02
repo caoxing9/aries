@@ -94,7 +94,7 @@ export async function runNative(
     }
     case 'mcp':
       if (!cwd) notify(t('Open a workspace to see its MCP servers'))
-      else openMcp(cwd)
+      else openMcp(cwd, agent?.provider ?? draft?.provider)
       return
     case 'terminal': {
       const workspace = agent?.workspaceId ? useApp.getState().workspaces[agent.workspaceId] : undefined

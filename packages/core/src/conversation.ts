@@ -411,10 +411,10 @@ export interface BackgroundItem {
   stopToken?: string
 }
 
-/** A piece of the agent's work outside its turn: a command in the background, or a sub-agent at work. */
+/** A piece of the agent's work outside its turn: a command, a schedule, or a sub-agent at work. */
 export interface WorkPiece {
   id: string
-  kind: 'command' | 'subagent'
+  kind: 'command' | 'schedule' | 'subagent'
   /** What it is for: the agent's words for it, else its command, else empty. */
   label: string
   /** The command, when it runs one (shown as code). */
@@ -427,10 +427,10 @@ export interface WorkPiece {
 
 /**
  * What the agent has going outside its turn, as T3 Code says it in one line
- * at the conversation's end: its background commands and the sub-agents
+ * at the conversation's end: its background commands, schedules, and sub-agents
  * still at work, commands first, and the line's words in the app's
- * language: one piece is named ("Running · npm run dev"), several are
- * counted ("Running 2 commands and 1 sub-agent"). `null` when there is
+ * language: one piece is named ("Running · npm run dev" / "Scheduled · Check CI"),
+ * several are counted ("Running 2 commands and 1 sub-agent"). `null` when there is
  * nothing.
  */
 export function backgroundWork(
@@ -440,7 +440,7 @@ export function backgroundWork(
   const pieces: WorkPiece[] = [
     ...background.map((b): WorkPiece => ({
       id: b.id,
-      kind: 'command',
+      kind: b.kind === 'schedule' ? 'schedule' : 'command',
       label: b.label || b.command || '',
       command: b.command,
       stopToken: b.stopToken,
@@ -458,15 +458,21 @@ export function backgroundWork(
   if (!pieces.length) return null
   const [only] = pieces
   if (pieces.length === 1 && only) {
+    if (only.kind === 'schedule') {
+      const title = only.label ? tf('Scheduled · {}', only.label) : t('Scheduled task')
+      return { pieces, title }
+    }
     const title = only.label
       ? tf('Running · {}', only.label)
       : t(only.kind === 'command' ? 'Running a command' : 'Running a sub-agent')
     return { pieces, title }
   }
   const commands = pieces.filter((p) => p.kind === 'command').length
-  const subs = pieces.length - commands
+  const schedules = pieces.filter((p) => p.kind === 'schedule').length
+  const subs = pieces.filter((p) => p.kind === 'subagent').length
   const counted = [
     ...(commands ? [plural(commands, '1 command', '{} commands')] : []),
+    ...(schedules ? [plural(schedules, '1 schedule', '{} schedules')] : []),
     ...(subs ? [plural(subs, '1 sub-agent', '{} sub-agents')] : []),
   ]
   return { pieces, title: tf('Running {}', counted.join(t(' and '))) }

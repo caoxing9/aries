@@ -4,7 +4,7 @@
 
 import * as Haptics from 'expo-haptics'
 import { useState } from 'react'
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { diffEntriesOf } from '@aries/core/diff'
 import { type Permission, questionsOf } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
@@ -365,6 +365,38 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
   const questions = questionsOf(permission.input)
   if (questions?.length && (permission.kind === 'question' || permission.actions.length === 0)) {
     return <Questions key={permission.id} agentId={agentId} permission={permission} />
+  }
+  const urlTarget =
+    permission.kind === 'url' && typeof permission.input?.url === 'string' && permission.input.url.trim()
+      ? permission.input.url.trim()
+      : null
+  if (urlTarget) {
+    return (
+      <Card
+        icon={<Icon sf="arrow.up.right.square" md="open-in-new" size={16} color="primary" />}
+        title={t(permission.title)}
+      >
+        {!!permission.description && (
+          <Text selectable className="text-sm leading-5 text-foreground">
+            {permission.description}
+          </Text>
+        )}
+        <View className="flex-row items-center gap-2 rounded-xl border border-border bg-secondary px-3 py-2">
+          <Icon sf="globe" md="language" size={14} color="muted-foreground" />
+          <Text selectable className="flex-1 font-mono text-xs text-muted-foreground" numberOfLines={1}>
+            {urlTarget}
+          </Text>
+          <Pressable
+            onPress={() => void Linking.openURL(urlTarget)}
+            className="h-8 flex-row items-center gap-1 rounded-full bg-background px-3 active:opacity-75"
+          >
+            <Icon sf="arrow.up.right" md="open-in-new" size={12} color="foreground" />
+            <Text className="text-xs font-medium text-foreground">{t('Open link')}</Text>
+          </Pressable>
+        </View>
+        <Actions agentId={agentId} permission={permission} />
+      </Card>
+    )
   }
   const plan = typeof permission.input?.plan === 'string' && permission.input.plan.trim() ? permission.input.plan : null
   if (plan) {
