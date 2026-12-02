@@ -13,7 +13,8 @@ import { changesOf, compareVersions, releasesOfFeed } from './releaseNotes'
 import { mainWindow, sendToRenderer } from './window'
 
 const FIRST_CHECK_AFTER = 15_000
-const CHECK_EVERY = 4 * 60 * 60 * 1000
+/** How often it looks again (a release reaches a running app within minutes). */
+const CHECK_EVERY = 5 * 60 * 1000
 
 let state: UpdateState = { status: 'idle' }
 const listeners = new Set<(state: UpdateState) => void>()

@@ -370,7 +370,7 @@ function Notifications() {
   )
 }
 
-/** The running version and a check for a newer one now: Aries looks every hour by itself. */
+/** The running version and a check for a newer one now: Aries looks every 5 minutes by itself. */
 function Updates() {
   const [state, setState] = useState<UpdateState | null>(null)
   const [version, setVersion] = useState('')
@@ -403,7 +403,7 @@ function Updates() {
             ? t('This is the newest version')
             : checked
               ? tf('Could not check: {}', checked)
-              : t('Aries looks for a newer version every hour')
+              : t('Aries looks for a newer version every 5 minutes')
   return (
     <SSection title={t('Updates')}>
       <SCard>

@@ -1087,7 +1087,7 @@
  "Some of its models come through a gateway. Claude Code must run natively, on your own account: use its own models": "它的部分模型经由网关。Claude Code 必须原生运行、用你自己的账号：请用它自己的模型",
  "Aries can't open the camera on Android yet. Scan the QR code in Aries on your computer with your phone's camera app and open the link it finds, or copy the pairing link there and paste it here.": "Aries 在安卓上暂时还不能打开相机。请用手机自带的相机扫描电脑上 Aries 显示的二维码，并打开识别出的链接；也可以在电脑上复制配对链接，粘贴到这里。",
  "Aries does not know that computer's home folder yet": "Aries 还不知道那台电脑的主目录",
- "Aries looks for a newer version every hour": "Aries 每小时自动检查一次新版本",
+ "Aries looks for a newer version every 5 minutes": "Aries 每 5 分钟自动检查一次新版本",
  "Aries {}": "Aries {}",
  "Sound": "提示音",
  "Spaces": "空间",
