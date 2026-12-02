@@ -1,0 +1,27 @@
+// The `/` list finds every command and skill by what is typed, however many there are.
+import { describe, expect, it } from 'vitest'
+import type { SlashCommand } from '@aries/core/conversation'
+import { slashRows } from './Suggestions'
+
+const command = (name: string, skill = false): SlashCommand => ({ name, description: '', hint: '', skill })
+const own = ['compact', 'review', 'model', 'permissions', 'new', 'resume', 'status', 'memory'].map((n) => command(n))
+const skills = Array.from({ length: 60 }, (_, i) => command(`skill-${String(i).padStart(2, '0')}`, true))
+
+describe('slashRows', () => {
+  it('finds a skill past the first fifty, filtered by what is typed before the list is cut', () => {
+    const rows = slashRows([...own, ...skills, command('teable:teable-app-builder', true)], 'teable')
+    expect(rows.map((r) => r.id)).toEqual(['teable:teable-app-builder'])
+    expect(slashRows([...own, ...skills], 'skill-59').map((r) => r.label)).toEqual(['/skill-59'])
+  })
+
+  it('lists those that start with what is typed, then those that contain it', () => {
+    const rows = slashRows([command('compact'), command('pdf:pdf', true), command('documents:pdf-tools', true)], 'pdf')
+    expect(rows.map((r) => r.id)).toEqual(['pdf:pdf', 'documents:pdf-tools'])
+  })
+
+  it('hides the commands with no place here and lists a name once', () => {
+    const rows = slashRows([command('vim'), command('compact'), command('compact')], '')
+    expect(rows.map((r) => r.id)).toEqual(['compact'])
+    expect(rows[0].pick).toEqual({ kind: 'slash', insert: '/compact ' })
+  })
+})

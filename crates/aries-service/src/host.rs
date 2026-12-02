@@ -10,6 +10,7 @@ use std::{
     io,
     path::PathBuf,
     rc::Rc,
+    time::{Duration, Instant},
 };
 use tokio::sync::{broadcast, mpsc::UnboundedSender};
 
@@ -35,8 +36,8 @@ pub struct Host {
     /// Set to have the service start again once it has answered.
     pub restart: bool,
     /// The commands a provider's CLI has in a directory, as it last
-    /// said: by provider and directory.
-    commands: HashMap<(String, String), Value>,
+    /// said all of them, and when: by provider and directory.
+    commands: HashMap<(String, String), (Instant, Value)>,
     timelines: HashMap<String, Timeline>,
     pub terminals: crate::terminal::Terminals,
     /// The automations whose probe is running now: one look at a time.
@@ -665,7 +666,7 @@ impl Host {
             Event::Commands(list) => {
                 let place = |key: &str| record[key].as_str().unwrap_or_default().to_owned();
                 self.commands
-                    .insert((place("provider"), place("cwd")), list);
+                    .insert((place("provider"), place("cwd")), (Instant::now(), list));
                 return;
             }
             Event::Sub { id, item } => {
@@ -980,9 +981,14 @@ pub async fn create(shared: &Shared, request: &Value) -> Result<Value, String> {
     answer(shared, request, Some(made?))
 }
 
+/// How long what a CLI said of its commands is answered with before it is
+/// asked again (T3 Code's `PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS`): a skill
+/// put in since shows within it, with no restart of the service.
+const COMMANDS_KEPT: Duration = Duration::from_secs(5 * 60);
+
 /// Answers what commands the agent's CLI has where the agent runs: as
-/// that CLI last said, or by asking it, which takes a moment and is
-/// awaited with nothing of the host held.
+/// that CLI last said all of them, within [`COMMANDS_KEPT`], or by asking
+/// it, which takes a moment and is awaited with nothing of the host held.
 pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String> {
     let agent_id = text(request, "agentId")?;
     let reply = |list: &Value| {
@@ -991,7 +997,7 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
             json!({"agentId":agent_id,"commands":list,"requestId":request["requestId"]}),
         )
     };
-    let (family, settings, place) = {
+    let (family, settings, place, kept) = {
         let host = shared.borrow();
         // A conversation's own, or a new one's: its provider and folder.
         let place = match host.state.agents.get(agent_id) {
@@ -1001,21 +1007,32 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
             }
             None => return Err("Unknown agent".into()),
         };
-        if let Some(known) = host.commands.get(&place) {
+        let kept = host.commands.get(&place);
+        if let Some((said, known)) = kept
+            && said.elapsed() < COMMANDS_KEPT
+        {
             return Ok(reply(known));
         }
+        let kept = kept.map(|(_, known)| known.clone());
         let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
         let settings = config["providers"][&place.0].clone();
         let family = provider::family(&place.0, &settings).ok_or("Unknown provider")?;
-        (family, settings, place)
+        (family, settings, place, kept)
     };
-    // A CLI that cannot say has none for now, and is asked again.
+    // Kept only when it is all of them. A CLI that cannot say them all is
+    // asked again next time; till then what it last said them all as
+    // stands, else what it could say (Codex's own commands without its
+    // skills), else none.
     match provider::commands(family, &settings, &place.1).await {
-        Ok(list) if list.is_array() => {
-            shared.borrow_mut().commands.insert(place, list.clone());
+        Ok((list, true)) if list.is_array() => {
+            shared
+                .borrow_mut()
+                .commands
+                .insert(place, (Instant::now(), list.clone()));
             Ok(reply(&list))
         }
-        _ => Ok(reply(&json!([]))),
+        Ok((list, false)) if list.is_array() => Ok(reply(&kept.unwrap_or(list))),
+        _ => Ok(reply(&kept.unwrap_or_else(|| json!([])))),
     }
 }
 

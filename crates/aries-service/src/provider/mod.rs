@@ -176,13 +176,17 @@ pub fn start(start: Start, emit: Emit) -> mpsc::UnboundedSender<Command> {
 }
 
 /// The commands `family`'s CLI offers in `cwd`, as a client lists them
-/// when `/` is typed.
-pub async fn commands(family: &str, settings: &Value, cwd: &str) -> io::Result<Value> {
+/// when `/` is typed, and whether that is all of them: Codex's without
+/// its skills (it did not list them) are not, and are asked for again
+/// rather than kept.
+pub async fn commands(family: &str, settings: &Value, cwd: &str) -> io::Result<(Value, bool)> {
     match family {
-        "claude" => claude::commands(settings, cwd).await,
+        "claude" => claude::commands(settings, cwd).await.map(|list| (list, true)),
         "codex" => codex::commands(settings, cwd).await,
-        "antigravity" => antigravity::commands(settings, cwd).await,
-        _ => Ok(json!([])),
+        "antigravity" => antigravity::commands(settings, cwd)
+            .await
+            .map(|list| (list, true)),
+        _ => Ok((json!([]), true)),
     }
 }
 

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     io,
+    path::Path,
     time::Duration,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -236,8 +237,10 @@ fn slash(text: &str) -> Option<(&str, &str)> {
 }
 
 /// The commands Codex has in `cwd`: those Aries does for it and its
-/// skills, asked of an app server started for the question.
-pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
+/// skills, asked of an app server started for the question; and whether
+/// its skills are in it. Without them the commands Aries does are still
+/// there, but the list is not whole: it is asked for again, not kept.
+pub async fn commands(settings: &Value, cwd: &str) -> io::Result<(Value, bool)> {
     let mut codex = Codex::asking(settings, cwd)?;
     let asking = async {
         codex
@@ -250,19 +253,24 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
         codex.send(json!({"method":"initialized"})).await?;
         codex.call("skills/list", json!({"cwds":[cwd]})).await
     };
-    // Without its skills, the commands Aries does are still there.
-    let skills = tokio::time::timeout(Duration::from_secs(20), asking)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .map(|result| skills_of(&result))
-        .unwrap_or_default();
+    let skills = match tokio::time::timeout(Duration::from_secs(20), asking).await {
+        Ok(Ok(result)) => Some(skills_of(&result)),
+        Ok(Err(error)) => {
+            eprintln!("Listing Codex's skills in {cwd}: {error}");
+            None
+        }
+        Err(_) => {
+            eprintln!("Listing Codex's skills in {cwd}: no answer in 20 s");
+            None
+        }
+    };
+    let whole = skills.is_some();
     let mut list: Vec<Value> = COMMANDS
         .iter()
         .map(|(name, description)| json!({"name":name,"description":description}))
         .collect();
-    list.extend(skills);
-    Ok(json!(list))
+    list.extend(skills.into_iter().flatten());
+    Ok((json!(list), whole))
 }
 
 /// An app server for a question about the provider's account, started
@@ -391,6 +399,75 @@ pub async fn login(
     Ok((started, done))
 }
 
+/// Starts Codex as the provider's settings say, another account's folder
+/// given the usual one's rules and skills first ([`share`]).
+fn spawn(settings: &Value, cwd: &str, args: &[String], env: &[(&str, &str)]) -> io::Result<Process> {
+    share(settings);
+    Process::spawn("codex", settings, cwd, args, env)
+}
+
+/// What another Codex account, kept in a folder of its own (its
+/// `CODEX_HOME`, as the Agents settings add one), takes from the usual
+/// folder (`~/.codex`): its rules (`AGENTS.md`) and its skills, as
+/// Antigravity's profiles take `~/.gemini`'s. Its sign-in and settings
+/// (the model and endpoint it uses, hooks, MCP, plugins and the skills
+/// they bring) stay its own.
+fn share(settings: &Value) {
+    let Some(home) = settings["env"]["CODEX_HOME"]
+        .as_str()
+        .map(Path::new)
+        .filter(|home| home.is_absolute() && home.is_dir())
+    else {
+        return;
+    };
+    link_usual(home, &crate::models::kept(&Value::Null, "CODEX_HOME", ".codex"));
+}
+
+/// [`share`]'s links in `home` to the usual folder `usual`: each made
+/// where `home` has nothing of that name (what is its own is never
+/// replaced), and those whose file in `usual` is gone taken away.
+#[cfg(unix)]
+fn link_usual(home: &Path, usual: &Path) {
+    use std::{fs, os::unix::fs::symlink};
+    if home == usual
+        || matches!((home.canonicalize(), usual.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    {
+        return;
+    }
+    let ours = |link: &Path, under: &Path| {
+        fs::read_link(link).is_ok_and(|target| target.starts_with(under) && !target.exists())
+    };
+    let rules = home.join("AGENTS.md");
+    if ours(&rules, usual) {
+        let _ = fs::remove_file(&rules);
+    }
+    if usual.join("AGENTS.md").is_file() && rules.symlink_metadata().is_err() {
+        let _ = symlink(usual.join("AGENTS.md"), &rules);
+    }
+    let (skills, theirs) = (home.join("skills"), usual.join("skills"));
+    for entry in fs::read_dir(&skills).into_iter().flatten().flatten() {
+        if ours(&entry.path(), &theirs) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    // Each skill, a folder; `.system`'s are Codex's own, put in each folder.
+    for entry in fs::read_dir(&theirs).into_iter().flatten().flatten() {
+        let link = skills.join(entry.file_name());
+        if entry.file_name().to_string_lossy().starts_with('.')
+            || !entry.path().is_dir()
+            || link.symlink_metadata().is_ok()
+        {
+            continue;
+        }
+        if fs::create_dir_all(&skills).is_ok() {
+            let _ = symlink(entry.path(), link);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn link_usual(_home: &Path, _usual: &Path) {}
+
 impl Codex {
     /// An app server in `cwd` for a question, with no conversation.
     fn asking(settings: &Value, cwd: &str) -> io::Result<Self> {
@@ -407,7 +484,7 @@ impl Codex {
             plugins: Vec::new(),
             record: None,
         };
-        let process = Process::spawn("codex", settings, cwd, &["app-server".to_owned()], &[])?;
+        let process = spawn(settings, cwd, &["app-server".to_owned()], &[])?;
         Ok(Codex {
             thread: None,
             start,
@@ -536,13 +613,7 @@ impl Codex {
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
-        self.process = Some(Process::spawn(
-            "codex",
-            settings,
-            &self.start.cwd,
-            &args,
-            &env,
-        )?);
+        self.process = Some(spawn(settings, &self.start.cwd, &args, &env)?);
         let opening = async {
             self.call(
                 "initialize",
@@ -585,22 +656,32 @@ impl Codex {
             (self.emit)(Event::Session(thread.clone()));
         }
         self.thread = Some(thread);
-        // The skills a `/name` message may call on; none if Codex cannot say.
-        let cwd = self.start.cwd.clone();
-        if let Ok(Ok(result)) = tokio::time::timeout(
-            Duration::from_secs(10),
-            self.call("skills/list", json!({"cwds":[cwd]})),
-        )
-        .await
+        self.list_skills(false).await;
+        Ok(())
+    }
+
+    /// The skills a `/name` message may call on, as Codex lists them
+    /// (`again`: read anew from disk, not from what it read before); as
+    /// they were if it cannot say. Only while no turn runs: what else
+    /// comes before the answer is passed over.
+    async fn list_skills(&mut self, again: bool) {
+        let mut params = json!({"cwds":[self.start.cwd]});
+        if again {
+            params["forceReload"] = json!(true);
+        }
+        if let Ok(Ok(result)) =
+            tokio::time::timeout(Duration::from_secs(10), self.call("skills/list", params)).await
         {
             self.skills = skills_of(&result)
                 .into_iter()
                 .filter_map(|skill| {
-                    Some((skill["name"].as_str()?.to_owned(), skill["path"].as_str()?.to_owned()))
+                    Some((
+                        skill["name"].as_str()?.to_owned(),
+                        skill["path"].as_str()?.to_owned(),
+                    ))
                 })
                 .collect();
         }
-        Ok(())
     }
 
     fn begin(&mut self) {
@@ -698,6 +779,15 @@ impl Codex {
                         return self.request("review/start", params, Sent::Turn).await.map(drop);
                     }
                     _ => {}
+                }
+                // A name it did not list when the thread opened (a skill
+                // put in since, or none listed then): asked for again,
+                // while no turn runs.
+                if let Some((name, _)) = slash(&text)
+                    && !self.busy
+                    && !self.skills.contains_key(name)
+                {
+                    self.list_skills(true).await;
                 }
                 // A skill, called as Codex's terminal calls one: `$name`,
                 // with its file.
@@ -1176,6 +1266,38 @@ impl Codex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn another_account_takes_the_usual_rules_and_skills_and_keeps_its_own() {
+        use std::fs;
+        let (usual, account) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (usual, account) = (usual.path(), account.path());
+        fs::write(usual.join("AGENTS.md"), "rules").unwrap();
+        for skill in ["tidy", "mine", "gone", ".system"] {
+            fs::create_dir_all(usual.join("skills").join(skill)).unwrap();
+        }
+        // The account's own: a skill of the same name, and Codex's system ones.
+        fs::create_dir_all(account.join("skills/mine")).unwrap();
+        fs::create_dir_all(account.join("skills/.system")).unwrap();
+        link_usual(account, usual);
+        let link = |name: &str| fs::read_link(account.join(name)).ok();
+        assert_eq!(link("AGENTS.md"), Some(usual.join("AGENTS.md")));
+        assert_eq!(link("skills/tidy"), Some(usual.join("skills/tidy")));
+        assert_eq!(link("skills/gone"), Some(usual.join("skills/gone")));
+        assert_eq!((link("skills/mine"), link("skills/.system")), (None, None));
+        assert!(account.join("skills/mine").is_dir());
+
+        // A skill taken out of the usual folder goes from the account too.
+        fs::remove_dir(usual.join("skills/gone")).unwrap();
+        link_usual(account, usual);
+        assert!(account.join("skills/gone").symlink_metadata().is_err());
+        assert_eq!(link("skills/tidy"), Some(usual.join("skills/tidy")));
+
+        // The usual folder is not linked to itself.
+        link_usual(usual, usual);
+        assert!(fs::read_link(usual.join("skills/tidy")).is_err());
+    }
 
     #[test]
     fn an_account_reads_as_the_agents_settings_read_a_sign_in() {

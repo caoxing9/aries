@@ -531,6 +531,110 @@ async fn an_agent_s_own_agents_commands_and_kept_rules() {
     );
 }
 
+/// A `codex` that cannot list its skills the first time it is asked
+/// (`skills/list` fails, as on a Codex without it), and lists one after:
+/// how often it was asked is kept beside it, in `skills-asked`.
+const SKILLS_LATE_CODEX: &str = r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+dir=$(dirname "$0")
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"skills/list"'*)
+            asked=$(( $(cat "$dir/skills-asked" 2>/dev/null || echo 0) + 1 ))
+            printf '%s' "$asked" > "$dir/skills-asked"
+            if [ "$asked" = 1 ]; then
+                say "{\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+            else
+                say "{\"id\":$id,\"result\":{\"data\":[{\"cwd\":\"/w\",\"skills\":[{\"name\":\"tidy\",\"description\":\"Tidy up\",\"enabled\":true,\"path\":\"/s/tidy/SKILL.md\"}]}]}}"
+            fi ;;
+    esac
+done
+"#;
+
+#[tokio::test]
+async fn codex_s_skills_not_listed_are_asked_for_again_and_once_listed_kept() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "codex", SKILLS_LATE_CODEX);
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let request = json!({"type":"list_commands_request","agentId":"draft:codex","provider":"codex","cwd":service.0.path()});
+    // Codex could not say its skills: the commands Aries does for it, for now.
+    let first = ask(&mut socket, request.clone()).await;
+    let names: Vec<_> = first["payload"]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|command| command["name"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        ["compact", "review", "model", "permissions", "new", "resume", "status", "memory"],
+        "{first}"
+    );
+    // Not kept, so asked again: now with its skill.
+    let second = ask(&mut socket, request.clone()).await;
+    assert_eq!(
+        second["payload"]["commands"].as_array().unwrap().last(),
+        Some(&json!({"name":"tidy","description":"Tidy up","kind":"skill","path":"/s/tidy/SKILL.md"})),
+        "{second}"
+    );
+    // Whole, so kept: answered without asking Codex a third time.
+    let third = ask(&mut socket, request).await;
+    assert_eq!(third["payload"]["commands"], second["payload"]["commands"]);
+    assert_eq!(
+        fs::read_to_string(service.0.path().join("skills-asked")).unwrap(),
+        "2"
+    );
+}
+
+/// A `codex` with no skills when a thread opens and one, `tidy`, once
+/// they are read anew from disk (`forceReload`): a skill put in since.
+/// Each turn's request is kept beside it, in `asked`.
+const SKILL_PUT_IN_CODEX: &str = r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+dir=$(dirname "$0")
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"session-123\"}}}" ;;
+        *'"method":"skills/list"'*'"forceReload":true'*)
+            say "{\"id\":$id,\"result\":{\"data\":[{\"cwd\":\"/w\",\"skills\":[{\"name\":\"tidy\",\"description\":\"Tidy up\",\"enabled\":true,\"path\":\"/s/tidy/SKILL.md\"}]}]}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            printf '%s\n' "$line" >> "$dir/asked"
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"turn-1\"}}}"
+            say '{"method":"turn/started","params":{"turn":{"id":"turn-1"}}}'
+            say '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m1","text":"tidied"}}}'
+            say '{"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed"}}}' ;;
+    esac
+done
+"#;
+
+#[tokio::test]
+async fn a_skill_put_in_since_the_conversation_opened_goes_as_a_skill() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "codex", SKILL_PUT_IN_CODEX);
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request","source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"codex"},"initialPrompt":"/tidy the desk","clientMessageId":"m1"}})).await;
+    assert_eq!(created["type"], "workspace.create.response", "{created}");
+    finished(&mut socket).await;
+    let asked = fs::read_to_string(service.0.path().join("asked")).unwrap();
+    let turn: Value = serde_json::from_str(asked.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        turn["params"]["input"],
+        json!([{"type":"text","text":"$tidy the desk","text_elements":[]},
+            {"type":"skill","name":"tidy","path":"/s/tidy/SKILL.md"}]),
+        "{turn}"
+    );
+}
+
 #[tokio::test]
 async fn stop_asked_twice_ends_a_turn_that_would_not_stop() {
     let service = Service(tempfile::tempdir().unwrap());

@@ -529,14 +529,29 @@ useChat.subscribe((s, prev) => {
 // ---------------------------------------------------------------------------
 // Slash commands and mentions
 
+/** The command lists being asked for, by conversation: one question at a time. */
+const askingCommands = new Set<string>()
+
+/**
+ * Asks the service for the commands each time the list opens: it answers
+ * from what it keeps unless that is old or was not whole (Codex's skills
+ * not listed), so a skill put in since shows. The list known stays shown
+ * while it is asked, and when the asking fails.
+ */
 export function loadCommands(agentId: string): void {
-  const known = get().commands[agentId]
-  if (known === 'loading' || (known && known.length) || !session) return
-  set((s) => ({ commands: { ...s.commands, [agentId]: 'loading' } }))
+  if (askingCommands.has(agentId) || !session) return
+  askingCommands.add(agentId)
+  if (!Array.isArray(get().commands[agentId])) set((s) => ({ commands: { ...s.commands, [agentId]: 'loading' } }))
   session.client
     .request('list_commands_request', { agentId }, 60_000)
     .then((p) => set((s) => ({ commands: { ...s.commands, [agentId]: commandsOf(p) } })))
-    .catch(() => set((s) => ({ commands: { ...s.commands, [agentId]: [] } })))
+    .catch(() =>
+      set((s) => {
+        const known = s.commands[agentId]
+        return { commands: { ...s.commands, [agentId]: Array.isArray(known) ? known : [] } }
+      }),
+    )
+    .finally(() => askingCommands.delete(agentId))
 }
 
 let asked = 0

@@ -37,6 +37,8 @@ Agent 用的账号和接口由 CLI 自己决定，也就是它的登录状态和
 
 "设置 › 编程 Agent"可以添加提供方：另一个账号（Claude Code、Codex、Antigravity），或一个 API 接口。每个账号是一个独立的提供方，有自己的配置目录和登录，Aries 不会在账号之间自动切换。
 
+另一个 Codex 账号（有自己的 `CODEX_HOME`）每次启动前，服务把 `~/.codex` 里的 `AGENTS.md` 和 `skills/` 下的每个技能软链进它的目录，和 Antigravity 的做法一样：账号目录里已有同名的不覆盖，`skills/.system` 由 Codex 自己在每个目录里装，`~/.codex` 里删掉的技能，链接也随之去掉。`config.toml`（模型、接口、hooks、MCP、插件和插件带的技能）和登录仍是账号自己的，因为共享 `config.toml` 会把主配置里的 `model_provider` 一起带过去，账号自己的登录就用不上了。
+
 Codex 的登录状态由服务向 `codex app-server` 询问（`account/read`），诊断信息里的 `Auth` 会写明是哪个 ChatGPT 账号和套餐。Codex 账号可以在 Aries 里直接登录，用的是 Codex 自己的登录流程（`account/login/start`，和 T3 Code 一样）：
 - 在运行服务的这台 Mac 上，登录页在浏览器里打开，Codex 在本机等待回调；
 - 在别的设备上，改用验证码登录：在任意设备上打开登录页，输入显示的验证码。
@@ -77,7 +79,7 @@ target/debug/aries-service daemon start
 | 后台任务 | 列出并停止 Claude Code 在后台运行的命令和子 Agent |
 | 导入会话 | 列出 CLI 里尚未加入 Aries 的会话，按需逐个导入 |
 | 子 Agent | Agent 派出的子 Agent 列表、状态，以及各自独立的时间线 |
-| 斜杠命令 | Claude Code 在该目录下可用的命令、技能和插件命令；Codex 不提供列表 |
+| 斜杠命令 | Claude Code 在该目录下可用的命令、技能和插件命令；Codex 是 Aries 代做的命令加上它的技能（`skills/list`），`/技能名` 按 Codex 的 `$技能名` 发出。列表在服务端最多保留 5 分钟；Codex 没列出技能（报错或超时）的那次不保留，下次打开列表重新问，原因写进服务日志 |
 | 项目与工作区 | 注册已有目录、创建本地工作区或 Git worktree、创建 Agent、重命名工作区、置顶、归档与恢复、清除提醒、找回丢失的工作区目录、Agent 归档与历史搜索 |
 | 终端 | 真实 PTY、输入、调节行列数、断线后重放最近 256 KiB、结束终端 |
 | 文件 | 目录列表、文本预览、冲突检查、保存、新建、改名、复制、删除，单文件最多 64 MiB 的二进制传输 |
