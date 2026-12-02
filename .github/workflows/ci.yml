@@ -4,24 +4,35 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
+  # The Mac app's e2e, once a night (03:00 Beijing), when main changed that day.
+  schedule:
+    - cron: "0 19 * * *"
 
 permissions:
   contents: read
 
+# A label other than `e2e` added to a pull request starts a run that checks
+# nothing: in a group of its own, so it does not cancel the real one.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'e2e' && '-label' || '' }}
   cancel-in-progress: true
 
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
 
-# On every pull request: detect which areas changed and run only the affected
-# checks in parallel — the Mac app (desktop/, Electron) checks, lint, unit tests,
-# build and 4-way sharded e2e; the phone app (mobile/, Expo); shared packages/;
-# the service's Rust tests; and the relay's build. On push to main or manual
-# dispatch, every check runs. Packaging is the release's work, after a merge.
+# Pull requests and pushes to main run only on Linux, only the checks for the
+# areas they change: the Mac app's (desktop/, Electron) lint, unit tests and
+# build; the phone app (mobile/, Expo); shared packages/; the service's Rust
+# tests; the relay's build.
+#
+# Macs are few (5 at a time for the whole repository) and kept for releases,
+# so the Mac app's e2e (macOS, 4 shards) runs only:
+#   - on a pull request labelled `e2e` (add the label to run it),
+#   - once a night, when main changed that day,
+#   - when CI is run by hand (Actions → CI → Run workflow).
 jobs:
   changes:
     name: Detect changed paths
@@ -32,23 +43,49 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       relay: ${{ steps.filter.outputs.relay }}
       desktop_e2e: ${{ steps.filter.outputs.desktop_e2e }}
+      mac: ${{ steps.mac.outputs.run }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'workflow_dispatch'
         with:
           fetch-depth: 2
+      # A pull request: what its merge commit changes. A push to main: what
+      # the push changes. Run by hand, at night, or when the base cannot be
+      # found: all.
       - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          all_true() {
+          all() {
             for k in desktop mobile rust relay desktop_e2e; do
-              echo "$k=true" >> "$GITHUB_OUTPUT"
+              echo "$k=$1" >> "$GITHUB_OUTPUT"
             done
           }
-          if [ "${{ github.event_name }}" != "pull_request" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+          all_true() { all true; }
+          # A label other than `e2e` added to a pull request: nothing new to check.
+          if [ "$EVENT" = pull_request ] && [ "$ACTION" = labeled ] && [ "$LABEL" != e2e ]; then
+            all false
+            exit 0
+          fi
+          # The night's run: only when main changed in the last day.
+          if [ "$EVENT" = schedule ]; then
+            if [ -n "$(git log --since='24 hours ago' --format=%H -1)" ]; then all true; else all false; fi
+            exit 0
+          fi
+          BASE=""
+          if [ "$EVENT" = pull_request ]; then
+            BASE=HEAD^1
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            git fetch -q --depth=1 origin "$BEFORE" 2>/dev/null && BASE="$BEFORE"
+          fi
+          if [ -z "$BASE" ] || ! git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
             all_true
             exit 0
           fi
-          FILES=$(git diff --name-only HEAD^1 HEAD)
+          FILES=$(git diff --name-only "$BASE" HEAD)
           echo "Changed files:"
           echo "$FILES"
           match() {
@@ -59,6 +96,18 @@ jobs:
           echo "rust=$(match '^(crates/|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
           echo "relay=$(match '^(relay/|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
           echo "desktop_e2e=$(match '^(desktop/|packages/|crates/|relay/|package\.json|package-lock\.json|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+
+      - id: mac
+        env:
+          EVENT: ${{ github.event_name }}
+          E2E_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e') }}
+        run: |
+          case "$EVENT" in
+            workflow_dispatch|schedule) RUN=true ;;
+            pull_request) RUN="$E2E_LABEL" ;;
+            *) RUN=false ;;
+          esac
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
 
   desktop:
     name: Desktop (Electron) checks
@@ -121,13 +170,14 @@ jobs:
     name: Service (Rust)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
 
   # The Mac app (desktop/) in the real app against a service of its own,
@@ -137,7 +187,7 @@ jobs:
   desktop-e2e:
     name: Desktop e2e (${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.desktop_e2e == 'true'
+    if: needs.changes.outputs.desktop_e2e == 'true' && needs.changes.outputs.mac == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -173,10 +223,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Saved from main only (the nightly run): pull requests' caches would
+      # push main's out of the repository's 10 GB.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.cache_key }}
           workspaces: ${{ matrix.rust_workspaces }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -233,6 +286,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: desktop-universal
+          save-if: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -269,4 +323,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: relay
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --release --locked
