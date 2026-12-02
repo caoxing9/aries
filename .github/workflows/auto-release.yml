@@ -49,11 +49,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          for try in $(seq 1 110); do
+          # Release is the Mac app only (iOS is a workflow of its own): a few
+          # minutes, so a short poll picks the next one up soon after.
+          for try in $(seq 1 330); do
             BUSY=$(gh run list --repo "$REPO" --workflow release.yml --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length')
             [ "$BUSY" = 0 ] && exit 0
             echo "a release is building; waiting"
-            sleep 60
+            sleep 20
           done
           echo "::error::a release has been building for over 110 minutes"
           exit 1

@@ -34,7 +34,8 @@ jobs:
   # is the debug key, which differs from machine to machine.
   android:
     name: Package Android
-    runs-on: macos-26
+    # Gradle needs no Mac: Linux, leaving the few Macs to CI and releases.
+    runs-on: ubuntu-latest
     env:
       HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
     steps:
@@ -50,6 +51,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # ~/.gradle (wrapper, dependencies, build cache) from one run to the next.
+      - uses: gradle/actions/setup-gradle@v4
       - run: npm ci -w aries-mobile
       # The Expo app (mobile/): its native project from app.config.ts, built
       # for release. The version code, which has to go up for an APK to
