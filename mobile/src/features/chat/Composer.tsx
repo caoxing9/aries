@@ -5,7 +5,6 @@
 // messages queued for the turn's end.
 
 import { MenuView } from '@react-native-menu/menu'
-import * as Clipboard from 'expo-clipboard'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
 import * as Haptics from 'expo-haptics'
@@ -30,7 +29,6 @@ import {
   addFile,
   addImage,
   editQueued,
-  insertText,
   loadCommands,
   messageOf,
   OBJECT,
@@ -89,20 +87,6 @@ async function pickFiles(key: string): Promise<void> {
       notify(tf('Could not upload “{}”: {}', asset.name, (error as Error).message), 'error')
     }
   }
-}
-
-/** A picture on the clipboard as an attachment, else its text where the caret is. */
-async function paste(key: string): Promise<void> {
-  if (await Clipboard.hasImageAsync()) {
-    const image = await Clipboard.getImageAsync({ format: 'png' })
-    if (image?.data) {
-      const data = image.data.replace(/^data:[^,]*,/, '')
-      addImage(key, { name: 'image.png', mime: 'image/png', data, uri: image.data })
-      return
-    }
-  }
-  const text = await Clipboard.getStringAsync()
-  if (text) insertText(key, text)
 }
 
 /** Whether draft `key` has anything to send: words, a chip, or a fork's conversation. */
@@ -199,9 +183,9 @@ function Queue({ agent }: { agent: Agent }) {
   )
 }
 
-/** "+": a picture from the library or the camera, files, or what is on the clipboard, into composer `chatKey` (the system's menu, from the button). */
+/** "+": a picture from the library or the camera, or files, into composer `chatKey` (the system's menu, from the button). */
 /**
- * The + of a composer: pictures, files, a paste; and, last, the model with
+ * The + of a composer: pictures, files (a picture pastes in the field itself); and, last, the model with
  * its thinking level and mode (seldom changed: off the composer's row), which
  * opens their sheet.
  */
@@ -210,7 +194,6 @@ export function AttachButton({ chatKey, model }: { chatKey: string; model?: { cu
     library: () => void pickImages(chatKey, false),
     camera: () => void pickImages(chatKey, true),
     files: () => void pickFiles(chatKey),
-    paste: () => void paste(chatKey),
     model: () => model?.open(),
   }
   return (
@@ -220,7 +203,6 @@ export function AttachButton({ chatKey, model }: { chatKey: string; model?: { cu
         { id: 'library', title: t('Photo Library'), image: 'photo.on.rectangle' },
         { id: 'camera', title: t('Take Photo'), image: 'camera' },
         { id: 'files', title: t('Choose Files'), image: 'folder' },
-        { id: 'paste', title: t('Paste'), image: 'doc.on.clipboard' },
         ...(model ? [{ id: 'model', title: t('Model'), subtitle: model.current || undefined, image: 'cpu' }] : []),
       ]}
       onPressAction={({ nativeEvent }) => run[nativeEvent.event]?.()}
