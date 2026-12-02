@@ -522,17 +522,32 @@ export function commandsKey(agentId?: string, provider?: string, cwd?: string): 
   return agentId ?? `${provider ?? ''}|${cwd ?? ''}`
 }
 
+/** The command lists being asked for, by key: one question at a time. */
+const askingCommands = new Set<string>()
+
+/**
+ * Asks the service for the commands each time the list opens: it answers
+ * from what it keeps unless that is old or was not whole (Codex's skills
+ * not listed), so a skill put in since shows. The list known stays shown
+ * while it is asked, and when the asking fails.
+ */
 export function loadCommands(agentId?: string, provider?: string, cwd?: string): void {
   const key = commandsKey(agentId, provider, cwd)
-  const known = get().commands[key]
-  if (known === 'loading' || (known && known.length)) return
+  if (askingCommands.has(key)) return
   if (!agentId && (!provider || !cwd)) return
-  set((s) => ({ commands: { ...s.commands, [key]: 'loading' } }))
+  askingCommands.add(key)
+  if (!Array.isArray(get().commands[key])) set((s) => ({ commands: { ...s.commands, [key]: 'loading' } }))
   const body: Json = agentId ? { agentId } : { agentId: key, provider, cwd }
   client
     .request('list_commands_request', body, 60_000)
     .then((p) => set((s) => ({ commands: { ...s.commands, [key]: commandsOf(p) } })))
-    .catch(() => set((s) => ({ commands: { ...s.commands, [key]: [] } })))
+    .catch(() =>
+      set((s) => {
+        const known = s.commands[key]
+        return { commands: { ...s.commands, [key]: Array.isArray(known) ? known : [] } }
+      }),
+    )
+    .finally(() => askingCommands.delete(key))
 }
 
 let asked = 0

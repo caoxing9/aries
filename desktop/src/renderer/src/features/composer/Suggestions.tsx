@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import { ago, cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
-import { filterCommands, relativeTo, uniqueBy } from '@aries/core/conversation'
+import { filterCommands, relativeTo, type SlashCommand, uniqueBy } from '@aries/core/conversation'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import { beforeCaret, CONVERSATION, insertMentionSpec, triggerOf } from './doc'
 import { hidden, hint } from '@aries/core/slash'
@@ -37,6 +37,28 @@ interface Row {
 
 const ROWS = 8
 const ROW_H = 32
+
+/**
+ * The rows `/query` lists: the agent's commands filtered by what is typed
+ * (those that start with it, then those that contain it) before the list
+ * is cut, so every command and skill can be found however many there are.
+ */
+export function slashRows(commands: SlashCommand[], query: string, provider?: string): Row[] {
+  return filterCommands(commands, query)
+    .filter((c) => !hidden(c.name))
+    .map((c) => {
+      const h = hint(c.name, provider)
+      const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
+      return {
+        id: c.name,
+        label: `/${c.name}`,
+        detail,
+        code: true,
+        pick: { kind: 'slash' as const, insert: `/${c.name} ` },
+      }
+    })
+    .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i)
+}
 
 /** The suggestions for the composer's state; `menu` answers the editor's keys, `apply` an edit. */
 export function useSuggestions(
@@ -77,20 +99,7 @@ export function useSuggestions(
     if (!trigger) return []
     if (trigger.kind === 'slash') {
       if (!Array.isArray(commands)) return []
-      return filterCommands(commands, '')
-        .filter((c) => c.name.toLowerCase().startsWith(trigger.query.toLowerCase()) && !hidden(c.name))
-        .map((c) => {
-          const h = hint(c.name, ctx.provider)
-          const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
-          return {
-            id: c.name,
-            label: `/${c.name}`,
-            detail,
-            code: true,
-            pick: { kind: 'slash' as const, insert: `/${c.name} ` },
-          }
-        })
-        .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i)
+      return slashRows(commands, trigger.query, ctx.provider)
     }
     const q = trigger.query.toLowerCase()
     const found = Object.values(agents)

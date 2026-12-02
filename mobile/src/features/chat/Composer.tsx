@@ -248,10 +248,16 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const running = isRunning(agent)
   const trigger = triggerAt(text, caret)
 
+  // The commands are asked for once each time the list opens, not for
+  // each letter typed after the `/`.
+  const slash = trigger?.kind === 'slash'
   useEffect(() => {
-    if (trigger?.kind === 'slash') loadCommands(key)
-    if (trigger?.kind === 'mention' && cwd) suggestFiles(cwd, trigger.query)
-  }, [trigger?.kind, trigger?.query, key, cwd])
+    if (slash) loadCommands(key)
+  }, [slash, key])
+  const mention = trigger?.kind === 'mention' ? trigger.query : null
+  useEffect(() => {
+    if (mention !== null && cwd) suggestFiles(cwd, mention)
+  }, [mention, cwd])
 
   const picks = useMemo(() => {
     if (trigger?.kind === 'slash' && Array.isArray(commands))
