@@ -32,7 +32,6 @@ import {
   useCanSend,
 } from '@/features/chat/Composer'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
-import { MicButton, stopDictation } from '@/features/chat/Dictation'
 import { RecentPhoto } from '@/features/chat/RecentPhoto'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
@@ -109,7 +108,6 @@ export function Draft({
 
   const send = async () => {
     if (!canSend) return
-    stopDictation()
     setBusy(true)
     rememberChoice(choice)
     const first = firstMessage(NEW_DRAFT, contextKey)
@@ -207,7 +205,6 @@ export function Draft({
                     router.push('/new-options')
                   }}
                 />
-                <MicButton chatKey={NEW_DRAFT} />
                 <SendButton onPress={send} enabled={canSend} busy={busy} />
               </>
             }

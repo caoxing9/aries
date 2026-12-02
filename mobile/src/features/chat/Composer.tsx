@@ -1,8 +1,7 @@
 // The message box at a conversation's foot: what is typed with what it
 // carries (pictures, files, `@` paths) as chips in the text, as the Mac's
 // composer has them; `/` commands and `@` paths as they are typed, the agent's model,
-// how a message goes while the agent works, and send / stop. Over it, the
-// messages queued for the turn's end.
+// and send / stop. Over it, the messages queued for the turn's end.
 
 import { MenuView } from '@react-native-menu/menu'
 import * as DocumentPicker from 'expo-document-picker'
@@ -13,7 +12,6 @@ import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
-import Svg, { Circle } from 'react-native-svg'
 import { applyPick, filterCommands, relativeTo, triggerAt } from '@aries/core/conversation'
 import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
@@ -23,9 +21,8 @@ import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
 import { session, useApp } from '@/lib/app'
-import { isZh, t, tf } from '@/lib/i18n'
+import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { useColors } from '@/lib/theme'
 import {
   addFile,
   addImage,
@@ -37,14 +34,12 @@ import {
   removeAttachment,
   removeFromQueue,
   sendFromComposer,
-  type SendBehavior,
   setDraft,
   setSendNextAs,
   steerNow,
   suggestFiles,
   useChat,
 } from './store'
-import { MicButton, stopDictation } from './Dictation'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 
 const NO_LIST: never[] = []
@@ -237,18 +232,6 @@ export function ModelChip({ family, label, onPress }: { family: string; label: s
   )
 }
 
-const BEHAVIOR_ICONS: Record<SendBehavior, string> = {
-  steer: 'arrow.turn.down.right',
-  interrupt: 'stop.circle',
-  queue: 'clock',
-}
-
-const BEHAVIORS: [SendBehavior, string, string][] = [
-  ['steer', 'Steer', 'Into this turn, now'],
-  ['interrupt', 'Interrupt', 'Stop this turn and send'],
-  ['queue', 'Queue', 'After this turn ends'],
-]
-
 async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, providers: readonly Provider[]): Promise<void> {
   switch (cmd.kind) {
     case 'model':
@@ -300,56 +283,6 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
       notify(t('Available in Aries on the desktop'))
       return
   }
-}
-
-function shortTokens(n: number): string {
-  if (isZh() && n >= 10_000) {
-    const w = n / 10_000
-    return `${(w >= 100 ? w.toFixed(0) : w.toFixed(1)).replace(/\.0$/, '')}万`
-  }
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K`
-  return String(n)
-}
-
-function ContextMeter({ agent }: { agent: Agent }) {
-  const colors = useColors()
-  if (!agent.contextUsed || !agent.contextMax) return null
-  const pct = Math.min(100, Math.max(0, (agent.contextUsed / agent.contextMax) * 100))
-  const r = 5.5
-  const c = 2 * Math.PI * r
-  const on = (c * pct) / 100
-  const stroke = pct >= 90 ? colors.destructive : pct >= 80 ? colors.warning : colors['muted-foreground']
-  const textTone = pct >= 90 ? 'text-destructive' : pct >= 80 ? 'text-warning' : 'text-muted-foreground'
-  const label = `${pct.toFixed(0)}%`
-  return (
-    <Pressable
-      accessibilityLabel={tf('{}% context used', pct.toFixed(0))}
-      onPress={() =>
-        notify(
-          `${t('Context')} · ${tf('{}% used', pct.toFixed(0))} (${shortTokens(agent.contextUsed!)} / ${shortTokens(agent.contextMax!)})`,
-        )
-      }
-      className="h-8 shrink-0 flex-row items-center gap-1 rounded-full px-1.5 active:bg-accent"
-    >
-      <Svg width={14} height={14} viewBox="0 0 16 16">
-        <Circle cx={8} cy={8} r={r} fill="none" stroke={stroke} strokeOpacity={0.22} strokeWidth={2.5} />
-        <Circle
-          cx={8}
-          cy={8}
-          r={r}
-          fill="none"
-          stroke={stroke}
-          strokeWidth={2.5}
-          strokeLinecap="round"
-          strokeDasharray={`${on.toFixed(2)} ${c.toFixed(2)}`}
-          rotation={-90}
-          origin="8, 8"
-        />
-      </Svg>
-      <Text className={`font-mono text-[11px] ${textTone}`}>{label}</Text>
-    </Pressable>
-  )
 }
 
 /** The pill's height on one line. */
@@ -470,7 +403,6 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   }, [trigger?.kind, trigger?.query, commands, suggestions, cwd, fam])
 
   const send = () => {
-    stopDictation()
     const attached = useChat.getState().attachments[key] ?? NO_LIST
     const cmd = attached.length ? null : native(messageOf(key), fam)
     if (cmd) {
@@ -482,18 +414,10 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     }
     if (sendFromComposer(agent)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
   }
-  const sendAs = (b: SendBehavior) => {
-    setSendNextAs(b)
-    send()
-  }
   const thinking = thinkingOptions(provider, agent.model).find((o) => o.id === agent.thinkingId)?.label
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
   const canSend = useCanSend(key)
-  // What the agent offers to say next, as on the Mac: the field's placeholder while it is empty and the agent
-  // idle; Use (the Mac's Tab) writes it in the field, to change or send.
-  const suggestion = agent.promptSuggestion
-  const offered = !!suggestion && !canSend && !running
 
   return (
     <View style={{ paddingBottom: bottom }}>
@@ -541,7 +465,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         field={
           <ChipInput
             chatKey={key}
-            placeholder={offered ? suggestion : running ? t('Working · a message waits for this turn') : t('Message')}
+            placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
             minHeight={FIELD}
             maxHeight={160}
             insetX={8}
@@ -551,47 +475,11 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         }
         trailing={
           <>
-            <ContextMeter agent={agent} />
             <ModelChip
               family={fam}
               label={chip}
               onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
             />
-            <MicButton chatKey={key} />
-            {offered && (
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync()
-                  setDraft(key, suggestion, suggestion.length)
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`${t('Use suggestion')}: ${suggestion}`}
-                className="h-7 items-center justify-center rounded-full bg-secondary px-2.5 active:opacity-60"
-              >
-                <Text className="text-[13px] font-medium text-foreground">{t('Use')}</Text>
-              </Pressable>
-            )}
-            {running && canSend && (
-              <MenuView
-                title={t('Send as')}
-                preferredMenuElementOrder="fixed"
-                actions={BEHAVIORS.map(([b, label, detail]) => ({
-                  id: b,
-                  title: t(label),
-                  subtitle: t(detail),
-                  image: BEHAVIOR_ICONS[b],
-                }))}
-                onPressAction={({ nativeEvent }) => sendAs(nativeEvent.event as SendBehavior)}
-              >
-                <View
-                  accessibilityRole="button"
-                  accessibilityLabel={t('Send as')}
-                  className="size-8 items-center justify-center rounded-full"
-                >
-                  <Icon sf="chevron.up.chevron.down" md="unfold-more" size={12} color="muted-foreground" />
-                </View>
-              </MenuView>
-            )}
             {running && !canSend ? (
               <Pressable
                 onPress={() => session()?.stopAgent(agent.id)}
