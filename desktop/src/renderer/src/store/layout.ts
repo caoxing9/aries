@@ -42,9 +42,6 @@ export const EXPLORER_MIN = 240
 /** Below this window width there is no room for the explorer. */
 export const EXPLORER_FITS = 900
 
-/** Ephemeral panels that are not restored across cold launches (no PR is open yet). */
-const EPHEMERAL_PANELS = new Set(['pull-request'])
-
 const initial: Layout = {
   right: null,
   rightWidth: EXPLORER_WIDTH,
@@ -73,11 +70,7 @@ function load(): Layout {
       layout.explorerTabs = [saved.right]
       layout.explorerTab = saved.right
     }
-    const keptTabs = layout.explorerTabs.filter((id) => !EPHEMERAL_PANELS.has(id))
-    const keptTab =
-      layout.explorerTab && !EPHEMERAL_PANELS.has(layout.explorerTab) ? layout.explorerTab : (keptTabs[0] ?? null)
-    const cleaned = { ...layout, explorerTabs: keptTabs, explorerTab: keptTab }
-    return { ...cleaned, right: derive(cleaned) }
+    return { ...layout, right: derive(layout) }
   } catch {
     return initial
   }
