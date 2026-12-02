@@ -1,0 +1,93 @@
+diff --git a/node_modules/react-native-enriched-markdown/ios/renderer/CodeRenderer.m b/node_modules/react-native-enriched-markdown/ios/renderer/CodeRenderer.m
+index d0a9b3a..1dd8e87 100644
+--- a/node_modules/react-native-enriched-markdown/ios/renderer/CodeRenderer.m
++++ b/node_modules/react-native-enriched-markdown/ios/renderer/CodeRenderer.m
+@@ -8,6 +8,14 @@
+ #import "StyleConfig.h"
+ #import <React/RCTFont.h>
+ 
++static void addCodeKern(NSMutableAttributedString *output, NSUInteger index)
++{
++  CGFloat kern = [[output attribute:NSKernAttributeName atIndex:index effectiveRange:NULL] doubleValue];
++  [output addAttribute:NSKernAttributeName
++                 value:@(kern + kCodeBackgroundPaddingX)
++                 range:NSMakeRange(index, 1)];
++}
++
+ @implementation CodeRenderer
+ 
+ - (void)renderNodeContent:(MarkdownASTNode *)node
+@@ -63,6 +71,13 @@
+     codeAttributes[@"BlockLineHeight"] = @(UIFontLineHeight(blockFont));
+ 
+     [output setAttributes:codeAttributes range:range];
++
++    // Room for the box's side padding (CodeBackground): after the code, and before it unless it starts a line.
++    addCodeKern(output, NSMaxRange(range) - 1);
++    if (range.location > 0 &&
++        ![[NSCharacterSet newlineCharacterSet] characterIsMember:[output.string characterAtIndex:range.location - 1]]) {
++      addCodeKern(output, range.location - 1);
++    }
+   }
+ }
+ 
+diff --git a/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.h b/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.h
+index 17f1982..aac318f 100644
+--- a/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.h
++++ b/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.h
+@@ -6,6 +6,9 @@ NS_ASSUME_NONNULL_BEGIN
+ 
+ extern NSString *const CodeAttributeName;
+ 
++/// Space between inline code and its box's sides; CodeRenderer kerns as much room around the code.
++static const CGFloat kCodeBackgroundPaddingX = 5.0;
++
+ @interface CodeBackground : NSObject
+ 
+ - (instancetype)initWithConfig:(StyleConfig *)config;
+diff --git a/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.m b/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.m
+index 5e5d5bf..91598da 100644
+--- a/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.m
++++ b/node_modules/react-native-enriched-markdown/ios/utils/CodeBackground.m
+@@ -4,7 +4,8 @@
+ 
+ NSString *const CodeAttributeName = @"Code";
+ 
+-static const CGFloat kCodeBackgroundCornerRadius = 2.0;
++static const CGFloat kCodeBackgroundCornerRadius = 5.0;
++static const CGFloat kCodeBackgroundPaddingY = 1.0;
+ static const CGFloat kCodeBackgroundBorderWidth = 0.5;
+ 
+ @implementation CodeBackground {
+@@ -95,10 +96,29 @@ static const CGFloat kCodeBackgroundBorderWidth = 0.5;
+                                                           usedRect.size.width, usedRect.size.height);
+                                  }
+ 
+-                                 // Ensure consistent height and no gaps
+-                                 if (finalRect.size.height < referenceHeight) {
++                                 // As tall as the code's font around its baseline (as CSS paints an inline
++                                 // box), not the whole line: a span that wraps keeps a gap between its lines.
++                                 NSUInteger charIndex = [layoutManager characterIndexForGlyphAtIndex:intersect.location];
++                                 UIFont *font = [layoutManager.textStorage attribute:NSFontAttributeName
++                                                                             atIndex:charIndex
++                                                                      effectiveRange:NULL];
++                                 if (font) {
++                                   CGFloat baseline =
++                                       rect.origin.y + [layoutManager locationForGlyphAtIndex:intersect.location].y;
++                                   finalRect.origin.y = origin.y + baseline - font.ascender - kCodeBackgroundPaddingY;
++                                   finalRect.size.height = font.ascender - font.descender + 2 * kCodeBackgroundPaddingY;
++                                 } else if (finalRect.size.height < referenceHeight) {
+                                    finalRect.size.height = referenceHeight;
+                                  }
++                                 // The side padding: the kern CodeRenderer puts after the code is already in its
++                                 // bounds; before it, the box reaches into the room kerned there (or, at a line's
++                                 // start, into the indent, never past the line).
++                                 if (isFirst) {
++                                   CGFloat right = CGRectGetMaxX(finalRect);
++                                   finalRect.origin.x =
++                                       MAX(finalRect.origin.x - kCodeBackgroundPaddingX, rect.origin.x + origin.x);
++                                   finalRect.size.width = right - finalRect.origin.x;
++                                 }
+ 
+                                  [self drawBackgroundAndBorders:finalRect
+                                                 backgroundColor:backgroundColor
