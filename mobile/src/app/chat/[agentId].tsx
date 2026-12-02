@@ -42,7 +42,7 @@ type Firsts = { newHere?: () => void; pulls?: () => void }
 function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): void {
   const s = session()
   const actions = [
-    ...(firsts.newHere ? [{ label: t('New conversation here'), run: firsts.newHere }] : []),
+    ...(firsts.newHere ? [{ label: t('New conversation'), run: firsts.newHere }] : []),
     ...(firsts.pulls ? [{ label: t('Pull requests'), run: firsts.pulls }] : []),
     ...(others.length
       ? [
@@ -146,7 +146,7 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
       ? [
           {
             type: 'action' as const,
-            label: t('New conversation here'),
+            label: t('New conversation'),
             icon: sf('square.and.pencil'),
             onPress: firsts.newHere,
           },
