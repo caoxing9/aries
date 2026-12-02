@@ -141,7 +141,7 @@ jobs:
       matrix:
         include:
           - shard: core
-            tests: "smoke conversation review terminal pages shell upgrade new-workspace-branch hosts"
+            tests: "smoke conversation review terminal pages shell upgrade new-workspace-branch parity-explorer"
             interop: false
             cache_key: desktop-e2e
             rust_workspaces: "."
@@ -151,7 +151,7 @@ jobs:
             cache_key: desktop-e2e
             rust_workspaces: "."
           - shard: sidebar
-            tests: "sidebar-organize parity-timeline"
+            tests: "sidebar-organize parity-pages-plugins parity-pages-dialogs"
             interop: true
             cache_key: desktop-e2e-interop
             rust_workspaces: |
@@ -159,7 +159,7 @@ jobs:
               desktop/e2e/interop
               relay
           - shard: pages
-            tests: "panes parity-pages parity-pages-automations parity-pages-plugins parity-pages-dialogs parity-explorer"
+            tests: "panes parity-timeline parity-pages parity-pages-automations"
             interop: false
             cache_key: desktop-e2e
             rust_workspaces: "."
@@ -202,6 +202,9 @@ jobs:
       - name: Interop with phones not updated yet, the relay and push
         if: matrix.interop
         run: npm run interop
+      - name: Devices and hosts
+        if: matrix.interop
+        run: node e2e/hosts.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

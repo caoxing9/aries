@@ -112,7 +112,7 @@ for (const lang of langs) {
       await page.keyboard.press('Enter')
       await page.locator('.cm-chip-mention').waitFor()
       const draft = await text()
-      expect(draft.includes('image.png') && draft.includes('notes.md'), `chips inline: ${draft}`)
+      expect(draft.includes(`${L('Image')} 1.png`) && draft.includes('notes.md'), `chips inline: ${draft}`)
       await shot('chips-inline')
       // Backspace takes a chip whole.
       await page.keyboard.press('Backspace')
