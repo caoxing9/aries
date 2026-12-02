@@ -170,9 +170,14 @@ export function Composer({
     return () => {
       unbind()
       unhandle()
-      if (useComposerUi.getState().shown === key) useComposerUi.setState({ shown: null })
+      if (useComposerUi.getState().shown === key) useComposerUi.setState({ shown: null, shownCwd: null })
     }
   }, [key])
+
+  // Where a folder dropped is named from.
+  useEffect(() => {
+    if (useComposerUi.getState().shown === key) useComposerUi.setState({ shownCwd: ctx.cwd ?? null })
+  }, [key, ctx.cwd])
 
   // A change of the draft from elsewhere (the queue taken back, a message given back) replaces the text.
   useEffect(() => {
