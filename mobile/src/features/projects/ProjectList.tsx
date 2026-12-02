@@ -3,8 +3,9 @@
 // project has more than one; a workspace with no conversation yet is a row
 // that starts one, a worktree with none not shown (one left behind). A new
 // conversation picks a workspace to start in: there a workspace's row has
-// its branch or folder, how many agents it has and when it was last active. A project with no workspace yet offers a new
-// conversation in its own folder.
+// its branch or folder, how many agents it has and when it was last active.
+// A project with no workspace yet offers a new conversation in its own
+// folder.
 
 import { useEffect, useMemo } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
