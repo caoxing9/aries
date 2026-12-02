@@ -10,6 +10,7 @@ mod host;
 mod import;
 mod models;
 mod pack;
+mod pictures;
 mod plugin;
 mod projects;
 mod provider;

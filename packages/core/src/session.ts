@@ -8,6 +8,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { ConnState, ServiceClient } from './client'
 import { type Agent, agentOf, agentsOf, type Project, projectOf, type Provider, providerOf, type Workspace, workspaceOf } from './model'
 import { applyLive, type Cursor, type Item, itemOf, pageOf } from './timeline'
+import { messagePictures } from './conversation'
 
 type Json = Record<string, unknown>
 
@@ -520,6 +521,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   return {
     store,
     client,
+    messagePictures: (agentId: string, messageId: string) => messagePictures(client, agentId, messageId),
     start,
     stop: () => client.stop(),
     onServiceEvent,

@@ -85,9 +85,19 @@ fn claude_items(record: &str, sidechain: bool) -> Vec<Value> {
                         .push(json!({"type":"user_message","text":text,"messageId":entry["uuid"],"at":entry["timestamp"]}));
                 }
                 let mut words = Vec::new();
+                let mut pictures = Vec::new();
                 for block in content.as_array().into_iter().flatten() {
                     match block["type"].as_str() {
                         Some("text") => words.extend(block["text"].as_str().and_then(typed)),
+                        Some("image") => {
+                            let extension = match block["source"]["media_type"].as_str().unwrap_or_default() {
+                                "image/jpeg" => "jpg",
+                                "image/gif" => "gif",
+                                "image/webp" => "webp",
+                                _ => "png",
+                            };
+                            pictures.push(format!("image-{}.{extension}", pictures.len() + 1));
+                        }
                         Some("tool_result") => {
                             let id = block["tool_use_id"].as_str().unwrap_or_default();
                             let Some((name, input)) = calls.remove(id) else {
@@ -113,8 +123,18 @@ fn claude_items(record: &str, sidechain: bool) -> Vec<Value> {
                         _ => {}
                     }
                 }
-                if !words.is_empty() {
-                    items.push(json!({"type":"user_message","text":words.join("\n\n"),"messageId":entry["uuid"],"at":entry["timestamp"]}));
+                if !words.is_empty() || !pictures.is_empty() {
+                    // Pictures alone: their names stand for the words (`textToSend`).
+                    let text = if words.is_empty() {
+                        pictures.iter().map(|name| format!("[{name}]")).collect::<Vec<_>>().join(" ")
+                    } else {
+                        words.join("\n\n")
+                    };
+                    let mut said = json!({"type":"user_message","text":text,"messageId":entry["uuid"],"at":entry["timestamp"]});
+                    if !pictures.is_empty() {
+                        said["images"] = json!(pictures);
+                    }
+                    items.push(said);
                 }
             }
             Some("assistant") if entry["message"]["model"] != "<synthetic>" => {
@@ -289,6 +309,34 @@ pub fn claude_subagent(settings: &Value, session: &str, call: &str) -> Option<Ve
         return Some(claude_items(&record, true));
     }
     None
+}
+
+/// The pictures of the message Claude Code recorded under `message`
+/// (its uuid, the id the message was sent with), as `{mimeType, data}`:
+/// for messages whose pictures this service did not keep itself.
+pub fn claude_pictures(settings: &Value, session: &str, message: &str) -> Vec<Value> {
+    let Some(record) = claude_record(settings, session).and_then(|path| fs::read_to_string(path).ok()) else {
+        return Vec::new();
+    };
+    let needle = format!("\"uuid\":\"{message}\"");
+    let Some(entry) = record
+        .lines()
+        .filter(|line| line.contains(&needle))
+        .find_map(|line| serde_json::from_str::<Value>(line).ok())
+    else {
+        return Vec::new();
+    };
+    entry["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "image" && block["source"]["type"] == "base64")
+        .filter_map(|block| {
+            let mime = block["source"]["media_type"].as_str()?;
+            let data = block["source"]["data"].as_str()?;
+            mime.starts_with("image/").then(|| json!({"mimeType":mime,"data":data}))
+        })
+        .collect()
 }
 
 /// Makes a session that is `session` up to, and not with, the message

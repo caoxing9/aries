@@ -72,7 +72,7 @@ function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string; onOpe
   )
 }
 
-function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: string }) {
+function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>; cwd: string; agentId: string }) {
   // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
@@ -85,21 +85,21 @@ function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: st
   const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])
   const whole = sent?.images.length ? sent.images : pictures
   useEffect(() => {
-    if (!sent?.thumbs.length && (named > 0 || item.images?.length)) findPictures(cwd, item.messageId, item.text)
-  }, [sent, named, cwd, item.messageId, item.text, item.images])
-  // The pictures the text names show as chips in it; the rest stay above it.
-  const above = pictures.slice(named)
+    if (!sent?.thumbs.length && (named > 0 || item.images?.length)) findPictures(cwd, agentId, item.messageId, item.text)
+  }, [sent, named, cwd, agentId, item.messageId, item.text, item.images])
+  // The pictures the text names show as chips where it names them; the rest (sent from a phone) as chips after it,
+  // by the names they were sent with.
+  const unnamed = pictures.slice(named)
+  const unnamedNames = unnamed.map((_, i) => item.images?.[named + i] ?? `image-${named + i + 1}.png`)
   let picture = 0
   return (
     <div className="flex flex-col items-end" data-prompt="" data-testid="user-message">
       <div className="flex max-w-[82%] flex-col items-end gap-1.5">
         {notes.length > 0 && <SentNotes notes={notes} />}
-        {above.length > 0 && (
-          <div className="flex flex-wrap justify-end gap-1.5">
-            {above.map((url, i) => (
-              <button key={i} type="button" onClick={() => setShown(whole[named + i] ?? url)} className="overflow-hidden rounded-[14px] border border-border/80">
-                <img src={url} alt="" className="size-[132px] object-cover" />
-              </button>
+        {!body.trim() && unnamed.length > 0 && (
+          <div className="rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px]">
+            {unnamed.map((url, i) => (
+              <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} onOpen={() => setShown(whole[named + i] ?? url)} />
             ))}
           </div>
         )}
@@ -112,6 +112,10 @@ function UserRow({ item, cwd }: { item: Extract<Item, { kind: "user" }>; cwd: st
                 const big = thumb ? (whole[picture - 1] ?? thumb) : undefined
                 return <SentChip key={i} name={p.chip} thumb={thumb} onOpen={() => big && setShown(big)} />
               })}
+              {unnamed.length > 0 && ' '}
+              {unnamed.map((url, i) => (
+                <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} onOpen={() => setShown(whole[named + i] ?? url)} />
+              ))}
               {/* Files sent from here the text does not name: their chips after it. */}
               {sent?.files
                 .filter((name) => !parts.some((p) => 'chip' in p && p.chip === name))
@@ -275,7 +279,7 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, dis
   const last = row.index === items.length - 1
   switch (item.kind) {
     case 'user':
-      return <UserRow item={item} cwd={cwd} />
+      return <UserRow item={item} cwd={cwd} agentId={agentId} />
     case 'assistant': {
       const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
       return (

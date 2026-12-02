@@ -10,7 +10,7 @@ import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated'
-import { type RewindMode, rewindModes } from '@aries/core/conversation'
+import { onlyPictureNames, type RewindMode, rewindModes } from '@aries/core/conversation'
 import { describe, linesOf, made, type Row, shortPath, summarize, targetShown, workChanges } from '@aries/core/fold'
 import type { Agent } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
@@ -20,7 +20,8 @@ import { Image } from 'expo-image'
 import { Markdown } from '@/components/Markdown'
 import { WorkingMark } from '@/components/WorkingMark'
 import { useTextScale } from '@/features/settings/store'
-import { usePictures } from '@/lib/pictures'
+import { useMessagePictures } from './pictures'
+import { PictureViewer } from '@/components/PictureViewer'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { rewind } from './store'
@@ -75,8 +76,11 @@ const REWIND_LABELS: Record<RewindMode, string> = {
 }
 
 function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'user' }>; agent: Agent; onAttach: (text: string) => void }) {
-  const kept = usePictures((s) => (item.messageId ? s.byMessage[item.messageId] : undefined))
-  const pictures = kept ?? item.images ?? []
+  // Kept on this phone when it sent them, else asked of the computer (sent from the Mac or another phone).
+  const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
+  const [shown, setShown] = useState<string | null>(null)
+  // Pictures alone: their names were sent as the words, the pictures say it.
+  const words = pictures.length && onlyPictureNames(item.text, item.images ?? []) ? '' : item.text
   const scale = useTextScale()
   // The system's context menu: the bubble lifts out of the conversation with its actions under it, as Messages does.
   const actions: Record<string, () => void> = {
@@ -90,13 +94,14 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
       {pictures.length > 0 && (
         <View className="max-w-[85%] flex-row flex-wrap justify-end gap-1.5">
           {pictures.map((uri) => (
-            <Pressable key={uri} onPress={() => router.push({ pathname: '/picture', params: { uri } })}>
+            <Pressable key={uri} onPress={() => setShown(uri)} accessibilityRole="imagebutton">
               <Image source={{ uri }} style={{ width: 120, height: 120, borderRadius: 14 }} contentFit="cover" />
             </Pressable>
           ))}
         </View>
       )}
-      {!!item.text.trim() && (
+      <PictureViewer uri={shown} onClose={() => setShown(null)} />
+      {!!words.trim() && (
         <MenuView
           shouldOpenOnLongPress
           style={{ maxWidth: '85%' }}
@@ -109,7 +114,7 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
         >
           <View className="rounded-[18px] bg-bubble px-3.5 py-2.5">
             <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
-              {item.text}
+              {words}
             </Text>
           </View>
         </MenuView>

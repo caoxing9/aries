@@ -10,6 +10,7 @@ export interface TodoLine {
 }
 
 export type Item =
+  /** `images`: the names of the pictures it was sent with; their bytes are asked for (`messagePictures`). */
   | { kind: 'user'; text: string; messageId?: string; at?: string; images?: string[] }
   | { kind: 'assistant'; text: string; at?: string }
   | { kind: 'reasoning'; text: string }
@@ -88,8 +89,11 @@ export function itemOf(v: unknown): Item | null {
   if (!v || typeof v !== 'object') return null
   const text = str(v, 'text') ?? ''
   switch (str(v, 'type')) {
-    case 'user_message':
-      return { kind: 'user', text, messageId: str(v, 'messageId'), at: str(v, 'at') }
+    case 'user_message': {
+      const raw = (v as { images?: unknown }).images
+      const images = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : []
+      return { kind: 'user', text, messageId: str(v, 'messageId'), at: str(v, 'at'), ...(images.length ? { images } : {}) }
+    }
     case 'assistant_message': {
       const session = runningElsewhere(text)
       if (session)

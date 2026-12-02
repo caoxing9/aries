@@ -8,6 +8,17 @@ const live = (rows: unknown[]): Item[] =>
   }, [])
 
 describe('itemOf', () => {
+  it("reads a message's picture names", () => {
+    expect(itemOf({ type: 'user_message', text: 'look', messageId: 'm1', images: ['a.png', 3, 'b.jpg'] })).toEqual({
+      kind: 'user',
+      text: 'look',
+      messageId: 'm1',
+      at: undefined,
+      images: ['a.png', 'b.jpg'],
+    })
+    expect(itemOf({ type: 'user_message', text: 'hi' })).not.toHaveProperty('images')
+  })
+
   it('reads a tool call with its summary and error', () => {
     const item = itemOf({
       type: 'tool_call',
