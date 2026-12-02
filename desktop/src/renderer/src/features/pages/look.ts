@@ -142,8 +142,11 @@ export function themeCss(theme: ColorTheme): { css: string; scheme: 'light' | 'd
   }
 }
 
-/** The conversation's column, its rail's gutter included (`.rail-gutter`). */
-const WIDTHS = { standard: '868px', wide: '1128px', full: '100%' } as const
+/**
+ * The conversation's column, its rail's gutter included (`.rail-gutter`):
+ * wide is a share of the window, never narrower than standard.
+ */
+const WIDTHS = { standard: '868px', wide: 'max(868px, 80%)', full: '100%' } as const
 
 function styleElement(id: string): HTMLStyleElement {
   let el = document.getElementById(id) as HTMLStyleElement | null
