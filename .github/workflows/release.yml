@@ -31,10 +31,12 @@ jobs:
   # the build, not the publishing (`release`, a minute): a release half
   # uploaded would be the latest one with files missing.
   #
-  # On macos-15, not macos-26: the newest image has few machines, and a
-  # release waited up to ten minutes for one. Nothing here needs the macOS
-  # 26 SDK (Electron brings its own runtime, the app runs from macOS 14,
-  # the icon is an .icns). The iPhone app (ios.yml) stays on macos-26.
+  # On macos-15, not macos-26, as every Mac job here: the newest image has
+  # few machines, and a release waited up to ten minutes for one. macos-15
+  # has Xcode 26 too (the step below picks the newest), and nothing needs
+  # macOS 26 itself: a build here was the same as one there (minimum
+  # system, architectures, signing, notarization; only the SDK's patch
+  # version differs).
   macos:
     runs-on: macos-15
     timeout-minutes: 90
