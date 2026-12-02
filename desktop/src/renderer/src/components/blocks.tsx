@@ -215,8 +215,9 @@ export const SearchField = forwardRef<
   )
 })
 
+/** Loading: Aries's mark, cast small, in the accent (a colour in `className` overrides it). */
 export function Spinner({ className }: { className?: string }) {
-  return <UISpinner className={cn('text-muted-foreground', className)} />
+  return <UISpinner className={cn('size-5', className)} />
 }
 
 /** Rows standing in for what is loading. */

@@ -1,5 +1,5 @@
-// Aries's mark made small, for an agent at work (the live line under a
-// running conversation), as the Mac app's: the ring of runes turning, the
+// Aries's mark made small, for waiting, as the Mac app's: an agent at work
+// (the live line, a running conversation's row) and whatever loads: the ring of runes turning, the
 // star cast in its one stroke, held, let go, again; in the accent. Still
 // when the system asks for less motion. Paths: @aries/core/mark.
 

@@ -11,6 +11,7 @@ import { usePanes } from '../tabs/store'
 import { ConfirmDialog } from './ConfirmDialog'
 import { downloadFile, fileOp, loadDir, openFile, select, toggleDir, useFiles } from './files'
 import { type Entry, flatten, nameProblem, parentOf, ROOT, type Row } from './paths'
+import { WorkingMark } from '@/features/shell/Mark'
 
 const EMPTY: string[] = []
 
@@ -206,7 +207,7 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
                 </div>
               ) : (
                 <div className="flex h-full items-center justify-center pb-12">
-                  <span className="size-7 animate-spin rounded-full border-[2.5px] border-muted-foreground/25 border-t-muted-foreground" />
+                  <WorkingMark className="size-7" label="Loading" />
                 </div>
               )
             ) : (

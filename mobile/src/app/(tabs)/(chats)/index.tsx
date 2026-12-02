@@ -3,7 +3,7 @@
 
 import { router, Stack } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { ActivityIndicator, Pressable, SectionList, Text, View } from 'react-native'
+import { Pressable, SectionList, Text, View } from 'react-native'
 import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
@@ -14,6 +14,7 @@ import { SwipeRow } from '@/components/SwipeRow'
 import { archiveWithUndo } from '@/features/chat/store'
 import { NewConversationButton } from '@/features/projects/NewButton'
 import { t, useZh } from '@/lib/i18n'
+import { WorkingMark } from '@/components/WorkingMark'
 
 export default function Chats() {
   const zh = useZh()
@@ -74,7 +75,7 @@ export default function Chats() {
           <View className="items-center gap-3 px-8 pt-20">
             {conn.status !== 'open' || !loaded ? (
               <>
-                <ActivityIndicator />
+                <WorkingMark size={24} />
                 <Text className="text-center text-sm text-muted-foreground">{conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}</Text>
               </>
             ) : (

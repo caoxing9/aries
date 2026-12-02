@@ -6,7 +6,7 @@
 // conversation in its own folder.
 
 import { useEffect, useMemo } from 'react'
-import { ActivityIndicator, Pressable, SectionList, Text, View } from 'react-native'
+import { Pressable, SectionList, Text, View } from 'react-native'
 import type { Project, Workspace } from '@aries/core/model'
 import { agentsOfWorkspace } from '@aries/core/session'
 import { type RowStatus, workspaceStatus } from '@aries/core/sidebar'
@@ -15,6 +15,7 @@ import { Icon } from '@/components/Icon'
 import { useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { loadFolded, projectGroups, toggleFolded, useFolded } from './store'
+import { WorkingMark } from '@/components/WorkingMark'
 
 type Item = { kind: 'workspace'; workspace: Workspace } | { kind: 'start'; project: Project }
 
@@ -96,7 +97,7 @@ export function ProjectList({
         <View className="items-center gap-3 px-8 pt-20">
           {conn.status !== 'open' || !loaded ? (
             <>
-              <ActivityIndicator />
+              <WorkingMark size={24} />
               <Text className="text-center text-sm text-muted-foreground">{conn.status === 'closed' ? t("Can't reach the computer · retrying") : t('Connecting…')}</Text>
             </>
           ) : (

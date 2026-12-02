@@ -13,6 +13,7 @@ import { notify } from '@/lib/notice'
 import { t, tf, useZh } from '@/lib/i18n'
 import { SearchField } from '@/features/projects/SearchField'
 import { findFolders, hostHome, listFolders, parentOf } from '@/features/projects/store'
+import { WorkingMark } from '@/components/WorkingMark'
 
 export default function AddProject() {
   useZh()
@@ -115,7 +116,7 @@ export default function AddProject() {
             <Text className="px-8 pt-6 text-sm text-destructive">{error}</Text>
           ) : list === null ? (
             <View className="items-center pt-12">
-              <ActivityIndicator />
+              <WorkingMark size={24} />
             </View>
           ) : (
             <Text className="px-8 pt-6 text-center text-sm text-muted-foreground">{searching ? t('No matching folders') : t('No folders here')}</Text>

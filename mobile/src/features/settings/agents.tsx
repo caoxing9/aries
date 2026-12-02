@@ -4,13 +4,14 @@
 // models. As the Mac app's `SettingsAgents.tsx` shows them.
 
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Pressable, Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 import { type Provider, providerAvailable } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { type Diagnostic, methodLabel, parseDiagnostic } from './diagnostic'
 import { Dot } from './ui'
+import { WorkingMark } from '@/components/WorkingMark'
 
 type Standing = 'off' | 'checking' | 'ready' | 'authenticated' | 'unchecked' | 'uncheckedCreds' | 'unauthenticated' | 'signedOut' | 'missing'
 
@@ -92,7 +93,7 @@ export function AgentsCard() {
     <View className="mx-4 mb-6 overflow-hidden rounded-xl bg-card">
       {providers.length === 0 && (
         <View className="h-[96px] items-center justify-center">
-          <ActivityIndicator />
+          <WorkingMark size={24} />
         </View>
       )}
       {providers.map((p, i) => {

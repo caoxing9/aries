@@ -6,6 +6,7 @@
 
 import { useId } from 'react'
 import * as small from '@aries/core/mark'
+import { cn } from '@/lib/utils'
 
 const C = 512
 const pol = (r: number, deg: number): [number, number] => {
@@ -86,19 +87,23 @@ export function Mark({ size = 72, animate = false }: { size?: number; animate?: 
 }
 
 /**
- * The mark made small, for an agent at work (the live line under a running
- * conversation): the ring of runes turning, the star cast in its one stroke,
- * held, let go, again; in the accent, with a faint glow. Still where motion is
- * reduced. Its paths are `@aries/core/mark`'s, as the phone's.
+ * The mark made small, for waiting: an agent at work (the live line under a
+ * running conversation) and whatever the app loads. The ring of runes turns,
+ * the star is cast in its one stroke, held, let go, again; in the accent
+ * unless `className` gives a colour, sized by `className` (16px by default),
+ * with a faint glow. Still where motion is reduced. Its paths are
+ * `@aries/core/mark`'s, as the phone's.
  */
-export function WorkingMark({ size = 16 }: { size?: number }) {
+export function WorkingMark({ className, label }: { className?: string; label?: string }) {
   return (
     <svg
       viewBox={`0 0 ${small.MARK_VIEW} ${small.MARK_VIEW}`}
-      className="mark-working shrink-0 text-primary"
-      style={{ width: size, height: size, ['--star' as string]: small.STAR_LENGTH }}
+      className={cn('mark-working size-4 shrink-0 text-primary', className)}
+      style={{ ['--star' as string]: small.STAR_LENGTH }}
       data-testid="working-mark"
-      aria-hidden
+      role={label ? 'status' : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
     >
       <g fill="none" stroke="currentColor" strokeLinejoin="round" strokeLinecap="round">
         <circle className="mark-working-ring" cx={small.MARK_VIEW / 2} cy={small.MARK_VIEW / 2} r={small.RING_R} strokeWidth={small.RING_WIDTH} strokeDasharray={small.RING_DASH} />

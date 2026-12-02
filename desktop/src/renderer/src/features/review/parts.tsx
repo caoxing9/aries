@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { WorkingMark } from '../shell/Mark'
 
 /** `+12 −3` in the code font, green and red. */
 export function Stat({ additions, deletions, className }: { additions: number; deletions: number; className?: string }) {
@@ -27,12 +28,7 @@ export function EmptyState({ icon, title, detail, children }: { icon: ReactNode;
 
 /** A page still loading: a spinner where its content will be. */
 export function Spinner({ className }: { className?: string }) {
-  return (
-    <span
-      role="status"
-      className={cn('size-7 animate-spin rounded-full border-[2.5px] border-muted-foreground/25 border-t-muted-foreground', className)}
-    />
-  )
+  return <WorkingMark className={cn('size-7', className)} label="Loading" />
 }
 
 /** Two choices side by side, the one picked raised. */

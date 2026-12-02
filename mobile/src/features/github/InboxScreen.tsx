@@ -4,7 +4,7 @@
 
 import { router, Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useMemo } from 'react'
-import { ActivityIndicator, Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
+import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { t, useZh } from '@/lib/i18n'
@@ -12,6 +12,7 @@ import { HeaderButton } from '@/features/changes/parts'
 import { byRepository, INBOX_MAX, type InboxItem, inboxOf, localOf } from './model'
 import { Chip, Message, Segmented, stateMark } from './parts'
 import { inboxKey, inboxLimit, inboxLoadMore, inboxOpened, refreshInbox, setInboxFilter, useGitHub } from './store'
+import { WorkingMark } from '@/components/WorkingMark'
 
 type Pick = 'open' | 'draft' | 'merged' | 'closed'
 
@@ -51,7 +52,7 @@ export default function InboxScreen() {
       <Stack.Screen
         options={{
           title: t('Pull requests'),
-          headerRight: () => (loading ? <ActivityIndicator /> : <HeaderButton sf="arrow.clockwise" md="refresh" label={t('Refresh')} onPress={refreshInbox} />),
+          headerRight: () => (loading ? <WorkingMark size={24} /> : <HeaderButton sf="arrow.clockwise" md="refresh" label={t('Refresh')} onPress={refreshInbox} />),
         }}
       />
       <SectionList
@@ -103,7 +104,7 @@ export default function InboxScreen() {
           !answer ? (
             loading ? (
               <View className="items-center gap-3 pt-20">
-                <ActivityIndicator />
+                <WorkingMark size={24} />
                 <Text className="text-sm text-muted-foreground">{t('Loading pull requests…')}</Text>
               </View>
             ) : (

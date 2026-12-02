@@ -29,6 +29,7 @@ import {
   windowLength,
 } from './report'
 import { limitKey, providerName, spendReset, useUsage } from './store'
+import { WorkingMark } from '@/components/WorkingMark'
 
 export function SectionTitle({ title, trailing }: { title: string; trailing?: React.ReactNode }) {
   return (
@@ -170,7 +171,7 @@ export function HistorySection() {
   const stats = report?.[range]
   return (
     <View className="mb-8 gap-3">
-      <SectionTitle title={t("The computer's sessions")} trailing={reading && report ? <ActivityIndicator size="small" /> : undefined} />
+      <SectionTitle title={t("The computer's sessions")} trailing={reading && report ? <WorkingMark size={16} /> : undefined} />
       <View className="mx-4">
         <Segmented<Range>
           value={range}
@@ -353,7 +354,7 @@ export function LimitsSection() {
   const list = limits && agents.length ? limits.filter((u) => agents.some((a) => a.id === u.id && a.enabled)) : limits
   return (
     <View className="mb-8 gap-3">
-      <SectionTitle title={t('Plan limits')} trailing={loading && list ? <ActivityIndicator size="small" /> : undefined} />
+      <SectionTitle title={t('Plan limits')} trailing={loading && list ? <WorkingMark size={16} /> : undefined} />
       {!list && <Placeholder height={140} />}
       {list && list.length === 0 && <Muted>{error ?? t('No usage reported by your providers')}</Muted>}
       {list?.map((u) => (

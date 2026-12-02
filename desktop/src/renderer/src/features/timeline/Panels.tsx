@@ -44,6 +44,7 @@ import {
 } from './store'
 import { Markdown } from './Markdown'
 import { extOf, fileUrl } from '@aries/core/text'
+import { WorkingMark } from '@/features/shell/Mark'
 
 /** An empty panel's message, centred: a glyph on a soft disc, a title and a line under it. */
 export function EmptyState({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {
@@ -364,7 +365,7 @@ export function ArtifactsPanel() {
       )}
       {!all ? (
         <div className="flex justify-center py-8">
-          <RotateCw className="size-5 animate-spin text-muted-foreground" />
+          <WorkingMark className="size-5" />
         </div>
       ) : list.length === 0 ? (
         <EmptyState
@@ -440,7 +441,7 @@ function TextShown({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 
   if (text === null)
     return (
       <div className="flex size-full items-center justify-center">
-        <RotateCw className="size-5 animate-spin text-muted-foreground" />
+        <WorkingMark className="size-5" />
       </div>
     )
   return (

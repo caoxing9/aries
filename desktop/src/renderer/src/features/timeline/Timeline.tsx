@@ -1,4 +1,4 @@
-import { ChevronDown, CircleAlert, Copy, File, ImageIcon, LoaderCircle, RotateCw } from 'lucide-react'
+import { ChevronDown, CircleAlert, Copy, File, ImageIcon, RotateCw } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
@@ -18,6 +18,7 @@ import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store
 import { CONTEXT_MARK, gist, quotePieces, retryWords, splitNotes } from '@aries/core/text'
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
+import { WorkingMark } from '@/features/shell/Mark'
 
 /** The pictures' and files' names in a sent message, `[name.png]`, where their chips stood. */
 export function segments(text: string): ({ text: string } | { chip: string })[] {
@@ -423,12 +424,12 @@ export function Timeline({
     <div ref={scroller} onScroll={onScroll} className="timeline scroll-thin relative flex-1 overflow-y-auto" data-testid="timeline">
       {timeline?.loadingOlder && (
         <div className="sticky top-2 z-10 flex h-0 justify-center">
-          <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
+          <WorkingMark className="size-5" />
         </div>
       )}
       {loading && (
         <div className="flex h-full items-center justify-center pb-24">
-          <LoaderCircle className="size-6 animate-spin text-muted-foreground" />
+          <WorkingMark className="size-6" />
         </div>
       )}
       {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}

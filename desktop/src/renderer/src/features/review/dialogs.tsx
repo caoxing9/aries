@@ -1,7 +1,7 @@
 // Git's dialogs: the commit message, and the branch to switch to. One
 // at a time, opened through `openDialog` (the palette's commands).
 
-import { GitBranch, GitCommitHorizontal, Loader2 } from 'lucide-react'
+import { GitBranch, GitCommitHorizontal } from 'lucide-react'
 import { type FormEvent, type KeyboardEvent, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { t } from '@/i18n'
 import { openDialog, runGit, searchBranches, useReview } from './store'
+import { WorkingMark } from '@/features/shell/Mark'
 
 function Sheet({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -103,7 +104,7 @@ function BranchDialog({ cwd }: { cwd: string }) {
           <div className="px-2 py-2 text-[12px] text-destructive">{error}</div>
         ) : !list ? (
           <div className="flex justify-center py-3">
-            <Loader2 className="size-4 animate-spin text-muted-foreground" />
+            <WorkingMark className="size-4" />
           </div>
         ) : (
           list.map((b) => (

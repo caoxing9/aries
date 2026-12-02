@@ -2,7 +2,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { ChevronDown, CircleAlert, LoaderCircle, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
+import { ChevronDown, CircleAlert, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
 import { t } from '@/i18n'
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
@@ -22,6 +22,7 @@ import {
   watchTerminals,
 } from './terminals'
 import { darkQuery, terminalTheme } from './xtermTheme'
+import { WorkingMark } from '@/features/shell/Mark'
 
 /** Typing goes somewhere else already (the message box): the terminal does not take it. */
 function typingElsewhere(host: HTMLElement): boolean {
@@ -185,7 +186,7 @@ function Empty({ workspace, error }: { workspace: Workspace; error?: string }) {
         </EmptyDescription>
       </EmptyHeader>
       <Button size="sm" variant="outline" disabled={creating} onClick={() => void createTerminal(workspace)}>
-        {creating ? <LoaderCircle className="animate-spin" /> : error ? <RefreshCw /> : <Plus />}
+        {creating ? <WorkingMark /> : error ? <RefreshCw /> : <Plus />}
         {error ? t('Try again') : t('New terminal')}
       </Button>
     </UIEmpty>
@@ -237,7 +238,7 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
           disabled={creating}
           onClick={() => void createTerminal(workspace)}
         >
-          {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
+          {creating ? <WorkingMark className="size-4" /> : <Plus className="size-4" />}
         </Button>
         <div className="flex-1" />
         <Button
@@ -254,13 +255,13 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
       <div className="relative min-h-0 flex-1">
         {list === undefined ? (
           <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
-            <LoaderCircle className="size-3.5 animate-spin" />
+            <WorkingMark className="size-3.5" />
             {t('Loading terminals…')}
           </div>
         ) : list.length === 0 ? (
           creating ? (
             <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
-              <LoaderCircle className="size-3.5 animate-spin" />
+              <WorkingMark className="size-3.5" />
               {t('Starting a shell…')}
             </div>
           ) : (

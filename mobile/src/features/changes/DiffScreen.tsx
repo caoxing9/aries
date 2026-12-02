@@ -3,13 +3,14 @@
 
 import { Stack } from 'expo-router'
 import { useMemo } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { splitPath } from './diff'
 import { DiffView } from './DiffView'
 import { Note, TwoLineTitle } from './parts'
 import { useWorkspaceChanges } from './store'
+import { WorkingMark } from '@/components/WorkingMark'
 
 export default function DiffScreen({ workspaceId, path }: { workspaceId: string; path: string }) {
   useZh()
@@ -23,7 +24,7 @@ export default function DiffScreen({ workspaceId, path }: { workspaceId: string;
       <Stack.Screen options={{ title: name, headerTitle: () => <TwoLineTitle title={name} subtitle={dir} /> }} />
       {!changes.loaded && !changes.error ? (
         <View className="flex-1 items-center justify-center">
-          <ActivityIndicator />
+          <WorkingMark size={24} />
         </View>
       ) : changes.error && !file ? (
         <Note icon={{ sf: 'exclamationmark.circle', md: 'error-outline' }} text={changes.error} tone="destructive" />
