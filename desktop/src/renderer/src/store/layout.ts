@@ -33,13 +33,12 @@ interface Layout {
 
 const KEY = 'aries.layout'
 
-/** The sidebar's and the explorer's widths: the default, the least and the most. */
+/** The sidebar's and the explorer's widths: the default, the least and the most (the explorer's most is what the conversation's least leaves). */
 export const SIDEBAR_WIDTH = 272
 export const SIDEBAR_MIN = 220
 export const SIDEBAR_MAX = 480
 export const EXPLORER_WIDTH = 300
 export const EXPLORER_MIN = 240
-export const EXPLORER_MAX = 640
 /** Below this window width there is no room for the explorer. */
 export const EXPLORER_FITS = 900
 
