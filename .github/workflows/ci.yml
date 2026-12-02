@@ -18,8 +18,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 # On every pull request: the Mac app (desktop/, Electron) — its checks,
-# unit tests, build and e2e; the phone app (mobile/, Expo) — its type check
-# and its JavaScript bundled for iOS and Android; what both share
+# unit tests, build and e2e; the phone app (mobile/, Expo) — its type check,
+# unit tests and its JavaScript bundled for iOS and Android; what both share
 # (packages/); the service's Rust tests; the relay's build. Packaging is the
 # release's work, after a merge: here the Mac's package job runs only when
 # the workflow is started by hand, and Android's is the Android workflow's.
@@ -64,6 +64,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci -w aries-mobile
       - run: npm run typecheck
+      - run: npm test
       # The JavaScript as a build bundles it, for both: a module that does
       # not resolve, or a route that breaks, fails here.
       - run: npx expo export --platform ios --platform android --output-dir "$RUNNER_TEMP/export"
