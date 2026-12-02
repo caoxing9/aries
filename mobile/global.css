@@ -1,7 +1,8 @@
 @import 'tailwindcss';
 @import 'uniwind';
 
-/* Aries's Ivory & Clay, as the Mac app has it (desktop/src/renderer/src/styles.css). */
+/* Aries's Ivory & Clay, as the Mac app has it (desktop/src/renderer/src/styles.css), but for `faint`: a
+   phone's small grey text (times, tool steps, placeholders) at 4:1 or more against its cards, not 3:1. */
 @layer theme {
   :root {
     @variant light {
@@ -14,7 +15,7 @@
       --color-secondary: #f0eee6;
       --color-muted: #f0eee6;
       --color-muted-foreground: #6b6960;
-      --color-faint: #9c998e;
+      --color-faint: #7d7a71;
       --color-accent: #e8e6dc;
       --color-destructive: #b53333;
       --color-border: #e6e3d9;
@@ -33,7 +34,7 @@
       --color-secondary: #30302e;
       --color-muted: #30302e;
       --color-muted-foreground: #a6a39a;
-      --color-faint: #78766e;
+      --color-faint: #918e85;
       --color-accent: #3a3a37;
       --color-destructive: #e5675a;
       --color-border: #3a3936;

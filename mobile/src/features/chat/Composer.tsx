@@ -3,6 +3,7 @@
 // how a message goes while the agent works, and send / stop. Over it, the
 // messages queued for the turn's end.
 
+import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
@@ -19,7 +20,6 @@ import { Icon } from '@/components/Icon'
 import { session, useApp } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { choose } from './Rows'
 import {
   addFile,
   addImage,
@@ -140,21 +140,34 @@ function Queue({ agent }: { agent: Agent }) {
   )
 }
 
-/** "+": a picture from the library or the camera, files, or what is on the clipboard, into composer `chatKey`. */
+/** "+": a picture from the library or the camera, files, or what is on the clipboard, into composer `chatKey` (the system's menu, from the button). */
 export function AttachButton({ chatKey, onText }: { chatKey: string; onText: (text: string) => void }) {
-  const plus = () =>
-    choose(undefined, [
-      { label: t('Photo Library'), run: () => void pickImages(chatKey, false) },
-      { label: t('Take Photo'), run: () => void pickImages(chatKey, true) },
-      { label: t('Choose Files'), run: () => void pickFiles(chatKey) },
-      { label: t('Paste'), run: () => void paste(chatKey, onText) },
-    ])
+  const run: Record<string, () => void> = {
+    library: () => void pickImages(chatKey, false),
+    camera: () => void pickImages(chatKey, true),
+    files: () => void pickFiles(chatKey),
+    paste: () => void paste(chatKey, onText),
+  }
   return (
-    <Pressable onPress={plus} hitSlop={6} accessibilityLabel={t('Attach')} className="size-8 items-center justify-center rounded-full active:bg-accent">
-      <Icon sf="plus" md="add" size={18} color="muted-foreground" />
-    </Pressable>
+    <MenuView
+      preferredMenuElementOrder="fixed"
+      actions={[
+        { id: 'library', title: t('Photo Library'), image: 'photo.on.rectangle' },
+        { id: 'camera', title: t('Take Photo'), image: 'camera' },
+        { id: 'files', title: t('Choose Files'), image: 'folder' },
+        { id: 'paste', title: t('Paste'), image: 'doc.on.clipboard' },
+      ]}
+      onPressAction={({ nativeEvent }) => run[nativeEvent.event]?.()}
+      onOpenMenu={() => void Haptics.selectionAsync()}
+    >
+      <View accessibilityRole="button" accessibilityLabel={t('Attach')} className="size-8 items-center justify-center rounded-full">
+        <Icon sf="plus" md="add" size={18} color="muted-foreground" />
+      </View>
+    </MenuView>
   )
 }
+
+const BEHAVIOR_ICONS: Record<SendBehavior, string> = { steer: 'arrow.turn.down.right', interrupt: 'stop.circle', queue: 'clock' }
 
 const BEHAVIORS: [SendBehavior, string, string][] = [
   ['steer', 'Steer', 'Into this turn, now'],
@@ -190,18 +203,10 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const send = () => {
     if (sendFromComposer(agent, text)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
   }
-  const sendAs = () =>
-    choose(
-      t('Send as'),
-      BEHAVIORS.map(([b, label, detail]) => ({
-        label: `${t(label)} · ${t(detail)}`,
-        run: () => {
-          setSendNextAs(b)
-          send()
-        },
-      })),
-    )
-
+  const sendAs = (b: SendBehavior) => {
+    setSendNextAs(b)
+    send()
+  }
   const thinking = thinkingOptions(provider, agent.model).find((o) => o.id === agent.thinkingId)?.label
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
@@ -259,9 +264,17 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
           </Pressable>
           <View className="flex-1" />
           {running && canSend && (
-            <Pressable onPress={sendAs} className="h-8 items-center justify-center rounded-full px-2 active:bg-accent">
-              <Text className="text-xs text-muted-foreground">{t('Send as')}</Text>
-            </Pressable>
+            <MenuView
+              title={t('Send as')}
+              preferredMenuElementOrder="fixed"
+              actions={BEHAVIORS.map(([b, label, detail]) => ({ id: b, title: t(label), subtitle: t(detail), image: BEHAVIOR_ICONS[b] }))}
+              onPressAction={({ nativeEvent }) => sendAs(nativeEvent.event as SendBehavior)}
+            >
+              <View className="h-8 flex-row items-center justify-center gap-1 rounded-full px-2">
+                <Text className="text-xs text-muted-foreground">{t('Send as')}</Text>
+                <Icon sf="chevron.up.chevron.down" md="unfold-more" size={10} color="muted-foreground" />
+              </View>
+            </MenuView>
           )}
           {running && !canSend ? (
             <Pressable onPress={() => session()?.stopAgent(agent.id)} className="size-8 items-center justify-center rounded-full bg-foreground active:opacity-70">

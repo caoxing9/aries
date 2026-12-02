@@ -3,10 +3,11 @@
 // pending permission and the composer; its header's menu for the rest
 // (switch agent, files, fork, rename, pin, sub-agents, stop, archive).
 
+import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react-native'
-import { KeyboardStickyView } from 'react-native-keyboard-controller'
+import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { foldAs, rowKey } from '@aries/core/fold'
@@ -15,12 +16,13 @@ import { agentsOfWorkspace } from '@aries/core/session'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
+import { ToLatest } from '@/features/chat/ToLatest'
 import { useToolDisplay } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
-import { fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
+import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useCSSVariable } from 'uniwind'
@@ -74,12 +76,81 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
       label: t('Archive agent'),
       destructive: true,
       run: () =>
-        void s?.archiveAgent(agent.id).then((ok) => {
+        void archiveWithUndo(agent.id).then((ok) => {
           if (ok) router.back()
         }),
     },
   ]
   choose(conversationTitle(agent), actions)
+}
+
+type MenuItem = { type: 'action'; label: string; icon?: { type: 'sfSymbol'; name: SFSymbol }; destructive?: boolean; state?: 'on' | 'off'; onPress: () => void }
+type SubMenu = { type: 'submenu'; label: string; icon?: { type: 'sfSymbol'; name: SFSymbol }; items: MenuItem[]; inline?: boolean }
+const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
+
+/** The same actions as `menu`, as iOS's own pull-down menu from the bar's button: icons, submenus, sections. */
+function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem | SubMenu)[] {
+  const s = session()
+  const go = (id: string) => router.replace({ pathname: '/chat/[agentId]', params: { agentId: id } })
+  const top: (MenuItem | SubMenu)[] = [
+    ...(others.length
+      ? [
+          {
+            type: 'submenu' as const,
+            label: t('Switch agent'),
+            icon: sf('arrow.left.arrow.right'),
+            items: [agent, ...others].map((a) => ({ type: 'action' as const, label: conversationTitle(a), state: a.id === agent.id ? ('on' as const) : ('off' as const), onPress: () => a.id !== agent.id && go(a.id) })),
+          },
+        ]
+      : []),
+    ...(subs.length
+      ? [
+          {
+            type: 'submenu' as const,
+            label: tf('Sub-agents · {}', subs.length),
+            icon: sf('person.2'),
+            items: sortSubagents(subs).map((x) => ({ type: 'action' as const, label: x.title || x.subtitle || x.id, onPress: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: x.id } }) })),
+          },
+        ]
+      : []),
+    ...(agent.workspaceId
+      ? [
+          { type: 'action' as const, label: t('Browse files'), icon: sf('folder'), onPress: () => router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }) },
+          { type: 'action' as const, label: t('New conversation here'), icon: sf('square.and.pencil'), onPress: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }) },
+        ]
+      : []),
+    {
+      type: 'action',
+      label: t('Fork into new agent'),
+      icon: sf('arrow.triangle.branch'),
+      onPress: () =>
+        void fork(agent).then((key) => {
+          if (key && agent.workspaceId) router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+        }),
+    },
+  ]
+  const manage: MenuItem[] = [
+    {
+      type: 'action',
+      label: t('Rename'),
+      icon: sf('pencil'),
+      onPress: () => Alert.prompt(t('Rename'), undefined, (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()), 'plain-text', conversationTitle(agent)),
+    },
+    { type: 'action', label: agent.pinned ? t('Unpin') : t('Pin'), icon: sf(agent.pinned ? 'pin.slash' : 'pin'), onPress: () => s?.pinAgent(agent.id, !agent.pinned) },
+    ...(isRunning(agent) ? [{ type: 'action' as const, label: t('Stop'), icon: sf('stop.circle'), onPress: () => void s?.stopAgent(agent.id) }] : []),
+    {
+      type: 'action',
+      label: t('Archive agent'),
+      icon: sf('archivebox'),
+      destructive: true,
+      onPress: () =>
+        void archiveWithUndo(agent.id).then((ok) => {
+          if (ok) router.back()
+        }),
+    },
+  ]
+  // Sections, as UIKit draws them: an inline submenu is a group with a divider over it.
+  return [...top, { type: 'submenu', label: '', inline: true, items: manage }]
 }
 
 export default function Chat() {
@@ -98,8 +169,17 @@ export default function Chat() {
   const items = timeline?.items ?? NO_ITEMS
   const running = agent ? isRunning(agent) : false
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  const list = useRef<FlatList>(null)
+  // Scrolled back into the conversation (the list is upside down: its start is the latest): a way back down.
+  const [away, setAway] = useState(false)
   const display = useToolDisplay()
   const background = useCSSVariable('--color-background')
+  // The list lifts with the keyboard as the composer does (by the keyboard's height less the home indicator's
+  // room, the sticky view's offset): the last messages stay above the composer, not under it and the keys.
+  const renderScroll = useCallback(
+    (props: React.ComponentProps<typeof KeyboardChatScrollView>) => <KeyboardChatScrollView {...props} inverted offset={insets.bottom} />,
+    [insets.bottom],
+  )
 
   // On screen: its timeline loaded and kept live, its attention cleared, its sub-agents and background work known.
   useFocusEffect(
@@ -150,6 +230,20 @@ export default function Chat() {
               )}
             </View>
           ),
+          // iOS: the bar's own button and pull-down menu (UIKit's, with icons and sections).
+          unstable_headerRightItems: () => [
+            ...(agent.workspaceId
+              ? [
+                  {
+                    type: 'button' as const,
+                    label: t('Changes'),
+                    icon: sf('plusminus'),
+                    onPress: () => router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
+                  },
+                ]
+              : []),
+            { type: 'menu' as const, label: t('More'), icon: sf('ellipsis'), menu: { items: nativeMenu(agent, others, subs) as never } },
+          ],
           headerRight: () => (
             <View className="flex-row items-center gap-1">
               {!!agent.workspaceId && (
@@ -170,7 +264,14 @@ export default function Chat() {
         </View>
       ) : (
         <FlatList
+          ref={list}
           inverted
+          renderScrollComponent={renderScroll}
+          onScroll={(e) => {
+            const far = e.nativeEvent.contentOffset.y > 600
+            if (far !== away) setAway(far)
+          }}
+          scrollEventThrottle={64}
           data={rows}
           keyExtractor={rowKey}
           keyboardDismissMode="interactive"
@@ -185,6 +286,7 @@ export default function Chat() {
         />
       )}
       <KeyboardStickyView offset={{ opened: insets.bottom }}>
+        <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
         {agent.pending[0] && <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />}
         <Composer agent={agent} bottom={insets.bottom + 6} />
       </KeyboardStickyView>

@@ -4,11 +4,11 @@
 
 import * as Application from 'expo-application'
 import Constants from 'expo-constants'
+import { Stack } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Platform, ScrollView, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/text'
-import { LargeHeader } from '@/components/Header'
-import { HostChip } from '@/components/HostChip'
+import { withHostChip } from '@/components/TabStack'
 import { AgentsCard } from '@/features/settings/agents'
 import { type Kept, cacheUsage, clearCache, clearSentPictures, sentPicturesUsage } from '@/features/settings/storage'
 import {
@@ -34,8 +34,8 @@ export default function Settings() {
   useZh()
   return (
     <View className="flex-1 bg-grouped">
-      <ScrollView contentContainerClassName="pb-32">
-        <LargeHeader title={t('Settings')} trailing={<HostChip />} />
+      <Stack.Screen options={{ title: t('Settings'), ...withHostChip() }} />
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="pb-32">
         <View className="pt-2">
           <AppearanceSection />
           <TextSection />

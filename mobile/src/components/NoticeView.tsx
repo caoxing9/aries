@@ -1,25 +1,40 @@
 // The notice of the moment, over the top of the app.
 
-import { Text, View } from 'react-native'
+import * as Haptics from 'expo-haptics'
+import { Pressable, Text, View } from 'react-native'
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useNotice } from '@/lib/notice'
+import { dismiss, useNotice } from '@/lib/notice'
 
 export function NoticeView() {
   const notice = useNotice((s) => s.notice)
   const insets = useSafeAreaInsets()
   if (!notice) return null
   return (
-    <View pointerEvents="none" className="absolute inset-x-0 items-center" style={{ top: insets.top + 6 }}>
+    <View pointerEvents={notice.action ? 'box-none' : 'none'} className="absolute inset-x-0 items-center" style={{ top: insets.top + 6 }}>
       <Animated.View
         key={notice.id}
         entering={FadeInUp.duration(180)}
         exiting={FadeOutUp.duration(160)}
-        className="mx-6 max-w-[420px] rounded-full bg-card px-4 py-2.5 shadow-md"
+        className="mx-6 max-w-[420px] flex-row items-center gap-3 rounded-full border border-border bg-card py-2.5 pr-2 pl-4 shadow-md"
       >
-        <Text className={notice.tone === 'error' ? 'text-sm text-destructive' : 'text-sm text-foreground'} numberOfLines={3}>
+        <Text className={`shrink text-sm ${notice.tone === 'error' ? 'text-destructive' : 'text-foreground'} ${notice.action ? '' : 'pr-2'}`} numberOfLines={3}>
           {notice.message}
         </Text>
+        {notice.action && (
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync()
+              notice.action!.run()
+              dismiss()
+            }}
+            hitSlop={8}
+            accessibilityRole="button"
+            className="rounded-full bg-secondary px-3 py-1 active:opacity-60"
+          >
+            <Text className="text-sm font-semibold text-primary">{notice.action.label}</Text>
+          </Pressable>
+        )}
       </Animated.View>
     </View>
   )

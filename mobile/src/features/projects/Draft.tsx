@@ -8,7 +8,8 @@ import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Keyboard, Pressable, Text, TextInput, View } from 'react-native'
-import { KeyboardStickyView } from 'react-native-keyboard-controller'
+import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
+import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Project, type Provider, providerAvailable, type Workspace } from '@aries/core/model'
 import { defaultsFor, modelLabel, thinkingOptions } from '@aries/core/models'
@@ -21,7 +22,19 @@ import { switchHost, useHosts } from '@/lib/hosts'
 import { t, useZh } from '@/lib/i18n'
 import { createInProject, initialChoice, loadLastChoice, rememberChoice, useLastChoice, useNewDraft } from './store'
 
-export function Draft({ workspace, project, onChangePlace }: { workspace?: Workspace; project?: Project; onChangePlace: () => void }) {
+export function Draft({
+  workspace,
+  project,
+  onChangePlace,
+  onPickWorkspace,
+}: {
+  workspace?: Workspace
+  project?: Project
+  /** The whole list of workspaces, to choose another. */
+  onChangePlace: () => void
+  /** One of the recent workspaces, picked from the row's menu. */
+  onPickWorkspace: (workspaceId: string) => void
+}) {
   // What it carries waits under this key (a fork's conversation among it).
   const key = workspace ? `new:${workspace.id}` : `new:${project?.id ?? ''}`
   const attached = useChat((s) => (s.attachments[key] ?? []).length)
@@ -69,7 +82,8 @@ export function Draft({ workspace, project, onChangePlace }: { workspace?: Works
 
   return (
     <View className="flex-1 bg-background">
-      <Pressable className="flex-1 items-center justify-center gap-3 px-8" onPress={Keyboard.dismiss} accessible={false}>
+      <Pressable className="flex-1 items-center justify-center px-8" onPress={Keyboard.dismiss} accessible={false}>
+        <Hero>
         <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
           {workspace?.branch ? <Icon sf="arrow.triangle.branch" md="call-split" size={26} color="primary" /> : <Icon sf="folder" md="folder" size={26} color="primary" />}
         </View>
@@ -81,11 +95,12 @@ export function Draft({ workspace, project, onChangePlace }: { workspace?: Works
             {projectName}
           </Text>
         )}
+        </Hero>
       </Pressable>
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <View className="gap-2 px-3" style={{ paddingBottom: insets.bottom + 8 }}>
           <ComputerRow />
-          <PickerRow icon={workspace?.branch ? 'branch' : 'folder'} value={placeName} label={t('Workspace')} onPress={onChangePlace} />
+          <WorkspaceRow current={workspace?.id} icon={workspace?.branch ? 'branch' : 'folder'} value={placeName} onPick={onPickWorkspace} onMore={onChangePlace} />
           <View className="gap-2 rounded-3xl border border-border bg-card px-3 pt-2 pb-2">
             <Chips chatKey={key} />
             <TextInput
@@ -119,6 +134,13 @@ export function Draft({ workspace, project, onChangePlace }: { workspace?: Works
   )
 }
 
+/** Where it runs, large in the middle: it fades as the keyboard comes up and the composer rises over it. */
+function Hero({ children }: { children: React.ReactNode }) {
+  const { progress } = useReanimatedKeyboardAnimation()
+  const style = useAnimatedStyle(() => ({ opacity: 1 - progress.value, transform: [{ scale: 1 - progress.value * 0.08 }] }))
+  return <Animated.View style={style} className="items-center gap-3">{children}</Animated.View>
+}
+
 /** A row that says a choice and opens its options: an icon, the value, and the up-down chevrons iOS gives such rows. */
 function PickerRow({ icon, value, label, onPress }: { icon: 'computer' | 'folder' | 'branch'; value: string; label: string; onPress?: () => void }) {
   const glyph =
@@ -143,6 +165,38 @@ function PickerRow({ icon, value, label, onPress }: { icon: 'computer' | 'folder
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} className="active:opacity-70">
       {body}
     </Pressable>
+  )
+}
+
+/** The workspace it starts in: the recent ones in the row's menu, then all of them (the list). */
+function WorkspaceRow({ current, icon, value, onPick, onMore }: { current?: string; icon: 'folder' | 'branch'; value: string; onPick: (id: string) => void; onMore: () => void }) {
+  const workspaces = useApp((s) => s.workspaces)
+  const recent = useMemo(
+    () =>
+      Object.values(workspaces)
+        .sort((a, b) => b.activityAt.localeCompare(a.activityAt))
+        .slice(0, 6),
+    [workspaces],
+  )
+  const actions: MenuAction[] = [
+    ...recent.map((w) => ({
+      id: w.id,
+      title: w.name || w.branch || w.projectName,
+      subtitle: w.projectName !== (w.name || w.branch) ? w.projectName : undefined,
+      image: w.branch ? 'arrow.triangle.branch' : 'folder',
+      state: (w.id === current ? 'on' : 'off') as 'on' | 'off',
+    })),
+    { id: '__more', title: t('All workspaces…'), image: 'list.bullet' },
+  ]
+  return (
+    <MenuView
+      title={t('Workspace')}
+      preferredMenuElementOrder="fixed"
+      actions={actions}
+      onPressAction={({ nativeEvent }) => (nativeEvent.event === '__more' ? onMore() : onPick(nativeEvent.event))}
+    >
+      <PickerRow icon={icon} value={value} label={t('Workspace')} />
+    </MenuView>
   )
 }
 

@@ -40,7 +40,7 @@ export function ProjectList({
   /** A project with no workspace: a new conversation in its folder. */
   onProject: (p: Project) => void
   bottomInset?: number
-  /** Under a navigation bar (its insets the system's), not a tab's own large title. */
+  /** Under a navigation bar: the system insets the list past it. */
   underBar?: boolean
 }) {
   useZh()

@@ -92,29 +92,34 @@ export interface Choice<T extends string> {
   subtitle?: string
 }
 
-/** A row whose value is one of `choices`, picked from the system's menu. */
+/**
+ * A row whose value is one of `choices`, picked from the system's menu. The menu hangs from the value on the
+ * right, as iOS Settings' pull-down buttons do, not from the middle of the row over its title; the whole row
+ * opens it.
+ */
 export function ChoiceRow<T extends string>({ title, hint, value, choices, onChange }: { title: string; hint?: string; value: T; choices: Choice<T>[]; onChange: (id: T) => void }) {
   const current = choices.find((c) => c.id === value)
   return (
-    <MenuView
-      title={title}
-      isAnchoredToRight
-      actions={choices.map((c) => ({ id: c.id, title: c.label, subtitle: c.subtitle, state: c.id === value ? 'on' : 'off' }))}
-      onPressAction={({ nativeEvent }) => {
-        const picked = choices.find((c) => c.id === nativeEvent.event)
-        if (picked) onChange(picked.id)
-      }}
-    >
-      {/* No responder of its own: the menu takes the touch. */}
-      <Row title={title} hint={hint}>
-        <View className="max-w-[45%] flex-row items-center gap-1">
+    <Row title={title} hint={hint}>
+      <MenuView
+        isAnchoredToRight
+        preferredMenuElementOrder="fixed"
+        // The row's whole width, its height: the value is where the menu shows, not all it takes to open it.
+        hitSlop={{ top: 20, bottom: 20, left: 600, right: 16 }}
+        actions={choices.map((c) => ({ id: c.id, title: c.label, subtitle: c.subtitle, state: c.id === value ? 'on' : 'off' }))}
+        onPressAction={({ nativeEvent }) => {
+          const picked = choices.find((c) => c.id === nativeEvent.event)
+          if (picked) onChange(picked.id)
+        }}
+      >
+        <View className="max-w-[160px] flex-row items-center gap-1 py-1" accessibilityRole="button" accessibilityLabel={`${title}: ${current?.label ?? ''}`}>
           <Text className="shrink text-base text-muted-foreground" numberOfLines={1}>
             {current?.label ?? ''}
           </Text>
           <Icon sf="chevron.up.chevron.down" md="unfold-more" size={13} color="muted-foreground" />
         </View>
-      </Row>
-    </MenuView>
+      </MenuView>
+    </Row>
   )
 }
 

@@ -4,9 +4,10 @@
 // line, the files it changed or made, its task list, errors and notices,
 // and the live line while the agent works.
 
+import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated'
 import { type RewindMode, rewindModes } from '@aries/core/conversation'
@@ -76,14 +77,13 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
   const kept = usePictures((s) => (item.messageId ? s.byMessage[item.messageId] : undefined))
   const pictures = kept ?? item.images ?? []
   const scale = useTextScale()
-  const menu = () =>
-    choose(undefined, [
-      { label: t('Copy'), run: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')) },
-      { label: t('Attach as context'), run: () => onAttach(item.text) },
-      ...(item.messageId
-        ? rewindModes(agent.provider).map((mode) => ({ label: t(REWIND_LABELS[mode]), destructive: true, run: () => void rewind(agent.id, item.messageId!, mode) }))
-        : []),
-    ])
+  // The system's context menu: the bubble lifts out of the conversation with its actions under it, as Messages does.
+  const actions: Record<string, () => void> = {
+    copy: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')),
+    attach: () => onAttach(item.text),
+  }
+  const modes = item.messageId ? rewindModes(agent.provider) : []
+  for (const mode of modes) actions[`rewind:${mode}`] = () => void rewind(agent.id, item.messageId!, mode)
   return (
     <View className="items-end gap-1.5 py-2">
       {pictures.length > 0 && (
@@ -96,11 +96,22 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
         </View>
       )}
       {!!item.text.trim() && (
-        <Pressable onLongPress={menu} delayLongPress={300} className="max-w-[85%] rounded-[18px] bg-bubble px-3.5 py-2.5 active:opacity-80">
-          <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
-            {item.text}
-          </Text>
-        </Pressable>
+        <MenuView
+          shouldOpenOnLongPress
+          style={{ maxWidth: '85%' }}
+          actions={[
+            { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
+            { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
+            ...modes.map((mode) => ({ id: `rewind:${mode}`, title: t(REWIND_LABELS[mode]), image: 'arrow.uturn.backward', attributes: { destructive: true } })),
+          ]}
+          onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
+        >
+          <View className="rounded-[18px] bg-bubble px-3.5 py-2.5">
+            <Text className="text-foreground" style={{ fontSize: 16 * scale, lineHeight: 22 * scale }}>
+              {item.text}
+            </Text>
+          </View>
+        </MenuView>
       )}
     </View>
   )
@@ -108,13 +119,14 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
 
 /**
  * A reply. Its text is the system's to select: a long press there brings
- * iOS's own menu (Copy, Copy as Markdown, Look Up), and nothing of ours
- * opens over it.
+ * iOS's own menu (Copy, Copy as Markdown, Look Up) and, in that same menu,
+ * attaching what is selected as context; nothing of ours opens over it.
  */
-function Reply({ text, streaming }: { text: string; streaming: boolean }) {
+function Reply({ text, streaming, onAttach }: { text: string; streaming: boolean; onAttach: (text: string) => void }) {
+  const menu = useMemo(() => [{ text: t('Attach as context'), icon: 'text.quote', onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text) }], [onAttach, text])
   return (
     <View className="py-1.5">
-      <Markdown text={text} streaming={streaming} />
+      <Markdown text={text} streaming={streaming} menu={menu} />
     </View>
   )
 }
@@ -259,6 +271,8 @@ export function RowView({
     case 'work':
     case 'group': {
       const words = describe(summarize(items.slice(row.group.start, row.group.end)))
+      // A turn's work that has nothing to say yet: the live line under it already says the agent is at it.
+      if (!words.trim()) return null
       return (
         <Pressable onPress={() => onToggle(row.group.id)} className="flex-row items-center gap-2 py-1.5 active:opacity-60">
           {row.group.live ? <Dots /> : <Icon sf="checkmark.circle" md="check-circle-outline" size={14} color="faint" />}
@@ -284,7 +298,7 @@ export function RowView({
         case 'user':
           return <UserBubble item={item} agent={agent} onAttach={onAttach} />
         case 'assistant':
-          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} />
+          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} onAttach={onAttach} />
         case 'reasoning':
           return <Thinking text={item.text} live={row.index === items.length - 1} />
         case 'tool':

@@ -1,21 +1,22 @@
 // Chats: every conversation on the computer, pinned first, newest first;
 // a search over their titles and workspaces.
 
-import { router } from 'expo-router'
+import { router, Stack } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { ActivityIndicator, Pressable, SectionList, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Pressable, SectionList, Text, View } from 'react-native'
 import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
-import { LargeHeader } from '@/components/Header'
-import { HostChip } from '@/components/HostChip'
+import { withHostChip } from '@/components/TabStack'
 import { StatusGlyph } from '@/components/StatusGlyph'
-import { useApp } from '@/lib/app'
+import { session, useApp } from '@/lib/app'
+import { SwipeRow } from '@/components/SwipeRow'
+import { archiveWithUndo } from '@/features/chat/store'
 import { NewConversationButton } from '@/features/projects/NewButton'
 import { t, useZh } from '@/lib/i18n'
 
 export default function Chats() {
-  useZh()
+  const zh = useZh()
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const conn = useApp((s) => s.conn)
@@ -39,31 +40,32 @@ export default function Chats() {
       ...(pinned.length ? [{ key: 'pinned', title: t('Pinned'), data: pinned }] : []),
       ...(recent.length ? [{ key: 'recent', title: t('Recent'), data: recent }] : []),
     ]
-  }, [agents, workspaces, query])
+    // The language too: the sections' titles are in it.
+  }, [agents, workspaces, query, zh])
 
   return (
     <View className="flex-1 bg-grouped">
+      <Stack.Screen
+        options={{
+          title: t('Chats'),
+          ...withHostChip(),
+          // The system's search field, under the large title (as Mail and Messages have it).
+          headerSearchBarOptions: {
+            placeholder: t('Search'),
+            placement: 'stacked',
+            hideWhenScrolling: true,
+            onChangeText: (e) => setQuery(e.nativeEvent.text),
+            onCancelButtonPress: () => setQuery(''),
+          },
+        }}
+      />
       <SectionList
+        contentInsetAdjustmentBehavior="automatic"
         sections={sections}
         keyExtractor={(a) => a.id}
         keyboardDismissMode="on-drag"
         stickySectionHeadersEnabled={false}
         contentContainerClassName="pb-32"
-        ListHeaderComponent={
-          <View>
-            <LargeHeader title={t('Chats')} trailing={<HostChip />} />
-            <View className="mx-4 mb-2 flex-row items-center rounded-xl bg-secondary px-3">
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder={t('Search')}
-                placeholderTextColorClassName="accent-faint"
-                className="h-10 flex-1 text-base text-foreground"
-                clearButtonMode="while-editing"
-              />
-            </View>
-          </View>
-        }
         renderSectionHeader={({ section }) => <Text className="px-6 pt-4 pb-1.5 text-xs font-medium text-muted-foreground uppercase">{section.title}</Text>}
         renderItem={({ item, index, section }) => (
           <Row agent={item} first={index === 0} last={index === section.data.length - 1} workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''} />
@@ -87,25 +89,50 @@ export default function Chats() {
 }
 
 function Row({ agent, first, last, workspaceName }: { agent: Agent; first: boolean; last: boolean; workspaceName: string }) {
+  const s = session()
   return (
-    <Pressable
-      onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
-      className={`mx-4 flex-row items-center gap-3 bg-card px-4 py-3 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : 'border-b border-border'}`}
-    >
-      <View className="w-5 items-center">
-        <StatusGlyph status={rowStatus(agent)} />
-      </View>
-      <View className="flex-1 gap-0.5">
-        <Text className="text-base text-foreground" numberOfLines={1}>
-          {conversationTitle(agent)}
-        </Text>
-        {!!workspaceName && (
-          <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-            {workspaceName}
-          </Text>
-        )}
-      </View>
-      <Text className="text-xs text-faint">{ago(agent.updatedAt || agent.createdAt)}</Text>
-    </Pressable>
+    // The card's corners clip what the swipe shows behind the row.
+    <View className={`mx-4 overflow-hidden bg-card ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : ''}`}>
+      <SwipeRow
+        leading={[
+          {
+            label: agent.pinned ? t('Unpin') : t('Pin'),
+            icon: agent.pinned ? { sf: 'pin.slash.fill', md: 'push-pin' } : { sf: 'pin.fill', md: 'push-pin' },
+            tone: 'bg-primary',
+            run: () => s?.pinAgent(agent.id, !agent.pinned),
+          },
+        ]}
+        trailing={[
+          {
+            label: t('Archive'),
+            icon: { sf: 'archivebox.fill', md: 'archive' },
+            tone: 'bg-destructive',
+            run: () => void archiveWithUndo(agent.id),
+          },
+        ]}
+      >
+        <Pressable
+          onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
+          className="flex-row items-center gap-3 bg-card pl-4 active:bg-accent"
+        >
+          <View className="w-5 items-center">
+            <StatusGlyph status={rowStatus(agent)} />
+          </View>
+          <View className={`flex-1 flex-row items-center gap-3 py-3 pr-4 ${last ? '' : 'border-b border-border'}`}>
+            <View className="flex-1 gap-0.5">
+              <Text className="text-base text-foreground" numberOfLines={1}>
+                {conversationTitle(agent)}
+              </Text>
+              {!!workspaceName && (
+                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+                  {workspaceName}
+                </Text>
+              )}
+            </View>
+            <Text className="text-xs text-faint">{ago(agent.updatedAt || agent.createdAt)}</Text>
+          </View>
+        </Pressable>
+      </SwipeRow>
+    </View>
   )
 }

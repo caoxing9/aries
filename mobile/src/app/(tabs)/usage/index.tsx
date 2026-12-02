@@ -3,10 +3,9 @@
 // provider's plan limits with when they reset, its banked resets to spend.
 // Asked again when shown, on Refresh and on a pull.
 
-import { useFocusEffect } from 'expo-router'
+import { Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
-import { Pressable, RefreshControl, ScrollView, View } from 'react-native'
-import { LargeHeader } from '@/components/Header'
+import { Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native'
 import { HostChip } from '@/components/HostChip'
 import { Icon } from '@/components/Icon'
 import { HistorySection, LimitsSection } from '@/features/usage/components'
@@ -35,7 +34,28 @@ export default function Usage() {
   }, [open])
   return (
     <View className="flex-1 bg-grouped">
+      <Stack.Screen
+        options={{
+          title: t('Usage'),
+          unstable_headerRightItems: () => [
+            { type: 'button', label: t('Refresh'), icon: { type: 'sfSymbol', name: 'arrow.clockwise' }, onPress: refreshUsage },
+            { type: 'custom', element: <HostChip />, hidesSharedBackground: true },
+          ],
+          headerRight:
+            Platform.OS === 'ios'
+              ? undefined
+              : () => (
+                  <View className="flex-row items-center gap-2">
+                    <Pressable onPress={refreshUsage} accessibilityRole="button" accessibilityLabel={t('Refresh')} hitSlop={8} className="size-8 items-center justify-center rounded-full bg-secondary active:opacity-60">
+                      <Icon sf="arrow.clockwise" md="refresh" size={15} color="muted-foreground" weight="medium" />
+                    </Pressable>
+                    <HostChip />
+                  </View>
+                ),
+        }}
+      />
       <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="pb-32"
         refreshControl={
           <RefreshControl
@@ -47,17 +67,6 @@ export default function Usage() {
           />
         }
       >
-        <LargeHeader
-          title={t('Usage')}
-          trailing={
-            <View className="flex-row items-center gap-2">
-              <Pressable onPress={refreshUsage} accessibilityRole="button" accessibilityLabel={t('Refresh')} hitSlop={8} className="size-8 items-center justify-center rounded-full bg-secondary active:opacity-60">
-                <Icon sf="arrow.clockwise" md="refresh" size={15} color="muted-foreground" weight="medium" />
-              </Pressable>
-              <HostChip />
-            </View>
-          }
-        />
         <View className="pt-2">
           <HistorySection />
           <LimitsSection />
