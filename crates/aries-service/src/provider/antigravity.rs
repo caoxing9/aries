@@ -13,7 +13,7 @@
 //! keyring entry, signing in through `agy acp --login` (paste-code flow)
 //! and signing out through ACP's native `logout` RPC.
 
-use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, gemini::row};
+use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, acp::row};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -1875,7 +1875,7 @@ const COMMANDS: [(&str, &str); 7] = [
 
 /// Normalizes an ACP `available_commands_update` payload into Aries's slash
 /// command list, appending Aries's own UI shortcuts that are not already listed.
-fn available_commands(update: &Value) -> Option<Value> {
+pub(super) fn available_commands(update: &Value) -> Option<Value> {
     let entries = update["availableCommands"].as_array()?;
     let mut list = Vec::new();
     let mut seen = std::collections::HashSet::new();

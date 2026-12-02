@@ -157,7 +157,7 @@ export interface Model {
 
 export interface Provider {
   id: string
-  /** Underlying CLI family (`claude` | `codex` | `antigravity` | `gemini`), when known. */
+  /** Underlying CLI family (`claude` | `codex` | `antigravity` | `gemini` | `grok`), when known. */
   family?: string
   label: string
   /** `ready` | `loading` | `error` | `unavailable` */
@@ -201,12 +201,12 @@ export function providerOf(v: unknown): Provider | null {
   }
 }
 
-/** Underlying provider family (`claude` | `codex` | `antigravity` | `gemini`), preferring snapshot metadata over id prefix. */
+/** Underlying provider family (`claude` | `codex` | `antigravity` | `gemini` | `grok`), preferring snapshot metadata over id prefix. */
 export function providerFamily(provider: string, providers?: readonly Provider[]): string {
   const known = providers?.find((p) => p.id === provider)?.family
   if (known) return known
   const low = provider.toLowerCase()
-  for (const f of ['claude', 'codex', 'antigravity', 'gemini'])
+  for (const f of ['claude', 'codex', 'antigravity', 'gemini', 'grok'])
     if (low === f || low.startsWith(`${f}-`) || low.startsWith(`${f}_`)) return f
   return provider
 }

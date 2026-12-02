@@ -16,7 +16,7 @@
 
 ---
 
-Aries runs your coding agents (Claude Code and Codex) through its own Rust service on
+Aries runs your coding agents (Claude Code, Codex and Grok Build) through its own Rust service on
 your computer, and Aries is the window onto them: start agents, follow their work, review the diffs, answer their questions, from your
 Mac or from your phone, all talking to the same daemon. The service is Rust
 ([`crates/aries-service/`](crates/aries-service)), the Mac app is Electron and React ([`desktop/`](desktop/README.md)),
@@ -51,6 +51,8 @@ See the [native service guide](docs/native-service.md) for what the host service
 ## Install
 
 The macOS bundle includes `aries-service` and starts it on demand. For a source checkout, build it alongside the app with `cargo build -p aries-service`. Install and sign in to the provider CLI you want to use on the host computer. An agent runs on its CLI's own login and settings, as `claude` or `codex` would in a terminal.
+
+To use Grok Build, install the [Grok Build 2.x CLI](https://docs.grok.com/build/overview) and run `grok login` on the host. Aries launches `grok acp`. If your host still has 1.x, follow the [upgrade guide](https://docs.grok.com/build/whats-new).
 
 ### Where are my conversations?
 

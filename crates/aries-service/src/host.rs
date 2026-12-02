@@ -663,6 +663,12 @@ impl Host {
                 }
                 return;
             }
+            Event::ProviderModels => {
+                if let Ok(config) = crate::config::read(&self.home) {
+                    self.publish("providers_snapshot_update", provider::snapshot(&config));
+                }
+                return;
+            }
             Event::Commands(list) => {
                 let place = |key: &str| record[key].as_str().unwrap_or_default().to_owned();
                 self.commands
@@ -1272,15 +1278,22 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
+            let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
             if let Some(name) = single {
                 let (settings, family) = provider_of(name)?;
-                if family == Some("antigravity") {
-                    provider::antigravity::refresh_models(&settings).await?;
+                match family {
+                    Some("antigravity") => {
+                        provider::antigravity::refresh_models(&settings).await?;
+                    }
+                    Some("grok") => {
+                        provider::grok::refresh(&settings, &cwd).await.map_err(|e| e.to_string())?;
+                    }
+                    _ => {}
                 }
             } else {
                 let config = crate::config::read(&shared.borrow().home)
                     .map_err(|error| error.to_string())?;
-                let mut names = std::collections::BTreeSet::from(["antigravity".to_owned()]);
+                let mut names = std::collections::BTreeSet::from(["antigravity".to_owned(), "grok".to_owned()]);
                 if let Some(map) = config["providers"].as_object() {
                     names.extend(map.keys().cloned());
                 }
@@ -1290,8 +1303,16 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                     if settings["enabled"] == false {
                         continue;
                     }
-                    if provider::family(&name, &settings) != Some("antigravity") {
-                        continue;
+                    match provider::family(&name, &settings) {
+                        Some("grok") if provider::executable("grok", &settings).is_some() => {
+                            let cwd = cwd.clone();
+                            tasks.push(tokio::task::spawn_local(async move {
+                                let _ = provider::grok::refresh(&settings, &cwd).await;
+                            }));
+                            continue;
+                        }
+                        Some("antigravity") => {}
+                        _ => continue,
                     }
                     if provider::executable("antigravity", &settings).is_none() {
                         continue;
