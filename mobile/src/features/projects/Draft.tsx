@@ -31,6 +31,7 @@ import {
   useCanSend,
 } from '@/features/chat/Composer'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
+import { RecentPhoto } from '@/features/chat/RecentPhoto'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
@@ -179,6 +180,7 @@ export function Draft({
             </View>
             <Chips chatKey={contextKey} />
           </View>
+          <RecentPhoto chatKey={NEW_DRAFT} />
           <ComposerBar
             attach={
               <AttachButton

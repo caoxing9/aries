@@ -43,6 +43,7 @@ import {
   suggestFiles,
   useChat,
 } from './store'
+import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 
 const NO_LIST: never[] = []
 
@@ -58,7 +59,7 @@ async function pickImages(key: string, camera: boolean): Promise<void> {
   if (camera) {
     const permission = await ImagePicker.requestCameraPermissionsAsync()
     if (!permission.granted) return
-  }
+  } else await askForRecentPhotos()
   const result = camera
     ? await ImagePicker.launchCameraAsync(options)
     : await ImagePicker.launchImageLibraryAsync(options)
@@ -516,6 +517,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
           ))}
         </View>
       )}
+      <RecentPhoto chatKey={key} />
       <ComposerBar
         attach={
           <AttachButton

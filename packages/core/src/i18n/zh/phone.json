@@ -15,5 +15,8 @@
   "Tasks {} of {}": "任务 {}/{}",
   "Retrying ({} of {}): {}": "正在重试（第 {}/{} 次）：{}",
   "Not sent: {}": "未发送：{}",
-  "Use suggestion": "使用建议"
+  "Use suggestion": "使用建议",
+  "Photo you may want to send": "你可能要发送的照片",
+  "Add the photo just taken": "添加刚拍的照片",
+  "Could not read the photo": "无法读取这张照片"
 }
