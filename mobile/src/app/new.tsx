@@ -12,6 +12,7 @@ import { useColors } from '@/lib/theme'
 import { Draft } from '@/features/projects/Draft'
 import { ProjectList } from '@/features/projects/ProjectList'
 import { SearchField } from '@/features/projects/SearchField'
+import { loadLastPlace, useLastPlace } from '@/features/projects/store'
 import { WorkingMark } from '@/components/WorkingMark'
 
 type Place = { workspaceId: string } | { projectId: string } | null
@@ -41,11 +42,17 @@ export default function NewConversation() {
   // Opened with nowhere given (the compose button): the workspace last worked in, so the keyboard is up at once;
   // the row over the composer changes it. Once the list was asked for, it stays.
   const [listing, setListing] = useState(false)
+  // The workspace last worked in on this phone (a conversation opened or started there), while it is still
+  // there; else the one with the latest activity.
+  useEffect(loadLastPlace, [])
+  const last = useLastPlace((s) => s.workspaceId)
   const recent = useApp((s) =>
-    Object.values(s.workspaces).reduce<string | undefined>(
-      (best, w) => (!best || w.activityAt > s.workspaces[best].activityAt ? w.id : best),
-      undefined,
-    ),
+    last && s.workspaces[last] && !s.workspaces[last].archiving
+      ? last
+      : Object.values(s.workspaces).reduce<string | undefined>(
+          (best, w) => (!best || w.activityAt > s.workspaces[best].activityAt ? w.id : best),
+          undefined,
+        ),
   )
   useEffect(() => {
     if (!place && !listing && !params.path && recent) setPlace({ workspaceId: recent })

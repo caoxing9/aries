@@ -1,9 +1,11 @@
-// A new conversation's draft: where it
-// runs (the computer and the workspace, each a row that opens its
-// choices), then the composer: the message, the agent and model it runs on
-// (with its thinking level and mode) and Send. Sent, the conversation
-// takes this screen's place. With no project on the computer yet, it runs
-// in a folder of its own, made in Documents/Aries as it is sent.
+// A new conversation's draft: where it runs (the workspace, and the
+// computer when more than one is paired: small chips over the composer,
+// each opening its choices), then the composer: the message, the agent and
+// model it runs on (with its thinking level and mode) and Send. Sent, the
+// message shows at once while the agent starts; then the conversation
+// takes this screen's place (failed, the draft is as it was). With no
+// project on the computer yet, it runs in a folder of its own, made in
+// Documents/Aries as it is sent.
 
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
@@ -18,6 +20,7 @@ import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import type { NewAgentChoice } from '@aries/core/session'
 import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
+import { WorkingMark } from '@/components/WorkingMark'
 import {
   AttachButton,
   Chips,
@@ -27,12 +30,20 @@ import {
   SendButton,
   useCanSend,
 } from '@/features/chat/Composer'
-import { clearAttachments, firstMessage, NEW_DRAFT, setDraft } from '@/features/chat/store'
+import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { createInProject, initialChoice, loadLastChoice, rememberChoice, useDraftChoice, useLastChoice } from './store'
+import {
+  createInProject,
+  initialChoice,
+  loadLastChoice,
+  rememberChoice,
+  rememberPlace,
+  useDraftChoice,
+  useLastChoice,
+} from './store'
 
 export function Draft({
   workspace,
@@ -62,6 +73,9 @@ export function Draft({
   const choice = useDraftChoice((s) => s.choice)
   const touched = useDraftChoice((s) => s.touched)
   const [busy, setBusy] = useState(false)
+  // What was sent, shown while the agent starts.
+  const [pending, setPending] = useState<string | null>(null)
+  const many = useHosts((s) => s.hosts.length > 1)
   useEffect(loadLastChoice, [])
   // Each draft starts from the last choice, picked again by hand on the sheet.
   useEffect(() => {
@@ -99,6 +113,8 @@ export function Draft({
       setBusy(false)
       return
     }
+    setPending(useChat.getState().drafts[NEW_DRAFT]?.trim() || first.prompt)
+    Keyboard.dismiss()
     const input = { ...choice, ...first }
     const id = workspace
       ? await session()?.createAgent(workspace.id, input)
@@ -108,7 +124,11 @@ export function Draft({
           ? await inNewFolder(input)
           : null
     setBusy(false)
-    if (!id) return
+    if (!id) {
+      setPending(null)
+      return
+    }
+    rememberPlace(session()?.store.getState().agents[id]?.workspaceId)
     setDraft(NEW_DRAFT, '', 0)
     clearAttachments(NEW_DRAFT)
     clearAttachments(contextKey)
@@ -117,37 +137,46 @@ export function Draft({
 
   return (
     <View className="flex-1 bg-background">
-      <Pressable className="flex-1 items-center justify-center px-8" onPress={Keyboard.dismiss} accessible={false}>
-        <Hero>
-          <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
-            {workspace?.branch ? (
-              <Icon sf="arrow.triangle.branch" md="call-split" size={26} color="primary" />
-            ) : (
-              <Icon sf="folder" md="folder" size={26} color="primary" />
-            )}
-          </View>
-          <Text className="text-center text-xl font-semibold text-foreground" numberOfLines={2}>
-            {placeName}
-          </Text>
-          {!!projectName && projectName !== placeName && (
-            <Text className="text-center text-sm text-muted-foreground" numberOfLines={1}>
-              {projectName}
+      {pending !== null ? (
+        <Sent text={pending} />
+      ) : (
+        <Pressable className="flex-1 items-center justify-center px-8" onPress={Keyboard.dismiss} accessible={false}>
+          <Hero>
+            <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
+              {workspace?.branch ? (
+                <Icon sf="arrow.triangle.branch" md="call-split" size={26} color="primary" />
+              ) : (
+                <Icon sf="folder" md="folder" size={26} color="primary" />
+              )}
+            </View>
+            <Text className="text-center text-xl font-semibold text-foreground" numberOfLines={2}>
+              {placeName}
             </Text>
-          )}
-        </Hero>
-      </Pressable>
+            {!!projectName && projectName !== placeName && (
+              <Text className="text-center text-sm text-muted-foreground" numberOfLines={1}>
+                {projectName}
+              </Text>
+            )}
+          </Hero>
+        </Pressable>
+      )}
       <KeyboardStickyView offset={{ closed: 0, opened: restingBottom(insets.bottom) - 8 }}>
-        <View className="gap-2" style={{ paddingBottom: restingBottom(insets.bottom) }}>
-          {/* The field's edges, 28 in from the screen's as Messages': the rows over it line up with them. */}
+        <View
+          className={`gap-2 ${pending !== null ? 'hidden' : ''}`}
+          style={{ paddingBottom: restingBottom(insets.bottom) }}
+        >
+          {/* The field's edges, 28 in from the screen's as Messages': the chips over it line up with them. */}
           <View className="gap-2 px-7">
-            <ComputerRow />
-            <WorkspaceRow
-              current={workspace?.id}
-              icon={workspace?.branch ? 'branch' : 'folder'}
-              value={placeName}
-              onPick={onPickWorkspace}
-              onMore={onChangePlace}
-            />
+            <View className="flex-row flex-wrap gap-2">
+              <WorkspaceChip
+                current={workspace?.id}
+                icon={workspace?.branch ? 'branch' : 'folder'}
+                value={placeName}
+                onPick={onPickWorkspace}
+                onMore={onChangePlace}
+              />
+              {many && <ComputerChip />}
+            </View>
             <Chips chatKey={contextKey} />
           </View>
           <ComposerBar
@@ -211,50 +240,48 @@ function Hero({ children }: { children: React.ReactNode }) {
   )
 }
 
-/** A row that says a choice and opens its options: an icon, the value, and the up-down chevrons iOS gives such rows. */
-function PickerRow({
-  icon,
-  value,
-  label,
-  onPress,
-}: {
-  icon: 'computer' | 'folder' | 'branch'
-  value: string
-  label: string
-  onPress?: () => void
-}) {
-  const glyph =
-    icon === 'computer' ? (
-      <Icon sf="desktopcomputer" md="computer" size={17} color="muted-foreground" />
-    ) : icon === 'branch' ? (
-      <Icon sf="arrow.triangle.branch" md="call-split" size={17} color="muted-foreground" />
-    ) : (
-      <Icon sf="folder" md="folder" size={17} color="muted-foreground" />
-    )
-  const body = (
-    <View className="h-[52px] flex-row items-center gap-3 rounded-2xl bg-secondary px-4">
-      {glyph}
-      <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
-        {value}
-      </Text>
-      <Icon sf="chevron.up.chevron.down" md="unfold-more" size={15} color="faint" />
-    </View>
-  )
-  if (!onPress) return body
+/** A small chip that says a choice and opens its options: an icon, the value, a chevron. */
+function PlaceChip({ icon, value, label }: { icon: 'computer' | 'folder' | 'branch'; value: string; label: string }) {
   return (
-    <Pressable
-      onPress={onPress}
+    <View
+      className="h-8 max-w-[260px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3"
       accessibilityRole="button"
       accessibilityLabel={`${label}: ${value}`}
-      className="active:opacity-70"
     >
-      {body}
-    </Pressable>
+      {icon === 'computer' ? (
+        <Icon sf="desktopcomputer" md="computer" size={13} color="muted-foreground" />
+      ) : icon === 'branch' ? (
+        <Icon sf="arrow.triangle.branch" md="call-split" size={13} color="muted-foreground" />
+      ) : (
+        <Icon sf="folder" md="folder" size={13} color="muted-foreground" />
+      )}
+      <Text className="shrink text-sm font-medium text-foreground" numberOfLines={1}>
+        {value}
+      </Text>
+      <Icon sf="chevron.down" md="expand-more" size={11} color="muted-foreground" weight="semibold" />
+    </View>
+  )
+}
+
+/** What was sent, where the conversation will be, while its agent starts. */
+function Sent({ text }: { text: string }) {
+  return (
+    <View className="flex-1 justify-end gap-3 px-4 pb-6">
+      <View className="max-w-[85%] self-end rounded-[18px] bg-bubble px-3.5 py-2.5">
+        <Text className="text-base leading-[22px] text-foreground" numberOfLines={12}>
+          {text}
+        </Text>
+      </View>
+      <View className="flex-row items-center gap-2">
+        <WorkingMark size={16} />
+        <Text className="text-sm text-muted-foreground">{t('Starting…')}</Text>
+      </View>
+    </View>
   )
 }
 
 /** The workspace it starts in: the recent ones in the row's menu, then all of them (the list). */
-function WorkspaceRow({
+function WorkspaceChip({
   current,
   icon,
   value,
@@ -295,13 +322,13 @@ function WorkspaceRow({
       actions={actions}
       onPressAction={({ nativeEvent }) => (nativeEvent.event === '__more' ? onMore() : onPick(nativeEvent.event))}
     >
-      <PickerRow icon={icon} value={value} label={t('Workspace')} />
+      <PlaceChip icon={icon} value={value} label={t('Workspace')} />
     </MenuView>
   )
 }
 
-/** The computer it runs on; another paired one chosen, the session moves there. */
-function ComputerRow() {
+/** The computer it runs on, when more than one is paired; another chosen, the session moves there. */
+function ComputerChip() {
   const hosts = useHosts((s) => s.hosts)
   const current = useHosts((s) => s.current)
   const name = hosts.find((h) => h.id === current)?.name ?? ''
@@ -320,7 +347,7 @@ function ComputerRow() {
         if (nativeEvent.event !== current) switchHost(nativeEvent.event)
       }}
     >
-      <PickerRow icon="computer" value={name} label={t('Computer')} />
+      <PlaceChip icon="computer" value={name} label={t('Computer')} />
     </MenuView>
   )
 }

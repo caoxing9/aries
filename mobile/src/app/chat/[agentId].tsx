@@ -6,7 +6,7 @@
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native'
+import { Alert, FlatList, Keyboard, Platform, Pressable, Text, View } from 'react-native'
 import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
@@ -25,6 +25,7 @@ import { Composer, restingBottom } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
+import { rememberPlace } from '@/features/projects/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useCSSVariable } from 'uniwind'
@@ -57,14 +58,6 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
             label: t('Browse files'),
             run: () =>
               router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }),
-          },
-        ]
-      : []),
-    ...(agent.workspaceId
-      ? [
-          {
-            label: t('New conversation here'),
-            run: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }),
           },
         ]
       : []),
@@ -176,12 +169,6 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
             onPress: () =>
               router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }),
           },
-          {
-            type: 'action' as const,
-            label: t('New conversation here'),
-            icon: sf('square.and.pencil'),
-            onPress: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }),
-          },
         ]
       : []),
     {
@@ -280,6 +267,7 @@ export default function Chat() {
     useCallback(() => {
       useActive.setState({ onScreen: agentId })
       session()?.openAgent(agentId)
+      rememberPlace(session()?.store.getState().agents[agentId]?.workspaceId)
       loadAgentWork(agentId)
       return () => {
         if (useActive.getState().onScreen === agentId) useActive.setState({ onScreen: null })
@@ -301,6 +289,11 @@ export default function Chat() {
     )
   }
   const others = agent.workspaceId ? agentsOfWorkspace(agents, agent.workspaceId).filter((a) => a.id !== agent.id) : []
+  // A new conversation in this one's workspace, a tap away (T3 Code's and Claude's header button).
+  const newHere = () => {
+    Keyboard.dismiss()
+    router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } })
+  }
   const attach = (text: string) =>
     setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
 
@@ -341,6 +334,12 @@ export default function Chat() {
               ? [
                   {
                     type: 'button' as const,
+                    label: t('New conversation here'),
+                    icon: sf('square.and.pencil'),
+                    onPress: newHere,
+                  },
+                  {
+                    type: 'button' as const,
                     label: t('Changes'),
                     icon: sf('plusminus'),
                     onPress: () =>
@@ -357,6 +356,16 @@ export default function Chat() {
           ],
           headerRight: () => (
             <View className="flex-row items-center gap-1">
+              {!!agent.workspaceId && (
+                <Pressable
+                  hitSlop={6}
+                  onPress={newHere}
+                  accessibilityLabel={t('New conversation here')}
+                  className="size-9 items-center justify-center"
+                >
+                  <Icon sf="square.and.pencil" md="edit" size={18} />
+                </Pressable>
+              )}
               {!!agent.workspaceId && (
                 <Pressable
                   hitSlop={6}

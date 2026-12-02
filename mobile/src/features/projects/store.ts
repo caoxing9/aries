@@ -1,6 +1,6 @@
 // The Projects tab's and the new conversation's state and requests: which
-// projects are folded, the agent and model chosen last, the projects with
-// their workspaces as the tab lists them, where a workspace's row leads,
+// projects are folded, the agent and model chosen last, the workspace last
+// worked in, the projects with their workspaces as the tab lists them, where a workspace's row leads,
 // the computer's folders (to add one as a project) and a conversation
 // started in a project that has no workspace yet.
 
@@ -99,6 +99,33 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
     return model ? last : defaultsFor(known)
   }
   return defaultsFor(usable.find((p) => p.id === 'claude') ?? usable[0])
+}
+
+// ---------------------------------------------------------------------------
+// The workspace a new conversation starts in: the one last worked in here
+
+const PLACE_KEY = 'aries.lastWorkspace'
+
+export const useLastPlace = create<{ workspaceId: string | null }>(() => ({ workspaceId: null }))
+
+let placeRead = false
+
+export function loadLastPlace(): void {
+  if (placeRead) return
+  placeRead = true
+  SecureStore.getItemAsync(PLACE_KEY)
+    .then((saved) => {
+      // One chosen since (a conversation opened) is newer than what was kept.
+      if (saved && !useLastPlace.getState().workspaceId) useLastPlace.setState({ workspaceId: saved })
+    })
+    .catch(() => {})
+}
+
+/** A conversation opened or started in `workspaceId`: the next new one starts there. */
+export function rememberPlace(workspaceId: string | undefined): void {
+  if (!workspaceId || useLastPlace.getState().workspaceId === workspaceId) return
+  useLastPlace.setState({ workspaceId })
+  SecureStore.setItemAsync(PLACE_KEY, workspaceId).catch(() => {})
 }
 
 // ---------------------------------------------------------------------------
