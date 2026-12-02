@@ -1,6 +1,7 @@
 # Builds Aries for macOS (Apple silicon and Intel: the Electron app in desktop/),
 # publishes a GitHub Release with the update manifest the Mac app checks
-# (`latest-mac.yml`), then starts the iPhone app's build of that tag (ios.yml).
+# (`latest-mac.yml`), then starts the phone apps' builds of that tag, iOS
+# (ios.yml) and Android (android.yml) at once.
 #
 #   git tag v0.2.0 && git push origin v0.2.0
 name: Release
@@ -188,9 +189,13 @@ jobs:
             cp "dist/Aries-$V-macos-$arch.tar.gz" "dist/Aries-macos-$arch.tar.gz"
           done
           gh release create "v$V" dist/* --title "Aries $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber
-      # The iPhone app is built from this tag by a workflow of its own: its
-      # 20+ minutes hold back neither this release nor the next one.
-      - name: The iPhone app
+      # The phone apps are built from this tag by workflows of their own,
+      # side by side: their 20+ minutes hold back neither this release nor
+      # the next one.
+      - name: The phone apps
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ios.yml --ref "v$(scripts/version.sh)"
+        run: |
+          TAG="v$(scripts/version.sh)"
+          gh workflow run ios.yml --ref "$TAG"
+          gh workflow run android.yml --ref "$TAG"
