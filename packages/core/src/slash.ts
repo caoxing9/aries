@@ -52,6 +52,11 @@ function isClaude(provider?: string): boolean {
   return !p.startsWith('antigravity') && !p.startsWith('codex') && !p.startsWith('gemini')
 }
 
+/** Whether `provider` is an Antigravity provider. */
+function isAntigravity(provider?: string): boolean {
+  return !!provider && provider.toLowerCase().startsWith('antigravity')
+}
+
 /** What Aries does for message `text` when it is one of the commands it takes; null: it goes to the agent. */
 export function native(text: string, provider?: string): Native | null {
   const name = commandOf(text)?.toLowerCase()
@@ -79,7 +84,7 @@ export function native(text: string, provider?: string): Native | null {
     case 'memory':
       return { kind: 'memory' }
     case 'mcp':
-      return isClaude(provider) ? { kind: 'mcp' } : null
+      return isClaude(provider) || isAntigravity(provider) ? { kind: 'mcp' } : null
     default:
       return isClaude(provider) && IN_TERMINAL.includes(name) ? { kind: 'terminal', command: name } : null
   }

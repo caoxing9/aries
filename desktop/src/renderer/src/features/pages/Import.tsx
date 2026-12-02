@@ -13,6 +13,7 @@ import { plural, t, tf } from '@/i18n'
 import { client, failed, goBack, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
 import { openImportProjects } from './dialogStore'
 import { type ImportProject, importDefaults, importProjectsOf, type RecentSession, sessionOf } from './records'
+import { Mark } from '../composer/marks'
 import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
 
 // ---------------------------------------------------------------------------
@@ -34,7 +35,7 @@ async function importOne(s: RecentSession): Promise<string | null> {
   try {
     const payload = await client.request(
       'import_agent_request',
-      { providerId: s.provider, providerHandleId: s.handle, cwd: s.cwd },
+      { providerId: s.provider, providerHandleId: s.handle, cwd: s.cwd, ...(s.title ? { title: s.title } : {}) },
       120_000,
     )
     const agent = agentOf(payload.agent)
@@ -87,13 +88,8 @@ export async function importSessions(sessions: RecentSession[]): Promise<void> {
 
 function ProviderMark({ provider }: { provider: string }) {
   return (
-    <span
-      className={cn(
-        'flex size-6 shrink-0 items-center justify-center rounded-md text-[10.5px] font-semibold',
-        provider === 'codex' ? 'bg-foreground/85 text-background' : 'bg-primary/12 text-primary',
-      )}
-    >
-      {provider === 'codex' ? 'Cx' : provider === 'claude' ? 'C' : provider.charAt(0).toUpperCase()}
+    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary">
+      <Mark provider={provider} size={15} />
     </span>
   )
 }
@@ -192,7 +188,9 @@ function SessionsTab() {
           icon={<MessageSquare />}
           title={query.trim() ? tf('No session mentions “{}”', query.trim()) : t('Nothing to import')}
         >
-          {query.trim() ? null : t('Every Claude Code and Codex session on this computer is in Aries already.')}
+          {query.trim()
+            ? null
+            : t('Every Claude Code, Codex, and Antigravity session on this computer is in Aries already.')}
         </Empty>
       )}
       {shown && shown.length > 0 && (
@@ -345,18 +343,13 @@ function ProjectsTab() {
       <div>
         <div className="mb-3 flex items-center gap-2 text-[12.5px] text-muted-foreground">
           <Spinner className="size-3.5" />
-          {t('Looking for projects in your Claude Code and Codex history…')}
+          {t('Looking for projects in your Claude Code, Codex, and Antigravity history…')}
         </div>
         <Loading rows={4} />
       </div>
     )
   if (found.length === 0)
-    return (
-      <Empty
-        icon={<FolderGit2 />}
-        title={t('Nothing to import: every conversation of Claude Code and Codex here is in Aries')}
-      />
-    )
+    return <Empty icon={<FolderGit2 />} title={t('Nothing to import: every conversation here is in Aries')} />
 
   const allOn = found.every((p) => selected.has(p.path))
   return (
@@ -471,7 +464,7 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
       onBack={goBack}
       title={t('Import')}
       about={t(
-        "Claude Code and Codex sessions on this computer that are not in Aries yet. Each comes in as a conversation, in its folder's project.",
+        "Claude Code, Codex, and Antigravity sessions on this computer that are not in Aries yet. Each comes in as a conversation, in its folder's project.",
       )}
       actions={
         <Segmented
@@ -505,14 +498,14 @@ registerCommands([
     id: 'page.import',
     label: 'Import sessions',
     group: 'Go to',
-    keywords: ['claude', 'codex', 'resume'],
+    keywords: ['claude', 'codex', 'antigravity', 'resume'],
     run: () => showPage('import'),
   },
   {
     id: 'page.import-projects',
     label: 'Import projects',
     group: 'Actions',
-    keywords: ['claude', 'codex', 'resume'],
+    keywords: ['claude', 'codex', 'antigravity', 'resume'],
     run: openImportProjects,
   },
 ])

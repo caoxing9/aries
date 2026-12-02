@@ -15,6 +15,7 @@ const NAMES = [
   'faint',
   'border',
   'primary',
+  'warning',
   'destructive',
 ] as const
 

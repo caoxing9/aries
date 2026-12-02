@@ -777,6 +777,9 @@ pub fn read(family: &str, settings: &Value, session: &str) -> Vec<Value> {
     {
         return Vec::new();
     }
+    if family == "antigravity" {
+        return antigravity_subagent(settings, session).unwrap_or_default();
+    }
     let record = if family == "codex" {
         let tail = format!("-{session}.jsonl");
         find(

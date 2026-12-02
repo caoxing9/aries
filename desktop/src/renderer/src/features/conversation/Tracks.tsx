@@ -2,6 +2,7 @@ import {
   ArrowDown,
   Check,
   CircleDashed,
+  Clock,
   ChevronDown,
   ChevronRight,
   ListTodo,
@@ -117,11 +118,12 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   useSecondTick(!!only)
   if (!work) return null
   const commandsOnly = work.pieces.every((p) => p.kind === 'command')
-  const Icon = commandsOnly ? SquareTerminal : CircleDashed
+  const schedulesOnly = work.pieces.every((p) => p.kind === 'schedule')
+  const Icon = commandsOnly ? SquareTerminal : schedulesOnly ? Clock : CircleDashed
   const stoppable = work.pieces.some((p) => p.stopToken)
-  const under = only
-    ? only.detail
-    : work.pieces.map((p) => p.label || (p.kind === 'command' ? t('Command') : t('Sub-agent'))).join(t(', '))
+  const fallbackKind = (kind: WorkPiece['kind']) =>
+    kind === 'schedule' ? t('Schedule') : kind === 'command' ? t('Command') : t('Sub-agent')
+  const under = only ? only.detail : work.pieces.map((p) => p.label || fallbackKind(p.kind)).join(t(', '))
   const secs = only ? Math.max(1, Math.floor((now - (firstSeen.get(only.id) ?? now)) / 1000)) : 0
   const link =
     'shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
@@ -161,9 +163,11 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
               <section key={p.id} className="flex flex-col gap-2">
                 <div className="flex items-baseline gap-3">
                   <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium">
-                    {p.label && p.label !== p.command ? p.label : p.kind === 'command' ? t('Command') : t('Sub-agent')}
+                    {p.label && p.label !== p.command ? p.label : fallbackKind(p.kind)}
                   </h3>
-                  <span className="shrink-0 text-[12px] text-muted-foreground">{t('Running')}</span>
+                  <span className="shrink-0 text-[12px] text-muted-foreground">
+                    {p.kind === 'schedule' ? t('Scheduled') : t('Running')}
+                  </span>
                 </div>
                 {p.command && (
                   <pre className="selectable rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap break-words">

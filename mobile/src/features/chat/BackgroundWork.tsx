@@ -47,6 +47,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   }, [only])
   if (!work) return null
   const commandsOnly = work.pieces.every((p) => p.kind === 'command')
+  const schedulesOnly = work.pieces.every((p) => p.kind === 'schedule')
   const stoppable = work.pieces.some((p) => p.stopToken)
   const secs = only ? Math.max(1, Math.floor((Date.now() - (firstSeen.get(only.id) ?? Date.now())) / 1000)) : 0
   return (
@@ -56,8 +57,8 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
       className="mt-1 mb-2 flex-row items-center gap-2 rounded-xl py-1.5 active:opacity-60"
     >
       <Icon
-        sf={commandsOnly ? 'terminal' : 'circle.dashed'}
-        md={commandsOnly ? 'terminal' : 'data-usage'}
+        sf={commandsOnly ? 'terminal' : schedulesOnly ? 'clock' : 'circle.dashed'}
+        md={commandsOnly ? 'terminal' : schedulesOnly ? 'schedule' : 'data-usage'}
         size={14}
         color="muted-foreground"
       />
@@ -95,9 +96,17 @@ export function BackgroundWorkSheet({ agentId }: { agentId: string }) {
         <View key={p.id} className="gap-2">
           <View className="flex-row items-baseline gap-3">
             <Text className="flex-1 text-[15px] font-semibold text-foreground" numberOfLines={2}>
-              {p.label && p.label !== p.command ? p.label : p.kind === 'command' ? t('Command') : t('Sub-agent')}
+              {p.label && p.label !== p.command
+                ? p.label
+                : p.kind === 'schedule'
+                  ? t('Schedule')
+                  : p.kind === 'command'
+                    ? t('Command')
+                    : t('Sub-agent')}
             </Text>
-            <Text className="text-xs text-muted-foreground">{t('Running')}</Text>
+            <Text className="text-xs text-muted-foreground">
+              {p.kind === 'schedule' ? t('Scheduled') : t('Running')}
+            </Text>
           </View>
           {!!p.command && (
             <Text
