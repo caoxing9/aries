@@ -1,18 +1,19 @@
 cask "aries" do
+  arch arm: "aarch64", intel: "x86_64"
+
   # The newest release, whichever it is: each one carries its archive
   # under this name too, so this file is not rewritten (and no commit made
   # to main) for a release. The app updates itself from there on.
   version :latest
   sha256 :no_check
 
-  url "https://github.com/caoxing9/aries/releases/latest/download/Aries-macos-aarch64.tar.gz"
+  url "https://github.com/caoxing9/aries/releases/latest/download/Aries-macos-#{arch}.tar.gz"
   name "Aries"
   desc "Native desktop client for coding agents"
   homepage "https://github.com/caoxing9/aries"
 
   # The app updates itself (sidebar → Update).
   auto_updates true
-  depends_on arch: :arm64
   depends_on macos: ">= :sonoma"
 
   app "Aries.app"

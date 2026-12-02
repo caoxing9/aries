@@ -19,7 +19,10 @@ fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 [ "$(uname -s)" = "Darwin" ] || fail "Aries runs on macOS."
 case "$(uname -m)" in
   arm64) ARCH="aarch64" ;;
-  x86_64) fail "Aries runs on Apple silicon Macs only." ;;
+  x86_64)
+    # An Apple silicon Mac says x86_64 too, in a shell under Rosetta.
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then ARCH="aarch64"; else ARCH="x86_64"; fi
+    ;;
   *) fail "unsupported CPU: $(uname -m)" ;;
 esac
 

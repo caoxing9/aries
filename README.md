@@ -64,7 +64,7 @@ The Mac running `aries-service` keeps the projects, workspaces and conversation 
 
 **Migrating from Paseo.** Keep the old directory and import projects, workspaces and session IDs into an empty destination. You can resume a conversation if the provider still has its local session. Use the old host to read messages and schedules from before the migration. [Import instructions](docs/native-service.md#导入旧数据)
 
-### macOS (14 Sonoma or later, Apple silicon)
+### macOS (14 Sonoma or later, Apple silicon or Intel)
 
 **Homebrew**
 
@@ -83,7 +83,7 @@ It installs into `/Applications` (or `~/Applications` when that is not writable)
 `ARIES_VERSION=0.1.0` installs a given version, `ARIES_DIR=…` another directory, `ARIES_NO_OPEN=1` does not
 launch it afterwards.
 
-**By hand**: download `Aries-<version>-macos-aarch64.dmg` from
+**By hand**: download `Aries-<version>-macos-aarch64.dmg` (Apple silicon) or `…-x86_64.dmg` (Intel) from
 [Releases](https://github.com/caoxing9/aries/releases/latest).
 
 > Aries is signed with a Developer ID and notarized by Apple: it opens with a double-click, nothing to allow first.
@@ -125,7 +125,7 @@ cd desktop
 npm install
 ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev   # hot reload, on a service of its own
 npm run typecheck && npm test    # types and unit tests
-npm run dist                     # dist/Aries-<version>-mac-arm64.dmg
+npm run dist                     # dist/Aries-<version>-mac-<arm64|x64>.dmg, for this Mac
 ```
 
 Use a service home of its own while developing: the default one is the installed app's. More in
@@ -174,16 +174,16 @@ The version is committed to `main` (`package.json`, the apps' `package.json`, th
 build names itself what was released last and does not offer that release as an update. By hand,
 `scripts/release.sh patch|minor|major|<x.y.z>` opens a pull request that sets the version; merging it releases it.
 
-The [release workflow](.github/workflows/release.yml) builds the Mac app (Apple silicon) and publishes the GitHub
+The [release workflow](.github/workflows/release.yml) builds the Mac app (Apple silicon and Intel) and publishes the GitHub
 Release. The Homebrew cask is not rewritten: it downloads the newest release by a name every release carries. Each
 release has:
 
 | Asset | For |
 |---|---|
-| `Aries-<v>-macos-aarch64.dmg` | Installing by hand |
-| `Aries-<v>-macos-aarch64.tar.gz` | The installer |
-| `Aries-macos-aarch64.tar.gz` | The same archive, for the Homebrew cask |
-| `Aries-<v>-mac-arm64.zip`, `latest-mac.yml` | The Mac app updating itself |
+| `Aries-<v>-macos-{aarch64,x86_64}.dmg` | Installing by hand |
+| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | The installer |
+| `Aries-macos-{aarch64,x86_64}.tar.gz` | The same archives, for the Homebrew cask |
+| `Aries-<v>-mac-{arm64,x64}.zip`, `latest-mac.yml` | The Mac app updating itself |
 
 With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `IOS_PROFILE`, `ASC_APP_ID`,
 `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds the phone app's signed `.ipa`
