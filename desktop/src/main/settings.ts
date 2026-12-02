@@ -9,15 +9,28 @@ import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserWindow, ipcMain, shell } from 'electron'
-import { dataDir, dataPath, knownSettings, SETTINGS_KEYS, writePrivate } from './bridge/files'
+import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
 
 // ---------------------------------------------------------------------------
-// The settings file: `~/.aries/settings.json`, holding only what Aries reads
-// there (the look's keys and `mySpaceName`): written, it keeps nothing else
-// (the earlier Mac app's keys go). It is the look's source: Settings writes
-// what it changes there, and an edit by hand is sent to the page once saved.
+// The settings file: `~/.aries/settings.json`, whose other keys stay as they are.
+// It is the look's source: Settings writes what it changes there, and an
+// edit made there by hand is sent to the page as soon as it is saved.
 
+const SETTINGS_KEYS = [
+  'appearance',
+  'colorTheme',
+  'accentColor',
+  'backgroundColor',
+  'bubbleColor',
+  'fontFamily',
+  'monoFontFamily',
+  'fontSize',
+  'contentWidth',
+  'contentWidthPercent',
+  'compact',
+  'tableLines',
+] as const
 const settingsFile = (): string => dataPath('settings.json')
 
 /** The file as Aries last wrote it: its own writes are not news to the page. */
@@ -31,15 +44,17 @@ const readText = (path: string): string | null => {
   }
 }
 
-/** The look's keys the file has. */
 function readSettingsFile(): Record<string, unknown> {
-  const { mySpaceName: _, ...look } = knownSettings()
-  return look
+  const v = readJson(settingsFile())
+  const out: Record<string, unknown> = {}
+  if (v && typeof v === 'object') for (const k of SETTINGS_KEYS) if (k in v) out[k] = (v as Record<string, unknown>)[k]
+  return out
 }
 
 function writeSettingsFile(patch: unknown): void {
   if (!patch || typeof patch !== 'object') return
-  const next = knownSettings()
+  const now = readJson(settingsFile())
+  const next: Record<string, unknown> = now && typeof now === 'object' ? { ...(now as Record<string, unknown>) } : {}
   for (const k of SETTINGS_KEYS) {
     if (!(k in patch)) continue
     const value = (patch as Record<string, unknown>)[k]

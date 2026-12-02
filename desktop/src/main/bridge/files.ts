@@ -71,32 +71,3 @@ export const str = (v: unknown): string | undefined => (typeof v === 'string' ? 
 
 /** A fresh id as Rust's `Uuid::new_v4().simple()`: 32 hex digits. */
 export const simpleUuid = (): string => crypto.randomUUID().replaceAll('-', '')
-
-// ---------------------------------------------------------------------------
-// `settings.json`: what Aries reads there, and nothing else is kept
-
-/** The look's keys (`src/main/settings.ts`, the page's `features/pages/look.ts`). */
-export const SETTINGS_KEYS = [
-  'appearance',
-  'colorTheme',
-  'accentColor',
-  'backgroundColor',
-  'bubbleColor',
-  'fontFamily',
-  'monoFontFamily',
-  'fontSize',
-  'contentWidth',
-  'contentWidthPercent',
-  'compact',
-  'tableLines',
-] as const
-
-/** Every key Aries reads in the file: the look's, and the first space's name (`hosts.ts`). */
-const FILE_KEYS: readonly string[] = [...SETTINGS_KEYS, 'mySpaceName']
-
-/** The file's keys Aries reads, as they are; the rest (the earlier Mac app's) left out. */
-export function knownSettings(): Record<string, unknown> {
-  const v = readJson(dataPath('settings.json'))
-  if (!v || typeof v !== 'object') return {}
-  return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k]) => FILE_KEYS.includes(k)))
-}
