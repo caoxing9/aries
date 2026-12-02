@@ -26,7 +26,8 @@ export interface Controls {
 
 export interface ControlTarget {
   controls: Controls
-  setProvider(provider: string): void
+  /** A draft's agent and its model, in one change (the model, else the agent's default). */
+  setProvider(provider: string, model?: string): void
   setModel(model: string): void
   setThinking(id: string): void
   setMode(id: string): void
@@ -227,15 +228,24 @@ export function draftTarget(
 ): ControlTarget {
   const provider = providers.find((p) => p.id === value.provider)
   const shown = features.map((f) => (value.features && f.id in value.features ? { ...f, value: value.features[f.id] as boolean | string } : f))
+  // `base` with `model`: the levels its agent's own list knows, else the service's.
+  const withModel = (base: NewAgentChoice, model: string): NewAgentChoice | null => {
+    const p = providers.find((x) => x.id === base.provider)
+    if (refused(p, model)) return null
+    const levels = thinkingOptions(p, model)
+    const keep = levels.some((l) => l.id === base.thinkingId)
+    return { ...base, model, thinkingId: keep ? base.thinkingId : (defaultThinking(p, model) ?? levels[0]?.id) }
+  }
   return {
     controls: { live: false, provider: value.provider, model: value.model, thinking: value.thinkingId, mode: value.modeId, modes: provider?.modes ?? [], features: shown },
-    setProvider: (id) => onChange(choiceFor(providers.find((p) => p.id === id))),
+    // One change: a model set after the agent from this (stale) `value` would put the old agent back.
+    setProvider: (id, model) => {
+      const base = choiceFor(providers.find((p) => p.id === id))
+      onChange((model && withModel(base, model)) || base)
+    },
     setModel: (model) => {
-      if (refused(provider, model)) return
-      // The agent's own list knows its levels; the service's otherwise.
-      const levels = thinkingOptions(provider, model)
-      const keep = levels.some((l) => l.id === value.thinkingId)
-      onChange({ ...value, model, thinkingId: keep ? value.thinkingId : (defaultThinking(provider, model) ?? levels[0]?.id) })
+      const next = withModel(value, model)
+      if (next) onChange(next)
     },
     setThinking: (id) => onChange({ ...value, thinkingId: id }),
     setMode: (id) => onChange({ ...value, modeId: id }),

@@ -269,9 +269,8 @@ function List({ target, close, providers, tab, query }: { target: ControlTarget;
 
   const pick = (r: Row) => {
     if (!c.live) {
-      if (r.provider !== c.provider) target.setProvider(r.provider)
-      // After the provider's defaults: the model picked.
-      queueMicrotask(() => target.setModel(r.model))
+      if (r.provider !== c.provider) target.setProvider(r.provider, r.model)
+      else target.setModel(r.model)
     } else if (r.provider === c.provider) target.setModel(r.model)
     else {
       target.continueIn?.(r.provider, r.model)

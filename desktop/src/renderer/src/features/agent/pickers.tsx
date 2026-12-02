@@ -51,6 +51,21 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
     const thinking = d.thinking && dm.levels.some(([id]) => id === d.thinking) ? d.thinking : (dm.defaultLevel ?? dm.levels[0]?.[0])
     return { provider: dp.id, model: dm.id, thinkingId: thinking, modeId: dp.defaultMode }
   }
-  if (last && usable.some((p) => p.id === last.provider)) return last
+  if (last && usable.some((p) => p.id === last.provider)) return ownAgent(usable, last)
   return choiceFor(usable.find((p) => p.id === 'claude') ?? usable[0])
+}
+
+/**
+ * `choice` with its model's own agent: a model only another agent offers
+ * (GPT under Claude Code, saved by a picker that lost the agent's switch)
+ * goes back to that agent, with its defaults.
+ */
+export function ownAgent(usable: Provider[], choice: NewAgentChoice): NewAgentChoice {
+  const offers = (p: Provider) => !!choice.model && offeredModels(p, localModels(p.id)).some((m) => m.id === choice.model)
+  const own = usable.find((p) => p.id === choice.provider)
+  if (!own || !choice.model || offers(own)) return choice
+  const other = usable.find((p) => p.id !== own.id && offers(p))
+  if (!other) return choice
+  const m = offeredModels(other, localModels(other.id)).find((x) => x.id === choice.model)!
+  return { provider: other.id, model: m.id, thinkingId: m.defaultLevel ?? m.levels[0]?.[0], modeId: other.defaultMode ?? other.modes[0]?.id }
 }
