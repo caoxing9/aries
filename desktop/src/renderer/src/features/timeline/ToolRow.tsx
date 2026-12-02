@@ -26,6 +26,7 @@ import { notify } from '@/store/app'
 import { openPathFromConversation } from '@/features/terminal/files'
 import { TimelineActionsContext } from '../conversation/MessageActions'
 import { openSubagent, useConversation } from '../conversation/store'
+import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { linesOf, targetShown } from '@aries/core/fold'
 import { hasBody, toolVerb } from '@aries/core/tools'
 import { toggleTool, useTimelineUi } from './store'
@@ -117,12 +118,12 @@ function Code({ title, text, maxH }: { title: string; text: string; maxH: number
   )
 }
 
-function DiffBlock({ lines }: { lines: string[] }) {
+function DiffBlock({ lines }: { lines: DiffLine[] }) {
   let chars = 0
-  const shown: string[] = []
+  const shown: DiffLine[] = []
   let cut = false
   for (const line of lines) {
-    chars += line.length
+    chars += line.text.length
     if (chars > MAX_CHARS) {
       cut = true
       break
@@ -132,23 +133,19 @@ function DiffBlock({ lines }: { lines: string[] }) {
   return (
     <Panel title={t('Changes')} maxH={320}>
       <div className="selectable py-1 font-mono text-[12.5px] leading-[18px]">
-        {shown.map((line, i) => {
-          const add = line.startsWith('+') && !line.startsWith('+++')
-          const del = line.startsWith('-') && !line.startsWith('---')
-          return (
-            <div
-              key={i}
-              className={cn(
-                'px-3 whitespace-pre-wrap break-words',
-                add && 'bg-(--ok)/12 text-(--ok)',
-                del && 'bg-(--danger)/12 text-(--danger)',
-                line.startsWith('@@') && 'text-muted-foreground',
-              )}
-            >
-              {line || ' '}
-            </div>
-          )
-        })}
+        {shown.map((line, i) => (
+          <div
+            key={i}
+            className={cn(
+              'px-3 whitespace-pre-wrap break-words',
+              line.kind === 'add' && 'bg-(--ok)/12 text-(--ok)',
+              line.kind === 'del' && 'bg-(--danger)/12 text-(--danger)',
+              (line.kind === 'hunk' || line.kind === 'meta') && 'text-muted-foreground',
+            )}
+          >
+            {line.text || ' '}
+          </div>
+        ))}
         {cut && <div className="px-3 text-muted-foreground">…</div>}
       </div>
     </Panel>
@@ -185,8 +182,6 @@ function SubAgentLink({ tool }: { tool: Tool }) {
   )
 }
 
-const lines = (s: string | undefined, sign: string): string[] => (s ? s.split('\n').map((l) => `${sign}${l}`) : [])
-
 /** A call's detail, laid out by what the call was. */
 export function ToolBody({ tool }: { tool: Tool }) {
   const d = tool.detail
@@ -209,19 +204,26 @@ export function ToolBody({ tool }: { tool: Tool }) {
         )
       break
     }
-    case 'read':
-    case 'write': {
+    case 'read': {
       const path = str(d, 'filePath')
       const content = str(d, 'content')
       if (path) parts.push(<PathRow key="p" icon={FileText} path={path} />)
       if (content) parts.push(<Code key="c" title={t('Content')} text={content} maxH={240} />)
       break
     }
+    case 'write': {
+      const path = str(d, 'filePath')
+      const diffEntries = str(d, 'unifiedDiff') ? diffEntriesOf(d) : []
+      const content = str(d, 'content')
+      if (path) parts.push(<PathRow key="p" icon={FileText} path={path} />)
+      if (diffEntries.length) parts.push(<DiffBlock key="d" lines={diffEntries} />)
+      else if (content) parts.push(<Code key="c" title={t('Content')} text={content} maxH={240} />)
+      break
+    }
     case 'edit': {
       const path = str(d, 'filePath')
       if (path) parts.push(<PathRow key="p" icon={Pencil} path={path} />)
-      const diff = str(d, 'unifiedDiff')
-      const all = diff ? diff.split('\n') : [...lines(str(d, 'oldString'), '-'), ...lines(str(d, 'newString'), '+')]
+      const all = diffEntriesOf(d)
       if (all.length) parts.push(<DiffBlock key="d" lines={all} />)
       break
     }

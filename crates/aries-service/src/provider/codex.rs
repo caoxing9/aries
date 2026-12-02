@@ -5,7 +5,7 @@
 //! to say (`~/.codex`), unless the provider's settings name an endpoint
 //! or the agent's mode asks for more or less than Codex's defaults.
 
-use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, tool};
+use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, diff, tool};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -129,10 +129,24 @@ fn rows(item: &Value) -> Vec<Value> {
             .flatten()
             .enumerate()
             .map(|(index, change)| {
-                let detail = if change["kind"]["type"] == "add" {
-                    json!({"type":"write","filePath":change["path"],"content":change["diff"]})
-                } else {
-                    json!({"type":"edit","filePath":change["path"],"unifiedDiff":change["diff"]})
+                let raw = change["diff"].as_str().unwrap_or_default();
+                let detail = match change["kind"]["type"].as_str() {
+                    Some("add") => {
+                        if diff::looks_like_unified_diff(raw) {
+                            let (added, removed) = diff::count_unified_diff(raw);
+                            json!({
+                                "type": "write",
+                                "filePath": change["path"],
+                                "unifiedDiff": diff::clip(raw),
+                                "addedLines": added,
+                                "removedLines": removed,
+                            })
+                        } else {
+                            diff::write_detail(change["path"].clone(), raw)
+                        }
+                    }
+                    Some("delete") => diff::edit_from_delete(change["path"].clone(), raw),
+                    _ => diff::edit_from_diff(change["path"].clone(), raw),
                 };
                 tool(
                     &format!("{id}:{index}"),
@@ -1202,17 +1216,41 @@ mod tests {
         let patched = rows(
             &json!({"type":"fileChange","id":"p","status":"inProgress","changes":[
             {"path":"/w/a","kind":{"type":"add"},"diff":"hello\n"},
-            {"path":"/w/b","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-a\n+b\n"}]}),
+            {"path":"/w/b","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-a\n+b\n"},
+            {"path":"/w/c","kind":{"type":"delete"},"diff":"gone1\ngone2\n"}]}),
         );
-        assert_eq!(patched.len(), 2);
+        assert_eq!(patched.len(), 3);
         assert_eq!(
             (
                 patched[0]["callId"].clone(),
-                patched[0]["detail"]["type"].clone()
+                patched[0]["detail"]["type"].clone(),
+                patched[0]["detail"]["addedLines"].clone(),
+                patched[0]["detail"]["removedLines"].clone(),
             ),
-            (json!("p:0"), json!("write"))
+            (json!("p:0"), json!("write"), json!(1), json!(0))
         );
         assert_eq!(patched[1]["detail"]["unifiedDiff"], "@@ -1 +1 @@\n-a\n+b\n");
+        assert_eq!(
+            (
+                patched[1]["detail"]["addedLines"].clone(),
+                patched[1]["detail"]["removedLines"].clone(),
+            ),
+            (json!(1), json!(1))
+        );
+        assert_eq!(
+            (
+                patched[2]["detail"]["type"].clone(),
+                patched[2]["detail"]["addedLines"].clone(),
+                patched[2]["detail"]["removedLines"].clone(),
+                patched[2]["detail"]["unifiedDiff"].clone(),
+            ),
+            (
+                json!("edit"),
+                json!(0),
+                json!(2),
+                json!("@@ -1,2 +0,0 @@\n-gone1\n-gone2\n"),
+            )
+        );
         assert!(rows(&json!({"type":"userMessage","id":"u"})).is_empty());
     }
 }

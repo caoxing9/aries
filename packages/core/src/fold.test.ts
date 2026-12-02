@@ -5,6 +5,7 @@ import {
   commandShown,
   describe as describeSummary,
   foldAs,
+  linesOf,
   made,
   rowKey,
   rowOf,
@@ -13,6 +14,7 @@ import {
   turnMade,
   turnStats,
   workChanges,
+  workSummary,
 } from './fold'
 
 const tool = (id: string, kind: string, status: string, path: string, detail: Record<string, unknown> = {}): Item => ({
@@ -139,6 +141,37 @@ describe('fold', () => {
     expect([s.commands, s.edited, s.read, s.failed]).toEqual([2, 1, 1, 1])
     expect(describeSummary(s)).toBe('Ran 2 commands, edited 1 file, read 1 file')
     expect(changes(run)).toEqual([{ path: 'a.rs', added: 2, removed: 0 }])
+  })
+
+  it('excludes canceled edits and diffs legacy full-file oldString/newString accurately', () => {
+    const base = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`)
+    const next = base.slice()
+    next[250] = 'line 251 changed'
+    next.splice(251, 0, 'new line')
+    const legacyEdit = tool('e1', 'edit', 'completed', '/w/big.ts', {
+      filePath: '/w/big.ts',
+      oldString: `${base.join('\n')}\n`,
+      newString: `${next.join('\n')}\n`,
+    })
+    const canceledEdit = tool('e2', 'edit', 'canceled', '/w/denied.ts', {
+      filePath: '/w/denied.ts',
+      unifiedDiff: '@@ -1,1 +1,2 @@\n-a\n+b\n+c\n',
+      addedLines: 2,
+      removedLines: 1,
+    })
+    const writeWithTrailingNewline = tool('w1', 'write', 'completed', '/w/new.ts', {
+      filePath: '/w/new.ts',
+      content: 'a\nb\n',
+    })
+
+    expect(linesOf(legacyEdit as Extract<Item, { kind: 'tool' }>)).toEqual([2, 1])
+    expect(linesOf(writeWithTrailingNewline as Extract<Item, { kind: 'tool' }>)).toEqual([2, 0])
+    expect(changes([legacyEdit, canceledEdit, writeWithTrailingNewline])).toEqual([
+      { path: '/w/big.ts', added: 2, removed: 1 },
+      { path: '/w/new.ts', added: 2, removed: 0 },
+    ])
+    const [, added, removed] = workSummary([legacyEdit, canceledEdit, writeWithTrailingNewline], 0, 3)
+    expect([added, removed]).toEqual([4, 1])
   })
 
   it('shortens commands and paths for a line', () => {

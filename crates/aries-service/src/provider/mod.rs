@@ -13,6 +13,7 @@
 pub(crate) mod antigravity;
 pub(crate) mod claude;
 pub(crate) mod codex;
+pub(crate) mod diff;
 mod gemini;
 
 use serde_json::{Value, json};
@@ -644,7 +645,8 @@ pub(crate) fn pieces<'a>(text: &'a str, images: &'a [Value]) -> Vec<Piece<'a>> {
     out
 }
 
-fn tool(call: &str, name: &str, status: &str, detail: Value, error: Option<&str>) -> Value {
+pub(crate) fn tool(call: &str, name: &str, status: &str, detail: Value, error: Option<&str>) -> Value {
+    let detail = diff::normalize_tool_detail(detail);
     json!({"type":"tool_call","callId":call,"name":name,"status":status,"detail":detail,"error":error})
 }
 

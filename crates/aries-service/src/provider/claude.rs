@@ -8,17 +8,17 @@
 //! and endpoint it uses is Claude Code's own to say (its login, its
 //! settings files), unless the provider's settings name another.
 
-use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, tool};
+use super::{
+    Command, Emit, Event, IDLE, Outcome, Process, Start,
+    diff::{self, clip},
+    tool,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     io,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
-
-/// A tool's output is kept to this much: the agent has the whole of it,
-/// and a timeline row is for reading.
-const KEPT: usize = 60_000;
 
 /// A permission the CLI waits on: its control request, and what it was
 /// about to run.
@@ -192,13 +192,6 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
     }
 }
 
-fn clip(text: &str) -> String {
-    if text.len() <= KEPT {
-        return text.to_owned();
-    }
-    format!("{}…", &text[..text.floor_char_boundary(KEPT)])
-}
-
 /// The text of a tool's result: a string, or the text blocks of a list.
 pub(crate) fn said(content: &Value) -> String {
     match content {
@@ -224,13 +217,63 @@ pub(crate) fn detail(name: &str, input: &Value) -> Value {
         "Read" => {
             json!({"type":"read","filePath":field("file_path"),"offset":field("offset"),"limit":field("limit")})
         }
-        "Edit" | "MultiEdit" => json!({"type":"edit","filePath":field("file_path"),
-            "oldString":field("old_string"),"newString":field("new_string")}),
-        "NotebookEdit" => {
-            json!({"type":"edit","filePath":field("notebook_path"),"newString":field("new_source")})
+        "Edit" => {
+            let old = input["old_string"].as_str();
+            let new = input["new_string"].as_str();
+            if old.is_some() || new.is_some() {
+                diff::edit_from_texts(
+                    field("file_path"),
+                    old.unwrap_or_default(),
+                    new.unwrap_or_default(),
+                )
+            } else {
+                json!({"type":"edit","filePath":field("file_path")})
+            }
         }
-        "Write" => json!({"type":"write","filePath":field("file_path"),
-            "content":clip(input["content"].as_str().unwrap_or_default())}),
+        "MultiEdit" => {
+            if let Some(edits) = input["edits"].as_array().filter(|list| !list.is_empty()) {
+                let mut combined = String::new();
+                let mut total_added = 0u64;
+                let mut total_removed = 0u64;
+                for edit in edits {
+                    let old = edit["old_string"].as_str().unwrap_or_default();
+                    let new = edit["new_string"].as_str().unwrap_or_default();
+                    let (chunk, added, removed) = diff::unified_diff(old, new);
+                    total_added += added;
+                    total_removed += removed;
+                    combined.push_str(&chunk);
+                }
+                json!({
+                    "type": "edit",
+                    "filePath": field("file_path"),
+                    "unifiedDiff": clip(&combined),
+                    "addedLines": total_added,
+                    "removedLines": total_removed,
+                })
+            } else {
+                let old = input["old_string"].as_str();
+                let new = input["new_string"].as_str();
+                if old.is_some() || new.is_some() {
+                    diff::edit_from_texts(
+                        field("file_path"),
+                        old.unwrap_or_default(),
+                        new.unwrap_or_default(),
+                    )
+                } else {
+                    json!({"type":"edit","filePath":field("file_path")})
+                }
+            }
+        }
+        "NotebookEdit" => match input["new_source"].as_str() {
+            Some(source) if input["edit_mode"].as_str() != Some("delete") => {
+                diff::edit_from_texts(field("notebook_path"), "", source)
+            }
+            _ => json!({"type":"edit","filePath":field("notebook_path")}),
+        },
+        "Write" => match input["content"].as_str() {
+            Some(content) => diff::write_detail(field("file_path"), content),
+            None => json!({"type":"write","filePath":field("file_path")}),
+        },
         "Grep" => json!({"type":"search","query":field("pattern"),"toolName":"grep"}),
         "Glob" => json!({"type":"search","query":field("pattern"),"toolName":"glob"}),
         "WebSearch" => json!({"type":"search","query":field("query"),"toolName":"web_search"}),
@@ -240,32 +283,6 @@ pub(crate) fn detail(name: &str, input: &Value) -> Value {
         "ExitPlanMode" => json!({"type":"plan","text":field("plan")}),
         _ => json!({"type":"unknown","input":input}),
     }
-}
-
-/// The hunks Claude Code reports for an edit, as a unified diff.
-fn patch(hunks: &Value) -> Option<String> {
-    let hunks = hunks.as_array().filter(|hunks| !hunks.is_empty())?;
-    let mut diff = String::new();
-    for hunk in hunks {
-        let number = |key: &str| hunk[key].as_u64().unwrap_or(0);
-        diff.push_str(&format!(
-            "@@ -{},{} +{},{} @@\n",
-            number("oldStart"),
-            number("oldLines"),
-            number("newStart"),
-            number("newLines")
-        ));
-        for line in hunk["lines"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            diff.push_str(line);
-            diff.push('\n');
-        }
-    }
-    Some(clip(&diff))
 }
 
 /// `detail` with what the call came back with: `text` as the model got
@@ -299,8 +316,29 @@ pub(crate) fn answered(mut detail: Value, text: &str, result: &Value, failed: bo
             ));
         }
         Some("edit") => {
-            if let Some(diff) = patch(&result["structuredPatch"]) {
-                detail["unifiedDiff"] = json!(diff);
+            if let Some((patch, added, removed)) = diff::from_hunks(&result["structuredPatch"]) {
+                detail["unifiedDiff"] = json!(clip(&patch));
+                detail["addedLines"] = json!(added);
+                detail["removedLines"] = json!(removed);
+                if let Some(obj) = detail.as_object_mut() {
+                    obj.remove("oldString");
+                    obj.remove("newString");
+                }
+            }
+        }
+        Some("write") => {
+            if let Some((patch, added, removed)) = diff::from_hunks(&result["structuredPatch"]) {
+                detail["unifiedDiff"] = json!(clip(&patch));
+                detail["addedLines"] = json!(added);
+                detail["removedLines"] = json!(removed);
+            } else if let (Some(orig), Some(new)) = (
+                result["originalFile"].as_str(),
+                result["content"].as_str(),
+            ) {
+                let (patch, added, removed) = diff::unified_diff(orig, new);
+                detail["unifiedDiff"] = json!(clip(&patch));
+                detail["addedLines"] = json!(added);
+                detail["removedLines"] = json!(removed);
             }
         }
         Some("search") => {
@@ -1364,13 +1402,58 @@ mod tests {
         let edit = answered(
             detail(
                 "Edit",
-                &json!({"file_path":"/a","old_string":"a","new_string":"b"}),
+                &json!({"file_path":"/a","old_string":"ctx\na\nend\n","new_string":"ctx\nb\nend\n"}),
             ),
             "ok",
             &json!({"structuredPatch":[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1,"lines":["-a","+b"]}]}),
             false,
         );
         assert_eq!(edit["unifiedDiff"], "@@ -1,1 +1,1 @@\n-a\n+b\n");
+        assert_eq!((edit["addedLines"].clone(), edit["removedLines"].clone()), (json!(1), json!(1)));
+
+        let running_edit = detail(
+            "Edit",
+            &json!({"file_path":"/a","old_string":"ctx\na\nend\n","new_string":"ctx\nb\nc\nend\n"}),
+        );
+        assert_eq!(
+            (running_edit["addedLines"].clone(), running_edit["removedLines"].clone()),
+            (json!(2), json!(1))
+        );
+
+        let multi = detail(
+            "MultiEdit",
+            &json!({"file_path":"/a","edits":[
+                {"old_string":"k1\nv1","new_string":"k1\nv2"},
+                {"old_string":"k2\nv3","new_string":"k2\nv4\nv5"}
+            ]}),
+        );
+        assert_eq!(
+            (multi["addedLines"].clone(), multi["removedLines"].clone()),
+            (json!(3), json!(2))
+        );
+
+        let overwrite = answered(
+            detail("Write", &json!({"file_path":"/a","content":"l1\nl2\nl3\n"})),
+            "ok",
+            &json!({"type":"update","structuredPatch":[{"oldStart":1,"oldLines":3,"newStart":1,"newLines":3,"lines":[" l1","-old2","+l2"," l3"]}]}),
+            false,
+        );
+        assert_eq!(
+            (overwrite["addedLines"].clone(), overwrite["removedLines"].clone()),
+            (json!(1), json!(1))
+        );
+        assert!(overwrite["unifiedDiff"].as_str().unwrap().contains("-old2\n+l2\n"));
+
+        let noop_overwrite = answered(
+            detail("Write", &json!({"file_path":"/a","content":"same\n"})),
+            "ok",
+            &json!({"type":"update","structuredPatch":[],"originalFile":"same\n","content":"same\n"}),
+            false,
+        );
+        assert_eq!(
+            (noop_overwrite["addedLines"].clone(), noop_overwrite["removedLines"].clone()),
+            (json!(0), json!(0))
+        );
     }
 
     #[test]
@@ -1393,8 +1476,8 @@ mod tests {
 
     #[test]
     fn long_output_is_cut_on_a_character() {
-        let long = "é".repeat(KEPT);
+        let long = "é".repeat(diff::KEPT);
         let cut = clip(&long);
-        assert!(cut.len() <= KEPT + 3 && cut.ends_with('…'));
+        assert!(cut.len() <= diff::KEPT + 3 && cut.ends_with('…'));
     }
 }

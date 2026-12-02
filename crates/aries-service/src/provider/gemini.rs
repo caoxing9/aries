@@ -8,7 +8,7 @@
 //! in this mode, are handed to it, and the way of signing in its
 //! settings name is the one asked for.
 
-use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, tool};
+use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, diff, tool};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -245,13 +245,15 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
         .as_str()
         .or_else(|| input["file_path"].as_str())
         .or_else(|| input["absolute_path"].as_str())
-        .or_else(|| input["path"].as_str());
+        .or_else(|| input["path"].as_str())
+        .or_else(|| input["Path"].as_str());
     let output = content_text(call);
-    let diff = call["content"]
+    let diffs: Vec<&Value> = call["content"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|block| block["type"] == "diff");
+        .filter(|block| block["type"] == "diff")
+        .collect();
     let (name, detail) = match call["kind"].as_str() {
         Some("execute") => (
             "shell",
@@ -263,16 +265,56 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
             "read",
             json!({"type":"read","filePath":path.unwrap_or(title)}),
         ),
-        Some("edit" | "delete" | "move") => match diff {
-            Some(diff) if diff["oldText"].is_null() => (
+        Some("edit" | "delete" | "move") => match diffs.as_slice() {
+            [block] if block["oldText"].is_null() => (
                 "write",
-                json!({"type":"write","filePath":diff["path"],"content":diff["newText"]}),
+                diff::write_detail(
+                    block["path"].clone(),
+                    block["newText"].as_str().unwrap_or_default(),
+                ),
             ),
-            Some(diff) => (
+            [block] => (
                 "edit",
-                json!({"type":"edit","filePath":diff["path"],"oldString":diff["oldText"],"newString":diff["newText"]}),
+                diff::edit_from_texts(
+                    block["path"].clone(),
+                    block["oldText"].as_str().unwrap_or_default(),
+                    block["newText"].as_str().unwrap_or_default(),
+                ),
             ),
-            None => (
+            many if !many.is_empty() => {
+                let first_path = many[0]["path"].clone();
+                let multi_path = many
+                    .iter()
+                    .skip(1)
+                    .any(|block| block["path"] != first_path);
+                let mut combined = String::new();
+                let mut total_added = 0u64;
+                let mut total_removed = 0u64;
+                for block in many {
+                    let old = block["oldText"].as_str().unwrap_or_default();
+                    let new = block["newText"].as_str().unwrap_or_default();
+                    let (chunk, added, removed) = diff::unified_diff(old, new);
+                    total_added += added;
+                    total_removed += removed;
+                    if !chunk.is_empty() {
+                        if multi_path && let Some(p) = block["path"].as_str() {
+                            combined.push_str(&format!("--- a/{p}\n+++ b/{p}\n"));
+                        }
+                        combined.push_str(&chunk);
+                    }
+                }
+                (
+                    "edit",
+                    json!({
+                        "type": "edit",
+                        "filePath": first_path,
+                        "unifiedDiff": diff::clip(&combined),
+                        "addedLines": total_added,
+                        "removedLines": total_removed,
+                    }),
+                )
+            }
+            _ => (
                 "edit",
                 json!({"type":"edit","filePath":path.unwrap_or(title)}),
             ),
@@ -913,26 +955,65 @@ mod tests {
         let wrote = row(
             "c2",
             &json!({"title":"hello.txt","kind":"edit","status":"pending",
-                "content":[{"type":"diff","path":"/w/hello.txt","oldText":null,"newText":"hi"}]}),
+                "content":[{"type":"diff","path":"/w/hello.txt","oldText":null,"newText":"hi\n"}]}),
         );
         assert_eq!(
             (&wrote["status"], &wrote["detail"]),
             (
                 &json!("running"),
-                &json!({"type":"write","filePath":"/w/hello.txt","content":"hi"})
+                &json!({"type":"write","filePath":"/w/hello.txt","content":"hi\n","addedLines":1,"removedLines":0})
             )
         );
         let edited = row(
             "c3",
-            &json!({"kind":"edit","status":"failed","content":[{"type":"diff","path":"/w/a","oldText":"x","newText":"y"},
+            &json!({"kind":"edit","status":"failed","content":[{"type":"diff","path":"/w/a","oldText":"ctx\nx\nend\n","newText":"ctx\ny\nz\nend\n"},
                 {"type":"content","content":{"type":"text","text":"no such file"}}]}),
         );
-        assert_eq!(edited["detail"]["oldString"], "x");
+        assert_eq!(edited["detail"]["addedLines"], 2);
+        assert_eq!(edited["detail"]["removedLines"], 1);
+        assert!(edited["detail"].get("oldString").is_none());
+        assert!(edited["detail"].get("newString").is_none());
+        assert_eq!(
+            edited["detail"]["unifiedDiff"],
+            "@@ -1,3 +1,4 @@\n ctx\n-x\n+y\n+z\n end\n"
+        );
         assert_eq!(edited["error"], "no such file");
         let read = row(
             "c4",
             &json!({"kind":"read","locations":[{"path":"/w/a.rs"}]}),
         );
         assert_eq!(read["detail"], json!({"type":"read","filePath":"/w/a.rs"}));
+    }
+
+    #[test]
+    fn acp_full_file_and_multi_diff_edits_keep_only_real_diff_and_counts() {
+        let old_lines: Vec<String> = (1..=800).map(|i| format!("line {i}")).collect();
+        let mut new_lines = old_lines.clone();
+        new_lines[400] = "line 401 updated".into();
+        new_lines.insert(401, "brand new line".into());
+        let big = row(
+            "c5",
+            &json!({"kind":"edit","status":"completed","content":[{"type":"diff","path":"/w/big.rs",
+                "oldText":format!("{}\n", old_lines.join("\n")),
+                "newText":format!("{}\n", new_lines.join("\n"))}]}),
+        );
+        assert_eq!(big["detail"]["addedLines"], 2);
+        assert_eq!(big["detail"]["removedLines"], 1);
+        assert!(big["detail"].get("oldString").is_none());
+        assert!(big["detail"].get("newString").is_none());
+        assert!(big["detail"]["unifiedDiff"].as_str().unwrap().lines().count() < 15);
+
+        let multi = row(
+            "c6",
+            &json!({"kind":"edit","status":"completed","content":[
+                {"type":"diff","path":"/w/one.rs","oldText":"a\nb\n","newText":"a\nc\n"},
+                {"type":"diff","path":"/w/two.rs","oldText":null,"newText":"x\ny\n"}
+            ]}),
+        );
+        assert_eq!(multi["detail"]["addedLines"], 3);
+        assert_eq!(multi["detail"]["removedLines"], 1);
+        let diff = multi["detail"]["unifiedDiff"].as_str().unwrap();
+        assert!(diff.contains("--- a//w/one.rs\n+++ b//w/one.rs\n"), "{diff}");
+        assert!(diff.contains("--- a//w/two.rs\n+++ b//w/two.rs\n"), "{diff}");
     }
 }

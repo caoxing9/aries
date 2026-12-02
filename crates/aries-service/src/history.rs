@@ -11,17 +11,16 @@
 //! Only by the session id a conversation here has: nothing is looked
 //! for, or listed, that this service was not already given.
 
-use crate::provider::claude::{answered, detail, said};
+use crate::provider::{
+    claude::{answered, detail, said},
+    tool,
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
-
-fn tool(call: &str, name: &str, status: &str, detail: Value, error: Option<&str>) -> Value {
-    json!({"type":"tool_call","callId":call,"name":name,"status":status,"detail":detail,"error":error})
-}
 
 /// Items put one after another, as a timeline takes them: text after
 /// text starts a new paragraph, since a timeline joins them.
