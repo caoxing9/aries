@@ -323,38 +323,57 @@ html.vibrant body {
     opacity: 0;
   }
 }
-/* The mark made small, for an agent at work (WorkingMark): the ring of runes turns, the star is cast
- * (drawn in its one stroke, held, let go), timings as @aries/core/mark's MARK_TIMING. */
-.mark-working {
-  filter: drop-shadow(0 0 1.5px color-mix(in oklab, currentColor 55%, transparent));
-}
-.mark-working-ring {
+/* The mark made small, for an agent at work (WorkingMark): the icon's circle, the rings turning, the runes
+ * and the dashed ring the other way, the star cast (drawn in its one stroke, held, let go); timings as
+ * @aries/core/mark's MARK_TIMING and CAST. Its glow is drawn in it (a wide faint line under each). */
+.mark-working-rings,
+.mark-working-runes,
+.mark-working-dashed {
   transform-box: view-box;
   transform-origin: 512px 512px;
-  animation: mark-turn 5s linear infinite;
+  animation: mark-turn 14s linear infinite;
+}
+.mark-working-runes {
+  animation-duration: 22s;
+  animation-direction: reverse;
+}
+.mark-working-dashed {
+  animation-duration: 30s;
+  animation-direction: reverse;
 }
 .mark-working-star {
   stroke-dasharray: var(--star);
   stroke-dashoffset: var(--star);
-  animation: mark-working-cast 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  animation: mark-working-cast 3.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 @keyframes mark-working-cast {
   0% {
     stroke-dashoffset: var(--star);
     opacity: 1;
   }
-  55%,
-  78% {
+  45%,
+  70% {
     stroke-dashoffset: 0;
     opacity: 1;
   }
   100% {
     stroke-dashoffset: 0;
-    opacity: 0.15;
+    opacity: 0;
+  }
+}
+/* On a dark ground, in the accent: the icon's own neon (@aries/core/mark's NEON). */
+@media (prefers-color-scheme: dark) {
+  .mark-working.text-primary {
+    --mark-0: #ffe6d3;
+    --mark-1: #f6a073;
+    --mark-2: #e06a40;
+    --mark-runes: #ffd2b4;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mark-working-ring,
+  .mark-working-rings,
+  .mark-working-runes,
+  .mark-working-dashed,
   .mark-working-star {
     animation: none;
     stroke-dashoffset: 0;
