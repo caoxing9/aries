@@ -96,13 +96,28 @@ export interface Lists {
   order: string[]
   /** The workspace open now. */
   open?: string
+  /** How projects and workspaces are ordered: by last activity (the default) or by when they began. */
+  sort?: SidebarSort
+}
+
+/** When a workspace began: its first conversation (its own, not a sub-agent's), else its activity. */
+function workspaceCreatedAt(w: Workspace, agents: Agent[]): string {
+  let first = ''
+  for (const a of agents) {
+    if (a.workspaceId === w.id && !a.parentId && a.createdAt && (!first || a.createdAt < first)) first = a.createdAt
+  }
+  return first || w.activityAt
 }
 
 /** The sidebar's groups: the pinned (when there are any), then each project with its own. */
-export function groups({ projects, workspaces, agents, order, open }: Lists): Group[] {
+export function groups({ projects, workspaces, agents, order, open, sort = 'updated' }: Lists): Group[] {
   const allAgents = Object.values(agents)
   const hidden = hiddenRuns(allAgents, open)
   const shown = Object.values(workspaces).filter((w) => !w.archiving && !hidden.has(w.id))
+  // By creation a workspace keeps its place: activity does not move it, nor its project.
+  const created = new Map(sort === 'created' ? shown.map((w) => [w.id, workspaceCreatedAt(w, allAgents)]) : [])
+  const stamp = (w: Workspace) => created.get(w.id) ?? w.activityAt
+  const newest = (a: Workspace, b: Workspace) => stamp(b).localeCompare(stamp(a))
   const list: Project[] = Object.values(projects)
   for (const w of shown) {
     if (!list.some((p) => p.id === w.projectId)) {
@@ -114,9 +129,9 @@ export function groups({ projects, workspaces, agents, order, open }: Lists): Gr
       })
     }
   }
-  const activity = (p: Project) =>
-    shown.filter((w) => w.projectId === p.id).reduce((max, w) => (w.activityAt > max ? w.activityAt : max), '')
-  list.sort((a, b) => activity(b).localeCompare(activity(a)) || a.name.localeCompare(b.name))
+  const latest = (p: Project) =>
+    shown.filter((w) => w.projectId === p.id).reduce((max, w) => (stamp(w) > max ? stamp(w) : max), '')
+  list.sort((a, b) => latest(b).localeCompare(latest(a)) || a.name.localeCompare(b.name))
   // The user's order, from dragging: projects it does not have yet come first, then the ordered ones.
   const place = (p: Project) => {
     const i = order.indexOf(p.id)
@@ -126,15 +141,13 @@ export function groups({ projects, workspaces, agents, order, open }: Lists): Gr
 
   const out: Group[] = []
   const ids = new Set(shown.map((w) => w.id))
-  const pinned = shown.filter((w) => w.pinned).sort((a, b) => b.activityAt.localeCompare(a.activityAt))
+  const pinned = shown.filter((w) => w.pinned).sort(newest)
   const conversations = allAgents
     .filter((a) => a.pinned && listed(a, hidden) && !!a.workspaceId && ids.has(a.workspaceId))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   if (pinned.length || conversations.length) out.push({ workspaces: pinned, conversations })
   for (const project of list) {
-    const ws = shown
-      .filter((w) => w.projectId === project.id && !w.pinned)
-      .sort((a, b) => b.activityAt.localeCompare(a.activityAt))
+    const ws = shown.filter((w) => w.projectId === project.id && !w.pinned).sort(newest)
     out.push({ project, workspaces: ws, conversations: [] })
   }
   return out
@@ -333,7 +346,7 @@ export function pinnedConversations(lists: Lists, organize: Organize): Agent[] {
  * away (a workspace left with none of its own goes too).
  */
 export function projectLists(lists: Lists, organize: Organize): Lists {
-  if (organize.agent === 'all') return lists
+  if (organize.agent === 'all') return { ...lists, sort: organize.sort }
   const agents = Object.fromEntries(Object.entries(lists.agents).filter(([, a]) => ofAgent(a, organize.agent)))
   const keep = new Set(Object.values(agents).map((a) => a.workspaceId))
   const workspaces = Object.fromEntries(
@@ -344,7 +357,7 @@ export function projectLists(lists: Lists, organize: Organize): Lists {
         w.pinned,
     ),
   )
-  return { ...lists, agents, workspaces }
+  return { ...lists, agents, workspaces, sort: organize.sort }
 }
 
 /** ⌘1–⌘9's rows as the sidebar is organized: Pinned, then the rest. */

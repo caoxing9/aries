@@ -136,6 +136,34 @@ describe('rows', () => {
     expect(groups(lists)[0].workspaces).toEqual([])
     expect(groups({ ...lists, open: 'w1' })[0].workspaces.map((w) => w.id)).toEqual(['w1'])
   })
+
+  it('by creation, activity moves neither a workspace nor its project', () => {
+    // p1's workspaces began last but p2's has the latest activity.
+    const lists = {
+      projects: by(project(), project({ id: 'p2', name: 'other', rootPath: '/o' })),
+      workspaces: by(
+        ws({ id: 'w1', directory: '/p/a', activityAt: '2026-01-02T00:00:00Z' }),
+        ws({ id: 'w2', directory: '/p/b', activityAt: '2026-01-05T00:00:00Z' }),
+        ws({ id: 'w3', projectId: 'p2', projectRoot: '/o', directory: '/o/x', activityAt: '2026-01-09T00:00:00Z' }),
+      ),
+      agents: by(
+        agent({ id: 'a1', workspaceId: 'w1', createdAt: '2026-01-04T00:00:00Z' }),
+        agent({ id: 'a1b', workspaceId: 'w1', createdAt: '2026-01-06T00:00:00Z' }),
+        agent({ id: 'a2', workspaceId: 'w2', createdAt: '2026-01-03T00:00:00Z' }),
+        agent({ id: 'a3', workspaceId: 'w3', createdAt: '2026-01-01T00:00:00Z' }),
+      ),
+      order: [],
+    }
+    const shape = (g: ReturnType<typeof groups>) => g.map((x) => [x.project?.id, x.workspaces.map((w) => w.id)])
+    expect(shape(groups(lists))).toEqual([
+      ['p2', ['w3']],
+      ['p1', ['w2', 'w1']],
+    ])
+    expect(shape(groups({ ...lists, sort: 'created' }))).toEqual([
+      ['p1', ['w1', 'w2']],
+      ['p2', ['w3']],
+    ])
+  })
 })
 
 describe('pinning a row', () => {
