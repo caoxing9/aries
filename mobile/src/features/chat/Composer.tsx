@@ -471,6 +471,10 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
   const canSend = useCanSend(key)
+  // What the agent offers to say next, as on the Mac: the field's placeholder while it is empty and the agent
+  // idle; Use (the Mac's Tab) writes it in the field, to change or send.
+  const suggestion = agent.promptSuggestion
+  const offered = !!suggestion && !canSend && !running
 
   return (
     <View style={{ paddingBottom: bottom }}>
@@ -525,7 +529,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         field={
           <ChipInput
             chatKey={key}
-            placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
+            placeholder={offered ? suggestion : running ? t('Working · a message waits for this turn') : t('Message')}
             minHeight={FIELD}
             maxHeight={160}
             insetX={14}
@@ -536,6 +540,19 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         trailing={
           <>
             <ContextMeter agent={agent} />
+            {offered && (
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync()
+                  setDraft(key, suggestion, suggestion.length)
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`${t('Use suggestion')}: ${suggestion}`}
+                className="h-7 items-center justify-center rounded-full bg-secondary px-2.5 active:opacity-60"
+              >
+                <Text className="text-[13px] font-medium text-foreground">{t('Use')}</Text>
+              </Pressable>
+            )}
             {running && canSend && (
               <MenuView
                 title={t('Send as')}
