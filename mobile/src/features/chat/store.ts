@@ -61,10 +61,14 @@ export interface SubTimeline {
 }
 
 interface ChatState {
-  /** By composer key: an agent's id, or `new:<workspace>`. */
+  /** By composer key: an agent's id, `new` (a new conversation's box), or `new:<workspace>` (a fork's context). */
   attachments: Record<string, Attachment[]>
-  /** What is typed and not sent, by the same key. */
+  /** What is typed and not sent, by the same key: each chip in it an object character (`OBJECT`). */
   drafts: Record<string, string>
+  /** The chips of each draft, in order, one for each object character: `a:<attachment id>`, `m:d:<path>` or `m:f:<path>`. */
+  chips: Record<string, string[]>
+  /** Where a change made here (not typed) leaves the caret, by key. */
+  carets: Record<string, number>
   queues: Record<string, Queued[]>
   /** Queues waiting after a stop: nothing is sent until one is. */
   held: Record<string, boolean>
@@ -80,6 +84,8 @@ interface ChatState {
 export const useChat = create<ChatState>(() => ({
   attachments: {},
   drafts: {},
+  chips: {},
+  carets: {},
   queues: {},
   held: {},
   sendNextAs: null,
@@ -113,11 +119,162 @@ function patchAttachments(key: string, patch: (list: Attachment[]) => Attachment
 
 export const removeAttachment = (key: string, id: string) => patchAttachments(key, (list) => list.filter((a) => a.id !== id))
 export const clearAttachments = (key: string) => set((s) => ({ attachments: { ...s.attachments, [key]: [] } }))
-export const setDraft = (key: string, text: string) => set((s) => ({ drafts: { ...s.drafts, [key]: text } }))
 
-/** A picture picked or taken (base64, as the service takes it). */
+// ---------------------------------------------------------------------------
+// Drafts: text with chips in it, as the Mac's composer has them
+
+/** The key of a new conversation's draft (its text, its chips and what they stand for). */
+export const NEW_DRAFT = 'new'
+
+/** What a chip stands on in a draft's text (U+FFFC, as the native text view has an attachment). */
+export const OBJECT = '\uFFFC'
+
+const objects = (text: string): number => text.split(OBJECT).length - 1
+
+/** A chip's key: an attachment's. */
+export const attachmentChip = (id: string) => `a:${id}`
+/** A chip's key: an `@` path's. */
+export const mentionChip = (path: string, dir: boolean) => `m:${dir ? 'd' : 'f'}:${path}`
+/** What a chip's key says. */
+export function chipOf(key: string): { kind: 'attachment'; id: string } | { kind: 'mention'; path: string; dir: boolean } | null {
+  if (key.startsWith('a:')) return { kind: 'attachment', id: key.slice(2) }
+  if (key.startsWith('m:d:') || key.startsWith('m:f:')) return { kind: 'mention', path: key.slice(4), dir: key[2] === 'd' }
+  return null
+}
+
+/** A chip's name as a message has it in brackets. */
+export const bracketName = (name: string): string => name.replace(/[[\]\n]/g, ' ').trim()
+
+/** A fork's conversation stands beside the draft, not in it. */
+const chipped = (a: Attachment): boolean => !(a.kind === 'file' && a.context)
+
+/** Every attachment made in this run, by id: a chip undone back finds its attachment here. */
+const kept = new Map<string, Attachment>()
+
+/** Where each composer's caret was last, by key: chips added from the menu go there. */
+const lastCarets = new Map<string, number>()
+export const noteCaret = (key: string, at: number) => lastCarets.set(key, at)
+
+/** The store's attachments of `key` as its chips say: in their order, those deleted taken out (an undo brings them back). */
+function syncAttachments(key: string): void {
+  const ids = [...new Set((get().chips[key] ?? []).flatMap((k) => (k.startsWith('a:') ? [k.slice(2)] : [])))]
+  const now = attachmentsOf(key)
+  now.forEach((a) => kept.set(a.id, a))
+  const byId = new Map(now.map((a) => [a.id, a]))
+  const next = [
+    ...now.filter((a) => !chipped(a)),
+    ...ids.flatMap((id) => {
+      const a = byId.get(id) ?? kept.get(id)
+      return a ? [a] : []
+    }),
+  ]
+  if (next.length === now.length && next.every((a, i) => a === now[i])) return
+  set((s) => ({ attachments: { ...s.attachments, [key]: next } }))
+}
+
+/** Words in place of the draft (made here, not typed): the chips the text still has room for kept, the caret at `caret` (else the end). */
+export function setDraft(key: string, text: string, caret?: number): void {
+  set((s) => ({
+    drafts: { ...s.drafts, [key]: text },
+    chips: { ...s.chips, [key]: (s.chips[key] ?? []).slice(0, objects(text)) },
+    carets: { ...s.carets, [key]: caret ?? text.length },
+  }))
+  syncAttachments(key)
+}
+
+/** The draft as typed in the native box: its text and its chips. */
+export function draftTyped(key: string, text: string, keys: string[]): void {
+  set((s) => ({ drafts: { ...s.drafts, [key]: text }, chips: { ...s.chips, [key]: keys } }))
+  syncAttachments(key)
+}
+
+/** Chips put in the draft at `at` (else where the caret was), the caret after them. */
+export function insertChips(key: string, keys: string[], at?: number): void {
+  if (!keys.length) return
+  const text = get().drafts[key] ?? ''
+  const list = get().chips[key] ?? []
+  const pos = Math.min(Math.max(at ?? lastCarets.get(key) ?? text.length, 0), text.length)
+  const before = text.slice(0, pos)
+  const index = objects(before)
+  const caret = pos + keys.length
+  lastCarets.set(key, caret)
+  set((s) => ({
+    drafts: { ...s.drafts, [key]: before + OBJECT.repeat(keys.length) + text.slice(pos) },
+    chips: { ...s.chips, [key]: [...list.slice(0, index), ...keys, ...list.slice(index)] },
+    carets: { ...s.carets, [key]: caret },
+  }))
+}
+
+/** Words put in the draft where the caret was (the + menu's Paste), the caret after them. */
+export function insertText(key: string, words: string): void {
+  const text = get().drafts[key] ?? ''
+  const pos = Math.min(Math.max(lastCarets.get(key) ?? text.length, 0), text.length)
+  const clean = words.replaceAll(OBJECT, '')
+  lastCarets.set(key, pos + clean.length)
+  setDraft(key, text.slice(0, pos) + clean + text.slice(pos), pos + clean.length)
+}
+
+/** `from..to` of the draft (an `@` and what follows it) replaced by a path's chip and a space. */
+export function pickMention(key: string, from: number, to: number, path: string, dir: boolean): void {
+  const text = get().drafts[key] ?? ''
+  const list = get().chips[key] ?? []
+  const index = objects(text.slice(0, from))
+  const gone = objects(text.slice(from, to))
+  const after = text.slice(to).replace(/^ /, '')
+  const caret = from + 2
+  lastCarets.set(key, caret)
+  set((s) => ({
+    drafts: { ...s.drafts, [key]: `${text.slice(0, from)}${OBJECT} ${after}` },
+    chips: { ...s.chips, [key]: [...list.slice(0, index), mentionChip(path, dir), ...list.slice(index + gone)] },
+    carets: { ...s.carets, [key]: caret },
+  }))
+  syncAttachments(key)
+}
+
+/** The message draft `key` makes: each attachment a `[name]` where it stood, each path `@path`. */
+export function messageOf(key: string): string {
+  const text = get().drafts[key] ?? ''
+  const keys = get().chips[key] ?? []
+  const byId = new Map(attachmentsOf(key).map((a) => [a.id, a]))
+  let out = ''
+  let i = 0
+  for (const ch of text) {
+    if (ch !== OBJECT) {
+      out += ch
+      continue
+    }
+    const chip = chipOf(keys[i++] ?? '')
+    if (chip?.kind === 'attachment') {
+      const a = byId.get(chip.id)
+      if (a) out += `[${bracketName(a.name)}]`
+    } else if (chip?.kind === 'mention') {
+      out += `@${chip.path}`
+    }
+  }
+  return out
+}
+
+/** A sent message's text back in a draft: each `[name]` of `list` its chip again (those it does not name, at the end). */
+export function chipsFromNames(text: string, list: { id: string; name: string }[]): { text: string; keys: string[] } {
+  const free = [...list]
+  const keys: string[] = []
+  const out = text.replaceAll(OBJECT, '').replace(/\[([^[\]\n]{1,160})\]/g, (whole, name: string) => {
+    const at = free.findIndex((a) => bracketName(a.name) === name)
+    if (at < 0) return whole
+    keys.push(attachmentChip(free[at].id))
+    free.splice(at, 1)
+    return OBJECT
+  })
+  if (!free.length) return { text: out, keys }
+  const gap = out && !/\s$/.test(out) ? ' ' : ''
+  return { text: out + gap + OBJECT.repeat(free.length), keys: [...keys, ...free.map((a) => attachmentChip(a.id))] }
+}
+
+/** A picture picked or taken (base64, as the service takes it): its chip where the caret is. */
 export function addImage(key: string, image: { name: string; mime: string; data: string; uri: string }): void {
-  patchAttachments(key, (list) => [...list, { id: uuid(), kind: 'image', ...image, name: uploadName(image.name) }])
+  const id = uuid()
+  patchAttachments(key, (list) => [...list, { id, kind: 'image', ...image, name: uploadName(image.name) }])
+  insertChips(key, [attachmentChip(id)])
 }
 
 const uploads = new Map<string, (result: { file?: Json; error?: string }) => void>()
@@ -126,13 +283,17 @@ const uploads = new Map<string, (result: { file?: Json; error?: string }) => voi
 export async function addFile(key: string, file: { name: string; mime: string; bytes: Uint8Array }): Promise<void> {
   const id = uuid()
   const name = uploadName(file.name)
-  const mark = (patch: Partial<Extract<Attachment, { kind: 'file' }>>) =>
+  const mark = (patch: Partial<Extract<Attachment, { kind: 'file' }>>) => {
+    const was = kept.get(id)
+    if (was?.kind === 'file') kept.set(id, { ...was, ...patch })
     patchAttachments(key, (list) => list.map((a) => (a.id === id && a.kind === 'file' ? { ...a, ...patch } : a)))
+  }
   if (file.bytes.length > UPLOAD_LIMIT) {
     notify(tf('“{}” is too large to attach', name), 'error')
     return
   }
   patchAttachments(key, (list) => [...list, { id, kind: 'file', name, mime: file.mime, size: file.bytes.length, status: 'uploading' }])
+  insertChips(key, [attachmentChip(id)])
   const client = session?.client
   if (!client || client.state.status !== 'open') {
     mark({ status: 'failed' })
@@ -148,7 +309,11 @@ export async function addFile(key: string, file: { name: string; mime: string; b
     client.send('file.upload.request', { requestId: id, fileName: name, mimeType: file.mime, size: file.bytes.length, modifiedAt })
     for (const frame of fileFrames(id, name, file.mime, modifiedAt, file.bytes)) client.sendBinary(frame)
   })
-  if (!attachmentsOf(key).some((a) => a.id === id)) return
+  if (!attachmentsOf(key).some((a) => a.id === id)) {
+    const was = kept.get(id)
+    if (was?.kind === 'file') kept.set(id, { ...was, ...(result.file ? { status: 'ready', file: result.file } : { status: 'failed' }) })
+    return
+  }
   if (result.file) mark({ status: 'ready', file: result.file })
   else {
     mark({ status: 'failed' })
@@ -158,6 +323,9 @@ export async function addFile(key: string, file: { name: string; mime: string; b
 
 export const uploading = (key: string): boolean => attachmentsOf(key).some((a) => a.kind === 'file' && a.status === 'uploading')
 
+/** What a draft has to send: words, or something attached. */
+export const hasContent = (key: string): boolean => !!messageOf(key).trim() || attachmentsOf(key).length > 0
+
 function payloadOf(list: Attachment[]): { images: ImageInput[]; attachments: Json[] } {
   return {
     images: list.flatMap((a) => (a.kind === 'image' ? [{ name: a.name, mime: a.mime, data: a.data }] : [])),
@@ -165,8 +333,7 @@ function payloadOf(list: Attachment[]): { images: ImageInput[]; attachments: Jso
   }
 }
 
-const imagesJson = (images: ImageInput[]): Json[] =>
-  images.map((i) => ({ data: i.data, mimeType: i.mime, name: i.name.replace(/[[\]\n]/g, ' ').trim() }))
+const imagesJson = (images: ImageInput[]): Json[] => images.map((i) => ({ data: i.data, mimeType: i.mime, name: bracketName(i.name) }))
 
 // ---------------------------------------------------------------------------
 // Sending
@@ -187,8 +354,9 @@ export function deliver(agentId: string, text: string, images: ImageInput[], att
  * for this one message) says while it works: into the turn, stopping it
  * first, or queued for its end. Returns whether it went.
  */
-export function sendFromComposer(agent: Agent, text: string): boolean {
+export function sendFromComposer(agent: Agent): boolean {
   const key = agent.id
+  const text = messageOf(key)
   const list = attachmentsOf(key)
   if (!text.trim() && list.length === 0) return false
   if (uploading(key)) {
@@ -198,8 +366,8 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
   const { images, attachments } = payloadOf(list)
   const behavior = get().sendNextAs ?? defaultBehavior()
   set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
+  setDraft(key, '', 0)
   clearAttachments(key)
-  setDraft(key, '')
   const running = isRunning(agent)
   // One waiting on a permission would never end its turn: it is not queued.
   if (running && behavior === 'queue' && agent.pending.length === 0) {
@@ -210,9 +378,14 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
   return true
 }
 
-/** What a new agent's first message carries from composer `key`; null while a file uploads or with nothing to send. */
-export function firstMessage(key: string, text: string): { prompt: string; images: Json[]; attachments: Json[] } | null {
-  const list = attachmentsOf(key)
+/**
+ * What a new agent's first message carries from composer `key` (and a fork's
+ * conversation, waiting under `contextKey`); null while a file uploads or
+ * with nothing to send.
+ */
+export function firstMessage(key: string, contextKey?: string): { prompt: string; images: Json[]; attachments: Json[] } | null {
+  const text = messageOf(key)
+  const list = [...(contextKey ? attachmentsOf(contextKey).filter((a) => !chipped(a)) : []), ...attachmentsOf(key)]
   if (!text.trim() && list.length === 0) return null
   if (uploading(key)) {
     notify('Wait for the files to finish uploading')
@@ -233,8 +406,7 @@ export function editQueued(agentId: string, id: string): string | undefined {
   const item = get().queues[agentId]?.find((q) => q.id === id)
   if (!item) return undefined
   removeFromQueue(agentId, id)
-  patchAttachments(agentId, (list) => [
-    ...list,
+  const back: Attachment[] = [
     ...item.images.map((i) => ({ id: uuid(), kind: 'image' as const, name: i.name, mime: i.mime, data: i.data, uri: `data:${i.mime};base64,${i.data}` })),
     ...item.attachments.map((f) => ({
       id: uuid(),
@@ -245,8 +417,18 @@ export function editQueued(agentId: string, id: string): string | undefined {
       status: 'ready' as const,
       file: f,
     })),
-  ])
-  setDraft(agentId, item.text)
+  ]
+  patchAttachments(agentId, (list) => [...list, ...back])
+  // Its words with its pictures and files as chips again where it named them, before what was typed since.
+  const draft = chipsFromNames(item.text, back)
+  const typed = get().drafts[agentId] ?? ''
+  const text = typed ? `${draft.text}\n\n${typed}` : draft.text
+  set((s) => ({
+    drafts: { ...s.drafts, [agentId]: text },
+    chips: { ...s.chips, [agentId]: [...draft.keys, ...(s.chips[agentId] ?? [])] },
+    carets: { ...s.carets, [agentId]: draft.text.length },
+  }))
+  syncAttachments(agentId)
   return item.text
 }
 

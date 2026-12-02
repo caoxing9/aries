@@ -7,20 +7,21 @@
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Keyboard, Pressable, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Keyboard, Pressable, Text, View } from 'react-native'
 import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Project, type Provider, providerAvailable, type Workspace } from '@aries/core/model'
 import { defaultsFor, modelLabel, thinkingOptions } from '@aries/core/models'
 import type { NewAgentChoice } from '@aries/core/session'
+import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
-import { AttachButton, Chips } from '@/features/chat/Composer'
-import { clearAttachments, firstMessage, useChat } from '@/features/chat/store'
+import { AttachButton, Chips, useCanSend } from '@/features/chat/Composer'
+import { clearAttachments, firstMessage, NEW_DRAFT, setDraft } from '@/features/chat/store'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
 import { t, useZh } from '@/lib/i18n'
-import { createInProject, initialChoice, loadLastChoice, rememberChoice, useLastChoice, useNewDraft } from './store'
+import { createInProject, initialChoice, loadLastChoice, rememberChoice, useLastChoice } from './store'
 
 export function Draft({
   workspace,
@@ -35,17 +36,16 @@ export function Draft({
   /** One of the recent workspaces, picked from the row's menu. */
   onPickWorkspace: (workspaceId: string) => void
 }) {
-  // What it carries waits under this key (a fork's conversation among it).
-  const key = workspace ? `new:${workspace.id}` : `new:${project?.id ?? ''}`
-  const attached = useChat((s) => (s.attachments[key] ?? []).length)
+  // The draft and what is in it wait under `NEW_DRAFT`, kept while another workspace is chosen; a fork's
+  // conversation, under the workspace's own key.
+  const contextKey = workspace ? `new:${workspace.id}` : `new:${project?.id ?? ''}`
+  const hasContent = useCanSend(NEW_DRAFT, contextKey)
   useZh()
   const insets = useSafeAreaInsets()
   const providers = useApp((s) => s.providers)
   const conn = useApp((s) => s.conn)
   const last = useLastChoice((s) => s.choice)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, last))
-  const text = useNewDraft((s) => s.text)
-  const setText = (next: string) => useNewDraft.setState({ text: next })
   const [busy, setBusy] = useState(false)
   useEffect(loadLastChoice, [])
   // The agents come after the screen (or the last choice is read late): chosen then.
@@ -60,13 +60,13 @@ export function Draft({
 
   const placeName = workspace ? workspace.name || workspace.branch || workspace.projectName : (project?.name ?? '')
   const projectName = workspace ? workspace.projectName : (project?.rootPath ?? '')
-  const canSend = (!!text.trim() || attached > 0) && !!choice.provider && !busy && (!!workspace || !!project) && conn.status === 'open'
+  const canSend = hasContent && !!choice.provider && !busy && (!!workspace || !!project) && conn.status === 'open'
 
   const send = async () => {
     if (!canSend) return
     setBusy(true)
     rememberChoice(choice)
-    const first = firstMessage(key, text)
+    const first = firstMessage(NEW_DRAFT, contextKey)
     if (!first) {
       setBusy(false)
       return
@@ -75,8 +75,9 @@ export function Draft({
     const id = workspace ? await session()?.createAgent(workspace.id, input) : project ? await createInProject(project, input) : null
     setBusy(false)
     if (!id) return
-    setText('')
-    clearAttachments(key)
+    setDraft(NEW_DRAFT, '', 0)
+    clearAttachments(NEW_DRAFT)
+    clearAttachments(contextKey)
     router.replace({ pathname: '/chat/[agentId]', params: { agentId: id } })
   }
 
@@ -102,19 +103,10 @@ export function Draft({
           <ComputerRow />
           <WorkspaceRow current={workspace?.id} icon={workspace?.branch ? 'branch' : 'folder'} value={placeName} onPick={onPickWorkspace} onMore={onChangePlace} />
           <View className="gap-2 rounded-3xl border border-border bg-card px-3 pt-2 pb-2">
-            <Chips chatKey={key} />
-            <TextInput
-              value={text}
-              onChangeText={setText}
-              multiline
-              autoFocus
-              placeholder={t('What should the agent do?')}
-              placeholderTextColorClassName="accent-faint"
-              className="max-h-48 min-h-16 px-1 py-1.5 text-base text-foreground"
-              textAlignVertical="top"
-            />
+            <Chips chatKey={contextKey} />
+            <ChipInput chatKey={NEW_DRAFT} placeholder={t('What should the agent do?')} minHeight={64} maxHeight={192} insetX={4} autoFocus />
             <View className="flex-row items-center gap-2">
-              <AttachButton chatKey={key} onText={(words) => setText(text + words)} />
+              <AttachButton chatKey={NEW_DRAFT} />
               <ModelChip providers={providers} choice={choice} onChange={choose} loading={!providers.length} />
               <View className="flex-1" />
               <Pressable

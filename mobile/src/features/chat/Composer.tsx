@@ -1,5 +1,6 @@
-// The message box at a conversation's foot: what it carries (pictures,
-// files), `/` commands and `@` paths as they are typed, the agent's model,
+// The message box at a conversation's foot: what is typed with what it
+// carries (pictures, files, `@` paths) as chips in the text, as the Mac's
+// composer has them; `/` commands and `@` paths as they are typed, the agent's model,
 // how a message goes while the agent works, and send / stop. Over it, the
 // messages queued for the turn's end.
 
@@ -12,10 +13,11 @@ import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
 import { applyPick, filterCommands, relativeTo, triggerAt } from '@aries/core/conversation'
 import { type Agent, isRunning } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
+import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
 import { session, useApp } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
@@ -24,7 +26,10 @@ import {
   addFile,
   addImage,
   editQueued,
+  insertText,
   loadCommands,
+  OBJECT,
+  pickMention,
   removeAttachment,
   removeFromQueue,
   sendFromComposer,
@@ -69,7 +74,7 @@ async function pickFiles(key: string): Promise<void> {
 }
 
 /** A picture on the clipboard as an attachment, else its text where the caret is. */
-async function paste(key: string, insert: (text: string) => void): Promise<void> {
+async function paste(key: string): Promise<void> {
   if (await Clipboard.hasImageAsync()) {
     const image = await Clipboard.getImageAsync({ format: 'png' })
     if (image?.data) {
@@ -79,11 +84,23 @@ async function paste(key: string, insert: (text: string) => void): Promise<void>
     }
   }
   const text = await Clipboard.getStringAsync()
-  if (text) insert(text)
+  if (text) insertText(key, text)
 }
 
+/** Whether draft `key` has anything to send: words, a chip, or a fork's conversation. */
+export const useCanSend = (key: string, contextKey?: string) =>
+  useChat(
+    (s) =>
+      !!(s.drafts[key] ?? '').replaceAll(OBJECT, '').trim() ||
+      (s.chips[key]?.length ?? 0) > 0 ||
+      (s.attachments[key]?.length ?? 0) > 0 ||
+      (!!contextKey && (s.attachments[contextKey]?.length ?? 0) > 0),
+  )
+
+/** What stands beside the draft rather than in it: a fork's conversation, given to the new agent to read. */
 export function Chips({ chatKey }: { chatKey: string }) {
-  const list = useChat((s) => s.attachments[chatKey] ?? NO_LIST)
+  const all = useChat((s) => s.attachments[chatKey] ?? NO_LIST)
+  const list = useMemo(() => all.filter((a) => a.kind === 'file' && a.context), [all])
   if (!list.length) return null
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-1 pb-1">
@@ -141,12 +158,12 @@ function Queue({ agent }: { agent: Agent }) {
 }
 
 /** "+": a picture from the library or the camera, files, or what is on the clipboard, into composer `chatKey` (the system's menu, from the button). */
-export function AttachButton({ chatKey, onText }: { chatKey: string; onText: (text: string) => void }) {
+export function AttachButton({ chatKey }: { chatKey: string }) {
   const run: Record<string, () => void> = {
     library: () => void pickImages(chatKey, false),
     camera: () => void pickImages(chatKey, true),
     files: () => void pickFiles(chatKey),
-    paste: () => void paste(chatKey, onText),
+    paste: () => void paste(chatKey),
   }
   return (
     <MenuView
@@ -178,7 +195,6 @@ const BEHAVIORS: [SendBehavior, string, string][] = [
 export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const key = agent.id
   const text = useChat((s) => s.drafts[key] ?? '')
-  const attached = useChat((s) => (s.attachments[key] ?? NO_LIST).length)
   const commands = useChat((s) => s.commands[key])
   const suggestions = useChat((s) => s.suggestions)
   const provider = useApp((s) => s.providers.find((p) => p.id === agent.provider))
@@ -199,9 +215,8 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     return []
   }, [trigger?.kind, trigger?.query, commands, suggestions, cwd])
 
-  const insert = (words: string) => setDraft(key, text.slice(0, caret) + words + text.slice(caret))
   const send = () => {
-    if (sendFromComposer(agent, text)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    if (sendFromComposer(agent)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
   }
   const sendAs = (b: SendBehavior) => {
     setSendNextAs(b)
@@ -210,7 +225,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const thinking = thinkingOptions(provider, agent.model).find((o) => o.id === agent.thinkingId)?.label
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
-  const canSend = !!text.trim() || attached > 0
+  const canSend = useCanSend(key)
 
   return (
     <View style={{ paddingBottom: bottom }}>
@@ -222,8 +237,13 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
               key={p.id}
               onPress={() => {
                 if (!trigger) return
+                if (trigger.kind === 'mention') {
+                  pickMention(key, trigger.from, trigger.to, p.id, p.label.endsWith('/'))
+                  setCaret(trigger.from + 2)
+                  return
+                }
                 const next = applyPick(text, trigger, p.id)
-                setDraft(key, next.text)
+                setDraft(key, next.text, next.caret)
                 setCaret(next.caret)
               }}
               className={`gap-0.5 px-3 py-2 active:bg-accent ${i ? 'border-t border-border' : ''}`}
@@ -241,18 +261,9 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         </View>
       )}
       <View className="mx-3 gap-1.5 rounded-[22px] border border-border bg-card px-2.5 pt-2 pb-2 shadow-sm">
-        <Chips chatKey={key} />
-        <TextInput
-          value={text}
-          onChangeText={(v) => setDraft(key, v)}
-          onSelectionChange={(e) => setCaret(e.nativeEvent.selection.end)}
-          multiline
-          placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
-          placeholderTextColorClassName="accent-faint"
-          className="max-h-40 min-h-9 px-1.5 py-1.5 text-base leading-[22px] text-foreground"
-        />
+        <ChipInput chatKey={key} placeholder={running ? t('Working · a message waits for this turn') : t('Message')} minHeight={36} maxHeight={160} onCaret={setCaret} />
         <View className="flex-row items-center gap-1">
-          <AttachButton chatKey={key} onText={insert} />
+          <AttachButton chatKey={key} />
           <Pressable
             onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
             className="h-8 max-w-[220px] shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"

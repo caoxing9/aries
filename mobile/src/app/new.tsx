@@ -5,7 +5,7 @@
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
-import { useNewDraft } from '@/features/projects/store'
+import { NEW_DRAFT, setDraft } from '@/features/chat/store'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { useColors } from '@/lib/theme'
@@ -25,7 +25,7 @@ export default function NewConversation() {
     params.workspaceId ? { workspaceId: params.workspaceId } : params.projectId ? { projectId: params.projectId } : null,
   )
   useEffect(() => {
-    if (params.prompt) useNewDraft.setState({ text: params.prompt })
+    if (params.prompt) setDraft(NEW_DRAFT, params.prompt)
   }, [params.prompt])
   useEffect(() => {
     if (!place && byPath) setPlace({ projectId: byPath.id })
