@@ -31,7 +31,12 @@ function run(bin, args, env = {}) {
     try {
       const line = JSON.parse(text)
       lines.push(line)
-      for (const w of [...waiting]) if (line.event === w.event || line.event === 'error') (waiting.splice(waiting.indexOf(w), 1), w.resolve(line))
+      for (const w of [...waiting]) {
+        if (line.event === w.event || line.event === 'error') {
+          waiting.splice(waiting.indexOf(w), 1)
+          w.resolve(line)
+        }
+      }
     } catch {}
   })
   return {

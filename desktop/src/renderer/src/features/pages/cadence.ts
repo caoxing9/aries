@@ -46,6 +46,7 @@ export function parseTime(typed: string): Time | null {
     minute = digits(parts[1].trim())
   } else if (parts.length > 2) {
     return null
+    // oxlint-disable-next-line no-control-regex
   } else if (t.length >= 3 && /^[\x00-\x7f]+$/.test(t)) {
     // `930`: the last two digits are the minutes.
     hour = digits(t.slice(0, -2))

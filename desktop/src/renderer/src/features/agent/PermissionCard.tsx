@@ -131,7 +131,7 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
         values[key] = val
       }
     })
-    answerPermission(agentId, permission.id, true, { updatedInput: { ...(permission.input ?? {}), answers, values } })
+    answerPermission(agentId, permission.id, true, { updatedInput: { ...permission.input, answers, values } })
   }
 
   return (

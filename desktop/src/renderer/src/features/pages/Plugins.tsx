@@ -782,7 +782,7 @@ export function PluginChoicesDialog({
   const first = useRef(picked)
   useEffect(() => {
     if (!param.dynamic) return
-    client.request('plugin/options', { pluginId: plugin, name: param.name, ...(of ?? {}) }, 60_000).then(
+    client.request('plugin/options', { pluginId: plugin, name: param.name, ...of }, 60_000).then(
       (payload) => {
         const options = Array.isArray(payload.options) ? (payload.options as Json[]) : []
         setListed({

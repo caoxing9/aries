@@ -17,15 +17,53 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
 
-# On every pull request: the Mac app (desktop/, Electron) — its checks,
-# unit tests, build and e2e; the phone app (mobile/, Expo) — its type check,
-# unit tests and its JavaScript bundled for iOS and Android; what both share
-# (packages/); the service's Rust tests; the relay's build. Packaging is the
-# release's work, after a merge: here the Mac's package job runs only when
-# the workflow is started by hand, and Android's is the Android workflow's.
+# On every pull request: detect which areas changed and run only the affected
+# checks in parallel — the Mac app (desktop/, Electron) checks, lint, unit tests,
+# build and 4-way sharded e2e; the phone app (mobile/, Expo); shared packages/;
+# the service's Rust tests; and the relay's build. On push to main or manual
+# dispatch, every check runs. Packaging is the release's work, after a merge.
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
+      mobile: ${{ steps.filter.outputs.mobile }}
+      rust: ${{ steps.filter.outputs.rust }}
+      relay: ${{ steps.filter.outputs.relay }}
+      desktop_e2e: ${{ steps.filter.outputs.desktop_e2e }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+      - id: filter
+        run: |
+          all_true() {
+            for k in desktop mobile rust relay desktop_e2e; do
+              echo "$k=true" >> "$GITHUB_OUTPUT"
+            done
+          }
+          if [ "${{ github.event_name }}" != "pull_request" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            all_true
+            exit 0
+          fi
+          FILES=$(git diff --name-only HEAD^1 HEAD)
+          echo "Changed files:"
+          echo "$FILES"
+          match() {
+            echo "$FILES" | grep -Eq "$1" && echo "true" || echo "false"
+          }
+          echo "desktop=$(match '^(desktop/|packages/|package\.json|package-lock\.json|\.oxlintrc\.json|\.oxfmtrc\.json|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+          echo "mobile=$(match '^(mobile/|packages/|package\.json|package-lock\.json|\.oxlintrc\.json|\.oxfmtrc\.json|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+          echo "rust=$(match '^(crates/|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+          echo "relay=$(match '^(relay/|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+          echo "desktop_e2e=$(match '^(desktop/|packages/|crates/|relay/|package\.json|package-lock\.json|Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml)')" >> "$GITHUB_OUTPUT"
+
   desktop:
     name: Desktop (Electron) checks
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -37,11 +75,13 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
-      # The workspace (desktop, mobile, packages) has one lock; only the Mac
-      # app's part is installed here.
-      - run: npm ci -w aries-desktop
+      # The workspace (desktop, mobile, packages) has one lock; install the Mac
+      # app's part along with root dev tools (oxlint, oxfmt).
+      - run: npm ci -w aries-desktop --include-workspace-root
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run lint
+        working-directory: .
       - run: npm run typecheck
       - run: npm test
       # What the Mac app and the phone app share (packages/).
@@ -51,6 +91,8 @@ jobs:
 
   mobile:
     name: Phone app (Expo)
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -62,7 +104,9 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci -w aries-mobile
+      - run: npm ci -w aries-mobile --include-workspace-root
+      - run: npx oxlint mobile/src
+        working-directory: .
       - run: npm run typecheck
       - run: npm test
       # The JavaScript as a build bundles it, for both: a module that does
@@ -71,6 +115,8 @@ jobs:
 
   rust:
     name: Service (Rust)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -83,11 +129,40 @@ jobs:
   # The Mac app (desktop/) in the real app against a service of its own,
   # with Claude Code pointed at a mock of the Anthropic API (e2e/harness.mjs),
   # and its bridge against the earlier phone app's channel and push code
-  # (interop, e2e/interop).
+  # (interop, e2e/interop), split across 4 balanced shards in parallel.
   desktop-e2e:
-    name: Desktop e2e
+    name: Desktop e2e (${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.desktop_e2e == 'true'
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: core
+            tests: "smoke conversation review terminal pages shell upgrade new-workspace-branch parity-explorer"
+            interop: false
+            cache_key: desktop-e2e
+            rust_workspaces: "."
+          - shard: frame
+            tests: "parity-frame parity-composer"
+            interop: false
+            cache_key: desktop-e2e
+            rust_workspaces: "."
+          - shard: sidebar
+            tests: "sidebar-organize parity-pages-plugins parity-pages-dialogs"
+            interop: true
+            cache_key: desktop-e2e-interop
+            rust_workspaces: |
+              .
+              desktop/e2e/interop
+              relay
+          - shard: pages
+            tests: "panes parity-timeline parity-pages parity-pages-automations"
+            interop: false
+            cache_key: desktop-e2e
+            rust_workspaces: "."
     defaults:
       run:
         working-directory: desktop
@@ -96,11 +171,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: desktop-e2e
-          workspaces: |
-            .
-            desktop/e2e/interop
-            relay
+          key: ${{ matrix.cache_key }}
+          workspaces: ${{ matrix.rust_workspaces }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -122,19 +194,21 @@ jobs:
       - run: npx electron-vite build
       - name: e2e
         run: |
-          for t in smoke conversation review terminal pages shell upgrade parity-frame parity-timeline parity-composer parity-pages parity-pages-automations parity-pages-plugins parity-pages-dialogs parity-explorer sidebar-organize panes new-workspace-branch; do
+          for t in ${{ matrix.tests }}; do
             echo "::group::$t"
             node "e2e/$t.mjs"
             echo "::endgroup::"
           done
       - name: Interop with phones not updated yet, the relay and push
+        if: matrix.interop
         run: npm run interop
       - name: Devices and hosts
+        if: matrix.interop
         run: node e2e/hosts.mjs
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: desktop-e2e-shots
+          name: desktop-e2e-shots-${{ matrix.shard }}
           path: desktop/e2e/shots/
 
   # The Mac app packaged as a release has it (unsigned), when the workflow is
@@ -177,6 +251,8 @@ jobs:
 
   relay:
     name: Relay
+    needs: changes
+    if: needs.changes.outputs.relay == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

@@ -193,14 +193,6 @@ const toolBlock = (index, id, name, input) => [
   ['content_block_stop', { index }],
 ]
 
-const TODOS = (done) => ({
-  todos: [
-    { content: 'Read the readme', status: done > 0 ? 'completed' : 'in_progress', activeForm: 'Reading the readme' },
-    { content: 'Edit the readme', status: done > 1 ? 'completed' : done === 1 ? 'in_progress' : 'pending', activeForm: 'Editing the readme' },
-    { content: 'Write the report', status: done > 2 ? 'completed' : 'pending', activeForm: 'Writing the report' },
-  ],
-})
-
 const REPORT = '<!doctype html><html><body style="font-family:-apple-system;padding:24px;background:#f5f2ea"><h1>Report</h1><p>The folder holds one file.</p></body></html>'
 
 /** The tour's step `step` (`null`: the usual turn). */

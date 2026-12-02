@@ -106,7 +106,7 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
         values[key] = val
       }
     })
-    answer(agentId, permission, true, { updatedInput: { ...(permission.input ?? {}), answers, values } })
+    answer(agentId, permission, true, { updatedInput: { ...permission.input, answers, values } })
   }
   return (
     <Card icon={<Icon sf="questionmark.circle" md="help-outline" size={16} color="primary" />} title={t(permission.title)}>
