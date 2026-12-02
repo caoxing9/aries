@@ -81,12 +81,12 @@ out=$(ARIES_PARAM_REPOS="acme/app,octo/*" "$here/watch" issues)
 check "新 issue 的搜索条件" "is:issue is:open archived:false sort:created-desc repo:acme/app user:octo" "$(searched 1)"
 check "评论的搜索条件" "is:issue archived:false sort:updated-desc repo:acme/app user:octo" "$(searched 2)"
 check "新开的两个、接着的一个" 3 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
-check "新 issue 的事件：每个 issue 一次，thread 是它的地址" \
-    '{"id":"https://github.com/acme/app/issues/7","thread":"https://github.com/acme/app/issues/7","vars":{"author":"ada","number":"7","repo":"acme/app","url":"https://github.com/acme/app/issues/7"}}' \
+check "新 issue 的事件：每个 issue 一次（opened），thread 是它的地址" \
+    '{"id":"https://github.com/acme/app/issues/7","thread":"https://github.com/acme/app/issues/7","vars":{"author":"ada","kind":"opened","number":"7","repo":"acme/app","url":"https://github.com/acme/app/issues/7"}}' \
     "$(printf '%s\n' "$out" | sed -n 1p | jq -S -c .)"
 check "开的人账号删了：author 是空的" '""' "$(printf '%s\n' "$out" | sed -n 2p | jq -c .vars.author)"
-check "别人的最新评论：只接着处理过的（follow），说是谁" \
-    '{"follow":true,"id":"https://github.com/acme/app/issues/7@comment:101","thread":"https://github.com/acme/app/issues/7","vars":{"author":"ada","number":"7","repo":"acme/app","url":"https://github.com/acme/app/issues/7","who":"bob"}}' \
+check "别人的最新评论：只接着处理过的（follow，comment），说是谁" \
+    '{"follow":true,"id":"https://github.com/acme/app/issues/7@comment:101","thread":"https://github.com/acme/app/issues/7","vars":{"author":"ada","kind":"comment","number":"7","repo":"acme/app","url":"https://github.com/acme/app/issues/7","who":"bob"}}' \
     "$(printf '%s\n' "$out" | sed -n 3p | jq -S -c .)"
 check "我自己、机器人、删了的账号的评论不算" "" "$(printf '%s\n' "$out" | grep 'issues/5' || true)"
 

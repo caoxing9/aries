@@ -62,6 +62,8 @@ import {
 import { openFromHistory } from './History'
 import { MarkdownEditor } from './MarkdownEditor'
 import { takeHandedAutomation, useHandedAutomation } from './Plugins'
+import issuesEn from './prompts/issues.en.md?raw'
+import issuesZh from './prompts/issues.zh.md?raw'
 import {
   type Plugin,
   type PluginParam,
@@ -309,6 +311,28 @@ function templates(plugins: Plugin[]): Template[] {
       })
     }
   }
+  // New issues answered and fixed, on the GitHub integration's trigger while it is there and on.
+  // Not a plugin: it needs nothing beyond the integration (this computer's `gh`). Without one, a
+  // later comment on an issue is told the same prompt, so the prompt covers both (`{{kind}}`).
+  const issues = plugins
+    .find((p) => p.kind === 'integration' && p.id === 'github' && !p.error && p.enabled)
+    ?.triggers.find((x) => x.id === 'issue-opened')
+  if (issues)
+    list.push({
+      title: pick(['Answer and fix new issues', '处理新 issue']),
+      about: pick([
+        'Decides whether a new issue needs fixing and answers it there; a bug it can fix becomes a pull request',
+        '有新 issue 时判断要不要修，在 issue 里回复；能修的缺陷修好并开 PR',
+      ]),
+      prompt: (zh ? issuesZh : issuesEn).trim(),
+      starts: { kind: 'event', integration: 'github', trigger: issues.id },
+      cadence: issues.everyMs >= 60_000 ? `every:${issues.everyMs}` : '',
+      when: pick(['When a new issue is opened', '仓库里有新 issue 时']),
+      review: false,
+      said: [],
+      // Anyone may file an issue: a day's runs are held to a few, unless changed here.
+      limit: 20,
+    })
   list.push(
     timed(
       ['Find bugs in recent commits', '找出最近提交里的 bug'],
@@ -442,17 +466,21 @@ function Gallery() {
                   onClick={() => start(SCRATCH)}
                 />
               )}
-              {fitting.map((tp) => (
-                <TemplateCard
-                  key={`${tp.madeOf?.join('/') ?? ''}${tp.title}`}
-                  icon={tp.madeOf ? <Zap /> : tp.review ? <GitPullRequest /> : <Wrench />}
-                  event={!!tp.madeOf}
-                  title={tp.title}
-                  about={tp.about}
-                  when={tp.when}
-                  onClick={() => start(tp)}
-                />
-              ))}
+              {fitting.map((tp) => {
+                // Started by what an integration watches for, not at a time.
+                const event = !!tp.madeOf || tp.starts.kind === 'event'
+                return (
+                  <TemplateCard
+                    key={`${tp.madeOf?.join('/') ?? ''}${tp.title}`}
+                    icon={event ? <Zap /> : tp.review ? <GitPullRequest /> : <Wrench />}
+                    event={event}
+                    title={tp.title}
+                    about={tp.about}
+                    when={tp.when}
+                    onClick={() => start(tp)}
+                  />
+                )
+              })}
             </div>
             {kind === 'plugins' && (
               <div>

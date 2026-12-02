@@ -11,8 +11,9 @@
 # review 过的 PR，follow）。每个事件的 thread 是 PR 地址：同一个 PR 的后续事件接着
 # 原来的对话做。拿这些 PR 做什么，不归这里管：那是自动化和插件的事。
 #
-# issue 的事件 id 就是 issue 地址，每个 issue 只触发一次；之后别人（不是我、不是机器人）
-# 在里面的新评论也是一个事件，只接着已经处理过的 issue（follow），thread 是 issue 地址。
+# issue 的事件 id 就是 issue 地址，每个 issue 只触发一次（kind 是 opened）；之后别人（不是
+# 我、不是机器人）在里面的新评论也是一个事件（kind 是 comment），只接着已经处理过的 issue
+# （follow），thread 是 issue 地址。
 set -eu
 
 # Aries 的服务不一定带着你终端里的 PATH。
@@ -111,7 +112,7 @@ issues)
         }' --jq '.data.search.nodes[] | select(.url != null)
             | {id: .url, thread: .url,
                vars: {url, number: (.number | tostring), repo: .repository.nameWithOwner,
-                      author: (.author.login // "")}}'
+                      author: (.author.login // ""), kind: "opened"}}'
     # 别人（不是我、不是机器人）在 issue 里的最新一条评论：只接着处理过的 issue
     # （follow）。关了的也看，对方可能是来说问题还在。
     "$gh" api graphql -f q="is:issue archived:false sort:updated-desc$repos" -f query='
@@ -127,7 +128,7 @@ issues)
             | {id: ($issue.url + "@comment:" + ($said.databaseId | tostring)),
                thread: $issue.url, follow: true,
                vars: {url: $issue.url, number: ($issue.number | tostring), repo: $issue.repository.nameWithOwner,
-                      author: ($issue.author.login // ""), who: $said.author.login}}'
+                      author: ($issue.author.login // ""), kind: "comment", who: $said.author.login}}'
     ;;
 repos)
     # 先是整个账号或组织（owner/*），再是最近有动静的 100 个仓库。
