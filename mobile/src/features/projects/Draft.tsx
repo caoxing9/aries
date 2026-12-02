@@ -8,23 +8,31 @@
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Keyboard, Pressable, Text, View } from 'react-native'
+import { Keyboard, Pressable, Text, View } from 'react-native'
 import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { type Project, type Provider, providerAvailable, type Workspace } from '@aries/core/model'
-import { defaultsFor, modelLabel, thinkingOptions } from '@aries/core/models'
+import type { Project, Provider, Workspace } from '@aries/core/model'
+import { modelLabel, thinkingOptions } from '@aries/core/models'
 import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import type { NewAgentChoice } from '@aries/core/session'
 import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
-import { AttachButton, Chips, useCanSend } from '@/features/chat/Composer'
+import {
+  AttachButton,
+  Chips,
+  ComposerBar,
+  FIELD,
+  restingBottom,
+  SendButton,
+  useCanSend,
+} from '@/features/chat/Composer'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft } from '@/features/chat/store'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { createInProject, initialChoice, loadLastChoice, rememberChoice, useLastChoice } from './store'
+import { createInProject, initialChoice, loadLastChoice, rememberChoice, useDraftChoice, useLastChoice } from './store'
 
 export function Draft({
   workspace,
@@ -51,18 +59,19 @@ export function Draft({
   const providers = useApp((s) => s.providers)
   const conn = useApp((s) => s.conn)
   const last = useLastChoice((s) => s.choice)
-  const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, last))
+  const choice = useDraftChoice((s) => s.choice)
+  const touched = useDraftChoice((s) => s.touched)
   const [busy, setBusy] = useState(false)
   useEffect(loadLastChoice, [])
-  // The agents come after the screen (or the last choice is read late): chosen then.
-  const [touched, setTouched] = useState(false)
+  // Each draft starts from the last choice, picked again by hand on the sheet.
   useEffect(() => {
-    if (!touched && providers.length) setChoice(initialChoice(providers, last))
+    useDraftChoice.setState({ choice: initialChoice(providers, last), touched: false })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the draft opens
+  }, [])
+  // The agents come after the screen (or the last choice is read late): chosen then.
+  useEffect(() => {
+    if (!touched && providers.length) useDraftChoice.setState({ choice: initialChoice(providers, last) })
   }, [providers, last, touched])
-  const choose = (next: NewAgentChoice) => {
-    setTouched(true)
-    setChoice(next)
-  }
 
   const placeName = workspace
     ? workspace.name || workspace.branch || workspace.projectName
@@ -127,45 +136,46 @@ export function Draft({
           )}
         </Hero>
       </Pressable>
-      <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
-        <View className="gap-2 px-3" style={{ paddingBottom: insets.bottom + 8 }}>
-          <ComputerRow />
-          <WorkspaceRow
-            current={workspace?.id}
-            icon={workspace?.branch ? 'branch' : 'folder'}
-            value={placeName}
-            onPick={onPickWorkspace}
-            onMore={onChangePlace}
-          />
-          <View className="gap-2 rounded-3xl border border-border bg-card px-3 pt-2 pb-2">
-            <Chips chatKey={contextKey} />
-            <ChipInput
-              chatKey={NEW_DRAFT}
-              placeholder={t('What should the agent do?')}
-              minHeight={64}
-              maxHeight={192}
-              insetX={4}
-              autoFocus
+      <KeyboardStickyView offset={{ closed: 0, opened: restingBottom(insets.bottom) - 8 }}>
+        <View className="gap-2" style={{ paddingBottom: restingBottom(insets.bottom) }}>
+          {/* The field's edges, 28 in from the screen's as Messages': the rows over it line up with them. */}
+          <View className="gap-2 px-7">
+            <ComputerRow />
+            <WorkspaceRow
+              current={workspace?.id}
+              icon={workspace?.branch ? 'branch' : 'folder'}
+              value={placeName}
+              onPick={onPickWorkspace}
+              onMore={onChangePlace}
             />
-            <View className="flex-row items-center gap-2">
-              <AttachButton chatKey={NEW_DRAFT} />
-              <ModelChip providers={providers} choice={choice} onChange={choose} loading={!providers.length} />
-              <View className="flex-1" />
-              <Pressable
-                onPress={send}
-                disabled={!canSend}
-                accessibilityRole="button"
-                accessibilityLabel={t('Send')}
-                className={`size-8 items-center justify-center rounded-full bg-primary ${canSend || busy ? '' : 'opacity-40'}`}
-              >
-                {busy ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />
-                )}
-              </Pressable>
-            </View>
+            <Chips chatKey={contextKey} />
           </View>
+          <ComposerBar
+            attach={
+              <AttachButton
+                chatKey={NEW_DRAFT}
+                model={{
+                  current: modelChip(providers, choice),
+                  open: () => {
+                    Keyboard.dismiss()
+                    router.push('/new-options')
+                  },
+                }}
+              />
+            }
+            field={
+              <ChipInput
+                chatKey={NEW_DRAFT}
+                placeholder={t('What should the agent do?')}
+                minHeight={FIELD}
+                maxHeight={192}
+                insetX={14}
+                insetY={(FIELD - 22) / 2}
+                autoFocus
+              />
+            }
+            trailing={<SendButton onPress={send} enabled={canSend} busy={busy} />}
+          />
         </View>
       </KeyboardStickyView>
     </View>
@@ -315,108 +325,10 @@ function ComputerRow() {
   )
 }
 
-/** The agent and model, the thinking level and the mode: one chip, a menu of each. */
-function ModelChip({
-  providers,
-  choice,
-  onChange,
-  loading,
-}: {
-  providers: Provider[]
-  choice: NewAgentChoice
-  onChange: (c: NewAgentChoice) => void
-  loading: boolean
-}) {
-  const usable = useMemo(() => providers.filter(providerAvailable), [providers])
+/** The agent's model and thinking level, as the + menu's model row says them. */
+function modelChip(providers: Provider[], choice: NewAgentChoice): string {
   const provider = providers.find((p) => p.id === choice.provider)
-  const levels = thinkingOptions(provider, choice.model)
-  const level = levels.find((l) => l.id === choice.thinkingId)
-  const modes = provider?.modes ?? []
-
-  const { actions, handlers } = useMemo(() => {
-    const handlers = new Map<string, () => void>()
-    let n = 0
-    const act = (title: string, run: () => void, extra: Partial<MenuAction> = {}): MenuAction => {
-      const id = `a${n++}`
-      handlers.set(id, run)
-      return { id, title, ...extra }
-    }
-    const withModel = (p: Provider, modelId: string | undefined): NewAgentChoice => {
-      const base = p.id === choice.provider ? choice : defaultsFor(p)
-      const m = p.models.find((x) => x.id === modelId)
-      return {
-        ...base,
-        provider: p.id,
-        model: modelId,
-        thinkingId: m ? (m.defaultThinking ?? m.thinking[0]?.id) : base.thinkingId,
-      }
-    }
-    const agents: MenuAction[] = usable.map((p) =>
-      p.models.length
-        ? {
-            title: p.label,
-            subtitle: p.id === choice.provider ? modelLabel(p, choice.model) : undefined,
-            state: p.id === choice.provider ? 'on' : 'off',
-            subactions: p.models.map((m) =>
-              act(m.label, () => onChange(withModel(p, m.id)), {
-                subtitle: m.description || undefined,
-                state: p.id === choice.provider && m.id === choice.model ? 'on' : 'off',
-              }),
-            ),
-          }
-        : act(p.label, () => onChange(defaultsFor(p)), { state: p.id === choice.provider ? 'on' : 'off' }),
-    )
-    const actions: MenuAction[] = [{ id: 'agents', title: '', displayInline: true, subactions: agents }]
-    if (levels.length > 1) {
-      actions.push({
-        title: t('Thinking'),
-        subtitle: level?.label,
-        image: 'brain',
-        subactions: levels.map((l) =>
-          act(l.label, () => onChange({ ...choice, thinkingId: l.id }), {
-            state: l.id === choice.thinkingId ? 'on' : 'off',
-          }),
-        ),
-      })
-    }
-    if (modes.length > 1) {
-      actions.push({
-        title: t('Mode'),
-        subtitle: modes.find((m) => m.id === choice.modeId)?.label,
-        image: 'lock.shield',
-        subactions: modes.map((m) =>
-          act(m.label, () => onChange({ ...choice, modeId: m.id }), {
-            subtitle: m.description || undefined,
-            state: m.id === choice.modeId ? 'on' : 'off',
-          }),
-        ),
-      })
-    }
-    return { actions, handlers }
-  }, [usable, choice, levels, level, modes, onChange])
-
-  const label = loading ? t('Loading…') : provider ? modelLabel(provider, choice.model) : t('Unavailable')
-  return (
-    <MenuView
-      title={t('Model')}
-      actions={actions}
-      onPressAction={({ nativeEvent }) => handlers.get(nativeEvent.event)?.()}
-    >
-      <View
-        className="h-8 max-w-[240px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3"
-        accessibilityRole="button"
-        accessibilityLabel={t('Model')}
-      >
-        <Text className="shrink text-sm font-medium text-foreground" numberOfLines={1}>
-          {label}
-        </Text>
-        {!!level && levels.length > 1 && (
-          <Text className="text-sm text-muted-foreground" numberOfLines={1}>
-            {level.label}
-          </Text>
-        )}
-        <Icon sf="chevron.down" md="expand-more" size={11} color="muted-foreground" weight="semibold" />
-      </View>
-    </MenuView>
-  )
+  if (!provider) return ''
+  const level = thinkingOptions(provider, choice.model).find((l) => l.id === choice.thinkingId)?.label
+  return [modelLabel(provider, choice.model), level].filter(Boolean).join(' · ')
 }
