@@ -31,7 +31,7 @@ pub(crate) const HOME_VAR: &str = "GEMINI_HOME";
 pub(crate) const DEFAULT_HOME: &str = ".aries/providers/antigravity/default";
 /// Where in its folder the ACP server keeps its own (a relative path: the
 /// CLI puts it under `--gemini-dir` whatever it is given).
-const APP_DATA: &str = "antigravity-acp";
+pub(crate) const APP_DATA: &str = "antigravity-acp";
 /// The token files Antigravity CLI may keep in `antigravity-acp`.
 const TOKEN_FILES: [&str; 2] = ["antigravity-oauth-token", "acp_token.json"];
 /// Aries's own non-secret marker recording the last verified auth state
@@ -102,6 +102,8 @@ const DETACHED_SETTLE: Duration = Duration::from_secs(2);
 const DETACHED_QUIET: Duration = Duration::from_secs(6);
 /// Safety limit while waiting for a model reply after a detached tool or thought.
 const DETACHED_TOOL_WAIT: Duration = Duration::from_secs(60);
+/// Interval for checking tracked subagent/swarm `transcript.jsonl` files for completion/wakeups.
+const SUBAGENT_POLL: Duration = Duration::from_secs(2);
 /// The sign-ins the CLI offers, as `authenticate` names them.
 const METHODS: [&str; 4] = [
     "oauth-personal",
@@ -1237,6 +1239,231 @@ fn offered_models(opened: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Aries's own UI commands offered alongside Antigravity's ACP slash commands
+/// when `/` is typed (handled locally by `slash::native` in the app).
+const COMMANDS: [(&str, &str); 6] = [
+    ("model", "Choose the model and its reasoning"),
+    ("permissions", "Choose what Antigravity may do without asking"),
+    ("new", "Start a new conversation"),
+    ("resume", "Open an earlier conversation"),
+    ("status", "Show the model, the mode and the computer"),
+    ("memory", "Edit the project's AGENTS.md"),
+];
+
+/// Normalizes an ACP `available_commands_update` payload into Aries's slash
+/// command list, appending Aries's own UI shortcuts that are not already listed.
+fn available_commands(update: &Value) -> Option<Value> {
+    let entries = update["availableCommands"].as_array()?;
+    let mut list = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries {
+        let Some(name) = entry["name"]
+            .as_str()
+            .map(|s| s.trim().trim_start_matches('/'))
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if !seen.insert(name.to_ascii_lowercase()) {
+            continue;
+        }
+        let description = entry["description"].as_str().unwrap_or_default().trim();
+        let mut item = json!({"name": name, "description": description});
+        if let Some(hint) = entry
+            .pointer("/input/hint")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            item["argumentHint"] = json!(hint);
+        }
+        list.push(item);
+    }
+    for (name, description) in COMMANDS {
+        if seen.insert(name.to_ascii_lowercase()) {
+            list.push(json!({"name": name, "description": description}));
+        }
+    }
+    Some(Value::Array(list))
+}
+
+fn default_commands() -> Value {
+    Value::Array(
+        COMMANDS
+            .iter()
+            .map(|(name, description)| json!({"name": name, "description": description}))
+            .collect(),
+    )
+}
+
+async fn acp_command_answer(
+    process: &mut Option<Process>,
+    id: u64,
+    found: &mut Option<Value>,
+) -> io::Result<Result<Value, (i64, String)>> {
+    loop {
+        let Some(line) = super::line(process).await else {
+            let why = match process.take() {
+                Some(p) => p.ended().await,
+                None => String::new(),
+            };
+            return Err(io::Error::other(format!("Antigravity stopped ({why})")));
+        };
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            if line.contains("https://accounts.google.com/") {
+                return Err(io::Error::other(NOT_SIGNED_IN));
+            }
+            continue;
+        };
+        if message["method"] == "session/update" {
+            let update = &message["params"]["update"];
+            if update["sessionUpdate"] == "available_commands_update"
+                && let Some(list) = available_commands(update)
+            {
+                *found = Some(list);
+            }
+            continue;
+        }
+        if message["id"].as_u64() == Some(id) && message["method"].is_null() {
+            return Ok(match message.get("error") {
+                Some(error) if !error.is_null() => Err((
+                    error["code"].as_i64().unwrap_or_default(),
+                    error["message"].as_str().unwrap_or("failed").to_owned(),
+                )),
+                _ => Ok(message["result"].clone()),
+            });
+        }
+        if !message["method"].is_null() && !message["id"].is_null() {
+            let refused = json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Not supported while listing commands"}});
+            if let Some(p) = process.as_mut() {
+                p.send(&refused).await?;
+            }
+        }
+    }
+}
+
+/// The slash commands Antigravity offers in `cwd` (built-in workflows like
+/// `/plan`, `/swarm`, `/compact`, global/workspace skills, plus Aries's own
+/// UI shortcuts), asked of a short-lived ACP session when none has reported
+/// them yet.
+pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
+    if auth_status(settings)["authStatus"] == "unauthenticated" {
+        return Err(io::Error::other(NOT_SIGNED_IN));
+    }
+    let home = home(settings).ok_or_else(|| io::Error::other("No folder for Antigravity"))?;
+    let method = method(settings);
+    let browser = prepare(&home, settings, method)?;
+    let run = home.join("runs").join(crate::state::id());
+    std::fs::create_dir_all(&run)?;
+    private(&run, 0o700)?;
+    let _guard = RunDir(Some(run.clone()));
+    let given = environment(&home, &run, &browser, method);
+    let env: Vec<(&str, &str)> = given.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let args: Vec<String> = [
+        "acp",
+        "--gemini-dir",
+        &home.display().to_string(),
+        "--app-data-dir",
+        APP_DATA,
+    ]
+    .map(str::to_owned)
+    .into();
+    let clean = sanitized_settings(settings, method);
+    let mut process = Some(Process::spawn_without(
+        "antigravity",
+        &clean,
+        cwd,
+        &args,
+        &env,
+        REMOVED,
+    )?);
+    let asking = async {
+        let mut found: Option<Value> = None;
+
+        if let Some(p) = process.as_mut() {
+            p.send(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,
+                "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+                "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}}))
+                .await?;
+        }
+        let started = acp_command_answer(&mut process, 1, &mut found)
+            .await?
+            .map_err(|(_, said)| io::Error::other(said))?;
+        let version = started["agentInfo"]["version"].as_str().unwrap_or_default();
+        if !supported(version) {
+            return Err(io::Error::other(format!(
+                "Antigravity CLI {version} is not one Aries runs"
+            )));
+        }
+        if let Some(p) = process.as_mut() {
+            p.send(&json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":method}}))
+                .await?;
+        }
+        acp_command_answer(&mut process, 2, &mut found)
+            .await?
+            .map_err(|(code, said)| {
+                io::Error::other(if needs_sign_in(code, &said) {
+                    NOT_SIGNED_IN.to_owned()
+                } else {
+                    said
+                })
+            })?;
+        if let Some(p) = process.as_mut() {
+            p.send(&json!({"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":cwd,"mcpServers":[]}}))
+                .await?;
+        }
+        let opened = acp_command_answer(&mut process, 3, &mut found)
+            .await?
+            .map_err(|(code, said)| {
+                io::Error::other(if needs_sign_in(code, &said) {
+                    NOT_SIGNED_IN.to_owned()
+                } else {
+                    said
+                })
+            })?;
+        // `available_commands_update` arrives right after `session/new` returns.
+        if found.is_none() {
+            let _ = tokio::time::timeout(Duration::from_secs(3), async {
+                while let Some(line) = super::line(&mut process).await {
+                    let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if message["method"] == "session/update" {
+                        let update = &message["params"]["update"];
+                        if update["sessionUpdate"] == "available_commands_update"
+                            && let Some(list) = available_commands(update)
+                        {
+                            found = Some(list);
+                            break;
+                        }
+                    }
+                }
+            })
+            .await;
+        }
+        if let Some(sid) = opened["sessionId"].as_str().filter(|s| !s.is_empty())
+            && let Some(p) = process.as_mut()
+        {
+            let _ = p
+                .send(&json!({"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":sid}}))
+                .await;
+        }
+        let offered = offered_models(&opened);
+        if !offered.is_empty() && models(settings).is_empty() {
+            let _ = std::fs::write(
+                home.join(APP_DATA).join("aries-models.json"),
+                serde_json::to_vec(&offered).unwrap_or_default(),
+            );
+        }
+        Ok(found.unwrap_or_else(default_commands))
+    };
+    let result = tokio::time::timeout(Duration::from_secs(30), asking)
+        .await
+        .map_err(|_| io::Error::other("Antigravity did not list commands in time"))?;
+    drop(process);
+    result
+}
+
 /// The models the provider's account offered when a session last opened
 /// (kept in its folder): the service lists them for a new conversation.
 pub(crate) fn models(settings: &Value) -> Vec<Value> {
@@ -1806,6 +2033,236 @@ fn background_entry(id: &str, call: &Value) -> Value {
     item
 }
 
+fn tool_named(call: &Value, expected: &str) -> bool {
+    let title = call["title"].as_str().unwrap_or_default().trim();
+    if title == expected {
+        return true;
+    }
+    for prefix in ["default_api:", "Run ", "Running "] {
+        if let Some(rest) = title.strip_prefix(prefix)
+            && (rest == expected || rest.strip_prefix("default_api:") == Some(expected))
+        {
+            return true;
+        }
+    }
+    title.ends_with(&format!(":{expected}"))
+}
+
+fn is_invoke_subagent_call(call: &Value) -> bool {
+    let input = &call["rawInput"];
+    tool_named(call, "invoke_subagent")
+        || (input["TypeName"].is_string()
+            && input["Role"].is_string()
+            && input["Prompt"].is_string())
+        || (input["type_name"].is_string()
+            && input["role"].is_string()
+            && input["prompt"].is_string())
+}
+
+fn is_manage_subagents_call(call: &Value) -> bool {
+    let input = &call["rawInput"];
+    let title_lc = call["title"].as_str().unwrap_or_default().to_ascii_lowercase();
+    tool_named(call, "manage_subagents")
+        || (input["Action"]
+            .as_str()
+            .is_some_and(|a| matches!(a, "list" | "kill" | "kill_all"))
+            && (input.get("ConversationIds").is_some() || title_lc.contains("subagent")))
+}
+
+fn is_send_message_call(call: &Value) -> bool {
+    let input = &call["rawInput"];
+    tool_named(call, "send_message")
+        || (input["Recipient"].is_string() && input["Message"].is_string())
+}
+
+fn is_swarm_call(call: &Value) -> bool {
+    let input = &call["rawInput"];
+    let title_lc = call["title"].as_str().unwrap_or_default().to_ascii_lowercase();
+    tool_named(call, "swarm")
+        || (input["action"]
+            .as_str()
+            .is_some_and(|a| matches!(a, "status" | "models" | "add" | "model" | "kill" | "title"))
+            && (title_lc.contains("swarm")
+                || input.get("brief").is_some()
+                || input.get("tasks").is_some()
+                || input.get("workspace").is_some()
+                || input.get("fork").is_some()))
+}
+
+fn call_output_text(call: &Value) -> String {
+    let mut parts: Vec<String> = call["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["content"]["text"].as_str().map(str::to_owned))
+        .collect();
+    if parts.is_empty() {
+        match &call["rawOutput"] {
+            Value::String(s) if !s.is_empty() => parts.push(s.clone()),
+            other if !other.is_null() => parts.push(other.to_string()),
+            _ => {}
+        }
+    }
+    parts.join("\n")
+}
+
+fn is_uuid(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 36 {
+        return false;
+    }
+    for (i, &c) in b.iter().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if c != b'-' {
+                return false;
+            }
+        } else if !c.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+fn extract_uuids(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    if bytes.len() < 36 {
+        return out;
+    }
+    let mut i = 0;
+    while i + 36 <= bytes.len() {
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_hexdigit();
+        let next_ok = i + 36 == bytes.len() || !bytes[i + 36].is_ascii_hexdigit();
+        if prev_ok && next_ok && let Ok(cand) = std::str::from_utf8(&bytes[i..i + 36]) && is_uuid(cand) {
+            let owned = cand.to_owned();
+            if !out.contains(&owned) {
+                out.push(owned);
+            }
+            i += 36;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn extract_conversation_id(call: &Value) -> Option<String> {
+    for key in ["conversationId", "conversation_id", "sessionId", "session_id"] {
+        if let Some(id) = call["rawOutput"][key].as_str().filter(|s| is_uuid(s)) {
+            return Some(id.to_owned());
+        }
+    }
+    let text = call_output_text(call);
+    if let Some(after) = text.split_once("\"conversationId\"").map(|(_, r)| r)
+        && let Some(id) = extract_uuids(after).into_iter().next()
+    {
+        return Some(id);
+    }
+    extract_uuids(&text).into_iter().next()
+}
+
+fn extract_worker_conversation_ids(call: &Value, names: &[String]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    if names.is_empty() {
+        return map;
+    }
+    if names.len() == 1 {
+        if let Some(cid) = extract_conversation_id(call) {
+            map.insert(names[0].clone(), cid);
+        }
+        return map;
+    }
+    let text = call_output_text(call);
+    for line in text.lines() {
+        let uuids = extract_uuids(line);
+        if uuids.is_empty() {
+            continue;
+        }
+        for name in names {
+            if !map.contains_key(name)
+                && (line.contains(&format!("@{name}"))
+                    || line.contains(&format!("\"{name}\""))
+                    || line.split_whitespace().any(|w| {
+                        w.trim_matches(|c: char| matches!(c, '@' | ':' | ',' | '(' | ')' | '[' | ']' | '`' | '"'))
+                            == name
+                    }))
+            {
+                map.insert(name.clone(), uuids[0].clone());
+                break;
+            }
+        }
+    }
+    if map.is_empty() {
+        let uuids = extract_uuids(&text);
+        if uuids.len() == names.len() {
+            for (name, cid) in names.iter().zip(uuids) {
+                map.insert(name.clone(), cid);
+            }
+        }
+    }
+    map
+}
+
+fn swarm_added_workers(input: &Value) -> Vec<(String, Option<String>)> {
+    let Some(base) = input["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Vec::new();
+    };
+    if let Some(tasks) = input["tasks"].as_array().filter(|list| !list.is_empty()) {
+        return tasks
+            .iter()
+            .enumerate()
+            .map(|(i, task)| {
+                let label = task
+                    .as_str()
+                    .map(|s| s.lines().next().unwrap_or_default().trim().to_owned())
+                    .filter(|s| !s.is_empty());
+                (format!("{base}-{}", i + 1), label)
+            })
+            .collect();
+    }
+    if let Some(n) = input["n"].as_u64().filter(|&n| n > 1) {
+        return (1..=n).map(|i| (format!("{base}-{i}"), None)).collect();
+    }
+    vec![(base.to_owned(), None)]
+}
+
+fn first_line_trimmed(s: &str, max_chars: usize) -> String {
+    let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
+    if line.chars().count() <= max_chars {
+        line.to_owned()
+    } else {
+        let mut out: String = line.chars().take(max_chars).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn call_status(call: &Value) -> &'static str {
+    match call["status"].as_str() {
+        Some("completed") => "completed",
+        Some("failed") => "failed",
+        Some("cancelled" | "canceled") => "canceled",
+        _ => "running",
+    }
+}
+
+/// A subagent or swarm worker spawned by this Antigravity session.
+#[derive(Clone, Debug)]
+struct TrackedSubagent {
+    id: String,
+    title: String,
+    subtitle: String,
+    status: String,
+    conversation_id: Option<String>,
+    swarm_name: Option<String>,
+    last_log_len: u64,
+    woke_at_lines: usize,
+}
+
 struct Antigravity {
     start: Start,
     emit: Emit,
@@ -1842,6 +2299,15 @@ struct Antigravity {
     background: Vec<String>,
     /// Last `Event::Background` list emitted, to avoid duplicate updates.
     background_sent: Value,
+    /// Subagents (`invoke_subagent`) and swarm workers (`swarm add`) tracked by
+    /// Aries subagent id (matching `toolCallId` for single spawns).
+    subagents: HashMap<String, TrackedSubagent>,
+    /// Subagent ids in start order.
+    subagent_order: Vec<String>,
+    /// Swarm roster name (e.g. `verifier`) -> Aries subagent id.
+    swarm_roster: HashMap<String, String>,
+    /// Antigravity `conversationId` -> Aries subagent id.
+    conv_to_subagent: HashMap<String, String>,
     /// The `toolCallId` of an active `ask_question` call in this turn, kept
     /// so we can surface its interactive card if the turn pauses without
     /// sending `elicitation/create`.
@@ -1884,6 +2350,10 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         call_order: Vec::new(),
         background: Vec::new(),
         background_sent: json!([]),
+        subagents: HashMap::new(),
+        subagent_order: Vec::new(),
+        swarm_roster: HashMap::new(),
+        conv_to_subagent: HashMap::new(),
         pending_question_call: None,
         last_todo: None,
         message: None,
@@ -1898,6 +2368,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
     loop {
         let stop_by = agent.stop_by;
         let detached_idle = agent.detached_idle;
+        let poll_subs = agent.process.is_some() && agent.has_pollable_subagent();
         tokio::select! {
             command = inbox.recv() => {
                 let Some(command) = command else { break };
@@ -1932,9 +2403,13 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
                     agent.idle();
                 }
             }
-            // Keep the CLI alive while background commands/schedules are still running
-            // (e.g. a daemon dev server or scheduled wake): closing kills them.
-            _ = tokio::time::sleep(IDLE), if agent.process.is_some() && !agent.busy && agent.background.is_empty() => agent.close(),
+            // Watch tracked subagent/swarm `transcript.jsonl` files for completion or wakeups.
+            _ = tokio::time::sleep(SUBAGENT_POLL), if poll_subs => {
+                agent.poll_subagents();
+            }
+            // Keep the CLI alive while background commands/schedules or subagents are still running:
+            // closing kills them.
+            _ = tokio::time::sleep(IDLE), if agent.process.is_some() && !agent.busy && agent.background.is_empty() && !agent.has_running_subagent() => agent.close(),
         }
     }
     agent.close();
@@ -2056,6 +2531,499 @@ impl Antigravity {
         self.emit_background();
     }
 
+    fn emit_subagent(&mut self, sub: &TrackedSubagent) {
+        (self.emit)(Event::Subagent(json!({
+            "id": sub.id,
+            "title": sub.title,
+            "subtitle": sub.subtitle,
+            "status": sub.status,
+            "conversationId": sub.conversation_id,
+        })));
+    }
+
+    fn upsert_subagent(
+        &mut self,
+        id: &str,
+        title: Option<String>,
+        subtitle: Option<String>,
+        status: Option<&str>,
+        conversation_id: Option<String>,
+        swarm_name: Option<String>,
+    ) {
+        let is_new = !self.subagents.contains_key(id);
+        let mut changed = is_new;
+        let entry = self
+            .subagents
+            .entry(id.to_owned())
+            .or_insert_with(|| TrackedSubagent {
+                id: id.to_owned(),
+                title: title.clone().unwrap_or_else(|| "Subagent".to_owned()),
+                subtitle: subtitle.clone().unwrap_or_default(),
+                status: status.unwrap_or("running").to_owned(),
+                conversation_id: None,
+                swarm_name: None,
+                last_log_len: 0,
+                woke_at_lines: 0,
+            });
+        if is_new {
+            self.subagent_order.push(id.to_owned());
+        }
+        if let Some(title) = title.filter(|s| !s.is_empty())
+            && entry.title != title
+        {
+            entry.title = title;
+            changed = true;
+        }
+        if let Some(subtitle) = subtitle
+            && !subtitle.is_empty()
+            && entry.subtitle != subtitle
+        {
+            entry.subtitle = subtitle;
+            changed = true;
+        }
+        if let Some(status) = status
+            && entry.status != status
+        {
+            entry.status = status.to_owned();
+            changed = true;
+        }
+        if let Some(cid) = conversation_id.filter(|s| !s.is_empty()) {
+            if entry.conversation_id.as_deref() != Some(cid.as_str()) {
+                entry.conversation_id = Some(cid.clone());
+                changed = true;
+            }
+            self.conv_to_subagent.insert(cid, id.to_owned());
+        }
+        if let Some(name) = swarm_name.filter(|s| !s.is_empty()) {
+            entry.swarm_name = Some(name.clone());
+            self.swarm_roster.insert(name, id.to_owned());
+        }
+        if changed {
+            let snapshot = entry.clone();
+            self.emit_subagent(&snapshot);
+        }
+    }
+
+    fn has_running_subagent(&self) -> bool {
+        self.subagents.values().any(|sub| sub.status == "running")
+    }
+
+    fn has_pollable_subagent(&self) -> bool {
+        self.subagents.values().any(|sub| {
+            sub.conversation_id.is_some()
+                && (sub.status == "running"
+                    || (sub.swarm_name.is_some() && sub.status != "canceled"))
+        })
+    }
+
+    fn poll_subagents(&mut self) {
+        let ids = self.subagent_order.clone();
+        for id in ids {
+            let Some(sub) = self.subagents.get(&id) else {
+                continue;
+            };
+            let poll = sub.status == "running"
+                || (sub.swarm_name.is_some() && sub.status != "canceled");
+            let Some(cid) = sub.conversation_id.clone().filter(|_| poll) else {
+                continue;
+            };
+            let Some(path) =
+                crate::history::antigravity_transcript_path(&self.start.settings, &cid)
+            else {
+                continue;
+            };
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            let len = meta.len();
+            if len == sub.last_log_len {
+                continue;
+            }
+            let Ok(record) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let woke_at = sub.woke_at_lines;
+            let (_lines, next_state) =
+                crate::history::antigravity_transcript_state(&record, woke_at);
+            let mut updated = None;
+            if let Some(entry) = self.subagents.get_mut(&id) {
+                entry.last_log_len = len;
+                if let Some(next) = next_state
+                    && entry.status != next
+                {
+                    entry.status = next.to_owned();
+                    updated = Some(entry.clone());
+                }
+            }
+            if let Some(snapshot) = updated {
+                self.emit_subagent(&snapshot);
+            }
+        }
+    }
+
+    fn settle_subagents(&mut self, ended: &str) {
+        if ended == "completed" {
+            self.poll_subagents();
+            let ids = self.subagent_order.clone();
+            for id in ids {
+                let should_complete = self.subagents.get(&id).is_some_and(|sub| {
+                    if sub.status != "running" || sub.swarm_name.is_some() {
+                        return false;
+                    }
+                    // If the subagent has an on-disk transcript that still shows an
+                    // in-progress step, keep watching it; otherwise `agy acp` 1.5.15+
+                    // already waited for non-daemon subagents before `end_turn`.
+                    match &sub.conversation_id {
+                        Some(cid) => crate::history::antigravity_transcript_path(
+                            &self.start.settings,
+                            cid,
+                        )
+                        .is_none_or(|p| !p.is_file()),
+                        None => true,
+                    }
+                });
+                if should_complete {
+                    self.upsert_subagent(&id, None, None, Some("completed"), None, None);
+                }
+            }
+            return;
+        }
+        let ids = self.subagent_order.clone();
+        for id in ids {
+            if self
+                .subagents
+                .get(&id)
+                .is_some_and(|sub| sub.status == "running")
+            {
+                self.upsert_subagent(&id, None, None, Some(ended), None, None);
+            }
+        }
+    }
+
+    fn handle_invoke_subagent(&mut self, id: &str, call: &Value) -> Value {
+        let input = &call["rawInput"];
+        let role = input["Role"]
+            .as_str()
+            .or_else(|| input["role"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let type_name = input["TypeName"]
+            .as_str()
+            .or_else(|| input["type_name"].as_str())
+            .or_else(|| input["typeName"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let prompt = input["Prompt"]
+            .as_str()
+            .or_else(|| input["prompt"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let model = input["Model"]
+            .as_str()
+            .or_else(|| input["model"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "inherit");
+        let title = role
+            .or(type_name)
+            .map(str::to_owned)
+            .unwrap_or_else(|| "Subagent".to_owned());
+        let subtitle = match (type_name, model) {
+            (Some(t), Some(m)) => format!("{t} · {m}"),
+            (Some(t), None) => t.to_owned(),
+            (None, Some(m)) => m.to_owned(),
+            (None, None) => String::new(),
+        };
+        let status = call_status(call);
+        let conv_id = extract_conversation_id(call);
+        let should_track = input.is_object() || conv_id.is_some() || is_terminal_call_status(call["status"].as_str());
+        if should_track {
+            let sub_status = match status {
+                "failed" => Some("failed"),
+                "canceled" => Some("canceled"),
+                _ => {
+                    // Don't regress a subagent that already settled via `poll_subagents`.
+                    if self.subagents.contains_key(id) {
+                        None
+                    } else {
+                        Some("running")
+                    }
+                }
+            };
+            self.upsert_subagent(id, Some(title.clone()), Some(subtitle), sub_status, conv_id, None);
+        }
+        let desc = match (role, prompt) {
+            (Some(r), _) => r.to_owned(),
+            (None, Some(p)) => first_line_trimmed(p, 160),
+            (None, None) => title,
+        };
+        let output = call_output_text(call);
+        let err = (status == "failed" && !output.is_empty()).then_some(output.as_str());
+        super::tool(
+            id,
+            "Subagent",
+            status,
+            json!({
+                "type": "sub_agent",
+                "subAgentType": type_name.unwrap_or_default(),
+                "description": desc,
+                "log": "",
+            }),
+            err,
+        )
+    }
+
+    fn sync_swarm_status(&mut self, output: &str) {
+        let roster: Vec<(String, String)> = self
+            .swarm_roster
+            .iter()
+            .map(|(name, id)| (name.clone(), id.clone()))
+            .collect();
+        for line in output.lines() {
+            let lower = line.to_ascii_lowercase();
+            let next_status = if lower.contains("working") {
+                Some("running")
+            } else if lower.contains("killed") {
+                Some("canceled")
+            } else if lower.contains("waiting") || lower.contains("stopped") {
+                Some("completed")
+            } else {
+                None
+            };
+            let Some(next_status) = next_status else {
+                continue;
+            };
+            let line_uuid = extract_uuids(line).into_iter().next();
+            for (name, sub_id) in &roster {
+                let matched = line.contains(&format!("@{name}"))
+                    || line.contains(&format!("\"{name}\""))
+                    || line.split_whitespace().any(|w| {
+                        w.trim_matches(|c: char| matches!(c, '@' | ':' | ',' | '(' | ')' | '[' | ']' | '`' | '"' | '|' | '*'))
+                            == name
+                    });
+                if matched {
+                    self.upsert_subagent(
+                        sub_id,
+                        None,
+                        None,
+                        Some(next_status),
+                        line_uuid.clone(),
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    fn handle_swarm(&mut self, id: &str, call: &Value) -> Value {
+        let input = &call["rawInput"];
+        let action = input["action"].as_str().unwrap_or_default();
+        let status = call_status(call);
+        let output = call_output_text(call);
+        let err = (status == "failed" && !output.is_empty()).then_some(output.as_str());
+        match action {
+            "add" => {
+                let workers = swarm_added_workers(input);
+                let names: Vec<String> = workers.iter().map(|(n, _)| n.clone()).collect();
+                let cids = extract_worker_conversation_ids(call, &names);
+                let model = input["model"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let brief = input["brief"]
+                    .as_str()
+                    .map(|s| first_line_trimmed(s, 140))
+                    .filter(|s| !s.is_empty());
+                for (wname, wtask) in &workers {
+                    let sub_id = if workers.len() == 1 {
+                        id.to_owned()
+                    } else {
+                        format!("{id}:{wname}")
+                    };
+                    let sub_title = format!("@{wname}");
+                    let mut parts = vec!["swarm".to_owned()];
+                    if let Some(m) = model {
+                        parts.push(m.to_owned());
+                    }
+                    if let Some(task) = wtask {
+                        parts.push(first_line_trimmed(task, 80));
+                    }
+                    let sub_subtitle = parts.join(" · ");
+                    let sub_status = match status {
+                        "failed" => Some("failed"),
+                        "canceled" => Some("canceled"),
+                        _ if self.subagents.contains_key(&sub_id) => None,
+                        _ => Some("running"),
+                    };
+                    self.upsert_subagent(
+                        &sub_id,
+                        Some(sub_title),
+                        Some(sub_subtitle),
+                        sub_status,
+                        cids.get(wname).cloned(),
+                        Some(wname.clone()),
+                    );
+                }
+                let who = names
+                    .iter()
+                    .map(|n| format!("@{n}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let desc = match (who.is_empty(), brief) {
+                    (false, Some(b)) => format!("{who} — {b}"),
+                    (false, None) => who,
+                    (true, Some(b)) => b,
+                    (true, None) => "Add swarm worker".to_owned(),
+                };
+                super::tool(
+                    id,
+                    "Swarm",
+                    status,
+                    json!({
+                        "type": "sub_agent",
+                        "subAgentType": "swarm",
+                        "description": desc,
+                        "log": "",
+                    }),
+                    err,
+                )
+            }
+            "kill" => {
+                let name = input["name"].as_str().unwrap_or_default().trim();
+                if status != "failed"
+                    && let Some(sub_id) = self.swarm_roster.get(name).cloned()
+                {
+                    self.upsert_subagent(&sub_id, None, None, Some("canceled"), None, None);
+                }
+                let text = if name.is_empty() {
+                    "Remove swarm worker".to_owned()
+                } else {
+                    format!("Remove @{name}")
+                };
+                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+            }
+            "model" => {
+                let name = input["name"].as_str().unwrap_or_default().trim();
+                let model = input["model"].as_str().unwrap_or_default().trim();
+                if status != "failed"
+                    && !model.is_empty()
+                    && let Some(sub_id) = self.swarm_roster.get(name).cloned()
+                {
+                    self.upsert_subagent(
+                        &sub_id,
+                        None,
+                        Some(format!("swarm · {model}")),
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                let text = match (name.is_empty(), model.is_empty()) {
+                    (false, false) => format!("Switch @{name} to {model}"),
+                    (_, false) => format!("Switch swarm model to {model}"),
+                    _ => "Switch swarm model".to_owned(),
+                };
+                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+            }
+            "status" => {
+                if status == "completed" && !output.is_empty() {
+                    self.sync_swarm_status(&output);
+                }
+                let text = if status == "completed" && !output.is_empty() {
+                    output.clone()
+                } else {
+                    "Check swarm status".to_owned()
+                };
+                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+            }
+            "title" => {
+                let title = input["title"].as_str().unwrap_or_default().trim();
+                let text = if title.is_empty() {
+                    "Set swarm title".to_owned()
+                } else {
+                    title.to_owned()
+                };
+                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+            }
+            _ => {
+                let text = if !output.is_empty() {
+                    output.clone()
+                } else if !action.is_empty() {
+                    format!("swarm {action}")
+                } else {
+                    "Swarm".to_owned()
+                };
+                super::tool(id, "Swarm", status, json!({"type":"plain_text","text":text}), err)
+            }
+        }
+    }
+
+    fn handle_manage_subagents(&mut self, call: &Value) {
+        if call_status(call) == "failed" {
+            return;
+        }
+        let input = &call["rawInput"];
+        match input["Action"].as_str().or_else(|| input["action"].as_str()) {
+            Some("kill") => {
+                for cid in input["ConversationIds"]
+                    .as_array()
+                    .or_else(|| input["conversation_ids"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if let Some(sub_id) = self.conv_to_subagent.get(cid).cloned() {
+                        self.upsert_subagent(&sub_id, None, None, Some("canceled"), None, None);
+                    }
+                }
+            }
+            Some("kill_all") => {
+                let ids = self.subagent_order.clone();
+                for id in ids {
+                    if self
+                        .subagents
+                        .get(&id)
+                        .is_some_and(|s| s.status == "running" && s.swarm_name.is_none())
+                    {
+                        self.upsert_subagent(&id, None, None, Some("canceled"), None, None);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_send_message(&mut self, call: &Value) {
+        if call_status(call) == "failed" {
+            return;
+        }
+        let input = &call["rawInput"];
+        let Some(recipient) = input["Recipient"]
+            .as_str()
+            .or_else(|| input["recipient"].as_str())
+        else {
+            return;
+        };
+        let Some(sub_id) = self.conv_to_subagent.get(recipient).cloned() else {
+            return;
+        };
+        if self
+            .subagents
+            .get(&sub_id)
+            .is_some_and(|entry| entry.status != "running")
+        {
+            let line_count =
+                crate::history::antigravity_transcript_path(&self.start.settings, recipient)
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+                    .map(|r| r.lines().filter(|l| !l.trim().is_empty()).count())
+                    .unwrap_or(0);
+            if let Some(entry) = self.subagents.get_mut(&sub_id) {
+                entry.woke_at_lines = line_count;
+                entry.last_log_len = 0;
+            }
+            self.upsert_subagent(&sub_id, None, None, Some("running"), None, None);
+        }
+    }
+
     fn promote_running_background(&mut self, include_pending: bool) {
         let mut added = false;
         for id in &self.call_order {
@@ -2122,6 +3090,11 @@ impl Antigravity {
         self.calls.clear();
         self.call_order.clear();
         self.clear_background();
+        self.settle_subagents("canceled");
+        self.subagents.clear();
+        self.subagent_order.clear();
+        self.swarm_roster.clear();
+        self.conv_to_subagent.clear();
         self.pending_question_call = None;
         self.last_todo = None;
         self.prompts = 0;
@@ -2377,6 +3350,12 @@ impl Antigravity {
             (self.emit)(Event::Settled(id));
         }
         let outcome = std::mem::replace(&mut self.outcome, Outcome::Completed);
+        let ended = match &outcome {
+            Outcome::Completed => "completed",
+            Outcome::Canceled => "canceled",
+            Outcome::Failed(_) => "failed",
+        };
+        self.settle_subagents(ended);
         if !matches!(outcome, Outcome::Completed) {
             self.call_order.clear();
             self.clear_background();
@@ -2930,9 +3909,31 @@ impl Antigravity {
                     self.item(shown);
                     return;
                 }
+                if is_invoke_subagent_call(&call_snapshot) {
+                    let shown = self.handle_invoke_subagent(&id, &call_snapshot);
+                    self.fresh = true;
+                    self.item(shown);
+                    return;
+                }
+                if is_swarm_call(&call_snapshot) {
+                    let shown = self.handle_swarm(&id, &call_snapshot);
+                    self.fresh = true;
+                    self.item(shown);
+                    return;
+                }
+                if is_manage_subagents_call(&call_snapshot) {
+                    self.handle_manage_subagents(&call_snapshot);
+                } else if is_send_message_call(&call_snapshot) {
+                    self.handle_send_message(&call_snapshot);
+                }
                 let shown = row(&id, &call_snapshot);
                 self.fresh = true;
                 self.item(shown);
+            }
+            Some("available_commands_update") => {
+                if let Some(list) = available_commands(update) {
+                    (self.emit)(Event::Commands(list));
+                }
             }
             Some("plan") => {
                 let items: Vec<_> = update["entries"]
@@ -3289,6 +4290,10 @@ mod tests {
             call_order: Vec::new(),
             background: Vec::new(),
             background_sent: json!([]),
+            subagents: HashMap::new(),
+            subagent_order: Vec::new(),
+            swarm_roster: HashMap::new(),
+            conv_to_subagent: HashMap::new(),
             pending_question_call: None,
             last_todo: None,
             message: None,
@@ -3707,5 +4712,159 @@ mod tests {
         assert!(!agent.busy);
         assert!(!agent.detached);
         assert_eq!(*states.borrow(), vec!["busy", "idle"]);
+    }
+
+    #[test]
+    fn available_commands_update_normalizes_and_merges_native_shortcuts() {
+        let cmds = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = cmds.clone();
+        let mut agent = test_agent(Box::new(move |event| {
+            if let Event::Commands(list) = event {
+                sink.borrow_mut().push(list);
+            }
+        }));
+        agent.update(&json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+                {"name": "/plan", "description": "Plan first", "input": {"hint": "<task>"}},
+                {"name": "swarm", "description": "Run a swarm"},
+                {"name": "PLAN", "description": "Duplicate ignored"},
+                {"name": "model", "description": "Pick a model"}
+            ]
+        }));
+        assert_eq!(cmds.borrow().len(), 1);
+        let list = cmds.borrow()[0].as_array().unwrap().clone();
+        let names: Vec<&str> = list.iter().filter_map(|c| c["name"].as_str()).collect();
+        assert_eq!(
+            names,
+            ["plan", "swarm", "model", "permissions", "new", "resume", "status", "memory"]
+        );
+        assert_eq!(list[0]["argumentHint"], "<task>");
+        assert_eq!(list[2]["description"], "Pick a model");
+    }
+
+    #[test]
+    fn invoke_subagent_and_swarm_track_subagents_and_sync_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let subs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let items = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let s_sink = subs.clone();
+        let i_sink = items.clone();
+        let mut agent = test_agent(Box::new(move |event| match event {
+            Event::Subagent(v) => s_sink.borrow_mut().push(v),
+            Event::Item(v) => i_sink.borrow_mut().push(v),
+            _ => {}
+        }));
+        agent.start.settings = json!({"env": {"GEMINI_HOME": dir.path()}});
+
+        let sub_cid = "94bf1a09-a58e-4669-b9d5-23407369b217";
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_sub1",
+            "title": "default_api:invoke_subagent",
+            "status": "in_progress",
+            "rawInput": {
+                "TypeName": "research",
+                "Role": "Mobile UI Inspector",
+                "Prompt": "Check mobile subagent UI",
+                "Model": "flash"
+            }
+        }));
+        assert_eq!(items.borrow().last().unwrap()["detail"]["type"], "sub_agent");
+        assert_eq!(subs.borrow().last().unwrap()["id"], "call_sub1");
+        assert_eq!(subs.borrow().last().unwrap()["title"], "Mobile UI Inspector");
+        assert_eq!(subs.borrow().last().unwrap()["subtitle"], "research · flash");
+        assert_eq!(subs.borrow().last().unwrap()["status"], "running");
+
+        // Completing `invoke_subagent` records `conversationId` and keeps subagent `running`.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_sub1",
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": format!(
+                "Created the following subagent:\n{{\n  \"conversationId\": \"{sub_cid}\"\n}}"
+            )}}]
+        }));
+        assert_eq!(subs.borrow().last().unwrap()["conversationId"], sub_cid);
+        assert_eq!(subs.borrow().last().unwrap()["status"], "running");
+
+        // Writing a finished transcript transitions the subagent to `completed` on poll.
+        let log_dir = dir
+            .path()
+            .join("antigravity-acp/brain")
+            .join(sub_cid)
+            .join(".system_generated/logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        std::fs::write(
+            log_dir.join("transcript.jsonl"),
+            format!(
+                "{}\n",
+                json!({"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","content":"All done."})
+            ),
+        )
+        .unwrap();
+        agent.poll_subagents();
+        assert_eq!(subs.borrow().last().unwrap()["status"], "completed");
+
+        // `send_message` wakes the subagent back to `running`, and `manage_subagents(kill)` cancels it.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_msg1",
+            "title": "default_api:send_message",
+            "status": "completed",
+            "rawInput": {"Recipient": sub_cid, "Message": "Check one more file"}
+        }));
+        assert_eq!(subs.borrow().last().unwrap()["status"], "running");
+
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kill1",
+            "title": "default_api:manage_subagents",
+            "status": "completed",
+            "rawInput": {"Action": "kill", "ConversationIds": [sub_cid]}
+        }));
+        assert_eq!(subs.borrow().last().unwrap()["status"], "canceled");
+
+        // `swarm(action="add")` tracks multiple workers, `model` updates subtitle, `status` syncs states, `kill` cancels.
+        let w1_cid = "11111111-2222-3333-4444-555555555555";
+        let w2_cid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_sw1",
+            "title": "default_api:swarm",
+            "status": "completed",
+            "rawInput": {
+                "action": "add",
+                "name": "fix",
+                "brief": "Repair failing tests",
+                "tasks": ["Fix parser tests", "Fix router tests"]
+            },
+            "content": [{"type":"content","content":{"type":"text","text": format!(
+                "@fix-1 ({w1_cid})\n@fix-2 ({w2_cid})"
+            )}}]
+        }));
+        assert_eq!(items.borrow().last().unwrap()["detail"]["type"], "sub_agent");
+        assert_eq!(agent.subagents["call_sw1:fix-1"].conversation_id.as_deref(), Some(w1_cid));
+        assert_eq!(agent.subagents["call_sw1:fix-2"].conversation_id.as_deref(), Some(w2_cid));
+
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_sw2",
+            "title": "default_api:swarm",
+            "status": "completed",
+            "rawInput": {"action": "status"},
+            "content": [{"type":"content","content":{"type":"text","text": "@fix-1: waiting\n@fix-2: working"}}]
+        }));
+        assert_eq!(agent.subagents["call_sw1:fix-1"].status, "completed");
+        assert_eq!(agent.subagents["call_sw1:fix-2"].status, "running");
+
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_sw3",
+            "title": "default_api:swarm",
+            "status": "completed",
+            "rawInput": {"action": "kill", "name": "fix-2"}
+        }));
+        assert_eq!(agent.subagents["call_sw1:fix-2"].status, "canceled");
     }
 }

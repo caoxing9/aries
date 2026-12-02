@@ -15,11 +15,11 @@ export default function ToolSheet() {
   const { agentId, index, subId } = useLocalSearchParams<{ agentId: string; index: string; subId?: string }>()
   const mainItem = useApp((s) => s.timelines[agentId]?.items[Number(index)])
   const subItem = useChat((s) => (subId ? s.subTimelines[subId]?.items[Number(index)] : undefined))
-  const known = useChat((s) =>
-    mainItem?.kind === 'tool' ? !!s.subagents[agentId]?.some((x) => x.id === mainItem.callId) : false,
-  )
+  const subs = useChat((s) => s.subagents[agentId])
   const item = subId ? subItem : mainItem
   if (item?.kind !== 'tool') return null
+  const prefix = `${item.callId}:`
+  const matched = !subId && subs ? subs.filter((x) => x.id === item.callId || x.id.startsWith(prefix)) : []
   return (
     <ScrollView
       className="flex-1 bg-background"
@@ -36,7 +36,7 @@ export default function ToolSheet() {
           {item.status === 'running' ? t('Running') : item.status === 'failed' ? t('Failed') : ''}
         </Text>
       </View>
-      <ToolBody tool={item} agentId={agentId} subagent={!subId && known} />
+      <ToolBody tool={item} agentId={agentId} subagents={matched} />
     </ScrollView>
   )
 }

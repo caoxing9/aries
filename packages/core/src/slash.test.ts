@@ -32,4 +32,18 @@ describe("Claude Code's interactive commands", () => {
     expect(hint('hooks')).toBe('Opens a terminal running claude')
     expect(terminalLine('mcp')).toBe('claude /mcp\r')
   })
+
+  it('keeps Aries-native commands for Antigravity without hijacking Claude-only terminal commands', () => {
+    expect(native('/model', 'antigravity')).toEqual({ kind: 'model' })
+    expect(native('/permissions', 'antigravity')).toEqual({ kind: 'permissions' })
+    expect(native('/new', 'antigravity')).toEqual({ kind: 'clear' })
+    expect(native('/memory', 'antigravity')).toEqual({ kind: 'memory' })
+    expect(hint('model', 'antigravity')).toBe('Opens in Aries')
+    for (const passes of ['/swarm', '/plan', '/boost', '/compact', '/mcp', '/hooks', '/agents', '/plugin']) {
+      expect(native(passes, 'antigravity')).toBeNull()
+      expect(hint(passes.slice(1), 'antigravity')).toBeNull()
+    }
+    expect(native('/hooks', 'claude')).toEqual({ kind: 'terminal', command: 'hooks' })
+    expect(hint('hooks', 'claude')).toBe('Opens a terminal running claude')
+  })
 })

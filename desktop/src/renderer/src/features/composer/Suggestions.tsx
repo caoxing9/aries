@@ -80,7 +80,7 @@ export function useSuggestions(
       return filterCommands(commands, '')
         .filter((c) => c.name.toLowerCase().startsWith(trigger.query.toLowerCase()) && !hidden(c.name))
         .map((c) => {
-          const h = hint(c.name)
+          const h = hint(c.name, ctx.provider)
           const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
           return {
             id: c.name,
@@ -127,7 +127,7 @@ export function useSuggestions(
     }
     // One row per thing: a path listed twice is shown once.
     return uniqueBy(out, (r) => r.id)
-  }, [trigger?.kind, trigger?.query, commands, files, agents, workspaces, ctx.agentId, ctx.cwd])
+  }, [trigger?.kind, trigger?.query, commands, files, agents, workspaces, ctx.agentId, ctx.cwd, ctx.provider])
 
   const open = !!trigger && triggerId !== closedFor && rows.length > 0
   const count = rows.length

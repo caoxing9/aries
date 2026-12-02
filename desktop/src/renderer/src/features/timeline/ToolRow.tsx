@@ -168,20 +168,40 @@ const Label = ({ children }: { children: React.ReactNode }) => (
   <div className="mt-0.5 text-[11px] font-semibold text-muted-foreground">{children}</div>
 )
 
-/** A sub-agent's call: its conversation a press away, when it is one of the agent's. */
+/** A sub-agent's call: its conversation(s) a press away, when tracked on this agent. */
 function SubAgentLink({ tool }: { tool: Tool }) {
   const ctx = useContext(TimelineActionsContext)
-  const known = useConversation((s) => (ctx ? s.subagents[ctx.agentId]?.some((x) => x.id === tool.callId) : false))
-  if (!ctx || ctx.readOnly || !known) return null
+  const subs = useConversation((s) => (ctx ? s.subagents[ctx.agentId] : undefined))
+  if (!ctx || ctx.readOnly || !subs?.length) return null
+  const prefix = `${tool.callId}:`
+  const matches = subs.filter((x) => x.id === tool.callId || x.id.startsWith(prefix))
+  if (!matches.length) return null
+  if (matches.length === 1) {
+    return (
+      <button
+        type="button"
+        onClick={() => openSubagent(ctx.agentId, matches[0].id)}
+        className="flex h-6 items-center gap-1 self-start rounded-md px-2 text-[12px] text-primary hover:bg-primary/10"
+      >
+        {t('Open conversation')}
+        <ArrowUpRight className="size-3.5" />
+      </button>
+    )
+  }
   return (
-    <button
-      type="button"
-      onClick={() => openSubagent(ctx.agentId, tool.callId)}
-      className="flex h-6 items-center gap-1 self-start rounded-md px-2 text-[12px] text-primary hover:bg-primary/10"
-    >
-      {t('Open conversation')}
-      <ArrowUpRight className="size-3.5" />
-    </button>
+    <div className="flex flex-wrap gap-1.5">
+      {matches.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          onClick={() => openSubagent(ctx.agentId, m.id)}
+          className="flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-primary hover:bg-primary/10"
+        >
+          {m.title}
+          <ArrowUpRight className="size-3.5" />
+        </button>
+      ))}
+    </div>
   )
 }
 

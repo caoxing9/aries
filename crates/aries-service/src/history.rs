@@ -328,6 +328,381 @@ pub fn claude_subagent(settings: &Value, session: &str, call: &str) -> Option<Ve
     None
 }
 
+/// Where Antigravity ACP keeps a conversation's compact transcript:
+/// `<profile>/antigravity-acp/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`.
+pub fn antigravity_transcript_path(settings: &Value, conversation_id: &str) -> Option<PathBuf> {
+    if conversation_id.is_empty()
+        || !conversation_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return None;
+    }
+    let home = crate::provider::antigravity::home(settings)?;
+    Some(
+        home.join(crate::provider::antigravity::APP_DATA)
+            .join("brain")
+            .join(conversation_id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl"),
+    )
+}
+
+/// Decodes a value inside Antigravity `transcript.jsonl`'s `tool_calls[].args`,
+/// where scalar and structured values are serialized as JSON strings
+/// (e.g. `"\"/path/to/file\""`, `"5000"`).
+fn decode_agy_arg(value: &Value) -> Value {
+    match value {
+        Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone())),
+        other => other.clone(),
+    }
+}
+
+fn decode_agy_args(raw: &Value) -> Value {
+    match raw.as_object() {
+        Some(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), decode_agy_arg(v)))
+                .collect(),
+        ),
+        None => raw.clone(),
+    }
+}
+
+fn strip_agy_timestamps(text: &str) -> &str {
+    let mut rest = text;
+    loop {
+        let trimmed = rest.trim_start_matches(['\r', '\n']);
+        if let Some(after) = trimmed
+            .strip_prefix("Created At: ")
+            .or_else(|| trimmed.strip_prefix("Completed At: "))
+        {
+            rest = match after.split_once('\n') {
+                Some((_, next)) => next,
+                None => "",
+            };
+        } else {
+            return trimmed;
+        }
+    }
+}
+
+fn extract_agy_user_input(raw: &str) -> Option<&str> {
+    let text = if let Some((_, after)) = raw.split_once("<USER_REQUEST>") {
+        after
+            .split_once("</USER_REQUEST>")
+            .map_or(after, |(inner, _)| inner)
+    } else {
+        raw
+    };
+    let text = text.trim();
+    (!text.is_empty()).then_some(text)
+}
+
+fn extract_agy_system_message(raw: &str) -> Option<&str> {
+    let body = raw
+        .split_once("<SYSTEM_MESSAGE>")
+        .map_or(raw, |(_, after)| after);
+    let body = body
+        .split_once("</SYSTEM_MESSAGE>")
+        .map_or(body, |(inner, _)| inner)
+        .trim();
+    if body.contains("All your subagents and background tasks have been stopped") {
+        return None;
+    }
+    let text = body
+        .split_once(" content=")
+        .map_or(body, |(_, after)| after)
+        .trim();
+    (!text.is_empty()).then_some(text)
+}
+
+fn clip_output(text: &str) -> String {
+    const LIMIT: usize = 20_000;
+    if text.chars().count() <= LIMIT {
+        text.to_owned()
+    } else {
+        let cut: String = text.chars().take(LIMIT).collect();
+        format!("{cut}\n…")
+    }
+}
+
+fn agy_tool_detail(name: &str, args: &Value) -> (&'static str, Value) {
+    let field = |keys: &[&str]| -> Option<&str> {
+        keys.iter()
+            .find_map(|k| args[*k].as_str().filter(|s| !s.trim().is_empty()))
+    };
+    let bare = name.rsplit(':').next().unwrap_or(name);
+    match bare {
+        "run_command" => (
+            "shell",
+            json!({
+                "type": "shell",
+                "command": field(&["CommandLine", "command_line", "command"]).unwrap_or_default(),
+                "cwd": field(&["Cwd", "cwd", "dir_path", "directory"]),
+            }),
+        ),
+        "read_file" | "view_file" | "view_file_outline" | "view_code_item" => (
+            "read",
+            json!({
+                "type": "read",
+                "filePath": field(&["Path", "AbsolutePath", "File", "file_path", "path"]).unwrap_or_default(),
+            }),
+        ),
+        "edit_file" | "replace_file_content" | "multi_replace_file_content" => (
+            "edit",
+            json!({
+                "type": "edit",
+                "filePath": field(&["Path", "TargetFile", "file_path", "path"]).unwrap_or_default(),
+                "oldString": field(&["Target", "TargetContent", "old_string"]),
+                "newString": field(&["Replacement", "ReplacementContent", "new_string"]),
+            }),
+        ),
+        "write_file" | "write_to_file" => (
+            "write",
+            json!({
+                "type": "write",
+                "filePath": field(&["Path", "TargetFile", "file_path", "path"]).unwrap_or_default(),
+                "content": field(&["Content", "CodeContent", "content"]).map(clip_output),
+            }),
+        ),
+        "search_web" | "grep_search" | "find_by_name" | "list_dir" => (
+            "search",
+            json!({
+                "type": "search",
+                "query": field(&["query", "Query", "Pattern", "pattern", "SearchPath", "DirectoryPath"]).unwrap_or_default(),
+            }),
+        ),
+        "read_url_content" | "fetch" => (
+            "fetch",
+            json!({
+                "type": "fetch",
+                "url": field(&["Url", "url"]).unwrap_or_default(),
+            }),
+        ),
+        "invoke_subagent" => (
+            "Subagent",
+            json!({
+                "type": "sub_agent",
+                "subAgentType": field(&["TypeName", "type_name", "typeName"]).unwrap_or_default(),
+                "description": field(&["Role", "role", "Prompt", "prompt"]).unwrap_or_default(),
+                "log": "",
+            }),
+        ),
+        "send_message" => (
+            "send_message",
+            json!({
+                "type": "plain_text",
+                "text": field(&["Message", "message"]).unwrap_or_default(),
+            }),
+        ),
+        "swarm" => (
+            "Swarm",
+            json!({
+                "type": "plain_text",
+                "text": field(&["brief", "title", "name", "action"]).unwrap_or_default(),
+            }),
+        ),
+        _ => ("tool", json!({"type": "unknown", "input": args})),
+    }
+}
+
+/// Inspects an Antigravity `transcript.jsonl` to determine line count and
+/// live execution state (`running`, `completed`, `failed`, `canceled`) relative
+/// to `woke_at_lines` (the line count when the subagent was last woken).
+pub fn antigravity_transcript_state(
+    record: &str,
+    woke_at_lines: usize,
+) -> (usize, Option<&'static str>) {
+    let mut lines = 0usize;
+    let mut last: Option<Value> = None;
+    for line in record.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        lines += 1;
+        if let Ok(entry) = serde_json::from_str::<Value>(trimmed) {
+            last = Some(entry);
+        }
+    }
+    if lines <= woke_at_lines {
+        return (lines, None);
+    }
+    let Some(entry) = last else {
+        return (lines, None);
+    };
+    let status = entry["status"].as_str().unwrap_or_default();
+    let kind = entry["type"].as_str().unwrap_or_default();
+    let has_tools = entry["tool_calls"]
+        .as_array()
+        .is_some_and(|calls| !calls.is_empty());
+    let state = match (kind, status) {
+        ("PLANNER_RESPONSE", "DONE") if !has_tools => Some("completed"),
+        ("PLANNER_RESPONSE", "ERROR") => Some("failed"),
+        ("PLANNER_RESPONSE", "CANCELED" | "CANCELLED") => Some("canceled"),
+        _ => Some("running"),
+    };
+    (lines, state)
+}
+
+/// Antigravity's compact `transcript.jsonl` record of a conversation (used for
+/// subagents and swarm workers), as Aries timeline items.
+pub fn antigravity(record: &str) -> Vec<Value> {
+    let mut items = Items::default();
+    let mut pending_tools: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let finish_pending = |list: &mut Vec<Value>, pending: &mut std::collections::VecDeque<usize>| {
+        while let Some(idx) = pending.pop_front() {
+            if let Some(row) = list.get_mut(idx)
+                && row["status"] == "running"
+            {
+                row["status"] = json!("completed");
+            }
+        }
+    };
+
+    for line in record.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let at = &entry["created_at"];
+        let step_index = entry["step_index"].as_u64().unwrap_or(0);
+        match entry["type"].as_str() {
+            Some("USER_INPUT") => {
+                finish_pending(&mut items.list, &mut pending_tools);
+                if let Some(text) = entry["content"].as_str().and_then(extract_agy_user_input) {
+                    let mut row = json!({"type":"user_message","text":text});
+                    if !at.is_null() {
+                        row["at"] = at.clone();
+                    }
+                    items.push(row);
+                }
+            }
+            Some("SYSTEM_MESSAGE") => {
+                finish_pending(&mut items.list, &mut pending_tools);
+                if let Some(text) = entry["content"]
+                    .as_str()
+                    .and_then(extract_agy_system_message)
+                {
+                    let mut row = json!({"type":"user_message","text":text});
+                    if !at.is_null() {
+                        row["at"] = at.clone();
+                    }
+                    items.push(row);
+                }
+            }
+            Some("PLANNER_RESPONSE") => {
+                finish_pending(&mut items.list, &mut pending_tools);
+                if let Some(thinking) = entry["thinking"].as_str() {
+                    items.text("reasoning", thinking);
+                }
+                if let Some(calls) = entry["tool_calls"].as_array() {
+                    for (idx, call) in calls.iter().enumerate() {
+                        let raw_name = call["name"].as_str().unwrap_or("tool");
+                        let args = decode_agy_args(&call["args"]);
+                        let bare = raw_name.rsplit(':').next().unwrap_or(raw_name);
+                        if bare == "update_steps" {
+                            if let Some(steps) = args["steps"].as_array() {
+                                let todo_items: Vec<Value> = steps
+                                    .iter()
+                                    .map(|step| {
+                                        let st = step["status"].as_str();
+                                        let done = matches!(st, Some("done" | "completed"));
+                                        let norm = match st {
+                                            Some("done" | "completed") => "completed",
+                                            Some("in_progress" | "inProgress") => "in_progress",
+                                            Some(other) => other,
+                                            None => "pending",
+                                        };
+                                        json!({"text": step["title"], "completed": done, "status": norm})
+                                    })
+                                    .collect();
+                                items.push(json!({"type":"todo","items":todo_items,"tasks":true}));
+                            }
+                            // Reserve a slot so the corresponding `GENERIC` step does not
+                            // accidentally attach to a neighbouring tool call.
+                            pending_tools.push_back(usize::MAX);
+                            continue;
+                        }
+                        let (kind_name, detail) = agy_tool_detail(raw_name, &args);
+                        let display = if kind_name == "tool" { bare } else { kind_name };
+                        let mut row = tool(
+                            &format!("step-{step_index}-{idx}"),
+                            display,
+                            "running",
+                            detail,
+                            None,
+                        );
+                        if !at.is_null() {
+                            row["at"] = at.clone();
+                        }
+                        let pos = items.list.len();
+                        items.push(row);
+                        pending_tools.push_back(pos);
+                    }
+                }
+                if let Some(content) = entry["content"].as_str() {
+                    items.text_at("assistant_message", content, at);
+                }
+            }
+            Some("GENERIC") => {
+                let Some(idx) = pending_tools.pop_front() else {
+                    continue;
+                };
+                if idx == usize::MAX {
+                    continue;
+                }
+                let Some(row) = items.list.get_mut(idx) else {
+                    continue;
+                };
+                let status_str = entry["status"].as_str().unwrap_or_default();
+                let err_field = entry["error"].as_str().filter(|s| !s.trim().is_empty());
+                let failed = status_str == "ERROR" || err_field.is_some();
+                let canceled = matches!(status_str, "CANCELED" | "CANCELLED");
+                row["status"] = json!(if failed {
+                    "failed"
+                } else if canceled {
+                    "canceled"
+                } else {
+                    "completed"
+                });
+                let cleaned = entry["content"]
+                    .as_str()
+                    .map(strip_agy_timestamps)
+                    .unwrap_or_default();
+                if failed {
+                    let message = err_field.unwrap_or(cleaned);
+                    if !message.is_empty() {
+                        row["error"] = json!(clip_output(message));
+                    }
+                }
+                if !cleaned.is_empty() {
+                    let out = clip_output(cleaned);
+                    match row["detail"]["type"].as_str() {
+                        Some("shell" | "unknown") => row["detail"]["output"] = json!(out),
+                        Some("read") if row["detail"]["content"].is_null() => {
+                            row["detail"]["content"] = json!(out);
+                        }
+                        Some("fetch") => row["detail"]["result"] = json!(out),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    items.list
+}
+
+/// What an Antigravity subagent or swarm worker said and did, read from its
+/// live `transcript.jsonl` under `<profile>/antigravity-acp/brain/<id>/`.
+pub fn antigravity_subagent(settings: &Value, conversation_id: &str) -> Option<Vec<Value>> {
+    let path = antigravity_transcript_path(settings, conversation_id)?;
+    let record = fs::read_to_string(path).ok()?;
+    Some(antigravity(&record))
+}
+
 /// The pictures of the message Claude Code recorded under `message`
 /// (its uuid, the id the message was sent with), as `{mimeType, data}`:
 /// for messages whose pictures this service did not keep itself.
@@ -677,6 +1052,97 @@ mod tests {
     fn only_an_id_is_looked_for() {
         assert!(read("claude", &Value::Null, "../../etc/passwd").is_empty());
         assert!(read("codex", &Value::Null, "").is_empty());
+        assert!(antigravity_transcript_path(&Value::Null, "../../etc/passwd").is_none());
+        assert!(antigravity_transcript_path(&Value::Null, "").is_none());
+    }
+
+    #[test]
+    fn antigravity_transcript_parses_prompts_tools_results_and_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let cid = "94bf1a09-a58e-4669-b9d5-23407369b217";
+        let log_dir = dir
+            .path()
+            .join("antigravity-acp/brain")
+            .join(cid)
+            .join(".system_generated/logs");
+        fs::create_dir_all(&log_dir).unwrap();
+        let running_lines = [
+            json!({
+                "step_index": 0,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "created_at": "2026-12-02T05:51:28Z",
+                "content": "The following is a <SYSTEM_MESSAGE>.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-02T05:51:28Z sender=parent-1 priority=MESSAGE_PRIORITY_HIGH content=Inspect mobile UI\n</SYSTEM_MESSAGE>"
+            }),
+            json!({
+                "step_index": 1,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-02T05:51:29Z",
+                "thinking": "Reading mobile files.",
+                "tool_calls": [
+                    {"name": "read_file", "args": {"Path": "\"/w/mobile/src/app/subagent.tsx\""}},
+                    {"name": "run_command", "args": {"CommandLine": "\"git status\""}}
+                ]
+            }),
+            json!({
+                "step_index": 2,
+                "source": "MODEL",
+                "type": "GENERIC",
+                "status": "DONE",
+                "created_at": "2026-12-02T05:51:30Z",
+                "content": "Created At: 2026-12-02T13:51:30+08:00\nCompleted At: 2026-12-02T13:51:31+08:00\nCreated At: 2026-12-02T13:51:30+08:00\nCompleted At: 2026-12-02T13:51:31+08:00\nShowing lines 1-2 of 2\n1: ok"
+            }),
+        ];
+        let running_text: String = running_lines.iter().map(|l| format!("{l}\n")).collect();
+        assert_eq!(antigravity_transcript_state(&running_text, 0), (3, Some("running")));
+        let running_items = antigravity(&running_text);
+        assert_eq!(running_items[0]["type"], "user_message");
+        assert_eq!(running_items[0]["text"], "Inspect mobile UI");
+        assert_eq!(running_items[1]["type"], "reasoning");
+        assert_eq!(running_items[2]["detail"]["type"], "read");
+        assert_eq!(running_items[2]["detail"]["filePath"], "/w/mobile/src/app/subagent.tsx");
+        assert_eq!(running_items[2]["status"], "completed");
+        assert_eq!(running_items[2]["detail"]["content"], "Showing lines 1-2 of 2\n1: ok");
+        assert_eq!(running_items[3]["detail"]["type"], "shell");
+        assert_eq!(running_items[3]["detail"]["command"], "git status");
+        assert_eq!(running_items[3]["status"], "running");
+
+        let done_lines = [
+            json!({
+                "step_index": 3,
+                "source": "MODEL",
+                "type": "GENERIC",
+                "status": "ERROR",
+                "error": "exit 1",
+                "created_at": "2026-12-02T05:51:32Z",
+                "content": "Created At: 2026-12-02T13:51:32+08:00\nfatal: not a repo"
+            }),
+            json!({
+                "step_index": 4,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-02T05:51:35Z",
+                "content": "Report sent to parent agent."
+            }),
+        ];
+        let full_text = format!(
+            "{running_text}{}",
+            done_lines.iter().map(|l| format!("{l}\n")).collect::<String>()
+        );
+        fs::write(log_dir.join("transcript.jsonl"), &full_text).unwrap();
+        assert_eq!(antigravity_transcript_state(&full_text, 0), (5, Some("completed")));
+        assert_eq!(antigravity_transcript_state(&full_text, 5), (5, None));
+
+        let settings = json!({"env":{"GEMINI_HOME":dir.path()}});
+        let items = antigravity_subagent(&settings, cid).unwrap();
+        assert_eq!(items[3]["status"], "failed");
+        assert_eq!(items[3]["error"], "exit 1");
+        assert_eq!(items[4]["type"], "assistant_message");
+        assert_eq!(items[4]["text"], "Report sent to parent agent.");
     }
 
     #[test]

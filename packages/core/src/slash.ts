@@ -45,8 +45,15 @@ function commandOf(text: string): string | null {
   return name && /^[A-Za-z0-9:-]+$/.test(name) ? name : null
 }
 
+/** Whether `provider` is a Claude Code provider (or omitted for backward compatibility). */
+function isClaude(provider?: string): boolean {
+  if (!provider) return true
+  const p = provider.toLowerCase()
+  return !p.startsWith('antigravity') && !p.startsWith('codex') && !p.startsWith('gemini')
+}
+
 /** What Aries does for message `text` when it is one of the commands it takes; null: it goes to the agent. */
-export function native(text: string): Native | null {
+export function native(text: string, provider?: string): Native | null {
   const name = commandOf(text)?.toLowerCase()
   if (!name) return null
   switch (name) {
@@ -72,9 +79,9 @@ export function native(text: string): Native | null {
     case 'memory':
       return { kind: 'memory' }
     case 'mcp':
-      return { kind: 'mcp' }
+      return isClaude(provider) ? { kind: 'mcp' } : null
     default:
-      return IN_TERMINAL.includes(name) ? { kind: 'terminal', command: name } : null
+      return isClaude(provider) && IN_TERMINAL.includes(name) ? { kind: 'terminal', command: name } : null
   }
 }
 
@@ -82,8 +89,8 @@ export function native(text: string): Native | null {
 export const hidden = (name: string): boolean => HIDDEN.includes(name.toLowerCase())
 
 /** What the suggestion of command `name` says it does here (English; shown through `t`). */
-export function hint(name: string): string | null {
-  const n = native(`/${name}`)
+export function hint(name: string, provider?: string): string | null {
+  const n = native(`/${name}`, provider)
   if (!n) return null
   return n.kind === 'terminal' ? 'Opens a terminal running claude' : 'Opens in Aries'
 }

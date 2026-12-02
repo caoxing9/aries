@@ -83,7 +83,7 @@ export function AgentView({ agent }: { agent: Agent }) {
   // One of Claude Code's interactive commands is Aries's to do; the
   // conversations mentioned go with their words after the message.
   const submit = (out: Outgoing): boolean => {
-    const command = out.attachments.length ? null : native(out.message)
+    const command = out.attachments.length ? null : native(out.message, agent.provider)
     if (command) {
       setSendNextAs(null)
       void runNative(command, agent, cwd)
@@ -155,7 +155,7 @@ export function AgentView({ agent }: { agent: Agent }) {
         <ElsewhereBar agent={agent} />
         <LimitBanner provider={agent.provider} />
         <Composer
-          ctx={{ key: agent.id, cwd, agentId: agent.id }}
+          ctx={{ key: agent.id, cwd, agentId: agent.id, provider: agent.provider }}
           placeholder={running ? placeholderWhileWorking() : t('Message the agent…')}
           onSubmit={submit}
           onSubmitAs={(out, behavior) => {
@@ -218,7 +218,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
 
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (!choice.provider || busy) return false
-    const command = out.attachments.length ? null : native(out.message)
+    const command = out.attachments.length ? null : native(out.message, choice.provider)
     if (command) {
       void runNative(command, undefined, cwd, choice)
       return true

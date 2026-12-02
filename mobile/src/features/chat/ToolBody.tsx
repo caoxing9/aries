@@ -92,7 +92,15 @@ function Path({ path }: { path: string }) {
   )
 }
 
-export function ToolBody({ tool, agentId, subagent }: { tool: Tool; agentId: string; subagent: boolean }) {
+export function ToolBody({
+  tool,
+  agentId,
+  subagents = [],
+}: {
+  tool: Tool
+  agentId: string
+  subagents?: { id: string; title: string }[]
+}) {
   const d = tool.detail
   const parts: React.ReactNode[] = []
   switch (tool.detailType) {
@@ -174,16 +182,31 @@ export function ToolBody({ tool, agentId, subagent }: { tool: Tool; agentId: str
             {s}
           </Text>,
         )
-      if (tool.detailType === 'sub_agent' && subagent)
+      if (tool.detailType === 'sub_agent' && subagents.length === 1)
         parts.push(
           <Pressable
             key="l"
-            onPress={() => router.push({ pathname: '/subagent', params: { parentId: agentId, id: tool.callId } })}
+            onPress={() => router.push({ pathname: '/subagent', params: { parentId: agentId, id: subagents[0].id } })}
             className="flex-row items-center gap-1 self-start py-1"
           >
             <Text className="text-sm text-primary">{t('Open conversation')}</Text>
             <Icon sf="arrow.up.right" md="open-in-new" size={12} color="primary" />
           </Pressable>,
+        )
+      else if (tool.detailType === 'sub_agent' && subagents.length > 1)
+        parts.push(
+          <View key="l" className="flex-row flex-wrap gap-3 py-1">
+            {subagents.map((s) => (
+              <Pressable
+                key={s.id}
+                onPress={() => router.push({ pathname: '/subagent', params: { parentId: agentId, id: s.id } })}
+                className="flex-row items-center gap-1"
+              >
+                <Text className="text-sm text-primary">{s.title}</Text>
+                <Icon sf="arrow.up.right" md="open-in-new" size={12} color="primary" />
+              </Pressable>
+            ))}
+          </View>,
         )
       break
     }
