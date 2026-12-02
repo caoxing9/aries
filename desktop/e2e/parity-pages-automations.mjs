@@ -1,7 +1,8 @@
 // The automations page, screen by screen, in English and in Chinese: the ones to begin from, the editor new and from a
 // template (each way it repeats, a command and its try), the trigger list,
 // one made (its settings, its runs, paused), one started by an
-// integration's trigger with what it asks, and one a plugin brings.
+// integration's trigger with what it asks, one a plugin brings, and the one
+// that comes with Aries on the GitHub integration's new issues.
 //   npm run build && node e2e/parity-pages-automations.mjs
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -152,6 +153,15 @@ for (const lang of ['en', 'zh']) {
       .getByRole('button', { name: w('Cancel', '取消'), exact: true })
       .click()
       .catch(() => {})
+    await main.getByRole('radio', { name: w('All', '全部') }).click()
+
+    step('one that comes with Aries, started by the integration: new issues')
+    await main.getByRole('button', { name: w('Answer and fix new issues', '处理新 issue') }).click()
+    await main.getByText(w('Every 5 minutes', '每 5 分钟'), { exact: true }).waitFor()
+    const perDay = await main.getByLabel(w('Runs a day', '每天运行次数')).inputValue()
+    if (perDay !== '20') throw new Error(`new issues: ${perDay} runs a day, not 20`)
+    await shot('new-issues')
+    await main.getByRole('button', { name: w('Cancel', '取消'), exact: true }).click()
     await main.getByRole('radio', { name: w('All', '全部') }).click()
     await main.getByRole('button', { name: w('Start from scratch', '从头开始') }).click()
     await shot('trigger-list-with-integration')

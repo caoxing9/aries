@@ -3,12 +3,17 @@
 #
 #   watch status   GitHub 上登录的是谁；没登录就失败
 #   watch probe    触发器「有人请求我 review」：现在请求你 review 的 PR，每个输出一行 JSON 事件
+#   watch issues   触发器「仓库里有新 issue」：所选仓库里新开的 issue，每个输出一行 JSON 事件
 #   watch repos    你和你所在组织的仓库，给触发器的「只处理这些仓库」当选项
 #
 # 事件的 id 是「PR 地址 + 最近一次请求我 review 的时间」：处理过的不会再触发，对方
 # 再请求一次（有没有新提交都算）会再来一次。PR 里有人 @我 也是一个事件（只接着已经
 # review 过的 PR，follow）。每个事件的 thread 是 PR 地址：同一个 PR 的后续事件接着
 # 原来的对话做。拿这些 PR 做什么，不归这里管：那是自动化和插件的事。
+#
+# issue 的事件 id 就是 issue 地址，每个 issue 只触发一次（kind 是 opened）；之后别人（不是
+# 我、不是机器人）在里面的新评论也是一个事件（kind 是 comment），只接着已经处理过的 issue
+# （follow），thread 是 issue 地址。
 set -eu
 
 # Aries 的服务不一定带着你终端里的 PATH。
@@ -19,6 +24,25 @@ for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh"; d
 done
 [ -n "$gh" ] || { echo "这台电脑上没有 gh：先安装 GitHub CLI 并运行 gh auth login" >&2; exit 1; }
 
+# 触发器的「只处理这些仓库」写成搜索条件：owner/* 整个账号或组织，owner/repo 单个
+# 仓库；几个之间是「或」。没选时什么也不写。
+scope() {
+    for pattern in $(printf '%s' "${ARIES_PARAM_REPOS:-}" | tr ',' ' '); do
+        case "$pattern" in
+        *[!A-Za-z0-9._/*-]*) echo "仓库范围写得不对：$pattern" >&2; return 1 ;;
+        */\*) printf ' user:%s' "${pattern%/\*}" ;;
+        */*) printf ' repo:%s' "$pattern" ;;
+        *) echo "仓库范围写得不对：$pattern（要 owner/* 或 owner/repo）" >&2; return 1 ;;
+        esac
+    done
+}
+
+# 任务所在项目（ARIES_PROJECT_DIR）的 origin 指向的 GitHub 仓库，owner/repo；不是就空。
+own_repo() {
+    git -C "${ARIES_PROJECT_DIR:-.}" remote get-url origin 2>/dev/null \
+        | sed -n -E 's#^(https://|ssh://git@|git@)github\.com[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/?$#\2#p' \
+        | sed 's/\.git$//'
+}
 
 case "${1:-}" in
 status)
@@ -28,15 +52,7 @@ status)
 probe)
     # 要找的：还开着、请求了我的 PR。WATCH_QUERY 只给测试用。
     search="is:pr is:open archived:false ${WATCH_QUERY:-review-requested:@me}"
-    # 只认的仓库：owner/* 整个账号或组织，owner/repo 单个仓库；几个之间是「或」。
-    for pattern in $(printf '%s' "${ARIES_PARAM_REPOS:-}" | tr ',' ' '); do
-        case "$pattern" in
-        *[!A-Za-z0-9._/*-]*) echo "仓库范围写得不对：$pattern" >&2; exit 1 ;;
-        */\*) search="$search user:${pattern%/\*}" ;;
-        */*) search="$search repo:$pattern" ;;
-        *) echo "仓库范围写得不对：$pattern（要 owner/* 或 owner/repo）" >&2; exit 1 ;;
-        esac
-    done
+    search="$search$(scope)"
     me=$("$gh" api user --jq .login)
     # Each a request of me, by when it was made: asked again (with or without
     # new commits) is a new event; the pull request is its thread, so the
@@ -78,6 +94,42 @@ probe)
                       author: ($pr.author.login // ""), kind: "mention",
                       who: ($said.author.login // ""), said: ($said.body[0:2000])}}'
     ;;
+issues)
+    # 要盯的仓库：选了的那些；没选就是任务所在项目自己的仓库。
+    repos=$(scope)
+    if [ -z "$repos" ]; then
+        own=$(own_repo)
+        [ -n "$own" ] || { echo "没有选仓库，任务所在的项目也不是 GitHub 上的仓库：在触发器里选要盯的仓库" >&2; exit 1; }
+        repos=" repo:$own"
+    fi
+    me=$("$gh" api user --jq .login)
+    # 新开的 issue，最新的 30 个：每个 issue 一个事件，只触发一次。
+    "$gh" api graphql -f q="is:issue is:open archived:false sort:created-desc$repos" -f query='
+        query($q: String!) {
+          search(query: $q, type: ISSUE, first: 30) {
+            nodes { ... on Issue { url number repository { nameWithOwner } author { login } } }
+          }
+        }' --jq '.data.search.nodes[] | select(.url != null)
+            | {id: .url, thread: .url,
+               vars: {url, number: (.number | tostring), repo: .repository.nameWithOwner,
+                      author: (.author.login // ""), kind: "opened"}}'
+    # 别人（不是我、不是机器人）在 issue 里的最新一条评论：只接着处理过的 issue
+    # （follow）。关了的也看，对方可能是来说问题还在。
+    "$gh" api graphql -f q="is:issue archived:false sort:updated-desc$repos" -f query='
+        query($q: String!) {
+          search(query: $q, type: ISSUE, first: 30) {
+            nodes { ... on Issue { url number repository { nameWithOwner } author { login }
+              comments(last: 20) { nodes { databaseId author { login __typename } } } } }
+          }
+        }' --jq '.data.search.nodes[] | select(.url != null) | . as $issue
+            | ([.comments.nodes[] | select(.author != null and .author.login != "'"$me"'" and .author.__typename != "Bot")]
+               | last) as $said
+            | select($said != null)
+            | {id: ($issue.url + "@comment:" + ($said.databaseId | tostring)),
+               thread: $issue.url, follow: true,
+               vars: {url: $issue.url, number: ($issue.number | tostring), repo: $issue.repository.nameWithOwner,
+                      author: ($issue.author.login // ""), kind: "comment", who: $said.author.login}}'
+    ;;
 repos)
     # 先是整个账号或组织（owner/*），再是最近有动静的 100 个仓库。
     "$gh" api graphql -f query='
@@ -95,7 +147,7 @@ repos)
               (.repositories.nodes[] | select(.isArchived | not) | {value: .nameWithOwner})'
     ;;
 *)
-    echo "用法：watch status | probe | repos" >&2
+    echo "用法：watch status | probe | issues | repos" >&2
     exit 2
     ;;
 esac
