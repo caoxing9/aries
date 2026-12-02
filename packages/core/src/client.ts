@@ -35,6 +35,21 @@ export interface ClientOptions {
   deadMs?: number
   /** The longest wait between attempts. */
   maxRetryMs?: number
+  /**
+   * How long an outage may last before it is shown as one: within it a
+   * failed attempt still reads `connecting` (a network change, the switch
+   * from the LAN to the relay), past it `closed`. `Infinity`: an outage that
+   * retries is never `closed`; only a refusal is.
+   */
+  graceMs?: number
+  /**
+   * How long a session must have lasted for its loss to start the backoff
+   * over (one quick retry, then from the shortest wait). A host that keeps
+   * dropping sessions sooner backs off instead of being retried at once.
+   */
+  stableMs?: number
+  /** How long a request made while connecting waits for the connection before it fails. */
+  waitOpenMs?: number
 }
 
 /** A random request id (RFC 4122 v4), from the platform's cryptographic source. */
@@ -48,7 +63,7 @@ function uuid(): string {
 }
 
 export type ConnState =
-  | { status: 'connecting'; attempt: number; error?: string }
+  | { status: 'connecting'; attempt: number; error?: string; retryInMs?: number }
   | { status: 'open'; hostname: string; version: string; via?: string }
   | { status: 'closed'; error: string; retryInMs: number }
 
@@ -76,6 +91,12 @@ export class ServiceClient {
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private attempt = 0
   private stopped = false
+  /** When the present outage began (0: none, the session is up or never was tried). */
+  private outageSince = 0
+  /** When the session last opened. */
+  private openedAt = 0
+  /** Counts attempts to open: one made stale by a newer (a reconnect while it ran) is let go. */
+  private generation = 0
   state: ConnState = { status: 'connecting', attempt: 0 }
   /** The address last connected to (Settings › Connections shows it). */
   url = ''
@@ -164,7 +185,8 @@ export class ServiceClient {
   }
 
   /** Sends a request and waits for its answer's payload. */
-  request<T extends Json = Json>(type: string, body: Json = {}, timeoutMs = 30_000): Promise<T> {
+  async request<T extends Json = Json>(type: string, body: Json = {}, timeoutMs = 30_000): Promise<T> {
+    if (!this.isOpen()) await this.whenOpen(Math.min(timeoutMs, this.options.waitOpenMs ?? 0))
     const requestId = uuid()
     return new Promise<T>((resolve, reject) => {
       if (!this.isOpen()) {
@@ -185,6 +207,22 @@ export class ServiceClient {
     if (this.isOpen()) this.sendMessage({ ...body, type })
   }
 
+  /** Settles once the session is open, or after `ms` (at once if it is open, stopped, or `ms` is 0). */
+  private whenOpen(ms: number): Promise<void> {
+    if (this.isOpen() || this.stopped || ms <= 0) return Promise.resolve()
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        off()
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      const off = this.onState((state) => {
+        if (state.status === 'open' && this.isOpen()) done()
+      })
+    })
+  }
+
   private isOpen(): boolean {
     return this.state.status === 'open' && this.live && this.link !== null
   }
@@ -200,15 +238,19 @@ export class ServiceClient {
 
   private async connect(): Promise<void> {
     if (this.stopped) return
-    this.setState({ status: 'connecting', attempt: this.attempt })
+    const generation = ++this.generation
+    // An attempt after a failure keeps saying why the last one failed.
+    const error = this.state.status === 'open' ? undefined : this.state.error
+    this.setState({ status: 'connecting', attempt: this.attempt, ...(error ? { error } : {}) })
     let opened: Opened
     try {
       opened = await this.open()
     } catch (error) {
-      if (!this.stopped) this.retry((error as Error).message || t('Could not reach the service'))
+      if (!this.stopped && generation === this.generation)
+        this.retry((error as Error).message || t('Could not reach the service'))
       return
     }
-    if (this.stopped) {
+    if (this.stopped || generation !== this.generation) {
       opened.link.close()
       return
     }
@@ -269,8 +311,13 @@ export class ServiceClient {
       // After a session that was up, again at once: a network change, the relay
       // dropping it.
       const wasOpen = this.state.status === 'open'
-      if (wasOpen) this.attempt = 0
-      this.retry(said ?? t('The connection to the service closed'), wasOpen ? 250 : undefined)
+      if (wasOpen && Date.now() - this.openedAt >= (this.options.stableMs ?? 0)) this.attempt = 0
+      // The first loss of a session that lasted: again almost at once.
+      this.retry(
+        said ?? t('The connection to the service closed'),
+        wasOpen && this.attempt === 0 ? 250 : undefined,
+        said !== undefined,
+      )
     }
   }
 
@@ -290,7 +337,8 @@ export class ServiceClient {
 
   private dispatch(type: string, payload: Json): void {
     if (type === 'status' && payload.status === 'server_info') {
-      this.attempt = 0
+      this.outageSince = 0
+      this.openedAt = Date.now()
       this.live = true
       this.setState({
         status: 'open',
@@ -327,13 +375,18 @@ export class ServiceClient {
     for (const listener of this.listeners) listener(type, payload)
   }
 
-  private retry(error: string, now?: number): void {
+  /** Tries again after a wait; `refused` (the service said no): shown as closed at once, whatever the grace. */
+  private retry(error: string, now?: number, refused = false): void {
     if (this.stopped) return
     this.attempt += 1
     const base = Math.min(500 * 2 ** (this.attempt - 1), this.options.maxRetryMs ?? 10_000)
     // A little jitter, so that devices that lost the same relay do not all come back at once.
     const retryInMs = now ?? Math.round(base * (0.85 + Math.random() * 0.3))
-    this.setState({ status: 'closed', error, retryInMs })
+    if (!this.outageSince) this.outageSince = Date.now()
+    // A short outage is still connecting: only one that outlasts the grace is shown as such.
+    if (!refused && Date.now() - this.outageSince < (this.options.graceMs ?? 0))
+      this.setState({ status: 'connecting', attempt: this.attempt, error, retryInMs })
+    else this.setState({ status: 'closed', error, retryInMs })
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null
       void this.connect()

@@ -5,7 +5,7 @@ import { router } from 'expo-router'
 import { Alert, Platform, Text, View } from 'react-native'
 import { Icon } from '@/components/Icon'
 import { Row, Section } from '@/features/settings/ui'
-import { useApp } from '@/lib/app'
+import { useLink } from '@/lib/link'
 import { currentHost, removeHost, renameHost, switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
@@ -17,19 +17,10 @@ export default function Hosts() {
   useZh()
   const hosts = useHosts((s) => s.hosts)
   const current = useHosts((s) => s.current)
-  const conn = useApp((s) => s.conn)
+  const link = useLink()
   const host = currentHost()
   // How the one in use is reached, under its name (not a caption over the list that repeats it).
-  const how =
-    conn.status === 'open'
-      ? conn.via === 'lan'
-        ? t('Connected · over the local network')
-        : conn.via === 'relay'
-          ? t('Connected · through the relay')
-          : t('Connected')
-      : conn.status === 'connecting'
-        ? t('Connecting…')
-        : t('Offline')
+  const how = link.label
   const rename = () => {
     if (!host) return
     if (Platform.OS === 'ios')

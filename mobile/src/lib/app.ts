@@ -13,6 +13,7 @@ import { opener } from './connection'
 import { type Host, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
 import { setGithubTransport } from '@/features/github/api'
+import { noteConn, resetLink, setOnline } from './link'
 import { notify } from './notice'
 
 interface Active {
@@ -30,7 +31,19 @@ const recent: string[] = []
 
 function sessionFor(host: Host): Session {
   // Pings every 10 s; 25 s of silence is a dead link (a relay that lost it, sleep).
-  const client = new ServiceClient(opener(host), { pingMs: 10_000, deadMs: 25_000, maxRetryMs: 30_000 })
+  const client = new ServiceClient(opener(host), {
+    pingMs: 10_000,
+    deadMs: 25_000,
+    maxRetryMs: 30_000,
+    // As T3 Code and Lody do: a lost connection is retried, and reads as
+    // reconnecting, for as long as it takes; only a refusal is a failure.
+    graceMs: Infinity,
+    // A session that lasted 30 s starts the backoff over when lost; one that
+    // drops sooner (a flapping network) backs off.
+    stableMs: 30_000,
+    // What is asked while reconnecting (a network switch) waits for it.
+    waitOpenMs: 10_000,
+  })
   // What was seen last time, shown until the computer answers.
   const s = createSession(
     client,
@@ -73,6 +86,8 @@ export function startApp(): void {
     const host = useHosts.getState().hosts.find((h) => h.id === id)
     const session = host ? sessionFor(host) : null
     useActive.setState({ session })
+    resetLink()
+    session?.client.onState(noteConn)
     bindSession(session)
     session?.store.subscribe((state, before) => {
       if (host && state.conn.status === 'open' && before.conn.status !== 'open') {
@@ -95,10 +110,16 @@ export function startApp(): void {
     foreground = state === 'active'
     if (foreground && !was) useActive.getState().session?.client.check()
   })
+  // Another network, or the network back: at once, not after the backoff.
   let lastType: string | undefined
+  let lastOnline: boolean | undefined
   NetInfo.addEventListener((net) => {
-    if (lastType !== undefined && net.type !== lastType) useActive.getState().session?.client.check()
+    const online = net.isConnected !== false
+    setOnline(online)
+    const changed = lastType !== undefined && (net.type !== lastType || (online && lastOnline === false))
+    if (changed) useActive.getState().session?.client.check()
     lastType = net.type
+    lastOnline = online
   })
 }
 
