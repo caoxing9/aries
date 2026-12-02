@@ -326,18 +326,34 @@ impl Host {
         Ok(self.timelines.get_mut(&key).unwrap())
     }
 
-    /// What the agent `call` started by `agent` (a Claude Code one) said,
-    /// by Claude Code's own record of it; `None` when it keeps none.
-    fn claude_subagent(&self, agent: &str, call: &str) -> Option<Vec<Value>> {
+    /// What an agent that `agent` started said and did, read from its CLI's own
+    /// on-disk transcript (Claude Code's `subagents/agent-*.jsonl` or
+    /// Antigravity's `brain/<conversationId>/.system_generated/logs/transcript.jsonl`).
+    fn provider_subagent(&self, agent: &str, call: &str) -> Option<Vec<Value>> {
         let record = self.state.agents.get(agent)?;
-        let session = record.pointer("/persistence/sessionId")?.as_str()?;
         let provider = record["provider"].as_str()?;
         let config = crate::config::read(&self.home).ok()?;
         let settings = &config["providers"][provider];
-        if provider::family(provider, settings)? != "claude" {
-            return None;
+        match provider::family(provider, settings)? {
+            "claude" => {
+                let session = record.pointer("/persistence/sessionId")?.as_str()?;
+                crate::history::claude_subagent(settings, session, call)
+                    .filter(|items| !items.is_empty())
+            }
+            "antigravity" => {
+                let conv_id = self
+                    .state
+                    .subagents
+                    .get(agent)
+                    .and_then(|list| list.iter().find(|s| s["id"] == call))
+                    .and_then(|s| s["conversationId"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(call);
+                crate::history::antigravity_subagent(settings, conv_id)
+                    .filter(|items| !items.is_empty())
+            }
+            _ => None,
         }
-        crate::history::claude_subagent(settings, session, call).filter(|items| !items.is_empty())
     }
 
     /// The pictures of `message`, by Claude Code's own record of the
@@ -1633,9 +1649,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 text(request, "parentAgentId")?,
                 text(request, "subagentId")?,
             );
-            // Claude Code's own record of the agent, when it keeps one: complete, and the only one
-            // of an agent in the background (its words do not come back with the session's).
-            if let Some(items) = host.claude_subagent(parent, started) {
+            // Provider's own on-disk record of the subagent (Claude Code or
+            // Antigravity): complete, and the only source for background agents.
+            if let Some(items) = host.provider_subagent(parent, started) {
                 let limit = request["limit"].as_u64().unwrap_or(300).clamp(1, 1000) as usize;
                 let from = items.len().saturating_sub(limit);
                 let rows: Vec<Value> = items[from..].iter().map(|item| json!({"item":item})).collect();

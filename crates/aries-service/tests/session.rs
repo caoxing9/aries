@@ -4373,3 +4373,117 @@ done
     let joined = history["payload"]["entries"].to_string();
     assert!(joined.contains("Dev server exited."), "{joined}");
 }
+
+#[tokio::test]
+async fn antigravity_lists_slash_commands_and_reads_subagent_and_swarm_timelines() {
+    const ACP_SUB: &str = r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agy-sub\",\"update\":$1}}"; }
+opened='{"sessionId":"agy-sub","modes":{"availableModes":[{"id":"default","name":"Default"}],"currentModeId":"default"}}'
+SUB_CID='94bf1a09-a58e-4669-b9d5-23407369b217'
+SWARM_CID='11111111-2222-3333-4444-555555555555'
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"name\":\"Antigravity ACP Server\",\"version\":\"1.5.21\"},\"authMethods\":[{\"id\":\"oauth-personal\",\"name\":\"Google\"}],\"agentCapabilities\":{\"loadSession\":true}}}" ;;
+        *'"method":"authenticate"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        *'"method":"session/new"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$opened}"
+            update '{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Plan first"},{"name":"swarm","description":"Run a swarm"},{"name":"compact","description":"Compact history"}]}' ;;
+        *'"method":"session/close"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        *'"method":"session/prompt"'*)
+            log_dir="$GEMINI_HOME/antigravity-acp/brain/$SUB_CID/.system_generated/logs"
+            mkdir -p "$log_dir"
+            printf '%s\n' \
+              '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=agy-sub content=Inspect router\n</SYSTEM_MESSAGE>"}' \
+              '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","thinking":"Checking routes","tool_calls":[{"name":"read_file","args":{"Path":"\"/w/router.ts\""}}]}' \
+              '{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Created At: 2026-12-02T13:00:00+08:00\nexport const ok = true"}' \
+              '{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Router looks good."}' \
+              > "$log_dir/transcript.jsonl"
+            update '{"sessionUpdate":"tool_call","toolCallId":"sub1","title":"default_api:invoke_subagent","status":"in_progress","rawInput":{"TypeName":"research","Role":"Router Inspector","Prompt":"Inspect router"}}'
+            update "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"sub1\",\"status\":\"completed\",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":\"Created the following subagent:\\n{\\\"conversationId\\\":\\\"$SUB_CID\\\"}\"}}]}"
+            sw_dir="$GEMINI_HOME/antigravity-acp/brain/$SWARM_CID/.system_generated/logs"
+            mkdir -p "$sw_dir"
+            printf '%s\n' \
+              '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=agy-sub content=Verify tests\n</SYSTEM_MESSAGE>"}' \
+              '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"All tests green."}' \
+              > "$sw_dir/transcript.jsonl"
+            update '{"sessionUpdate":"tool_call","toolCallId":"sw1","title":"default_api:swarm","status":"in_progress","rawInput":{"action":"add","name":"verifier","brief":"Run full test suite"}}'
+            update "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"sw1\",\"status\":\"completed\",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":\"Added @verifier ($SWARM_CID)\"}}]}"
+            update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Spawned inspector and verifier."}}'
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+    esac
+done
+"#;
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "agy", ACP_SUB);
+    let folder = service.0.path().join("agy-home");
+    fs::create_dir_all(folder.join("antigravity-acp")).unwrap();
+    fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":folder}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    // 1. Draft slash command listing queries `agy acp` and merges Aries shortcuts.
+    let listed = ask(
+        &mut socket,
+        json!({"type":"list_commands_request","agentId":"draft:antigravity","provider":"antigravity","cwd":service.0.path()}),
+    )
+    .await;
+    let names: Vec<&str> = listed["payload"]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    assert!(names.contains(&"plan") && names.contains(&"swarm") && names.contains(&"model"), "{listed}");
+
+    // 2. Live session tracks `invoke_subagent` and `swarm add` and serves their `transcript.jsonl`.
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"audit"}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    finished(&mut socket).await;
+
+    let subs = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.list.request","parentAgentId":agent}),
+    )
+    .await;
+    let sub_list = subs["payload"]["subagents"].as_array().unwrap();
+    assert_eq!(sub_list.len(), 2, "{subs}");
+    assert_eq!(sub_list[0]["id"], "sub1");
+    assert_eq!(sub_list[0]["title"], "Router Inspector");
+    assert_eq!(sub_list[0]["status"], "completed");
+    assert_eq!(sub_list[1]["id"], "sw1");
+    assert_eq!(sub_list[1]["title"], "@verifier");
+
+    let sub_tl = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.timeline.get.request",
+            "parentAgentId":agent,"subagentId":"sub1","direction":"tail","limit":300}),
+    )
+    .await;
+    let sub_rows = sub_tl["payload"]["rows"].as_array().unwrap();
+    assert_eq!(sub_rows[0]["item"]["type"], "user_message");
+    assert_eq!(sub_rows[0]["item"]["text"], "Inspect router");
+    assert_eq!(sub_rows[2]["item"]["detail"]["filePath"], "/w/router.ts");
+    assert_eq!(sub_rows[3]["item"]["text"], "Router looks good.");
+
+    let sw_tl = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.timeline.get.request",
+            "parentAgentId":agent,"subagentId":"sw1","direction":"tail","limit":300}),
+    )
+    .await;
+    let sw_rows = sw_tl["payload"]["rows"].as_array().unwrap();
+    assert_eq!(sw_rows[0]["item"]["text"], "Verify tests");
+    assert_eq!(sw_rows[1]["item"]["text"], "All tests green.");
+}

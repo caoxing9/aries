@@ -180,6 +180,7 @@ pub async fn commands(family: &str, settings: &Value, cwd: &str) -> io::Result<V
     match family {
         "claude" => claude::commands(settings, cwd).await,
         "codex" => codex::commands(settings, cwd).await,
+        "antigravity" => antigravity::commands(settings, cwd).await,
         _ => Ok(json!([])),
     }
 }

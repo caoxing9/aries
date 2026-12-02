@@ -16,9 +16,15 @@ export default function SubagentPage() {
   const parent = useApp((s) => s.agents[parentId])
   const sub = useChat((s) => s.subagents[parentId]?.find((x) => x.id === id))
   const timeline = useChat((s) => s.subTimelines[id])
+  const running = sub?.status === 'running'
   useEffect(() => {
     void loadSubTimeline(parentId, id)
   }, [parentId, id])
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(() => void loadSubTimeline(parentId, id, true), 2000)
+    return () => clearInterval(timer)
+  }, [parentId, id, running])
   const items = timeline?.items ?? []
   const rows = useMemo(() => foldAs(items, false, {}, 'stream').reverse(), [items])
   if (!parent) return null

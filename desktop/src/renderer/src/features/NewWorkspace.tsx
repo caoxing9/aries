@@ -140,7 +140,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   // The message as the composer makes it: one of Claude Code's interactive
   // commands is Aries's to do; the conversations mentioned go with their words.
   const submit = async (out: Outgoing): Promise<boolean> => {
-    const command = out.attachments.length ? null : native(out.message)
+    const command = out.attachments.length ? null : native(out.message, choice.provider)
     if (command) {
       void runNative(command, undefined, chosen?.rootPath, choice)
       return true
