@@ -4,7 +4,7 @@
 
 import './serviceUpgrade'
 import './frame'
-import { alertsBetween, notificationText, waitingCount } from '@aries/core/attention'
+import { alertsBetween, notificationText, placeName, waitingCount } from '@aries/core/attention'
 import { registerCommands, useRegistry } from '@/lib/registry'
 import {
   addProject,
@@ -129,7 +129,7 @@ if (bridge?.onMenu) {
       if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && document.hasFocus()) continue
       if (approval && document.hasFocus() && openAgentId() === alert.agent.id) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined
-      const name = workspace ? workspace.name || workspace.branch || workspace.projectName : undefined
+      const name = workspace ? placeName(workspace, state.projects) : undefined
       void bridge.notify({
         ...notificationText(alert, name),
         agentId: alert.agent.id,
