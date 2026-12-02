@@ -14,5 +14,6 @@
   "Check that {} shows the code {}, and allow it there.": "确认 {} 上显示的配对码是 {}，并在电脑上允许。",
   "Tasks {} of {}": "任务 {}/{}",
   "Retrying ({} of {}): {}": "正在重试（第 {}/{} 次）：{}",
-  "Not sent: {}": "未发送：{}"
+  "Not sent: {}": "未发送：{}",
+  "Use suggestion": "使用建议"
 }
