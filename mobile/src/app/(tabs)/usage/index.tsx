@@ -40,15 +40,26 @@ export default function Usage() {
           title: t('Usage'),
           unstable_headerRightItems: () =>
             hostFirst([
-            { type: 'button', label: t('Refresh'), icon: { type: 'sfSymbol', name: 'arrow.clockwise' }, onPress: refreshUsage },
-          ]),
+              {
+                type: 'button',
+                label: t('Refresh'),
+                icon: { type: 'sfSymbol', name: 'arrow.clockwise' },
+                onPress: refreshUsage,
+              },
+            ]),
           headerRight:
             Platform.OS === 'ios'
               ? undefined
               : () => (
                   <View className="flex-row items-center gap-2">
                     <HostChip />
-                    <Pressable onPress={refreshUsage} accessibilityRole="button" accessibilityLabel={t('Refresh')} hitSlop={8} className="size-8 items-center justify-center rounded-full bg-secondary active:opacity-60">
+                    <Pressable
+                      onPress={refreshUsage}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('Refresh')}
+                      hitSlop={8}
+                      className="size-8 items-center justify-center rounded-full bg-secondary active:opacity-60"
+                    >
                       <Icon sf="arrow.clockwise" md="refresh" size={15} color="muted-foreground" weight="medium" />
                     </Pressable>
                   </View>

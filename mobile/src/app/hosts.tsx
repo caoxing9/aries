@@ -32,7 +32,8 @@ export default function Hosts() {
         : t('Offline')
   const rename = () => {
     if (!host) return
-    if (Platform.OS === 'ios') Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
+    if (Platform.OS === 'ios')
+      Alert.prompt(t('Rename this computer'), undefined, (name) => renameHost(host.id, name), 'plain-text', host.name)
     else notify('Renaming is not available on Android yet')
   }
   const forget = () => {

@@ -96,7 +96,8 @@ function watchSettingsFile(): void {
     if (text === null || text === lastWritten) return
     lastWritten = text
     const keys = readSettingsFile()
-    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('settings:fileChanged', keys)
+    for (const w of BrowserWindow.getAllWindows())
+      if (!w.isDestroyed()) w.webContents.send('settings:fileChanged', keys)
   }
   try {
     watch(dataDir(), (_event, name) => {
@@ -141,7 +142,11 @@ function sizeOf(path: string): { count: number; bytes: number } {
 // ---------------------------------------------------------------------------
 // The agents' CLIs: how each was installed, by where its binary really is
 
-export type Install = { kind: 'claude-native' } | { kind: 'brew-cask'; name: string } | { kind: 'brew-formula'; name: string } | { kind: 'npm'; name: string }
+export type Install =
+  | { kind: 'claude-native' }
+  | { kind: 'brew-cask'; name: string }
+  | { kind: 'brew-formula'; name: string }
+  | { kind: 'npm'; name: string }
 
 export function installOf(real: string): Install | null {
   if (real.includes('/.local/share/claude/versions/')) return { kind: 'claude-native' }
@@ -183,12 +188,20 @@ function tool(name: string): string {
   return dirs.map((d) => join(d, name)).find((p) => existsSync(p)) ?? name
 }
 
-function run(program: string, args: string[], env: NodeJS.ProcessEnv = process.env, timeout = 600_000): Promise<string> {
+function run(
+  program: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = process.env,
+  timeout = 600_000,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(program, args, { env, timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         const text = `${stdout}${stderr}`
-        const last = text.split('\n').reverse().find((l) => l.trim())
+        const last = text
+          .split('\n')
+          .reverse()
+          .find((l) => l.trim())
         reject(new Error(last?.trim() || error.message))
       } else resolve(String(stdout))
     })
@@ -197,12 +210,21 @@ function run(program: string, args: string[], env: NodeJS.ProcessEnv = process.e
 
 /** `2.1.321 (Claude Code)`, `codex-cli 0.171.0-alpha.13.2`, `v1.2.3`: the version alone. */
 export function versionOf(text: string): string | null {
-  return text.split(/[\s()v-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
+  return (
+    text.split(/[\s()v-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
+  )
 }
 
 async function latest(i: Install): Promise<string> {
   if (i.kind === 'brew-cask' || i.kind === 'brew-formula') {
-    const json = JSON.parse(await run(brew(), ['info', '--json=v2', i.kind === 'brew-cask' ? '--cask' : '--formula', i.name], process.env, 30_000))
+    const json = JSON.parse(
+      await run(
+        brew(),
+        ['info', '--json=v2', i.kind === 'brew-cask' ? '--cask' : '--formula', i.name],
+        process.env,
+        30_000,
+      ),
+    )
     const v = json?.casks?.[0]?.version ?? json?.formulae?.[0]?.versions?.stable
     const version = typeof v === 'string' ? versionOf(v) : null
     if (!version) throw new Error('no version in brew info')
@@ -292,7 +314,8 @@ async function installAgent(provider: unknown): Promise<{ ok: true } | { ok: fal
 
 const versionKey = (name: string): number[] => name.split('.').map((p) => Number.parseInt(p, 10) || 0)
 const byVersion = (a: number[], b: number[]): number => {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0)
+  for (let i = 0; i < Math.max(a.length, b.length); i++)
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0)
   return 0
 }
 const isFile = (p: string): boolean => {
@@ -307,15 +330,30 @@ const isFile = (p: string): boolean => {
 function places(provider: string, home: string): string[] {
   if (provider === 'claude') return [join(home, 'Library/Application Support/Claude/claude-code')]
   if (provider === 'codex')
-    return ['/Applications', join(home, 'Applications')].flatMap((apps) => ['ChatGPT.app', 'Codex.app'].map((app) => join(apps, app, 'Contents/Resources')))
+    return ['/Applications', join(home, 'Applications')].flatMap((apps) =>
+      ['ChatGPT.app', 'Codex.app'].map((app) => join(apps, app, 'Contents/Resources')),
+    )
   return []
 }
 
 /** The folders a CLI installed on its own goes to that a login shell's `PATH` may lack. */
 function installDirs(home: string): string[] {
-  const dirs = ['.local/bin', '.claude/local', '.npm-global/bin', '.bun/bin', '.volta/bin', 'Library/pnpm', '.local/share/pnpm', '.yarn/bin'].map((d) => join(home, d))
+  const dirs = [
+    '.local/bin',
+    '.claude/local',
+    '.npm-global/bin',
+    '.bun/bin',
+    '.volta/bin',
+    'Library/pnpm',
+    '.local/share/pnpm',
+    '.yarn/bin',
+  ].map((d) => join(home, d))
   dirs.push('/opt/homebrew/bin', '/usr/local/bin')
-  for (const versions of [join(home, '.nvm/versions/node'), join(home, '.local/share/fnm/node-versions'), join(home, 'Library/Application Support/fnm/node-versions')]) {
+  for (const versions of [
+    join(home, '.nvm/versions/node'),
+    join(home, '.local/share/fnm/node-versions'),
+    join(home, 'Library/Application Support/fnm/node-versions'),
+  ]) {
     let nodes: string[] = []
     try {
       nodes = readdirSync(versions)
@@ -344,7 +382,10 @@ export function findCli(provider: string, home = homedir()): string | null {
       return null
     }
     const found = names
-      .map((n) => ({ key: versionKey(n), bin: [join(at[0], n, 'claude.app/Contents/MacOS/claude'), join(at[0], n, 'claude')].find(isFile) }))
+      .map((n) => ({
+        key: versionKey(n),
+        bin: [join(at[0], n, 'claude.app/Contents/MacOS/claude'), join(at[0], n, 'claude')].find(isFile),
+      }))
       .filter((v): v is { key: number[]; bin: string } => !!v.bin)
       .sort((a, b) => byVersion(a.key, b.key))
     return found.pop()?.bin ?? null
@@ -353,19 +394,33 @@ export function findCli(provider: string, home = homedir()): string | null {
 }
 
 /** Whether `bin` is the CLI a desktop app carries, not one installed on its own. */
-const inAnApp = (provider: string, bin: string, home = homedir()): boolean => places(provider, home).some((p) => bin.startsWith(`${p}/`))
+const inAnApp = (provider: string, bin: string, home = homedir()): boolean =>
+  places(provider, home).some((p) => bin.startsWith(`${p}/`))
 
 /**
  * The patch that points the service at a CLI it does not find, or follows
  * the app's CLI to its new version; `null` when nothing is to change.
  * `command`: the provider's `command` in the config now.
  */
-export function cliPatch(provider: string, unavailable: boolean, command: unknown): { patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null {
+export function cliPatch(
+  provider: string,
+  unavailable: boolean,
+  command: unknown,
+): { patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null {
   const home = homedir()
-  const first = Array.isArray(command) && typeof command[0] === 'string' && command[0].startsWith('/') ? (command[0] as string) : null
-  const use = (bin: string) => ({ patch: { providers: { [provider]: { command: [bin] } } }, bin, inApp: inAnApp(provider, bin, home) })
+  const first =
+    Array.isArray(command) && typeof command[0] === 'string' && command[0].startsWith('/')
+      ? (command[0] as string)
+      : null
+  const use = (bin: string) => ({
+    patch: { providers: { [provider]: { command: [bin] } } },
+    bin,
+    inApp: inAnApp(provider, bin, home),
+  })
   if (first) {
-    const ours = places(provider, home).some((p) => first.startsWith(`${p}/`)) || installDirs(home).some((d) => join(d, provider) === first)
+    const ours =
+      places(provider, home).some((p) => first.startsWith(`${p}/`)) ||
+      installDirs(home).some((d) => join(d, provider) === first)
     if (!ours || isFile(first)) return null
     const bin = findCli(provider, home)
     return bin ? use(bin) : { patch: { providers: { [provider]: { command: [provider] } } }, bin: null, inApp: false }

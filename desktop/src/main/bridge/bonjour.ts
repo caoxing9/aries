@@ -31,9 +31,13 @@ export function advertise(name: string, port: number, publicKeyB64: string): voi
   stopAdvertising()
   const instance = instanceName(name)
   if (process.platform === 'darwin' && existsSync('/usr/bin/dns-sd')) {
-    const child: ChildProcess = spawn('/usr/bin/dns-sd', ['-R', instance, '_aries._tcp', 'local', String(port), 'v=1', `pk=${publicKeyB64}`], {
-      stdio: 'ignore',
-    })
+    const child: ChildProcess = spawn(
+      '/usr/bin/dns-sd',
+      ['-R', instance, '_aries._tcp', 'local', String(port), 'v=1', `pk=${publicKeyB64}`],
+      {
+        stdio: 'ignore',
+      },
+    )
     child.on('error', () => {})
     advertised = { stop: () => child.kill() }
     return

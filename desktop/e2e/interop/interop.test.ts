@@ -91,12 +91,16 @@ function interop(...args: string[]) {
       const seen = lines.find((l) => l.event === event)
       if (seen) return Promise.resolve(seen)
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`no ${event} from aries-interop ${args[0]}: ${JSON.stringify(lines)} ${stderr}`)), ms)
+        const timer = setTimeout(
+          () => reject(new Error(`no ${event} from aries-interop ${args[0]}: ${JSON.stringify(lines)} ${stderr}`)),
+          ms,
+        )
         waiters.push({
           want: (l) => l.event === event || l.event === 'error',
           resolve: (l) => {
             clearTimeout(timer)
-            if (l.event === 'error' && event !== 'error') reject(new Error(`aries-interop ${args[0]}: ${String(l.error)}`))
+            if (l.event === 'error' && event !== 'error')
+              reject(new Error(`aries-interop ${args[0]}: ${String(l.error)}`))
             else resolve(l)
           },
         })
@@ -142,7 +146,9 @@ async function serviceRequest(type: string, body: Record<string, unknown> = {}):
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${type} timed out`)), 20_000)
     ws.on('open', () => {
-      ws.send(JSON.stringify({ type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token: credential } }))
+      ws.send(
+        JSON.stringify({ type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token: credential } }),
+      )
       ws.send(JSON.stringify({ type: 'session', message: { ...body, type, requestId } }))
     })
     ws.on('message', (data) => {
@@ -159,14 +165,23 @@ async function serviceRequest(type: string, body: Record<string, unknown> = {}):
 beforeAll(async () => {
   // A relay of its own, on loopback.
   relayPort = await freePort()
-  relayProcess = spawn(RELAY, [`127.0.0.1:${relayPort}`], { env: { ...process.env, RELAY_STATE_DIR: join(root, 'relay') }, stdio: 'ignore' })
-  writeFileSync(join(serviceHome, 'config.json'), JSON.stringify({ daemon: { relay: { endpoint: `127.0.0.1:${relayPort}`, useTls: false } } }))
+  relayProcess = spawn(RELAY, [`127.0.0.1:${relayPort}`], {
+    env: { ...process.env, RELAY_STATE_DIR: join(root, 'relay') },
+    stdio: 'ignore',
+  })
+  writeFileSync(
+    join(serviceHome, 'config.json'),
+    JSON.stringify({ daemon: { relay: { endpoint: `127.0.0.1:${relayPort}`, useTls: false } } }),
+  )
   // The service, in the throwaway home (its HOME too: it adopts what it finds there).
   serviceProcess = spawn(SERVICE, ['daemon', 'run', '--home', serviceHome], {
     env: { PATH: '/usr/bin:/bin', HOME: home, ARIES_SERVICE_LISTEN: '127.0.0.1:0' },
     stdio: 'ignore',
   })
-  await until(() => existsSync(join(serviceHome, 'aries.pid')) && existsSync(join(serviceHome, 'local-credential')), 20_000)
+  await until(
+    () => existsSync(join(serviceHome, 'aries.pid')) && existsSync(join(serviceHome, 'local-credential')),
+    20_000,
+  )
   writeFileSync(join(project, 'README.md'), '# A\n')
   const git = (...args: string[]) => execFileSync('git', args, { cwd: project, stdio: 'ignore' })
   git('init', '-q', '-b', 'main')
@@ -207,8 +222,15 @@ describe('a phone (Rust) through this bridge', () => {
     const of = (event: string) => lines.find((l) => l.event === event) as Record<string, any>
     expect(of('server_info').hostname).toBeTruthy()
     expect(of('projects').type).toBe('project.list.response')
-    expect(of('projects').payload.projects.map((p: { projectRootPath: string }) => p.projectRootPath)).toEqual([realProject])
-    expect(of('push_info').info).toEqual({ type: 'aries_push_info', gateway: `127.0.0.1:${relayPort}`, tls: false, id: PushRecord.load().id })
+    expect(of('projects').payload.projects.map((p: { projectRootPath: string }) => p.projectRootPath)).toEqual([
+      realProject,
+    ])
+    expect(of('push_info').info).toEqual({
+      type: 'aries_push_info',
+      gateway: `127.0.0.1:${relayPort}`,
+      tls: false,
+      id: PushRecord.load().id,
+    })
     expect(of('pictures').answer).toMatchObject({ type: 'aries_pictures', messageId: 'm-none', pictures: [] })
     expect(of('pong').frame).toMatchObject({ type: 'pong' })
     expect(of('done')).toBeTruthy()
@@ -221,7 +243,15 @@ describe('a phone (Rust) through this bridge', () => {
     const read = await interop('push-read', serviceHome, join(home, '.aries', 'push.json'), '').next('push')
     const service = read.service as Record<string, any>
     expect(service.devices).toEqual([
-      { token: 'a1b2c3', env: 'development', lang: 'en', hide: false, pairing: qr, space: null, events: { finished: false, permission: true, attention: true, usage: true } },
+      {
+        token: 'a1b2c3',
+        env: 'development',
+        lang: 'en',
+        hide: false,
+        pairing: qr,
+        space: null,
+        events: { finished: false, permission: true, attention: true, usage: true },
+      },
     ])
     expect(service.secret).toBe(bridgeFile().private)
     expect(service.tokens).toContain(qr)
@@ -229,7 +259,12 @@ describe('a phone (Rust) through this bridge', () => {
     expect(service.id).toBe(read.spaceId)
     expect(read.record).toEqual(PushRecord.load().toJson())
     // Another space's id at the gateway, as the Rust side makes it.
-    const spaced = await interop('push-read', serviceHome, join(home, '.aries', 'push.json'), '/Users/me/.aries/spaces/lin').next('push')
+    const spaced = await interop(
+      'push-read',
+      serviceHome,
+      join(home, '.aries', 'push.json'),
+      '/Users/me/.aries/spaces/lin',
+    ).next('push')
     expect(spaced.spaceId).toBe(PushRecord.load().spaceId('/Users/me/.aries/spaces/lin'))
   })
 
@@ -248,8 +283,13 @@ describe('a phone (Rust) through this bridge', () => {
     const phone = interop('phone', link, 'relay', 'Away Phone')
     const lines = await phone.all()
     const came = events.find((e) => e.type === 'connected' && e.device === 'Away Phone')
-    expect((came?.connections as { device: string; relayed: boolean }[] | undefined)?.find((c) => c.device === 'Away Phone')?.relayed).toBe(true)
-    expect(lines.find((l) => l.event === 'projects')).toMatchObject({ payload: { projects: [{ projectRootPath: realProject }] } })
+    expect(
+      (came?.connections as { device: string; relayed: boolean }[] | undefined)?.find((c) => c.device === 'Away Phone')
+        ?.relayed,
+    ).toBe(true)
+    expect(lines.find((l) => l.event === 'projects')).toMatchObject({
+      payload: { projects: [{ projectRootPath: realProject }] },
+    })
     expect(lines.at(-1)?.event).toBe('done')
   })
 
@@ -273,7 +313,9 @@ describe('a phone (Rust) through this bridge', () => {
 
     // Its own token works, under its own name.
     const own = await interop('phone', answer.link, 'lan', 'ignored').all()
-    expect(own.find((l) => l.event === 'projects')).toMatchObject({ payload: { projects: [{ projectRootPath: realProject }] } })
+    expect(own.find((l) => l.event === 'projects')).toMatchObject({
+      payload: { projects: [{ projectRootPath: realProject }] },
+    })
 
     // Kept to a folder the project is not in: the list leaves it out.
     bridge.setFolder(device.id, join(home, 'elsewhere'))
@@ -300,7 +342,11 @@ describe('a phone (Rust) through this bridge', () => {
     // The handshake and the token, then nothing: no ping.
     const socket = await Socket.connect(`ws://127.0.0.1:${bridge.port}/ws`, 3000)
     const channel = await handshake(socket, bridge.publicKey)
-    socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: bridgeFile().token, device: 'Quiet Phone' })))
+    socket.send(
+      channel.sender.seal(
+        JSON.stringify({ type: 'aries_bridge_auth', token: bridgeFile().token, device: 'Quiet Phone' }),
+      ),
+    )
     await until(() => bridge.connections().some((c) => c.device === 'Quiet Phone'))
     await until(() => !bridge.connections().some((c) => c.device === 'Quiet Phone'), 10_000)
     socket.close()
@@ -331,7 +377,15 @@ describe('this app (TypeScript) reaching a Mac (Rust)', () => {
       const proxyUrl = await proxy.start()
       const ws = new WebSocket(proxyUrl)
       const info = await new Promise<Record<string, any>>((resolve, reject) => {
-        ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token: proxy.token } })))
+        ws.on('open', () =>
+          ws.send(
+            JSON.stringify({
+              type: 'hello',
+              protocolVersion: 1,
+              auth: { kind: 'localCredential', token: proxy.token },
+            }),
+          ),
+        )
         ws.on('message', (d) => {
           const v = JSON.parse(String(d))
           if (v.type === 'hello.rejected') reject(new Error(v.reason))
@@ -344,7 +398,11 @@ describe('this app (TypeScript) reaching a Mac (Rust)', () => {
       // Someone else on this machine, without the token: refused.
       const stranger = new WebSocket(proxyUrl)
       const refused = await new Promise<string>((resolve) => {
-        stranger.on('open', () => stranger.send(JSON.stringify({ type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token: 'guess' } })))
+        stranger.on('open', () =>
+          stranger.send(
+            JSON.stringify({ type: 'hello', protocolVersion: 1, auth: { kind: 'localCredential', token: 'guess' } }),
+          ),
+        )
         stranger.on('message', (d) => resolve(JSON.parse(String(d)).type))
       })
       expect(refused).toBe('hello.rejected')
@@ -384,7 +442,11 @@ describe('what both sides read the same', () => {
   it('pairing links, written here and read there, and back', async () => {
     const key = nacl.randomBytes(32)
     const relay = formatRelayOffer('srv_aries_x', key, 'relay.example.com:443', true)
-    const ours = formatPairingLink({ addrs: '192.168.1.5:47000,100.70.1.2:47000', key, token: 'tok-1' }, relay, 'MacBook Pro · 林 & Co')
+    const ours = formatPairingLink(
+      { addrs: '192.168.1.5:47000,100.70.1.2:47000', key, token: 'tok-1' },
+      relay,
+      'MacBook Pro · 林 & Co',
+    )
     const read = (await interop('link', ours).next('link')).parsed as Record<string, any>
     expect(read).toEqual({
       lan: { addrs: '192.168.1.5:47000,100.70.1.2:47000', key: b64(key), token: 'tok-1' },
@@ -400,7 +462,8 @@ describe('what both sides read the same', () => {
       p2p: null,
       p2pRelay: null,
     })
-    const theirs = (await interop('format', '10.0.0.2:61034', b64(key), 'tok-2', relay, 'Studio · Lin').next('link')).link as string
+    const theirs = (await interop('format', '10.0.0.2:61034', b64(key), 'tok-2', relay, 'Studio · Lin').next('link'))
+      .link as string
     expect(theirs).toBe(formatPairingLink({ addrs: '10.0.0.2:61034', key, token: 'tok-2' }, relay, 'Studio · Lin'))
     const parsed = parsePairingLink(theirs)!
     expect([parsed.lan?.token, parsed.name, parsed.relay?.serverId]).toEqual(['tok-2', 'Studio · Lin', 'srv_aries_x'])
@@ -411,7 +474,11 @@ describe('what both sides read the same', () => {
     const sealedThere = (await interop('push-seal', b64(mine.publicKey), 'from rust').next('sealed')).sealed as string
     expect(Buffer.from(open(mine.secretKey, sealedThere)!).toString()).toBe('from rust')
     const theirs = nacl.box.keyPair()
-    const opened = await interop('push-open', b64(theirs.secretKey), seal(theirs.publicKey, new TextEncoder().encode('from node'))).next('opened')
+    const opened = await interop(
+      'push-open',
+      b64(theirs.secretKey),
+      seal(theirs.publicKey, new TextEncoder().encode('from node')),
+    ).next('opened')
     expect(opened.text).toBe('from node')
   })
 })

@@ -8,7 +8,15 @@ import * as SecureStore from 'expo-secure-store'
 import { router } from 'expo-router'
 import { create } from 'zustand'
 import { defaultsFor } from '@aries/core/models'
-import { agentOf, folderName, type Project, type Provider, providerAvailable, type Workspace, workspaceOf } from '@aries/core/model'
+import {
+  agentOf,
+  folderName,
+  type Project,
+  type Provider,
+  providerAvailable,
+  type Workspace,
+  workspaceOf,
+} from '@aries/core/model'
 import { groups, hiddenRuns, workspaceConversations } from '@aries/core/sidebar'
 import { type NewAgent, type NewAgentChoice, type SessionState, uuid } from '@aries/core/session'
 import { session } from '@/lib/app'
@@ -99,7 +107,10 @@ const matches = (q: string, fields: (string | undefined)[]) => fields.some((f) =
  * lists show (not being archived, not a schedule's hidden run); filtered
  * by `query` (a project's name keeps all of it).
  */
-export function projectGroups(s: Pick<SessionState, 'projects' | 'workspaces' | 'agents'>, query: string): ProjectGroup[] {
+export function projectGroups(
+  s: Pick<SessionState, 'projects' | 'workspaces' | 'agents'>,
+  query: string,
+): ProjectGroup[] {
   const hidden = hiddenRuns(Object.values(s.agents))
   const shown = Object.values(s.workspaces).filter((w) => !w.archiving && !hidden.has(w.id))
   const q = query.trim().toLowerCase()
@@ -120,7 +131,9 @@ export function projectGroups(s: Pick<SessionState, 'projects' | 'workspaces' | 
 
 /** The conversations of a workspace the lists show, the latest first. */
 export function latestConversation(s: Pick<SessionState, 'agents'>, workspaceId: string) {
-  return workspaceConversations(s.agents, workspaceId).sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))[0]
+  return workspaceConversations(s.agents, workspaceId).sort((a, b) =>
+    (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt),
+  )[0]
 }
 
 /** A workspace's row pressed: its latest conversation, or a new one in it when it has none. */
@@ -163,7 +176,11 @@ export async function createInProject(project: Project, input: NewAgent): Promis
   try {
     const payload = await s.client.request(
       'workspace.create.request',
-      { idempotencyKey: uuid(), source: { kind: 'directory', path: project.rootPath }, agent: agentInput(input, project.rootPath) },
+      {
+        idempotencyKey: uuid(),
+        source: { kind: 'directory', path: project.rootPath },
+        agent: agentInput(input, project.rootPath),
+      },
       120_000,
     )
     const workspace = workspaceOf(payload.workspace)
@@ -183,7 +200,10 @@ export async function createInProject(project: Project, input: NewAgent): Promis
 
 /** The computer's home folder, as its projects' paths show it (`/Users/name`), or null. */
 export function knownHome(s: Pick<SessionState, 'projects' | 'workspaces'>): string | null {
-  const paths = [...Object.values(s.projects).map((p) => p.rootPath), ...Object.values(s.workspaces).map((w) => w.projectRoot)]
+  const paths = [
+    ...Object.values(s.projects).map((p) => p.rootPath),
+    ...Object.values(s.workspaces).map((w) => w.projectRoot),
+  ]
   for (const p of paths) {
     const m = /^\/(Users|home)\/[^/]+/.exec(p)
     if (m) return m[0]
@@ -231,7 +251,12 @@ export async function listFolders(cwd: string): Promise<string[]> {
 export async function findFolders(path: string): Promise<string[]> {
   const s = session()
   if (!s) return []
-  const p = await s.client.request('directory_suggestions_request', { query: path, includeFiles: false, includeDirectories: true, limit: 40 })
+  const p = await s.client.request('directory_suggestions_request', {
+    query: path,
+    includeFiles: false,
+    includeDirectories: true,
+    limit: 40,
+  })
   const entries = Array.isArray(p.entries) ? (p.entries as Json[]) : []
   const dirs = entries.length
     ? entries.filter((e) => e.kind === 'directory' && typeof e.path === 'string').map((e) => e.path as string)

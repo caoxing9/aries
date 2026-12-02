@@ -35,7 +35,12 @@ export default function Pair() {
     router.dismissAll()
   }
   return (
-    <ScrollView className="flex-1 bg-background" contentInsetAdjustmentBehavior="automatic" contentContainerClassName="gap-4 p-5" keyboardShouldPersistTaps="handled">
+    <ScrollView
+      className="flex-1 bg-background"
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerClassName="gap-4 p-5"
+      keyboardShouldPersistTaps="handled"
+    >
       <Field label={direct ? t('Address') : t('Pairing link')}>
         <View className="flex-row items-center gap-2">
           <TextInput
@@ -54,17 +59,35 @@ export default function Pair() {
             <Text className="text-base font-medium text-primary">{t('Paste')}</Text>
           </Pressable>
         </View>
-        {!direct && url.trim() !== '' && !valid && <Text className="px-1 text-xs text-destructive">{t("That isn't a Aries pairing code")}</Text>}
+        {!direct && url.trim() !== '' && !valid && (
+          <Text className="px-1 text-xs text-destructive">{t("That isn't a Aries pairing code")}</Text>
+        )}
       </Field>
       {direct && (
         <Field label={t('Password')}>
-          <TextInput value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" className={INPUT} />
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            autoCapitalize="none"
+            className={INPUT}
+          />
         </Field>
       )}
       <Field label={t('Name')}>
-        <TextInput value={name} onChangeText={setName} placeholder={t('My computer')} placeholderTextColorClassName="accent-faint" className={INPUT} />
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          placeholder={t('My computer')}
+          placeholderTextColorClassName="accent-faint"
+          className={INPUT}
+        />
       </Field>
-      <Pressable onPress={save} disabled={!valid} className={`mt-2 h-12 items-center justify-center rounded-full bg-primary ${valid ? 'active:opacity-80' : 'opacity-40'}`}>
+      <Pressable
+        onPress={save}
+        disabled={!valid}
+        className={`mt-2 h-12 items-center justify-center rounded-full bg-primary ${valid ? 'active:opacity-80' : 'opacity-40'}`}
+      >
         <Text className="text-base font-semibold text-primary-foreground">{t('Connect')}</Text>
       </Pressable>
     </ScrollView>

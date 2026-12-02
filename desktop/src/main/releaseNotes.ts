@@ -45,7 +45,10 @@ export function changesOf(body: string): ReleaseNotes['changes'] {
 }
 
 const unescape = (html: string): string =>
-  html.replace(/&(lt|gt|quot|#39|apos|amp);/g, (_, e: string) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", amp: '&' })[e] ?? '')
+  html.replace(
+    /&(lt|gt|quot|#39|apos|amp);/g,
+    (_, e: string) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", amp: '&' })[e] ?? '',
+  )
 
 /** The releases of GitHub's Atom feed: each list item of a release's notes, as a line `changesOf` reads. */
 export function releasesOfFeed(xml: string): ReleaseNotes[] {
@@ -54,8 +57,17 @@ export function releasesOfFeed(xml: string): ReleaseNotes[] {
     const tag = /<id>[^<]*\/([^/<]+)<\/id>/.exec(entry)?.[1]
     if (!tag) continue
     const html = unescape(/<content[^>]*>([\s\S]*?)<\/content>/.exec(entry)?.[1] ?? '')
-    const lines = [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(([, li]) => `* ${unescape(li.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim()}`)
-    releases.push({ version: tag.replace(/^v/, ''), date: /<updated>([^<]+)<\/updated>/.exec(entry)?.[1], changes: changesOf(lines.join('\n')) })
+    const lines = [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(
+      ([, li]) =>
+        `* ${unescape(li.replace(/<[^>]+>/g, ''))
+          .replace(/\s+/g, ' ')
+          .trim()}`,
+    )
+    releases.push({
+      version: tag.replace(/^v/, ''),
+      date: /<updated>([^<]+)<\/updated>/.exec(entry)?.[1],
+      changes: changesOf(lines.join('\n')),
+    })
   }
   return releases
 }

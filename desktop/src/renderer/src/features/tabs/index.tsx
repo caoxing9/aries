@@ -9,7 +9,7 @@
 // `useWorkspaceTitle` says what its header names: the workspace while a
 // file or diff shows, else the conversation.
 
-import {  } from 'lucide-react'
+import {} from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'

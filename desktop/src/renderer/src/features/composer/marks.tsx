@@ -9,12 +9,20 @@ const clean = (svg: string) =>
   svg
     .replace(/<!--[\s\S]*?-->/g, '')
     // The root's own size only: a clip path's rect keeps its own.
-    .replace(/<svg[^>]*>/, (open) => open.replace(/\s(width|height|style)="[^"]*"/g, '').replace('<svg', '<svg width="100%" height="100%"'))
-const SVGS: Record<string, string> = { claude: clean(claude), codex: clean(codex), antigravity: clean(antigravity), gemini: clean(gemini) }
+    .replace(/<svg[^>]*>/, (open) =>
+      open.replace(/\s(width|height|style)="[^"]*"/g, '').replace('<svg', '<svg width="100%" height="100%"'),
+    )
+const SVGS: Record<string, string> = {
+  claude: clean(claude),
+  codex: clean(codex),
+  antigravity: clean(antigravity),
+  gemini: clean(gemini),
+}
 
 /** An agent's family from its id (`claude-work` is Claude Code's). */
 export function family(provider: string): string {
-  for (const f of ['claude', 'codex', 'antigravity', 'gemini']) if (provider === f || provider.startsWith(`${f}-`) || provider.startsWith(`${f}_`)) return f
+  for (const f of ['claude', 'codex', 'antigravity', 'gemini'])
+    if (provider === f || provider.startsWith(`${f}-`) || provider.startsWith(`${f}_`)) return f
   return provider
 }
 
@@ -22,11 +30,17 @@ export function family(provider: string): string {
 export function Mark({ provider, size = 16, className }: { provider: string; size?: number; className?: string }) {
   const f = family(provider)
   const svg = SVGS[f]
-  if (!svg) return <Cpu className={cn('shrink-0 text-muted-foreground', className)} style={{ width: size, height: size }} />
+  if (!svg)
+    return <Cpu className={cn('shrink-0 text-muted-foreground', className)} style={{ width: size, height: size }} />
   return (
     <span
       aria-hidden
-      className={cn('inline-flex shrink-0 items-center justify-center', f === 'codex' && 'text-foreground', f === 'gemini' && 'text-primary', className)}
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center',
+        f === 'codex' && 'text-foreground',
+        f === 'gemini' && 'text-primary',
+        className,
+      )}
       style={{ width: size, height: size }}
       // Our own marks, from the repository.
       dangerouslySetInnerHTML={{ __html: svg }}

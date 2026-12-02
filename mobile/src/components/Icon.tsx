@@ -17,6 +17,7 @@ export interface IconProps {
 export function Icon({ sf, md, size = 18, color = 'foreground', weight = 'regular' }: IconProps) {
   const themed = useCSSVariable(`--color-${color}`)
   const tint = typeof themed === 'string' ? themed : color
-  if (Platform.OS === 'ios') return <SymbolView name={sf} size={size} tintColor={tint} weight={weight} resizeMode="scaleAspectFit" />
+  if (Platform.OS === 'ios')
+    return <SymbolView name={sf} size={size} tintColor={tint} weight={weight} resizeMode="scaleAspectFit" />
   return <MaterialIcons name={md} size={size} color={tint} />
 }

@@ -68,7 +68,12 @@ export function OpenPane({
   onSize,
   onClose,
   ...props
-}: Omit<ComponentProps<typeof ResizablePanel>, 'onResize' | 'id'> & { id: string; size: number; onSize: (size: number) => void; onClose: () => void }) {
+}: Omit<ComponentProps<typeof ResizablePanel>, 'onResize' | 'id'> & {
+  id: string
+  size: number
+  onSize: (size: number) => void
+  onClose: () => void
+}) {
   const [start] = useState(size)
   const ref = usePanelRef()
   // Its size as last laid out (what the group's layout and `getSize` say lags behind it).
@@ -99,7 +104,8 @@ export function OpenPane({
       defaultSize={start}
       onResize={(next, _id, before) => {
         laid.current = next.inPixels
-        if (next.inPixels >= 1 && performance.now() < (settling.get(id) ?? 0)) handlers.current.onSize(Math.round(next.inPixels))
+        if (next.inPixels >= 1 && performance.now() < (settling.get(id) ?? 0))
+          handlers.current.onSize(Math.round(next.inPixels))
         if (next.inPixels < 1 && before !== undefined && before.inPixels >= 1) handlers.current.onClose()
       }}
       {...props}

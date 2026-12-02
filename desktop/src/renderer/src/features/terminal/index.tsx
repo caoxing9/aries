@@ -72,9 +72,33 @@ const newTerminal = () => {
 }
 
 registerCommands([
-  { id: 'terminal.new', label: 'New terminal', group: 'Actions', shortcut: '⇧⌃`', keywords: ['shell', 'console'], run: newTerminal, when: inWorkspace },
-  { id: 'terminal.toggle', label: 'Toggle terminal', group: 'Actions', shortcut: '⌃`', keywords: ['shell', 'console'], run: toggleTerminal, when: inWorkspace },
-  { id: 'files.toggle', label: 'Show files', group: 'Actions', shortcut: '⇧⌘F', keywords: ['tree', 'explorer'], run: toggleFiles, when: inWorkspace },
+  {
+    id: 'terminal.new',
+    label: 'New terminal',
+    group: 'Actions',
+    shortcut: '⇧⌃`',
+    keywords: ['shell', 'console'],
+    run: newTerminal,
+    when: inWorkspace,
+  },
+  {
+    id: 'terminal.toggle',
+    label: 'Toggle terminal',
+    group: 'Actions',
+    shortcut: '⌃`',
+    keywords: ['shell', 'console'],
+    run: toggleTerminal,
+    when: inWorkspace,
+  },
+  {
+    id: 'files.toggle',
+    label: 'Show files',
+    group: 'Actions',
+    shortcut: '⇧⌘F',
+    keywords: ['tree', 'explorer'],
+    run: toggleFiles,
+    when: inWorkspace,
+  },
 ])
 
 /** ⌘W: the terminal the keyboard is in, else the file or diff shown. False when there is neither. */
@@ -113,8 +137,7 @@ window.addEventListener(
     else if (e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyW') {
       if (!closeShown()) return
       run = () => {}
-    }
-    else if (e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyS') {
+    } else if (e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyS') {
       const workspace = openWorkspace()
       if (!workspace || !saveShownFile(workspace.directory)) return
       run = () => {}

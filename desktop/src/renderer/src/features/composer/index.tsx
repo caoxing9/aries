@@ -35,7 +35,14 @@ registerCommands([
 
 // ⌘L: the keyboard to the composer on screen.
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'l' && useComposerUi.getState().shown) {
+  if (
+    e.metaKey &&
+    !e.shiftKey &&
+    !e.altKey &&
+    !e.ctrlKey &&
+    e.key.toLowerCase() === 'l' &&
+    useComposerUi.getState().shown
+  ) {
     e.preventDefault()
     focusShown()
   }

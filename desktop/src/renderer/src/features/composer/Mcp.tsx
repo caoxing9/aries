@@ -97,7 +97,9 @@ export function McpDialog() {
         ) : 'error' in answer ? (
           <div className="text-[13px] text-destructive">{answer.error}</div>
         ) : answer.servers.length === 0 ? (
-          <div className="text-[13px] text-muted-foreground">{t('No MCP servers: add one with claude mcp add, or a plugin')}</div>
+          <div className="text-[13px] text-muted-foreground">
+            {t('No MCP servers: add one with claude mcp add, or a plugin')}
+          </div>
         ) : (
           <div className="overflow-hidden rounded-xl border bg-card">
             {answer.servers.map((s, i) => {
@@ -109,7 +111,9 @@ export function McpDialog() {
                   <span className={cn('size-2 shrink-0 rounded-full', tone.split(' ')[0])} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[14px] font-medium">{serverLabel(s.name)}</div>
-                    <div className="truncate text-[12px] text-muted-foreground">{s.scope ? `${s.scope} · ${detail}` : detail}</div>
+                    <div className="truncate text-[12px] text-muted-foreground">
+                      {s.scope ? `${s.scope} · ${detail}` : detail}
+                    </div>
                   </div>
                   <span className={cn('text-[12px]', tone.split(' ')[1])}>{t(word)}</span>
                   {s.status === 'needs-auth' &&

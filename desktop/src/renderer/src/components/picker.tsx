@@ -44,13 +44,22 @@ export function Picker<T extends string>({
           <ChevronDown className="opacity-60" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] min-w-56">
-        {label && <DropdownMenuLabel className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</DropdownMenuLabel>}
+      <DropdownMenuContent
+        align="start"
+        className="max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] min-w-56"
+      >
+        {label && (
+          <DropdownMenuLabel className="text-[11px] tracking-wide text-muted-foreground uppercase">
+            {label}
+          </DropdownMenuLabel>
+        )}
         {options.map((o) => (
           <DropdownMenuItem key={o.id} onSelect={() => onChange(o.id)} className="items-start">
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate">{o.label}</span>
-              {o.description && <span className="line-clamp-2 text-[11.5px] text-muted-foreground">{o.description}</span>}
+              {o.description && (
+                <span className="line-clamp-2 text-[11.5px] text-muted-foreground">{o.description}</span>
+              )}
             </div>
             <Check className={cn('mt-0.5', o.id === value ? 'opacity-100' : 'opacity-0')} />
           </DropdownMenuItem>

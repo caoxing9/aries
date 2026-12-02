@@ -111,13 +111,19 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
       <Icon className="size-3.5 shrink-0 text-(--fg-faint)" />
       {took && (
         <>
-          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums group-hover/work:text-foreground">{took}</span>
+          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums group-hover/work:text-foreground">
+            {took}
+          </span>
           <span className="shrink-0 text-[12px] text-(--fg-faint)">·</span>
         </>
       )}
-      <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground group-hover/work:text-foreground">{words}</span>
+      <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground group-hover/work:text-foreground">
+        {words}
+      </span>
       <Lines added={added} removed={removed} className="font-sans text-[12px]" />
-      <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-90')} />
+      <ChevronRight
+        className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-90')}
+      />
     </button>
   )
 }
@@ -136,11 +142,15 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
     >
       {took && (
         <>
-          <span className="shrink-0 text-[14px] text-muted-foreground tabular-nums group-hover/run:text-foreground">{took}</span>
+          <span className="shrink-0 text-[14px] text-muted-foreground tabular-nums group-hover/run:text-foreground">
+            {took}
+          </span>
           <span className="shrink-0 text-[14px] text-(--fg-faint)">·</span>
         </>
       )}
-      <span className="min-w-0 shrink truncate text-[14px] text-muted-foreground group-hover/run:text-foreground">{describe(summary)}</span>
+      <span className="min-w-0 shrink truncate text-[14px] text-muted-foreground group-hover/run:text-foreground">
+        {describe(summary)}
+      </span>
       <Lines added={added} removed={removed} className="font-sans text-[13px]" />
       {summary.failed > 0 && (
         <span className="flex shrink-0 items-center gap-0.5 text-(--danger)">
@@ -149,7 +159,9 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
         </span>
       )}
       {summary.running > 0 && <StatusDot status="running" />}
-      <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-90')} />
+      <ChevronRight
+        className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-90')}
+      />
     </button>
   )
 }
@@ -185,8 +197,12 @@ export function ElapsedLine({
         aria-expanded={open}
         className="group/elapsed -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
       >
-        <span className="text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground">{label}</span>
-        <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')} />
+        <span className="text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground">
+          {label}
+        </span>
+        <ChevronRight
+          className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')}
+        />
       </button>
     )
   }
@@ -213,7 +229,9 @@ export function ElapsedLine({
           data-testid="elapsed-line"
           className="group/elapsed -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl) data-[state=open]:bg-(--hl)"
         >
-          <span className="text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground">{label}</span>
+          <span className="text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground">
+            {label}
+          </span>
           <ChevronRight className="size-[13px] shrink-0 text-(--fg-faint)" />
         </button>
       </PopoverTrigger>
@@ -242,10 +260,15 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
   const added = list.reduce((a, f) => a + f.added, 0)
   const removed = list.reduce((a, f) => a + f.removed, 0)
   return (
-    <div data-find-skip="" className="mb-1 flex flex-col gap-0.5 rounded-xl bg-background px-3 py-2 shadow-sm ring-1 ring-black/[0.03] select-none dark:ring-white/5">
+    <div
+      data-find-skip=""
+      className="mb-1 flex flex-col gap-0.5 rounded-xl bg-background px-3 py-2 shadow-sm ring-1 ring-black/[0.03] select-none dark:ring-white/5"
+    >
       <div className="flex h-7 items-center gap-2">
         <FileDiff className="size-3.5 text-muted-foreground" />
-        <span className="text-[12px] font-semibold text-foreground">{plural(list.length, 'Changed 1 file', 'Changed {} files')}</span>
+        <span className="text-[12px] font-semibold text-foreground">
+          {plural(list.length, 'Changed 1 file', 'Changed {} files')}
+        </span>
         <span className="flex-1" />
         <Counts added={added} removed={removed} />
       </div>
@@ -256,7 +279,10 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
             key={f.path}
             type="button"
             onClick={() => pressable && previewPath(f.path)}
-            className={cn('-mx-1 flex h-[26px] min-w-0 items-center gap-2 rounded-md px-1 text-left', pressable && 'hover:bg-(--hl)')}
+            className={cn(
+              '-mx-1 flex h-[26px] min-w-0 items-center gap-2 rounded-md px-1 text-left',
+              pressable && 'hover:bg-(--hl)',
+            )}
           >
             <FileText className="size-3.5 shrink-0 text-(--fg-faint)" />
             <span className="max-w-[60%] shrink truncate text-[12px] text-foreground">{nameOf(f.path)}</span>
@@ -266,7 +292,9 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
         )
       })}
       {list.length > CHANGES_SHOWN && (
-        <span className="flex h-[22px] items-center px-1 text-[11px] text-(--fg-faint)">{tf('{} more', list.length - CHANGES_SHOWN)}</span>
+        <span className="flex h-[22px] items-center px-1 text-[11px] text-(--fg-faint)">
+          {tf('{} more', list.length - CHANGES_SHOWN)}
+        </span>
       )}
       <button
         type="button"
@@ -281,7 +309,15 @@ export function ChangesCard({ items, start, end }: { items: Item[]; start: numbe
 }
 
 /** What a made file's menu offers: preview it here, open it, show it in the Finder, copy its path. */
-function FileMenuItems({ path, Item: MenuItem, Separator }: { path: string; Item: typeof DropdownMenuItem; Separator: typeof DropdownMenuSeparator }) {
+function FileMenuItems({
+  path,
+  Item: MenuItem,
+  Separator,
+}: {
+  path: string
+  Item: typeof DropdownMenuItem
+  Separator: typeof DropdownMenuSeparator
+}) {
   return (
     <>
       <MenuItem onSelect={() => previewPath(path)}>
@@ -318,7 +354,11 @@ function FileMenu({ path }: { path: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={t('More')} className="-mr-1.5 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)">
+        <button
+          type="button"
+          aria-label={t('More')}
+          className="-mr-1.5 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)"
+        >
           <MoreHorizontal className="size-[15px]" />
         </button>
       </DropdownMenuTrigger>
@@ -363,7 +403,11 @@ function FileCard({ path }: { path: string }) {
         </button>
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-[200px]">
-        <FileMenuItems path={path} Item={ContextMenuItem as unknown as typeof DropdownMenuItem} Separator={ContextMenuSeparator as unknown as typeof DropdownMenuSeparator} />
+        <FileMenuItems
+          path={path}
+          Item={ContextMenuItem as unknown as typeof DropdownMenuItem}
+          Separator={ContextMenuSeparator as unknown as typeof DropdownMenuSeparator}
+        />
       </ContextMenuContent>
     </ContextMenu>
   )
@@ -446,7 +490,11 @@ export function MadeCards({ paths }: { paths: string[] }) {
         <MadePreview key={p} path={p} />
       ))}
       {large.length > shown && (
-        <button type="button" onClick={() => setAll(true)} className="flex h-7 items-center gap-1 self-start text-[12px] font-medium text-primary hover:opacity-70">
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="flex h-7 items-center gap-1 self-start text-[12px] font-medium text-primary hover:opacity-70"
+        >
           {tf('All {} files', large.length)}
           <ChevronDown className="size-[13px]" />
         </button>
@@ -472,7 +520,14 @@ export function TodoCard({ lines, running }: { lines: TodoLine[]; running: boole
           ) : (
             <CircleDashed className="size-4 shrink-0 text-(--fg-faint)" />
           )}
-          <span className={cn('flex-1 text-[14px] leading-[22px]', l.done || l.doing ? 'text-foreground' : 'text-muted-foreground')}>{l.text}</span>
+          <span
+            className={cn(
+              'flex-1 text-[14px] leading-[22px]',
+              l.done || l.doing ? 'text-foreground' : 'text-muted-foreground',
+            )}
+          >
+            {l.text}
+          </span>
         </div>
       ))}
     </div>
@@ -485,7 +540,8 @@ const TRACE_SHOWN = 60
 /** The trace of the turn the reply at `reply` ends (DSH Go's 本轮轨迹): how long, its steps, each step in turn. */
 function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
   const start = turnStart(items, reply)
-  const began = start > 0 && items[start - 1]?.kind === 'user' ? Date.parse((items[start - 1] as { at?: string }).at ?? '') : NaN
+  const began =
+    start > 0 && items[start - 1]?.kind === 'user' ? Date.parse((items[start - 1] as { at?: string }).at ?? '') : NaN
   const [tl] = workTally(items, start, reply)
   let written = 0
   const kinds: [string, string, number][] = []
@@ -501,7 +557,12 @@ function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
       written += tokensIn(item.text)
       const to = Date.parse(item.at ?? '')
       const s = Number.isFinite(began) && Number.isFinite(to) && to >= began ? Math.floor((to - began) / 1000) : -1
-      steps.push({ kind: 'said', verb: i === reply ? t('Replied') : t('Said'), what: first(item.text), when: s >= 0 ? `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '' })
+      steps.push({
+        kind: 'said',
+        verb: i === reply ? t('Replied') : t('Said'),
+        what: first(item.text),
+        when: s >= 0 ? `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '',
+      })
     } else if (item.kind === 'tool') {
       const verb = toolVerb(item.detailType, item.name)
       const had = kinds.find((k) => k[0] === item.detailType)
@@ -522,22 +583,36 @@ function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
       {(kinds.length > 0 || tl.failed > 0) && (
         <div className="flex flex-wrap gap-1.5">
           {kinds.map(([kind, verb, n]) => (
-            <span key={kind} className="flex h-[22px] items-center gap-1 rounded-full bg-secondary px-2 text-[11px] text-muted-foreground">
+            <span
+              key={kind}
+              className="flex h-[22px] items-center gap-1 rounded-full bg-secondary px-2 text-[11px] text-muted-foreground"
+            >
               <ToolGlyph kind={kind} size={14} />
               {verb} ×{n}
             </span>
           ))}
-          {tl.failed > 0 && <span className="flex h-[22px] items-center text-[11px] text-(--fg-faint)">{tf('{} failed', tl.failed)}</span>}
+          {tl.failed > 0 && (
+            <span className="flex h-[22px] items-center text-[11px] text-(--fg-faint)">
+              {tf('{} failed', tl.failed)}
+            </span>
+          )}
         </div>
       )}
       <div className="h-px bg-border" />
       <div className="scroll-thin flex max-h-80 flex-col gap-px overflow-y-auto">
         {steps.slice(0, TRACE_SHOWN).map((s, i) => (
           <div key={i} className="flex h-6 min-w-0 items-center gap-2">
-            {timed && <span className="w-10 shrink-0 font-mono text-[11px] text-(--fg-faint) tabular-nums">{s.when}</span>}
+            {timed && (
+              <span className="w-10 shrink-0 font-mono text-[11px] text-(--fg-faint) tabular-nums">{s.when}</span>
+            )}
             <ToolGlyph kind={s.kind} size={16} />
             <span className="shrink-0 text-[11px] text-muted-foreground">{s.verb}</span>
-            <span className={cn('min-w-0 flex-1 truncate text-[11px] text-(--fg-faint)', ['shell', 'read', 'edit', 'write'].includes(s.kind) && 'font-mono')}>
+            <span
+              className={cn(
+                'min-w-0 flex-1 truncate text-[11px] text-(--fg-faint)',
+                ['shell', 'read', 'edit', 'write'].includes(s.kind) && 'font-mono',
+              )}
+            >
               {s.what}
             </span>
           </div>
@@ -553,13 +628,24 @@ function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
 }
 
 /** What the turn took, at the reply's foot: pressed, the turn's trace. */
-export function TurnStats({ items, reply, showDuration = true }: { items: Item[]; reply: number; showDuration?: boolean }) {
+export function TurnStats({
+  items,
+  reply,
+  showDuration = true,
+}: {
+  items: Item[]
+  reply: number
+  showDuration?: boolean
+}) {
   const stats = turnStats(items, reply, isZh(), showDuration)
   if (!stats) return null
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className="-mr-1.5 flex h-[22px] items-center gap-[3px] rounded-md px-1.5 hover:bg-(--hl) data-[state=open]:bg-(--hl)">
+        <button
+          type="button"
+          className="-mr-1.5 flex h-[22px] items-center gap-[3px] rounded-md px-1.5 hover:bg-(--hl) data-[state=open]:bg-(--hl)"
+        >
           <span className="text-[11px] text-(--fg-faint) tabular-nums">{stats}</span>
           <ChevronDown className="size-[11px] text-(--fg-faint)" />
         </button>
@@ -570,4 +656,3 @@ export function TurnStats({ items, reply, showDuration = true }: { items: Item[]
     </Popover>
   )
 }
-

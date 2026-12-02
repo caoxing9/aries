@@ -26,7 +26,17 @@ function agentStatus(agent: Agent): string {
 /** The conversation last open in each workspace, the one its tab leads back to. */
 const lastOpen: Record<string, string> = {}
 
-function Shell({ on, onClick, title, children }: { on: boolean; onClick: () => void; title?: string; children: ReactNode }) {
+function Shell({
+  on,
+  onClick,
+  title,
+  children,
+}: {
+  on: boolean
+  onClick: () => void
+  title?: string
+  children: ReactNode
+}) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (on) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -57,7 +67,11 @@ function Shell({ on, onClick, title, children }: { on: boolean; onClick: () => v
 }
 
 function Label({ on, children }: { on: boolean; children: ReactNode }) {
-  return <span className={cn('min-w-0 shrink truncate text-[12px]', on ? 'text-foreground' : 'text-muted-foreground')}>{children}</span>
+  return (
+    <span className={cn('min-w-0 shrink truncate text-[12px]', on ? 'text-foreground' : 'text-muted-foreground')}>
+      {children}
+    </span>
+  )
 }
 
 function Close({ label, onClose }: { label: string; onClose: () => void }) {
@@ -135,12 +149,21 @@ export function TabStrip({
             openAgent(agent.id)
           }}
         >
-          <StatusDot status={agentStatus(agent)} className={cn(!agentStatus(agent) && 'rounded-full bg-muted-foreground/45')} />
+          <StatusDot
+            status={agentStatus(agent)}
+            className={cn(!agentStatus(agent) && 'rounded-full bg-muted-foreground/45')}
+          />
           <Label on={onAgent}>{conversationTitle(agent)}</Label>
         </Shell>
       )}
       {files.map((path) => (
-        <FileTab key={path} cwd={cwd} path={path} on={samePane(pane, { kind: 'file', path })} onClose={() => close(path)} />
+        <FileTab
+          key={path}
+          cwd={cwd}
+          path={path}
+          on={samePane(pane, { kind: 'file', path })}
+          onClose={() => close(path)}
+        />
       ))}
       {pane?.kind === 'diff' && (
         <Shell on title={pane.path ?? undefined} onClick={() => {}}>

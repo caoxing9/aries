@@ -45,7 +45,14 @@ function addToDraft(agentId: string, text: string, first = false): void {
 export function quoteInComposer(agentId: string, words: string): void {
   const body = words.trim()
   if (!body) return
-  addToDraft(agentId, body.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n'), true)
+  addToDraft(
+    agentId,
+    body
+      .split('\n')
+      .map((l) => (l ? `> ${l}` : '>'))
+      .join('\n'),
+    true,
+  )
 }
 
 const copy = (text: string) => {
@@ -54,7 +61,17 @@ const copy = (text: string) => {
 }
 
 /** One of a message's actions: a glyph, named under the pointer; lit (the accent) when it acts on words chosen. */
-function Action({ label, onClick, lit, children }: { label: string; onClick: () => void; lit?: boolean; children: React.ReactNode }) {
+function Action({
+  label,
+  onClick,
+  lit,
+  children,
+}: {
+  label: string
+  onClick: () => void
+  lit?: boolean
+  children: React.ReactNode
+}) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -64,12 +81,17 @@ function Action({ label, onClick, lit, children }: { label: string; onClick: () 
           // Words chosen stay chosen: Quote takes them.
           onMouseDown={(e) => e.preventDefault()}
           onClick={onClick}
-          className={cn('flex size-[26px] items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-3.5', lit ? 'text-primary' : 'text-muted-foreground')}
+          className={cn(
+            'flex size-[26px] items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-3.5',
+            lit ? 'text-primary' : 'text-muted-foreground',
+          )}
         >
           {children}
         </button>
       </TooltipTrigger>
-      <TooltipContent className="border bg-background px-2 py-[3px] text-[11px] text-foreground [&>span]:hidden">{label}</TooltipContent>
+      <TooltipContent className="border bg-background px-2 py-[3px] text-[11px] text-foreground [&>span]:hidden">
+        {label}
+      </TooltipContent>
     </Tooltip>
   )
 }
@@ -89,7 +111,10 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
   const at = sentAt(item.at)
   return (
     <div
-      className={cn('-mr-1.5 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/user:opacity-100 focus-within:opacity-100 select-none', menu && 'opacity-100')}
+      className={cn(
+        '-mr-1.5 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/user:opacity-100 focus-within:opacity-100 select-none',
+        menu && 'opacity-100',
+      )}
       data-find-skip=""
     >
       {at && <span className="hover-time mr-1 text-[11px] text-(--fg-faint) tabular-nums">{at}</span>}
@@ -123,7 +148,9 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-56">
-            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">{t('Rewind to here')}</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+              {t('Rewind to here')}
+            </DropdownMenuLabel>
             {modes.map((mode) => (
               <DropdownMenuItem
                 key={mode}
@@ -152,7 +179,17 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
  * it, fork the conversation, quote it (or the words chosen in it) in the
  * next message, and when it was written.
  */
-export function ReplyActions({ text, at, shown, root }: { text: string; at?: string; shown: boolean; root: RefObject<HTMLElement | null> }) {
+export function ReplyActions({
+  text,
+  at,
+  shown,
+  root,
+}: {
+  text: string
+  at?: string
+  shown: boolean
+  root: RefObject<HTMLElement | null>
+}) {
   const ctx = useContext(TimelineActionsContext)
   const agent = useApp((s) => (ctx ? s.agents[ctx.agentId] : undefined))
   // Words chosen in the reply: Quote takes those (lit while they are).

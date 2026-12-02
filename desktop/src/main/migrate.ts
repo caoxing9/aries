@@ -92,7 +92,8 @@ export function moveEarlierData(p: Places): string[] {
     }
     for (const plugin of children(join(home, 'plugins'))) {
       const manifest = join(plugin, `.${OLD}-plugin`)
-      if (existsSync(manifest) && !existsSync(join(plugin, `.${NEW}-plugin`))) renameSync(manifest, join(plugin, `.${NEW}-plugin`))
+      if (existsSync(manifest) && !existsSync(join(plugin, `.${NEW}-plugin`)))
+        renameSync(manifest, join(plugin, `.${NEW}-plugin`))
     }
     for (const stale of [`${OLD}.pid`]) rmSync(join(home, stale), { force: true })
   }
@@ -100,7 +101,9 @@ export function moveEarlierData(p: Places): string[] {
   // Claude Code keeps a conversation by its folder's path, each character
   // not a letter or digit a `-`: the worktrees moved, so do their records.
   const encode = (path: string): string => path.replace(/[^a-zA-Z0-9]/g, '-')
-  const prefixes = homes.map((home) => [encode(join(home.replace(to, from), 'worktrees')) + '-', encode(join(home, 'worktrees')) + '-'] as const)
+  const prefixes = homes.map(
+    (home) => [encode(join(home.replace(to, from), 'worktrees')) + '-', encode(join(home, 'worktrees')) + '-'] as const,
+  )
   for (const config of claudeDirs(p.home, homes)) {
     const projects = join(config, 'projects')
     for (const name of names(projects)) {
@@ -108,7 +111,9 @@ export function moveEarlierData(p: Places): string[] {
       if (!found) continue
       const target = join(projects, found[1] + name.slice(found[0].length))
       if (!existsSync(target)) renameSync(join(projects, name), target)
-      else for (const entry of names(join(projects, name))) if (!existsSync(join(target, entry))) renameSync(join(projects, name, entry), join(target, entry))
+      else
+        for (const entry of names(join(projects, name)))
+          if (!existsSync(join(target, entry))) renameSync(join(projects, name, entry), join(target, entry))
     }
   }
 
@@ -163,7 +168,17 @@ function serviceHomes(data: string): string[] {
 
 /** Every `.json` and `.jsonl` file in `dir`, but in the folders that hold others' (code, pictures, sign-ins). */
 function jsonFiles(dir: string): string[] {
-  const skip = new Set(['worktrees', 'plugins', 'providers', 'sent-pictures', 'uploads', 'cache', 'bin', 'node_modules', '.git'])
+  const skip = new Set([
+    'worktrees',
+    'plugins',
+    'providers',
+    'sent-pictures',
+    'uploads',
+    'cache',
+    'bin',
+    'node_modules',
+    '.git',
+  ])
   const out: string[] = []
   for (const name of names(dir)) {
     const path = join(dir, name)
@@ -184,7 +199,9 @@ function providerDirs(homes: string[], variable: string): string[] {
   const dirs: string[] = []
   for (const home of homes) {
     try {
-      const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')) as { providers?: Record<string, { env?: Record<string, unknown> }> }
+      const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')) as {
+        providers?: Record<string, { env?: Record<string, unknown> }>
+      }
       for (const provider of Object.values(config.providers ?? {})) {
         const dir = provider?.env?.[variable]
         if (typeof dir === 'string' && dir) dirs.push(dir)
@@ -202,7 +219,10 @@ function names(dir: string): string[] {
   }
 }
 
-const children = (dir: string): string[] => names(dir).map((name) => join(dir, name)).filter(isDir)
+const children = (dir: string): string[] =>
+  names(dir)
+    .map((name) => join(dir, name))
+    .filter(isDir)
 
 function isDir(path: string): boolean {
   try {

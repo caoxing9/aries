@@ -20,9 +20,17 @@ export default function NewConversation() {
   useZh()
   // `prompt`: words to start with (GitHub's Ask, a link); `path`: the project of that folder.
   const params = useLocalSearchParams<{ workspaceId?: string; projectId?: string; prompt?: string; path?: string }>()
-  const byPath = useApp((s) => (params.path ? Object.values(s.projects).find((p) => p.rootPath.replace(/\/+$/, '') === params.path!.replace(/\/+$/, '')) : undefined))
+  const byPath = useApp((s) =>
+    params.path
+      ? Object.values(s.projects).find((p) => p.rootPath.replace(/\/+$/, '') === params.path!.replace(/\/+$/, ''))
+      : undefined,
+  )
   const [place, setPlace] = useState<Place>(() =>
-    params.workspaceId ? { workspaceId: params.workspaceId } : params.projectId ? { projectId: params.projectId } : null,
+    params.workspaceId
+      ? { workspaceId: params.workspaceId }
+      : params.projectId
+        ? { projectId: params.projectId }
+        : null,
   )
   useEffect(() => {
     if (params.prompt) setDraft(NEW_DRAFT, params.prompt)
@@ -34,8 +42,10 @@ export default function NewConversation() {
   // the row over the composer changes it. Once the list was asked for, it stays.
   const [listing, setListing] = useState(false)
   const recent = useApp((s) =>
-    Object.values(s.workspaces)
-      .reduce<string | undefined>((best, w) => (!best || w.activityAt > s.workspaces[best].activityAt ? w.id : best), undefined),
+    Object.values(s.workspaces).reduce<string | undefined>(
+      (best, w) => (!best || w.activityAt > s.workspaces[best].activityAt ? w.id : best),
+      undefined,
+    ),
   )
   useEffect(() => {
     if (!place && !listing && !params.path && recent) setPlace({ workspaceId: recent })
@@ -48,7 +58,11 @@ export default function NewConversation() {
   const c = useColors()
   // The bar in the colour of what is under it: the list's grouped backdrop, or the draft's plain one.
   const choosing = !(workspace || project) && !(place && !loaded)
-  const title = <Stack.Screen options={{ title: t('New conversation'), headerStyle: { backgroundColor: choosing ? c.grouped : c.background } }} />
+  const title = (
+    <Stack.Screen
+      options={{ title: t('New conversation'), headerStyle: { backgroundColor: choosing ? c.grouped : c.background } }}
+    />
+  )
   // Not here yet: the lists are on their way.
   if (place && !workspace && !project && !loaded) {
     return (

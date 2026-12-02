@@ -19,14 +19,22 @@ export function NoticeBar({ top = 40 }: { top?: number }) {
         data-testid="notice"
         className="pointer-events-auto flex max-w-[420px] min-w-[240px] items-center gap-2 rounded-lg border bg-popover py-2 pr-1 pl-3 shadow-lg animate-in fade-in-0 slide-in-from-top-1"
       >
-        <Info className={cn('size-[15px] shrink-0', notice.tone === 'error' ? 'text-destructive' : 'text-muted-foreground')} />
+        <Info
+          className={cn('size-[15px] shrink-0', notice.tone === 'error' ? 'text-destructive' : 'text-muted-foreground')}
+        />
         <span className="line-clamp-2 min-w-0 flex-1 text-[12px] text-foreground">{tn(notice.message)}</span>
         {notice.action && (
           <Button variant="outline" size="xs" className="h-7 px-2.5 text-[12px]" onClick={runNoticeAction}>
             {t(notice.action.label)}
           </Button>
         )}
-        <Button variant="ghost" size="icon-sm" aria-label={t('Close')} className="text-muted-foreground" onClick={() => dismissNotice()}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('Close')}
+          className="text-muted-foreground"
+          onClick={() => dismissNotice()}
+        >
           <X className="size-3.5" />
         </Button>
       </div>

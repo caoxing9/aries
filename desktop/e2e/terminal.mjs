@@ -62,7 +62,10 @@ try {
   // The shell starts without zsh's first-run questions.
   writeFileSync(join(t.home, '.zshrc'), 'PS1="%1~ %# "\n')
   mkdirSync(join(proj, 'src'), { recursive: true })
-  writeFileSync(join(proj, 'src', 'hello.ts'), 'export function hello(name: string): string {\n  // A greeting\n  return `Hello, ${name}!`\n}\n')
+  writeFileSync(
+    join(proj, 'src', 'hello.ts'),
+    'export function hello(name: string): string {\n  // A greeting\n  return `Hello, ${name}!`\n}\n',
+  )
   writeFileSync(join(proj, 'notes-中文.md'), '# 笔记\n\nUTF-8 text: café, 日本語\n')
   const logo = png()
   writeFileSync(join(proj, 'logo.png'), logo)
@@ -78,7 +81,10 @@ try {
   const readRow = page.getByRole('link', { name: 'README.md' }).first()
   await page.getByText('What is here').waitFor({ timeout: 60_000 })
   // The turn's work is one line once done: opened, its Read row.
-  await page.getByRole('button', { name: /read 1 file/i }).first().click()
+  await page
+    .getByRole('button', { name: /read 1 file/i })
+    .first()
+    .click()
   await readRow.waitFor({ timeout: 60_000 })
   step('workspace with a Read tool row')
 
@@ -113,7 +119,9 @@ try {
   await page.keyboard.type("printf '\\ue0a0 main\\n'")
   await page.keyboard.press('Enter')
   await waitFor('the icon', async () => /\ue0a0 main/.test(await screenText()))
-  const faces = await page.evaluate(async () => (await document.fonts.load('13px "Symbols Nerd Font Mono"', '\ue0a0')).length)
+  const faces = await page.evaluate(
+    async () => (await document.fonts.load('13px "Symbols Nerd Font Mono"', '\ue0a0')).length,
+  )
   if (!faces) throw new Error('the bundled Nerd Font symbols did not load')
   step('a Nerd Font icon has its glyph')
   await t.shot('terminal-1b-nerd-font')
@@ -176,10 +184,12 @@ try {
   await page.keyboard.press('Meta+S')
   await page.getByText(/changed on disk since you opened it/).waitFor()
   await t.shot('files-3-conflict')
-  if (readFileSync(join(proj, 'src', 'hello.ts'), 'utf8') !== '// changed elsewhere\n') throw new Error('a conflicting save went through')
+  if (readFileSync(join(proj, 'src', 'hello.ts'), 'utf8') !== '// changed elsewhere\n')
+    throw new Error('a conflicting save went through')
   await page.getByRole('button', { name: 'Overwrite' }).click()
   await page.getByText(/changed on disk since you opened it/).waitFor({ state: 'detached' })
-  if (!readFileSync(join(proj, 'src', 'hello.ts'), 'utf8').includes('// mine')) throw new Error('overwrite did not save')
+  if (!readFileSync(join(proj, 'src', 'hello.ts'), 'utf8').includes('// mine'))
+    throw new Error('overwrite did not save')
   step('a save after a change on disk was refused; Overwrite wrote it')
 
   // A UTF-8 file with a non-ASCII name.

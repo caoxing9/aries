@@ -32,7 +32,11 @@ function sessionFor(host: Host): Session {
   // Pings every 10 s; 25 s of silence is a dead link (a relay that lost it, sleep).
   const client = new ServiceClient(opener(host), { pingMs: 10_000, deadMs: 25_000, maxRetryMs: 30_000 })
   // What was seen last time, shown until the computer answers.
-  const s = createSession(client, { notify, watching: (agentId) => foreground && useActive.getState().onScreen === agentId }, readCache(host.id))
+  const s = createSession(
+    client,
+    { notify, watching: (agentId) => foreground && useActive.getState().onScreen === agentId },
+    readCache(host.id),
+  )
   // Kept as it changes, a few seconds after it settles.
   let timer: ReturnType<typeof setTimeout> | undefined
   s.store.subscribe(() => {
@@ -55,7 +59,12 @@ export function startApp(): void {
   setGithubTransport(async (op, key) => {
     const s = useActive.getState().session
     if (!s) throw new Error('Not connected')
-    const reply = await s.client.ask({ type: 'aries_github_request', key, request: op }, 'aries_github', (r) => r.key === key, 150_000)
+    const reply = await s.client.ask(
+      { type: 'aries_github_request', key, request: op },
+      'aries_github',
+      (r) => r.key === key,
+      150_000,
+    )
     if (reply.ok !== true) throw new Error(typeof reply.error === 'string' ? reply.error : 'GitHub did not answer')
     return (reply.data ?? {}) as Record<string, unknown>
   })
@@ -74,7 +83,11 @@ export function startApp(): void {
   }
   use(useHosts.getState().current)
   useHosts.subscribe((s, before) => {
-    if (s.current !== before.current || s.hosts.find((h) => h.id === s.current)?.url !== before.hosts.find((h) => h.id === before.current)?.url) use(s.current)
+    if (
+      s.current !== before.current ||
+      s.hosts.find((h) => h.id === s.current)?.url !== before.hosts.find((h) => h.id === before.current)?.url
+    )
+      use(s.current)
   })
   // Back in front, or on another network: the connection checks itself.
   AppState.addEventListener('change', (state) => {
@@ -90,7 +103,12 @@ export function startApp(): void {
 }
 
 const EMPTY: SessionState = emptySession()
-const emptyStore = { getState: () => EMPTY, getInitialState: () => EMPTY, subscribe: () => () => {}, setState: () => {} }
+const emptyStore = {
+  getState: () => EMPTY,
+  getInitialState: () => EMPTY,
+  subscribe: () => () => {},
+  setState: () => {},
+}
 
 /** Reads the session's state; an empty one while no host is in use. */
 export function useApp<T>(selector: (s: SessionState) => T): T {

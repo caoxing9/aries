@@ -79,7 +79,8 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
 
   if (!workspace) return null
   // The open conversation's name, as its row in the sidebar has it; the workspace's while none is open (or a file or diff shows).
-  const title = !drafting && agent && !pane ? conversationTitle(agent) : workspace.name || workspace.branch || workspace.projectName
+  const title =
+    !drafting && agent && !pane ? conversationTitle(agent) : workspace.name || workspace.branch || workspace.projectName
 
   return (
     <div className="flex h-full min-w-0 flex-col" data-testid="workspace">
@@ -117,7 +118,12 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                 </header>
                 <div className="flex min-h-0 flex-1 flex-col">
                   {hasTabs && <TabStrip workspace={workspace} agentId={agentId} drafting={drafting} />}
-                  {pane ?? (drafting || !agent ? <DraftAgentView workspaceId={workspaceId} /> : <AgentView key={agent.id} agent={agent} />)}
+                  {pane ??
+                    (drafting || !agent ? (
+                      <DraftAgentView workspaceId={workspaceId} />
+                    ) : (
+                      <AgentView key={agent.id} agent={agent} />
+                    ))}
                 </div>
               </div>
             </ResizablePanel>

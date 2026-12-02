@@ -77,7 +77,17 @@ export function openFound(f: Found): void {
   else openAgent(f.id)
 }
 
-export function FoundRow({ item, active, onClick, onHover }: { item: Found; active: boolean; onClick: () => void; onHover?: () => void }) {
+export function FoundRow({
+  item,
+  active,
+  onClick,
+  onHover,
+}: {
+  item: Found
+  active: boolean
+  onClick: () => void
+  onHover?: () => void
+}) {
   return (
     <button
       type="button"
@@ -90,7 +100,12 @@ export function FoundRow({ item, active, onClick, onHover }: { item: Found; acti
     >
       <span className="relative flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-3.5">
         {item.kind === 'workspace' ? <SquareStack /> : <MessageSquare />}
-        {item.status && <StatusDot status={item.status} className="absolute -right-0.5 -bottom-0.5 size-[7px] ring-2 ring-background" />}
+        {item.status && (
+          <StatusDot
+            status={item.status}
+            className="absolute -right-0.5 -bottom-0.5 size-[7px] ring-2 ring-background"
+          />
+        )}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-foreground">{item.title}</span>
@@ -130,7 +145,12 @@ function SearchPage() {
           const index = found.indexOf(item)
           return (
             <div key={`${item.kind}:${item.id}`} data-index={index}>
-              <FoundRow item={item} active={index === active} onClick={() => pick(item)} onHover={() => setActive(index)} />
+              <FoundRow
+                item={item}
+                active={index === active}
+                onClick={() => pick(item)}
+                onHover={() => setActive(index)}
+              />
             </div>
           )
         })}
@@ -159,7 +179,11 @@ function SearchPage() {
         ) : found.length === 0 ? (
           <Empty icon={<SearchIcon />} title={tf('No results for “{}”', query.trim())}>
             {t('Archived conversations are in')}{' '}
-            <button type="button" className="text-foreground underline underline-offset-2" onClick={() => showPage('history')}>
+            <button
+              type="button"
+              className="text-foreground underline underline-offset-2"
+              onClick={() => showPage('history')}
+            >
               {t('History')}
             </button>
           </Empty>
@@ -176,5 +200,11 @@ function SearchPage() {
 
 registerPage({ id: 'search', label: 'Search', icon: <SearchIcon />, component: SearchPage, sidebarOrder: 10 })
 registerCommands([
-  { id: 'page.search', label: 'Search', group: 'Go to', keywords: ['find', 'workspaces', 'conversations'], run: () => showPage('search') },
+  {
+    id: 'page.search',
+    label: 'Search',
+    group: 'Go to',
+    keywords: ['find', 'workspaces', 'conversations'],
+    run: () => showPage('search'),
+  },
 ])

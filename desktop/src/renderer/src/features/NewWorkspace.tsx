@@ -9,7 +9,17 @@
 
 import { openImportProjects } from './pages/dialogStore'
 import { openAddProject } from './pages/store'
-import { Check, ChevronDown, Download, Folder, FolderOpen, FolderPlus, GitBranch, Laptop, SquareTerminal } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  Download,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  Laptop,
+  SquareTerminal,
+} from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -28,7 +38,16 @@ import { plural, t, tf } from '@/i18n'
 import { type Project, projectOf } from '@aries/core/model'
 import { groups } from '@aries/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
-import { client, createWorkspace, failed, type NewAgentChoice, rememberChoice, setDraft, showPage, useApp } from '@/store/app'
+import {
+  client,
+  createWorkspace,
+  failed,
+  type NewAgentChoice,
+  rememberChoice,
+  setDraft,
+  showPage,
+  useApp,
+} from '@/store/app'
 import { useLayout } from '@/store/layout'
 import { Composer, ComposerHint } from './agent/Composer'
 import { DraftPickers, initialChoice } from './agent/pickers'
@@ -141,7 +160,13 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     setBusy(true)
     setError(null)
     rememberChoice(choice)
-    const ok = await createWorkspace({ ...choice, ...first, project: chosen, worktree: asWorktree, baseBranch: asWorktree ? from : undefined })
+    const ok = await createWorkspace({
+      ...choice,
+      ...first,
+      project: chosen,
+      worktree: asWorktree,
+      baseBranch: asWorktree ? from : undefined,
+    })
     setBusy(false)
     if (ok) {
       setDraft('new', '')
@@ -214,7 +239,12 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
         <Tooltip>
           <TooltipTrigger asChild>
             <label className={cn(CHIP, 'shrink-0 cursor-default whitespace-nowrap')}>
-              <Checkbox checked={worktree} onCheckedChange={(on) => setWorktree(on === true)} aria-label={t('Worktree')} className="size-3.5" />
+              <Checkbox
+                checked={worktree}
+                onCheckedChange={(on) => setWorktree(on === true)}
+                aria-label={t('Worktree')}
+                className="size-3.5"
+              />
               <span className="truncate">{worktree && from ? tf('Worktree from {}', from) : t('Worktree')}</span>
             </label>
           </TooltipTrigger>
@@ -234,13 +264,29 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
         <h1 className="sr-only">{t('What should we work on?')}</h1>
         <div className="w-full max-w-[360px] overflow-hidden rounded-xl border bg-card" data-testid="start-projects">
           {list.length === 0 ? (
-            <StartRow icon={<FolderPlus />} label={t('Choose folder…')} onClick={() => void chooseFolder().then((p) => p && pick(p.id))} />
+            <StartRow
+              icon={<FolderPlus />}
+              label={t('Choose folder…')}
+              onClick={() => void chooseFolder().then((p) => p && pick(p.id))}
+            />
           ) : (
             <>
               {[...(chosen ? [chosen] : []), ...list.filter((p) => p.id !== chosen?.id).slice(0, 3)].map((p) => (
-                <StartRow key={p.id} icon={<Folder />} label={p.name} title={tildify(p.rootPath)} checked={p.id === chosen?.id} onClick={() => pick(p.id)} />
+                <StartRow
+                  key={p.id}
+                  icon={<Folder />}
+                  label={p.name}
+                  title={tildify(p.rootPath)}
+                  checked={p.id === chosen?.id}
+                  onClick={() => pick(p.id)}
+                />
               ))}
-              <StartRow icon={<FolderOpen />} label={t('Choose folder…')} muted onClick={() => void chooseFolder().then((p) => p && pick(p.id))} />
+              <StartRow
+                icon={<FolderOpen />}
+                label={t('Choose folder…')}
+                muted
+                onClick={() => void chooseFolder().then((p) => p && pick(p.id))}
+              />
             </>
           )}
         </div>
@@ -301,7 +347,17 @@ function useMainBranch(cwd?: string): string | undefined {
  * starts from, the main branch unless another is picked, ticked; the main
  * branch first; searched as typed.
  */
-function BranchMenu({ cwd, base, main, onPick }: { cwd: string; base?: string; main?: string; onPick: (branch: string) => void }) {
+function BranchMenu({
+  cwd,
+  base,
+  main,
+  onPick,
+}: {
+  cwd: string
+  base?: string
+  main?: string
+  onPick: (branch: string) => void
+}) {
   const current = useReview((s) => s.status[cwd]?.branch)
   const [query, setQuery] = useState('')
   const [branches, setBranches] = useState<string[] | null>(null)
@@ -475,7 +531,9 @@ function ImportCard() {
       data-testid="start-import"
     >
       <SquareTerminal className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate">{count >= 200 ? t('Import sessions') : plural(count, 'Import {} session', 'Import {} sessions')}</span>
+      <span className="min-w-0 flex-1 truncate">
+        {count >= 200 ? t('Import sessions') : plural(count, 'Import {} session', 'Import {} sessions')}
+      </span>
     </button>
   )
 }

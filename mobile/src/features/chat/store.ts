@@ -117,7 +117,8 @@ function patchAttachments(key: string, patch: (list: Attachment[]) => Attachment
   set((s) => ({ attachments: { ...s.attachments, [key]: patch(s.attachments[key] ?? []) } }))
 }
 
-export const removeAttachment = (key: string, id: string) => patchAttachments(key, (list) => list.filter((a) => a.id !== id))
+export const removeAttachment = (key: string, id: string) =>
+  patchAttachments(key, (list) => list.filter((a) => a.id !== id))
 export const clearAttachments = (key: string) => set((s) => ({ attachments: { ...s.attachments, [key]: [] } }))
 
 // ---------------------------------------------------------------------------
@@ -136,9 +137,12 @@ export const attachmentChip = (id: string) => `a:${id}`
 /** A chip's key: an `@` path's. */
 export const mentionChip = (path: string, dir: boolean) => `m:${dir ? 'd' : 'f'}:${path}`
 /** What a chip's key says. */
-export function chipOf(key: string): { kind: 'attachment'; id: string } | { kind: 'mention'; path: string; dir: boolean } | null {
+export function chipOf(
+  key: string,
+): { kind: 'attachment'; id: string } | { kind: 'mention'; path: string; dir: boolean } | null {
   if (key.startsWith('a:')) return { kind: 'attachment', id: key.slice(2) }
-  if (key.startsWith('m:d:') || key.startsWith('m:f:')) return { kind: 'mention', path: key.slice(4), dir: key[2] === 'd' }
+  if (key.startsWith('m:d:') || key.startsWith('m:f:'))
+    return { kind: 'mention', path: key.slice(4), dir: key[2] === 'd' }
   return null
 }
 
@@ -273,7 +277,19 @@ export function chipsFromNames(text: string, list: { id: string; name: string }[
 /** A picture picked or taken (base64, as the service takes it): its chip where the caret is. */
 export function addImage(key: string, image: { name: string; mime: string; data: string; uri: string }): void {
   const id = uuid()
-  patchAttachments(key, (list) => [...list, { id, kind: 'image', ...image, name: readableName(image.name, 'image', attachmentsOf(key).map((a) => a.name)) }])
+  patchAttachments(key, (list) => [
+    ...list,
+    {
+      id,
+      kind: 'image',
+      ...image,
+      name: readableName(
+        image.name,
+        'image',
+        attachmentsOf(key).map((a) => a.name),
+      ),
+    },
+  ])
   insertChips(key, [attachmentChip(id)])
 }
 
@@ -282,7 +298,11 @@ const uploads = new Map<string, (result: { file?: Json; error?: string }) => voi
 /** A file picked: uploaded to the service (the request, then its bytes in binary frames under its id). */
 export async function addFile(key: string, file: { name: string; mime: string; bytes: Uint8Array }): Promise<void> {
   const id = uuid()
-  const name = readableName(file.name, 'file', attachmentsOf(key).map((a) => a.name))
+  const name = readableName(
+    file.name,
+    'file',
+    attachmentsOf(key).map((a) => a.name),
+  )
   const mark = (patch: Partial<Extract<Attachment, { kind: 'file' }>>) => {
     const was = kept.get(id)
     if (was?.kind === 'file') kept.set(id, { ...was, ...patch })
@@ -292,7 +312,10 @@ export async function addFile(key: string, file: { name: string; mime: string; b
     notify(tf('“{}” is too large to attach', name), 'error')
     return
   }
-  patchAttachments(key, (list) => [...list, { id, kind: 'file', name, mime: file.mime, size: file.bytes.length, status: 'uploading' }])
+  patchAttachments(key, (list) => [
+    ...list,
+    { id, kind: 'file', name, mime: file.mime, size: file.bytes.length, status: 'uploading' },
+  ])
   insertChips(key, [attachmentChip(id)])
   const client = session?.client
   if (!client || client.state.status !== 'open') {
@@ -306,12 +329,19 @@ export async function addFile(key: string, file: { name: string; mime: string; b
     setTimeout(() => {
       if (uploads.delete(id)) resolve({ error: 'The upload timed out' })
     }, 120_000)
-    client.send('file.upload.request', { requestId: id, fileName: name, mimeType: file.mime, size: file.bytes.length, modifiedAt })
+    client.send('file.upload.request', {
+      requestId: id,
+      fileName: name,
+      mimeType: file.mime,
+      size: file.bytes.length,
+      modifiedAt,
+    })
     for (const frame of fileFrames(id, name, file.mime, modifiedAt, file.bytes)) client.sendBinary(frame)
   })
   if (!attachmentsOf(key).some((a) => a.id === id)) {
     const was = kept.get(id)
-    if (was?.kind === 'file') kept.set(id, { ...was, ...(result.file ? { status: 'ready', file: result.file } : { status: 'failed' }) })
+    if (was?.kind === 'file')
+      kept.set(id, { ...was, ...(result.file ? { status: 'ready', file: result.file } : { status: 'failed' }) })
     return
   }
   if (result.file) mark({ status: 'ready', file: result.file })
@@ -321,7 +351,8 @@ export async function addFile(key: string, file: { name: string; mime: string; b
   }
 }
 
-export const uploading = (key: string): boolean => attachmentsOf(key).some((a) => a.kind === 'file' && a.status === 'uploading')
+export const uploading = (key: string): boolean =>
+  attachmentsOf(key).some((a) => a.kind === 'file' && a.status === 'uploading')
 
 /** What a draft has to send: words, or something attached. */
 export const hasContent = (key: string): boolean => !!messageOf(key).trim() || attachmentsOf(key).length > 0
@@ -333,19 +364,30 @@ function payloadOf(list: Attachment[]): { images: ImageInput[]; attachments: Jso
   }
 }
 
-const imagesJson = (images: ImageInput[]): Json[] => images.map((i) => ({ data: i.data, mimeType: i.mime, name: bracketName(i.name) }))
+const imagesJson = (images: ImageInput[]): Json[] =>
+  images.map((i) => ({ data: i.data, mimeType: i.mime, name: bracketName(i.name) }))
 
 // ---------------------------------------------------------------------------
 // Sending
 
 /** Sends to a conversation now, carrying what it carries. */
-export function deliver(agentId: string, text: string, images: ImageInput[], attachments: Json[], behavior?: 'steer' | 'interrupt'): Promise<boolean> {
+export function deliver(
+  agentId: string,
+  text: string,
+  images: ImageInput[],
+  attachments: Json[],
+  behavior?: 'steer' | 'interrupt',
+): Promise<boolean> {
   const messageId = uuid()
   // The service keeps the words alone: the bubble's pictures are kept here.
   keepPictures(messageId, images)
   return (
-    session?.sendMessage(agentId, textToSend(text, images), { messageId, images: imagesJson(images), attachments, activeTurnBehavior: behavior }) ??
-    Promise.resolve(false)
+    session?.sendMessage(agentId, textToSend(text, images), {
+      messageId,
+      images: imagesJson(images),
+      attachments,
+      activeTurnBehavior: behavior,
+    }) ?? Promise.resolve(false)
   )
 }
 
@@ -371,10 +413,18 @@ export function sendFromComposer(agent: Agent): boolean {
   const running = isRunning(agent)
   // One waiting on a permission would never end its turn: it is not queued.
   if (running && behavior === 'queue' && agent.pending.length === 0) {
-    set((s) => ({ queues: { ...s.queues, [key]: enqueue(s.queues[key], { id: uuid(), text: text.trim(), images, attachments }) } }))
+    set((s) => ({
+      queues: { ...s.queues, [key]: enqueue(s.queues[key], { id: uuid(), text: text.trim(), images, attachments }) },
+    }))
     return true
   }
-  void deliver(agent.id, text, images, attachments, running ? (behavior === 'steer' ? 'steer' : 'interrupt') : undefined)
+  void deliver(
+    agent.id,
+    text,
+    images,
+    attachments,
+    running ? (behavior === 'steer' ? 'steer' : 'interrupt') : undefined,
+  )
   return true
 }
 
@@ -383,7 +433,10 @@ export function sendFromComposer(agent: Agent): boolean {
  * conversation, waiting under `contextKey`); null while a file uploads or
  * with nothing to send.
  */
-export function firstMessage(key: string, contextKey?: string): { prompt: string; images: Json[]; attachments: Json[] } | null {
+export function firstMessage(
+  key: string,
+  contextKey?: string,
+): { prompt: string; images: Json[]; attachments: Json[] } | null {
   const text = messageOf(key)
   const list = [...(contextKey ? attachmentsOf(contextKey).filter((a) => !chipped(a)) : []), ...attachmentsOf(key)]
   if (!text.trim() && list.length === 0) return null
@@ -392,7 +445,9 @@ export function firstMessage(key: string, contextKey?: string): { prompt: string
     return null
   }
   const { images, attachments } = payloadOf(list)
-  const prompt = textToSend(text, images) || (attachments.length ? 'Read the attached file first, then wait for what I ask next.' : '')
+  const prompt =
+    textToSend(text, images) ||
+    (attachments.length ? 'Read the attached file first, then wait for what I ask next.' : '')
   return { prompt, images: imagesJson(images), attachments }
 }
 
@@ -407,7 +462,14 @@ export function editQueued(agentId: string, id: string): string | undefined {
   if (!item) return undefined
   removeFromQueue(agentId, id)
   const back: Attachment[] = [
-    ...item.images.map((i) => ({ id: uuid(), kind: 'image' as const, name: i.name, mime: i.mime, data: i.data, uri: `data:${i.mime};base64,${i.data}` })),
+    ...item.images.map((i) => ({
+      id: uuid(),
+      kind: 'image' as const,
+      name: i.name,
+      mime: i.mime,
+      data: i.data,
+      uri: `data:${i.mime};base64,${i.data}`,
+    })),
     ...item.attachments.map((f) => ({
       id: uuid(),
       kind: 'file' as const,
@@ -519,7 +581,16 @@ export async function fork(agent: Agent): Promise<string | null> {
     const key = `new:${agent.workspaceId}`
     patchAttachments(key, (list) => [
       ...list.filter((a) => !(a.kind === 'file' && a.context)),
-      { id: uuid(), kind: 'file', name: agent.title, mime: 'text/markdown', size: Number((file as Json).size ?? 0), status: 'ready', file: file as Json, context: true },
+      {
+        id: uuid(),
+        kind: 'file',
+        name: agent.title,
+        mime: 'text/markdown',
+        size: Number((file as Json).size ?? 0),
+        status: 'ready',
+        file: file as Json,
+        context: true,
+      },
     ])
     return key
   } catch (error) {
@@ -535,7 +606,10 @@ export function loadAgentWork(agentId: string): void {
   session?.client
     .request('agent.provider_subagents.list.request', { parentAgentId: agentId })
     .then((p) => {
-      const list = uniqueBy(Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [], (s) => s.id)
+      const list = uniqueBy(
+        Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [],
+        (s) => s.id,
+      )
       set((s) => ({ subagents: { ...s.subagents, [agentId]: list } }))
     })
     .catch(() => {})
@@ -553,15 +627,32 @@ export function stopBackground(agentId: string, itemId: string, stopToken: strin
 }
 
 export async function loadSubTimeline(parentId: string, id: string, quiet = false): Promise<void> {
-  if (!quiet) set((s) => ({ subTimelines: { ...s.subTimelines, [id]: { items: s.subTimelines[id]?.items ?? [], loading: true } } }))
+  if (!quiet)
+    set((s) => ({
+      subTimelines: { ...s.subTimelines, [id]: { items: s.subTimelines[id]?.items ?? [], loading: true } },
+    }))
   try {
-    const p = (await session?.client.request('agent.provider_subagents.timeline.get.request', { parentAgentId: parentId, subagentId: id, direction: 'tail', limit: 300 })) ?? {}
+    const p =
+      (await session?.client.request('agent.provider_subagents.timeline.get.request', {
+        parentAgentId: parentId,
+        subagentId: id,
+        direction: 'tail',
+        limit: 300,
+      })) ?? {}
     const rows = (Array.isArray(p.rows) ? p.rows : Array.isArray(p.entries) ? p.entries : []) as Json[]
     let items = settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i))
-    items = items.reduce<Item[]>((out, item) => (item.kind === 'assistant' || item.kind === 'reasoning' ? applyLive(out, item) : [...out, item]), [])
+    items = items.reduce<Item[]>(
+      (out, item) => (item.kind === 'assistant' || item.kind === 'reasoning' ? applyLive(out, item) : [...out, item]),
+      [],
+    )
     set((s) => ({ subTimelines: { ...s.subTimelines, [id]: { items, loading: false } } }))
   } catch (error) {
-    set((s) => ({ subTimelines: { ...s.subTimelines, [id]: { items: s.subTimelines[id]?.items ?? [], loading: false, error: (error as Error).message } } }))
+    set((s) => ({
+      subTimelines: {
+        ...s.subTimelines,
+        [id]: { items: s.subTimelines[id]?.items ?? [], loading: false, error: (error as Error).message },
+      },
+    }))
   }
 }
 
@@ -579,7 +670,9 @@ export function bindSession(next: Session | null): void {
     if (!done) return
     uploads.delete(id)
     const file = payload.file
-    done(file && typeof file === 'object' ? { file: file as Json } : { error: String(payload.error ?? 'Upload failed') })
+    done(
+      file && typeof file === 'object' ? { file: file as Json } : { error: String(payload.error ?? 'Upload failed') },
+    )
   })
   next.onServiceEvent('rpc_error', (payload) => {
     const id = typeof payload.requestId === 'string' ? payload.requestId : ''
@@ -616,7 +709,9 @@ export async function archiveWithUndo(agentId: string): Promise<boolean> {
     notify('Archived', 'info', {
       label: 'Undo',
       run: () =>
-        void s.client.request('refresh_agent_request', { agentId, restore: true }).catch((error: unknown) => failed('Could not restore the conversation')(error)),
+        void s.client
+          .request('refresh_agent_request', { agentId, restore: true })
+          .catch((error: unknown) => failed('Could not restore the conversation')(error)),
     })
   return ok
 }

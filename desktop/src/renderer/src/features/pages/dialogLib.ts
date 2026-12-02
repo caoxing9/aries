@@ -5,7 +5,10 @@ import { isZh } from '@/i18n'
 import type { ImportProject } from './records'
 
 /** By repository (every clone and worktree of one origin together), and the folders that are none. */
-export function importGroups(projects: ImportProject[]): { groups: [string, ImportProject[]][]; other: ImportProject[] } {
+export function importGroups(projects: ImportProject[]): {
+  groups: [string, ImportProject[]][]
+  other: ImportProject[]
+} {
   const groups: [string, string, ImportProject[]][] = []
   const other: ImportProject[] = []
   for (const p of projects) {
@@ -40,4 +43,3 @@ export function agoLong(iso: string, now = Date.now()): string {
             : [Math.floor(n / (86_400 * 365)), 'year', '年']
   return zh ? `${count} ${cn}前` : `${count} ${en}${count === 1 ? '' : 's'} ago`
 }
-

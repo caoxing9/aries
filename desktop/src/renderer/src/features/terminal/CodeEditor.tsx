@@ -40,7 +40,12 @@ const theme = EditorView.theme({
   '.cm-scroller': { fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', lineHeight: '1.6' },
   '.cm-content': { padding: '8px 0', caretColor: 'var(--primary)' },
   '.cm-line': { padding: '0 16px 0 6px' },
-  '.cm-gutters': { backgroundColor: 'var(--background)', color: 'var(--code-gutter)', border: 'none', paddingLeft: '8px' },
+  '.cm-gutters': {
+    backgroundColor: 'var(--background)',
+    color: 'var(--code-gutter)',
+    border: 'none',
+    paddingLeft: '8px',
+  },
   '.cm-lineNumbers .cm-gutterElement': { minWidth: '28px', padding: '0 4px 0 0' },
   '.cm-activeLine': { backgroundColor: 'var(--code-active-line)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--muted-foreground)' },
@@ -49,20 +54,34 @@ const theme = EditorView.theme({
     { backgroundColor: 'var(--code-selection)' },
   '.cm-selectionMatch': { backgroundColor: 'var(--code-match)' },
   '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--code-match)', outline: 'none' },
-  '.cm-foldPlaceholder': { backgroundColor: 'var(--muted)', border: 'none', color: 'var(--muted-foreground)', padding: '0 6px', borderRadius: '4px' },
+  '.cm-foldPlaceholder': {
+    backgroundColor: 'var(--muted)',
+    border: 'none',
+    color: 'var(--muted-foreground)',
+    padding: '0 6px',
+    borderRadius: '4px',
+  },
   '.cm-foldGutter .cm-gutterElement': { color: 'var(--code-gutter)', padding: '0 2px' },
   '.cm-searchMatch': { backgroundColor: 'var(--code-search)', borderRadius: '2px' },
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--code-search-current)' },
   '.cm-panels': { backgroundColor: 'var(--card)', color: 'var(--foreground)' },
   '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--border)' },
   '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
-  '.cm-tooltip': { backgroundColor: 'var(--popover)', border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden' },
+  '.cm-tooltip': {
+    backgroundColor: 'var(--popover)',
+    border: '1px solid var(--border)',
+    borderRadius: '8px',
+    overflow: 'hidden',
+  },
   '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--accent)', color: 'var(--foreground)' },
 })
 
 // GitHub's colours, as the conversation's code blocks have them (Shiki's github themes).
 const highlight = HighlightStyle.define([
-  { tag: [t.keyword, t.operatorKeyword, t.modifier, t.controlKeyword, t.definitionKeyword, t.moduleKeyword], color: 'var(--code-keyword)' },
+  {
+    tag: [t.keyword, t.operatorKeyword, t.modifier, t.controlKeyword, t.definitionKeyword, t.moduleKeyword],
+    color: 'var(--code-keyword)',
+  },
   { tag: [t.string, t.special(t.string), t.regexp, t.character], color: 'var(--code-string)' },
   { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: 'var(--code-comment)', fontStyle: 'italic' },
   { tag: [t.number, t.bool, t.null, t.atom, t.constant(t.name), t.standard(t.name)], color: 'var(--code-constant)' },

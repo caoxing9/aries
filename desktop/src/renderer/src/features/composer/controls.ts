@@ -69,15 +69,26 @@ export function localModels(provider: string, local = useLocal.getState().models
 }
 
 /** The levels of `model`: the agent's own list's, else the service's. */
-export function thinkingOptions(provider: Provider | undefined, model: string | undefined, local = useLocal.getState().models): Opt[] {
+export function thinkingOptions(
+  provider: Provider | undefined,
+  model: string | undefined,
+  local = useLocal.getState().models,
+): Opt[] {
   const own = model ? localModels(provider?.id ?? '', local)?.find((m) => m.id === model) : undefined
   if (own?.thinking.length) return own.thinking.map(([id, label]) => ({ id, label, description: '' }))
-  const m = (model && provider?.models.find((x) => x.id === model)) || provider?.models.find((x) => x.isDefault) || provider?.models[0]
+  const m =
+    (model && provider?.models.find((x) => x.id === model)) ||
+    provider?.models.find((x) => x.isDefault) ||
+    provider?.models[0]
   return m?.thinking ?? []
 }
 
 /** The level an agent uses when none is picked. */
-export function defaultThinking(provider: Provider | undefined, model: string | undefined, local = useLocal.getState().models): string | undefined {
+export function defaultThinking(
+  provider: Provider | undefined,
+  model: string | undefined,
+  local = useLocal.getState().models,
+): string | undefined {
   if (!model) return undefined
   const own = localModels(provider?.id ?? '', local)?.find((m) => m.id === model)
   if (own?.defaultThinking) return own.defaultThinking
@@ -106,7 +117,17 @@ export function modelLabel(c: Controls, provider: Provider | undefined, local = 
 // Refused models
 
 /** The `provider/` prefixes of models a gateway serves from a subscription signed in to another client. */
-export const SUBSCRIPTION_PREFIXES = ['claude', 'codex', 'copilot', 'devin', 'grok', 'cursor', 'gemini', 'antigravity', 'qoder']
+export const SUBSCRIPTION_PREFIXES = [
+  'claude',
+  'codex',
+  'copilot',
+  'devin',
+  'grok',
+  'cursor',
+  'gemini',
+  'antigravity',
+  'qoder',
+]
 
 /** A Claude model through a subscription: not allowed (Anthropic counts it as another client's use). */
 export function forbiddenModel(id: string, label: string): boolean {
@@ -124,7 +145,9 @@ export function forbiddenModel(id: string, label: string): boolean {
 function refused(provider: Provider | undefined, model: string): boolean {
   const label = provider?.models.find((m) => m.id === model)?.label ?? ''
   if (!forbiddenModel(model, label)) return false
-  notify(t('Claude models run only in Claude Code, on your own Claude account: not through another client\'s subscription'))
+  notify(
+    t("Claude models run only in Claude Code, on your own Claude account: not through another client's subscription"),
+  )
   return true
 }
 
@@ -146,23 +169,41 @@ function patchAgent(agentId: string, patch: Partial<Agent>): void {
 
 const failed = (what: string) => (error: unknown) => notify(`${t(what)}: ${(error as Error).message}`, 'error')
 
-export function liveTarget(agent: Agent, provider: Provider | undefined, continueIn: (provider: string, model: string) => void): ControlTarget {
+export function liveTarget(
+  agent: Agent,
+  provider: Provider | undefined,
+  continueIn: (provider: string, model: string) => void,
+): ControlTarget {
   const modes = agent.modes.length ? agent.modes : (provider?.modes ?? [])
   return {
-    controls: { live: true, provider: agent.provider, model: agent.model, thinking: agent.thinkingId, mode: agent.modeId, modes, features: agent.features ?? [] },
+    controls: {
+      live: true,
+      provider: agent.provider,
+      model: agent.model,
+      thinking: agent.thinkingId,
+      mode: agent.modeId,
+      modes,
+      features: agent.features ?? [],
+    },
     setProvider: () => {},
     setModel: (model) => {
       if (refused(provider, model)) return
       patchAgent(agent.id, { model })
-      client.request('set_agent_model_request', { agentId: agent.id, modelId: model }).catch(failed('Could not change the model'))
+      client
+        .request('set_agent_model_request', { agentId: agent.id, modelId: model })
+        .catch(failed('Could not change the model'))
     },
     setThinking: (id) => {
       patchAgent(agent.id, { thinkingId: id })
-      client.request('set_agent_thinking_request', { agentId: agent.id, thinkingOptionId: id }).catch(failed('Could not change the thinking level'))
+      client
+        .request('set_agent_thinking_request', { agentId: agent.id, thinkingOptionId: id })
+        .catch(failed('Could not change the thinking level'))
     },
     setMode: (id) => {
       patchAgent(agent.id, { modeId: id })
-      client.request('set_agent_mode_request', { agentId: agent.id, modeId: id }).catch(failed('Could not change the mode'))
+      client
+        .request('set_agent_mode_request', { agentId: agent.id, modeId: id })
+        .catch(failed('Could not change the mode'))
     },
     setFeature: (id, value) => {
       patchAgent(agent.id, { features: (agent.features ?? []).map((f) => (f.id === id ? { ...f, value } : f)) })
@@ -181,7 +222,8 @@ export function liveTarget(agent: Agent, provider: Provider | undefined, continu
 export function choiceFor(provider: Provider | undefined): NewAgentChoice {
   if (!provider) return { provider: '' }
   const model =
-    provider.models.find((m) => m.isDefault && !forbiddenModel(m.id, m.label)) ?? provider.models.find((m) => !forbiddenModel(m.id, m.label))
+    provider.models.find((m) => m.isDefault && !forbiddenModel(m.id, m.label)) ??
+    provider.models.find((m) => !forbiddenModel(m.id, m.label))
   return {
     provider: provider.id,
     model: model?.id,
@@ -227,7 +269,9 @@ export function draftTarget(
   features: Feature[],
 ): ControlTarget {
   const provider = providers.find((p) => p.id === value.provider)
-  const shown = features.map((f) => (value.features && f.id in value.features ? { ...f, value: value.features[f.id] as boolean | string } : f))
+  const shown = features.map((f) =>
+    value.features && f.id in value.features ? { ...f, value: value.features[f.id] as boolean | string } : f,
+  )
   // `base` with `model`: the levels its agent's own list knows, else the service's.
   const withModel = (base: NewAgentChoice, model: string): NewAgentChoice | null => {
     const p = providers.find((x) => x.id === base.provider)
@@ -237,7 +281,15 @@ export function draftTarget(
     return { ...base, model, thinkingId: keep ? base.thinkingId : (defaultThinking(p, model) ?? levels[0]?.id) }
   }
   return {
-    controls: { live: false, provider: value.provider, model: value.model, thinking: value.thinkingId, mode: value.modeId, modes: provider?.modes ?? [], features: shown },
+    controls: {
+      live: false,
+      provider: value.provider,
+      model: value.model,
+      thinking: value.thinkingId,
+      mode: value.modeId,
+      modes: provider?.modes ?? [],
+      features: shown,
+    },
     // One change: a model set after the agent from this (stale) `value` would put the old agent back.
     setProvider: (id, model) => {
       const base = choiceFor(providers.find((p) => p.id === id))
@@ -260,4 +312,5 @@ export function fullAccess(id: string): boolean {
 }
 
 /** Whether a feature is the agent's speed (Claude's fast mode, Codex's service tier). */
-export const isSpeed = (id: string): boolean => ['fast_mode', 'fastMode', 'fast', 'service_tier', 'serviceTier'].includes(id)
+export const isSpeed = (id: string): boolean =>
+  ['fast_mode', 'fastMode', 'fast', 'service_tier', 'serviceTier'].includes(id)

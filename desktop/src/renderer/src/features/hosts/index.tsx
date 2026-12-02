@@ -11,7 +11,13 @@ import { PairingRequestDialog } from './dialogs'
 import { startHostsClient, useHosts } from './store'
 
 registerCommands([
-  { id: 'hosts.pair', label: 'Pair a device', group: 'Settings', keywords: ['qr', 'iphone', 'phone', 'pair'], run: () => showPage('settings', { tab: 'connections', pair: String(Date.now()) }) },
+  {
+    id: 'hosts.pair',
+    label: 'Pair a device',
+    group: 'Settings',
+    keywords: ['qr', 'iphone', 'phone', 'pair'],
+    run: () => showPage('settings', { tab: 'connections', pair: String(Date.now()) }),
+  },
 ])
 
 // Switching to each host from the palette, as the list of hosts changes.

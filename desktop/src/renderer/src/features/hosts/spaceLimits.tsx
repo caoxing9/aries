@@ -104,9 +104,7 @@ export function SpaceCapDialog({ home, name, onClose }: { home: string; name: st
               {t('Remove limit')}
             </Button>
           )}
-          <Button onClick={save}>
-            {t('Save')}
-          </Button>
+          <Button onClick={save}>{t('Save')}</Button>
         </div>
       </DialogContent>
     </Dialog>

@@ -10,13 +10,36 @@
 // a draft keeps its chips, caret and undo history while another
 // conversation is open.
 
-import { defaultKeymap, deleteToLineEnd, history, historyKeymap, insertNewline, invertedEffects } from '@codemirror/commands'
+import {
+  defaultKeymap,
+  deleteToLineEnd,
+  history,
+  historyKeymap,
+  insertNewline,
+  invertedEffects,
+} from '@codemirror/commands'
 import { Compartment, EditorSelection, type EditorState, type Extension, Prec } from '@codemirror/state'
-import { Decoration, type DecorationSet, EditorView, keymap, placeholder as placeholderExt, WidgetType } from '@codemirror/view'
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  keymap,
+  placeholder as placeholderExt,
+  WidgetType,
+} from '@codemirror/view'
 import { t } from '@/i18n'
 import { useApp } from '@/store/app'
 import { useConversation } from '../conversation/store'
-import { type ChipData, chipField, chipName, chipsOf, composerKey, CONVERSATION, createState, deletedChips } from './doc'
+import {
+  type ChipData,
+  chipField,
+  chipName,
+  chipsOf,
+  composerKey,
+  CONVERSATION,
+  createState,
+  deletedChips,
+} from './doc'
 
 /** What the composer on screen with a key answers to; the editor's keys call these. */
 export interface Handlers {
@@ -52,8 +75,10 @@ const of = (state: EditorState): Handlers | undefined => handlers.get(state.face
 
 const SVG: Record<string, string> = {
   file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-  image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
-  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  image:
+    '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  folder:
+    '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
 }
 
@@ -147,7 +172,9 @@ const chipDecorations = EditorView.decorations.compute([chipField, 'selection'],
   const key = state.facet(composerKey)
   return Decoration.set(
     chipsOf(state).map((c) =>
-      Decoration.replace({ widget: new ChipWidget(c.data, !sel.empty && sel.from <= c.from && sel.to >= c.to, key) }).range(c.from, c.to),
+      Decoration.replace({
+        widget: new ChipWidget(c.data, !sel.empty && sel.from <= c.from && sel.to >= c.to, key),
+      }).range(c.from, c.to),
     ),
   )
 })
@@ -275,7 +302,12 @@ const base: Extension = [
   atomic,
   theme,
   EditorView.lineWrapping,
-  EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', 'data-testid': 'composer' }),
+  EditorView.contentAttributes.of({
+    spellcheck: 'false',
+    autocorrect: 'off',
+    autocapitalize: 'off',
+    'data-testid': 'composer',
+  }),
   placeholderSlot.of([]),
   attributesSlot.of([]),
 ]
@@ -313,7 +345,11 @@ export const viewOf = (key: string): EditorView | undefined => views.get(key)
 export const stateOf = (key: string): EditorState | undefined => views.get(key)?.state ?? sessions.get(key)
 
 /** An edit to composer `key`, on screen or not (`spec` from its state now). */
-export function edit(key: string, spec: (state: EditorState) => Parameters<EditorView['dispatch']>[0] | null, text = ''): void {
+export function edit(
+  key: string,
+  spec: (state: EditorState) => Parameters<EditorView['dispatch']>[0] | null,
+  text = '',
+): void {
   const view = views.get(key)
   if (view) {
     const s = spec(view.state)
@@ -333,7 +369,15 @@ export function configure(view: EditorView, placeholder: string, label: string):
   view.dispatch({
     effects: [
       placeholderSlot.reconfigure(placeholder ? placeholderExt(placeholder) : []),
-      attributesSlot.reconfigure(EditorView.contentAttributes.of({ 'aria-label': label, placeholder, 'aria-placeholder': placeholder, role: 'textbox', 'aria-multiline': 'true' })),
+      attributesSlot.reconfigure(
+        EditorView.contentAttributes.of({
+          'aria-label': label,
+          placeholder,
+          'aria-placeholder': placeholder,
+          role: 'textbox',
+          'aria-multiline': 'true',
+        }),
+      ),
     ],
   })
 }

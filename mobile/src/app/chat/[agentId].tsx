@@ -41,23 +41,49 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
             run: () =>
               choose(
                 undefined,
-                others.map((a) => ({ label: conversationTitle(a), run: () => router.replace({ pathname: '/chat/[agentId]', params: { agentId: a.id } }) })),
+                others.map((a) => ({
+                  label: conversationTitle(a),
+                  run: () => router.replace({ pathname: '/chat/[agentId]', params: { agentId: a.id } }),
+                })),
               ),
           },
         ]
       : []),
-    ...(agent.workspaceId ? [{ label: t('Browse files'), run: () => router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }) }] : []),
-    ...(agent.workspaceId ? [{ label: t('New conversation here'), run: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }) }] : []),
+    ...(agent.workspaceId
+      ? [
+          {
+            label: t('Browse files'),
+            run: () =>
+              router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }),
+          },
+        ]
+      : []),
+    ...(agent.workspaceId
+      ? [
+          {
+            label: t('New conversation here'),
+            run: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }),
+          },
+        ]
+      : []),
     {
       label: t('Fork into new agent'),
       run: () =>
         void fork(agent).then((key) => {
-          if (key && agent.workspaceId) router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+          if (key && agent.workspaceId)
+            router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
         }),
     },
     {
       label: t('Rename'),
-      run: () => Alert.prompt(t('Rename'), undefined, (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()), 'plain-text', conversationTitle(agent)),
+      run: () =>
+        Alert.prompt(
+          t('Rename'),
+          undefined,
+          (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()),
+          'plain-text',
+          conversationTitle(agent),
+        ),
     },
     { label: agent.pinned ? t('Unpin') : t('Pin'), run: () => s?.pinAgent(agent.id, !agent.pinned) },
     ...(subs.length
@@ -67,7 +93,10 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
             run: () =>
               choose(
                 t('Sub-agents'),
-                sortSubagents(subs).map((s) => ({ label: s.title || s.subtitle || s.id, run: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: s.id } }) })),
+                sortSubagents(subs).map((s) => ({
+                  label: s.title || s.subtitle || s.id,
+                  run: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: s.id } }),
+                })),
               ),
           },
         ]
@@ -85,8 +114,21 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
   choose(conversationTitle(agent), actions)
 }
 
-type MenuItem = { type: 'action'; label: string; icon?: { type: 'sfSymbol'; name: SFSymbol }; destructive?: boolean; state?: 'on' | 'off'; onPress: () => void }
-type SubMenu = { type: 'submenu'; label: string; icon?: { type: 'sfSymbol'; name: SFSymbol }; items: MenuItem[]; inline?: boolean }
+type MenuItem = {
+  type: 'action'
+  label: string
+  icon?: { type: 'sfSymbol'; name: SFSymbol }
+  destructive?: boolean
+  state?: 'on' | 'off'
+  onPress: () => void
+}
+type SubMenu = {
+  type: 'submenu'
+  label: string
+  icon?: { type: 'sfSymbol'; name: SFSymbol }
+  items: MenuItem[]
+  inline?: boolean
+}
 const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 
 /** The same actions as `menu`, as iOS's own pull-down menu from the bar's button: icons, submenus, sections. */
@@ -100,7 +142,12 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
             type: 'submenu' as const,
             label: t('Switch agent'),
             icon: sf('arrow.left.arrow.right'),
-            items: [agent, ...others].map((a) => ({ type: 'action' as const, label: conversationTitle(a), state: a.id === agent.id ? ('on' as const) : ('off' as const), onPress: () => a.id !== agent.id && go(a.id) })),
+            items: [agent, ...others].map((a) => ({
+              type: 'action' as const,
+              label: conversationTitle(a),
+              state: a.id === agent.id ? ('on' as const) : ('off' as const),
+              onPress: () => a.id !== agent.id && go(a.id),
+            })),
           },
         ]
       : []),
@@ -110,14 +157,29 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
             type: 'submenu' as const,
             label: tf('Sub-agents · {}', subs.length),
             icon: sf('person.2'),
-            items: sortSubagents(subs).map((x) => ({ type: 'action' as const, label: x.title || x.subtitle || x.id, onPress: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: x.id } }) })),
+            items: sortSubagents(subs).map((x) => ({
+              type: 'action' as const,
+              label: x.title || x.subtitle || x.id,
+              onPress: () => router.push({ pathname: '/subagent', params: { parentId: agent.id, id: x.id } }),
+            })),
           },
         ]
       : []),
     ...(agent.workspaceId
       ? [
-          { type: 'action' as const, label: t('Browse files'), icon: sf('folder'), onPress: () => router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }) },
-          { type: 'action' as const, label: t('New conversation here'), icon: sf('square.and.pencil'), onPress: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }) },
+          {
+            type: 'action' as const,
+            label: t('Browse files'),
+            icon: sf('folder'),
+            onPress: () =>
+              router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }),
+          },
+          {
+            type: 'action' as const,
+            label: t('New conversation here'),
+            icon: sf('square.and.pencil'),
+            onPress: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }),
+          },
         ]
       : []),
     {
@@ -126,7 +188,8 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
       icon: sf('arrow.triangle.branch'),
       onPress: () =>
         void fork(agent).then((key) => {
-          if (key && agent.workspaceId) router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+          if (key && agent.workspaceId)
+            router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
         }),
     },
   ]
@@ -135,10 +198,31 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
       type: 'action',
       label: t('Rename'),
       icon: sf('pencil'),
-      onPress: () => Alert.prompt(t('Rename'), undefined, (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()), 'plain-text', conversationTitle(agent)),
+      onPress: () =>
+        Alert.prompt(
+          t('Rename'),
+          undefined,
+          (name) => name.trim() && void s?.renameAgent(agent.id, name.trim()),
+          'plain-text',
+          conversationTitle(agent),
+        ),
     },
-    { type: 'action', label: agent.pinned ? t('Unpin') : t('Pin'), icon: sf(agent.pinned ? 'pin.slash' : 'pin'), onPress: () => s?.pinAgent(agent.id, !agent.pinned) },
-    ...(isRunning(agent) ? [{ type: 'action' as const, label: t('Stop'), icon: sf('stop.circle'), onPress: () => void s?.stopAgent(agent.id) }] : []),
+    {
+      type: 'action',
+      label: agent.pinned ? t('Unpin') : t('Pin'),
+      icon: sf(agent.pinned ? 'pin.slash' : 'pin'),
+      onPress: () => s?.pinAgent(agent.id, !agent.pinned),
+    },
+    ...(isRunning(agent)
+      ? [
+          {
+            type: 'action' as const,
+            label: t('Stop'),
+            icon: sf('stop.circle'),
+            onPress: () => void s?.stopAgent(agent.id),
+          },
+        ]
+      : []),
     {
       type: 'action',
       label: t('Archive agent'),
@@ -178,7 +262,9 @@ export default function Chat() {
   // The list lifts with the keyboard as the composer does (by the keyboard's height less the home indicator's
   // room, the sticky view's offset): the last messages stay above the composer, not under it and the keys.
   const renderScroll = useCallback(
-    (props: React.ComponentProps<typeof KeyboardChatScrollView>) => <KeyboardChatScrollView {...props} inverted offset={insets.bottom} />,
+    (props: React.ComponentProps<typeof KeyboardChatScrollView>) => (
+      <KeyboardChatScrollView {...props} inverted offset={insets.bottom} />
+    ),
     [insets.bottom],
   )
 
@@ -208,7 +294,8 @@ export default function Chat() {
     )
   }
   const others = agent.workspaceId ? agentsOfWorkspace(agents, agent.workspaceId).filter((a) => a.id !== agent.id) : []
-  const attach = (text: string) => setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
+  const attach = (text: string) =>
+    setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
 
   return (
     <View className="flex-1 bg-background">
@@ -239,20 +326,36 @@ export default function Chat() {
                     type: 'button' as const,
                     label: t('Changes'),
                     icon: sf('plusminus'),
-                    onPress: () => router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
+                    onPress: () =>
+                      router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
                   },
                 ]
               : []),
-            { type: 'menu' as const, label: t('More'), icon: sf('ellipsis'), menu: { items: nativeMenu(agent, others, subs) as never } },
+            {
+              type: 'menu' as const,
+              label: t('More'),
+              icon: sf('ellipsis'),
+              menu: { items: nativeMenu(agent, others, subs) as never },
+            },
           ],
           headerRight: () => (
             <View className="flex-row items-center gap-1">
               {!!agent.workspaceId && (
-                <Pressable hitSlop={6} onPress={() => router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } })} className="size-9 items-center justify-center">
+                <Pressable
+                  hitSlop={6}
+                  onPress={() =>
+                    router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } })
+                  }
+                  className="size-9 items-center justify-center"
+                >
                   <Icon sf="plusminus" md="difference" size={18} />
                 </Pressable>
               )}
-              <Pressable hitSlop={6} onPress={() => menu(agent, others, subs)} className="size-9 items-center justify-center">
+              <Pressable
+                hitSlop={6}
+                onPress={() => menu(agent, others, subs)}
+                className="size-9 items-center justify-center"
+              >
                 <Icon sf="ellipsis" md="more-horiz" size={18} />
               </Pressable>
             </View>
@@ -280,15 +383,31 @@ export default function Chat() {
           contentContainerClassName="px-4 pt-3 pb-4"
           onEndReached={() => void session()?.loadOlder(agentId)}
           onEndReachedThreshold={0.6}
-          ListFooterComponent={timeline?.loadingOlder ? <View className="items-center py-4"><WorkingMark size={22} /></View> : undefined}
+          ListFooterComponent={
+            timeline?.loadingOlder ? (
+              <View className="items-center py-4">
+                <WorkingMark size={22} />
+              </View>
+            ) : undefined
+          }
           // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
           ListHeaderComponent={<BackgroundWorkLine agent={agent} />}
-          renderItem={({ item }) => <RowView row={item} items={items} agent={agent} onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))} onAttach={attach} />}
+          renderItem={({ item }) => (
+            <RowView
+              row={item}
+              items={items}
+              agent={agent}
+              onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))}
+              onAttach={attach}
+            />
+          )}
         />
       )}
       <KeyboardStickyView offset={{ opened: insets.bottom }}>
         <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
-        {agent.pending[0] && <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />}
+        {agent.pending[0] && (
+          <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
+        )}
         <Composer agent={agent} bottom={insets.bottom + 6} />
       </KeyboardStickyView>
     </View>

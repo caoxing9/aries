@@ -26,8 +26,18 @@ for (const lang of ['en', 'zh']) {
     await page.locator('aside').getByText('proj-a').first().waitFor()
 
     step('gallery')
-    await page.locator('aside').getByRole('button', { name: /^(Automations|自动化)$/ }).click()
-    await main.getByText(w('Begin from one of these, or from nothing. All of it can be changed', '从下面选一个开始，或者从头写。之后都可以改')).waitFor()
+    await page
+      .locator('aside')
+      .getByRole('button', { name: /^(Automations|自动化)$/ })
+      .click()
+    await main
+      .getByText(
+        w(
+          'Begin from one of these, or from nothing. All of it can be changed',
+          '从下面选一个开始，或者从头写。之后都可以改',
+        ),
+      )
+      .waitFor()
     await main.getByText(w('No automations yet', '还没有自动化')).waitFor()
     await shot('gallery')
     for (const [en, cn] of [
@@ -71,7 +81,10 @@ for (const lang of ['en', 'zh']) {
     await main.getByRole('radio', { name: w('Start a conversation', '开对话') }).click()
 
     step('the trigger list')
-    await main.getByRole('button', { name: w('Change', '修改') }).first().click()
+    await main
+      .getByRole('button', { name: w('Change', '修改') })
+      .first()
+      .click()
     await shot('trigger-choose')
     await main.getByRole('button', { name: w('On time', '按时间') }).click()
 
@@ -87,14 +100,19 @@ for (const lang of ['en', 'zh']) {
     await main.getByRole('switch', { name: w('Active', '活跃') }).waitFor()
     const list = await t.request('schedule/list')
     if (list.schedules?.length !== 1) throw new Error(`expected one schedule, got ${JSON.stringify(list)}`)
-    if (list.schedules[0].cadence?.expression !== '0 9 * * 1,2,3,4') throw new Error(`cadence: ${JSON.stringify(list.schedules[0].cadence)}`)
-    if (!list.schedules[0].prompt.includes('## Steps\n\n- Read `git log`')) throw new Error(`prompt: ${JSON.stringify(list.schedules[0].prompt)}`)
+    if (list.schedules[0].cadence?.expression !== '0 9 * * 1,2,3,4')
+      throw new Error(`cadence: ${JSON.stringify(list.schedules[0].cadence)}`)
+    if (!list.schedules[0].prompt.includes('## Steps\n\n- Read `git log`'))
+      throw new Error(`prompt: ${JSON.stringify(list.schedules[0].prompt)}`)
     await shot('edit')
 
     step('run now and its history')
     await main.getByRole('button', { name: w('Run now', '立即运行') }).click()
     await main.getByRole('tab', { name: w('Run history', '运行记录') }).click()
-    await main.getByRole('button', { name: w('Open conversation', '打开对话') }).first().waitFor({ timeout: 60_000 })
+    await main
+      .getByRole('button', { name: w('Open conversation', '打开对话') })
+      .first()
+      .waitFor({ timeout: 60_000 })
     await page.waitForTimeout(1500)
     await shot('history')
     await main.getByRole('tab', { name: w('Settings', '设置') }).click()
@@ -105,23 +123,42 @@ for (const lang of ['en', 'zh']) {
     await shot('paused')
 
     step('an integration with a trigger, and a plugin bringing an automation')
-    await t.request('plugin/add', { source: join(repo, 'plugins', 'github') }).catch((e) => console.log(`github: ${e.message}`))
-    await t.request('plugin/add', { source: join(repo, 'plugins', 'github-pr-watch') }).catch((e) => console.log(`pr-watch: ${e.message}`))
-    await main.getByRole('button', { name: w('New automation', '新建自动化') }).first().click()
-    await page.locator('aside').getByRole('button', { name: /^(Automations|自动化)$/ }).click()
+    await t
+      .request('plugin/add', { source: join(repo, 'plugins', 'github') })
+      .catch((e) => console.log(`github: ${e.message}`))
+    await t
+      .request('plugin/add', { source: join(repo, 'plugins', 'github-pr-watch') })
+      .catch((e) => console.log(`pr-watch: ${e.message}`))
+    await main
+      .getByRole('button', { name: w('New automation', '新建自动化') })
+      .first()
+      .click()
+    await page
+      .locator('aside')
+      .getByRole('button', { name: /^(Automations|自动化)$/ })
+      .click()
     await main.getByRole('radio', { name: w('From plugins', '来自插件') }).click()
     await shot('gallery-plugins-installed')
-    const fromPlugin = main.locator('button[aria-label]').filter({ has: page.locator('svg.lucide-zap') }).first()
+    const fromPlugin = main
+      .locator('button[aria-label]')
+      .filter({ has: page.locator('svg.lucide-zap') })
+      .first()
     if (await fromPlugin.count()) {
       await fromPlugin.click()
       await page.waitForTimeout(500)
       await shot('new-from-plugin')
     }
-    await main.getByRole('button', { name: w('Cancel', '取消'), exact: true }).click().catch(() => {})
+    await main
+      .getByRole('button', { name: w('Cancel', '取消'), exact: true })
+      .click()
+      .catch(() => {})
     await main.getByRole('radio', { name: w('All', '全部') }).click()
     await main.getByRole('button', { name: w('Start from scratch', '从头开始') }).click()
     await shot('trigger-list-with-integration')
-    const event = main.locator('button').filter({ has: page.locator('svg.lucide-zap') }).first()
+    const event = main
+      .locator('button')
+      .filter({ has: page.locator('svg.lucide-zap') })
+      .first()
     if (await event.count()) {
       await event.click()
       await page.waitForTimeout(400)

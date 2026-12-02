@@ -17,7 +17,8 @@ import {
   triggerOf,
 } from './doc'
 
-const state = (text = '') => EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: [chipField] })
+const state = (text = '') =>
+  EditorState.create({ doc: text, selection: { anchor: text.length }, extensions: [chipField] })
 const apply = (s: EditorState, spec: TransactionSpec) => s.update(spec).state
 
 describe('the composer document', () => {
@@ -25,7 +26,10 @@ describe('the composer document', () => {
     let s = state('Look at ')
     s = apply(s, insertMentionSpec(8, 8, 'src/main.rs', false))
     s = apply(s, { changes: { from: s.doc.length, insert: 'and ' }, selection: { anchor: s.doc.length + 4 } })
-    s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'img-1', type: 'image', name: 'shot.png', mime: 'image/png' }]))
+    s = apply(
+      s,
+      insertChipsSpec(s, [{ kind: 'attachment', id: 'img-1', type: 'image', name: 'shot.png', mime: 'image/png' }]),
+    )
     s = apply(s, { changes: { from: s.doc.length, insert: '\nthen' } })
     expect(outgoing(s)).toEqual({
       text: 'Look at @src/main.rs and \nthen',
@@ -46,7 +50,10 @@ describe('the composer document', () => {
 
   it('keeps text typed at a chip edge outside it', () => {
     let s = state('')
-    s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'x', type: 'file', name: 'a.pdf', mime: 'application/pdf' }]))
+    s = apply(
+      s,
+      insertChipsSpec(s, [{ kind: 'attachment', id: 'x', type: 'file', name: 'a.pdf', mime: 'application/pdf' }]),
+    )
     s = apply(s, { changes: { from: 1, insert: ' after' } })
     s = apply(s, { changes: { from: 0, insert: 'before ' } })
     expect(chipsOf(s)).toHaveLength(1)
@@ -65,7 +72,11 @@ describe('the composer document', () => {
     let s = state('later')
     s = apply(
       s,
-      prependPartsSpec(s, [{ text: 'see ' }, { chip: { kind: 'attachment', id: 'a', type: 'image', name: 'shot.png', mime: 'image/png' } }, { text: ' here' }]),
+      prependPartsSpec(s, [
+        { text: 'see ' },
+        { chip: { kind: 'attachment', id: 'a', type: 'image', name: 'shot.png', mime: 'image/png' } },
+        { text: ' here' },
+      ]),
     )
     expect(outgoing(s).message).toBe('see [shot.png] here\nlater')
     expect(outgoing(s).attachments).toEqual(['a'])
@@ -120,13 +131,19 @@ describe('undo', () => {
   it('brings a deleted chip back', async () => {
     const { history, undo, invertedEffects, isolateHistory } = await import('@codemirror/commands')
     const { deletedChips } = await import('./doc')
-    let s = EditorState.create({ doc: 'a ', selection: { anchor: 2 }, extensions: [chipField, history(), invertedEffects.of(deletedChips)] })
+    let s = EditorState.create({
+      doc: 'a ',
+      selection: { anchor: 2 },
+      extensions: [chipField, history(), invertedEffects.of(deletedChips)],
+    })
     s = apply(s, insertChipsSpec(s, [{ kind: 'attachment', id: 'x', type: 'image', name: 'x.png', mime: 'image/png' }]))
     // Its own step of the history (not joined to the insertion before it).
     s = apply(s, { changes: { from: 2, to: 3 }, userEvent: 'delete', annotations: isolateHistory.of('before') })
     expect(chipsOf(s)).toHaveLength(0)
     let next: EditorState | null = null
     undo({ state: s, dispatch: (tr) => (next = tr.state) })
-    expect(next && chipsOf(next as EditorState).map((c) => c.data)).toEqual([{ kind: 'attachment', id: 'x', type: 'image', name: 'x.png', mime: 'image/png' }])
+    expect(next && chipsOf(next as EditorState).map((c) => c.data)).toEqual([
+      { kind: 'attachment', id: 'x', type: 'image', name: 'x.png', mime: 'image/png' },
+    ])
   })
 })

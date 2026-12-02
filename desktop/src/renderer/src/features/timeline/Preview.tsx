@@ -33,8 +33,17 @@ export function previewType(path: string): string | undefined {
 
 /** The file at `url` (its bytes, fetched whole) as its kind shows it. */
 export function FilePreview({ url, type, name }: { url: string; type: string; name: string }) {
-  if (type === 'application/pdf') return <iframe title={name} src={url} className="min-h-0 w-full flex-1 border-0 bg-background" data-testid="pdf-preview" />
-  if (type.startsWith('video/')) return <video src={url} controls className="min-h-0 w-full flex-1 bg-black" data-testid="media-preview" />
+  if (type === 'application/pdf')
+    return (
+      <iframe
+        title={name}
+        src={url}
+        className="min-h-0 w-full flex-1 border-0 bg-background"
+        data-testid="pdf-preview"
+      />
+    )
+  if (type.startsWith('video/'))
+    return <video src={url} controls className="min-h-0 w-full flex-1 bg-black" data-testid="media-preview" />
   return (
     <div className="flex flex-1 items-center justify-center p-6">
       <audio src={url} controls className="w-full max-w-md" data-testid="media-preview" />

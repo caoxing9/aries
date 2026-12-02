@@ -34,9 +34,26 @@ function useHostName(): string {
   return named?.name || (conn.status === 'open' && conn.hostname ? conn.hostname : t('This Mac'))
 }
 
-function Row({ icon, label, detail, hint, onSelect }: { icon: ReactNode; label: string; detail?: string; hint?: string; onSelect?: () => void }) {
+function Row({
+  icon,
+  label,
+  detail,
+  hint,
+  onSelect,
+}: {
+  icon: ReactNode
+  label: string
+  detail?: string
+  hint?: string
+  onSelect?: () => void
+}) {
   return (
-    <DropdownMenuItem onSelect={onSelect} disabled={!onSelect} className="items-start gap-2 data-[disabled]:opacity-100" title={hint ?? label}>
+    <DropdownMenuItem
+      onSelect={onSelect}
+      disabled={!onSelect}
+      className="items-start gap-2 data-[disabled]:opacity-100"
+      title={hint ?? label}
+    >
       <span className="mt-0.5 text-muted-foreground">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{label}</span>
@@ -47,7 +64,19 @@ function Row({ icon, label, detail, hint, onSelect }: { icon: ReactNode; label: 
 }
 
 /** A menu row with its letter at the right: pressed while the menu is open, it runs (as Claude's). */
-function Lettered({ icon, label, letter, onSelect, danger }: { icon: ReactNode; label: string; letter: string; onSelect: () => void; danger?: boolean }) {
+function Lettered({
+  icon,
+  label,
+  letter,
+  onSelect,
+  danger,
+}: {
+  icon: ReactNode
+  label: string
+  letter: string
+  onSelect: () => void
+  danger?: boolean
+}) {
   return (
     <DropdownMenuItem onSelect={onSelect} variant={danger ? 'destructive' : 'default'}>
       {icon}
@@ -168,7 +197,15 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="w-72">
               <Row icon={<Monitor className="size-4" />} label={host} />
-              {dir && <Row icon={<Folder className="size-4" />} label={dir.replace(/\/+$/, '').split('/').pop() ?? dir} detail={tildify(dir)} hint={dir} onSelect={() => copy(dir)} />}
+              {dir && (
+                <Row
+                  icon={<Folder className="size-4" />}
+                  label={dir.replace(/\/+$/, '').split('/').pop() ?? dir}
+                  detail={tildify(dir)}
+                  hint={dir}
+                  onSelect={() => copy(dir)}
+                />
+              )}
               {workspace.branch && (
                 <Row
                   icon={<GitBranch className="size-4" />}
@@ -202,7 +239,12 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
             <>
               <DropdownMenuSeparator />
               <Lettered icon={<Pencil />} label={t('Rename')} letter="R" onSelect={() => (renameNext.current = true)} />
-              <Lettered icon={<GitFork />} label={t('Fork conversation')} letter="F" onSelect={() => void fork(agent)} />
+              <Lettered
+                icon={<GitFork />}
+                label={t('Fork conversation')}
+                letter="F"
+                onSelect={() => void fork(agent)}
+              />
               <DropdownMenuSeparator />
               <Lettered icon={<Archive />} label={t('Archive')} letter="A" onSelect={() => archiveAgent(agent.id)} />
             </>

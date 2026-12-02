@@ -12,7 +12,9 @@ describe('lid', () => {
 
   it('lets the user run the two pmset commands and nothing else', () => {
     const rule = sudoersRule('jane.doe')
-    expect(rule).toContain('jane.doe ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\n')
+    expect(rule).toContain(
+      'jane.doe ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\n',
+    )
     expect(rule.split('\n').filter((l) => l && !l.startsWith('#'))).toHaveLength(1)
     expect(() => sudoersRule('x ALL=(ALL) ALL #')).toThrow()
   })

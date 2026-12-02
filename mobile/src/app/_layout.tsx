@@ -27,7 +27,14 @@ let started = false
 export const unstable_settings = { anchor: '(tabs)' }
 
 /** The screens drawn on a grouped list's backdrop: their header in the same colour, no band between. */
-const GROUPED = new Set(['add-project', 'changes/[workspaceId]', 'inbox', 'files/[workspaceId]', 'hosts', 'agent-options'])
+const GROUPED = new Set([
+  'add-project',
+  'changes/[workspaceId]',
+  'inbox',
+  'files/[workspaceId]',
+  'hosts',
+  'agent-options',
+])
 
 export default function RootLayout() {
   const ready = useHosts((s) => s.ready)
@@ -72,12 +79,24 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="connect" options={{ headerShown: false, animation: 'fade' }} />
             <Stack.Screen name="chat/[agentId]" options={{ title: '' }} />
-            <Stack.Screen name="pair" options={{ ...sheet, title: t('Pair a computer'), sheetAllowedDetents: [0.6, 1] }} />
+            <Stack.Screen
+              name="pair"
+              options={{ ...sheet, title: t('Pair a computer'), sheetAllowedDetents: [0.6, 1] }}
+            />
             <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
             <Stack.Screen name="tool" options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: '' }} />
-            <Stack.Screen name="agent-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: t('Model') }} />
-            <Stack.Screen name="hosts" options={{ ...sheet, headerShown: false, title: t('Computers'), sheetAllowedDetents: 'fitToContents' }} />
-            <Stack.Screen name="background" options={{ ...sheet, title: t('Background work'), sheetAllowedDetents: [0.5, 1] }} />
+            <Stack.Screen
+              name="agent-options"
+              options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: t('Model') }}
+            />
+            <Stack.Screen
+              name="hosts"
+              options={{ ...sheet, headerShown: false, title: t('Computers'), sheetAllowedDetents: 'fitToContents' }}
+            />
+            <Stack.Screen
+              name="background"
+              options={{ ...sheet, title: t('Background work'), sheetAllowedDetents: [0.5, 1] }}
+            />
           </Stack>
         </ThemeProvider>
         <NoticeView />

@@ -90,11 +90,19 @@ function sealed(socket: Socket, channel: Channel, via: Via): Upstream {
 }
 
 /** Through a bridge (on the LAN, or at the relay): the handshake, then its pairing token. */
-async function viaBridge(env: HostEnv, url: string, key: Uint8Array, token: string | null, via: Via, connectMs: number): Promise<Upstream> {
+async function viaBridge(
+  env: HostEnv,
+  url: string,
+  key: Uint8Array,
+  token: string | null,
+  via: Via,
+  connectMs: number,
+): Promise<Upstream> {
   const socket = await Socket.connect(env.webSocket, url, connectMs)
   try {
     const channel = await handshake(socket, key, via === 'lan' ? 10_000 : 20_000)
-    if (token) socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token, device: env.deviceName() })))
+    if (token)
+      socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token, device: env.deviceName() })))
     return sealed(socket, channel, via)
   } catch (error) {
     socket.close()

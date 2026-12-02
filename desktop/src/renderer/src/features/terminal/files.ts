@@ -64,7 +64,8 @@ const get = useFiles.getState
 
 export const fileKey = (cwd: string, path: string): string => `${cwd}\u0000${path}`
 
-export const isDirty = (f: OpenFile | undefined): boolean => !!f && f.kind === 'text' && f.status === 'ready' && f.draft !== f.saved
+export const isDirty = (f: OpenFile | undefined): boolean =>
+  !!f && f.kind === 'text' && f.status === 'ready' && f.draft !== f.saved
 
 // ---------------------------------------------------------------------------
 // The tree
@@ -80,7 +81,12 @@ function patchListing(cwd: string, dir: string, patch: Partial<Listing>): void {
 function entryOf(v: unknown): Entry | null {
   const e = v as Json
   if (typeof e?.name !== 'string' || typeof e.path !== 'string') return null
-  return { name: e.name, path: e.path.replace(/^\.\//, ''), isDir: e.kind === 'directory', size: typeof e.size === 'number' ? e.size : 0 }
+  return {
+    name: e.name,
+    path: e.path.replace(/^\.\//, ''),
+    isDir: e.kind === 'directory',
+    size: typeof e.size === 'number' ? e.size : 0,
+  }
 }
 
 export async function loadDir(cwd: string, dir: string): Promise<void> {
@@ -89,11 +95,13 @@ export async function loadDir(cwd: string, dir: string): Promise<void> {
   try {
     const p = await client.request('file_explorer_request', { cwd, path: dir, mode: 'list' })
     const raw = (p.directory as Json | undefined)?.entries
-    const entries = (Array.isArray(raw) ? raw : [])
-      .map(entryOf)
-      .filter((e): e is Entry => !!e && !HIDDEN.has(e.name))
+    const entries = (Array.isArray(raw) ? raw : []).map(entryOf).filter((e): e is Entry => !!e && !HIDDEN.has(e.name))
     // Folders first, then by name as Finder sorts them (`file2` before `file10`).
-    entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+    entries.sort(
+      (a, b) =>
+        Number(b.isDir) - Number(a.isDir) ||
+        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+    )
     patchListing(cwd, dir, { entries, loading: false, error: undefined })
   } catch (error) {
     patchListing(cwd, dir, { loading: false, error: (error as Error).message })
@@ -339,13 +347,21 @@ export async function fileOp(cwd: string, action: FileOp): Promise<boolean> {
       case 'delete': {
         const p = await client.request('fs.entry.delete.request', { cwd, path: action.path })
         for (const open of get().tabs[cwd] ?? []) if (isWithin(open, action.path)) closeFile(cwd, open)
-        set((s) => ({ expanded: { ...s.expanded, [cwd]: (s.expanded[cwd] ?? []).filter((d) => !isWithin(d, action.path)) } }))
+        set((s) => ({
+          expanded: { ...s.expanded, [cwd]: (s.expanded[cwd] ?? []).filter((d) => !isWithin(d, action.path)) },
+        }))
         await loadDir(cwd, dirOf(p.parentPath, parentOf(action.path)))
         return true
       }
     }
   } catch (error) {
-    const what = { 'create-file': 'create the file', 'create-dir': 'create the folder', rename: 'rename', duplicate: 'duplicate', delete: 'delete' }
+    const what = {
+      'create-file': 'create the file',
+      'create-dir': 'create the folder',
+      rename: 'rename',
+      duplicate: 'duplicate',
+      delete: 'delete',
+    }
     failed(tf('Could not {}', t(what[action.op])))(error)
     return false
   }

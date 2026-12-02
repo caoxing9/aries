@@ -59,17 +59,34 @@ export async function seedFrame(request, home) {
   // proj-a: its own folder with two conversations, and a worktree.
   const first = await create({ kind: 'directory', path: a }, a, 'Read the readme and explain the project')
   const workspaceA = first.workspace.id
-  const second = await request('create_agent_request', { ...agent(a, 'Read the readme again, in short'), workspaceId: workspaceA })
-  const tree = await create({ kind: 'worktree', cwd: a, action: 'branch-off', branchName: 'fix-login' }, a, 'List the files of the login flow')
+  const second = await request('create_agent_request', {
+    ...agent(a, 'Read the readme again, in short'),
+    workspaceId: workspaceA,
+  })
+  const tree = await create(
+    { kind: 'worktree', cwd: a, action: 'branch-off', branchName: 'fix-login' },
+    a,
+    'List the files of the login flow',
+  )
   // billing-api: one conversation, pinned; and one waiting for a permission.
   const billing = await create({ kind: 'directory', path: b }, b, 'Read the readme of the billing service')
   await idle(request, [first.agent.id, second.agent.id, tree.agent.id, billing.agent.id])
   await request('workspace.pin.set.request', { workspaceId: billing.workspace.id, pinned: true })
-  const asks = await create({ kind: 'worktree', cwd: b, action: 'branch-off', branchName: 'invoices' }, b, 'Create the invoice notes')
+  const asks = await create(
+    { kind: 'worktree', cwd: b, action: 'branch-off', branchName: 'invoices' },
+    b,
+    'Create the invoice notes',
+  )
   await idle(request, [asks.agent.id])
   return {
     projects: { a, b, notes },
     workspaces: { a: workspaceA, tree: tree.workspace.id, billing: billing.workspace.id, asks: asks.workspace.id },
-    agents: { first: first.agent.id, second: second.agent.id, tree: tree.agent.id, billing: billing.agent.id, asks: asks.agent.id },
+    agents: {
+      first: first.agent.id,
+      second: second.agent.id,
+      tree: tree.agent.id,
+      billing: billing.agent.id,
+      asks: asks.agent.id,
+    },
   }
 }

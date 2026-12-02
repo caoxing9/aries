@@ -59,7 +59,9 @@ export async function openFromHistory(agent: Agent): Promise<void> {
       failed(t('Could not restore the conversation'))(error)
       return
     }
-    useHistory.setState((s) => ({ agents: s.agents?.map((a) => (a.id === agent.id ? { ...a, archived: false } : a)) ?? null }))
+    useHistory.setState((s) => ({
+      agents: s.agents?.map((a) => (a.id === agent.id ? { ...a, archived: false } : a)) ?? null,
+    }))
   }
   const known = useApp.getState().agents[agent.id]
   if (!known) upsertAgent({ ...agent, archived: false })
@@ -130,7 +132,9 @@ function HistoryPage() {
             <Spinner />
           </div>
         )}
-        {agents && shown.length === 0 && <p className="p-8 text-center text-[14px] text-muted-foreground">{t('No sessions yet')}</p>}
+        {agents && shown.length === 0 && (
+          <p className="p-8 text-center text-[14px] text-muted-foreground">{t('No sessions yet')}</p>
+        )}
         <div ref={listRef} role="listbox" aria-label={t('History')} className="mx-auto w-full max-w-[820px] px-4">
           {shown.map((a, index) => {
             const date = (lastAt(a) || '').slice(0, 10)
@@ -142,7 +146,10 @@ function HistoryPage() {
                   aria-selected={index === active}
                   onClick={() => pick(a)}
                   onMouseMove={() => setActive(index)}
-                  className={cn('flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left outline-none', index === active ? 'bg-accent' : 'hover:bg-accent/60')}
+                  className={cn(
+                    'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left outline-none',
+                    index === active ? 'bg-accent' : 'hover:bg-accent/60',
+                  )}
                 >
                   <Dot agent={a} />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -165,5 +172,11 @@ function HistoryPage() {
 
 registerPage({ id: 'history', label: 'History', icon: <HistoryIcon />, component: HistoryPage, sidebarOrder: 20 })
 registerCommands([
-  { id: 'page.history', label: 'History', group: 'Go to', keywords: ['sessions', 'archive', 'archived', 'restore'], run: () => showPage('history') },
+  {
+    id: 'page.history',
+    label: 'History',
+    group: 'Go to',
+    keywords: ['sessions', 'archive', 'archived', 'restore'],
+    run: () => showPage('history'),
+  },
 ])

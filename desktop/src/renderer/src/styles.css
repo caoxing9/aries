@@ -216,16 +216,25 @@ html.vibrant body {
 }
 
 @keyframes pulse-dot {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 .pulse-dot {
   animation: pulse-dot 1.4s ease-in-out infinite;
 }
 
 @keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
 }
 .shimmer-text {
   background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--foreground) 50%, var(--muted-foreground) 100%);
@@ -268,18 +277,31 @@ html.vibrant body {
   }
 }
 @keyframes hand-wave {
-  0% { transform: rotate(0deg); }
-  6% { transform: rotate(-14deg); }
-  14% { transform: rotate(12deg); }
-  21% { transform: rotate(-10deg); }
-  27%, 100% { transform: rotate(0deg); }
+  0% {
+    transform: rotate(0deg);
+  }
+  6% {
+    transform: rotate(-14deg);
+  }
+  14% {
+    transform: rotate(12deg);
+  }
+  21% {
+    transform: rotate(-10deg);
+  }
+  27%,
+  100% {
+    transform: rotate(0deg);
+  }
 }
 .hand-wave {
   transform-origin: 50% 100%;
   animation: hand-wave 2.14s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .hand-wave { animation: none; }
+  .hand-wave {
+    animation: none;
+  }
 }
 
 /* The conversation's column and its composer: in a narrow window, room on
@@ -293,7 +315,9 @@ html.vibrant body {
    scrollbar over it, kept free on the right so both columns' edges line up. */
 .rail-gutter-6 {
   padding-left: calc(24px + clamp(0px, calc(20px - (100% - var(--sb, 0px) - var(--content-width, 868px)) / 2), 20px));
-  padding-right: calc(24px + var(--sb, 0px) + clamp(0px, calc(20px - (100% - var(--sb, 0px) - var(--content-width, 868px)) / 2), 20px));
+  padding-right: calc(
+    24px + var(--sb, 0px) + clamp(0px, calc(20px - (100% - var(--sb, 0px) - var(--content-width, 868px)) / 2), 20px)
+  );
 }
 
 /* The mark cast while Aries loads (features/shell/Mark.tsx): the rings turn,

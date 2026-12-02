@@ -16,8 +16,16 @@ const pol = (r: number, deg: number): [number, number] => {
 const circle = (r: number) => `M${C - r},${C} a${r},${r} 0 1,1 ${2 * r},0 a${r},${r} 0 1,1 ${-2 * r},0`
 const points = Array.from({ length: 8 }, (_, i) => pol(300, -90 + i * 45))
 /** {8/3}: from the top, every third of eight points, in one stroke. */
-const STAR = 'M' + Array.from({ length: 9 }, (_, i) => points[(i * 3) % 8].map((v) => v.toFixed(1)).join(',')).join(' L')
-const OCTAGON = 'M' + Array.from({ length: 8 }, (_, i) => pol(150, -90 + 22.5 + i * 45).map((v) => v.toFixed(1)).join(',')).join(' L') + ' Z'
+const STAR =
+  'M' + Array.from({ length: 9 }, (_, i) => points[(i * 3) % 8].map((v) => v.toFixed(1)).join(',')).join(' L')
+const OCTAGON =
+  'M' +
+  Array.from({ length: 8 }, (_, i) =>
+    pol(150, -90 + 22.5 + i * 45)
+      .map((v) => v.toFixed(1))
+      .join(','),
+  ).join(' L') +
+  ' Z'
 const RUNES = small.RUNES
 const RINGS = `${circle(350)} ${circle(318)} ${circle(170)}`
 
@@ -74,12 +82,35 @@ export function Mark({ size = 72, animate = false }: { size?: number; animate?: 
           <path d={circle(300)} strokeWidth="3" opacity=".7" />
         </g>
         <g className="mark-turn-back">
-          <text fontFamily="SF Mono, Menlo, monospace" fontSize="30" fontWeight="600" fill="#ffd2b4" letterSpacing="6" opacity=".85">
+          <text
+            fontFamily="SF Mono, Menlo, monospace"
+            fontSize="30"
+            fontWeight="600"
+            fill="#ffd2b4"
+            letterSpacing="6"
+            opacity=".85"
+          >
             <textPath href={`#${id}-runes`}>{RUNES}</textPath>
           </text>
         </g>
-        <path d={STAR} className="mark-star" fill="none" stroke={neon} strokeWidth="9" strokeLinejoin="round" strokeLinecap="round" />
-        <path d={circle(170)} className="mark-turn-back slow" fill="none" stroke={neon} strokeWidth="4" opacity=".65" strokeDasharray={animate ? '14 18' : undefined} />
+        <path
+          d={STAR}
+          className="mark-star"
+          fill="none"
+          stroke={neon}
+          strokeWidth="9"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+        <path
+          d={circle(170)}
+          className="mark-turn-back slow"
+          fill="none"
+          stroke={neon}
+          strokeWidth="4"
+          opacity=".65"
+          strokeDasharray={animate ? '14 18' : undefined}
+        />
         <path d={OCTAGON} fill="none" stroke={neon} strokeWidth="5" opacity=".8" />
       </svg>
     </div>

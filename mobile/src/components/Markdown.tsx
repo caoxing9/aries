@@ -43,11 +43,23 @@ function useColors() {
   const key = values.join('|')
   // A new array each render: the same colours, the same object (or every reply's style is made again).
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => Object.fromEntries(names.map((n, i) => [n, String(values[i] ?? '')])) as Record<(typeof names)[number], string>, [key])
+  return useMemo(
+    () =>
+      Object.fromEntries(names.map((n, i) => [n, String(values[i] ?? '')])) as Record<(typeof names)[number], string>,
+    [key],
+  )
 }
 
 /** `menu`: items of ours in the system's selection menu, after its own (Copy, Look Up…). */
-export function Markdown({ text, streaming, menu }: { text: string; streaming?: boolean; menu?: TextContextMenuItem[] }) {
+export function Markdown({
+  text,
+  streaming,
+  menu,
+}: {
+  text: string
+  streaming?: boolean
+  menu?: TextContextMenuItem[]
+}) {
   const c = useColors()
   const dark = useUniwind().theme === 'dark'
   // The text size the person set (Settings › Text), from 16 points.
@@ -56,7 +68,14 @@ export function Markdown({ text, streaming, menu }: { text: string; streaming?: 
   // theme (#1F2937 text, white table rows), unreadable in the dark.
   const style = useMemo<MarkdownStyle>(() => {
     const body = { fontSize: 16 * k, lineHeight: 24 * k, color: c.foreground }
-    const heading = (size: number, line: number, weight: '700' | '600', top: number, bottom: number) => ({ fontSize: size * k, lineHeight: line * k, fontWeight: weight, color: c.foreground, marginTop: top, marginBottom: bottom })
+    const heading = (size: number, line: number, weight: '700' | '600', top: number, bottom: number) => ({
+      fontSize: size * k,
+      lineHeight: line * k,
+      fontWeight: weight,
+      color: c.foreground,
+      marginTop: top,
+      marginBottom: bottom,
+    })
     return {
       paragraph: { ...body, marginBottom: 10 },
       h1: heading(22, 28, '700', 6, 8),
@@ -65,9 +84,30 @@ export function Markdown({ text, streaming, menu }: { text: string; streaming?: 
       h4: heading(16, 23, '600', 4, 6),
       h5: heading(15, 22, '600', 4, 4),
       h6: { ...heading(14, 20, '600', 4, 4), color: c['muted-foreground'] },
-      list: { ...body, bulletColor: c['muted-foreground'], markerColor: c['muted-foreground'], gapWidth: 8, marginLeft: 4, marginBottom: 10 },
-      blockquote: { ...body, color: c['muted-foreground'], borderColor: c.border, borderWidth: 3, gapWidth: 10, backgroundColor: 'transparent', marginBottom: 10 },
-      code: { fontFamily: MONO, fontSize: 14 * k, color: c.foreground, backgroundColor: c.secondary, borderColor: c.border },
+      list: {
+        ...body,
+        bulletColor: c['muted-foreground'],
+        markerColor: c['muted-foreground'],
+        gapWidth: 8,
+        marginLeft: 4,
+        marginBottom: 10,
+      },
+      blockquote: {
+        ...body,
+        color: c['muted-foreground'],
+        borderColor: c.border,
+        borderWidth: 3,
+        gapWidth: 10,
+        backgroundColor: 'transparent',
+        marginBottom: 10,
+      },
+      code: {
+        fontFamily: MONO,
+        fontSize: 14 * k,
+        color: c.foreground,
+        backgroundColor: c.secondary,
+        borderColor: c.border,
+      },
       codeBlock: {
         fontFamily: MONO,
         fontSize: 13 * k,
@@ -97,7 +137,12 @@ export function Markdown({ text, streaming, menu }: { text: string; streaming?: 
         cellPaddingHorizontal: 10,
         cellPaddingVertical: 7,
       },
-      taskList: { checkedColor: c.primary, borderColor: c['muted-foreground'], checkmarkColor: '#ffffff', checkedTextColor: c['muted-foreground'] },
+      taskList: {
+        checkedColor: c.primary,
+        borderColor: c['muted-foreground'],
+        checkmarkColor: '#ffffff',
+        checkedTextColor: c['muted-foreground'],
+      },
       math: { color: c.foreground, backgroundColor: c.secondary },
       inlineMath: { color: c.foreground },
       thematicBreak: { color: c.border },

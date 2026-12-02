@@ -72,7 +72,11 @@ export function Draft({
       return
     }
     const input = { ...choice, ...first }
-    const id = workspace ? await session()?.createAgent(workspace.id, input) : project ? await createInProject(project, input) : null
+    const id = workspace
+      ? await session()?.createAgent(workspace.id, input)
+      : project
+        ? await createInProject(project, input)
+        : null
     setBusy(false)
     if (!id) return
     setDraft(NEW_DRAFT, '', 0)
@@ -85,26 +89,43 @@ export function Draft({
     <View className="flex-1 bg-background">
       <Pressable className="flex-1 items-center justify-center px-8" onPress={Keyboard.dismiss} accessible={false}>
         <Hero>
-        <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
-          {workspace?.branch ? <Icon sf="arrow.triangle.branch" md="call-split" size={26} color="primary" /> : <Icon sf="folder" md="folder" size={26} color="primary" />}
-        </View>
-        <Text className="text-center text-xl font-semibold text-foreground" numberOfLines={2}>
-          {placeName}
-        </Text>
-        {!!projectName && projectName !== placeName && (
-          <Text className="text-center text-sm text-muted-foreground" numberOfLines={1}>
-            {projectName}
+          <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
+            {workspace?.branch ? (
+              <Icon sf="arrow.triangle.branch" md="call-split" size={26} color="primary" />
+            ) : (
+              <Icon sf="folder" md="folder" size={26} color="primary" />
+            )}
+          </View>
+          <Text className="text-center text-xl font-semibold text-foreground" numberOfLines={2}>
+            {placeName}
           </Text>
-        )}
+          {!!projectName && projectName !== placeName && (
+            <Text className="text-center text-sm text-muted-foreground" numberOfLines={1}>
+              {projectName}
+            </Text>
+          )}
         </Hero>
       </Pressable>
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <View className="gap-2 px-3" style={{ paddingBottom: insets.bottom + 8 }}>
           <ComputerRow />
-          <WorkspaceRow current={workspace?.id} icon={workspace?.branch ? 'branch' : 'folder'} value={placeName} onPick={onPickWorkspace} onMore={onChangePlace} />
+          <WorkspaceRow
+            current={workspace?.id}
+            icon={workspace?.branch ? 'branch' : 'folder'}
+            value={placeName}
+            onPick={onPickWorkspace}
+            onMore={onChangePlace}
+          />
           <View className="gap-2 rounded-3xl border border-border bg-card px-3 pt-2 pb-2">
             <Chips chatKey={contextKey} />
-            <ChipInput chatKey={NEW_DRAFT} placeholder={t('What should the agent do?')} minHeight={64} maxHeight={192} insetX={4} autoFocus />
+            <ChipInput
+              chatKey={NEW_DRAFT}
+              placeholder={t('What should the agent do?')}
+              minHeight={64}
+              maxHeight={192}
+              insetX={4}
+              autoFocus
+            />
             <View className="flex-row items-center gap-2">
               <AttachButton chatKey={NEW_DRAFT} />
               <ModelChip providers={providers} choice={choice} onChange={choose} loading={!providers.length} />
@@ -116,7 +137,11 @@ export function Draft({
                 accessibilityLabel={t('Send')}
                 className={`size-8 items-center justify-center rounded-full bg-primary ${canSend || busy ? '' : 'opacity-40'}`}
               >
-                {busy ? <ActivityIndicator size="small" color="#fff" /> : <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />}
+                {busy ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />
+                )}
               </Pressable>
             </View>
           </View>
@@ -129,12 +154,29 @@ export function Draft({
 /** Where it runs, large in the middle: it fades as the keyboard comes up and the composer rises over it. */
 function Hero({ children }: { children: React.ReactNode }) {
   const { progress } = useReanimatedKeyboardAnimation()
-  const style = useAnimatedStyle(() => ({ opacity: 1 - progress.value, transform: [{ scale: 1 - progress.value * 0.08 }] }))
-  return <Animated.View style={style} className="items-center gap-3">{children}</Animated.View>
+  const style = useAnimatedStyle(() => ({
+    opacity: 1 - progress.value,
+    transform: [{ scale: 1 - progress.value * 0.08 }],
+  }))
+  return (
+    <Animated.View style={style} className="items-center gap-3">
+      {children}
+    </Animated.View>
+  )
 }
 
 /** A row that says a choice and opens its options: an icon, the value, and the up-down chevrons iOS gives such rows. */
-function PickerRow({ icon, value, label, onPress }: { icon: 'computer' | 'folder' | 'branch'; value: string; label: string; onPress?: () => void }) {
+function PickerRow({
+  icon,
+  value,
+  label,
+  onPress,
+}: {
+  icon: 'computer' | 'folder' | 'branch'
+  value: string
+  label: string
+  onPress?: () => void
+}) {
   const glyph =
     icon === 'computer' ? (
       <Icon sf="desktopcomputer" md="computer" size={17} color="muted-foreground" />
@@ -154,14 +196,31 @@ function PickerRow({ icon, value, label, onPress }: { icon: 'computer' | 'folder
   )
   if (!onPress) return body
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} className="active:opacity-70">
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${value}`}
+      className="active:opacity-70"
+    >
       {body}
     </Pressable>
   )
 }
 
 /** The workspace it starts in: the recent ones in the row's menu, then all of them (the list). */
-function WorkspaceRow({ current, icon, value, onPick, onMore }: { current?: string; icon: 'folder' | 'branch'; value: string; onPick: (id: string) => void; onMore: () => void }) {
+function WorkspaceRow({
+  current,
+  icon,
+  value,
+  onPick,
+  onMore,
+}: {
+  current?: string
+  icon: 'folder' | 'branch'
+  value: string
+  onPick: (id: string) => void
+  onMore: () => void
+}) {
   const workspaces = useApp((s) => s.workspaces)
   const recent = useMemo(
     () =>
@@ -197,7 +256,12 @@ function ComputerRow() {
   const hosts = useHosts((s) => s.hosts)
   const current = useHosts((s) => s.current)
   const name = hosts.find((h) => h.id === current)?.name ?? ''
-  const actions: MenuAction[] = hosts.map((h) => ({ id: h.id, title: h.name, image: 'desktopcomputer', state: h.id === current ? 'on' : 'off' }))
+  const actions: MenuAction[] = hosts.map((h) => ({
+    id: h.id,
+    title: h.name,
+    image: 'desktopcomputer',
+    state: h.id === current ? 'on' : 'off',
+  }))
   return (
     <MenuView
       title={t('Computer')}
@@ -213,7 +277,17 @@ function ComputerRow() {
 }
 
 /** The agent and model, the thinking level and the mode: one chip, a menu of each. */
-function ModelChip({ providers, choice, onChange, loading }: { providers: Provider[]; choice: NewAgentChoice; onChange: (c: NewAgentChoice) => void; loading: boolean }) {
+function ModelChip({
+  providers,
+  choice,
+  onChange,
+  loading,
+}: {
+  providers: Provider[]
+  choice: NewAgentChoice
+  onChange: (c: NewAgentChoice) => void
+  loading: boolean
+}) {
   const usable = useMemo(() => providers.filter(providerAvailable), [providers])
   const provider = providers.find((p) => p.id === choice.provider)
   const levels = thinkingOptions(provider, choice.model)
@@ -231,7 +305,12 @@ function ModelChip({ providers, choice, onChange, loading }: { providers: Provid
     const withModel = (p: Provider, modelId: string | undefined): NewAgentChoice => {
       const base = p.id === choice.provider ? choice : defaultsFor(p)
       const m = p.models.find((x) => x.id === modelId)
-      return { ...base, provider: p.id, model: modelId, thinkingId: m ? (m.defaultThinking ?? m.thinking[0]?.id) : base.thinkingId }
+      return {
+        ...base,
+        provider: p.id,
+        model: modelId,
+        thinkingId: m ? (m.defaultThinking ?? m.thinking[0]?.id) : base.thinkingId,
+      }
     }
     const agents: MenuAction[] = usable.map((p) =>
       p.models.length
@@ -240,7 +319,10 @@ function ModelChip({ providers, choice, onChange, loading }: { providers: Provid
             subtitle: p.id === choice.provider ? modelLabel(p, choice.model) : undefined,
             state: p.id === choice.provider ? 'on' : 'off',
             subactions: p.models.map((m) =>
-              act(m.label, () => onChange(withModel(p, m.id)), { subtitle: m.description || undefined, state: p.id === choice.provider && m.id === choice.model ? 'on' : 'off' }),
+              act(m.label, () => onChange(withModel(p, m.id)), {
+                subtitle: m.description || undefined,
+                state: p.id === choice.provider && m.id === choice.model ? 'on' : 'off',
+              }),
             ),
           }
         : act(p.label, () => onChange(defaultsFor(p)), { state: p.id === choice.provider ? 'on' : 'off' }),
@@ -251,7 +333,11 @@ function ModelChip({ providers, choice, onChange, loading }: { providers: Provid
         title: t('Thinking'),
         subtitle: level?.label,
         image: 'brain',
-        subactions: levels.map((l) => act(l.label, () => onChange({ ...choice, thinkingId: l.id }), { state: l.id === choice.thinkingId ? 'on' : 'off' })),
+        subactions: levels.map((l) =>
+          act(l.label, () => onChange({ ...choice, thinkingId: l.id }), {
+            state: l.id === choice.thinkingId ? 'on' : 'off',
+          }),
+        ),
       })
     }
     if (modes.length > 1) {
@@ -259,7 +345,12 @@ function ModelChip({ providers, choice, onChange, loading }: { providers: Provid
         title: t('Mode'),
         subtitle: modes.find((m) => m.id === choice.modeId)?.label,
         image: 'lock.shield',
-        subactions: modes.map((m) => act(m.label, () => onChange({ ...choice, modeId: m.id }), { subtitle: m.description || undefined, state: m.id === choice.modeId ? 'on' : 'off' })),
+        subactions: modes.map((m) =>
+          act(m.label, () => onChange({ ...choice, modeId: m.id }), {
+            subtitle: m.description || undefined,
+            state: m.id === choice.modeId ? 'on' : 'off',
+          }),
+        ),
       })
     }
     return { actions, handlers }
@@ -267,8 +358,16 @@ function ModelChip({ providers, choice, onChange, loading }: { providers: Provid
 
   const label = loading ? t('Loading…') : provider ? modelLabel(provider, choice.model) : t('Unavailable')
   return (
-    <MenuView title={t('Model')} actions={actions} onPressAction={({ nativeEvent }) => handlers.get(nativeEvent.event)?.()}>
-      <View className="h-8 max-w-[240px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3" accessibilityRole="button" accessibilityLabel={t('Model')}>
+    <MenuView
+      title={t('Model')}
+      actions={actions}
+      onPressAction={({ nativeEvent }) => handlers.get(nativeEvent.event)?.()}
+    >
+      <View
+        className="h-8 max-w-[240px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3"
+        accessibilityRole="button"
+        accessibilityLabel={t('Model')}
+      >
         <Text className="shrink text-sm font-medium text-foreground" numberOfLines={1}>
           {label}
         </Text>

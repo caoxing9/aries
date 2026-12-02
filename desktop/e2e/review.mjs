@@ -33,9 +33,16 @@ chmodSync(join(bin, 'gh'), 0o755)
 
 // The service's PATH starts with the login shell's: the stand-in goes first there too.
 const profile = `export PATH="${bin}:$PATH"\n`
-const t = await launch({ env: { PATH: `${bin}:${process.env.PATH}` }, files: { '.zshrc': profile, '.bash_profile': profile } })
+const t = await launch({
+  env: { PATH: `${bin}:${process.env.PATH}` },
+  files: { '.zshrc': profile, '.bash_profile': profile },
+})
 const { page } = t
-const git = (...args) => execFileSync('git', ['-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', ...args], { cwd: t.project, stdio: 'pipe' }).toString()
+const git = (...args) =>
+  execFileSync('git', ['-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', ...args], {
+    cwd: t.project,
+    stdio: 'pipe',
+  }).toString()
 const write = (path, text) => {
   mkdirSync(join(t.project, path, '..'), { recursive: true })
   writeFileSync(join(t.project, path), text)
@@ -46,7 +53,10 @@ const notice = (text) => page.getByText(text).first().waitFor({ timeout: 30_000 
 const command = async (label) => {
   await page.keyboard.press('Meta+k')
   await page.keyboard.type(label)
-  await page.getByRole('option', { name: new RegExp(`^${label}`) }).first().click()
+  await page
+    .getByRole('option', { name: new RegExp(`^${label}`) })
+    .first()
+    .click()
 }
 
 const APP = `// The app's entry.
@@ -97,8 +107,11 @@ try {
   step('changes in the project show in the Changes page')
   write(
     'src/app.ts',
-    APP.replace("const port = 3000\nconst host = 'localhost'", "const port = Number(process.env.PORT ?? 3000)\nconst host = '127.0.0.1'")
-      .replace("  console.log('listening on', port)\n", "  console.info(`listening on http://${host}:${port}`)\n")
+    APP.replace(
+      "const port = 3000\nconst host = 'localhost'",
+      "const port = Number(process.env.PORT ?? 3000)\nconst host = '127.0.0.1'",
+    )
+      .replace("  console.log('listening on', port)\n", '  console.info(`listening on http://${host}:${port}`)\n')
       .replace('export const TIMEOUT = 30_000', 'export const TIMEOUT = 10_000\nexport const RETRIES = 3'),
   )
   write('notes.md', '# Notes\n\n- The port comes from `PORT` now.\n- Requests time out sooner.\n')
@@ -159,7 +172,9 @@ try {
     const sel = window.getSelection()
     sel.removeAllRanges()
     sel.addRange(range)
-    el.querySelector('[data-anchor]').closest('.relative').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    el.querySelector('[data-anchor]')
+      .closest('.relative')
+      .dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
   })
   await appFile.getByRole('button', { name: 'Comment', exact: true }).click()
   await appFile.getByText('Lines 18–19').waitFor()
@@ -244,12 +259,19 @@ try {
   for (let i = 0; i < 30; i++) {
     await page.keyboard.press('Meta+k')
     await page.keyboard.type('Squash')
-    const found = await page.getByRole('option', { name: /^Squash and merge/ }).first().isVisible().catch(() => false)
+    const found = await page
+      .getByRole('option', { name: /^Squash and merge/ })
+      .first()
+      .isVisible()
+      .catch(() => false)
     if (found) break
     await page.keyboard.press('Escape')
     await page.waitForTimeout(1000)
   }
-  await page.getByRole('option', { name: /^Squash and merge/ }).first().click()
+  await page
+    .getByRole('option', { name: /^Squash and merge/ })
+    .first()
+    .click()
   await notice('Merge pull request done')
   if (!existsSync(prState)) throw new Error('gh was not asked')
   await page.waitForTimeout(600)

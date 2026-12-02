@@ -14,7 +14,13 @@ type Json = Record<string, unknown>
 /** Where a provider's sign-in from here stands. */
 export type SignIn =
   | { step: 'starting' }
-  | { step: 'open'; url: string; code?: string; paste: boolean; /** The Antigravity page shows a code to paste back. */ codeLogin?: boolean }
+  | {
+      step: 'open'
+      url: string
+      code?: string
+      paste: boolean
+      /** The Antigravity page shows a code to paste back. */ codeLogin?: boolean
+    }
   | { step: 'verifying' }
   | { step: 'done' }
   | { step: 'failed'; error: string }
@@ -100,7 +106,12 @@ function merge(target: Json, patch: Json): Json {
   for (const [key, value] of Object.entries(patch)) {
     const current = out[key]
     out[key] =
-      value && typeof value === 'object' && !Array.isArray(value) && current && typeof current === 'object' && !Array.isArray(current)
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      current &&
+      typeof current === 'object' &&
+      !Array.isArray(current)
         ? merge(current as Json, value as Json)
         : value
   }
@@ -240,10 +251,17 @@ export const isThisMac = (): boolean => onThisMac()
 /** Looks up how the CLI at `path` was installed and its newest version (once a run). */
 export async function loadAgentUpdate(path: string): Promise<void> {
   if (!onThisMac() || usePages.getState().agentUpdates[path]) return
-  set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { command: null, install: false, latest: null, updating: false } } }))
+  set((st) => ({
+    agentUpdates: { ...st.agentUpdates, [path]: { command: null, install: false, latest: null, updating: false } },
+  }))
   try {
     const a = await window.aries.settings.agentCli(path)
-    set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { ...st.agentUpdates[path], command: a.command, install: !!a.install, latest: a.latest } } }))
+    set((st) => ({
+      agentUpdates: {
+        ...st.agentUpdates,
+        [path]: { ...st.agentUpdates[path], command: a.command, install: !!a.install, latest: a.latest },
+      },
+    }))
   } catch {
     // nothing to offer
   }
@@ -253,7 +271,8 @@ export async function loadAgentUpdate(path: string): Promise<void> {
 export async function updateAgent(path: string, providers: string[]): Promise<void> {
   const now = usePages.getState().agentUpdates[path]
   if (!now?.install || now.updating) return
-  const put = (patch: Partial<AgentUpdate>) => set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { ...st.agentUpdates[path], ...patch } } }))
+  const put = (patch: Partial<AgentUpdate>) =>
+    set((st) => ({ agentUpdates: { ...st.agentUpdates, [path]: { ...st.agentUpdates[path], ...patch } } }))
   put({ updating: true, error: undefined })
   const r = await window.aries.settings.updateAgent(path)
   put(r.ok ? { updating: false, latest: null } : { updating: false, error: r.error })
@@ -265,7 +284,9 @@ export async function installAgent(provider: string): Promise<void> {
   if (usePages.getState().agentInstalls[provider]?.running) return
   set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: true } } }))
   const r = await window.aries.settings.installAgent(provider)
-  set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: r.ok ? { running: false } : { running: false, error: r.error } } }))
+  set((st) => ({
+    agentInstalls: { ...st.agentInstalls, [provider]: r.ok ? { running: false } : { running: false, error: r.error } },
+  }))
   if (r.ok) refreshProviders([provider])
 }
 

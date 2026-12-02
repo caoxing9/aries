@@ -70,7 +70,8 @@ export interface Check {
 
 const s = (v: unknown, k: string): string => (typeof (v as Json)?.[k] === 'string' ? ((v as Json)[k] as string) : '')
 const n = (v: unknown, k: string): number => (typeof (v as Json)?.[k] === 'number' ? ((v as Json)[k] as number) : 0)
-const list = (v: unknown, k: string): unknown[] => (Array.isArray((v as Json)?.[k]) ? ((v as Json)[k] as unknown[]) : [])
+const list = (v: unknown, k: string): unknown[] =>
+  Array.isArray((v as Json)?.[k]) ? ((v as Json)[k] as unknown[]) : []
 const strings = (v: unknown, k: string): string[] => list(v, k).filter((x): x is string => typeof x === 'string')
 
 export function inboxOf(v: unknown, state: string): Inbox {
@@ -94,7 +95,8 @@ export function inboxOf(v: unknown, state: string): Inbox {
       : [],
   )
   const local: Record<string, string> = {}
-  for (const [repo, path] of Object.entries(((v as Json)?.local as Json) ?? {})) if (typeof path === 'string') local[repo] = path
+  for (const [repo, path] of Object.entries(((v as Json)?.local as Json) ?? {}))
+    if (typeof path === 'string') local[repo] = path
   return { items, local }
 }
 
@@ -117,13 +119,23 @@ export const detailOf = (v: Json): Detail => ({
   reviewDecision: s(v, 'reviewDecision'),
   labels: strings(v, 'labels'),
   assignees: strings(v, 'assignees'),
-  comments: list(v, 'comments').map((c) => ({ author: s(c, 'author'), body: s(c, 'body'), at: s(c, 'at'), review: s(c, 'review') })),
+  comments: list(v, 'comments').map((c) => ({
+    author: s(c, 'author'),
+    body: s(c, 'body'),
+    at: s(c, 'at'),
+    review: s(c, 'review'),
+  })),
 })
 
 export const checksOf = (v: Json): Check[] =>
   list(v, 'checks').map((c) => {
     const st = s(c, 'state')
-    return { name: s(c, 'name'), workflow: s(c, 'workflow'), state: st === 'passed' || st === 'failed' || st === 'skipped' ? st : 'running', url: s(c, 'url') }
+    return {
+      name: s(c, 'name'),
+      workflow: s(c, 'workflow'),
+      state: st === 'passed' || st === 'failed' || st === 'skipped' ? st : 'running',
+      url: s(c, 'url'),
+    }
   })
 
 export const isOpen = (d: Detail): boolean => d.state.toLowerCase() === 'open'
@@ -143,7 +155,9 @@ export function fixPrompt(repo: string, d: Detail, failing: Check[]): string {
 
 /** The pull requests by repository: those with a project here first, then the latest; in each, those asking for a review first. */
 export function byRepository(local: Record<string, string>, items: InboxItem[]): [string, InboxItem[]][] {
-  const sorted = [...items].sort((a, b) => Number(b.reviewRequested) - Number(a.reviewRequested) || b.updatedAt.localeCompare(a.updatedAt))
+  const sorted = [...items].sort(
+    (a, b) => Number(b.reviewRequested) - Number(a.reviewRequested) || b.updatedAt.localeCompare(a.updatedAt),
+  )
   const groups: [string, InboxItem[]][] = []
   for (const item of sorted) {
     const g = groups.find(([r]) => r === item.repo)
@@ -151,5 +165,8 @@ export function byRepository(local: Record<string, string>, items: InboxItem[]):
     else groups.push([item.repo, [item]])
   }
   const latest = (g: InboxItem[]) => g.reduce((m, i) => (i.updatedAt > m ? i.updatedAt : m), '')
-  return groups.sort(([ra, a], [rb, b]) => Number(!!localOf(local, rb)) - Number(!!localOf(local, ra)) || latest(b).localeCompare(latest(a)))
+  return groups.sort(
+    ([ra, a], [rb, b]) =>
+      Number(!!localOf(local, rb)) - Number(!!localOf(local, ra)) || latest(b).localeCompare(latest(a)),
+  )
 }

@@ -63,7 +63,10 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
       </SSection>
       <SSection title={t('This Mac')}>
         <SCard>
-          <SRow title={t('Run agents on this Mac')} hint={t('Off: this Mac only connects to other computers, and starts no service of its own')}>
+          <SRow
+            title={t('Run agents on this Mac')}
+            hint={t('Off: this Mac only connects to other computers, and starts no service of its own')}
+          >
             <Switch
               checked={local !== false}
               disabled={local === null}
@@ -86,16 +89,30 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
       </SSection>
       {dialog?.kind === 'pair' && <PairDialog onClose={close} />}
       {dialog?.kind === 'renameMine' && (
-        <RenameSheet title={t('Rename space')} current={dialog.name} onClose={close} onSave={(v) => void api().renameMySpace(v)} />
+        <RenameSheet
+          title={t('Rename space')}
+          current={dialog.name}
+          onClose={close}
+          onSave={(v) => void api().renameMySpace(v)}
+        />
       )}
       {dialog?.kind === 'rename' && (
-        <RenameSheet title={t('Rename host')} current={dialog.name} onClose={close} onSave={(v) => void api().rename(dialog.id, v)} />
+        <RenameSheet
+          title={t('Rename host')}
+          current={dialog.name}
+          onClose={close}
+          onSave={(v) => void api().rename(dialog.id, v)}
+        />
       )}
       {dialog?.kind === 'cap' && <SpaceCapDialog home={dialog.home} name={dialog.name} onClose={close} />}
       {dialog?.kind === 'remove' && (
         <Sheet title={t('Remove space')} onOpenChange={(o) => !o && close()}>
           <p className="text-[14px] leading-5 text-muted-foreground">
-            {tf('“{}” leaves Aries and its service stops. Its projects and conversations stay in {}, to delete by hand or to bring back', dialog.name, dialog.folder)}
+            {tf(
+              '“{}” leaves Aries and its service stops. Its projects and conversations stay in {}, to delete by hand or to bring back',
+              dialog.name,
+              dialog.folder,
+            )}
           </p>
           <Actions onCancel={close}>
             <Button
@@ -145,7 +162,9 @@ export function ConnectionsSections({ pair }: { pair?: string }) {
       {dialog?.kind === 'revoke' && (
         <Sheet title={t('Unpair every device')} onOpenChange={(o) => !o && close()}>
           <p className="text-[14px] leading-5 text-muted-foreground">
-            {t('Every phone and computer paired with this Mac, by QR code or on the LAN, must pair again. Connected ones are cut off now')}
+            {t(
+              'Every phone and computer paired with this Mac, by QR code or on the LAN, must pair again. Connected ones are cut off now',
+            )}
           </p>
           <Actions onCancel={close}>
             <Button
@@ -172,7 +191,8 @@ function HostCard({ onPair }: { onPair: () => void }) {
   const current = state ? [...state.spaces, ...state.hosts].find((h) => h.current) : undefined
   const onThisMac = !state || !state.current || state.spaces.some((s) => s.id === state.current)
   const named = current && current.kind !== 'mac' ? current.name : null
-  const title = conn.status === 'open' ? (named ?? conn.hostname) : conn.status === 'closed' ? t('Offline') : t('Connecting…')
+  const title =
+    conn.status === 'open' ? (named ?? conn.hostname) : conn.status === 'closed' ? t('Offline') : t('Connecting…')
   const hint = conn.status === 'open' ? client.url : conn.status === 'closed' ? conn.error : ''
   const [updating, setUpdating] = useState(false)
   const update = async () => {
@@ -189,10 +209,21 @@ function HostCard({ onPair }: { onPair: () => void }) {
   return (
     <SCard>
       <SRow title={title} hint={hint}>
-        <span className={cn('mr-1 size-2 rounded-full', conn.status === 'open' ? 'bg-success' : conn.status === 'closed' ? 'bg-destructive' : 'bg-muted-foreground/50')} />
+        <span
+          className={cn(
+            'mr-1 size-2 rounded-full',
+            conn.status === 'open'
+              ? 'bg-success'
+              : conn.status === 'closed'
+                ? 'bg-destructive'
+                : 'bg-muted-foreground/50',
+          )}
+        />
       </SRow>
       <SRow title={t('Service version')} hint={t('The Aries service this app talks to')}>
-        <span className="selectable font-mono text-[14px] text-muted-foreground">{conn.status === 'open' && conn.version ? conn.version : '—'}</span>
+        <span className="selectable font-mono text-[14px] text-muted-foreground">
+          {conn.status === 'open' && conn.version ? conn.version : '—'}
+        </span>
       </SRow>
       <SRow title={t('Pair a device')} hint={t('Reach this host from your phone through the encrypted relay')}>
         <Button size="sm" variant="outline" onClick={onPair}>
@@ -204,7 +235,12 @@ function HostCard({ onPair }: { onPair: () => void }) {
       {/* This Mac's service comes with Aries and updates with it; another computer's updates itself. */}
       {!onThisMac && (
         <SRow title={t('Update service')} hint={t('Installs the latest service release; Aries reconnects on its own')}>
-          <Button size="sm" variant="outline" disabled={conn.status !== 'open' || updating} onClick={() => void update()}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={conn.status !== 'open' || updating}
+            onClick={() => void update()}
+          >
             {updating ? <Spinner className="size-3.5" /> : <ArrowDown />}
             {t('Update')}
           </Button>
@@ -230,10 +266,17 @@ function RelayRow() {
     <SBlock>
       <div className="flex flex-col gap-0.5">
         <div className="text-[14px]">{t('Relay server')}</div>
-        <div className="text-[12px] text-muted-foreground">{t('Enter your relay address for access away from home. Leave empty for LAN only.')}</div>
+        <div className="text-[12px] text-muted-foreground">
+          {t('Enter your relay address for access away from home. Leave empty for LAN only.')}
+        </div>
       </div>
       <div className="flex items-center gap-2">
-        <Input className="h-7 min-w-0 flex-1 font-mono text-[12px]" value={value} onChange={(e) => setValue(e.target.value)} placeholder="relay.example.com:443" />
+        <Input
+          className="h-7 min-w-0 flex-1 font-mono text-[12px]"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="relay.example.com:443"
+        />
         <Button
           size="sm"
           variant="outline"
@@ -263,7 +306,11 @@ function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
   useEffect(() => {
     void window.aries.settings?.home().then(setHome)
   }, [])
-  const detail = (h: HostView) => [portWords(h.home ? h.detail.replace(h.home, short(h.home, home)) : h.detail), h.running === false ? t('Stopped') : t('Running')].join(' · ')
+  const detail = (h: HostView) =>
+    [
+      portWords(h.home ? h.detail.replace(h.home, short(h.home, home)) : h.detail),
+      h.running === false ? t('Stopped') : t('Running'),
+    ].join(' · ')
   const switchButton = (h: HostView) =>
     h.current ? (
       <span className="text-[12px] text-muted-foreground">{t('In use')}</span>
@@ -279,7 +326,13 @@ function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
           <SRow key="mine" title={spaces.length > 1 && h.name !== 'My space' ? h.name : t('My space')} hint={detail(h)}>
             <div className="flex items-center gap-1">
               {switchButton(h)}
-              <Button size="icon-sm" variant="ghost" aria-label={t('Rename')} title={t('Rename')} onClick={() => onDialog({ kind: 'renameMine', name: h.name })}>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={t('Rename')}
+                title={t('Rename')}
+                onClick={() => onDialog({ kind: 'renameMine', name: h.name })}
+              >
                 <Pencil />
               </Button>
             </div>
@@ -288,11 +341,23 @@ function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
           <SRow key={h.id} title={h.name} hint={[detail(h), ...capWords(limits, h.home)].join(' · ')}>
             <div className="flex items-center gap-1">
               {switchButton(h)}
-              <Button size="icon-sm" variant="ghost" aria-label={t('Rename')} title={t('Rename')} onClick={() => onDialog({ kind: 'rename', id: h.id!, name: h.name })}>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={t('Rename')}
+                title={t('Rename')}
+                onClick={() => onDialog({ kind: 'rename', id: h.id!, name: h.name })}
+              >
                 <Pencil />
               </Button>
               {h.home && (
-                <Button size="icon-sm" variant="ghost" aria-label={t('Monthly limit')} title={t('Monthly limit')} onClick={() => onDialog({ kind: 'cap', home: h.home!, name: h.name })}>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t('Monthly limit')}
+                  title={t('Monthly limit')}
+                  onClick={() => onDialog({ kind: 'cap', home: h.home!, name: h.name })}
+                >
                   <Activity />
                 </Button>
               )}
@@ -301,7 +366,9 @@ function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
                 variant="ghost"
                 aria-label={t('Remove space')}
                 title={t('Remove space')}
-                onClick={() => onDialog({ kind: 'remove', id: h.id!, name: h.name, folder: h.home ? short(h.home, home) : h.detail })}
+                onClick={() =>
+                  onDialog({ kind: 'remove', id: h.id!, name: h.name, folder: h.home ? short(h.home, home) : h.detail })
+                }
               >
                 <Trash2 />
               </Button>
@@ -309,7 +376,10 @@ function Spaces({ onDialog }: { onDialog: (d: Dialog) => void }) {
           </SRow>
         ),
       )}
-      <SRow title={t('New space')} hint={t('Its own projects, conversations and schedules, for another person or another kind of work')}>
+      <SRow
+        title={t('New space')}
+        hint={t('Its own projects, conversations and schedules, for another person or another kind of work')}
+      >
         <Button size="sm" variant="outline" onClick={() => onDialog({ kind: 'create' })}>
           <FolderPlus />
           {t('New space…')}
@@ -364,7 +434,10 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
           )
         })}
       {connected.length === 0 && paired.length === 0 && (
-        <SRow title={t('No device connected')} hint={t('Phones on this network find this Mac and ask to pair; you allow each one here')} />
+        <SRow
+          title={t('No device connected')}
+          hint={t('Phones on this network find this Mac and ask to pair; you allow each one here')}
+        />
       )}
       <SRow title={t('Unpair every device')} hint={t('Devices paired by QR code or on the LAN must pair again')}>
         <Button size="sm" variant="outline" onClick={() => onDialog({ kind: 'revoke' })}>
@@ -396,7 +469,9 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={t('Pair a device')} width={480} onOpenChange={(o) => !o && onClose()}>
       <p className="text-[12px] leading-[18px] text-muted-foreground">
-        {t("Scan with your phone's camera and open it in Aries. On the same Wi-Fi it connects directly; anywhere else through the encrypted relay. Both are end to end encrypted")}
+        {t(
+          "Scan with your phone's camera and open it in Aries. On the same Wi-Fi it connects directly; anywhere else through the encrypted relay. Both are end to end encrypted",
+        )}
       </p>
       {!pairing && !error && (
         <div className="flex justify-center py-6">
@@ -405,21 +480,40 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
       )}
       {error && <p className="text-[12px] text-destructive">{error}</p>}
       {pairing && !pairing.link && (
-        <p className="text-[12px] text-warning">{t('Neither the LAN bridge nor the relay is available: turn on Remote relay in Settings')}</p>
+        <p className="text-[12px] text-warning">
+          {t('Neither the LAN bridge nor the relay is available: turn on Remote relay in Settings')}
+        </p>
       )}
       {pairing?.link && (
         <div className="flex flex-col items-center gap-3">
           {pairing.qrSvg && (
             <div className="rounded-xl bg-white p-2">
-              <div className="size-[240px] [&>svg]:size-full" data-testid="pairing-qr" dangerouslySetInnerHTML={{ __html: pairing.qrSvg }} />
+              <div
+                className="size-[240px] [&>svg]:size-full"
+                data-testid="pairing-qr"
+                dangerouslySetInnerHTML={{ __html: pairing.qrSvg }}
+              />
             </div>
           )}
           <div className="flex flex-wrap justify-center gap-2">
-            {pairing.lanAddr && <span className="rounded-full bg-success/15 px-2.5 text-[11.5px] leading-5 text-success">{tf('Same Wi-Fi · {}', pairing.lanAddr)}</span>}
-            {pairing.relay && <span className="rounded-full bg-primary/12 px-2.5 text-[11.5px] leading-5 text-primary">{t('Anywhere · relay')}</span>}
+            {pairing.lanAddr && (
+              <span className="rounded-full bg-success/15 px-2.5 text-[11.5px] leading-5 text-success">
+                {tf('Same Wi-Fi · {}', pairing.lanAddr)}
+              </span>
+            )}
+            {pairing.relay && (
+              <span className="rounded-full bg-primary/12 px-2.5 text-[11.5px] leading-5 text-primary">
+                {t('Anywhere · relay')}
+              </span>
+            )}
           </div>
           <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(pairing.link!).then(() => notify(t('Pairing link copied')))}>
+            <Button
+              variant="secondary"
+              onClick={() =>
+                void navigator.clipboard.writeText(pairing.link!).then(() => notify(t('Pairing link copied')))
+              }
+            >
               <Copy />
               {t('Copy link')}
             </Button>
@@ -444,9 +538,17 @@ function CreateSpaceDialog({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={t('New space')} onOpenChange={(o) => !o && onClose()}>
       <p className="text-[12px] leading-[18px] text-muted-foreground">
-        {t('A space has its own projects, conversations and schedules on this Mac, for another person or another kind of work. Its agents can still open any folder here')}
+        {t(
+          'A space has its own projects, conversations and schedules on this Mac, for another person or another kind of work. Its agents can still open any folder here',
+        )}
       </p>
-      <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} placeholder={t('Name, e.g. Lin')} />
+      <Input
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && create()}
+        placeholder={t('Name, e.g. Lin')}
+      />
       <Actions onCancel={onClose}>
         <Button disabled={!name.trim()} onClick={create}>
           <FolderPlus />

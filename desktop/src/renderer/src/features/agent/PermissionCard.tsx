@@ -10,10 +10,23 @@ import { Markdown } from '../timeline/Markdown'
 const BIG = 'h-[34px] px-3.5 text-[14px]'
 
 /** A card over the composer: its glyph and title, then what it asks. */
-function Card({ icon, title, warning, children }: { icon: React.ReactNode; title: string; warning?: boolean; children: React.ReactNode }) {
+function Card({
+  icon,
+  title,
+  warning,
+  children,
+}: {
+  icon: React.ReactNode
+  title: string
+  warning?: boolean
+  children: React.ReactNode
+}) {
   return (
     <div
-      className={cn('mb-2 flex flex-col gap-3 overflow-hidden rounded-xl border bg-card p-4 shadow-sm', warning && 'border-(--dot-warn)/50')}
+      className={cn(
+        'mb-2 flex flex-col gap-3 overflow-hidden rounded-xl border bg-card p-4 shadow-sm',
+        warning && 'border-(--dot-warn)/50',
+      )}
       data-testid="permission-card"
     >
       <div className="flex items-center gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
@@ -57,7 +70,19 @@ function Actions({ agentId, permission }: { agentId: string; permission: Permiss
 }
 
 /** One answer to a question, a row as wide as the card: its label and description; a round mark for one of several, a square for any. */
-function Option({ label, detail, multi, on, onClick }: { label: string; detail: string; multi: boolean; on: boolean; onClick: () => void }) {
+function Option({
+  label,
+  detail,
+  multi,
+  on,
+  onClick,
+}: {
+  label: string
+  detail: string
+  multi: boolean
+  on: boolean
+  onClick: () => void
+}) {
   return (
     <button
       type="button"
@@ -76,7 +101,12 @@ function Option({ label, detail, multi, on, onClick }: { label: string; detail: 
           on ? 'border-primary bg-primary' : 'border-(--border-strong)',
         )}
       >
-        {on && (multi ? <Check className="size-[11px] text-primary-foreground" strokeWidth={3} /> : <span className="size-1.5 rounded-full bg-primary-foreground" />)}
+        {on &&
+          (multi ? (
+            <Check className="size-[11px] text-primary-foreground" strokeWidth={3} />
+          ) : (
+            <span className="size-1.5 rounded-full bg-primary-foreground" />
+          ))}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-[14px] leading-5 font-medium text-foreground">{label}</span>
@@ -139,7 +169,9 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
       <div className="scroll-thin flex max-h-[480px] flex-col gap-4 overflow-y-auto">
         {questions.map((q, qi) => (
           <div key={qi} className="flex flex-col gap-2">
-            {q.header && q.header !== q.question && <span className="text-[12px] font-medium text-muted-foreground">{q.header}</span>}
+            {q.header && q.header !== q.question && (
+              <span className="text-[12px] font-medium text-muted-foreground">{q.header}</span>
+            )}
             <p className="selectable text-[14px] leading-5">{q.question}</p>
             {q.options.length > 0 && (
               <div className="flex flex-col gap-1.5">

@@ -12,7 +12,12 @@ export const QUIET_MS = 30_000
 /** Whether version `a` is newer than `b`, number by number (what follows `-` or `+` is left out). */
 export function newerVersion(a: string, b: string): boolean {
   const numbers = (v: string) =>
-    v.trim().replace(/^v/, '').split(/[-+]/)[0].split('.').map((n) => Number.parseInt(n, 10) || 0)
+    v
+      .trim()
+      .replace(/^v/, '')
+      .split(/[-+]/)[0]
+      .split('.')
+      .map((n) => Number.parseInt(n, 10) || 0)
   const x = numbers(a)
   const y = numbers(b)
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
@@ -22,7 +27,13 @@ export function newerVersion(a: string, b: string): boolean {
 }
 
 /** Whether the running service should give way to the carried one now. */
-export function upgradeDue(running: string, carried: string | null, agents: Agent[], now: number, quietMs = QUIET_MS): boolean {
+export function upgradeDue(
+  running: string,
+  carried: string | null,
+  agents: Agent[],
+  now: number,
+  quietMs = QUIET_MS,
+): boolean {
   if (!carried || !running.trim() || !newerVersion(carried, running)) return false
   if (agents.some((a) => a.status === 'running' || a.status === 'initializing')) return false
   const since = now - quietMs

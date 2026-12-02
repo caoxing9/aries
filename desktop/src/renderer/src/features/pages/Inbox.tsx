@@ -71,7 +71,13 @@ interface Filters {
   query: string
 }
 
-const NO_FILTERS: Filters = { status: [false, false, false, false], hidden: [], time: 'all', reviewOnly: false, query: '' }
+const NO_FILTERS: Filters = {
+  status: [false, false, false, false],
+  hidden: [],
+  time: 'all',
+  reviewOnly: false,
+  query: '',
+}
 const narrowed = (f: Filters) => f.status.some(Boolean) || f.hidden.length > 0 || f.time !== 'all' || f.reviewOnly
 
 function statesOf(f: Filters): string[] {
@@ -86,12 +92,19 @@ function shows(f: Filters, item: InboxItem, now = Date.now()): boolean {
     const ok = item.state === 'merged' ? merged : item.state === 'closed' ? closed : item.draft ? draft : open
     if (!ok) return false
   }
-  if (f.hidden.some((r) => r.toLowerCase() === item.repo.toLowerCase()) || (f.reviewOnly && !item.reviewRequested)) return false
+  if (f.hidden.some((r) => r.toLowerCase() === item.repo.toLowerCase()) || (f.reviewOnly && !item.reviewRequested))
+    return false
   const span = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000, all: 0 }[f.time]
   const at = Date.parse(item.updatedAt)
   if (span && Number.isFinite(at) && now - at > span) return false
   const q = f.query.trim().toLowerCase()
-  return !q || item.title.toLowerCase().includes(q) || item.repo.toLowerCase().includes(q) || `#${item.number}`.includes(q) || item.author.toLowerCase().includes(q)
+  return (
+    !q ||
+    item.title.toLowerCase().includes(q) ||
+    item.repo.toLowerCase().includes(q) ||
+    `#${item.number}`.includes(q) ||
+    item.author.toLowerCase().includes(q)
+  )
 }
 
 type Answer = { ok: true; value: Json } | { ok: false; error: string }
@@ -127,14 +140,22 @@ export const useInbox = create<InboxState>(() => ({
 const get = useInbox.getState
 const set = useInbox.setState
 
-const keyOf = (op: GithubOp): string => (op.op === 'inbox' ? `inbox:${op.state}` : `${op.op === 'act' || op.op === 'comment' ? 'view' : op.op}:${op.repo}#${op.number}`)
+const keyOf = (op: GithubOp): string =>
+  op.op === 'inbox'
+    ? `inbox:${op.state}`
+    : `${op.op === 'act' || op.op === 'comment' ? 'view' : op.op}:${op.repo}#${op.number}`
 
 async function fetchOp(op: GithubOp): Promise<void> {
   const key = keyOf(op)
   set((st) => ({ loading: { ...st.loading, [key]: true } }))
-  const answer: Answer = window.aries?.github ? await window.aries.github(op) : { ok: false, error: 'GitHub is not available here' }
+  const answer: Answer = window.aries?.github
+    ? await window.aries.github(op)
+    : { ok: false, error: 'GitHub is not available here' }
   set((st) => {
-    const data = { ...st.data, [key]: answer.ok || !st.data[key]?.ok || op.op === 'inbox' || op.op === 'view' ? answer : st.data[key] }
+    const data = {
+      ...st.data,
+      [key]: answer.ok || !st.data[key]?.ok || op.op === 'inbox' || op.op === 'view' ? answer : st.data[key],
+    }
     if (!answer.ok && (op.op === 'act' || op.op === 'comment') && st.data[key]?.ok) {
       data[key] = st.data[key]
       notify(answer.error, 'error')
@@ -150,14 +171,16 @@ async function fetchOp(op: GithubOp): Promise<void> {
 const roots = () => Object.values(useApp.getState().projects).map((p) => p.rootPath)
 
 export function refreshInbox(): void {
-  for (const state of statesOf(get().filters)) void fetchOp({ op: 'inbox', roots: roots(), state, limit: get().limits[state] ?? INBOX_PAGE })
+  for (const state of statesOf(get().filters))
+    void fetchOp({ op: 'inbox', roots: roots(), state, limit: get().limits[state] ?? INBOX_PAGE })
 }
 
 function setFilters(f: (old: Filters) => Filters): void {
   set((st) => ({ filters: f(st.filters) }))
   for (const state of statesOf(get().filters)) {
     const key = `inbox:${state}`
-    if (!get().data[key] && !get().loading[key]) void fetchOp({ op: 'inbox', roots: roots(), state, limit: get().limits[state] ?? INBOX_PAGE })
+    if (!get().data[key] && !get().loading[key])
+      void fetchOp({ op: 'inbox', roots: roots(), state, limit: get().limits[state] ?? INBOX_PAGE })
   }
 }
 
@@ -273,7 +296,9 @@ function Chip({ children, tone = 'muted' }: { children: ReactNode; tone?: 'muted
 }
 
 const LabelChip = ({ name }: { name: string }) => (
-  <span className="inline-flex h-[18px] max-w-[120px] items-center truncate rounded-full bg-foreground/6 px-1.5 text-[11px] text-muted-foreground">{name}</span>
+  <span className="inline-flex h-[18px] max-w-[120px] items-center truncate rounded-full bg-foreground/6 px-1.5 text-[11px] text-muted-foreground">
+    {name}
+  </span>
 )
 
 function InboxCard({ item, on, isUnseen }: { item: InboxItem; on: boolean; isUnseen: boolean }) {
@@ -312,7 +337,11 @@ function InboxCard({ item, on, isUnseen }: { item: InboxItem; on: boolean; isUns
 
 function FilterItem({ label, checked, onClick }: { label: string; checked: boolean; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent">
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent"
+    >
       <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>
       <Check className={cn('size-3.5', !checked && 'opacity-0')} />
     </button>
@@ -321,7 +350,11 @@ function FilterItem({ label, checked, onClick }: { label: string; checked: boole
 
 function FiltersMenu({ filters, repos }: { filters: Filters; repos: string[] }) {
   const active = narrowed(filters)
-  const section = (words: string) => <div className="px-2 pt-2 pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground/70 uppercase">{words}</div>
+  const section = (words: string) => (
+    <div className="px-2 pt-2 pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground/70 uppercase">
+      {words}
+    </div>
+  )
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -329,13 +362,20 @@ function FiltersMenu({ filters, repos }: { filters: Filters; repos: string[] }) 
           type="button"
           aria-label={t('Filter inbox')}
           title={t('Filter inbox')}
-          className={cn('flex size-[26px] items-center justify-center rounded-md hover:bg-accent data-[state=open]:bg-accent', active && 'bg-accent')}
+          className={cn(
+            'flex size-[26px] items-center justify-center rounded-md hover:bg-accent data-[state=open]:bg-accent',
+            active && 'bg-accent',
+          )}
         >
           <ListFilter className={cn('size-[13px]', active ? 'text-foreground' : 'text-muted-foreground')} />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={4} className="scroll-thin max-h-[480px] w-60 overflow-y-auto p-1">
-        <FilterItem label={t('Asks for my review')} checked={filters.reviewOnly} onClick={() => setFilters((f) => ({ ...f, reviewOnly: !f.reviewOnly }))} />
+        <FilterItem
+          label={t('Asks for my review')}
+          checked={filters.reviewOnly}
+          onClick={() => setFilters((f) => ({ ...f, reviewOnly: !f.reviewOnly }))}
+        />
         {section(t('Status'))}
         {[t('Open'), t('Draft'), t('Merged'), t('Closed')].map((word, i) => (
           <FilterItem
@@ -360,7 +400,12 @@ function FiltersMenu({ filters, repos }: { filters: Filters; repos: string[] }) 
             ['month', t('This month')],
           ] as const
         ).map(([key, word]) => (
-          <FilterItem key={key} label={word} checked={filters.time === key} onClick={() => setFilters((f) => ({ ...f, time: key }))} />
+          <FilterItem
+            key={key}
+            label={word}
+            checked={filters.time === key}
+            onClick={() => setFilters((f) => ({ ...f, time: key }))}
+          />
         ))}
         {repos.length > 0 && section(t('Repositories'))}
         {repos.map((repo) => {
@@ -370,14 +415,23 @@ function FiltersMenu({ filters, repos }: { filters: Filters; repos: string[] }) 
               key={repo}
               label={repo}
               checked={!hidden}
-              onClick={() => setFilters((f) => ({ ...f, hidden: hidden ? f.hidden.filter((h) => h.toLowerCase() !== repo.toLowerCase()) : [...f.hidden, repo] }))}
+              onClick={() =>
+                setFilters((f) => ({
+                  ...f,
+                  hidden: hidden ? f.hidden.filter((h) => h.toLowerCase() !== repo.toLowerCase()) : [...f.hidden, repo],
+                }))
+              }
             />
           )
         })}
         {active && (
           <>
             <div className="my-1 h-px bg-foreground/8" />
-            <button type="button" onClick={() => setFilters((f) => ({ ...NO_FILTERS, query: f.query }))} className="flex h-7 w-full items-center justify-center rounded-md text-[13px] text-muted-foreground hover:bg-accent">
+            <button
+              type="button"
+              onClick={() => setFilters((f) => ({ ...NO_FILTERS, query: f.query }))}
+              className="flex h-7 w-full items-center justify-center rounded-md text-[13px] text-muted-foreground hover:bg-accent"
+            >
               {t('Clear filters')}
             </button>
           </>
@@ -397,7 +451,10 @@ function InboxPage() {
 
   const all = useMemo(() => inboxItems({ data, filters }), [data, filters])
   const shown = useMemo(() => all.filter((i) => shows(filters, i)), [all, filters])
-  const repos = useMemo(() => [...new Set(all.map((i) => i.repo))].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())), [all])
+  const repos = useMemo(
+    () => [...new Set(all.map((i) => i.repo))].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
+    [all],
+  )
   const loading = Object.entries(loadingMap).some(([k, v]) => v && k.startsWith('inbox:'))
   const answered = STATES.some((st) => data[`inbox:${st}`])
   const anyUnseen = shown.some((i) => unseen(seen, i))
@@ -433,7 +490,12 @@ function InboxPage() {
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-0.5 p-1.5">
           {shown.map((item) => (
-            <InboxCard key={`${item.repo}#${item.number}`} item={item} on={!!selected && selected[0] === item.repo && selected[1] === item.number} isUnseen={unseen(seen, item)} />
+            <InboxCard
+              key={`${item.repo}#${item.number}`}
+              item={item}
+              on={!!selected && selected[0] === item.repo && selected[1] === item.number}
+              isUnseen={unseen(seen, item)}
+            />
           ))}
         </div>
       </div>
@@ -466,11 +528,20 @@ function InboxPage() {
             aria-label={t('Mark all as read')}
             title={t('Mark all as read')}
             onClick={() => anyUnseen && markSeen(shown)}
-            className={cn('flex size-[26px] items-center justify-center rounded-md hover:bg-accent', !anyUnseen && 'opacity-35')}
+            className={cn(
+              'flex size-[26px] items-center justify-center rounded-md hover:bg-accent',
+              !anyUnseen && 'opacity-35',
+            )}
           >
             <CheckCheck className="size-3.5 text-muted-foreground" />
           </button>
-          <button type="button" aria-label={t('Refresh')} title={t('Refresh')} onClick={refreshInbox} className="flex size-[26px] items-center justify-center rounded-md hover:bg-accent">
+          <button
+            type="button"
+            aria-label={t('Refresh')}
+            title={t('Refresh')}
+            onClick={refreshInbox}
+            className="flex size-[26px] items-center justify-center rounded-md hover:bg-accent"
+          >
             {loading ? <Spinner className="size-[13px]" /> : <RotateCw className="size-[13px] text-muted-foreground" />}
           </button>
         </div>
@@ -582,28 +653,69 @@ function actionCopy(action: string, base: string, head: string): [string, string
   const dest = base ? `“${base}”` : t('the base branch')
   switch (action) {
     case 'merge':
-      return [t('Merge this pull request?'), tf('Every commit from {} will be added to {} with a merge commit.', source, dest), t('Merge pull request')]
+      return [
+        t('Merge this pull request?'),
+        tf('Every commit from {} will be added to {} with a merge commit.', source, dest),
+        t('Merge pull request'),
+      ]
     case 'squash':
-      return [t('Squash and merge?'), tf('The commits from {} will be combined into one commit on {}.', source, dest), t('Squash and merge')]
+      return [
+        t('Squash and merge?'),
+        tf('The commits from {} will be combined into one commit on {}.', source, dest),
+        t('Squash and merge'),
+      ]
     case 'rebase':
-      return [t('Rebase and merge?'), tf('The commits from {} will be rebased individually onto {}.', source, dest), t('Rebase and merge')]
+      return [
+        t('Rebase and merge?'),
+        tf('The commits from {} will be rebased individually onto {}.', source, dest),
+        t('Rebase and merge'),
+      ]
     case 'draft':
-      return [t('Convert to draft?'), t('Reviewers will see that this pull request is not ready to merge.'), t('Convert to draft')]
+      return [
+        t('Convert to draft?'),
+        t('Reviewers will see that this pull request is not ready to merge.'),
+        t('Convert to draft'),
+      ]
     case 'ready':
-      return [t('Mark as ready for review?'), t('Reviewers will see that this pull request is ready for feedback.'), t('Ready for review')]
+      return [
+        t('Mark as ready for review?'),
+        t('Reviewers will see that this pull request is ready for feedback.'),
+        t('Ready for review'),
+      ]
     case 'close':
-      return [t('Close this pull request?'), t('The pull request will close without merging. You can reopen it later.'), t('Close pull request')]
+      return [
+        t('Close this pull request?'),
+        t('The pull request will close without merging. You can reopen it later.'),
+        t('Close pull request'),
+      ]
     default:
-      return [t('Reopen this pull request?'), t('The pull request will return to the open state.'), t('Reopen pull request')]
+      return [
+        t('Reopen this pull request?'),
+        t('The pull request will return to the open state.'),
+        t('Reopen pull request'),
+      ]
   }
 }
 
-function Outline({ label, icon, danger, onClick }: { label: string; icon: ReactNode; danger?: boolean; onClick: () => void }) {
+function Outline({
+  label,
+  icon,
+  danger,
+  onClick,
+}: {
+  label: string
+  icon: ReactNode
+  danger?: boolean
+  onClick: () => void
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={cn('flex h-7 items-center gap-1.5 rounded-md border border-foreground/15 px-3 text-[13px] [&_svg]:size-3.5', danger ? 'hover:bg-destructive/8' : 'hover:bg-accent')}
+      className={cn(
+        'flex h-7 items-center gap-1.5 rounded-md border border-foreground/15 px-3 text-[13px] [&_svg]:size-3.5',
+        danger ? 'hover:bg-destructive/8' : 'hover:bg-accent',
+      )}
     >
       {icon}
       {label}
@@ -616,11 +728,20 @@ function Actions({ repo, d, busy }: { repo: string; d: Detail; busy: boolean }) 
   const [way, setWay] = useState<'merge' | 'squash' | 'rebase'>('merge')
   const open = d.state.toLowerCase() === 'open'
   const merged = d.state.toLowerCase() === 'merged'
-  const wayWord = way === 'squash' ? t('Squash and merge') : way === 'rebase' ? t('Rebase and merge') : t('Merge pull request')
+  const wayWord =
+    way === 'squash' ? t('Squash and merge') : way === 'rebase' ? t('Rebase and merge') : t('Merge pull request')
   const conflicting = open && d.mergeable.toUpperCase() === 'CONFLICTING'
   const picks: ['merge' | 'squash' | 'rebase', string, string][] = [
-    ['merge', t('Create a merge commit'), t('All commits from this branch will be added to the base branch via a merge commit.')],
-    ['squash', t('Squash and merge'), t('The commits from this branch will be combined into one commit in the base branch.')],
+    [
+      'merge',
+      t('Create a merge commit'),
+      t('All commits from this branch will be added to the base branch via a merge commit.'),
+    ],
+    [
+      'squash',
+      t('Squash and merge'),
+      t('The commits from this branch will be combined into one commit in the base branch.'),
+    ],
     ['rebase', t('Rebase and merge'), t('The commits from this branch will be rebased and added to the base branch.')],
   ]
   return (
@@ -628,13 +749,21 @@ function Actions({ repo, d, busy }: { repo: string; d: Detail; busy: boolean }) 
       <div className="flex flex-wrap items-center gap-2">
         {open && !d.draft && (
           <div className="flex h-7 overflow-hidden rounded-md bg-foreground text-background">
-            <button type="button" onClick={() => setConfirm(way)} className="flex items-center gap-1.5 px-3 text-[13px] font-medium hover:opacity-85">
+            <button
+              type="button"
+              onClick={() => setConfirm(way)}
+              className="flex items-center gap-1.5 px-3 text-[13px] font-medium hover:opacity-85"
+            >
               <GitMerge className="size-3.5" />
               {wayWord}
             </button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" aria-label={t('Merge options')} className="flex w-7 items-center justify-center border-l border-background/25">
+                <button
+                  type="button"
+                  aria-label={t('Merge options')}
+                  className="flex w-7 items-center justify-center border-l border-background/25"
+                >
                   <ChevronDown className="size-3" />
                 </button>
               </DropdownMenuTrigger>
@@ -658,9 +787,22 @@ function Actions({ repo, d, busy }: { repo: string; d: Detail; busy: boolean }) 
           ) : (
             <Outline label={t('Convert to draft')} icon={<GitPullRequestDraft />} onClick={() => setConfirm('draft')} />
           ))}
-        {open && <Outline label={t('Close pull request')} icon={<GitPullRequestClosed />} danger onClick={() => setConfirm('close')} />}
-        {!open && !merged && <Outline label={t('Reopen pull request')} icon={<GitPullRequest />} onClick={() => setConfirm('reopen')} />}
-        <Outline label={t('Ask')} icon={<MessageSquare />} onClick={() => fixWithAgent(tf('About pull request {} ({}): ', d.url, d.title), localRoot(repo))} />
+        {open && (
+          <Outline
+            label={t('Close pull request')}
+            icon={<GitPullRequestClosed />}
+            danger
+            onClick={() => setConfirm('close')}
+          />
+        )}
+        {!open && !merged && (
+          <Outline label={t('Reopen pull request')} icon={<GitPullRequest />} onClick={() => setConfirm('reopen')} />
+        )}
+        <Outline
+          label={t('Ask')}
+          icon={<MessageSquare />}
+          onClick={() => fixWithAgent(tf('About pull request {} ({}): ', d.url, d.title), localRoot(repo))}
+        />
         <button
           type="button"
           onClick={() => void window.aries.openExternal(d.url)}
@@ -671,7 +813,9 @@ function Actions({ repo, d, busy }: { repo: string; d: Detail; busy: boolean }) 
         </button>
         {busy && <Spinner className="size-4" />}
       </div>
-      {conflicting && <p className="text-[13px] text-warning">{t('This branch has conflicts: resolve them before merging')}</p>}
+      {conflicting && (
+        <p className="text-[13px] text-warning">{t('This branch has conflicts: resolve them before merging')}</p>
+      )}
       {confirm &&
         (() => {
           const [title, detail, word] = actionCopy(confirm, d.base, d.head)
@@ -745,7 +889,9 @@ function Summary({ d }: { d: Detail }) {
         )}
         {d.comments.length > 0 && (
           <div className="flex flex-col gap-3 border-t pt-2">
-            <span className="pt-2 text-[11.5px] font-medium text-muted-foreground">{tf('{} comments', d.comments.length)}</span>
+            <span className="pt-2 text-[11.5px] font-medium text-muted-foreground">
+              {tf('{} comments', d.comments.length)}
+            </span>
             <div className="flex flex-col gap-4">
               {d.comments.map((c, i) => {
                 const review =
@@ -763,7 +909,9 @@ function Summary({ d }: { d: Detail }) {
                       {review && <span className={cn('text-[13px] font-medium', review[1])}>{review[0]}</span>}
                       <span className="text-[11.5px] text-muted-foreground/70">{agoLong(c.at)}</span>
                     </div>
-                    {c.body.trim() && <Markdown text={c.body.trim()} className="selectable ml-7 text-[13px] leading-[21px]" />}
+                    {c.body.trim() && (
+                      <Markdown text={c.body.trim()} className="selectable ml-7 text-[13px] leading-[21px]" />
+                    )}
                   </div>
                 )
               })}
@@ -807,7 +955,9 @@ function Code({ repo, number }: { repo: string; number: number }) {
   if (!files.length) return <Message>{t('No changes')}</Message>
   return (
     <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-8 py-4">
-      {answer.value.truncated === true && <p className="text-[13px] text-warning">{t('This diff is long and was cut: GitHub has all of it')}</p>}
+      {answer.value.truncated === true && (
+        <p className="text-[13px] text-warning">{t('This diff is long and was cut: GitHub has all of it')}</p>
+      )}
       {files.map((f) => (
         <div key={f.path} className="overflow-hidden rounded-lg border">
           <div className="flex h-8 items-center gap-2 border-b bg-muted/40 px-3 font-mono text-[12px]">
@@ -878,7 +1028,12 @@ function Checks({ repo, d, checks }: { repo: string; d: Detail; checks: CheckRow
 function Tab({ label, on, lead, onClick }: { label: string; on: boolean; lead?: ReactNode; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} className="group/tab flex h-9 flex-col justify-end rounded-sm">
-      <span className={cn('flex flex-1 items-center gap-1.5 px-0.5 text-[13px] font-medium', on ? 'text-foreground' : 'text-muted-foreground group-hover/tab:text-foreground')}>
+      <span
+        className={cn(
+          'flex flex-1 items-center gap-1.5 px-0.5 text-[13px] font-medium',
+          on ? 'text-foreground' : 'text-muted-foreground group-hover/tab:text-foreground',
+        )}
+      >
         {label}
         {lead}
       </span>
@@ -960,6 +1115,11 @@ export function openPullRequest(repo: string, number: number, agent?: string): v
 registerPage({ id: 'inbox', label: 'Pull requests', icon: <GitPullRequest />, component: InboxPage })
 registerPage({ id: 'pull-request', label: 'Pull request', icon: <GitPullRequest />, component: PullRequestPage })
 registerCommands([
-  { id: 'page.inbox', label: 'Pull requests', group: 'Go to', keywords: ['github', 'pr', 'inbox', 'review'], run: () => showPage('inbox') },
+  {
+    id: 'page.inbox',
+    label: 'Pull requests',
+    group: 'Go to',
+    keywords: ['github', 'pr', 'inbox', 'review'],
+    run: () => showPage('inbox'),
+  },
 ])
-

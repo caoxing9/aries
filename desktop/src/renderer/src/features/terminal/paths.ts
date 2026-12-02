@@ -70,7 +70,12 @@ export interface Row {
 }
 
 /** The tree as the rows it shows: each open folder's entries under it. */
-export function flatten(listings: Record<string, Entry[] | undefined>, expanded: ReadonlySet<string>, dir = ROOT, depth = 0): Row[] {
+export function flatten(
+  listings: Record<string, Entry[] | undefined>,
+  expanded: ReadonlySet<string>,
+  dir = ROOT,
+  depth = 0,
+): Row[] {
   const rows: Row[] = []
   for (const entry of listings[dir] ?? []) {
     const open = entry.isDir && expanded.has(entry.path)

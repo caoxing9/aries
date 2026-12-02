@@ -19,7 +19,14 @@ import { t } from '@/i18n'
 import { Badge as UIBadge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card as UICard } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Empty as UIEmpty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Input as UIInput } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
@@ -86,7 +93,19 @@ export function PageTitle({ title, about, actions }: { title: ReactNode; about?:
 }
 
 /** A titled group of rows. */
-export function Section({ title, about, actions, children, className }: { title?: ReactNode; about?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function Section({
+  title,
+  about,
+  actions,
+  children,
+  className,
+}: {
+  title?: ReactNode
+  about?: ReactNode
+  actions?: ReactNode
+  children: ReactNode
+  className?: string
+}) {
   return (
     <section className={cn('mb-7', className)}>
       {(title || actions) && (
@@ -109,7 +128,17 @@ export function Card({ className, ...props }: ComponentProps<'div'>) {
 }
 
 /** A setting: its name and what it does on the left, its control on the right. */
-export function Row({ title, hint, children, className }: { title: ReactNode; hint?: ReactNode; children?: ReactNode; className?: string }) {
+export function Row({
+  title,
+  hint,
+  children,
+  className,
+}: {
+  title: ReactNode
+  hint?: ReactNode
+  children?: ReactNode
+  className?: string
+}) {
   return (
     <div className={cn('flex min-h-[52px] items-center gap-4 px-4 py-3 [&+&]:border-t', className)}>
       <div className="min-w-0 flex-1">
@@ -179,11 +208,24 @@ export function Textarea({ className, ...props }: ComponentProps<typeof UITextar
 /** A search box: the glass, what is typed, and a cross to clear it. */
 export const SearchField = forwardRef<
   HTMLInputElement,
-  { value: string; onChange: (value: string) => void; placeholder: string; autoFocus?: boolean; onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void; className?: string; large?: boolean }
+  {
+    value: string
+    onChange: (value: string) => void
+    placeholder: string
+    autoFocus?: boolean
+    onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void
+    className?: string
+    large?: boolean
+  }
 >(function SearchField({ value, onChange, placeholder, autoFocus, onKeyDown, className, large }, ref) {
   return (
     <div className={cn('relative', className)}>
-      <Search className={cn('pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground', large ? 'size-4' : 'size-3.5')} />
+      <Search
+        className={cn(
+          'pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground',
+          large ? 'size-4' : 'size-3.5',
+        )}
+      />
       <UIInput
         ref={ref}
         value={value}
@@ -231,7 +273,17 @@ export function Loading({ rows = 3, className }: { rows?: number; className?: st
   )
 }
 
-export function Empty({ icon, title, children, className }: { icon?: ReactNode; title: ReactNode; children?: ReactNode; className?: string }) {
+export function Empty({
+  icon,
+  title,
+  children,
+  className,
+}: {
+  icon?: ReactNode
+  title: ReactNode
+  children?: ReactNode
+  className?: string
+}) {
   return (
     <UIEmpty className={cn('gap-3 rounded-xl border border-dashed px-6 py-10', className)}>
       <EmptyHeader className="gap-1.5">
@@ -243,9 +295,22 @@ export function Empty({ icon, title, children, className }: { icon?: ReactNode; 
   )
 }
 
-export function ErrorLine({ message, onRetry, className }: { message: string; onRetry?: () => void; className?: string }) {
+export function ErrorLine({
+  message,
+  onRetry,
+  className,
+}: {
+  message: string
+  onRetry?: () => void
+  className?: string
+}) {
   return (
-    <div className={cn('flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-[12.5px]', className)}>
+    <div
+      className={cn(
+        'flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-[12.5px]',
+        className,
+      )}
+    >
       <CircleAlert className="size-4 shrink-0 text-destructive" />
       <span className="selectable min-w-0 flex-1 break-words">{message}</span>
       {onRetry && (
@@ -257,7 +322,15 @@ export function ErrorLine({ message, onRetry, className }: { message: string; on
   )
 }
 
-export function Badge({ children, tone = 'muted', className }: { children: ReactNode; tone?: 'muted' | 'success' | 'warning' | 'danger' | 'primary'; className?: string }) {
+export function Badge({
+  children,
+  tone = 'muted',
+  className,
+}: {
+  children: ReactNode
+  tone?: 'muted' | 'success' | 'warning' | 'danger' | 'primary'
+  className?: string
+}) {
   return (
     <UIBadge
       variant="secondary"
@@ -276,7 +349,13 @@ export function Badge({ children, tone = 'muted', className }: { children: React
   )
 }
 
-export function Dot({ tone, className }: { tone: 'muted' | 'success' | 'warning' | 'danger' | 'primary'; className?: string }) {
+export function Dot({
+  tone,
+  className,
+}: {
+  tone: 'muted' | 'success' | 'warning' | 'danger' | 'primary'
+  className?: string
+}) {
   return (
     <span
       className={cn(
@@ -321,7 +400,9 @@ export function Modal({
       >
         <DialogHeader className="px-6 pt-6">
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className={about ? 'text-[12.5px] leading-relaxed' : 'sr-only'}>{about ?? title}</DialogDescription>
+          <DialogDescription className={about ? 'text-[12.5px] leading-relaxed' : 'sr-only'}>
+            {about ?? title}
+          </DialogDescription>
         </DialogHeader>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-1">{children}</div>
         {footer && <DialogFooter className="px-6 pt-4 pb-6">{footer}</DialogFooter>}

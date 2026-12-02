@@ -35,7 +35,14 @@ registerCommands([
     keywords: ['agent', 'tab'],
     run: newChatHere,
   },
-  { id: 'project.add', label: 'Add Project…', group: 'File', shortcut: '⇧⌘O', keywords: ['folder'], run: () => void addProject() },
+  {
+    id: 'project.add',
+    label: 'Add Project…',
+    group: 'File',
+    shortcut: '⇧⌘O',
+    keywords: ['folder'],
+    run: () => void addProject(),
+  },
   {
     id: 'diagnostics.copy',
     label: 'Copy Diagnostics',
@@ -123,7 +130,12 @@ if (bridge?.onMenu) {
       if (approval && document.hasFocus() && openAgentId() === alert.agent.id) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined
       const name = workspace ? workspace.name || workspace.branch || workspace.projectName : undefined
-      void bridge.notify({ ...notificationText(alert, name), agentId: alert.agent.id, tag: alert.agent.id, silent: settings.notifySound === false })
+      void bridge.notify({
+        ...notificationText(alert, name),
+        agentId: alert.agent.id,
+        tag: alert.agent.id,
+        silent: settings.notifySound === false,
+      })
     }
   })
 

@@ -92,7 +92,10 @@ export function fileFrameOf(bytes: Uint8Array): FileFrame | null {
 
 /** The downloads asked for, each collecting its chunks until its end. */
 export class Downloads {
-  private open = new Map<string, { chunks: Uint8Array[]; resolve: (b: Uint8Array<ArrayBuffer>) => void; reject: (e: Error) => void }>()
+  private open = new Map<
+    string,
+    { chunks: Uint8Array[]; resolve: (b: Uint8Array<ArrayBuffer>) => void; reject: (e: Error) => void }
+  >()
 
   expect(id: string): Promise<Uint8Array<ArrayBuffer>> {
     return new Promise((resolve, reject) => this.open.set(id, { chunks: [], resolve, reject }))

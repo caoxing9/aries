@@ -9,9 +9,26 @@ import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
-import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated'
 import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
-import { describe, linesOf, made, type Row, shortPath, summarize, targetShown, turnStats, workChanges } from '@aries/core/fold'
+import {
+  describe,
+  linesOf,
+  made,
+  type Row,
+  shortPath,
+  summarize,
+  targetShown,
+  turnStats,
+  workChanges,
+} from '@aries/core/fold'
 import type { Agent } from '@aries/core/model'
 import { chatTime, tookLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
@@ -43,7 +60,8 @@ const GLYPHS: Record<string, Pick<IconProps, 'sf' | 'md'>> = {
 }
 
 export function ToolGlyph({ kind, name = '', size = 14 }: { kind: string; name?: string; size?: number }) {
-  const g = GLYPHS[kind] ?? (name.toLowerCase().includes('todo') ? GLYPHS.plan : { sf: 'wrench.and.screwdriver', md: 'build' })
+  const g =
+    GLYPHS[kind] ?? (name.toLowerCase().includes('todo') ? GLYPHS.plan : { sf: 'wrench.and.screwdriver', md: 'build' })
   return <Icon {...g} size={size} color="faint" />
 }
 
@@ -59,16 +77,27 @@ export function Lines({ added, removed }: { added: number; removed: number }) {
 }
 
 /** A menu of `options` (iOS's action sheet; an alert's buttons on Android). */
-export function choose(title: string | undefined, options: { label: string; destructive?: boolean; run: () => void }[]): void {
+export function choose(
+  title: string | undefined,
+  options: { label: string; destructive?: boolean; run: () => void }[],
+): void {
   if (Platform.OS === 'ios') {
     const labels = [...options.map((o) => o.label), t('Cancel')]
     const destructive = options.flatMap((o, i) => (o.destructive ? [i] : []))
-    ActionSheetIOS.showActionSheetWithOptions({ title, options: labels, cancelButtonIndex: labels.length - 1, destructiveButtonIndex: destructive }, (i) =>
-      options[i]?.run(),
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title, options: labels, cancelButtonIndex: labels.length - 1, destructiveButtonIndex: destructive },
+      (i) => options[i]?.run(),
     )
     return
   }
-  Alert.alert(title ?? '', undefined, [...options.map((o) => ({ text: o.label, style: o.destructive ? ('destructive' as const) : ('default' as const), onPress: o.run })), { text: t('Cancel'), style: 'cancel' as const }])
+  Alert.alert(title ?? '', undefined, [
+    ...options.map((o) => ({
+      text: o.label,
+      style: o.destructive ? ('destructive' as const) : ('default' as const),
+      onPress: o.run,
+    })),
+    { text: t('Cancel'), style: 'cancel' as const },
+  ])
 }
 
 const REWIND_LABELS: Record<RewindMode, string> = {
@@ -77,7 +106,15 @@ const REWIND_LABELS: Record<RewindMode, string> = {
   both: 'Rewind conversation and files',
 }
 
-function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'user' }>; agent: Agent; onAttach: (text: string) => void }) {
+function UserBubble({
+  item,
+  agent,
+  onAttach,
+}: {
+  item: Extract<Item, { kind: 'user' }>
+  agent: Agent
+  onAttach: (text: string) => void
+}) {
   // Kept on this phone when it sent them, else asked of the computer (sent from the Mac or another phone).
   const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
   const [shown, setShown] = useState<string | null>(null)
@@ -116,7 +153,12 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
           actions={[
             { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
             { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
-            ...modes.map((mode) => ({ id: `rewind:${mode}`, title: t(REWIND_LABELS[mode]), image: 'arrow.uturn.backward', attributes: { destructive: true } })),
+            ...modes.map((mode) => ({
+              id: `rewind:${mode}`,
+              title: t(REWIND_LABELS[mode]),
+              image: 'arrow.uturn.backward',
+              attributes: { destructive: true },
+            })),
           ]}
           onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
         >
@@ -125,7 +167,9 @@ function UserBubble({ item, agent, onAttach }: { item: Extract<Item, { kind: 'us
               {parts.map((p, i) => {
                 if ('text' in p) return p.text
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
-                return <SentChip key={i} name={p.chip} thumb={thumb} scale={scale} onOpen={() => thumb && setShown(thumb)} />
+                return (
+                  <SentChip key={i} name={p.chip} thumb={thumb} scale={scale} onOpen={() => thumb && setShown(thumb)} />
+                )
               })}
             </Text>
           </View>
@@ -140,12 +184,28 @@ function SentChip({ name, thumb, scale, onOpen }: { name: string; thumb?: string
   const chip = (
     <View
       className="flex-row items-center rounded-md border border-primary/35 bg-background"
-      style={{ height: 20 * scale, gap: 5, paddingLeft: thumb ? 3 : 5, paddingRight: 7, marginHorizontal: 1, transform: [{ translateY: 4 * scale }] }}
+      style={{
+        height: 20 * scale,
+        gap: 5,
+        paddingLeft: thumb ? 3 : 5,
+        paddingRight: 7,
+        marginHorizontal: 1,
+        transform: [{ translateY: 4 * scale }],
+      }}
     >
       {thumb ? (
-        <Image source={{ uri: thumb }} style={{ width: 16 * scale, height: 16 * scale, borderRadius: 3 }} contentFit="cover" />
+        <Image
+          source={{ uri: thumb }}
+          style={{ width: 16 * scale, height: 16 * scale, borderRadius: 3 }}
+          contentFit="cover"
+        />
       ) : (
-        <Icon sf={isImageName(name) ? 'photo' : 'doc'} md={isImageName(name) ? 'image' : 'description'} size={12 * scale} color="muted-foreground" />
+        <Icon
+          sf={isImageName(name) ? 'photo' : 'doc'}
+          md={isImageName(name) ? 'image' : 'description'}
+          size={12 * scale}
+          color="muted-foreground"
+        />
       )}
       <Text className="text-foreground" style={{ fontSize: 12.5 * scale }} numberOfLines={1}>
         {chipName(name)}
@@ -165,8 +225,27 @@ function SentChip({ name, thumb, scale, onOpen }: { name: string; thumb?: string
  * iOS's own menu (Copy, Copy as Markdown, Look Up) and, in that same menu,
  * attaching what is selected as context; nothing of ours opens over it.
  */
-function Reply({ text, streaming, footer, onAttach }: { text: string; streaming: boolean; footer?: string; onAttach: (text: string) => void }) {
-  const menu = useMemo(() => [{ text: t('Attach as context'), icon: 'text.quote', onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text) }], [onAttach, text])
+function Reply({
+  text,
+  streaming,
+  footer,
+  onAttach,
+}: {
+  text: string
+  streaming: boolean
+  footer?: string
+  onAttach: (text: string) => void
+}) {
+  const menu = useMemo(
+    () => [
+      {
+        text: t('Attach as context'),
+        icon: 'text.quote',
+        onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text),
+      },
+    ],
+    [onAttach, text],
+  )
   return (
     <View className="py-1.5">
       <Markdown text={text} streaming={streaming} menu={menu} />
@@ -182,19 +261,38 @@ function Thinking({ text, live, grouped }: { text: string; live: boolean; groupe
       <View className="flex-row items-center gap-2">
         <ToolGlyph kind="thinking" />
         <Text className={`text-sm ${live ? 'text-foreground' : 'text-muted-foreground'}`}>{t('Thinking')}</Text>
-        <Icon sf={open ? 'chevron.down' : 'chevron.right'} md={open ? 'expand-more' : 'chevron-right'} size={11} color="faint" />
+        <Icon
+          sf={open ? 'chevron.down' : 'chevron.right'}
+          md={open ? 'expand-more' : 'chevron-right'}
+          size={11}
+          color="faint"
+        />
       </View>
       {open && !!text.trim() && <Text className="pl-6 text-sm leading-5 text-muted-foreground">{text.trim()}</Text>}
     </Pressable>
   )
 }
 
-export function ToolRow({ tool, agentId, index, grouped, subId }: { tool: Tool; agentId: string; index: number; grouped: boolean; subId?: string }) {
+export function ToolRow({
+  tool,
+  agentId,
+  index,
+  grouped,
+  subId,
+}: {
+  tool: Tool
+  agentId: string
+  index: number
+  grouped: boolean
+  subId?: string
+}) {
   const [added, removed] = linesOf(tool)
   const target = tool.summary.trim() ? targetShown(tool.detailType, tool.summary) : ''
   return (
     <Pressable
-      onPress={() => router.push({ pathname: '/tool', params: { agentId, index: String(index), ...(subId ? { subId } : {}) } })}
+      onPress={() =>
+        router.push({ pathname: '/tool', params: { agentId, index: String(index), ...(subId ? { subId } : {}) } })
+      }
       className={`flex-row items-center gap-2 py-1.5 active:opacity-60 ${grouped ? 'pl-6' : ''}`}
     >
       <ToolGlyph kind={tool.detailType} name={tool.name} />
@@ -220,7 +318,12 @@ function TodoCard({ item }: { item: Extract<Item, { kind: 'todo' }> }) {
       <Text className="text-xs font-medium text-muted-foreground">{tf('Tasks {} of {}', done, item.lines.length)}</Text>
       {item.lines.map((l, i) => (
         <View key={i} className="flex-row items-start gap-2">
-          <Icon sf={l.done ? 'checkmark.circle.fill' : 'circle'} md={l.done ? 'check-circle' : 'radio-button-unchecked'} size={15} color={l.done ? 'success' : 'faint'} />
+          <Icon
+            sf={l.done ? 'checkmark.circle.fill' : 'circle'}
+            md={l.done ? 'check-circle' : 'radio-button-unchecked'}
+            size={15}
+            color={l.done ? 'success' : 'faint'}
+          />
           <Text className={`flex-1 text-sm ${l.done ? 'text-faint line-through' : 'text-foreground'}`}>{l.text}</Text>
         </View>
       ))}
@@ -242,7 +345,17 @@ export function Dots() {
 function Dot({ delay }: { delay: number }) {
   const o = useSharedValue(0.3)
   useEffect(() => {
-    o.value = withDelay(delay, withRepeat(withSequence(withTiming(1, { duration: 280 }), withTiming(0.3, { duration: 280 }), withTiming(0.3, { duration: 680 })), -1))
+    o.value = withDelay(
+      delay,
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 280 }),
+          withTiming(0.3, { duration: 280 }),
+          withTiming(0.3, { duration: 680 }),
+        ),
+        -1,
+      ),
+    )
   }, [o, delay])
   const style = useAnimatedStyle(() => ({ opacity: o.value }))
   return <Animated.View style={style} className="size-1 rounded-full bg-primary" />
@@ -265,7 +378,10 @@ function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
   return (
     <View className="flex-row items-center gap-2 py-2">
       <WorkingMark />
-      <Text className={`shrink text-sm ${agent.pending.length ? 'text-warning' : 'text-muted-foreground'}`} numberOfLines={1}>
+      <Text
+        className={`shrink text-sm ${agent.pending.length ? 'text-warning' : 'text-muted-foreground'}`}
+        numberOfLines={1}
+      >
         {word}
       </Text>
       <Text className="text-xs text-faint">{clock(secs)}</Text>
@@ -273,7 +389,15 @@ function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
   )
 }
 
-function FilesCard({ title, files, icon }: { title: string; files: { path: string; added?: number; removed?: number }[]; icon: Pick<IconProps, 'sf' | 'md'> }) {
+function FilesCard({
+  title,
+  files,
+  icon,
+}: {
+  title: string
+  files: { path: string; added?: number; removed?: number }[]
+  icon: Pick<IconProps, 'sf' | 'md'>
+}) {
   return (
     <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
       <View className="flex-row items-center gap-2 px-3 py-2.5">
@@ -288,7 +412,11 @@ function FilesCard({ title, files, icon }: { title: string; files: { path: strin
           <Lines added={f.added ?? 0} removed={f.removed ?? 0} />
         </View>
       ))}
-      {files.length > 8 && <Text className="border-t border-border px-3 py-2 text-xs text-muted-foreground">{tf('{} more', files.length - 8)}</Text>}
+      {files.length > 8 && (
+        <Text className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+          {tf('{} more', files.length - 8)}
+        </Text>
+      )}
     </View>
   )
 }
@@ -325,7 +453,12 @@ export function RowView({
       return (
         <Pressable onPress={() => onToggle(row.id)} className="flex-row items-center gap-1.5 py-1.5 active:opacity-60">
           <Text className="text-sm text-muted-foreground">{label}</Text>
-          <Icon sf={row.open ? 'chevron.down' : 'chevron.right'} md={row.open ? 'expand-more' : 'chevron-right'} size={11} color="faint" />
+          <Icon
+            sf={row.open ? 'chevron.down' : 'chevron.right'}
+            md={row.open ? 'expand-more' : 'chevron-right'}
+            size={11}
+            color="faint"
+          />
         </Pressable>
       )
     }
@@ -337,22 +470,42 @@ export function RowView({
       // A turn's work that has nothing to say yet: the live line under it already says the agent is at it.
       if (!line.trim()) return null
       return (
-        <Pressable onPress={() => onToggle(row.group.id)} className="flex-row items-center gap-2 py-1.5 active:opacity-60">
+        <Pressable
+          onPress={() => onToggle(row.group.id)}
+          className="flex-row items-center gap-2 py-1.5 active:opacity-60"
+        >
           {row.group.live ? <Dots /> : <Icon sf="checkmark.circle" md="check-circle-outline" size={14} color="faint" />}
           <Text className="shrink text-sm text-muted-foreground" numberOfLines={1}>
             {line}
           </Text>
-          <Icon sf={row.group.open ? 'chevron.down' : 'chevron.right'} md={row.group.open ? 'expand-more' : 'chevron-right'} size={11} color="faint" />
+          <Icon
+            sf={row.group.open ? 'chevron.down' : 'chevron.right'}
+            md={row.group.open ? 'expand-more' : 'chevron-right'}
+            size={11}
+            color="faint"
+          />
         </Pressable>
       )
     }
     case 'changes': {
       const files = workChanges(items.slice(row.start, row.end))
-      return <FilesCard title={files.length === 1 ? t('Changed 1 file') : tf('Changed {} files', files.length)} files={files} icon={{ sf: 'doc.badge.plus', md: 'difference' }} />
+      return (
+        <FilesCard
+          title={files.length === 1 ? t('Changed 1 file') : tf('Changed {} files', files.length)}
+          files={files}
+          icon={{ sf: 'doc.badge.plus', md: 'difference' }}
+        />
+      )
     }
     case 'made': {
       const files = made(items.slice(row.start, row.end)).map((path) => ({ path }))
-      return <FilesCard title={files.length === 1 ? t('Made 1 file') : tf('Made {} files', files.length)} files={files} icon={{ sf: 'shippingbox', md: 'inventory-2' }} />
+      return (
+        <FilesCard
+          title={files.length === 1 ? t('Made 1 file') : tf('Made {} files', files.length)}
+          files={files}
+          icon={{ sf: 'shippingbox', md: 'inventory-2' }}
+        />
+      )
     }
     case 'item': {
       const item = items[row.index]
@@ -361,8 +514,16 @@ export function RowView({
         case 'user':
           return <UserBubble item={item} agent={agent} onAttach={onAttach} />
         case 'assistant': {
-          const footer = row.turnEnd && row.turnTook !== undefined ? turnStats(items, row.index, isZh(), true) : undefined
-          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} footer={footer} onAttach={onAttach} />
+          const footer =
+            row.turnEnd && row.turnTook !== undefined ? turnStats(items, row.index, isZh(), true) : undefined
+          return (
+            <Reply
+              text={item.text}
+              streaming={row.turnEnd === false && row.index === items.length - 1}
+              footer={footer}
+              onAttach={onAttach}
+            />
+          )
         }
         case 'reasoning':
           return <Thinking text={item.text} live={row.index === items.length - 1} grouped={row.grouped} />

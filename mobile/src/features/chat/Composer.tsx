@@ -45,17 +45,30 @@ const NO_LIST: never[] = []
 
 /** Pictures from the library or the camera, as the service takes them (base64). */
 async function pickImages(key: string, camera: boolean): Promise<void> {
-  const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], base64: true, quality: 0.8, allowsMultipleSelection: !camera, selectionLimit: 10 }
+  const options: ImagePicker.ImagePickerOptions = {
+    mediaTypes: ['images'],
+    base64: true,
+    quality: 0.8,
+    allowsMultipleSelection: !camera,
+    selectionLimit: 10,
+  }
   if (camera) {
     const permission = await ImagePicker.requestCameraPermissionsAsync()
     if (!permission.granted) return
   }
-  const result = camera ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options)
+  const result = camera
+    ? await ImagePicker.launchCameraAsync(options)
+    : await ImagePicker.launchImageLibraryAsync(options)
   if (result.canceled) return
   for (const asset of result.assets) {
     if (!asset.base64) continue
     const mime = asset.mimeType ?? 'image/jpeg'
-    addImage(key, { name: asset.fileName ?? `image.${mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`, mime, data: asset.base64, uri: asset.uri })
+    addImage(key, {
+      name: asset.fileName ?? `image.${mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`,
+      mime,
+      data: asset.base64,
+      uri: asset.uri,
+    })
   }
 }
 
@@ -105,20 +118,32 @@ export function Chips({ chatKey }: { chatKey: string }) {
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-1 pb-1">
       {list.map((a) => (
-        <View key={a.id} className="flex-row items-center gap-1.5 rounded-xl border border-border bg-secondary py-1 pr-1 pl-1">
+        <View
+          key={a.id}
+          className="flex-row items-center gap-1.5 rounded-xl border border-border bg-secondary py-1 pr-1 pl-1"
+        >
           {a.kind === 'image' ? (
             <Image source={{ uri: a.uri }} style={{ width: 32, height: 32, borderRadius: 8 }} contentFit="cover" />
           ) : a.status === 'uploading' ? (
             <ActivityIndicator size="small" />
           ) : (
-            <Icon sf={a.status === 'failed' ? 'exclamationmark.triangle' : 'doc'} md={a.status === 'failed' ? 'error-outline' : 'description'} size={16} color={a.status === 'failed' ? 'destructive' : 'muted-foreground'} />
+            <Icon
+              sf={a.status === 'failed' ? 'exclamationmark.triangle' : 'doc'}
+              md={a.status === 'failed' ? 'error-outline' : 'description'}
+              size={16}
+              color={a.status === 'failed' ? 'destructive' : 'muted-foreground'}
+            />
           )}
           {a.kind === 'file' && (
             <Text className="max-w-[140px] text-xs text-foreground" numberOfLines={1}>
               {a.name}
             </Text>
           )}
-          <Pressable onPress={() => removeAttachment(chatKey, a.id)} hitSlop={8} className="size-6 items-center justify-center">
+          <Pressable
+            onPress={() => removeAttachment(chatKey, a.id)}
+            hitSlop={8}
+            className="size-6 items-center justify-center"
+          >
             <Icon sf="xmark.circle.fill" md="cancel" size={16} color="faint" />
           </Pressable>
         </View>
@@ -135,20 +160,32 @@ function Queue({ agent }: { agent: Agent }) {
     <View className="mx-3 mb-2 rounded-2xl border border-border bg-card px-3 pt-2 pb-1">
       <View className="flex-row items-center gap-1.5 pb-1">
         <Icon sf="clock.arrow.circlepath" md="history" size={12} color="faint" />
-        <Text className="text-xs text-faint">{queue.length === 1 ? t('Queued · sent when this turn ends') : tf('Queued · {}, sent one by one as each turn ends', queue.length)}</Text>
+        <Text className="text-xs text-faint">
+          {queue.length === 1
+            ? t('Queued · sent when this turn ends')
+            : tf('Queued · {}, sent one by one as each turn ends', queue.length)}
+        </Text>
       </View>
       {queue.map((q) => (
         <View key={q.id} className="min-h-9 flex-row items-center gap-1">
           <Text className="flex-1 text-sm text-muted-foreground" numberOfLines={1}>
             {q.text || (q.images.length ? `[${q.images[0].name}]` : '')}
           </Text>
-          <Pressable hitSlop={6} onPress={() => editQueued(agent.id, q.id)} className="size-8 items-center justify-center">
+          <Pressable
+            hitSlop={6}
+            onPress={() => editQueued(agent.id, q.id)}
+            className="size-8 items-center justify-center"
+          >
             <Icon sf="pencil" md="edit" size={14} color="muted-foreground" />
           </Pressable>
           <Pressable hitSlop={6} onPress={() => steerNow(agent, q.id)} className="size-8 items-center justify-center">
             <Icon sf="arrow.up" md="arrow-upward" size={14} color="muted-foreground" />
           </Pressable>
-          <Pressable hitSlop={6} onPress={() => removeFromQueue(agent.id, q.id)} className="size-8 items-center justify-center">
+          <Pressable
+            hitSlop={6}
+            onPress={() => removeFromQueue(agent.id, q.id)}
+            className="size-8 items-center justify-center"
+          >
             <Icon sf="xmark" md="close" size={14} color="muted-foreground" />
           </Pressable>
         </View>
@@ -177,14 +214,22 @@ export function AttachButton({ chatKey }: { chatKey: string }) {
       onPressAction={({ nativeEvent }) => run[nativeEvent.event]?.()}
       onOpenMenu={() => void Haptics.selectionAsync()}
     >
-      <View accessibilityRole="button" accessibilityLabel={t('Attach')} className="size-8 items-center justify-center rounded-full">
+      <View
+        accessibilityRole="button"
+        accessibilityLabel={t('Attach')}
+        className="size-8 items-center justify-center rounded-full"
+      >
         <Icon sf="plus" md="add" size={18} color="muted-foreground" />
       </View>
     </MenuView>
   )
 }
 
-const BEHAVIOR_ICONS: Record<SendBehavior, string> = { steer: 'arrow.turn.down.right', interrupt: 'stop.circle', queue: 'clock' }
+const BEHAVIOR_ICONS: Record<SendBehavior, string> = {
+  steer: 'arrow.turn.down.right',
+  interrupt: 'stop.circle',
+  queue: 'clock',
+}
 
 const BEHAVIORS: [SendBehavior, string, string][] = [
   ['steer', 'Steer', 'Into this turn, now'],
@@ -209,9 +254,18 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   }, [trigger?.kind, trigger?.query, key, cwd])
 
   const picks = useMemo(() => {
-    if (trigger?.kind === 'slash' && Array.isArray(commands)) return filterCommands(commands, trigger.query, 8).map((c) => ({ id: c.name, label: `/${c.name}`, detail: c.description }))
+    if (trigger?.kind === 'slash' && Array.isArray(commands))
+      return filterCommands(commands, trigger.query, 8).map((c) => ({
+        id: c.name,
+        label: `/${c.name}`,
+        detail: c.description,
+      }))
     if (trigger?.kind === 'mention' && suggestions)
-      return suggestions.entries.slice(0, 8).map((s) => ({ id: relativeTo(s.path, cwd), label: relativeTo(s.path, cwd) + (s.directory ? '/' : ''), detail: '' }))
+      return suggestions.entries.slice(0, 8).map((s) => ({
+        id: relativeTo(s.path, cwd),
+        label: relativeTo(s.path, cwd) + (s.directory ? '/' : ''),
+        detail: '',
+      }))
     return []
   }, [trigger?.kind, trigger?.query, commands, suggestions, cwd])
 
@@ -261,7 +315,13 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         </View>
       )}
       <View className="mx-3 gap-1.5 rounded-[22px] border border-border bg-card px-2.5 pt-2 pb-2 shadow-sm">
-        <ChipInput chatKey={key} placeholder={running ? t('Working · a message waits for this turn') : t('Message')} minHeight={36} maxHeight={160} onCaret={setCaret} />
+        <ChipInput
+          chatKey={key}
+          placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
+          minHeight={36}
+          maxHeight={160}
+          onCaret={setCaret}
+        />
         <View className="flex-row items-center gap-1">
           <AttachButton chatKey={key} />
           <Pressable
@@ -278,7 +338,12 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
             <MenuView
               title={t('Send as')}
               preferredMenuElementOrder="fixed"
-              actions={BEHAVIORS.map(([b, label, detail]) => ({ id: b, title: t(label), subtitle: t(detail), image: BEHAVIOR_ICONS[b] }))}
+              actions={BEHAVIORS.map(([b, label, detail]) => ({
+                id: b,
+                title: t(label),
+                subtitle: t(detail),
+                image: BEHAVIOR_ICONS[b],
+              }))}
               onPressAction={({ nativeEvent }) => sendAs(nativeEvent.event as SendBehavior)}
             >
               <View className="h-8 flex-row items-center justify-center gap-1 rounded-full px-2">
@@ -288,11 +353,18 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
             </MenuView>
           )}
           {running && !canSend ? (
-            <Pressable onPress={() => session()?.stopAgent(agent.id)} className="size-8 items-center justify-center rounded-full bg-foreground active:opacity-70">
+            <Pressable
+              onPress={() => session()?.stopAgent(agent.id)}
+              className="size-8 items-center justify-center rounded-full bg-foreground active:opacity-70"
+            >
               <View className="size-3 rounded-sm bg-background" />
             </Pressable>
           ) : (
-            <Pressable onPress={send} disabled={!canSend} className={`size-8 items-center justify-center rounded-full bg-primary ${canSend ? 'active:opacity-80' : 'opacity-40'}`}>
+            <Pressable
+              onPress={send}
+              disabled={!canSend}
+              className={`size-8 items-center justify-center rounded-full bg-primary ${canSend ? 'active:opacity-80' : 'opacity-40'}`}
+            >
               <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />
             </Pressable>
           )}

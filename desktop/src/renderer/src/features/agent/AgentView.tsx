@@ -114,7 +114,14 @@ export function AgentView({ agent }: { agent: Agent }) {
     <div className="relative flex min-h-0 flex-1 flex-col">
       <TimelineActionsContext.Provider value={actions}>
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <Timeline agentId={agent.id} timeline={timeline} running={running} scrollRef={scroller} onFarFromEnd={setFar} footer={<BackgroundWorkLine agent={agent} />} />
+          <Timeline
+            agentId={agent.id}
+            timeline={timeline}
+            running={running}
+            scrollRef={scroller}
+            onFarFromEnd={setFar}
+            footer={<BackgroundWorkLine agent={agent} />}
+          />
           <FindBar
             open={finding}
             onClose={() => {
@@ -129,14 +136,21 @@ export function AgentView({ agent }: { agent: Agent }) {
       </TimelineActionsContext.Provider>
       <div
         className="rail-gutter-6 relative mx-auto w-full pb-4"
-        style={{ '--sb': `${scrollbar}px`, maxWidth: `calc(var(--content-width, 868px) + ${scrollbar}px)` } as React.CSSProperties}
+        style={
+          {
+            '--sb': `${scrollbar}px`,
+            maxWidth: `calc(var(--content-width, 868px) + ${scrollbar}px)`,
+          } as React.CSSProperties
+        }
       >
         <JumpToEnd
           shown={far}
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}
         />
         <WorkTracks agent={agent} />
-        {agent.pending[0] && <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />}
+        {agent.pending[0] && (
+          <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
+        )}
         <QueueTrack agent={agent} />
         <ElsewhereBar agent={agent} />
         <LimitBanner provider={agent.provider} />
@@ -186,7 +200,9 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const providers = useApp((s) => s.providers)
   const lastChoice = useApp((s) => s.lastChoice)
   const context = useConversation((s) => (s.attachments[key] ?? []).find((a) => a.kind === 'file' && a.context))
-  const [choice, setChoice] = useState<NewAgentChoice>(() => takeHandoff(workspaceId) ?? initialChoice(providers, lastChoice))
+  const [choice, setChoice] = useState<NewAgentChoice>(
+    () => takeHandoff(workspaceId) ?? initialChoice(providers, lastChoice),
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useZh()
@@ -226,7 +242,8 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     return ok
   }
 
-  const hint = error ?? (busy ? t('Starting…') : context && cwd ? tf('Continues from “{}” · runs in {}', context.name, cwd) : null)
+  const hint =
+    error ?? (busy ? t('Starting…') : context && cwd ? tf('Continues from “{}” · runs in {}', context.name, cwd) : null)
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 px-6 pb-8">
       <div className="mx-auto w-full max-w-[calc(var(--content-width,868px)-48px)] px-2">

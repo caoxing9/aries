@@ -79,7 +79,16 @@ export function FrameDialogs() {
         else if (dialog.kind === 'rename-project') renameProject(dialog.id, value)
         else void window.aries.hosts.rename(dialog.id, value)
       }
-      return <PromptDialog open title={t(title)} initial={dialog.name} confirm={t('Save')} onSubmit={apply} onOpenChange={onOpenChange} />
+      return (
+        <PromptDialog
+          open
+          title={t(title)}
+          initial={dialog.name}
+          confirm={t('Save')}
+          onSubmit={apply}
+          onOpenChange={onOpenChange}
+        />
+      )
     }
     case 'archive-workspace':
       return (
@@ -88,7 +97,7 @@ export function FrameDialogs() {
           onOpenChange={onOpenChange}
           title={t('Archive workspace')}
           about={tf(
-            '“{}” and its agents move to the archive. A worktree\'s files are removed from disk; commit or push anything you want to keep',
+            "“{}” and its agents move to the archive. A worktree's files are removed from disk; commit or push anything you want to keep",
             dialog.name,
           )}
           footer={

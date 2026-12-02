@@ -22,11 +22,42 @@ const ZH = Object.assign(
 )
 
 // Claude Code's model catalog cache, as it keeps one (`~/.claude/cache/model-catalog/*-cc.json`).
-const catalog = JSON.stringify({"fetchedAt":1,"catalog":{"config":{"models":[
-{"id":"claude-opus-5-5","name":"Opus 5.5","section":"main","thinking":{"effort_options":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium","badge":{"message":"Recommended"}},{"id":"high","name":"High"},{"id":"xhigh","name":"Extra high"}]}},
-{"id":"claude-sonnet-5","name":"Sonnet 5","section":"main","thinking":{"effort_options":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium","badge":{"message":"Recommended"}},{"id":"high","name":"High"}]}},
-{"id":"claude-haiku-4-5","name":"Haiku 4.5","section":"main"},
-{"id":"claude-opus-5","name":"Opus 5","section":"overflow"}]}}})
+const catalog = JSON.stringify({
+  fetchedAt: 1,
+  catalog: {
+    config: {
+      models: [
+        {
+          id: 'claude-opus-5-5',
+          name: 'Opus 5.5',
+          section: 'main',
+          thinking: {
+            effort_options: [
+              { id: 'low', name: 'Low' },
+              { id: 'medium', name: 'Medium', badge: { message: 'Recommended' } },
+              { id: 'high', name: 'High' },
+              { id: 'xhigh', name: 'Extra high' },
+            ],
+          },
+        },
+        {
+          id: 'claude-sonnet-5',
+          name: 'Sonnet 5',
+          section: 'main',
+          thinking: {
+            effort_options: [
+              { id: 'low', name: 'Low' },
+              { id: 'medium', name: 'Medium', badge: { message: 'Recommended' } },
+              { id: 'high', name: 'High' },
+            ],
+          },
+        },
+        { id: 'claude-haiku-4-5', name: 'Haiku 4.5', section: 'main' },
+        { id: 'claude-opus-5', name: 'Opus 5', section: 'overflow' },
+      ],
+    },
+  },
+})
 
 for (const lang of langs) {
   const L = (s) => (lang === 'zh' ? (ZH[s] ?? s) : s)
@@ -144,7 +175,10 @@ for (const lang of langs) {
       await page.keyboard.press('Enter')
       await page.getByRole('button', { name: L('Stop'), exact: true }).waitFor({ timeout: 60_000 })
       await page.waitForTimeout(800)
-      expect((await box().getAttribute('aria-placeholder')) === L('Working · a message waits for this turn'), 'working placeholder')
+      expect(
+        (await box().getAttribute('aria-placeholder')) === L('Working · a message waits for this turn'),
+        'working placeholder',
+      )
       await shot('running-empty')
       await box().click()
       await page.keyboard.type('and then this')
@@ -228,7 +262,12 @@ for (const lang of langs) {
       await page.keyboard.press('Escape')
       await page.keyboard.press('Enter')
       await page.locator('[data-testid=mcp]').waitFor()
-      await page.getByText(L('No MCP servers: add one with claude mcp add, or a plugin')).or(page.locator('[data-testid=mcp] .rounded-xl')).first().waitFor({ timeout: 60_000 }).catch(() => {})
+      await page
+        .getByText(L('No MCP servers: add one with claude mcp add, or a plugin'))
+        .or(page.locator('[data-testid=mcp] .rounded-xl'))
+        .first()
+        .waitFor({ timeout: 60_000 })
+        .catch(() => {})
       await shot('mcp')
       await page.getByRole('button', { name: L('Done') }).click()
     })
@@ -237,7 +276,11 @@ for (const lang of langs) {
       await box().click()
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
-      await page.waitForFunction((want) => document.querySelector('[role=textbox][data-testid=composer]')?.textContent.includes(want), 'List the files slowly.', { timeout: 60_000 })
+      await page.waitForFunction(
+        (want) => document.querySelector('[role=textbox][data-testid=composer]')?.textContent.includes(want),
+        'List the files slowly.',
+        { timeout: 60_000 },
+      )
       await page.waitForTimeout(400)
       await shot('taken-back')
       await clear()
@@ -265,19 +308,23 @@ for (const lang of langs) {
       await page.keyboard.type('/status')
       await page.keyboard.press('Escape')
       await page.keyboard.press('Enter')
-      await page.getByText(new RegExp(`Aries · ${L('service {}').replace('{}', '\\d')}`)).last().waitFor()
+      await page
+        .getByText(new RegExp(`Aries · ${L('service {}').replace('{}', '\\d')}`))
+        .last()
+        .waitFor()
       await shot('status')
       expect(!(await text()), 'a command Aries does leaves the box empty')
     })
 
     // macOS's own dictation starts listening on this Mac: only when asked (PARITY_DICTATE=1).
-    if (process.env.PARITY_DICTATE) await step('the dictation button asks macOS to dictate', async () => {
-      await page.getByRole('button', { name: L('Dictate') }).click()
-      await page.waitForTimeout(300)
-      await shot('dictating')
-      // Its state ends with the keys leaving the text.
-      await page.getByRole('button', { name: L('Dictate') }).click()
-    })
+    if (process.env.PARITY_DICTATE)
+      await step('the dictation button asks macOS to dictate', async () => {
+        await page.getByRole('button', { name: L('Dictate') }).click()
+        await page.waitForTimeout(300)
+        await shot('dictating')
+        // Its state ends with the keys leaving the text.
+        await page.getByRole('button', { name: L('Dictate') }).click()
+      })
 
     if (t.errors.length) console.log('page errors:', t.errors)
   } finally {

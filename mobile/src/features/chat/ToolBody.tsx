@@ -16,7 +16,8 @@ type Json = Record<string, unknown>
 /** Long outputs are cut here: the agent has the whole of it. */
 const MAX_CHARS = 20_000
 const clip = (s: string) => (s.length <= MAX_CHARS ? s : `${s.slice(0, MAX_CHARS)}\n…`)
-const str = (d: Json, k: string): string | undefined => (typeof d[k] === 'string' && d[k] ? (d[k] as string) : undefined)
+const str = (d: Json, k: string): string | undefined =>
+  typeof d[k] === 'string' && d[k] ? (d[k] as string) : undefined
 const lines = (s: string | undefined, sign: string): string[] => (s ? s.split('\n').map((l) => `${sign}${l}`) : [])
 
 function Panel({ title, copy, children }: { title: string; copy?: string; children: React.ReactNode }) {
@@ -25,7 +26,11 @@ function Panel({ title, copy, children }: { title: string; copy?: string; childr
       <View className="h-8 flex-row items-center border-b border-border pr-1 pl-3">
         <Text className="flex-1 text-xs font-semibold text-muted-foreground">{title}</Text>
         {copy !== undefined && (
-          <Pressable hitSlop={6} onPress={() => void Clipboard.setStringAsync(copy).then(() => notify('Copied'))} className="size-7 items-center justify-center">
+          <Pressable
+            hitSlop={6}
+            onPress={() => void Clipboard.setStringAsync(copy).then(() => notify('Copied'))}
+            className="size-7 items-center justify-center"
+          >
             <Icon sf="doc.on.doc" md="content-copy" size={13} color="muted-foreground" />
           </Pressable>
         )}
@@ -97,7 +102,15 @@ export function ToolBody({ tool, agentId, subagent }: { tool: Tool; agentId: str
       if (cmd) parts.push(<Code key="c" title={t('Command')} text={`$ ${cmd}`} />)
       if (out) parts.push(<Code key="o" title={t('Output')} text={out} />)
       const code = typeof d.exitCode === 'number' ? d.exitCode : 0
-      if (code !== 0) parts.push(<Text key="x" className="self-start rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">{tf('Exit code {}', code)}</Text>)
+      if (code !== 0)
+        parts.push(
+          <Text
+            key="x"
+            className="self-start rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive"
+          >
+            {tf('Exit code {}', code)}
+          </Text>,
+        )
       break
     }
     case 'read':
@@ -120,7 +133,9 @@ export function ToolBody({ tool, agentId, subagent }: { tool: Tool; agentId: str
       const q = str(d, 'query')
       if (q) parts.push(<Code key="q" title={t('Query')} text={q} />)
       const files = Array.isArray(d.filePaths) ? d.filePaths.filter((f): f is string => typeof f === 'string') : []
-      const webs = Array.isArray(d.webResults) ? (d.webResults as Json[]).filter((r) => typeof r?.title === 'string' && typeof r?.url === 'string') : []
+      const webs = Array.isArray(d.webResults)
+        ? (d.webResults as Json[]).filter((r) => typeof r?.title === 'string' && typeof r?.url === 'string')
+        : []
       if (files.length) parts.push(<Code key="r" title={t('Results')} text={files.join('\n')} />)
       if (webs.length)
         parts.push(
@@ -153,10 +168,19 @@ export function ToolBody({ tool, agentId, subagent }: { tool: Tool; agentId: str
     case 'sub_agent':
     case 'plain_text': {
       const s = str(d, 'description') ?? str(d, 'text') ?? str(d, 'title')
-      if (s) parts.push(<Text key="s" selectable className="text-sm leading-5 text-foreground">{s}</Text>)
+      if (s)
+        parts.push(
+          <Text key="s" selectable className="text-sm leading-5 text-foreground">
+            {s}
+          </Text>,
+        )
       if (tool.detailType === 'sub_agent' && subagent)
         parts.push(
-          <Pressable key="l" onPress={() => router.push({ pathname: '/subagent', params: { parentId: agentId, id: tool.callId } })} className="flex-row items-center gap-1 self-start py-1">
+          <Pressable
+            key="l"
+            onPress={() => router.push({ pathname: '/subagent', params: { parentId: agentId, id: tool.callId } })}
+            className="flex-row items-center gap-1 self-start py-1"
+          >
             <Text className="text-sm text-primary">{t('Open conversation')}</Text>
             <Icon sf="arrow.up.right" md="open-in-new" size={12} color="primary" />
           </Pressable>,

@@ -33,7 +33,11 @@ async function highlight(code: string, lang: string, theme: Settings['codeTheme'
     await h.loadTheme(name)
     themesLoaded.add(name)
   }
-  const id = (shiki.bundledLanguagesAlias as Record<string, unknown>)[lang] ? lang : lang in shiki.bundledLanguages ? lang : null
+  const id = (shiki.bundledLanguagesAlias as Record<string, unknown>)[lang]
+    ? lang
+    : lang in shiki.bundledLanguages
+      ? lang
+      : null
   if (!id) return null
   if (!loaded.has(id)) {
     await h.loadLanguage(id as BundledLanguage)
@@ -87,10 +91,17 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   // button at its corner under the pointer.
   return (
     <div
-      className={cn('group/code relative my-3 overflow-hidden rounded-xl border', !bg && 'bg-secondary/70', bg && 'code-themed')}
+      className={cn(
+        'group/code relative my-3 overflow-hidden rounded-xl border',
+        !bg && 'bg-secondary/70',
+        bg && 'code-themed',
+      )}
       style={bg ? { background: bg } : undefined}
     >
-      <CopyButton text={code} className="absolute top-2.5 right-2.5 z-10 bg-secondary opacity-0 group-hover/code:opacity-100" />
+      <CopyButton
+        text={code}
+        className="absolute top-2.5 right-2.5 z-10 bg-secondary opacity-0 group-hover/code:opacity-100"
+      />
       {html ? (
         <div
           className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-(length:--code-size) leading-[1.6] [&_pre]:!bg-transparent"
@@ -132,7 +143,10 @@ export function FileChip({ path }: { path: string }) {
       ) : (
         <span
           className="flex h-[15px] shrink-0 items-center rounded-[3px] px-[3px] text-[9px] font-bold"
-          style={{ color: `light-dark(${light}, ${dark})`, background: `color-mix(in oklab, light-dark(${light}, ${dark}) 18%, transparent)` }}
+          style={{
+            color: `light-dark(${light}, ${dark})`,
+            background: `color-mix(in oklab, light-dark(${light}, ${dark}) 18%, transparent)`,
+          }}
         >
           {ext ? ext.toUpperCase().slice(0, 4) : 'FILE'}
         </span>
@@ -152,7 +166,11 @@ function InlineCode({ children }: { children: React.ReactNode }) {
     if (path) statPaths([path])
   }, [path])
   if (path && exists) return <FileChip path={text} />
-  return <code className="rounded-[5px] border border-border/60 bg-muted/70 px-[5px] py-px font-mono text-[0.86em]">{children}</code>
+  return (
+    <code className="rounded-[5px] border border-border/60 bg-muted/70 px-[5px] py-px font-mono text-[0.86em]">
+      {children}
+    </code>
+  )
 }
 
 /**
@@ -166,8 +184,7 @@ export function pressLink(href: string, cmd: boolean): void {
   if (path) {
     if (cmd) openPath(path, true)
     else previewPath(path)
-  }
-  else if (/^https?:\/\//.test(url)) openWebLink(url, cmd)
+  } else if (/^https?:\/\//.test(url)) openWebLink(url, cmd)
   else if (!url.startsWith('#') && url.includes(':')) void window.aries.openExternal(url)
 }
 
@@ -198,7 +215,9 @@ const components: Components = {
     </div>
   ),
   // Lines between the columns as well as the rows, none on the outer edge (the frame's).
-  th: ({ children }) => <th className="border-r border-b bg-muted/50 px-3 py-1.5 text-left font-medium last:border-r-0">{children}</th>,
+  th: ({ children }) => (
+    <th className="border-r border-b bg-muted/50 px-3 py-1.5 text-left font-medium last:border-r-0">{children}</th>
+  ),
   td: ({ children }) => (
     <td className="border-r border-b px-3 py-1.5 align-top last:border-r-0 [tr:last-child>&]:border-b-0">{children}</td>
   ),

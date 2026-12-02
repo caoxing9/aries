@@ -6,14 +6,27 @@ import { DarkTheme, DefaultTheme, type Theme } from 'expo-router'
 import { useMemo } from 'react'
 import { useUniwind, useCSSVariable } from 'uniwind'
 
-const NAMES = ['background', 'grouped', 'card', 'foreground', 'muted-foreground', 'faint', 'border', 'primary', 'destructive'] as const
+const NAMES = [
+  'background',
+  'grouped',
+  'card',
+  'foreground',
+  'muted-foreground',
+  'faint',
+  'border',
+  'primary',
+  'destructive',
+] as const
 
 /** The theme's colours by name (`primary`, `grouped`…), as the current light or dark look has them. */
 export function useColors(): Record<(typeof NAMES)[number], string> {
   const values = useCSSVariable(NAMES.map((n) => `--color-${n}`))
   const key = values.join('|')
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new array each render; the same colours, the same object
-  return useMemo(() => Object.fromEntries(NAMES.map((n, i) => [n, typeof values[i] === 'string' ? values[i] : '#888888'])), [key]) as Record<(typeof NAMES)[number], string>
+  return useMemo(
+    () => Object.fromEntries(NAMES.map((n, i) => [n, typeof values[i] === 'string' ? values[i] : '#888888'])),
+    [key],
+  ) as Record<(typeof NAMES)[number], string>
 }
 
 /** React Navigation's theme in Aries's colours: a header's title in the text colour, its buttons in clay. */

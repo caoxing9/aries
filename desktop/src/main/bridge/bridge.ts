@@ -117,7 +117,16 @@ function key32(v: unknown): Uint8Array | null {
 function loadState(): State {
   const fresh = (): State => {
     const [privateKey, publicKey] = generateKey()
-    return { privateKey, publicKey, token: simpleUuid(), spaceTokens: [], relayId: newRelayId(), port: 0, devices: [], rest: {} }
+    return {
+      privateKey,
+      publicKey,
+      token: simpleUuid(),
+      spaceTokens: [],
+      relayId: newRelayId(),
+      port: 0,
+      devices: [],
+      rest: {},
+    }
   }
   const v = readJson(statePath())
   if (!isObject(v)) return fresh()
@@ -135,7 +144,9 @@ function loadState(): State {
     return [{ id, name, token: tok, space: str(d.space) ?? null, folder: folder?.startsWith('/') ? folder : null }]
   })
   const spaceTokens = isObject(v.spaceTokens)
-    ? Object.entries(v.spaceTokens).flatMap(([space, t]): [string, string][] => (typeof t === 'string' ? [[space, t]] : []))
+    ? Object.entries(v.spaceTokens).flatMap(([space, t]): [string, string][] =>
+        typeof t === 'string' ? [[space, t]] : [],
+      )
     : []
   const { private: _p, public: _q, token: _t, port, devices: _d, spaceTokens: _s, relayId, ...rest } = v
   return {
@@ -358,7 +369,10 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   // ------------------------------------------------------ who may come in
 
   /** Who a token belongs to: a QR's (named as the phone says) or a paired device's. */
-  private authorize(token: string, said: string): { name: string; deviceId: string | null; space: string | null } | null {
+  private authorize(
+    token: string,
+    said: string,
+  ): { name: string; deviceId: string | null; space: string | null } | null {
     const s = this.state
     if (token === s.token) return { name: said, deviceId: null, space: null }
     const space = s.spaceTokens.find(([, t]) => t === token)
@@ -425,7 +439,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       if (changed) this.syncPushes()
     }
     const gateway = this.gateway()
-    return JSON.stringify({ type: 'aries_push_info', gateway: gateway?.endpoint ?? '', tls: gateway?.tls ?? false, id: PushRecord.load().spaceId(space) })
+    return JSON.stringify({
+      type: 'aries_push_info',
+      gateway: gateway?.endpoint ?? '',
+      tls: gateway?.tls ?? false,
+      id: PushRecord.load().spaceId(space),
+    })
   }
 
   // ------------------------------------------------------------- relay
@@ -495,7 +514,8 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
           control.send(JSON.stringify({ type: 'pong' }))
           continue
         } else if (v.type === 'connected' && typeof v.connectionId === 'string') ids = [v.connectionId]
-        else if (v.type === 'sync' && Array.isArray(v.connectionIds)) ids = v.connectionIds.filter((x): x is string => typeof x === 'string')
+        else if (v.type === 'sync' && Array.isArray(v.connectionIds))
+          ids = v.connectionIds.filter((x): x is string => typeof x === 'string')
         for (const conn of ids) {
           if (!conn || open.has(conn)) continue
           open.add(conn)
@@ -579,7 +599,10 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const conn = this.next++
     let cut: () => void = () => {}
     const cutting = new Promise<void>((resolve) => (cut = resolve))
-    this.conns.set(conn, { info: { conn, device: who.name, deviceId: who.deviceId, space: who.space, relayed, p2p: false }, cut })
+    this.conns.set(conn, {
+      info: { conn, device: who.name, deviceId: who.deviceId, space: who.space, relayed, p2p: false },
+      cut,
+    })
     this.emitEvent({ type: 'connected', conn, device: who.name })
     try {
       await this.forward(phone, sender, receiver, cutting, who.space, pairing, folder)
@@ -650,9 +673,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     let end: () => void = () => {}
     const ended = new Promise<void>((resolve) => (end = resolve))
     // A device pings every 10 s while connected: one silent far longer is gone.
-    const check = setInterval(() => {
-      if (Date.now() - heard > this.silenceMs) end()
-    }, Math.min(5000, this.silenceMs / 2))
+    const check = setInterval(
+      () => {
+        if (Date.now() - heard > this.silenceMs) end()
+      },
+      Math.min(5000, this.silenceMs / 2),
+    )
 
     service.onFrame((frame) => {
       // … and is told of nothing outside its folder.
@@ -706,7 +732,13 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
    * refusal, push registration, pictures, and what this app does not do yet.
    * `answered`: not for the service.
    */
-  private ownAnswer(text: string, toPhone: (f: Frame) => void, pairing: string, space: string | null, folder: string | null): 'answered' | 'pass' {
+  private ownAnswer(
+    text: string,
+    toPhone: (f: Frame) => void,
+    pairing: string,
+    space: string | null,
+    folder: string | null,
+  ): 'answered' | 'pass' {
     // A shared space past its monthly cap takes no message and starts no
     // conversation from a device (`usageScan.ts`); reading stays.
     const capped = cappedRefusal(text, space)
@@ -722,9 +754,13 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'answered'
       }
     }
-    const marked = ['"images"', 'aries_pictures_request', 'aries_usage_request', 'aries_push_register', 'aries_github_request'].some((m) =>
-      text.includes(m),
-    )
+    const marked = [
+      '"images"',
+      'aries_pictures_request',
+      'aries_usage_request',
+      'aries_push_register',
+      'aries_github_request',
+    ].some((m) => text.includes(m))
     if (!marked) return 'pass'
     let v: unknown
     try {
@@ -756,10 +792,15 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'answered'
       case 'aries_pictures_request': {
         const [messageId, words, cwd] = [field('messageId'), field('text'), field('cwd')]
-        const answer = (list: string[]) => JSON.stringify({ type: 'aries_pictures', messageId, text: words, pictures: list })
+        const answer = (list: string[]) =>
+          JSON.stringify({ type: 'aries_pictures', messageId, text: words, pictures: list })
         const kept = pictures.of(messageId, words)
         if (kept.length) toPhone(answer(kept))
-        else void pictures.findInRecords(cwd, messageId, words).then((found) => toPhone(answer(found)), () => toPhone(answer([])))
+        else
+          void pictures.findInRecords(cwd, messageId, words).then(
+            (found) => toPhone(answer(found)),
+            () => toPhone(answer([])),
+          )
         return 'answered'
       }
       default:
@@ -776,7 +817,8 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
  * id). `null`: it passes.
  */
 export function cappedRefusal(text: string, home: string | null): string | null {
-  if (!(text.includes('send_agent_message_request') || text.includes('create_agent_request')) || !spaceOver(home)) return null
+  if (!(text.includes('send_agent_message_request') || text.includes('create_agent_request')) || !spaceOver(home))
+    return null
   let v: unknown
   try {
     v = JSON.parse(text)
@@ -784,12 +826,16 @@ export function cappedRefusal(text: string, home: string | null): string | null 
     return null
   }
   const message = isObject(v) && isObject(v.message) ? v.message : null
-  if (!message || (message.type !== 'send_agent_message_request' && message.type !== 'create_agent_request')) return null
+  if (!message || (message.type !== 'send_agent_message_request' && message.type !== 'create_agent_request'))
+    return null
   const s = home ? spaceSpend(home) : undefined
   const error = s
     ? `This space has used its monthly limit ($${s.spent.toFixed(2)} of $${s.cap.toFixed(2)}). Ask its owner to raise it, or wait for next month.`
     : 'This space has used its monthly limit.'
-  return JSON.stringify({ type: 'session', message: { type: 'rpc_error', payload: { requestId: message.requestId ?? null, error } } })
+  return JSON.stringify({
+    type: 'session',
+    message: { type: 'rpc_error', payload: { requestId: message.requestId ?? null, error } },
+  })
 }
 
 export { TimeoutError }

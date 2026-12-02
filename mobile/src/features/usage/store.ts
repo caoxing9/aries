@@ -9,7 +9,16 @@ import { uuid } from '@aries/core/session'
 import { useHosts } from '@/lib/hosts'
 import { notify } from '@/lib/notice'
 import { hostUsage, planLimits, resetCredits, spendResetCredit, UsageUnavailable } from './api'
-import { type LimitHistory, nowSecs, type ProviderUsage, recordLimit, type Report, type ResetCredits, rfc3339, type UsageWindow } from './report'
+import {
+  type LimitHistory,
+  nowSecs,
+  type ProviderUsage,
+  recordLimit,
+  type Report,
+  type ResetCredits,
+  rfc3339,
+  type UsageWindow,
+} from './report'
 
 interface UsageState {
   /** The computer these are of. */
@@ -70,7 +79,8 @@ const set = useUsage.setState
 const get = useUsage.getState
 
 /** A window's key in the history: its computer's, its provider's. */
-export const limitKey = (host: string | null, p: ProviderUsage, w: UsageWindow): string => `${host ?? ''}/${p.id}/${w.id}`
+export const limitKey = (host: string | null, p: ProviderUsage, w: UsageWindow): string =>
+  `${host ?? ''}/${p.id}/${w.id}`
 
 /** Starts over when the computer in use is another. */
 function forHost(): string | null {
@@ -89,7 +99,9 @@ function recordLimits(host: string | null, list: ProviderUsage[]): void {
   let changed = false
   for (const p of list)
     for (const w of p.windows)
-      if (w.used !== undefined) changed = recordLimit(history, limitKey(host, p, w), now, w.used, w.resetsAt ? rfc3339(w.resetsAt) : null) || changed
+      if (w.used !== undefined)
+        changed =
+          recordLimit(history, limitKey(host, p, w), now, w.used, w.resetsAt ? rfc3339(w.resetsAt) : null) || changed
   if (!changed) return
   set({ history })
   saveHistory(history)

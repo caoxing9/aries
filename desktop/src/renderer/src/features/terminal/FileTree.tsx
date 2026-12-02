@@ -1,4 +1,18 @@
-import { ChevronDown, ChevronRight, CircleAlert, Copy, Download, FileText, FolderOpen, Folder, FolderPlus, File as FileIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  Download,
+  FileText,
+  FolderOpen,
+  Folder,
+  FolderPlus,
+  File as FileIcon,
+  Pencil,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
 import { ContextMenu as CM } from 'radix-ui'
 import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -19,7 +33,17 @@ const EMPTY: string[] = []
 type Asking = { op: 'create-file' | 'create-dir'; dir: string } | { op: 'rename'; entry: Entry } | null
 
 /** A row of the tree's menu. */
-function MenuItem({ icon, children, onSelect, destructive }: { icon: ReactNode; children: ReactNode; onSelect: () => void; destructive?: boolean }) {
+function MenuItem({
+  icon,
+  children,
+  onSelect,
+  destructive,
+}: {
+  icon: ReactNode
+  children: ReactNode
+  onSelect: () => void
+  destructive?: boolean
+}) {
   return (
     <CM.Item
       onSelect={onSelect}

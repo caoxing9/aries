@@ -17,7 +17,13 @@ export function ToLatest({ shown, onPress }: { shown: boolean; onPress: () => vo
     onPress()
   }
   const button = (
-    <Pressable onPress={press} accessibilityRole="button" accessibilityLabel={t('Latest')} hitSlop={8} className="flex-1 items-center justify-center rounded-full active:opacity-60">
+    <Pressable
+      onPress={press}
+      accessibilityRole="button"
+      accessibilityLabel={t('Latest')}
+      hitSlop={8}
+      className="flex-1 items-center justify-center rounded-full active:opacity-60"
+    >
       <Icon sf="arrow.down" md="arrow-downward" size={16} weight="semibold" />
     </Pressable>
   )
@@ -32,7 +38,15 @@ export function ToLatest({ shown, onPress }: { shown: boolean; onPress: () => vo
         ) : (
           <View
             className="rounded-full border border-border bg-card"
-            style={{ width: SIZE, height: SIZE, shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 4 }}
+            style={{
+              width: SIZE,
+              height: SIZE,
+              shadowColor: '#000',
+              shadowOpacity: 0.15,
+              shadowRadius: 8,
+              shadowOffset: { width: 0, height: 2 },
+              elevation: 4,
+            }}
           >
             {button}
           </View>

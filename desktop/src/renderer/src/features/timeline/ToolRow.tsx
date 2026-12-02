@@ -50,7 +50,10 @@ const ICONS: Record<string, typeof Wrench> = {
 export function ToolGlyph({ kind, name = '', size = 22 }: { kind: string; name?: string; size?: number }) {
   const Icon = ICONS[kind] ?? (name.toLowerCase().includes('todo') ? ListTodo : Wrench)
   return (
-    <span className="flex shrink-0 items-center justify-center text-muted-foreground" style={{ width: size, height: size }}>
+    <span
+      className="flex shrink-0 items-center justify-center text-muted-foreground"
+      style={{ width: size, height: size }}
+    >
       <Icon style={{ width: size * 0.68, height: size * 0.68 }} strokeWidth={1.75} />
     </span>
   )
@@ -62,10 +65,21 @@ export { hasBody, toolVerb } from '@aries/core/tools'
 const MAX_CHARS = 20_000
 const clip = (s: string) => (s.length <= MAX_CHARS ? s : `${s.slice(0, MAX_CHARS)}\n…`)
 
-const str = (d: Json, k: string): string | undefined => (typeof d[k] === 'string' && d[k] ? (d[k] as string) : undefined)
+const str = (d: Json, k: string): string | undefined =>
+  typeof d[k] === 'string' && d[k] ? (d[k] as string) : undefined
 
 /** A part of a call's detail on a panel of its own: its title and a copy button over what it holds, scrolling past `maxH`. */
-function Panel({ title, copy, maxH, children }: { title: string; copy?: string; maxH: number; children: React.ReactNode }) {
+function Panel({
+  title,
+  copy,
+  maxH,
+  children,
+}: {
+  title: string
+  copy?: string
+  maxH: number
+  children: React.ReactNode
+}) {
   return (
     <div className="overflow-hidden rounded-lg border bg-secondary">
       <div className="flex h-[26px] items-center border-b pr-1.5 pl-3 select-none">
@@ -96,7 +110,9 @@ function Code({ title, text, maxH }: { title: string; text: string; maxH: number
   const s = clip(text)
   return (
     <Panel title={title} copy={s} maxH={maxH}>
-      <pre className="selectable px-3 py-2 font-mono text-[12.5px] leading-[18px] whitespace-pre-wrap break-words text-foreground">{s}</pre>
+      <pre className="selectable px-3 py-2 font-mono text-[12.5px] leading-[18px] whitespace-pre-wrap break-words text-foreground">
+        {s}
+      </pre>
     </Panel>
   )
 }
@@ -184,7 +200,10 @@ export function ToolBody({ tool }: { tool: Tool }) {
       const code = typeof d.exitCode === 'number' ? d.exitCode : 0
       if (code !== 0)
         parts.push(
-          <span key="x" className="self-start rounded-md bg-(--danger)/10 px-2 py-0.5 text-[11px] font-semibold text-(--danger)">
+          <span
+            key="x"
+            className="self-start rounded-md bg-(--danger)/10 px-2 py-0.5 text-[11px] font-semibold text-(--danger)"
+          >
             {tf('Exit code {}', code)}
           </span>,
         )
@@ -240,19 +259,27 @@ export function ToolBody({ tool }: { tool: Tool }) {
     case 'sub_agent':
     case 'plain_text': {
       const s = str(d, 'description') ?? str(d, 'text') ?? str(d, 'title')
-      if (s) parts.push(<p key="s" className="selectable text-[14px] leading-5 text-foreground">{s}</p>)
+      if (s)
+        parts.push(
+          <p key="s" className="selectable text-[14px] leading-5 text-foreground">
+            {s}
+          </p>,
+        )
       if (tool.detailType === 'sub_agent') parts.push(<SubAgentLink key="l" tool={tool} />)
       break
     }
     default: {
-      if (Object.keys(d).length) parts.push(<Code key="d" title={t('Detail')} text={JSON.stringify(d, null, 2)} maxH={280} />)
+      if (Object.keys(d).length)
+        parts.push(<Code key="d" title={t('Detail')} text={JSON.stringify(d, null, 2)} maxH={280} />)
     }
   }
   if (tool.error !== undefined)
     parts.push(
       <div key="e" className="flex gap-2 rounded-lg bg-(--danger)/8 px-3 py-2">
         <CircleAlert className="mt-px size-[15px] shrink-0 text-(--danger)" />
-        <span className="selectable flex-1 text-[12px] whitespace-pre-wrap break-words text-(--danger)">{tool.error}</span>
+        <span className="selectable flex-1 text-[12px] whitespace-pre-wrap break-words text-(--danger)">
+          {tool.error}
+        </span>
       </div>,
     )
   return <div className="flex min-w-0 flex-col gap-2">{parts}</div>
@@ -350,7 +377,11 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
           <Lines added={added} removed={removed} />
         )}
         {/* Last, so the chevrons make one column whatever stands before them. */}
-        {expandable && <ChevronDown className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')} />}
+        {expandable && (
+          <ChevronDown
+            className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}
+          />
+        )}
       </div>
       {open && expandable && (
         <div className="pt-1 pb-2 pl-[30px]">

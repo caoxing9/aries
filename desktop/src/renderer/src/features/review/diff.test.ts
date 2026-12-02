@@ -99,7 +99,19 @@ describe('rows', () => {
   it('starts a new change when a removal follows additions', () => {
     const g = diffFileOf({
       path: 'x',
-      hunks: [{ oldStart: 1, oldCount: 2, newStart: 1, newCount: 1, lines: [{ type: 'add', content: 'n' }, { type: 'remove', content: 'o' }, { type: 'remove', content: 'p' }] }],
+      hunks: [
+        {
+          oldStart: 1,
+          oldCount: 2,
+          newStart: 1,
+          newCount: 1,
+          lines: [
+            { type: 'add', content: 'n' },
+            { type: 'remove', content: 'o' },
+            { type: 'remove', content: 'p' },
+          ],
+        },
+      ],
     })!
     const rows = splitRows(g).filter((r) => r.type === 'pair')
     expect(rows.map((r) => [r.old?.content ?? null, r.new?.content ?? null])).toEqual([
@@ -119,11 +131,22 @@ describe('rows', () => {
 })
 
 describe('reviewMessage', () => {
-  const c = (over: Partial<LineComment>): LineComment => ({ id: 'x', path: 'a.ts', side: 'new', start: 3, end: 3, text: 'hm', ...over })
+  const c = (over: Partial<LineComment>): LineComment => ({
+    id: 'x',
+    path: 'a.ts',
+    side: 'new',
+    start: 3,
+    end: 3,
+    text: 'hm',
+    ...over,
+  })
   it('words one file', () => {
-    expect(reviewMessage([c({ start: 12, end: 12, text: ' rename this ' }), c({ start: 3, end: 5, side: 'old', text: 'why?' })], 'Looks good otherwise')).toBe(
-      'Review of `a.ts`:\n\n- lines 3–5 (old): why?\n- line 12: rename this\n\nLooks good otherwise',
-    )
+    expect(
+      reviewMessage(
+        [c({ start: 12, end: 12, text: ' rename this ' }), c({ start: 3, end: 5, side: 'old', text: 'why?' })],
+        'Looks good otherwise',
+      ),
+    ).toBe('Review of `a.ts`:\n\n- lines 3–5 (old): why?\n- line 12: rename this\n\nLooks good otherwise')
   })
   it('groups comments by file across files', () => {
     expect(reviewMessage([c({}), c({ path: 'b.ts', start: 1, end: 1, text: 'x' })], '')).toBe(
@@ -139,7 +162,12 @@ describe('defaultCommitMessage', () => {
   const f = diffFileOf(wire)!
   it('names the files', () => {
     expect(defaultCommitMessage([f])).toBe('Update app.ts')
-    expect(defaultCommitMessage([{ ...f, isNew: true }, { ...f, path: 'b/c.md', isNew: true }])).toBe('Add app.ts and c.md')
+    expect(
+      defaultCommitMessage([
+        { ...f, isNew: true },
+        { ...f, path: 'b/c.md', isNew: true },
+      ]),
+    ).toBe('Add app.ts and c.md')
     expect(defaultCommitMessage([f, f, f])).toBe('Update app.ts and 2 more files')
   })
 })
@@ -153,7 +181,10 @@ describe('wordSpans', () => {
   it('marks only what was added', () => {
     const [a, b] = wordSpans('const port = 3000', 'const port = Number(process.env.PORT ?? 3000)')
     expect(a).toEqual([])
-    expect(b.map(([f, e]) => 'const port = Number(process.env.PORT ?? 3000)'.slice(f, e))).toEqual(['Number(process.env.PORT ??', ')'])
+    expect(b.map(([f, e]) => 'const port = Number(process.env.PORT ?? 3000)'.slice(f, e))).toEqual([
+      'Number(process.env.PORT ??',
+      ')',
+    ])
   })
   it('marks nothing when the whole line changed', () => {
     expect(wordSpans('alpha beta', 'gamma delta')).toEqual([[], []])

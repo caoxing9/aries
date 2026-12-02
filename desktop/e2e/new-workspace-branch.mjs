@@ -25,7 +25,9 @@ const where = page.getByTestId('new-workspace-where')
 
 /** Sends a first message and answers the worktree the conversation got. */
 async function start(text) {
-  const before = new Set(((await t.request('fetch_agents_request', { page: { limit: 50 } })).entries ?? []).map((e) => (e.agent ?? e).id))
+  const before = new Set(
+    ((await t.request('fetch_agents_request', { page: { limit: 50 } })).entries ?? []).map((e) => (e.agent ?? e).id),
+  )
   await page.locator('[role=textbox]').first().click()
   await page.keyboard.type(text)
   await page.keyboard.press('Enter')
@@ -52,14 +54,21 @@ try {
   await where.getByText('Worktree · 基于 main').waitFor()
   await shot('from-main')
   const first = await start('What is in this folder?')
-  assert.ok(!existsSync(join(first, 'only-on-wip.txt')) && !existsSync(join(first, 'only-on-x.txt')), `the worktree (${first}) starts from main`)
+  assert.ok(
+    !existsSync(join(first, 'only-on-wip.txt')) && !existsSync(join(first, 'only-on-x.txt')),
+    `the worktree (${first}) starts from main`,
+  )
 
   // A new conversation again: Worktree still on.
   await page.keyboard.press('Meta+n')
   await page.getByTestId('new-workspace').waitFor()
   // The first conversation's updates settled (one arriving re-renders the page and closes an open menu).
   await page.waitForTimeout(3000)
-  assert.equal(await where.getByRole('checkbox', { name: 'Worktree' }).getAttribute('data-state'), 'checked', 'Worktree is kept on')
+  assert.equal(
+    await where.getByRole('checkbox', { name: 'Worktree' }).getAttribute('data-state'),
+    'checked',
+    'Worktree is kept on',
+  )
 
   // Another branch, picked in the folder's menu: main first and ticked, then searched.
   await page.getByTestId('project-picker').click()

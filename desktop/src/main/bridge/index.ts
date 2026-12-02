@@ -7,7 +7,15 @@ import { homedir } from 'node:os'
 import { app, BrowserWindow, ipcMain, Notification } from 'electron'
 import QRCode from 'qrcode'
 import type { EndpointResult } from '../../shared/bridge'
-import type { DevicesState, HostsEvent, HostsState, HostView, NearbyComputer, PairingProgress, PairRequest } from '../../shared/hosts'
+import type {
+  DevicesState,
+  HostsEvent,
+  HostsState,
+  HostView,
+  NearbyComputer,
+  PairingProgress,
+  PairRequest,
+} from '../../shared/hosts'
 import { daemon, endpoint, endpointIn, serviceHome } from '../service'
 import { browse } from './bonjour'
 import { Bridge, type BridgeEvent } from './bridge'
@@ -72,7 +80,14 @@ function detailOf(h: HostProfile): string {
   const home = spaceHomeOf(h.url)
   if (home !== null) return [short(home), portOf(home) ? `port ${portOf(home)}` : null].filter(Boolean).join(' · ')
   const now = currentHost()?.id === h.id && proxy?.url === h.url ? proxy.status.via : null
-  const how = now === 'lan' ? 'over the LAN now' : now === 'relay' ? 'through the relay now' : now === 'direct' ? 'connected now' : null
+  const how =
+    now === 'lan'
+      ? 'over the LAN now'
+      : now === 'relay'
+        ? 'through the relay now'
+        : now === 'direct'
+          ? 'connected now'
+          : null
   const link = parsePairingLink(h.url)
   if (link) {
     const ways = link.lan && link.relay ? 'its LAN or the relay' : link.lan ? 'its LAN only' : 'the relay'
@@ -90,13 +105,16 @@ function detailOf(h: HostProfile): string {
 export async function hostEndpoint(): Promise<EndpointResult> {
   const h = currentHost()
   // "Run agents on this Mac" off: this Mac's services are not started.
-  if ((!h || spaceHomeOf(h.url) !== null) && !localService()) return { ok: false, error: 'Agents do not run on this Mac: Settings › Connections' }
+  if ((!h || spaceHomeOf(h.url) !== null) && !localService())
+    return { ok: false, error: 'Agents do not run on this Mac: Settings › Connections' }
   if (!h) return endpoint()
   const home = spaceHomeOf(h.url)
   if (home !== null) return endpointIn(home)
   if (!proxy || proxy.url !== h.url) {
     proxy?.stop()
-    proxy = new RemoteProxy(h.url, h.password, (_status: ProxyStatus) => send({ type: 'hosts' }), { bonjour: !isolated })
+    proxy = new RemoteProxy(h.url, h.password, (_status: ProxyStatus) => send({ type: 'hosts' }), {
+      bonjour: !isolated,
+    })
   }
   try {
     const url = await proxy.start()
@@ -137,10 +155,24 @@ function state(): HostsState {
   }
   const spaceViews: HostView[] = file.hosts
     .filter((h) => spaceHomeOf(h.url) !== null)
-    .map((h) => ({ id: h.id, name: hostLabel(h), kind: 'space', detail: detailOf(h), current: h.id === current, running: running(spaceHomeOf(h.url)!), home: spaceHomeOf(h.url)! }))
+    .map((h) => ({
+      id: h.id,
+      name: hostLabel(h),
+      kind: 'space',
+      detail: detailOf(h),
+      current: h.id === current,
+      running: running(spaceHomeOf(h.url)!),
+      home: spaceHomeOf(h.url)!,
+    }))
   const others: HostView[] = file.hosts
     .filter((h) => spaceHomeOf(h.url) === null)
-    .map((h) => ({ id: h.id, name: hostLabel(h), kind: hostKind(h) as 'paired' | 'address', detail: detailOf(h), current: h.id === current }))
+    .map((h) => ({
+      id: h.id,
+      name: hostLabel(h),
+      kind: hostKind(h) as 'paired' | 'address',
+      detail: detailOf(h),
+      current: h.id === current,
+    }))
   const h = currentHost()
   const remote = h && spaceHomeOf(h.url) === null
   return {
@@ -159,7 +191,13 @@ function devices(): DevicesState {
   if (!bridge) return { bridge: false, connections: [], paired: [] }
   return {
     bridge: true,
-    connections: bridge.connections().map((c) => ({ conn: c.conn, device: c.device, deviceId: c.deviceId, space: spaceName(c.space), relayed: c.relayed })),
+    connections: bridge.connections().map((c) => ({
+      conn: c.conn,
+      device: c.device,
+      deviceId: c.deviceId,
+      space: spaceName(c.space),
+      relayed: c.relayed,
+    })),
     paired: bridge.devices().map((d) => ({ id: d.id, name: d.name, space: spaceName(d.space), folder: d.folder })),
   }
 }
@@ -218,7 +256,12 @@ async function pairing(spaceId: string | null) {
   const name = space ? `${deviceName()} · ${hostLabel(space)}` : null
   const link = await bridge.pairingLink(home, name)
   const qrSvg = link
-    ? await QRCode.toString(link, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#1f1e1d', light: '#ffffff' } })
+    ? await QRCode.toString(link, {
+        type: 'svg',
+        margin: 1,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#1f1e1d', light: '#ffffff' },
+      })
     : null
   return { link, qrSvg, lanAddr: (await bridge.addrs())?.split(',')[0] ?? null, relay: relayEndpoint() }
 }
@@ -253,10 +296,16 @@ async function pairNearby(c: NearbyComputer): Promise<void> {
   const say = () => send({ type: 'pairing', progress: { ...progress } })
   say()
   try {
-    const link = await requestPair(c.addr, unb64(c.key), deviceName(), (code) => {
-      progress.code = code
-      say()
-    }, abort.signal)
+    const link = await requestPair(
+      c.addr,
+      unb64(c.key),
+      deviceName(),
+      (code) => {
+        progress.code = code
+        say()
+      },
+      abort.signal,
+    )
     addHost(c.name, link, '')
     progress.done = true
     say()

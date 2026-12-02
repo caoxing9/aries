@@ -78,7 +78,17 @@ export function commandsOf(payload: unknown): SlashCommand[] {
 }
 
 /** The commands with no place here (Aries's own window does what they do). */
-const HIDDEN = new Set(['vim', 'terminal-setup', 'ide', 'exit', 'quit', 'theme', 'statusline', 'output-style', 'upgrade'])
+const HIDDEN = new Set([
+  'vim',
+  'terminal-setup',
+  'ide',
+  'exit',
+  'quit',
+  'theme',
+  'statusline',
+  'output-style',
+  'upgrade',
+])
 
 /** The commands that start with the query, then those that contain it; at most `limit`. */
 export function filterCommands(list: SlashCommand[], query: string, limit = 50): SlashCommand[] {
@@ -115,7 +125,9 @@ export function suggestionsOf(payload: unknown): Suggestion[] {
     )
   }
   const dirs = (payload as Json | null)?.directories
-  return Array.isArray(dirs) ? dirs.filter((d): d is string => typeof d === 'string').map((path) => ({ path, directory: true })) : []
+  return Array.isArray(dirs)
+    ? dirs.filter((d): d is string => typeof d === 'string').map((path) => ({ path, directory: true }))
+    : []
 }
 
 /** A path as the project sees it: relative to its folder when inside it. */
@@ -191,11 +203,17 @@ export function moveEarlier(list: Queued[] | undefined, id: string): Queued[] {
  * the service when it was sent, else read from the agent's own record of
  * it. None from a service that does not keep them.
  */
-export async function messagePictures(client: Pick<ServiceClient, 'request'>, agentId: string, messageId: string): Promise<string[]> {
+export async function messagePictures(
+  client: Pick<ServiceClient, 'request'>,
+  agentId: string,
+  messageId: string,
+): Promise<string[]> {
   try {
     const p = await client.request('agent.pictures.request', { agentId, messageId })
     const list = Array.isArray(p.pictures) ? (p.pictures as Json[]) : []
-    return list.flatMap((x) => (typeof x?.data === 'string' && typeof x?.mimeType === 'string' ? [`data:${x.mimeType};base64,${x.data}`] : []))
+    return list.flatMap((x) =>
+      typeof x?.data === 'string' && typeof x?.mimeType === 'string' ? [`data:${x.mimeType};base64,${x.data}`] : [],
+    )
   } catch {
     return []
   }
@@ -415,17 +433,34 @@ export interface WorkPiece {
  * counted ("Running 2 commands and 1 sub-agent"). `null` when there is
  * nothing.
  */
-export function backgroundWork(background: BackgroundItem[], subagents: Subagent[]): { pieces: WorkPiece[]; title: string } | null {
+export function backgroundWork(
+  background: BackgroundItem[],
+  subagents: Subagent[],
+): { pieces: WorkPiece[]; title: string } | null {
   const pieces: WorkPiece[] = [
-    ...background.map((b): WorkPiece => ({ id: b.id, kind: 'command', label: b.label || b.command || '', command: b.command, stopToken: b.stopToken })),
+    ...background.map((b): WorkPiece => ({
+      id: b.id,
+      kind: 'command',
+      label: b.label || b.command || '',
+      command: b.command,
+      stopToken: b.stopToken,
+    })),
     ...subagents
       .filter((s) => s.status === 'running')
-      .map((s): WorkPiece => ({ id: s.id, kind: 'subagent', label: s.title, detail: s.subtitle && s.subtitle !== s.title ? s.subtitle : undefined, stopToken: s.stopToken })),
+      .map((s): WorkPiece => ({
+        id: s.id,
+        kind: 'subagent',
+        label: s.title,
+        detail: s.subtitle && s.subtitle !== s.title ? s.subtitle : undefined,
+        stopToken: s.stopToken,
+      })),
   ]
   if (!pieces.length) return null
   const [only] = pieces
   if (pieces.length === 1 && only) {
-    const title = only.label ? tf('Running · {}', only.label) : t(only.kind === 'command' ? 'Running a command' : 'Running a sub-agent')
+    const title = only.label
+      ? tf('Running · {}', only.label)
+      : t(only.kind === 'command' ? 'Running a command' : 'Running a sub-agent')
     return { pieces, title }
   }
   const commands = pieces.filter((p) => p.kind === 'command').length
@@ -440,20 +475,23 @@ export function backgroundWork(background: BackgroundItem[], subagents: Subagent
 export function backgroundOf(payload: unknown): BackgroundItem[] {
   const items = (payload as Json | null)?.items
   if (!Array.isArray(items)) return []
-  return uniqueBy(items
-    .map((i): BackgroundItem | null => {
-      const id = str(i, 'id')
-      if (!id) return null
-      const canStop = (i as Json).canStop !== false
-      return {
-        id,
-        kind: str(i, 'kind') ?? '',
-        label: str(i, 'description')?.trim() ?? '',
-        command: str(i, 'command')?.trim() || undefined,
-        stopToken: canStop ? str(i, 'stopToken') : undefined,
-      }
-    })
-    .filter((i): i is BackgroundItem => !!i), (i) => i.id)
+  return uniqueBy(
+    items
+      .map((i): BackgroundItem | null => {
+        const id = str(i, 'id')
+        if (!id) return null
+        const canStop = (i as Json).canStop !== false
+        return {
+          id,
+          kind: str(i, 'kind') ?? '',
+          label: str(i, 'description')?.trim() ?? '',
+          command: str(i, 'command')?.trim() || undefined,
+          stopToken: canStop ? str(i, 'stopToken') : undefined,
+        }
+      })
+      .filter((i): i is BackgroundItem => !!i),
+    (i) => i.id,
+  )
 }
 
 // ---------------------------------------------------------------------------

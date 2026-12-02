@@ -59,7 +59,12 @@ const wantsJson = (w: Wants) => ({
   hide: w.hide,
   pairing: w.pairing,
   space: w.space,
-  events: { finished: w.events.finished, permission: w.events.permission, attention: w.events.attention, usage: w.events.usage },
+  events: {
+    finished: w.events.finished,
+    permission: w.events.permission,
+    attention: w.events.attention,
+    usage: w.events.usage,
+  },
 })
 
 /** FNV-1a, 64 bits: a short, steady name for a path. */
@@ -204,7 +209,11 @@ export function storeServiceFile(home: string, file: ServiceFile): boolean {
 export function forgotten(home: string): [string, string][] {
   const v = readJson(join(home, 'push-forgotten.json'))
   if (!Array.isArray(v)) return []
-  return v.flatMap((e) => (isObject(e) && typeof e.device === 'string' && typeof e.pairing === 'string' ? [[e.device, e.pairing] as [string, string]] : []))
+  return v.flatMap((e) =>
+    isObject(e) && typeof e.device === 'string' && typeof e.pairing === 'string'
+      ? [[e.device, e.pairing] as [string, string]]
+      : [],
+  )
 }
 
 export const clearForgotten = (home: string): void => void removeFile(join(home, 'push-forgotten.json'))

@@ -63,11 +63,24 @@ export async function launch({
   const built = join(desktop, '..', 'target', 'debug', 'aries-service')
   const service = serviceBin ?? built
   // English unless a test asks for Chinese (`env: { ARIES_LANG: 'zh' }`): the tests find things by their English words.
-  const env = { ...process.env, ARIES_LANG: 'en', ...extraEnv, HOME: home, ARIES_SERVICE_HOME: serviceHome, ARIES_SERVICE_BIN: service, ARIES_E2E: '1' }
+  const env = {
+    ...process.env,
+    ARIES_LANG: 'en',
+    ...extraEnv,
+    HOME: home,
+    ARIES_SERVICE_HOME: serviceHome,
+    ARIES_SERVICE_BIN: service,
+    ARIES_E2E: '1',
+  }
   delete env.ELECTRON_RUN_AS_NODE
 
   // Its own profile (localStorage: the layout, settings), not the one a dev run keeps.
-  const app = await _electron.launch({ executablePath: electronPath, args: [desktop, `--user-data-dir=${join(root, 'user-data')}`], cwd: desktop, env })
+  const app = await _electron.launch({
+    executablePath: electronPath,
+    args: [desktop, `--user-data-dir=${join(root, 'user-data')}`],
+    cwd: desktop,
+    env,
+  })
   const page = await app.firstWindow()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))

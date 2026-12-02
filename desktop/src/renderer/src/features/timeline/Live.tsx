@@ -48,9 +48,17 @@ export function LiveRow({ agent, items }: { agent: Agent; items: Item[] }) {
         className="-ml-2 flex min-h-[26px] max-w-full items-center gap-2 self-start rounded-lg px-2 text-left outline-none select-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <WorkingMark />
-        <span className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'text-muted-foreground')}>{word}</span>
+        <span
+          className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'text-muted-foreground')}
+        >
+          {word}
+        </span>
         <span className="shrink-0 text-[12px] text-(--fg-faint) tabular-nums">{runTime(secs)}</span>
-        {thought && <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')} />}
+        {thought && (
+          <ChevronRight
+            className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')}
+          />
+        )}
       </button>
       {open && thought && (
         <div className="selectable scroll-thin mt-0.5 ml-[26px] max-h-[260px] overflow-y-auto text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">

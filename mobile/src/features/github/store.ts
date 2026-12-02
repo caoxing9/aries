@@ -6,7 +6,15 @@
 import { create } from 'zustand'
 import { session } from '@/lib/app'
 import { notify } from '@/lib/notice'
-import { actOnPullRequest, commentOnPullRequest, fetchChecks, fetchDiff, fetchInbox, fetchPullRequest, type PrAction } from './api'
+import {
+  actOnPullRequest,
+  commentOnPullRequest,
+  fetchChecks,
+  fetchDiff,
+  fetchInbox,
+  fetchPullRequest,
+  type PrAction,
+} from './api'
 import { INBOX_MAX, INBOX_PAGE } from './model'
 
 type Json = Record<string, unknown>
@@ -28,7 +36,12 @@ interface GitHub {
   limits: Partial<Record<InboxState, number>>
 }
 
-export const useGitHub = create<GitHub>(() => ({ data: {}, loading: {}, filter: { state: 'open', drafts: false }, limits: {} }))
+export const useGitHub = create<GitHub>(() => ({
+  data: {},
+  loading: {},
+  filter: { state: 'open', drafts: false },
+  limits: {},
+}))
 
 const get = useGitHub.getState
 const set = useGitHub.setState

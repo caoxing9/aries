@@ -221,7 +221,8 @@ function turn(
     } else {
       for (let i = body; i < workEnd; i++) {
         const k = items[i].kind
-        if (k === 'error' || k === 'notice' || k === 'retry') rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
+        if (k === 'error' || k === 'notice' || k === 'retry')
+          rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
       }
     }
     if (reply !== undefined) {
@@ -247,7 +248,14 @@ function cards(items: Item[], start: number, end: number, rows: Row[]): void {
  * Items `from..to` quietly: each run of steps one line (its thinking in it;
  * thinking alone, between words, shows only in full mode), the rest as it is.
  */
-function quietRange(items: Item[], from: number, to: number, running: boolean, choice: Record<string, boolean>, rows: Row[]): void {
+function quietRange(
+  items: Item[],
+  from: number,
+  to: number,
+  running: boolean,
+  choice: Record<string, boolean>,
+  rows: Row[],
+): void {
   let i = from
   while (i < to) {
     if (!work(items[i])) {
@@ -264,14 +272,22 @@ function quietRange(items: Item[], from: number, to: number, running: boolean, c
       const live = running && (end === items.length || run.some((x) => statusOf(x) === 'running'))
       const open = choice[id] ?? false
       rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
-      if (open) for (let index = i; index < end; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+      if (open)
+        for (let index = i; index < end; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
     }
     i = end
   }
 }
 
 /** Items `from..to` as they happened: three calls in a row or more one line. */
-function foldRange(items: Item[], from: number, to: number, running: boolean, choice: Record<string, boolean>, rows: Row[]): void {
+function foldRange(
+  items: Item[],
+  from: number,
+  to: number,
+  running: boolean,
+  choice: Record<string, boolean>,
+  rows: Row[],
+): void {
   let i = from
   while (i < to) {
     let end = i
@@ -322,7 +338,11 @@ export function shortPath(words: string): string {
 
 /** A command as the line has room for: its first line, without the `cd <folder> &&` before it. */
 export function commandShown(command: string): string {
-  let rest = command.split('\n').map((l) => l.trim()).find((l) => l) ?? ''
+  let rest =
+    command
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => l) ?? ''
   for (;;) {
     const m = /^cd .*?&&\s*(.*)$/.exec(rest)
     if (!m) return rest
@@ -382,8 +402,15 @@ export function linesOf(tool: Tool): [number, number] {
 export function changes(run: Item[]): FileChange[] {
   const out: FileChange[] = []
   for (const item of run) {
-    if (item.kind !== 'tool' || !(item.detailType === 'edit' || item.detailType === 'write') || item.status === 'failed') continue
-    const path = (field(item.detail, 'filePath') ?? item.summary).trim() ? (field(item.detail, 'filePath') ?? item.summary) : ''
+    if (
+      item.kind !== 'tool' ||
+      !(item.detailType === 'edit' || item.detailType === 'write') ||
+      item.status === 'failed'
+    )
+      continue
+    const path = (field(item.detail, 'filePath') ?? item.summary).trim()
+      ? (field(item.detail, 'filePath') ?? item.summary)
+      : ''
     if (!path) continue
     const [added, removed] = linesOf(item)
     const had = out.find((c) => c.path === path)
@@ -479,7 +506,18 @@ export interface Summary {
 }
 
 export function summarize(run: Item[]): Summary {
-  const s: Summary = { commands: 0, edited: 0, read: 0, searches: 0, fetches: 0, agents: 0, plans: 0, other: 0, running: 0, failed: 0 }
+  const s: Summary = {
+    commands: 0,
+    edited: 0,
+    read: 0,
+    searches: 0,
+    fetches: 0,
+    agents: 0,
+    plans: 0,
+    other: 0,
+    running: 0,
+    failed: 0,
+  }
   const edited = new Set<string>()
   const read = new Set<string>()
   run.forEach((item, n) => {
@@ -630,14 +668,19 @@ export function turnMade(items: Item[], start: number, end: number, cwd: string)
 }
 
 /** The conversation's turns, for the rail beside it: each user message's row, first line, and how the reply begins. */
-export function turns(items: Item[], firstLine: (text: string) => string): { index: number; message: string; reply: string }[] {
+export function turns(
+  items: Item[],
+  firstLine: (text: string) => string,
+): { index: number; message: string; reply: string }[] {
   const out: { index: number; message: string; reply: string }[] = []
   items.forEach((item, n) => {
     if (item.kind === 'user') out.push({ index: n, message: firstLine(item.text), reply: '' })
     else if (item.kind === 'assistant') {
       const last = out[out.length - 1]
       if (last && !last.reply) {
-        const plain = Array.from(item.text.replace(/[#*`>]/g, '')).slice(0, 220).join('')
+        const plain = Array.from(item.text.replace(/[#*`>]/g, ''))
+          .slice(0, 220)
+          .join('')
         last.reply = plain.split(/\s+/).filter(Boolean).join(' ')
       }
     }

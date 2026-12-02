@@ -55,7 +55,8 @@ export interface CheckRow {
 
 const s = (v: unknown, k: string): string => (typeof (v as Json)?.[k] === 'string' ? ((v as Json)[k] as string) : '')
 const n = (v: unknown, k: string): number => (typeof (v as Json)?.[k] === 'number' ? ((v as Json)[k] as number) : 0)
-const list = (v: unknown, k: string): unknown[] => (Array.isArray((v as Json)?.[k]) ? ((v as Json)[k] as unknown[]) : [])
+const list = (v: unknown, k: string): unknown[] =>
+  Array.isArray((v as Json)?.[k]) ? ((v as Json)[k] as unknown[]) : []
 const strings = (v: unknown, k: string): string[] => list(v, k).filter((x): x is string => typeof x === 'string')
 
 export function inboxOf(v: unknown): { items: InboxItem[]; local: Record<string, string> } {
@@ -79,7 +80,8 @@ export function inboxOf(v: unknown): { items: InboxItem[]; local: Record<string,
       : [],
   )
   const local: Record<string, string> = {}
-  for (const [repo, path] of Object.entries(((v as Json)?.local as Json) ?? {})) if (typeof path === 'string') local[repo] = path
+  for (const [repo, path] of Object.entries(((v as Json)?.local as Json) ?? {}))
+    if (typeof path === 'string') local[repo] = path
   return { items, local }
 }
 
@@ -102,13 +104,23 @@ export const detailOf = (v: Json): Detail => ({
   reviewDecision: s(v, 'reviewDecision'),
   labels: strings(v, 'labels'),
   assignees: strings(v, 'assignees'),
-  comments: list(v, 'comments').map((c) => ({ author: s(c, 'author'), body: s(c, 'body'), at: s(c, 'at'), review: s(c, 'review') })),
+  comments: list(v, 'comments').map((c) => ({
+    author: s(c, 'author'),
+    body: s(c, 'body'),
+    at: s(c, 'at'),
+    review: s(c, 'review'),
+  })),
 })
 
 export const checksOf = (v: Json): CheckRow[] =>
   list(v, 'checks').map((c) => {
     const st = s(c, 'state')
-    return { name: s(c, 'name'), workflow: s(c, 'workflow'), state: st === 'passed' || st === 'failed' || st === 'skipped' ? st : 'running', url: s(c, 'url') }
+    return {
+      name: s(c, 'name'),
+      workflow: s(c, 'workflow'),
+      state: st === 'passed' || st === 'failed' || st === 'skipped' ? st : 'running',
+      url: s(c, 'url'),
+    }
   })
 
 /** What an agent is asked to fix the failing checks of a pull request. */
@@ -125,7 +137,16 @@ export function parsePatch(patch: string): DiffFile[] {
   for (const line of patch.split('\n')) {
     if (line.startsWith('diff --git ')) {
       const m = /^diff --git a\/(.*) b\/(.*)$/.exec(line)
-      file = { path: m?.[2] ?? line.slice(11), oldPath: m?.[1], isNew: false, isDeleted: false, additions: 0, deletions: 0, status: 'ok', hunks: [] }
+      file = {
+        path: m?.[2] ?? line.slice(11),
+        oldPath: m?.[1],
+        isNew: false,
+        isDeleted: false,
+        additions: 0,
+        deletions: 0,
+        status: 'ok',
+        hunks: [],
+      }
       files.push(file)
       hunk = null
     } else if (!file) {
@@ -135,7 +156,13 @@ export function parsePatch(patch: string): DiffFile[] {
     else if (line.startsWith('Binary files')) file.status = 'binary'
     else if (line.startsWith('@@')) {
       const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line)
-      hunk = { oldStart: Number(m?.[1] ?? 0), oldCount: Number(m?.[2] ?? 1), newStart: Number(m?.[3] ?? 0), newCount: Number(m?.[4] ?? 1), lines: [] }
+      hunk = {
+        oldStart: Number(m?.[1] ?? 0),
+        oldCount: Number(m?.[2] ?? 1),
+        newStart: Number(m?.[3] ?? 0),
+        newCount: Number(m?.[4] ?? 1),
+        lines: [],
+      }
       file.hunks.push(hunk)
     } else if (hunk && !line.startsWith('---') && !line.startsWith('+++')) {
       if (line.startsWith('+')) {
@@ -152,7 +179,9 @@ export function parsePatch(patch: string): DiffFile[] {
 
 /** The pull requests by repository: those with a project here first, then the latest; in each, those asking for a review first. */
 export function byRepository(local: Record<string, string>, items: InboxItem[]): [string, InboxItem[]][] {
-  const sorted = [...items].sort((a, b) => Number(b.reviewRequested) - Number(a.reviewRequested) || b.updatedAt.localeCompare(a.updatedAt))
+  const sorted = [...items].sort(
+    (a, b) => Number(b.reviewRequested) - Number(a.reviewRequested) || b.updatedAt.localeCompare(a.updatedAt),
+  )
   const groups: [string, InboxItem[]][] = []
   for (const item of sorted) {
     const g = groups.find(([r]) => r === item.repo)
@@ -161,6 +190,7 @@ export function byRepository(local: Record<string, string>, items: InboxItem[]):
   }
   const isLocal = (repo: string) => Object.keys(local).some((r) => r.toLowerCase() === repo.toLowerCase())
   const latest = (g: InboxItem[]) => g.reduce((m, i) => (i.updatedAt > m ? i.updatedAt : m), '')
-  return groups.sort(([ra, a], [rb, b]) => Number(isLocal(rb)) - Number(isLocal(ra)) || latest(b).localeCompare(latest(a)))
+  return groups.sort(
+    ([ra, a], [rb, b]) => Number(isLocal(rb)) - Number(isLocal(ra)) || latest(b).localeCompare(latest(a)),
+  )
 }
-

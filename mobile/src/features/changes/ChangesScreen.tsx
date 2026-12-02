@@ -53,8 +53,12 @@ export default function ChangesScreen({ workspaceId }: { workspaceId: string }) 
         ListHeaderComponent={
           changes.files.length ? (
             <View className="px-6 pt-4 pb-2">
-              <Text className="text-sm text-muted-foreground">{summaryOf(changes.files.length, additions, deletions)}</Text>
-              {changes.tooLarge && <Text className="pt-1 text-xs text-warning">{t('Too many changed files: some are not listed')}</Text>}
+              <Text className="text-sm text-muted-foreground">
+                {summaryOf(changes.files.length, additions, deletions)}
+              </Text>
+              {changes.tooLarge && (
+                <Text className="pt-1 text-xs text-warning">{t('Too many changed files: some are not listed')}</Text>
+              )}
               {!!changes.error && <Text className="pt-1 text-xs text-destructive">{changes.error}</Text>}
             </View>
           ) : undefined
@@ -71,7 +75,11 @@ export default function ChangesScreen({ workspaceId }: { workspaceId: string }) 
           !workspace && loaded ? (
             <Note icon={{ sf: 'questionmark.folder', md: 'folder-off' }} text={t('This workspace is gone')} />
           ) : changes.error ? (
-            <Note icon={{ sf: 'exclamationmark.circle', md: 'error-outline' }} text={changes.error} tone="destructive" />
+            <Note
+              icon={{ sf: 'exclamationmark.circle', md: 'error-outline' }}
+              text={changes.error}
+              tone="destructive"
+            />
           ) : !changes.loaded ? (
             <View className="items-center pt-24">
               <WorkingMark size={24} />
@@ -85,7 +93,17 @@ export default function ChangesScreen({ workspaceId }: { workspaceId: string }) 
   )
 }
 
-function FileRow({ file, first, last, onPress }: { file: DiffFile; first: boolean; last: boolean; onPress: () => void }) {
+function FileRow({
+  file,
+  first,
+  last,
+  onPress,
+}: {
+  file: DiffFile
+  first: boolean
+  last: boolean
+  onPress: () => void
+}) {
   const { name, dir } = splitPath(file.path)
   const badge = badgeOf(file)
   const tone = badge === 'A' ? 'text-success' : badge === 'D' ? 'text-destructive' : 'text-warning'
@@ -106,8 +124,16 @@ function FileRow({ file, first, last, onPress }: { file: DiffFile; first: boolea
         )}
       </View>
       <View className="flex-row gap-1.5">
-        {file.additions > 0 && <Text style={{ fontFamily: MONO }} className="text-xs text-success">+{file.additions}</Text>}
-        {file.deletions > 0 && <Text style={{ fontFamily: MONO }} className="text-xs text-destructive">−{file.deletions}</Text>}
+        {file.additions > 0 && (
+          <Text style={{ fontFamily: MONO }} className="text-xs text-success">
+            +{file.additions}
+          </Text>
+        )}
+        {file.deletions > 0 && (
+          <Text style={{ fontFamily: MONO }} className="text-xs text-destructive">
+            −{file.deletions}
+          </Text>
+        )}
       </View>
       <Icon sf="chevron.right" md="chevron-right" size={13} color="faint" />
     </Pressable>

@@ -28,20 +28,31 @@ export function TurnRail({ agentId, items }: { agentId: string; items: Item[] })
   // One message needs no map.
   if (list.length < 2) return null
   return (
-    <div className="pointer-events-none absolute inset-y-0 left-1 z-10 flex flex-col justify-center" data-testid="turn-rail">
+    <div
+      className="pointer-events-none absolute inset-y-0 left-1 z-10 flex flex-col justify-center"
+      data-testid="turn-rail"
+    >
       <div className="pointer-events-auto flex flex-col items-start">
         {list.slice(-MOST).map((turn) => {
           const width = 8 + Math.min(Array.from(turn.message).length, 40) * 0.35
           const on = over === turn.index
           return (
-            <div key={turn.index} className="relative" onMouseEnter={() => setOver(turn.index)} onMouseLeave={() => setOver((o) => (o === turn.index ? null : o))}>
+            <div
+              key={turn.index}
+              className="relative"
+              onMouseEnter={() => setOver(turn.index)}
+              onMouseLeave={() => setOver((o) => (o === turn.index ? null : o))}
+            >
               <button
                 type="button"
                 aria-label={turn.message}
                 onClick={() => goToRow(agentId, turn.index)}
                 className="flex h-[9px] w-[26px] items-center"
               >
-                <span className={cn('h-0.5 rounded-[1px] transition-colors', on ? 'bg-foreground' : 'bg-foreground/12')} style={{ width }} />
+                <span
+                  className={cn('h-0.5 rounded-[1px] transition-colors', on ? 'bg-foreground' : 'bg-foreground/12')}
+                  style={{ width }}
+                />
               </button>
               <div
                 className={cn(
@@ -51,7 +62,15 @@ export function TurnRail({ agentId, items }: { agentId: string; items: Item[] })
               >
                 <span className="truncate text-[14px] font-semibold text-foreground">{turn.message}</span>
                 {turn.reply && (
-                  <span className="text-[12px] leading-[18px] text-muted-foreground" style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                  <span
+                    className="text-[12px] leading-[18px] text-muted-foreground"
+                    style={{
+                      display: '-webkit-box',
+                      WebkitLineClamp: 3,
+                      WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden',
+                    }}
+                  >
                     {turn.reply}
                   </span>
                 )}

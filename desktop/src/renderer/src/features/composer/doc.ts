@@ -10,7 +10,17 @@
 // after the message), an attachment out of the text and into the
 // message's pictures and files, named `[name]` where it stood.
 
-import { EditorSelection, EditorState, type Extension, Facet, RangeSet, RangeValue, StateEffect, StateField, type Transaction } from '@codemirror/state'
+import {
+  EditorSelection,
+  EditorState,
+  type Extension,
+  Facet,
+  RangeSet,
+  RangeValue,
+  StateEffect,
+  StateField,
+  type Transaction,
+} from '@codemirror/state'
 
 /** What an attachment chip reads as in the document's text. */
 export const OBJECT = '￼'
@@ -48,7 +58,8 @@ export const chipField = StateField.define<RangeSet<ChipMark>>({
   update(chips, tr: Transaction) {
     let next = chips.map(tr.changes)
     for (const e of tr.effects) {
-      if (e.is(addChips)) next = next.update({ add: e.value.map((c) => new ChipMark(c.data).range(c.from, c.to)), sort: true })
+      if (e.is(addChips))
+        next = next.update({ add: e.value.map((c) => new ChipMark(c.data).range(c.from, c.to)), sort: true })
     }
     if (!tr.docChanged && next === chips) return chips
     // One whose text was edited (or deleted) is a chip no more.
@@ -67,7 +78,8 @@ export function deletedChips(tr: Transaction): StateEffect<{ from: number; to: n
   if (!tr.docChanged) return []
   const gone: { from: number; to: number; data: ChipData }[] = []
   tr.startState.field(chipField).between(0, tr.startState.doc.length, (from, to, mark) => {
-    if (tr.changes.touchesRange(from, to) === true || tr.changes.mapPos(from, 1) >= tr.changes.mapPos(to, -1)) gone.push({ from, to, data: mark.data })
+    if (tr.changes.touchesRange(from, to) === true || tr.changes.mapPos(from, 1) >= tr.changes.mapPos(to, -1))
+      gone.push({ from, to, data: mark.data })
   })
   return gone.length ? [addChips.of(gone)] : []
 }
@@ -335,5 +347,9 @@ export function draftChangeSpec(state: EditorState, next: string) {
   const from = docPos(state, a, a === cur.length)
   const to = Math.max(from, docPos(state, cur.length - b, false))
   const insert = next.slice(a, next.length - b)
-  return { changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length), scrollIntoView: true }
+  return {
+    changes: { from, to, insert },
+    selection: EditorSelection.cursor(from + insert.length),
+    scrollIntoView: true,
+  }
 }

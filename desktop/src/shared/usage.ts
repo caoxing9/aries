@@ -86,7 +86,12 @@ export interface Price {
   cacheRead: number
 }
 
-const p = (input: number, output: number, cacheWrite: number, cacheRead: number): Price => ({ input, output, cacheWrite, cacheRead })
+const p = (input: number, output: number, cacheWrite: number, cacheRead: number): Price => ({
+  input,
+  output,
+  cacheWrite,
+  cacheRead,
+})
 
 /** Anthropic's and OpenAI's pricing pages as of 2026-11-11. */
 const TABLE: [string, Price][] = [
@@ -145,7 +150,13 @@ export function priceOf(model: string): Price | null {
 export function costOf(model: string, t: Tokens): number | null {
   const price = priceOf(model)
   if (!price) return null
-  return (t.input * price.input + t.output * price.output + t.cacheWrite * price.cacheWrite + t.cacheRead * price.cacheRead) / 1e6
+  return (
+    (t.input * price.input +
+      t.output * price.output +
+      t.cacheWrite * price.cacheWrite +
+      t.cacheRead * price.cacheRead) /
+    1e6
+  )
 }
 
 /** The prices in models.dev's list, by model id; a model many resell is priced as its maker sells it. */
@@ -171,7 +182,8 @@ export function parsePriceList(text: string): Map<string, Price> {
       if (input === undefined || output === undefined) continue
       if (input <= 0 && output <= 0) continue
       const key = priceKey(id)
-      if (!prices.has(key)) prices.set(key, { input, output, cacheWrite: cost('cache_write') ?? 0, cacheRead: cost('cache_read') ?? input })
+      if (!prices.has(key))
+        prices.set(key, { input, output, cacheWrite: cost('cache_write') ?? 0, cacheRead: cost('cache_read') ?? input })
     }
   }
   return prices
@@ -197,7 +209,8 @@ const num = (v: unknown, k: string): number => {
   const x = (v as Record<string, unknown> | null)?.[k]
   return typeof x === 'number' && x >= 0 ? x : 0
 }
-const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+const obj = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 
 /** A line of Claude Code's session log: an assistant message's usage. */
 export function claudeLine(line: string): Entry | null {
@@ -222,7 +235,10 @@ export function claudeLine(line: string): Entry | null {
   if (tokensTotal(tokens) === 0) return null
   const at = typeof v.timestamp === 'string' ? rfc3339(v.timestamp) : null
   if (at === null) return null
-  const key = typeof msg.id === 'string' ? `claude\u0000${msg.id}\u0000${typeof v.requestId === 'string' ? v.requestId : ''}` : null
+  const key =
+    typeof msg.id === 'string'
+      ? `claude\u0000${msg.id}\u0000${typeof v.requestId === 'string' ? v.requestId : ''}`
+      : null
   return { at, source: 'claude', model, tokens, key }
 }
 
@@ -260,7 +276,12 @@ export function codexLine(state: CodexState, line: string): Entry | null {
   if (!last) return null
   const cached = num(last, 'cached_input_tokens')
   const written = num(last, 'cache_write_input_tokens')
-  const tokens: Tokens = { input: Math.max(0, num(last, 'input_tokens') - cached - written), output: num(last, 'output_tokens'), cacheRead: cached, cacheWrite: written }
+  const tokens: Tokens = {
+    input: Math.max(0, num(last, 'input_tokens') - cached - written),
+    output: num(last, 'output_tokens'),
+    cacheRead: cached,
+    cacheWrite: written,
+  }
   if (tokensTotal(tokens) === 0) return null
   const stamp = typeof v.timestamp === 'string' ? v.timestamp : null
   const at = stamp ? rfc3339(stamp) : null
@@ -274,7 +295,8 @@ export function codexLine(state: CodexState, line: string): Entry | null {
 export const localOffset = (at: number): number => -new Date(at * 1000).getTimezoneOffset() * 60
 
 /** The local day of `at`: days since the epoch in local time. */
-export const localDay = (at: number, offset: (at: number) => number = localOffset): number => Math.floor((at + offset(at)) / 86_400)
+export const localDay = (at: number, offset: (at: number) => number = localOffset): number =>
+  Math.floor((at + offset(at)) / 86_400)
 
 export const nowSecs = (): number => Math.floor(Date.now() / 1000)
 
@@ -349,7 +371,10 @@ export function aggregate(entries: Iterable<Entry>, now: number, offset: (at: nu
       addEntry(row.totals, e)
     }
     s.models = [...models.values()].sort(
-      (a, b) => b.totals.cost - a.totals.cost || tokensTotal(b.totals.tokens) - tokensTotal(a.totals.tokens) || a.model.localeCompare(b.model),
+      (a, b) =>
+        b.totals.cost - a.totals.cost ||
+        tokensTotal(b.totals.tokens) - tokensTotal(a.totals.tokens) ||
+        a.model.localeCompare(b.model),
     )
     return s
   }
@@ -368,7 +393,13 @@ const statsJson = (s: Stats) => ({
 
 /** A report as it travels to a phone. */
 export function reportToJson(r: Report): Record<string, unknown> {
-  return { today: statsJson(r.today), week: statsJson(r.week), month: statsJson(r.month), lastDay: r.lastDay, files: r.files }
+  return {
+    today: statsJson(r.today),
+    week: statsJson(r.week),
+    month: statsJson(r.month),
+    lastDay: r.lastDay,
+    files: r.files,
+  }
 }
 
 function tokensFrom(v: unknown): Tokens | null {
@@ -502,7 +533,13 @@ export function windowLength(id: string, label: string): number | null {
 }
 
 /** When the window runs out at the pace so far, if that is before it resets. */
-export function forecast(points: Point[], now: number, pct: number, resets: number | null, length: number | null): number | null {
+export function forecast(
+  points: Point[],
+  now: number,
+  pct: number,
+  resets: number | null,
+  length: number | null,
+): number | null {
   if (resets === null || pct >= 100 || pct <= 0 || resets <= now) return null
   let rate: number | null = null
   if (length !== null) {

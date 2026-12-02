@@ -4,7 +4,17 @@
 // folders. (Reporting an issue and a workspace's labels are the frame's,
 // `features/shell`; where links open, the timeline's.)
 
-import { ArrowUpRight, ChevronDown, ChevronRight, Download, ExternalLink, Folder, FolderPlus, RotateCw, ArrowUp } from 'lucide-react'
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  Folder,
+  FolderPlus,
+  RotateCw,
+  ArrowUp,
+} from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -45,7 +55,11 @@ export function Sheet({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined} className={cn('flex max-h-[86vh] flex-col gap-4 sm:max-w-none', className)} style={{ width: `min(${width}px, 92vw)` }}>
+      <DialogContent
+        aria-describedby={undefined}
+        className={cn('flex max-h-[86vh] flex-col gap-4 sm:max-w-none', className)}
+        style={{ width: `min(${width}px, 92vw)` }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
@@ -109,7 +123,9 @@ function changeOf(title: string): { kind: { label: string; className: string }; 
 function releaseDate(iso: string | undefined, zh: boolean): string {
   if (!iso) return ''
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(zh ? 'zh-CN' : 'en-US', { month: 'long', day: 'numeric' })
+  return Number.isNaN(d.getTime())
+    ? ''
+    : d.toLocaleDateString(zh ? 'zh-CN' : 'en-US', { month: 'long', day: 'numeric' })
 }
 
 const RELEASES_PAGE = 'https://github.com/caoxing9/aries/releases'
@@ -131,7 +147,14 @@ function ReleaseSection({ release, zh }: { release: ReleaseNotes; zh: boolean })
             const { kind, text } = changeOf(c.title)
             return (
               <li key={i} className="flex items-start gap-2.5">
-                <span className={cn('mt-px flex h-5 min-w-[46px] shrink-0 items-center justify-center rounded-md px-1.5 text-[11px] font-medium', kind.className)}>{t(kind.label)}</span>
+                <span
+                  className={cn(
+                    'mt-px flex h-5 min-w-[46px] shrink-0 items-center justify-center rounded-md px-1.5 text-[11px] font-medium',
+                    kind.className,
+                  )}
+                >
+                  {t(kind.label)}
+                </span>
                 <span className="selectable min-w-0 flex-1 text-[13.5px] leading-[21px]">
                   {text}
                   {c.pr && (
@@ -177,7 +200,14 @@ function UpdateDialog() {
   const notes = state?.status === 'ready' ? (state.notes ?? '') : ''
   const failed = state?.status === 'error' ? state.message : null
   const canInstall = state?.status === 'ready'
-  const label = !canInstall && !failed ? t('Download') : installing ? t('Installing…') : failed ? t('Retry') : t('Restart to update')
+  const label =
+    !canInstall && !failed
+      ? t('Download')
+      : installing
+        ? t('Installing…')
+        : failed
+          ? t('Retry')
+          : t('Restart to update')
   const press = () => {
     if (canInstall) {
       setInstalling(true)
@@ -203,9 +233,15 @@ function UpdateDialog() {
         <div className="flex items-center gap-4 px-6 pt-6 pb-5">
           <Mark size={48} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <DialogTitle className="text-[17px] leading-6 font-semibold">{tf('Aries {} is ready', version)}</DialogTitle>
+            <DialogTitle className="text-[17px] leading-6 font-semibold">
+              {tf('Aries {} is ready', version)}
+            </DialogTitle>
             <DialogDescription className="text-[13px] text-muted-foreground">
-              {[tf('You have {}', current), releases ? plural(releases.length, '1 release', '{} releases') : null, count > 0 ? plural(count, '1 change', '{} changes') : null]
+              {[
+                tf('You have {}', current),
+                releases ? plural(releases.length, '1 release', '{} releases') : null,
+                count > 0 ? plural(count, '1 change', '{} changes') : null,
+              ]
                 .filter(Boolean)
                 .join(' · ')}
             </DialogDescription>
@@ -276,13 +312,28 @@ function SourceMark({ source }: { source: string }) {
   )
 }
 
-function ImportRow({ p, label, nested, on, onChange }: { p: ImportProject; label?: string; nested: boolean; on: boolean; onChange: (on: boolean) => void }) {
+function ImportRow({
+  p,
+  label,
+  nested,
+  on,
+  onChange,
+}: {
+  p: ImportProject
+  label?: string
+  nested: boolean
+  on: boolean
+  onChange: (on: boolean) => void
+}) {
   return (
     <div
       role="button"
       tabIndex={-1}
       onClick={() => onChange(!on)}
-      className={cn('flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent/60', nested && 'pl-8')}
+      className={cn(
+        'flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent/60',
+        nested && 'pl-8',
+      )}
     >
       <Checkbox checked={on} onCheckedChange={(c) => onChange(c === true)} onClick={(e) => e.stopPropagation()} />
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -293,7 +344,9 @@ function ImportRow({ p, label, nested, on, onChange }: { p: ImportProject; label
         {p.sources.map((s) => (
           <SourceMark key={s} source={s} />
         ))}
-        <span className="text-[11.5px] text-muted-foreground">{plural(p.sessions.length, '1 conversation', '{} conversations')}</span>
+        <span className="text-[11.5px] text-muted-foreground">
+          {plural(p.sessions.length, '1 conversation', '{} conversations')}
+        </span>
         <span className="text-[11.5px] text-muted-foreground/70">{agoLong(p.lastActivity)}</span>
       </div>
     </div>
@@ -320,14 +373,24 @@ function ImportGroup({
     <div className="flex flex-col gap-0.5">
       <div className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent/60">
         <Checkbox checked={allOn} onCheckedChange={(c) => set(paths, c === true)} />
-        <button type="button" onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 items-center gap-1 text-left">
-          <ChevronRight className={cn('size-[13px] shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          className="flex min-w-0 flex-1 items-center gap-1 text-left"
+        >
+          <ChevronRight
+            className={cn('size-[13px] shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
+          />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label}</span>
-          <span className="text-[11.5px] text-muted-foreground">{plural(members.length, '1 folder', '{} folders')}</span>
+          <span className="text-[11.5px] text-muted-foreground">
+            {plural(members.length, '1 folder', '{} folders')}
+          </span>
         </button>
       </div>
       {open &&
-        members.map((p) => <ImportRow key={p.path} p={p} nested on={selected.has(p.path)} onChange={(on) => set([p.path], on)} />)}
+        members.map((p) => (
+          <ImportRow key={p.path} p={p} nested on={selected.has(p.path)} onChange={(on) => set([p.path], on)} />
+        ))}
     </div>
   )
 }
@@ -351,7 +414,10 @@ function ImportProjectsDialog() {
   useEffect(scan, [])
 
   const knownPaths = useMemo(() => Object.values(known).map((p) => p.rootPath), [known])
-  const selected = useMemo(() => picked ?? (found ? importDefaults(found, knownPaths) : new Set<string>()), [picked, found, knownPaths])
+  const selected = useMemo(
+    () => picked ?? (found ? importDefaults(found, knownPaths) : new Set<string>()),
+    [picked, found, knownPaths],
+  )
   const chosen = found?.filter((p) => selected.has(p.path)) ?? []
   const set = (paths: string[], on: boolean) => {
     const next = new Set(selected)
@@ -385,7 +451,8 @@ function ImportProjectsDialog() {
         {t('Looking for projects in your Claude Code and Codex history…')}
       </div>
     )
-  else if (found.length === 0) body = <Hint>{t('Nothing to import: every conversation of Claude Code and Codex here is in Aries')}</Hint>
+  else if (found.length === 0)
+    body = <Hint>{t('Nothing to import: every conversation of Claude Code and Codex here is in Aries')}</Hint>
   else {
     const total = found.length
     const count = found.filter((p) => selected.has(p.path)).length
@@ -393,10 +460,20 @@ function ImportProjectsDialog() {
     body = (
       <div className="flex min-h-0 flex-col gap-2">
         <div className="flex items-center gap-3 px-2 py-1">
-          <Checkbox checked={count > 0} onCheckedChange={(c) => set(found.map((p) => p.path), c === true)} />
+          <Checkbox
+            checked={count > 0}
+            onCheckedChange={(c) =>
+              set(
+                found.map((p) => p.path),
+                c === true,
+              )
+            }
+          />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-[13px] font-medium">
-              {count === 0 ? t('Import projects and their conversations') : tf('Import {} projects and their conversations', count)}
+              {count === 0
+                ? t('Import projects and their conversations')
+                : tf('Import {} projects and their conversations', count)}
             </span>
             <span className="text-[11.5px] text-muted-foreground">{t('From your Claude Code and Codex history')}</span>
           </div>
@@ -408,23 +485,61 @@ function ImportProjectsDialog() {
         {reviewing && (
           <div className="flex min-h-0 flex-col gap-1">
             <div className="flex items-center gap-2 px-2">
-              <span className="flex-1 text-[11.5px] text-muted-foreground">{tf('{} of {} selected', count, total)}</span>
-              <Button variant="ghost" size="sm" disabled={count === total} onClick={() => set(found.map((p) => p.path), true)}>
+              <span className="flex-1 text-[11.5px] text-muted-foreground">
+                {tf('{} of {} selected', count, total)}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={count === total}
+                onClick={() =>
+                  set(
+                    found.map((p) => p.path),
+                    true,
+                  )
+                }
+              >
                 {t('Select all')}
               </Button>
-              <Button variant="ghost" size="sm" disabled={count === 0} onClick={() => set(found.map((p) => p.path), false)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={count === 0}
+                onClick={() =>
+                  set(
+                    found.map((p) => p.path),
+                    false,
+                  )
+                }
+              >
                 {t('Select none')}
               </Button>
             </div>
             <div className="scroll-thin flex max-h-[360px] flex-col gap-0.5 overflow-y-auto">
               {groups.map(([label, members]) =>
                 members.length === 1 ? (
-                  <ImportRow key={members[0].path} p={members[0]} label={label} nested={false} on={selected.has(members[0].path)} onChange={(on) => set([members[0].path], on)} />
+                  <ImportRow
+                    key={members[0].path}
+                    p={members[0]}
+                    label={label}
+                    nested={false}
+                    on={selected.has(members[0].path)}
+                    onChange={(on) => set([members[0].path], on)}
+                  />
                 ) : (
-                  <ImportGroup key={label + members[0].path} label={label} members={members} open selected={selected} set={set} />
+                  <ImportGroup
+                    key={label + members[0].path}
+                    label={label}
+                    members={members}
+                    open
+                    selected={selected}
+                    set={set}
+                  />
                 ),
               )}
-              {other.length > 0 && <ImportGroup label={t('Other folders')} members={other} open={false} selected={selected} set={set} />}
+              {other.length > 0 && (
+                <ImportGroup label={t('Other folders')} members={other} open={false} selected={selected} set={set} />
+              )}
             </div>
           </div>
         )}
@@ -434,7 +549,9 @@ function ImportProjectsDialog() {
 
   return (
     <Sheet title={t('Import projects')} width={640}>
-      <Hint>{t('The folders your Claude Code and Codex conversations ran in, as projects, with their conversations')}</Hint>
+      <Hint>
+        {t('The folders your Claude Code and Codex conversations ran in, as projects, with their conversations')}
+      </Hint>
       {body}
       <Actions>
         <Button disabled={!chosen.length || importing} onClick={run}>
@@ -450,7 +567,17 @@ function ImportProjectsDialog() {
 // Rename
 
 /** One line of text to change, Return or Save takes it. */
-export function RenameSheet({ title, current, onSave, onClose = closeDialog }: { title: string; current: string; onSave: (v: string) => void; onClose?: () => void }) {
+export function RenameSheet({
+  title,
+  current,
+  onSave,
+  onClose = closeDialog,
+}: {
+  title: string
+  current: string
+  onSave: (v: string) => void
+  onClose?: () => void
+}) {
   const [value, setValue] = useState(current)
   const save = () => {
     if (value.trim()) onSave(value.trim())
@@ -563,7 +690,9 @@ export function PageDialogs() {
     case 'importProjects':
       return <ImportProjectsDialog />
     case 'renameProject':
-      return <RenameSheet title={t('Rename project')} current={dialog.name} onSave={(v) => renameProject(dialog.id, v)} />
+      return (
+        <RenameSheet title={t('Rename project')} current={dialog.name} onSave={(v) => renameProject(dialog.id, v)} />
+      )
     case 'chooseFolder':
       return (
         <Sheet title={t('Choose a project folder')} width={520}>
@@ -578,4 +707,3 @@ export function PageDialogs() {
       )
   }
 }
-

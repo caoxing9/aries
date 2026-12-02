@@ -121,7 +121,10 @@ export function conversationContext(agentId: string): string | null {
   if (!a) return null
   const items = useApp.getState().timelines[agentId]?.items ?? []
   const lines = items
-    .filter((i): i is Extract<Item, { kind: 'user' | 'assistant' }> => (i.kind === 'user' || i.kind === 'assistant') && !!i.text.trim())
+    .filter(
+      (i): i is Extract<Item, { kind: 'user' | 'assistant' }> =>
+        (i.kind === 'user' || i.kind === 'assistant') && !!i.text.trim(),
+    )
     .slice(-12)
     .map((i) => {
       const text = i.text.trim()
@@ -133,7 +136,8 @@ export function conversationContext(agentId: string): string | null {
     if (a.provider === 'claude') {
       const folder = a.cwd.replace(/[^A-Za-z0-9]/g, '-')
       record = `~/.claude/projects/${folder}/${a.sessionId}.jsonl (Claude Code's record, one JSON object a line)`
-    } else if (a.provider === 'codex') record = `the file under ~/.codex/sessions whose name ends in ${a.sessionId}.jsonl (Codex's record)`
+    } else if (a.provider === 'codex')
+      record = `the file under ~/.codex/sessions whose name ends in ${a.sessionId}.jsonl (Codex's record)`
     else record = `session ${a.sessionId} of ${a.provider}`
   }
   let out = `--- The conversation "${a.title}" (${a.provider} in ${a.cwd}), which this message refers to:\n`
@@ -189,7 +193,16 @@ async function giveBack(agent: Agent, item: Extract<Item, { kind: 'user' }>): Pr
             const m = /^data:([^;]+);base64,(.*)$/.exec(url)
             if (!m) return []
             const ext = m[1].split('/')[1] ?? 'png'
-            return [{ id: crypto.randomUUID(), kind: 'image' as const, name: `image-${i + 1}.${ext}`, mime: m[1], data: m[2], url }]
+            return [
+              {
+                id: crypto.randomUUID(),
+                kind: 'image' as const,
+                name: `image-${i + 1}.${ext}`,
+                mime: m[1],
+                data: m[2],
+                url,
+              },
+            ]
           }),
         ),
       30,
@@ -255,7 +268,9 @@ export function editQueued(agentId: string, id: string): void {
   const list = useConversation.getState().queues[agentId] ?? []
   const m = list.find((q) => q.id === id)
   if (!m) return
-  useConversation.setState((s) => ({ queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q) => q.id !== id) } }))
+  useConversation.setState((s) => ({
+    queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q) => q.id !== id) },
+  }))
   putMessageBack(agentId, m)
 }
 
@@ -269,7 +284,14 @@ export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images
   const chips: Extract<Part, { chip: unknown }>['chip'][] = []
   const made = [
     ...m.images.map((i) => {
-      const a = { id: crypto.randomUUID(), kind: 'image' as const, name: i.name, mime: i.mime, data: i.data, url: `data:${i.mime};base64,${i.data}` }
+      const a = {
+        id: crypto.randomUUID(),
+        kind: 'image' as const,
+        name: i.name,
+        mime: i.mime,
+        data: i.data,
+        url: `data:${i.mime};base64,${i.data}`,
+      }
       chips.push({ kind: 'attachment', id: a.id, type: 'image', name: a.name, mime: a.mime })
       return a
     }),
@@ -300,7 +322,10 @@ export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images
   chips.forEach((chip) => parts.push({ chip }))
   // The chips first in the document, then their attachments: the store's sync finds them there.
   edit(agentId, (st) => prependPartsSpec(st, parts), useApp.getState().drafts[agentId] ?? '')
-  if (made.length) useConversation.setState((s) => ({ attachments: { ...s.attachments, [agentId]: [...(s.attachments[agentId] ?? []), ...made] } }))
+  if (made.length)
+    useConversation.setState((s) => ({
+      attachments: { ...s.attachments, [agentId]: [...(s.attachments[agentId] ?? []), ...made] },
+    }))
   viewOf(agentId)?.focus()
 }
 
@@ -308,13 +333,17 @@ export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images
 export function steerQueued(agentId: string, id: string): void {
   const m = (useConversation.getState().queues[agentId] ?? []).find((q) => q.id === id)
   if (!m) return
-  useConversation.setState((s) => ({ queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q) => q.id !== id) } }))
+  useConversation.setState((s) => ({
+    queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q) => q.id !== id) },
+  }))
   const agent = useApp.getState().agents[agentId]
   void deliver(agentId, m.text, m.images, m.attachments, agent && isRunning(agent) ? 'steer' : undefined)
 }
 
 export function unqueue(agentId: string, id: string): void {
-  useConversation.setState((s) => ({ queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q: Queued) => q.id !== id) } }))
+  useConversation.setState((s) => ({
+    queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q: Queued) => q.id !== id) },
+  }))
 }
 
 /** ⇧⌘Return: the other way from the setting (queued where Return steers or interrupts; into the turn where it queues). */
@@ -346,7 +375,11 @@ export function attachAsContext(agentId: string, message: string): void {
     (st) => {
       const empty = !st.doc.toString().replaceAll('￼', '').trim() && !st.doc.toString().includes('￼')
       const insert = `${quote}\n`
-      return { changes: { from: 0, to: empty ? st.doc.length : 0, insert }, selection: { anchor: empty ? insert.length : st.doc.length + insert.length }, scrollIntoView: true }
+      return {
+        changes: { from: 0, to: empty ? st.doc.length : 0, insert },
+        selection: { anchor: empty ? insert.length : st.doc.length + insert.length },
+        scrollIntoView: true,
+      }
     },
     useApp.getState().drafts[agentId] ?? '',
   )

@@ -75,10 +75,20 @@ async function allReleases(): Promise<ReleaseNotes[] | null> {
   try {
     const res = await net.fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json' } })
     if (res.ok) {
-      const list = (await res.json()) as { tag_name: string; body?: string | null; published_at?: string | null; draft?: boolean; prerelease?: boolean }[]
+      const list = (await res.json()) as {
+        tag_name: string
+        body?: string | null
+        published_at?: string | null
+        draft?: boolean
+        prerelease?: boolean
+      }[]
       return list
         .filter((r) => !r.draft && !r.prerelease)
-        .map((r) => ({ version: r.tag_name.replace(/^v/, ''), date: r.published_at ?? undefined, changes: changesOf(r.body ?? '') }))
+        .map((r) => ({
+          version: r.tag_name.replace(/^v/, ''),
+          date: r.published_at ?? undefined,
+          changes: changesOf(r.body ?? ''),
+        }))
     }
   } catch {
     // The feed, then.
@@ -105,7 +115,8 @@ let checking: Promise<void> | null = null
 
 /** Looks for an update; one found starts downloading. */
 export function checkForUpdates(): Promise<void> {
-  if (state.status === 'unsupported' || state.status === 'ready' || state.status === 'downloading') return Promise.resolve()
+  if (state.status === 'unsupported' || state.status === 'ready' || state.status === 'downloading')
+    return Promise.resolve()
   checking ??= autoUpdater
     .checkForUpdates()
     .then(() => undefined)
@@ -188,7 +199,12 @@ export function setUpUpdates(): void {
   autoUpdater.on('update-downloaded', (info) => {
     // Its notes, for the dialog that shows what changed (one string, or one per release since this one).
     const raw = info.releaseNotes
-    const notes = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((n) => `### ${n.version}\n\n${n.note ?? ''}`).join('\n\n') : undefined
+    const notes =
+      typeof raw === 'string'
+        ? raw
+        : Array.isArray(raw)
+          ? raw.map((n) => `### ${n.version}\n\n${n.note ?? ''}`).join('\n\n')
+          : undefined
     setState({ status: 'ready', version: info.version, notes })
   })
   autoUpdater.on('error', (error) => {
@@ -196,10 +212,14 @@ export function setUpUpdates(): void {
     setState({ status: 'error', message: error?.message ?? String(error) })
   })
 
-  const signed = process.platform !== 'darwin' || process.env.ARIES_UPDATE_URL ? Promise.resolve(true) : signedWithDeveloperId()
+  const signed =
+    process.platform !== 'darwin' || process.env.ARIES_UPDATE_URL ? Promise.resolve(true) : signedWithDeveloperId()
   void signed.then((ok) => {
     if (!ok) {
-      setState({ status: 'unsupported', reason: 'This build is not signed with a Developer ID, so it cannot update itself' })
+      setState({
+        status: 'unsupported',
+        reason: 'This build is not signed with a Developer ID, so it cannot update itself',
+      })
       return
     }
     setTimeout(() => void checkForUpdates(), FIRST_CHECK_AFTER)

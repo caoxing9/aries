@@ -8,7 +8,22 @@
 // (`SettingsConnections.tsx`). Service: how the host's agents behave.
 // Maintenance: storage, diagnostics, logs.
 
-import { Bot, Check, ChevronDown, Copy, Cpu, Eye, FolderOpen, Minus, Plus, RotateCw, Server, Settings2, Undo2, Wrench } from 'lucide-react'
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  Copy,
+  Cpu,
+  Eye,
+  FolderOpen,
+  Minus,
+  Plus,
+  RotateCw,
+  Server,
+  Settings2,
+  Undo2,
+  Wrench,
+} from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -35,10 +50,25 @@ import { setRecordingKey } from './shortcuts'
 type Tab = 'general' | 'appearance' | 'agents' | 'connections' | 'service' | 'maintenance'
 
 const TABS: { id: Tab; label: string; about: string; icon: ReactNode }[] = [
-  { id: 'general', label: 'General', about: 'Sending, notifications, keyboard, power and updates.', icon: <Settings2 /> },
+  {
+    id: 'general',
+    label: 'General',
+    about: 'Sending, notifications, keyboard, power and updates.',
+    icon: <Settings2 />,
+  },
   { id: 'appearance', label: 'Appearance', about: 'Theme, colors, text and layout.', icon: <Eye /> },
-  { id: 'agents', label: 'Agents & models', about: 'Coding agents, the model new conversations start on, and text generation.', icon: <Bot /> },
-  { id: 'connections', label: 'Connections', about: "This host, this Mac's service and spaces, and the devices paired with it.", icon: <Server /> },
+  {
+    id: 'agents',
+    label: 'Agents & models',
+    about: 'Coding agents, the model new conversations start on, and text generation.',
+    icon: <Bot />,
+  },
+  {
+    id: 'connections',
+    label: 'Connections',
+    about: "This host, this Mac's service and spaces, and the devices paired with it.",
+    icon: <Server />,
+  },
   { id: 'service', label: 'Service', about: "How the host's agents behave.", icon: <Cpu /> },
   { id: 'maintenance', label: 'Maintenance', about: 'Storage, diagnostics and logs.', icon: <Wrench /> },
 ]
@@ -142,7 +172,9 @@ function LidRow() {
   return (
     <SRow
       title={t('Lid closed')}
-      hint={t('Keeps agents running with the lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag')}
+      hint={t(
+        'Keeps agents running with the lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag',
+      )}
     >
       <div className="flex items-center gap-2">
         {asking && <Spinner />}
@@ -167,7 +199,10 @@ function General() {
     <>
       <SSection title={t('Sending')}>
         <SCard>
-          <SRow title={t('Tool calls')} hint={t('Quiet: what the agent says in full, each run of steps one line. Full: each step as it happens')}>
+          <SRow
+            title={t('Tool calls')}
+            hint={t('Quiet: what the agent says in full, each run of steps one line. Full: each step as it happens')}
+          >
             <Seg
               label={t('Tool calls')}
               value={s.toolCalls}
@@ -198,13 +233,20 @@ function General() {
       <SSection title={t('Keyboard')}>
         <SCard>
           <SRow title={t('Number shortcuts')} hint={t('Use ⌘1–9 to switch conversations')}>
-            <Switch checked={s.numberShortcuts} onCheckedChange={(numberShortcuts) => updateSettings({ numberShortcuts })} aria-label={t('Number shortcuts')} />
+            <Switch
+              checked={s.numberShortcuts}
+              onCheckedChange={(numberShortcuts) => updateSettings({ numberShortcuts })}
+              aria-label={t('Number shortcuts')}
+            />
           </SRow>
         </SCard>
       </SSection>
       <SSection title={t('Links')}>
         <SCard>
-          <SRow title={t('Open links')} hint={t('Where links in replies open. ⌘-click always uses your default browser')}>
+          <SRow
+            title={t('Open links')}
+            hint={t('Where links in replies open. ⌘-click always uses your default browser')}
+          >
             <Seg
               label={t('Open links')}
               value={s.linkOpen}
@@ -286,12 +328,20 @@ function DictationCard() {
         hint={
           recording
             ? t('Press the combination, or Fn alone. Esc cancels, Delete leaves dictation without a key')
-            : t("Press it to record another. Fn: macOS's own dictation (its shortcut in System Settings → Keyboard → Dictation). Any other: press to start, again to stop")
+            : t(
+                "Press it to record another. Fn: macOS's own dictation (its shortcut in System Settings → Keyboard → Dictation). Any other: press to start, again to stop",
+              )
         }
       >
         <div className="flex items-center gap-2">
           {!recording && key !== 'Fn' && (
-            <Button size="icon-sm" variant="ghost" aria-label={t('Back to Fn')} title={t('Back to Fn')} onClick={() => updateSettings({ dictationKey: 'Fn' })}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t('Back to Fn')}
+              title={t('Back to Fn')}
+              onClick={() => updateSettings({ dictationKey: 'Fn' })}
+            >
               <RotateCw />
             </Button>
           )}
@@ -316,8 +366,11 @@ type Permission = NotificationPermission | 'unavailable'
 
 function Notifications() {
   const s = useSettings()
-  const [permission, setPermission] = useState<Permission>(() => (typeof Notification === 'undefined' ? 'unavailable' : Notification.permission))
-  const whenName = (w: NotifyWhen) => (w === 'never' ? t('Never') : w === 'away' ? t('Only when unfocused') : t('Always'))
+  const [permission, setPermission] = useState<Permission>(() =>
+    typeof Notification === 'undefined' ? 'unavailable' : Notification.permission,
+  )
+  const whenName = (w: NotifyWhen) =>
+    w === 'never' ? t('Never') : w === 'away' ? t('Only when unfocused') : t('Always')
   return (
     <SCard>
       <SRow
@@ -338,7 +391,13 @@ function Notifications() {
           </Button>
         )}
         {permission === 'denied' && (
-          <Button size="sm" variant="outline" onClick={() => void window.aries.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void window.aries.openExternal('x-apple.systempreferences:com.apple.Notifications-Settings.extension')
+            }
+          >
             {t('Open System Settings')}
           </Button>
         )}
@@ -360,13 +419,25 @@ function Notifications() {
         />
       </SRow>
       <SRow title={t('Approvals')} hint={t('When an agent waits for your approval')}>
-        <Switch checked={s.notifyApproval} onCheckedChange={(notifyApproval) => updateSettings({ notifyApproval })} aria-label={t('Approvals')} />
+        <Switch
+          checked={s.notifyApproval}
+          onCheckedChange={(notifyApproval) => updateSettings({ notifyApproval })}
+          aria-label={t('Approvals')}
+        />
       </SRow>
       <SRow title={t('Questions and errors')} hint={t('When an agent asks you something or stops on an error')}>
-        <Switch checked={s.notifyOnAttention} onCheckedChange={(notifyOnAttention) => updateSettings({ notifyOnAttention })} aria-label={t('Questions and errors')} />
+        <Switch
+          checked={s.notifyOnAttention}
+          onCheckedChange={(notifyOnAttention) => updateSettings({ notifyOnAttention })}
+          aria-label={t('Questions and errors')}
+        />
       </SRow>
       <SRow title={t('Sound')} hint={t("The system's notification sound")}>
-        <Switch checked={s.notifySound} onCheckedChange={(notifySound) => updateSettings({ notifySound })} aria-label={t('Sound')} />
+        <Switch
+          checked={s.notifySound}
+          onCheckedChange={(notifySound) => updateSettings({ notifySound })}
+          aria-label={t('Sound')}
+        />
       </SRow>
     </SCard>
   )
@@ -410,7 +481,12 @@ function Updates() {
     <SSection title={t('Updates')}>
       <SCard>
         <SRow title={tf('Aries {}', version)} hint={hint}>
-          <Button size="sm" variant="outline" disabled={checking || state.status !== 'idle'} onClick={() => void window.aries.updates.check()}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={checking || state.status !== 'idle'}
+            onClick={() => void window.aries.updates.check()}
+          >
             <RotateCw />
             {t('Check for updates')}
           </Button>
@@ -452,7 +528,11 @@ function Appearance() {
             <ColorControl choices={ACCENTS} value={theme.accent} onChange={(accent) => editTheme({ accent })} />
           </SRow>
           <SRow title={t('Background')} hint={t('A solid color of your own; light or dark follows it')}>
-            <ColorControl choices={BACKGROUNDS} value={theme.background} onChange={(background) => editTheme({ background })} />
+            <ColorControl
+              choices={BACKGROUNDS}
+              value={theme.background}
+              onChange={(background) => editTheme({ background })}
+            />
           </SRow>
         </SCard>
       </SSectionAbout>
@@ -471,10 +551,18 @@ function Appearance() {
             />
           </SRow>
           <SRow title={t('Interface font')} hint={t('Any font installed on this device')}>
-            <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.fontFamily || t('System font')} onClick={() => setFonts('ui')} />
+            <SelectTrigger
+              className="h-7 min-w-[180px] justify-between"
+              label={s.fontFamily || t('System font')}
+              onClick={() => setFonts('ui')}
+            />
           </SRow>
           <SRow title={t('Code font')} hint={t('For code, terminals and numbers')}>
-            <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.monoFontFamily || 'Menlo'} onClick={() => setFonts('mono')} />
+            <SelectTrigger
+              className="h-7 min-w-[180px] justify-between"
+              label={s.monoFontFamily || 'Menlo'}
+              onClick={() => setFonts('mono')}
+            />
           </SRow>
           <SRow title={t('Text size')} hint={t("The size of the interface's text, in points")}>
             <TextSizeControl />
@@ -496,16 +584,26 @@ function Appearance() {
             />
           </SRow>
           {s.contentWidth === 'wide' && (
-            <SRow title={t('Wide width')} hint={t('A share of the room beside the sidebar, never narrower than Standard')}>
+            <SRow
+              title={t('Wide width')}
+              hint={t('A share of the room beside the sidebar, never narrower than Standard')}
+            >
               <WidePercentControl />
             </SRow>
           )}
           <SRow title={t('Compact')} hint={t('Tighter rows and gaps: more on screen')}>
-            <Switch checked={s.compact} onCheckedChange={(compact) => updateSettings({ compact })} aria-label={t('Compact')} />
+            <Switch
+              checked={s.compact}
+              onCheckedChange={(compact) => updateSettings({ compact })}
+              aria-label={t('Compact')}
+            />
           </SRow>
         </SCard>
       </SSectionAbout>
-      <SSectionAbout title={t('Customize')} about={t('Every look setting, the colour of your messages and table lines included, with a live preview.')}>
+      <SSectionAbout
+        title={t('Customize')}
+        about={t('Every look setting, the colour of your messages and table lines included, with a live preview.')}
+      >
         <SCard>
           <SRow title={t('Customize the look')} hint={t('Pick, and see it at once')}>
             <Button size="sm" variant="outline" onClick={() => setCustomizing(true)}>
@@ -515,7 +613,10 @@ function Appearance() {
           </SRow>
         </SCard>
       </SSectionAbout>
-      <SSectionAbout title={t('Settings file')} about={t('All of the look is kept there: change it by hand and it shows as soon as you save')}>
+      <SSectionAbout
+        title={t('Settings file')}
+        about={t('All of the look is kept there: change it by hand and it shows as soon as you save')}
+      >
         <SCard>
           <SRow title={t('settings.json')} hint={t("In Aries's folder")}>
             <Button size="sm" variant="outline" onClick={() => void window.aries.settings.openFile()}>
@@ -535,7 +636,12 @@ function TextSizeControl() {
   const size = useSettings((s) => s.fontSize)
   return (
     <div className="flex items-center gap-1.5">
-      <Button size="icon-sm" variant="ghost" aria-label={t('Smaller')} onClick={() => updateSettings({ fontSize: fontSizeOf(size - 1) })}>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={t('Smaller')}
+        onClick={() => updateSettings({ fontSize: fontSizeOf(size - 1) })}
+      >
         <Minus />
       </Button>
       <button
@@ -546,7 +652,12 @@ function TextSizeControl() {
       >
         {size}
       </button>
-      <Button size="icon-sm" variant="ghost" aria-label={t('Larger')} onClick={() => updateSettings({ fontSize: fontSizeOf(size + 1) })}>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={t('Larger')}
+        onClick={() => updateSettings({ fontSize: fontSizeOf(size + 1) })}
+      >
         <Plus />
       </Button>
     </div>
@@ -628,10 +739,28 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
   )
   /** A choice among a few, as a segmented control. */
   const seg = <K extends keyof Settings>(key: K, options: [Settings[K] & string, string][]) => (
-    <Seg<Settings[K] & string> label={key} value={s[key] as Settings[K] & string} onChange={(v) => updateSettings({ [key]: v } as Partial<Settings>)} options={options.map(([id, label]) => ({ id, label: t(label) }))} />
+    <Seg<Settings[K] & string>
+      label={key}
+      value={s[key] as Settings[K] & string}
+      onChange={(v) => updateSettings({ [key]: v } as Partial<Settings>)}
+      options={options.map(([id, label]) => ({ id, label: t(label) }))}
+    />
   )
-  const slider = (key: 'messageSize' | 'codeSize' | 'bubbleRadius' | 'radius', min: number, max: number, step: number) => (
-    <Slider value={s[key]} min={min} max={max} step={step} unit="px" label={key} onChange={(v) => updateSettings({ [key]: v })} />
+  const slider = (
+    key: 'messageSize' | 'codeSize' | 'bubbleRadius' | 'radius',
+    min: number,
+    max: number,
+    step: number,
+  ) => (
+    <Slider
+      value={s[key]}
+      min={min}
+      max={max}
+      step={step}
+      unit="px"
+      label={key}
+      onChange={(v) => updateSettings({ [key]: v })}
+    />
   )
   const toggle = (key: 'compact' | 'tableZebra' | 'timestamps' | 'vibrancy', label: string) => (
     <Switch checked={s[key]} onCheckedChange={(on) => updateSettings({ [key]: on })} aria-label={t(label)} />
@@ -647,25 +776,82 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
     <Sheet title={t('Customize the look')} width={1040} onOpenChange={(o) => !o && onClose()}>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,440px)_minmax(0,1fr)] gap-5">
         <div className="flex min-h-0 flex-col gap-3">
-          <Seg<CustomizeTab> label={t('Customize the look')} value={tab} onChange={setTab} className="w-full *:flex-1" options={tabs.map(([id, label]) => ({ id, label: t(label) }))} />
-          <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1" data-testid="customize-controls">
+          <Seg<CustomizeTab>
+            label={t('Customize the look')}
+            value={tab}
+            onChange={setTab}
+            className="w-full *:flex-1"
+            options={tabs.map(([id, label]) => ({ id, label: t(label) }))}
+          />
+          <div
+            className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1"
+            data-testid="customize-controls"
+          >
             {tab === 'colors' && (
               <>
                 {group(
                   t('Theme'),
                   <>
-                    {row(t('Theme'), seg('appearance', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]))}
-                    {row(t('Color theme'), <ThemePicker current={theme.preset} onPick={(preset) => editTheme({ preset })} />)}
-                    {row(t('Accent color'), <ColorControl choices={ACCENTS} value={theme.accent} onChange={(accent) => editTheme({ accent })} />, t('Buttons, links and the caret'))}
-                    {row(t('Background'), <ColorControl choices={BACKGROUNDS} value={theme.background} onChange={(background) => editTheme({ background })} />, t('A solid color of your own; light or dark follows it'))}
+                    {row(
+                      t('Theme'),
+                      seg('appearance', [
+                        ['system', 'System'],
+                        ['light', 'Light'],
+                        ['dark', 'Dark'],
+                      ]),
+                    )}
+                    {row(
+                      t('Color theme'),
+                      <ThemePicker current={theme.preset} onPick={(preset) => editTheme({ preset })} />,
+                    )}
+                    {row(
+                      t('Accent color'),
+                      <ColorControl
+                        choices={ACCENTS}
+                        value={theme.accent}
+                        onChange={(accent) => editTheme({ accent })}
+                      />,
+                      t('Buttons, links and the caret'),
+                    )}
+                    {row(
+                      t('Background'),
+                      <ColorControl
+                        choices={BACKGROUNDS}
+                        value={theme.background}
+                        onChange={(background) => editTheme({ background })}
+                      />,
+                      t('A solid color of your own; light or dark follows it'),
+                    )}
                   </>,
                 )}
                 {group(
                   t('Parts'),
                   <>
-                    {row(t('Sidebar'), seg('sidebarTone', [['same', 'Same as the page'], ['soft', 'A shade off'], ['strong', 'Darker']]))}
-                    {row(t('Links'), seg('linkColor', [['accent', 'Accent'], ['blue', 'Blue'], ['text', 'Text, underlined']]))}
-                    {row(t('Code block colours'), seg('codeTheme', [['github', 'GitHub'], ['dracula', 'Dracula'], ['solarized', 'Solarized'], ['nord', 'Nord']]))}
+                    {row(
+                      t('Sidebar'),
+                      seg('sidebarTone', [
+                        ['same', 'Same as the page'],
+                        ['soft', 'A shade off'],
+                        ['strong', 'Darker'],
+                      ]),
+                    )}
+                    {row(
+                      t('Links'),
+                      seg('linkColor', [
+                        ['accent', 'Accent'],
+                        ['blue', 'Blue'],
+                        ['text', 'Text, underlined'],
+                      ]),
+                    )}
+                    {row(
+                      t('Code block colours'),
+                      seg('codeTheme', [
+                        ['github', 'GitHub'],
+                        ['dracula', 'Dracula'],
+                        ['solarized', 'Solarized'],
+                        ['nord', 'Nord'],
+                      ]),
+                    )}
                   </>,
                 )}
               </>
@@ -675,9 +861,31 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                 {group(
                   t('Fonts'),
                   <>
-                    {row(t('Interface font'), <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.fontFamily || t('System font')} onClick={() => setFonts('ui')} />)}
-                    {row(t('Reply font'), <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.readFont || t('The interface font')} onClick={() => setFonts('read')} />, t('A serif for the replies, say'))}
-                    {row(t('Code font'), <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.monoFontFamily || 'Menlo'} onClick={() => setFonts('mono')} />)}
+                    {row(
+                      t('Interface font'),
+                      <SelectTrigger
+                        className="h-7 min-w-[180px] justify-between"
+                        label={s.fontFamily || t('System font')}
+                        onClick={() => setFonts('ui')}
+                      />,
+                    )}
+                    {row(
+                      t('Reply font'),
+                      <SelectTrigger
+                        className="h-7 min-w-[180px] justify-between"
+                        label={s.readFont || t('The interface font')}
+                        onClick={() => setFonts('read')}
+                      />,
+                      t('A serif for the replies, say'),
+                    )}
+                    {row(
+                      t('Code font'),
+                      <SelectTrigger
+                        className="h-7 min-w-[180px] justify-between"
+                        label={s.monoFontFamily || 'Menlo'}
+                        onClick={() => setFonts('mono')}
+                      />,
+                    )}
                   </>,
                 )}
                 {group(
@@ -686,8 +894,22 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                     {row(t('Interface size'), <TextSizeControl />, t('All of the interface, larger or smaller'))}
                     {row(t('Message text'), slider('messageSize', 13, 19, 1), t('The conversation alone'))}
                     {row(t('Code text'), slider('codeSize', 11, 16, 0.5))}
-                    {row(t('Line height'), seg('lineHeight', [['tight', 'Tight'], ['normal', 'Normal'], ['loose', 'Loose']]))}
-                    {row(t('Paragraph spacing'), seg('paragraph', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']]))}
+                    {row(
+                      t('Line height'),
+                      seg('lineHeight', [
+                        ['tight', 'Tight'],
+                        ['normal', 'Normal'],
+                        ['loose', 'Loose'],
+                      ]),
+                    )}
+                    {row(
+                      t('Paragraph spacing'),
+                      seg('paragraph', [
+                        ['small', 'Small'],
+                        ['normal', 'Normal'],
+                        ['large', 'Large'],
+                      ]),
+                    )}
                   </>,
                 )}
               </>
@@ -697,18 +919,50 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                 {group(
                   t('Your messages'),
                   <>
-                    {row(t('Colour'), <ColorControl choices={BUBBLES} value={s.bubbleColor} onChange={(bubbleColor) => updateSettings({ bubbleColor })} />)}
-                    {row(t('Style'), seg('bubbleStyle', [['bubble', 'Bubble'], ['line', 'Line at the left'], ['plain', 'Bold, no background']]))}
-                    {row(t('Side'), seg('bubbleSide', [['right', 'Right'], ['left', 'Left']]))}
+                    {row(
+                      t('Colour'),
+                      <ColorControl
+                        choices={BUBBLES}
+                        value={s.bubbleColor}
+                        onChange={(bubbleColor) => updateSettings({ bubbleColor })}
+                      />,
+                    )}
+                    {row(
+                      t('Style'),
+                      seg('bubbleStyle', [
+                        ['bubble', 'Bubble'],
+                        ['line', 'Line at the left'],
+                        ['plain', 'Bold, no background'],
+                      ]),
+                    )}
+                    {row(
+                      t('Side'),
+                      seg('bubbleSide', [
+                        ['right', 'Right'],
+                        ['left', 'Left'],
+                      ]),
+                    )}
                     {s.bubbleStyle === 'bubble' && row(t('Bubble corners'), slider('bubbleRadius', 4, 24, 1))}
                   </>,
                 )}
                 {group(
                   t('Replies'),
                   <>
-                    {row(t('Table lines'), seg('tableLines', [['grid', 'Rows and columns'], ['rows', 'Rows only']]))}
+                    {row(
+                      t('Table lines'),
+                      seg('tableLines', [
+                        ['grid', 'Rows and columns'],
+                        ['rows', 'Rows only'],
+                      ]),
+                    )}
                     {row(t('Striped tables'), toggle('tableZebra', 'Striped tables'))}
-                    {row(t('Tool calls'), seg('toolCalls', [['quiet', 'One line'], ['stream', 'Each one']]))}
+                    {row(
+                      t('Tool calls'),
+                      seg('toolCalls', [
+                        ['quiet', 'One line'],
+                        ['stream', 'Each one'],
+                      ]),
+                    )}
                     {row(t('Show times'), toggle('timestamps', 'Show times'), t('Under each message, always'))}
                   </>,
                 )}
@@ -719,8 +973,16 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                 {group(
                   t('Conversation'),
                   <>
-                    {row(t('Content width'), seg('contentWidth', [['standard', 'Standard'], ['wide', 'Wide'], ['full', 'Full width']]))}
-                    {s.contentWidth === 'wide' && row(t('Wide width'), <WidePercentControl />, t('Never narrower than Standard'))}
+                    {row(
+                      t('Content width'),
+                      seg('contentWidth', [
+                        ['standard', 'Standard'],
+                        ['wide', 'Wide'],
+                        ['full', 'Full width'],
+                      ]),
+                    )}
+                    {s.contentWidth === 'wide' &&
+                      row(t('Wide width'), <WidePercentControl />, t('Never narrower than Standard'))}
                     {row(t('Compact'), toggle('compact', 'Compact'), t('Tighter rows and gaps: more on screen'))}
                   </>,
                 )}
@@ -728,10 +990,25 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                   t('Shapes'),
                   <>
                     {row(t('Corners'), slider('radius', 0, 16, 1), t('Cards, tables and code blocks'))}
-                    {row(t('Composer'), seg('composerShape', [['round', 'Round'], ['soft', 'Slightly round'], ['square', 'Square']]))}
+                    {row(
+                      t('Composer'),
+                      seg('composerShape', [
+                        ['round', 'Round'],
+                        ['soft', 'Slightly round'],
+                        ['square', 'Square'],
+                      ]),
+                    )}
                     {row(
                       t('Sidebar width'),
-                      <Slider value={sidebarWidth} min={SIDEBAR_MIN} max={SIDEBAR_MAX} step={4} unit="px" label={t('Sidebar width')} onChange={setSidebarWidth} />,
+                      <Slider
+                        value={sidebarWidth}
+                        min={SIDEBAR_MIN}
+                        max={SIDEBAR_MAX}
+                        step={4}
+                        unit="px"
+                        label={t('Sidebar width')}
+                        onChange={setSidebarWidth}
+                      />,
                     )}
                   </>,
                 )}
@@ -741,19 +1018,35 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
               group(
                 t('Window'),
                 <>
-                  {window.aries?.platform === 'darwin' && row(t('Translucent sidebar'), toggle('vibrancy', 'Translucent sidebar'), t('The desktop shows through'))}
-                  {row(t('Animation'), seg('motion', [['on', 'On'], ['reduced', 'Reduced']]))}
+                  {window.aries?.platform === 'darwin' &&
+                    row(
+                      t('Translucent sidebar'),
+                      toggle('vibrancy', 'Translucent sidebar'),
+                      t('The desktop shows through'),
+                    )}
+                  {row(
+                    t('Animation'),
+                    seg('motion', [
+                      ['on', 'On'],
+                      ['reduced', 'Reduced'],
+                    ]),
+                  )}
                 </>,
               )}
           </div>
         </div>
         <div className="flex min-h-0 flex-col gap-2">
           <div className="px-1 text-[12px] font-medium text-muted-foreground">{t('Preview')}</div>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto rounded-xl border bg-background p-5" data-testid="customize-preview">
+          <div
+            className="scroll-thin min-h-0 flex-1 overflow-y-auto rounded-xl border bg-background p-5"
+            data-testid="customize-preview"
+          >
             <div className="flex flex-col gap-4">
               <div className="flex flex-col items-end" data-testid="user-message">
                 <div className="flex max-w-[82%] flex-col items-end">
-                  <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">{t(PREVIEW_ASK)}</div>
+                  <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">
+                    {t(PREVIEW_ASK)}
+                  </div>
                   <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:02</span>
                 </div>
               </div>
@@ -785,10 +1078,35 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
 }
 
 /** A number on a slider, its value beside it. */
-function Slider({ value, min, max, step, unit, label, onChange }: { value: number; min: number; max: number; step: number; unit: string; label: string; onChange: (v: number) => void }) {
+function Slider({
+  value,
+  min,
+  max,
+  step,
+  unit,
+  label,
+  onChange,
+}: {
+  value: number
+  min: number
+  max: number
+  step: number
+  unit: string
+  label: string
+  onChange: (v: number) => void
+}) {
   return (
     <div className="flex items-center gap-3">
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} className="w-36 accent-primary" />
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        aria-label={label}
+        className="w-36 accent-primary"
+      />
       <span className="w-12 text-right text-[13px] tabular-nums text-muted-foreground">
         {value}
         {unit}
@@ -801,13 +1119,20 @@ function Slider({ value, min, max, step, unit, label, onChange }: { value: numbe
 function ThemeChip({ preset, size = 18 }: { preset: string; size?: number }) {
   const p = presetOf(preset)
   return (
-    <span className="relative flex shrink-0 overflow-hidden border border-input" style={{ width: size, height: size, borderRadius: size * 0.3 }}>
+    <span
+      className="relative flex shrink-0 overflow-hidden border border-input"
+      style={{ width: size, height: size, borderRadius: size * 0.3 }}
+    >
       <span className="flex-1" style={{ background: hexOf(p[3].bg) }} />
       <span className="flex-1" style={{ background: hexOf(p[4].bg) }} />
       <span className="absolute inset-0 flex items-center justify-center">
         <span
           className="rounded-full"
-          style={{ width: size * 0.42, height: size * 0.42, background: `linear-gradient(90deg, ${hexOf(p[3].accent)} 50%, ${hexOf(p[4].accent)} 50%)` }}
+          style={{
+            width: size * 0.42,
+            height: size * 0.42,
+            background: `linear-gradient(90deg, ${hexOf(p[3].accent)} 50%, ${hexOf(p[4].accent)} 50%)`,
+          }}
         />
       </span>
     </span>
@@ -847,21 +1172,44 @@ function ThemePicker({ current, onPick }: { current: string; onPick: (preset: st
  * that opens a hex field (applied on Return); one's own in use shows its
  * field, and a reset.
  */
-function ColorControl({ choices, value, onChange }: { choices: number[]; value: string | null; onChange: (hex: string | null) => void }) {
+function ColorControl({
+  choices,
+  value,
+  onChange,
+}: {
+  choices: number[]
+  value: string | null
+  onChange: (hex: string | null) => void
+}) {
   const now = value ? parseHex(value) : null
   const own = now !== null && !choices.includes(now)
   const [editing, setEditing] = useState(own)
   const [typed, setTyped] = useState(now !== null ? hexOf(now) : '')
-  const ring = (on: boolean) => cn('flex size-[26px] items-center justify-center rounded-full border p-0.5 hover:opacity-70', on ? 'border-primary' : 'border-transparent')
+  const ring = (on: boolean) =>
+    cn(
+      'flex size-[26px] items-center justify-center rounded-full border p-0.5 hover:opacity-70',
+      on ? 'border-primary' : 'border-transparent',
+    )
   return (
     <div className="flex items-center gap-2">
       <div className="flex items-center gap-0.5">
         {choices.map((c) => (
-          <button key={c} type="button" aria-label={hexOf(c)} className={ring(now === c)} onClick={() => onChange(hexOf(c))}>
+          <button
+            key={c}
+            type="button"
+            aria-label={hexOf(c)}
+            className={ring(now === c)}
+            onClick={() => onChange(hexOf(c))}
+          >
             <span className="size-full rounded-full border border-input" style={{ background: hexOf(c) }} />
           </button>
         ))}
-        <button type="button" aria-label={t('Custom color')} className={ring(own)} onClick={() => setEditing((e) => !e)}>
+        <button
+          type="button"
+          aria-label={t('Custom color')}
+          className={ring(own)}
+          onClick={() => setEditing((e) => !e)}
+        >
           <span
             className="flex size-full items-center justify-center rounded-full border-2 border-input bg-background"
             style={own && now !== null ? { background: hexOf(now) } : undefined}
@@ -917,7 +1265,12 @@ function FontsDialog({ mono, read = false, onClose }: { mono: boolean; read?: bo
   const shownFonts = (all ?? []).filter((n) => !needle || n.toLowerCase().includes(needle))
   const typed = query.trim()
   const row = (key: string, label: string, family: string | null, chosen: boolean, value: string | null) => (
-    <button key={key} type="button" onClick={() => pick(value)} className="flex h-[34px] w-full shrink-0 items-center gap-2 rounded-lg px-3 text-left hover:bg-accent">
+    <button
+      key={key}
+      type="button"
+      onClick={() => pick(value)}
+      className="flex h-[34px] w-full shrink-0 items-center gap-2 rounded-lg px-3 text-left hover:bg-accent"
+    >
       <span className="min-w-0 flex-1 truncate text-[14px]" style={family ? { fontFamily: `"${family}"` } : undefined}>
         {label}
       </span>
@@ -925,17 +1278,30 @@ function FontsDialog({ mono, read = false, onClose }: { mono: boolean; read?: bo
     </button>
   )
   return (
-    <Sheet title={read ? t('Reply font') : mono ? t('Code font') : t('Interface font')} width={460} onOpenChange={(o) => !o && onClose()}>
+    <Sheet
+      title={read ? t('Reply font') : mono ? t('Code font') : t('Interface font')}
+      width={460}
+      onOpenChange={(o) => !o && onClose()}
+    >
       <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Search fonts')} />
       <div className="scroll-thin flex h-[360px] flex-col gap-px overflow-y-auto">
-        {!needle && row('default', read ? t('The interface font') : mono ? tf('Default ({})', 'Menlo') : t("Default (the system's font)"), null, !current, null)}
+        {!needle &&
+          row(
+            'default',
+            read ? t('The interface font') : mono ? tf('Default ({})', 'Menlo') : t("Default (the system's font)"),
+            null,
+            !current,
+            null,
+          )}
         {all === null && (
           <div className="flex justify-center py-6">
             <Spinner />
           </div>
         )}
         {shownFonts.map((n) => row(n, n, n, current === n, n))}
-        {typed && !(all ?? []).some((n) => n.toLowerCase() === needle) && row('typed', tf('Use “{}”', typed), null, false, typed)}
+        {typed &&
+          !(all ?? []).some((n) => n.toLowerCase() === needle) &&
+          row('typed', tf('Use “{}”', typed), null, false, typed)}
       </div>
       <Actions onCancel={onClose} />
     </Sheet>
@@ -989,7 +1355,11 @@ function Behavior() {
         const value = configAt(config, pointer)
         const supported = value !== undefined
         return (
-          <SRow key={pointer} title={t(title)} hint={supported ? t(hint) : tf('{} · Needs a newer service on this host', t(hint))}>
+          <SRow
+            key={pointer}
+            title={t(title)}
+            hint={supported ? t(hint) : tf('{} · Needs a newer service on this host', t(hint))}
+          >
             <Switch
               disabled={!supported}
               className={cn(!supported && 'opacity-40')}
@@ -1017,7 +1387,11 @@ function Behavior() {
           </Button>
         </div>
       </SBlock>
-      <SRow title={t('Restart service')} hint={t('Restarts the service. Aries reconnects on its own')} className="border-t">
+      <SRow
+        title={t('Restart service')}
+        hint={t('Restarts the service. Aries reconnects on its own')}
+        className="border-t"
+      >
         <Button size="sm" variant="outline" onClick={() => setRestarting(true)}>
           <RotateCw />
           {t('Restart')}
@@ -1033,7 +1407,9 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={t('Restart service')} onOpenChange={(o) => !o && onClose()}>
       <p className="text-[14px] leading-5 text-muted-foreground">
-        {t('Running agents stop and resume when the service is back, if resume on startup is on. Terminals keep running')}
+        {t(
+          'Running agents stop and resume when the service is back, if resume on startup is on. Terminals keep running',
+        )}
       </p>
       <Actions onCancel={onClose}>
         <Button
@@ -1055,7 +1431,8 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
 // ---------------------------------------------------------------------------
 // Maintenance
 
-const size = (bytes: number): string => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`)
+const size = (bytes: number): string =>
+  bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
 
 function Maintenance() {
   const [pictures, setPictures] = useState<{ count: number; bytes: number } | null>(null)
@@ -1067,7 +1444,11 @@ function Maintenance() {
         <SCard>
           <SRow
             title={t('Sent pictures')}
-            hint={!pictures || pictures.count === 0 ? t('Nothing kept yet') : tf('{} messages · {} on this device', pictures.count, size(pictures.bytes))}
+            hint={
+              !pictures || pictures.count === 0
+                ? t('Nothing kept yet')
+                : tf('{} messages · {} on this device', pictures.count, size(pictures.bytes))
+            }
           >
             <Button size="sm" variant="outline" onClick={() => void window.aries.settings.clearPictures().then(read)}>
               {t('Clear')}
@@ -1079,7 +1460,9 @@ function Maintenance() {
         <SCard>
           <SRow
             title={t('Copy diagnostics')}
-            hint={t("Versions, when the service started and stopped and why, and the end of Aries's logs, to paste into a report. Nothing is sent")}
+            hint={t(
+              "Versions, when the service started and stopped and why, and the end of Aries's logs, to paste into a report. Nothing is sent",
+            )}
           >
             <Button
               size="sm"
@@ -1113,7 +1496,14 @@ export const openSettings = (tab?: Tab): void => showPage('settings', tab ? { ta
 
 registerPage({ id: 'settings', label: 'Settings', icon: <Settings2 />, component: SettingsPage })
 registerCommands([
-  { id: 'settings.open', label: 'Settings', group: 'Go to', shortcut: '⌘,', keywords: ['preferences', 'options'], run: () => openSettings() },
+  {
+    id: 'settings.open',
+    label: 'Settings',
+    group: 'Go to',
+    shortcut: '⌘,',
+    keywords: ['preferences', 'options'],
+    run: () => openSettings(),
+  },
   {
     id: 'settings.agents',
     label: 'Agents & models',
@@ -1128,7 +1518,13 @@ registerCommands([
     keywords: ['pair', 'phone', 'devices', 'spaces', 'relay', 'host'],
     run: () => openSettings('connections'),
   },
-  { id: 'settings.service', label: 'Service', group: 'Settings', keywords: ['daemon', 'restart', 'system prompt', 'host behavior'], run: () => openSettings('service') },
+  {
+    id: 'settings.service',
+    label: 'Service',
+    group: 'Settings',
+    keywords: ['daemon', 'restart', 'system prompt', 'host behavior'],
+    run: () => openSettings('service'),
+  },
   {
     id: 'settings.appearance',
     label: 'Appearance',
@@ -1136,6 +1532,18 @@ registerCommands([
     keywords: ['theme', 'dark', 'light', 'font', 'language', '中文'],
     run: () => openSettings('appearance'),
   },
-  { id: 'settings.maintenance', label: 'Maintenance', group: 'Settings', keywords: ['diagnostics', 'logs', 'storage'], run: () => openSettings('maintenance') },
-  { id: 'settings.keyboard', label: 'Keyboard', group: 'Settings', keywords: ['keys', 'hotkeys', 'number shortcuts'], run: () => openSettings('general') },
+  {
+    id: 'settings.maintenance',
+    label: 'Maintenance',
+    group: 'Settings',
+    keywords: ['diagnostics', 'logs', 'storage'],
+    run: () => openSettings('maintenance'),
+  },
+  {
+    id: 'settings.keyboard',
+    label: 'Keyboard',
+    group: 'Settings',
+    keywords: ['keys', 'hotkeys', 'number shortcuts'],
+    run: () => openSettings('general'),
+  },
 ])

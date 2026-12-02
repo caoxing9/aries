@@ -283,7 +283,11 @@ function paramOf(v: unknown, of: PluginParam['of'] = { kind: 'own' }): PluginPar
     kind: s(v, 'type') ?? 'text',
     hint: s(v, 'hint') ?? '',
     options: list(v, 'options')
-      .map((c) => ({ value: s(c, 'value') ?? '', label: s(c, 'label') ?? s(c, 'value') ?? '', hint: s(c, 'hint') ?? '' }))
+      .map((c) => ({
+        value: s(c, 'value') ?? '',
+        label: s(c, 'label') ?? s(c, 'value') ?? '',
+        hint: s(c, 'hint') ?? '',
+      }))
       .filter((c) => c.value),
     changed: o(v).changed === true,
     dynamic: o(v).dynamic === true,
@@ -346,7 +350,13 @@ export function awayOf(payload: unknown): { id: string; name: string; kind: Plug
   return list(payload, 'away')
     .map((a) => {
       const id = s(a, 'id')
-      return id ? { id, name: filled(s(a, 'name')) ?? id, kind: s(a, 'kind') === 'plugin' ? ('plugin' as const) : ('integration' as const) } : null
+      return id
+        ? {
+            id,
+            name: filled(s(a, 'name')) ?? id,
+            kind: s(a, 'kind') === 'plugin' ? ('plugin' as const) : ('integration' as const),
+          }
+        : null
     })
     .filter(present)
 }
@@ -389,7 +399,11 @@ export function handedFileOf(payload: unknown): HandedFile | null {
       here: s(p, 'here') !== 'no',
       builtin: s(p, 'here') === 'builtin',
     })),
-    settings: list(about, 'settings').map((v) => ({ whose: s(v, 'packageName') ?? '', label: s(v, 'label') ?? '', secret: o(v).secret === true })),
+    settings: list(about, 'settings').map((v) => ({
+      whose: s(v, 'packageName') ?? '',
+      label: s(v, 'label') ?? '',
+      secret: o(v).secret === true,
+    })),
     automation: filled(s(o(about).automation, 'name')),
   }
 }
@@ -404,7 +418,9 @@ export function pluginStanding(p: Plugin): { label: string; tone: 'muted' | 'dan
   if (pluginNeeds(p).length) return { label: 'Needs settings', tone: 'warning' }
   if (p.setup && !p.account) return { label: 'Needs setting up', tone: 'warning' }
   if (p.kind === 'plugin') {
-    return p.requires.every((r) => r.ready) ? { label: 'Ready', tone: 'success' } : { label: 'Needs an integration', tone: 'warning' }
+    return p.requires.every((r) => r.ready)
+      ? { label: 'Ready', tone: 'success' }
+      : { label: 'Needs an integration', tone: 'warning' }
   }
   return { label: 'Connected', tone: 'success' }
 }
@@ -442,7 +458,8 @@ export function usageOf(payload: unknown): ProviderUsage[] {
           .map((w): UsageWindow | null => {
             const label = s(w, 'label')
             if (!label) return null
-            const used = n(w, 'usedPct') ?? (n(w, 'remainingPct') !== undefined ? 100 - n(w, 'remainingPct')! : undefined)
+            const used =
+              n(w, 'usedPct') ?? (n(w, 'remainingPct') !== undefined ? 100 - n(w, 'remainingPct')! : undefined)
             return { id: s(w, 'id') ?? label, label, used, resetsAt: filled(s(w, 'resetsAt')) }
           })
           .filter(present),
@@ -485,7 +502,11 @@ export function sessionOf(v: unknown): RecentSession | null {
     providerLabel: s(v, 'providerLabel') ?? provider,
     handle,
     cwd: s(v, 'cwd') ?? '',
-    title: filled(s(v, 'title')) ?? filled(s(v, 'lastPromptPreview')) ?? filled(s(v, 'firstPromptPreview')) ?? 'Untitled session',
+    title:
+      filled(s(v, 'title')) ??
+      filled(s(v, 'lastPromptPreview')) ??
+      filled(s(v, 'firstPromptPreview')) ??
+      'Untitled session',
     lastActivity: s(v, 'lastActivityAt') ?? '',
   }
 }
@@ -653,7 +674,10 @@ export function methodLabel(method: string | undefined): string | undefined {
 const newestFirst = (a: Workspace, b: Workspace) => b.activityAt.localeCompare(a.activityAt)
 
 /** The workspaces as the sidebar lists them: pinned, then each project's (the busiest project first), newest first. */
-export function sidebarWorkspaces(projects: Record<string, Project>, workspaces: Record<string, Workspace>): Workspace[] {
+export function sidebarWorkspaces(
+  projects: Record<string, Project>,
+  workspaces: Record<string, Workspace>,
+): Workspace[] {
   const live = Object.values(workspaces).filter((w) => !w.archiving)
   const pinned = live.filter((w) => w.pinned).sort(newestFirst)
   const groups = Object.values(projects)
@@ -676,5 +700,8 @@ export function dateGroup(iso: string, now = new Date()): string {
   if (days === 1) return 'Yesterday'
   if (days < 7) return 'Previous 7 days'
   if (days < 30) return 'Previous 30 days'
-  return at.toLocaleDateString('en-US', { month: 'long', year: at.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
+  return at.toLocaleDateString('en-US', {
+    month: 'long',
+    year: at.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  })
 }

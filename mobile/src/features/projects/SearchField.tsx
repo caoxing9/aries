@@ -3,7 +3,17 @@
 import { TextInput, View } from 'react-native'
 import { Icon } from '@/components/Icon'
 
-export function SearchField({ value, onChange, placeholder, autoFocus }: { value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean }) {
+export function SearchField({
+  value,
+  onChange,
+  placeholder,
+  autoFocus,
+}: {
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+  autoFocus?: boolean
+}) {
   return (
     <View className="mx-4 mb-2 flex-row items-center gap-1.5 rounded-xl bg-secondary px-2.5">
       <Icon sf="magnifyingglass" md="search" size={16} color="muted-foreground" />

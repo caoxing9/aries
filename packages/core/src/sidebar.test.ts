@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent, Project, Workspace } from './model'
-import { conversationTitle, groups, mostUrgent, pinChanges, rowPinned, rowStatus, sidebarEntries, workspaceEntry, workspaceShownAgent, workspaceTitle } from './sidebar'
+import {
+  conversationTitle,
+  groups,
+  mostUrgent,
+  pinChanges,
+  rowPinned,
+  rowStatus,
+  sidebarEntries,
+  workspaceEntry,
+  workspaceShownAgent,
+  workspaceTitle,
+} from './sidebar'
 
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -38,7 +49,13 @@ const ws = (over: Partial<Workspace> = {}): Workspace => ({
   ...over,
 })
 
-const project = (over: Partial<Project> = {}): Project => ({ id: 'p1', name: 'proj', rootPath: '/p', kind: 'git', ...over })
+const project = (over: Partial<Project> = {}): Project => ({
+  id: 'p1',
+  name: 'proj',
+  rootPath: '/p',
+  kind: 'git',
+  ...over,
+})
 const by = <T extends { id: string }>(...xs: T[]) => Object.fromEntries(xs.map((x) => [x.id, x]))
 
 describe('rows', () => {
@@ -52,7 +69,7 @@ describe('rows', () => {
     expect(mostUrgent([])).toBe('idle')
   })
 
-  it("names a conversation by its first line, a given name kept", () => {
+  it('names a conversation by its first line, a given name kept', () => {
     expect(conversationTitle(agent({ title: '\n  Fix   the [shot.png] login\nmore' }))).toBe('Fix the login')
     expect(conversationTitle(agent({ title: 'Given\nname', named: true }))).toBe('Given\nname')
   })
@@ -76,16 +93,31 @@ describe('rows', () => {
       projects: by(project(), project({ id: 'p2', name: 'other', rootPath: '/o' })),
       workspaces: by(
         ws({ id: 'w1', directory: '/p/tree', activityAt: '2026-01-02T00:00:00Z' }),
-        ws({ id: 'w2', projectId: 'p2', projectRoot: '/o', directory: '/o/x', activityAt: '2026-01-03T00:00:00Z', pinned: true }),
+        ws({
+          id: 'w2',
+          projectId: 'p2',
+          projectRoot: '/o',
+          directory: '/o/x',
+          activityAt: '2026-01-03T00:00:00Z',
+          pinned: true,
+        }),
         ws({ id: 'w3', projectId: 'p2', projectRoot: '/o', directory: '/o/y', activityAt: '2026-01-04T00:00:00Z' }),
       ),
-      agents: by(agent({ id: 'a1', workspaceId: 'w1' }), agent({ id: 'a2', workspaceId: 'w2' }), agent({ id: 'a3', workspaceId: 'w3' })),
+      agents: by(
+        agent({ id: 'a1', workspaceId: 'w1' }),
+        agent({ id: 'a2', workspaceId: 'w2' }),
+        agent({ id: 'a3', workspaceId: 'w3' }),
+      ),
       order: [],
     }
     const g = groups(lists)
     expect(g.map((x) => x.project?.id ?? 'pinned')).toEqual(['pinned', 'p2', 'p1'])
     expect(g[0].workspaces.map((w) => w.id)).toEqual(['w2'])
-    expect(groups({ ...lists, order: ['p1', 'p2'] }).map((x) => x.project?.id ?? 'pinned')).toEqual(['pinned', 'p1', 'p2'])
+    expect(groups({ ...lists, order: ['p1', 'p2'] }).map((x) => x.project?.id ?? 'pinned')).toEqual([
+      'pinned',
+      'p1',
+      'p2',
+    ])
     expect(sidebarEntries(lists, [])).toEqual([
       { kind: 'workspace', workspaceId: 'w2' },
       { kind: 'workspace', workspaceId: 'w3' },
@@ -117,8 +149,14 @@ describe('pinning a row', () => {
   })
 
   it('unpins whatever put the row under Pinned, its workspace included', () => {
-    expect(pinChanges({ agent: agent(), workspace: ws({ pinned: true }) }, false)).toEqual({ agents: [], workspaces: [['w1', false]] })
-    expect(pinChanges({ agent: agent({ pinned: true }), workspace: ws() }, false)).toEqual({ agents: [['a1', false]], workspaces: [] })
+    expect(pinChanges({ agent: agent(), workspace: ws({ pinned: true }) }, false)).toEqual({
+      agents: [],
+      workspaces: [['w1', false]],
+    })
+    expect(pinChanges({ agent: agent({ pinned: true }), workspace: ws() }, false)).toEqual({
+      agents: [['a1', false]],
+      workspaces: [],
+    })
   })
 
   it('a later conversation in the project folder is not pinned by an earlier one', () => {

@@ -78,10 +78,12 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
 /** A message's time, shown always when Customize › Show times is on (else among its actions, under the pointer). */
 function MessageTime({ at }: { at?: string }) {
   const time = sentAt(at)
-  return time ? <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums select-none">{time}</span> : null
+  return time ? (
+    <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums select-none">{time}</span>
+  ) : null
 }
 
-function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>; cwd: string; agentId: string }) {
+function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>; cwd: string; agentId: string }) {
   // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
@@ -111,7 +113,13 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
         {!body.trim() && unnamed.length > 0 && (
           <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">
             {unnamed.map((url, i) => (
-              <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} big={whole[named + i]} onOpen={() => setShown(whole[named + i] ?? url)} />
+              <SentChip
+                key={`p${i}`}
+                name={unnamedNames[i]}
+                thumb={url}
+                big={whole[named + i]}
+                onOpen={() => setShown(whole[named + i] ?? url)}
+              />
             ))}
           </div>
         )}
@@ -126,7 +134,13 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
               })}
               {unnamed.length > 0 && ' '}
               {unnamed.map((url, i) => (
-                <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} big={whole[named + i]} onOpen={() => setShown(whole[named + i] ?? url)} />
+                <SentChip
+                  key={`p${i}`}
+                  name={unnamedNames[i]}
+                  thumb={url}
+                  big={whole[named + i]}
+                  onOpen={() => setShown(whole[named + i] ?? url)}
+                />
               ))}
               {/* Files sent from here the text does not name: their chips after it. */}
               {sent?.files
@@ -196,7 +210,13 @@ function AssistantRow({
     <div ref={me} className="group/reply relative font-(family-name:--read-font)" data-testid="assistant-message">
       {quoted ? (
         <div className="flex flex-col gap-3">
-          {pieces.map((p, i) => (p.quoted !== undefined ? <QuoteWithCopy key={i} markdown={p.markdown} words={p.quoted} /> : <Markdown key={i} text={p.markdown} />))}
+          {pieces.map((p, i) =>
+            p.quoted !== undefined ? (
+              <QuoteWithCopy key={i} markdown={p.markdown} words={p.quoted} />
+            ) : (
+              <Markdown key={i} text={p.markdown} />
+            ),
+          )}
         </div>
       ) : (
         <Markdown text={item.text} />
@@ -227,13 +247,19 @@ function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' 
         className="-mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
       >
         <ToolGlyph kind="thinking" />
-        <span className={cn('shrink-0 text-[12px] text-muted-foreground', live && 'shimmer-text')}>{live ? t('Thinking…') : t('Thinking')}</span>
+        <span className={cn('shrink-0 text-[12px] text-muted-foreground', live && 'shimmer-text')}>
+          {live ? t('Thinking…') : t('Thinking')}
+        </span>
         <span className="size-[3px] shrink-0 rounded-full bg-(--fg-faint)" />
         <span className="min-w-0 flex-1 truncate text-[12px] text-(--fg-faint)">{gist(item.text, live)}</span>
-        <ChevronDown className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')} />
+        <ChevronDown
+          className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}
+        />
       </button>
       {open && (
-        <div className="selectable pt-0.5 pb-1 pl-[30px] text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">{item.text.trim()}</div>
+        <div className="selectable pt-0.5 pb-1 pl-[30px] text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">
+          {item.text.trim()}
+        </div>
       )}
     </div>
   )
@@ -241,7 +267,9 @@ function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' 
 
 /** Sends the conversation's last message again (after its turn failed, or while Claude Code waits to retry). */
 function retryLast(agentId: string, items: Item[]): void {
-  const last = [...items].reverse().find((i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && !!i.text.trim())
+  const last = [...items]
+    .reverse()
+    .find((i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && !!i.text.trim())
   if (!last) return
   const agent = useApp.getState().agents[agentId]
   void deliver(agentId, last.text, [], [], agent && isRunning(agent) ? 'interrupt' : undefined)
@@ -278,7 +306,11 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
       const label = chatTime(row.at, undefined, isZh())
       if (!label) return null
       return (
-        <div className="py-1 text-center text-[12px] text-(--fg-faint) tabular-nums select-none" data-find-skip="" data-testid="time-divider">
+        <div
+          className="py-1 text-center text-[12px] text-(--fg-faint) tabular-nums select-none"
+          data-find-skip=""
+          data-testid="time-divider"
+        >
           {label}
         </div>
       )
@@ -317,7 +349,15 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
     case 'assistant': {
       const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
       return (
-        <AssistantRow item={item} index={row.index} items={items} streaming={running && last} turnEnd={row.turnEnd} turnLive={turnLive} turnTook={row.turnTook} />
+        <AssistantRow
+          item={item}
+          index={row.index}
+          items={items}
+          streaming={running && last}
+          turnEnd={row.turnEnd}
+          turnLive={turnLive}
+          turnTook={row.turnTook}
+        />
       )
     }
     case 'reasoning':
@@ -331,8 +371,12 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
       return (
         <div className="flex min-h-[26px] items-center gap-2">
           <CircleAlert className="size-3.5 shrink-0 text-(--danger)" />
-          <span className="selectable flex-1 text-[12px] leading-[19px] whitespace-pre-wrap break-words text-muted-foreground">{item.message}</span>
-          {last && !running && !readOnly && <RetryButton tone="var(--danger)" onClick={() => retryLast(agentId, items)} />}
+          <span className="selectable flex-1 text-[12px] leading-[19px] whitespace-pre-wrap break-words text-muted-foreground">
+            {item.message}
+          </span>
+          {last && !running && !readOnly && (
+            <RetryButton tone="var(--danger)" onClick={() => retryLast(agentId, items)} />
+          )}
         </div>
       )
     case 'retry':
@@ -457,7 +501,12 @@ export function Timeline({
   const loading = !!timeline?.loading && items.length === 0
 
   return (
-    <div ref={scroller} onScroll={onScroll} className="timeline scroll-thin relative flex-1 overflow-y-auto" data-testid="timeline">
+    <div
+      ref={scroller}
+      onScroll={onScroll}
+      className="timeline scroll-thin relative flex-1 overflow-y-auto"
+      data-testid="timeline"
+    >
       {timeline?.loadingOlder && (
         <div className="sticky top-2 z-10 flex h-0 justify-center">
           <WorkingMark className="size-5" />
@@ -468,12 +517,19 @@ export function Timeline({
           <WorkingMark className="size-6" />
         </div>
       )}
-      {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}
+      {timeline?.error && items.length === 0 && (
+        <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>
+      )}
       <div ref={body} className="rail-gutter relative mx-auto w-full max-w-(--content-width) pt-4 pb-4">
         {rows.map((row, i) => {
           const prev = rows[i - 1]
           const kind = row.kind === 'item' ? items[row.index]?.kind : undefined
-          const step = row.kind === 'group' || row.kind === 'work' || row.kind === 'elapsed' || kind === 'tool' || kind === 'reasoning'
+          const step =
+            row.kind === 'group' ||
+            row.kind === 'work' ||
+            row.kind === 'elapsed' ||
+            kind === 'tool' ||
+            kind === 'reasoning'
           const grouped = row.kind === 'item' && row.grouped
           return (
             <div
@@ -481,7 +537,11 @@ export function Timeline({
               data-row={row.kind === 'item' ? row.index : undefined}
               className={cn(
                 'relative px-6',
-                step ? (row.kind === 'elapsed' || (display === 'quiet' && row.kind === 'group') ? 'py-1' : 'py-px') : 'py-0.5',
+                step
+                  ? row.kind === 'elapsed' || (display === 'quiet' && row.kind === 'group')
+                    ? 'py-1'
+                    : 'py-px'
+                  : 'py-0.5',
                 row.kind === 'time' && i > 0 && 'pt-4',
                 kind === 'user' && row.kind === 'item' && row.index > 0 && prev?.kind !== 'time' && 'pt-5',
                 grouped && 'pl-12',
@@ -489,7 +549,15 @@ export function Timeline({
             >
               {/* Under an opened line, a turn's steps hang off a thread down its left. */}
               {grouped && <span className="absolute inset-y-0 left-[30px] w-px bg-border" />}
-              <RowView row={row} items={items} agentId={agentId} agent={agent} running={running} cwd={cwd} readOnly={readOnly} />
+              <RowView
+                row={row}
+                items={items}
+                agentId={agentId}
+                agent={agent}
+                running={running}
+                cwd={cwd}
+                readOnly={readOnly}
+              />
             </div>
           )
         })}

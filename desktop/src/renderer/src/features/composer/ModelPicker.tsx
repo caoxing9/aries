@@ -10,7 +10,13 @@
 
 import { Check, ListTodo, Lock, PenLine, Search, ShieldOff, Star, TriangleAlert, Workflow, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf, useZh } from '@/i18n'
@@ -59,13 +65,21 @@ const SUBS = ['claude', 'codex', 'copilot', 'devin', 'grok', 'cursor', 'gemini',
 function rowsOf(p: Provider, local: ReturnType<typeof useLocal.getState>['models']): Row[] {
   const row = (id: string, name: string, description = ''): Row => {
     const prefix = id.includes('/') ? id.slice(0, id.indexOf('/')) : null
-    return { provider: p.id, agent: p.label, model: id, name, gateway: !!prefix || description.includes('via magpie'), subscription: !!prefix && SUBS.includes(prefix) }
+    return {
+      provider: p.id,
+      agent: p.label,
+      model: id,
+      name,
+      gateway: !!prefix || description.includes('via magpie'),
+      subscription: !!prefix && SUBS.includes(prefix),
+    }
   }
   const own = localModels(p.id, local)
   let rows: Row[]
   if (own) {
     rows = own.map((m) => row(m.id, m.name))
-    for (const m of p.models) if (!ALIASES.includes(m.id) && !rows.some((r) => r.model === m.id)) rows.push(row(m.id, m.label))
+    for (const m of p.models)
+      if (!ALIASES.includes(m.id) && !rows.some((r) => r.model === m.id)) rows.push(row(m.id, m.label))
   } else rows = p.models.map((m) => row(m.id, m.label, m.description))
   return rows.filter((r) => (p.id !== 'claude' || !r.model.includes('/')) && !forbiddenModel(r.model, r.name))
 }
@@ -80,7 +94,8 @@ function familyVersion(label: string): [string, number[]] | null {
 }
 
 const older = (a: number[], b: number[]) => {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0)
+  for (let i = 0; i < Math.max(a.length, b.length); i++)
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0)
   return false
 }
 
@@ -180,7 +195,9 @@ function Panel({ target, close }: { target: ControlTarget; close: () => void }) 
   const c = target.controls
   const favorites = useSettings((s) => s.favoriteModels ?? [])
   const all = useApp((s) => s.providers).filter((p) => p.enabled)
-  const [tab, setTab] = useState<Tab>(() => (favorites.length ? { kind: 'favorites' } : { kind: 'agent', id: c.provider }))
+  const [tab, setTab] = useState<Tab>(() =>
+    favorites.length ? { kind: 'favorites' } : { kind: 'agent', id: c.provider },
+  )
   const [query, setQuery] = useState('')
   const searching = !!query.trim()
   const search = useRef<HTMLInputElement>(null)
@@ -219,7 +236,8 @@ function Panel({ target, close }: { target: ControlTarget; close: () => void }) 
 
 function Rail({ providers, tab, setTab }: { providers: Provider[]; tab: Tab; setTab: (t: Tab) => void }) {
   const button = (target: Tab, body: React.ReactNode, label: string, faded: boolean, badge?: string) => {
-    const on = target.kind === tab.kind && (target.kind === 'favorites' || (tab.kind === 'agent' && target.id === tab.id))
+    const on =
+      target.kind === tab.kind && (target.kind === 'favorites' || (tab.kind === 'agent' && target.id === tab.id))
     return (
       <Tooltip key={label + (target.kind === 'agent' ? target.id : '')}>
         <TooltipTrigger asChild>
@@ -227,7 +245,10 @@ function Rail({ providers, tab, setTab }: { providers: Provider[]; tab: Tab; set
             type="button"
             aria-label={label}
             onClick={() => setTab(target)}
-            className={cn('relative flex size-9 items-center justify-center rounded-md hover:bg-foreground/10', faded && 'opacity-50')}
+            className={cn(
+              'relative flex size-9 items-center justify-center rounded-md hover:bg-foreground/10',
+              faded && 'opacity-50',
+            )}
           >
             <span className="relative flex size-6 items-center justify-center">
               {body}
@@ -247,18 +268,41 @@ function Rail({ providers, tab, setTab }: { providers: Provider[]; tab: Tab; set
   return (
     <div className="scroll-thin w-11 shrink-0 overflow-y-auto bg-foreground/[0.015]">
       <div className="flex flex-col gap-1 p-1">
-        {button({ kind: 'favorites' }, <Star className="size-5 fill-foreground text-foreground" />, t('Favorites'), false)}
+        {button(
+          { kind: 'favorites' },
+          <Star className="size-5 fill-foreground text-foreground" />,
+          t('Favorites'),
+          false,
+        )}
         <div className="h-px bg-border/70" />
         {providers.map((p) => {
           const shared = providers.filter((q) => family(q.id) === family(p.id)).length > 1
-          return button({ kind: 'agent', id: p.id }, <Mark provider={p.id} size={20} />, p.label, !providerAvailable(p), shared ? initials(p.label) : undefined)
+          return button(
+            { kind: 'agent', id: p.id },
+            <Mark provider={p.id} size={20} />,
+            p.label,
+            !providerAvailable(p),
+            shared ? initials(p.label) : undefined,
+          )
         })}
       </div>
     </div>
   )
 }
 
-function List({ target, close, providers, tab, query }: { target: ControlTarget; close: () => void; providers: Provider[]; tab: Tab; query: string }) {
+function List({
+  target,
+  close,
+  providers,
+  tab,
+  query,
+}: {
+  target: ControlTarget
+  close: () => void
+  providers: Provider[]
+  tab: Tab
+  query: string
+}) {
   const c = target.controls
   const favs = useSettings((s) => s.favoriteModels ?? [])
   const hiddenAll = useSettings((s) => s.hiddenModels ?? {})
@@ -283,8 +327,10 @@ function List({ target, close, providers, tab, query }: { target: ControlTarget;
     let intro: string | null = null
     if (tab.kind === 'agent' && !needle) {
       const p = providers.find((x) => x.id === tab.id)
-      if (p && !providerAvailable(p)) note = [tf('{} is not available', p.label), p.error || t("Not installed on this computer, or it can't start")]
-      else if (p && c.live && p.id !== c.provider) intro = tf('Continues in {}: a new agent, with this conversation', p.label)
+      if (p && !providerAvailable(p))
+        note = [tf('{} is not available', p.label), p.error || t("Not installed on this computer, or it can't start")]
+      else if (p && c.live && p.id !== c.provider)
+        intro = tf('Continues in {}: a new agent, with this conversation', p.label)
     }
     let hadModels = false
     let rows: Row[] = []
@@ -310,7 +356,9 @@ function List({ target, close, providers, tab, query }: { target: ControlTarget;
         const current = r.provider === c.provider && r.model === c.model
         if (hidden.includes(r.model) && !current) continue
         const keep = needle
-          ? r.name.toLowerCase().includes(needle) || r.model.toLowerCase().includes(needle) || r.agent.toLowerCase().includes(needle)
+          ? r.name.toLowerCase().includes(needle) ||
+            r.model.toLowerCase().includes(needle) ||
+            r.agent.toLowerCase().includes(needle)
           : tab.kind === 'favorites'
             ? favs.includes(keyOf(r))
             : r.provider === tab.id
@@ -319,7 +367,12 @@ function List({ target, close, providers, tab, query }: { target: ControlTarget;
     }
     if (note) return { note, rows: [], earlier: [], intro }
     if (!rows.length) {
-      const why = !needle && tab.kind === 'favorites' ? t('No favorites yet') : !needle && hadModels ? t('All models are hidden in Settings') : t('No matching models')
+      const why =
+        !needle && tab.kind === 'favorites'
+          ? t('No favorites yet')
+          : !needle && hadModels
+            ? t('All models are hidden in Settings')
+            : t('No matching models')
       return { note: [why, ''] as [string, string], rows: [], earlier: [], intro }
     }
     rows = [...rows].sort((a, b) => Number(a.gateway) - Number(b.gateway))
@@ -383,16 +436,35 @@ function List({ target, close, providers, tab, query }: { target: ControlTarget;
                   <span>{t("Still this agent's harness; the requests go to another provider")}</span>
                 </div>
               )}
-              <ModelRow r={r} selected={r.provider === c.provider && r.model === c.model} showAgent={showAgent} starred={favs.includes(keyOf(r))} n={numbered.indexOf(r) + 1} onPick={() => pick(r)} />
+              <ModelRow
+                r={r}
+                selected={r.provider === c.provider && r.model === c.model}
+                showAgent={showAgent}
+                starred={favs.includes(keyOf(r))}
+                n={numbered.indexOf(r) + 1}
+                onPick={() => pick(r)}
+              />
             </div>
           )
         })}
         {showOlder &&
           view.earlier.map((r) => (
-            <ModelRow key={keyOf(r)} r={r} selected={false} showAgent={false} starred={favs.includes(keyOf(r))} n={numbered.indexOf(r) + 1} onPick={() => pick(r)} />
+            <ModelRow
+              key={keyOf(r)}
+              r={r}
+              selected={false}
+              showAgent={false}
+              starred={favs.includes(keyOf(r))}
+              n={numbered.indexOf(r) + 1}
+              onPick={() => pick(r)}
+            />
           ))}
         {view.earlier.length > 0 && (
-          <button type="button" onClick={() => setShowOlder(!showOlder)} className="flex h-8 items-center rounded-sm px-2 text-left text-[14px] text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground">
+          <button
+            type="button"
+            onClick={() => setShowOlder(!showOlder)}
+            className="flex h-8 items-center rounded-sm px-2 text-left text-[14px] text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground"
+          >
             {showOlder ? t('Show less') : t('Show more')}
           </button>
         )}
@@ -401,14 +473,39 @@ function List({ target, close, providers, tab, query }: { target: ControlTarget;
   )
 }
 
-function ModelRow({ r, selected, showAgent, starred, n, onPick }: { r: Row; selected: boolean; showAgent: boolean; starred: boolean; n: number; onPick: () => void }) {
+function ModelRow({
+  r,
+  selected,
+  showAgent,
+  starred,
+  n,
+  onPick,
+}: {
+  r: Row
+  selected: boolean
+  showAgent: boolean
+  starred: boolean
+  n: number
+  onPick: () => void
+}) {
   return (
-    <div className="group/row flex min-h-8 items-center gap-1.5 rounded-sm pr-2 hover:bg-foreground/[0.09]" data-testid="model-row">
-      <button type="button" onClick={onPick} className="flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left outline-none">
+    <div
+      className="group/row flex min-h-8 items-center gap-1.5 rounded-sm pr-2 hover:bg-foreground/[0.09]"
+      data-testid="model-row"
+    >
+      <button
+        type="button"
+        onClick={onPick}
+        className="flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left outline-none"
+      >
         <Mark provider={r.provider} size={16} />
         <span className="min-w-0 shrink truncate text-[14px]">{r.name}</span>
         {selected && <Check className="size-3.5 shrink-0 text-muted-foreground" />}
-        {r.subscription && <span className="shrink-0 rounded-sm border border-warning/50 px-1 text-[10px] leading-[14px] text-warning">{t('Subscription')}</span>}
+        {r.subscription && (
+          <span className="shrink-0 rounded-sm border border-warning/50 px-1 text-[10px] leading-[14px] text-warning">
+            {t('Subscription')}
+          </span>
+        )}
         {showAgent && <span className="truncate text-[12px] text-muted-foreground/70">{r.agent}</span>}
         <span className="flex-1" />
       </button>
@@ -416,11 +513,18 @@ function ModelRow({ r, selected, showAgent, starred, n, onPick }: { r: Row; sele
         type="button"
         aria-label={starred ? t('Unstar') : t('Star')}
         onClick={() => toggleFavoriteModel(keyOf(r))}
-        className={cn('flex size-6 items-center justify-center rounded-md hover:bg-foreground/[0.08]', starred ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100')}
+        className={cn(
+          'flex size-6 items-center justify-center rounded-md hover:bg-foreground/[0.08]',
+          starred ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100',
+        )}
       >
         <Star className={cn('size-3', starred ? 'fill-warning text-warning' : 'text-muted-foreground')} />
       </button>
-      {n > 0 && <kbd className="flex h-5 min-w-5 items-center justify-center rounded-sm bg-foreground/[0.07] px-1 font-sans text-[13px] font-medium text-muted-foreground">⌘{n}</kbd>}
+      {n > 0 && (
+        <kbd className="flex h-5 min-w-5 items-center justify-center rounded-sm bg-foreground/[0.07] px-1 font-sans text-[13px] font-medium text-muted-foreground">
+          ⌘{n}
+        </kbd>
+      )}
     </div>
   )
 }
@@ -444,7 +548,9 @@ function Reasoning({ target }: { target: ControlTarget }) {
         </div>
       </div>
       <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-2.5 pb-1.5">
-        {opts.length === 0 && <div className="flex h-8 items-center px-2 text-[14px] text-muted-foreground">{t('No effort levels')}</div>}
+        {opts.length === 0 && (
+          <div className="flex h-8 items-center px-2 text-[14px] text-muted-foreground">{t('No effort levels')}</div>
+        )}
         {opts.map((o) => (
           <button
             key={o.id}
@@ -454,7 +560,11 @@ function Reasoning({ target }: { target: ControlTarget }) {
             className="flex h-8 items-center gap-2 rounded-sm px-2 text-left hover:bg-foreground/[0.09]"
           >
             <span className="min-w-0 flex-1 truncate text-[14px]">{t(o.label)}</span>
-            {current === o.id ? <Check className="size-3.5" /> : def === o.id ? <span className="text-[13px] text-muted-foreground/70">{t('Default')}</span> : null}
+            {current === o.id ? (
+              <Check className="size-3.5" />
+            ) : def === o.id ? (
+              <span className="text-[13px] text-muted-foreground/70">{t('Default')}</span>
+            ) : null}
           </button>
         ))}
       </div>
@@ -500,7 +610,17 @@ function Footer({ target }: { target: ControlTarget }) {
             ]}
           />
         ) : f.type === 'toggle' ? (
-          <Segments key={f.id} items={[{ label: t(f.label), glyph: <Workflow />, on: f.value === true, press: () => target.setFeature(f.id, f.value !== true) }]} />
+          <Segments
+            key={f.id}
+            items={[
+              {
+                label: t(f.label),
+                glyph: <Workflow />,
+                on: f.value === true,
+                press: () => target.setFeature(f.id, f.value !== true),
+              },
+            ]}
+          />
         ) : (
           <Segments
             key={f.id}
@@ -524,7 +644,8 @@ const versionOf = (text: string | undefined): string | null => /(\d+(?:\.\d+)+)/
 export function newerVersion(a: string, b: string): boolean {
   const x = a.split('.').map(Number)
   const y = b.split('.').map(Number)
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
+  for (let i = 0; i < Math.max(x.length, y.length); i++)
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
   return false
 }
 
@@ -541,7 +662,11 @@ function CodexBehind() {
     <div className="flex w-full items-start gap-1.5 text-[12px] text-warning">
       <TriangleAlert className="mt-0.5 size-3 shrink-0" />
       <span className="flex-1">
-        {tf('This Codex CLI ({}) is older than the Codex its model list came from ({}): the newest models may be refused until it is updated', installed, catalog)}{' '}
+        {tf(
+          'This Codex CLI ({}) is older than the Codex its model list came from ({}): the newest models may be refused until it is updated',
+          installed,
+          catalog,
+        )}{' '}
         {t('(Settings → Coding agents)')}
       </span>
     </div>
@@ -586,7 +711,9 @@ export function AccessMode({ target }: { target: ControlTarget }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="max-w-[calc(100vw-24px)] min-w-64 p-1.5">
-        <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-[12px] font-medium text-muted-foreground">{t('Mode')}</DropdownMenuLabel>
+        <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-[12px] font-medium text-muted-foreground">
+          {t('Mode')}
+        </DropdownMenuLabel>
         {c.modes.map((o) => {
           const Glyph = modeIcon(o.id)
           return (
@@ -594,7 +721,9 @@ export function AccessMode({ target }: { target: ControlTarget }) {
               <Glyph className="size-4 text-muted-foreground" />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13.5px]">{t(o.label)}</span>
-                {o.description && <span className="text-[12px] whitespace-nowrap text-muted-foreground">{t(o.description)}</span>}
+                {o.description && (
+                  <span className="text-[12px] whitespace-nowrap text-muted-foreground">{t(o.description)}</span>
+                )}
               </span>
               <Check className={cn('size-4', c.mode === o.id ? 'opacity-100' : 'opacity-0')} />
             </DropdownMenuItem>

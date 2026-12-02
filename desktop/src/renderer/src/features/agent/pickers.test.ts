@@ -11,14 +11,26 @@ const provider = (id: string, models: string[], mode: string): Provider => ({
   label: id,
   status: 'ready',
   enabled: true,
-  models: models.map((m, i) => ({ id: m, label: m, description: '', isDefault: i === 0, thinking: [level(`${id}-low`), level(`${id}-high`)], defaultThinking: `${id}-high` })),
+  models: models.map((m, i) => ({
+    id: m,
+    label: m,
+    description: '',
+    isDefault: i === 0,
+    thinking: [level(`${id}-low`), level(`${id}-high`)],
+    defaultThinking: `${id}-high`,
+  })),
   modes: [level(`${id}-mode`)],
   defaultMode: mode,
 })
 const claude = provider('claude', ['claude-opus-5-5', 'claude-sonnet-5-5'], 'default')
 const codex = provider('codex', ['gpt-6.2', 'gpt-6.2-sol'], 'auto')
 const providers = [claude, codex]
-const start: NewAgentChoice = { provider: 'claude', model: 'claude-opus-5-5', thinkingId: 'claude-high', modeId: 'default' }
+const start: NewAgentChoice = {
+  provider: 'claude',
+  model: 'claude-opus-5-5',
+  thinkingId: 'claude-high',
+  modeId: 'default',
+}
 
 describe('a draft', () => {
   it("switches the agent and the model in one change (the picker's target is the render's)", () => {
@@ -40,7 +52,12 @@ describe('a draft', () => {
     expect(ownAgent(providers, custom)).toBe(custom)
   })
 
-  it("puts a saved model of another agent back under that agent", () => {
-    expect(ownAgent(providers, { ...start, model: 'gpt-6.2-sol' })).toEqual({ provider: 'codex', model: 'gpt-6.2-sol', thinkingId: 'codex-high', modeId: 'auto' })
+  it('puts a saved model of another agent back under that agent', () => {
+    expect(ownAgent(providers, { ...start, model: 'gpt-6.2-sol' })).toEqual({
+      provider: 'codex',
+      model: 'gpt-6.2-sol',
+      thinkingId: 'codex-high',
+      modeId: 'auto',
+    })
   })
 })

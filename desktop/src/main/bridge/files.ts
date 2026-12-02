@@ -65,7 +65,8 @@ export function removeFile(path: string): boolean {
 
 export const sameJson = (a: unknown, b: unknown): boolean => isDeepStrictEqual(a, b)
 
-export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+export const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
 
 export const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 

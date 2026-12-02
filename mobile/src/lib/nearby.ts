@@ -24,7 +24,10 @@ const foundOf = (s: Service): Found | null => {
 }
 
 /** What the last scan found, by key. */
-export const useNearby = create<{ found: Record<string, Found>; scanning: boolean }>(() => ({ found: {}, scanning: false }))
+export const useNearby = create<{ found: Record<string, Found>; scanning: boolean }>(() => ({
+  found: {},
+  scanning: false,
+}))
 
 let zc: Zeroconf | null = null
 
@@ -36,7 +39,9 @@ function instance(): Zeroconf {
     if (f) useNearby.setState((st) => ({ found: { ...st.found, [f.key]: f } }))
   })
   zc.on('remove', (name) =>
-    useNearby.setState((st) => ({ found: Object.fromEntries(Object.entries(st.found).filter(([, f]) => f.name !== name)) })),
+    useNearby.setState((st) => ({
+      found: Object.fromEntries(Object.entries(st.found).filter(([, f]) => f.name !== name)),
+    })),
   )
   zc.on('stop', () => useNearby.setState({ scanning: false }))
   zc.on('error', () => useNearby.setState({ scanning: false }))

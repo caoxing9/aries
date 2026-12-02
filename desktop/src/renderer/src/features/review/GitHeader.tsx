@@ -6,12 +6,7 @@
 
 import { Globe, Play, Square } from 'lucide-react'
 import { useEffect } from 'react'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
@@ -41,7 +36,10 @@ export function GitRefresh({ workspace }: { workspace: Workspace }) {
 
 function runScript(workspaceId: string, name: string, start: boolean) {
   client
-    .request(start ? 'workspace.script.start.request' : 'workspace.script.stop.request', { workspaceId, scriptName: name })
+    .request(start ? 'workspace.script.start.request' : 'workspace.script.stop.request', {
+      workspaceId,
+      scriptName: name,
+    })
     .catch(failed(start ? tf('Could not start {}', name) : tf('Could not stop {}', name)))
 }
 

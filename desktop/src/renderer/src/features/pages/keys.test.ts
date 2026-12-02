@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { digitOf, matches, parseShortcut } from './keys'
 
-const press = (code: string, key: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {}) => ({
+const press = (
+  code: string,
+  key: string,
+  mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {},
+) => ({
   code,
   key,
   metaKey: false,

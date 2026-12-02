@@ -3,9 +3,40 @@ import type { Agent, Workspace } from './model'
 import { conversationGroups, DEFAULT_ORGANIZE, type Lists, organizedEntries, projectLists } from './sidebar'
 
 const ws = (id: string): Workspace =>
-  ({ id, projectId: 'p', projectName: 'p', projectRoot: '/p', name: id, directory: `/p/${id}`, kind: 'worktree', status: '', additions: 0, deletions: 0, activityAt: '', pinned: false, archiving: false, scripts: [] }) as unknown as Workspace
+  ({
+    id,
+    projectId: 'p',
+    projectName: 'p',
+    projectRoot: '/p',
+    name: id,
+    directory: `/p/${id}`,
+    kind: 'worktree',
+    status: '',
+    additions: 0,
+    deletions: 0,
+    activityAt: '',
+    pinned: false,
+    archiving: false,
+    scripts: [],
+  }) as unknown as Workspace
 const agent = (id: string, patch: Partial<Agent> = {}): Agent =>
-  ({ id, workspaceId: 'w1', title: id, provider: 'claude', cwd: '/p/w1', modes: [], createdAt: `2026-01-0${id.slice(-1)}T00:00:00Z`, updatedAt: `2026-01-0${id.slice(-1)}T00:00:00Z`, status: 'idle', requiresAttention: false, archived: false, pinned: false, pending: [], lastUserMessageAt: '', ...patch }) as Agent
+  ({
+    id,
+    workspaceId: 'w1',
+    title: id,
+    provider: 'claude',
+    cwd: '/p/w1',
+    modes: [],
+    createdAt: `2026-01-0${id.slice(-1)}T00:00:00Z`,
+    updatedAt: `2026-01-0${id.slice(-1)}T00:00:00Z`,
+    status: 'idle',
+    requiresAttention: false,
+    archived: false,
+    pinned: false,
+    pending: [],
+    lastUserMessageAt: '',
+    ...patch,
+  }) as Agent
 
 const lists = (agents: Agent[]): Lists => ({
   projects: { p: { id: 'p', name: 'p', rootPath: '/p', kind: 'git' } },
@@ -44,13 +75,22 @@ describe('organizing the sidebar', () => {
   it('sorts by creation or by last activity', () => {
     const touched = [agent('a1', { updatedAt: '2026-02-01T00:00:00Z' }), agent('a2')]
     const byUpdate = conversationGroups(lists(touched), { ...DEFAULT_ORGANIZE, mode: 'list' }, (id) => id)[0]
-    const byCreation = conversationGroups(lists(touched), { ...DEFAULT_ORGANIZE, mode: 'list', sort: 'created' }, (id) => id)[0]
+    const byCreation = conversationGroups(
+      lists(touched),
+      { ...DEFAULT_ORGANIZE, mode: 'list', sort: 'created' },
+      (id) => id,
+    )[0]
     expect(byUpdate.agents.map((a) => a.id)).toEqual(['a1', 'a2'])
     expect(byCreation.agents.map((a) => a.id)).toEqual(['a2', 'a1'])
   })
 
   it('numbers Pinned, then the rest', () => {
     const entries = organizedEntries(lists(all), [], { ...DEFAULT_ORGANIZE, mode: 'list' }, (id) => id)
-    expect(entries.map((e) => (e.kind === 'conversation' ? e.agentId : e.workspaceId))).toEqual(['a4', 'a3', 'a2', 'a1'])
+    expect(entries.map((e) => (e.kind === 'conversation' ? e.agentId : e.workspaceId))).toEqual([
+      'a4',
+      'a3',
+      'a2',
+      'a1',
+    ])
   })
 })

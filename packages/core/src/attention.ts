@@ -43,7 +43,8 @@ export function notificationText(alert: Alert, workspaceName?: string): { title:
   const { permission } = alert
   if (permission.kind === 'question') return { title, body: `Has a question for you${where}` }
   if (permission.kind === 'plan') return { title, body: `Has a plan for you to review${where}` }
-  const detail = permission.description.length > 120 ? `${permission.description.slice(0, 119)}…` : permission.description
+  const detail =
+    permission.description.length > 120 ? `${permission.description.slice(0, 119)}…` : permission.description
   const what = detail ? `${permission.title}: ${detail}` : permission.title
   return { title, body: `Needs your permission${where}\n${what}` }
 }

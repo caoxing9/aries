@@ -154,4 +154,3 @@ export function moveProject(ids: string[], id: string, index: number): void {
 export function setOrganize(patch: Partial<Organize>): void {
   useLayout.setState((l) => ({ organize: { ...l.organize, ...patch } }))
 }
-

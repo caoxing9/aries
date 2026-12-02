@@ -40,9 +40,7 @@ const watched = new Map<string, string>()
 
 /** Merges the service's list into ours: known ones keep their place and name. */
 function setList(cwd: string, raw: unknown): void {
-  const incoming = (Array.isArray(raw) ? raw : [])
-    .map((t) => t as Json)
-    .filter((t) => typeof t.id === 'string')
+  const incoming = (Array.isArray(raw) ? raw : []).map((t) => t as Json).filter((t) => typeof t.id === 'string')
   set((s) => {
     const previous = s.lists[cwd] ?? []
     const ids = new Set(incoming.map((t) => t.id as string))
@@ -84,7 +82,10 @@ async function loadList(cwd: string, workspaceId: string): Promise<void> {
     set((s) => ({ errors: { ...s.errors, [cwd]: undefined } }))
     setList(cwd, p.terminals)
   } catch (error) {
-    set((s) => ({ errors: { ...s.errors, [cwd]: (error as Error).message }, lists: { ...s.lists, [cwd]: s.lists[cwd] ?? [] } }))
+    set((s) => ({
+      errors: { ...s.errors, [cwd]: (error as Error).message },
+      lists: { ...s.lists, [cwd]: s.lists[cwd] ?? [] },
+    }))
   }
 }
 
@@ -97,7 +98,8 @@ export async function createTerminal(workspace: Workspace): Promise<void> {
     const id = (p.terminal as Json | undefined)?.id
     // The list comes with `terminals_changed`; it may come after the reply.
     if (typeof id === 'string') {
-      if (!get().lists[cwd]?.some((t) => t.id === id)) setList(cwd, [...(get().lists[cwd] ?? []).map((t) => ({ id: t.id })), { id }])
+      if (!get().lists[cwd]?.some((t) => t.id === id))
+        setList(cwd, [...(get().lists[cwd] ?? []).map((t) => ({ id: t.id })), { id }])
       set((s) => ({ active: { ...s.active, [cwd]: id } }))
     }
   } catch (error) {

@@ -41,14 +41,21 @@ function env(options: ConnectOptions = {}): host.HostEnv {
 }
 
 /** Where a paired host's bridge answers on this network now, if it is here. */
-export const lanNow = (addrs: string, key: Uint8Array, bonjour = true): Promise<string | null> => host.lanNow(env({ bonjour }), addrs, key)
+export const lanNow = (addrs: string, key: Uint8Array, bonjour = true): Promise<string | null> =>
+  host.lanNow(env({ bonjour }), addrs, key)
 
 /** Opens a session with the host at `url` (a pairing link, or an address). */
-export const connectHost = (url: string, options: ConnectOptions = {}): Promise<Upstream> => host.connectHost(env(options), url)
+export const connectHost = (url: string, options: ConnectOptions = {}): Promise<Upstream> =>
+  host.connectHost(env(options), url)
 
 /** Asks the bridge at `addr` to pair this computer, as a phone does. */
-export const requestPair = (addr: string, key: Uint8Array, device: string, onCode: (code: string) => void, signal?: AbortSignal): Promise<string> =>
-  host.requestPair(env(), addr, key, device, onCode, signal)
+export const requestPair = (
+  addr: string,
+  key: Uint8Array,
+  device: string,
+  onCode: (code: string) => void,
+  signal?: AbortSignal,
+): Promise<string> => host.requestPair(env(), addr, key, device, onCode, signal)
 
 export interface ProxyStatus {
   via: Via | null

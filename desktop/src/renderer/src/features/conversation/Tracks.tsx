@@ -19,12 +19,7 @@ import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { type BackgroundItem, backgroundWork, type Subagent, type WorkPiece } from '@aries/core/conversation'
 import { runTime } from '@aries/core/text'
-import {
-  closeElsewhere,
-  openSubagent,
-  stopBackground,
-  useConversation,
-} from './store'
+import { closeElsewhere, openSubagent, stopBackground, useConversation } from './store'
 
 const TODO_SHOWN = 3
 
@@ -74,7 +69,9 @@ export function WorkTracks({ agent }: { agent: Agent }) {
       </div>
       {open && (
         <div className="scroll-thin mt-0.5 max-h-[120px] overflow-y-auto rounded-xl border bg-card p-1 shadow-sm">
-          {open === 'todo' && todos && <TodoRows lines={todos} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />}
+          {open === 'todo' && todos && (
+            <TodoRows lines={todos} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />
+          )}
         </div>
       )}
     </div>
@@ -122,14 +119,23 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   const commandsOnly = work.pieces.every((p) => p.kind === 'command')
   const Icon = commandsOnly ? SquareTerminal : CircleDashed
   const stoppable = work.pieces.some((p) => p.stopToken)
-  const under = only ? only.detail : work.pieces.map((p) => p.label || (p.kind === 'command' ? t('Command') : t('Sub-agent'))).join(t(', '))
+  const under = only
+    ? only.detail
+    : work.pieces.map((p) => p.label || (p.kind === 'command' ? t('Command') : t('Sub-agent'))).join(t(', '))
   const secs = only ? Math.max(1, Math.floor((now - (firstSeen.get(only.id) ?? now)) / 1000)) : 0
-  const link = 'shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
+  const link =
+    'shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
   return (
     <div className="px-6 pt-1 pb-1" data-find-skip="" data-testid="background-work">
       <div className="flex min-h-[26px] items-center gap-2">
         <Icon className="size-[15px] shrink-0 text-muted-foreground" />
-        <span className={cn('min-w-0 truncate text-[13px] text-foreground/85', only?.command && only.label === only.command && 'font-mono text-[12px]')} title={work.title}>
+        <span
+          className={cn(
+            'min-w-0 truncate text-[13px] text-foreground/85',
+            only?.command && only.label === only.command && 'font-mono text-[12px]',
+          )}
+          title={work.title}
+        >
           {work.title}
         </span>
         <span className="flex-1" />
@@ -154,10 +160,16 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
             {work.pieces.map((p) => (
               <section key={p.id} className="flex flex-col gap-2">
                 <div className="flex items-baseline gap-3">
-                  <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium">{p.label && p.label !== p.command ? p.label : p.kind === 'command' ? t('Command') : t('Sub-agent')}</h3>
+                  <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                    {p.label && p.label !== p.command ? p.label : p.kind === 'command' ? t('Command') : t('Sub-agent')}
+                  </h3>
                   <span className="shrink-0 text-[12px] text-muted-foreground">{t('Running')}</span>
                 </div>
-                {p.command && <pre className="selectable rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap break-words">{p.command}</pre>}
+                {p.command && (
+                  <pre className="selectable rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap break-words">
+                    {p.command}
+                  </pre>
+                )}
                 {p.detail && <span className="text-[12px] text-muted-foreground">{p.detail}</span>}
                 <div className="flex gap-2">
                   {p.kind === 'subagent' && (
@@ -173,7 +185,12 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
                     </Button>
                   )}
                   {p.stopToken && (
-                    <Button size="sm" variant="outline" aria-label={`${t('Stop')} ${p.label}`} onClick={() => stopBackground(agent.id, p.id, p.stopToken!)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-label={`${t('Stop')} ${p.label}`}
+                      onClick={() => stopBackground(agent.id, p.id, p.stopToken!)}
+                    >
                       {t('Stop')}
                     </Button>
                   )}
@@ -224,12 +241,23 @@ function TodoRows({ lines, all, onToggle }: { lines: TodoLine[]; all: boolean; o
             ) : (
               <Square className={cn('size-[13px] shrink-0', l.doing ? 'text-primary' : 'text-(--fg-faint)')} />
             )}
-            <span className={cn('min-w-0 flex-1 truncate text-[12px]', l.doing ? 'font-semibold text-foreground' : 'text-muted-foreground')}>{l.text}</span>
+            <span
+              className={cn(
+                'min-w-0 flex-1 truncate text-[12px]',
+                l.doing ? 'font-semibold text-foreground' : 'text-muted-foreground',
+              )}
+            >
+              {l.text}
+            </span>
           </div>
         )
       })}
       {label && (
-        <button type="button" onClick={onToggle} className="flex h-[26px] items-center rounded-lg px-2 text-left text-[12px] text-(--fg-faint) hover:bg-(--hl)">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex h-[26px] items-center rounded-lg px-2 text-left text-[12px] text-(--fg-faint) hover:bg-(--hl)"
+        >
           {label}
         </button>
       )}
@@ -237,7 +265,17 @@ function TodoRows({ lines, all, onToggle }: { lines: TodoLine[]; all: boolean; o
   )
 }
 
-function TrackTab({ open, onClick, shrink, children }: { open: boolean; onClick: () => void; shrink?: boolean; children: React.ReactNode }) {
+function TrackTab({
+  open,
+  onClick,
+  shrink,
+  children,
+}: {
+  open: boolean
+  onClick: () => void
+  shrink?: boolean
+  children: React.ReactNode
+}) {
   return (
     <button
       type="button"
@@ -250,7 +288,11 @@ function TrackTab({ open, onClick, shrink, children }: { open: boolean; onClick:
       )}
     >
       {children}
-      {open ? <ChevronDown className="size-[13px] shrink-0 text-(--fg-faint)" /> : <ChevronRight className="size-[13px] shrink-0 text-(--fg-faint)" />}
+      {open ? (
+        <ChevronDown className="size-[13px] shrink-0 text-(--fg-faint)" />
+      ) : (
+        <ChevronRight className="size-[13px] shrink-0 text-(--fg-faint)" />
+      )}
     </button>
   )
 }
@@ -279,7 +321,10 @@ export function ElsewhereBar({ agent }: { agent: Agent }) {
         open={asking}
         onOpenChange={setAsking}
         title={t('Close it there?')}
-        description={tf("Claude Code's background session {} stops: what it is doing there ends. Its conversation is kept, and goes on here", short)}
+        description={tf(
+          "Claude Code's background session {} stops: what it is doing there ends. Its conversation is kept, and goes on here",
+          short,
+        )}
         confirm={t('Close it')}
         cancel={t('Cancel')}
         destructive

@@ -110,7 +110,9 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
             <Spinner />
           </div>
         ) : !files.length ? (
-          <div className="flex flex-1 items-center justify-center text-[14px] text-muted-foreground">{t('No changes')}</div>
+          <div className="flex flex-1 items-center justify-center text-[14px] text-muted-foreground">
+            {t('No changes')}
+          </div>
         ) : (
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
             <DiffFiles
@@ -119,7 +121,9 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
               wrap={false}
               className="text-[12.5px]"
               comments={comments}
-              onComment={(file, r, text) => addComment(cwd, { path: file, side: r.side, start: r.start, end: r.end, text })}
+              onComment={(file, r, text) =>
+                addComment(cwd, { path: file, side: r.side, start: r.start, end: r.end, text })
+              }
               onRemoveComment={(id) => removeComment(cwd, id)}
             />
           </div>

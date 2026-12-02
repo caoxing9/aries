@@ -35,7 +35,11 @@ describe('paths', () => {
   })
 
   it('flattens the open folders', () => {
-    const listings = { '.': [e('src', true), e('lib', true), e('README.md')], src: [e('src/a.ts')], lib: [e('lib/b.ts')] }
+    const listings = {
+      '.': [e('src', true), e('lib', true), e('README.md')],
+      src: [e('src/a.ts')],
+      lib: [e('lib/b.ts')],
+    }
     const rows = flatten(listings, new Set(['src']))
     expect(rows.map((r) => [r.entry.path, r.depth, r.expanded])).toEqual([
       ['src', 0, true],

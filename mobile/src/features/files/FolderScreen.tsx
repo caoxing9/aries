@@ -20,7 +20,10 @@ export function iconOf(entry: { isDir: boolean; path: string }): { sf: string; m
   const lower = entry.path.toLowerCase()
   if (kind === 'image' || kind === 'svg') return { sf: 'photo', md: 'image' }
   if (lower.endsWith('.pdf')) return { sf: 'doc.richtext', md: 'picture-as-pdf' }
-  if (kind === 'page') return /\.(mp3|m4a|aac|wav|flac|aiff?)$/.test(lower) ? { sf: 'music.note', md: 'audiotrack' } : { sf: 'film', md: 'movie' }
+  if (kind === 'page')
+    return /\.(mp3|m4a|aac|wav|flac|aiff?)$/.test(lower)
+      ? { sf: 'music.note', md: 'audiotrack' }
+      : { sf: 'film', md: 'movie' }
   if (kind === 'markdown') return { sf: 'doc.richtext', md: 'article' }
   return { sf: 'doc.text', md: 'description' }
 }
@@ -51,7 +54,8 @@ export default function FolderScreen({ workspaceId, dir }: { workspaceId: string
   }, [load, open, host])
 
   const title = dir === ROOT ? (workspace?.name ?? t('Files')) : nameOf(dir)
-  const subtitle = dir === ROOT ? workspace?.projectName : dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : workspace?.name
+  const subtitle =
+    dir === ROOT ? workspace?.projectName : dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : workspace?.name
 
   return (
     <View className="flex-1 bg-grouped">
@@ -109,7 +113,12 @@ function Row({ entry, first, last, onPress }: { entry: Entry; first: boolean; la
       className={`mx-4 flex-row items-center gap-3 bg-card px-4 py-3 active:bg-accent ${first ? 'rounded-t-xl' : ''} ${last ? 'rounded-b-xl' : 'border-b border-border'}`}
     >
       <View className="w-6 items-center">
-        <Icon sf={icon.sf as never} md={icon.md as never} size={19} color={entry.isDir ? 'primary' : 'muted-foreground'} />
+        <Icon
+          sf={icon.sf as never}
+          md={icon.md as never}
+          size={19}
+          color={entry.isDir ? 'primary' : 'muted-foreground'}
+        />
       </View>
       <Text className="flex-1 text-base text-foreground" numberOfLines={1} ellipsizeMode="middle">
         {entry.name}

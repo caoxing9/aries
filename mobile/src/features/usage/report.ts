@@ -187,7 +187,16 @@ export function creditsOf(payload: unknown): ResetCredits[] {
         options: list(p, 'options').flatMap((o): ResetOption[] => {
           const label = s(o, 'label')
           if (!label) return []
-          return [{ creditId: s(o, 'creditId'), kind: s(o, 'kind') ?? '', label, description: s(o, 'description'), count: n(o, 'count') ?? 0, expiresAt: s(o, 'expiresAt') }]
+          return [
+            {
+              creditId: s(o, 'creditId'),
+              kind: s(o, 'kind') ?? '',
+              label,
+              description: s(o, 'description'),
+              count: n(o, 'count') ?? 0,
+              expiresAt: s(o, 'expiresAt'),
+            },
+          ]
         }),
       },
     ]
@@ -277,7 +286,13 @@ export function windowLength(id: string, label: string): number | null {
 }
 
 /** When the window runs out at the pace so far, if that is before it resets. */
-export function forecast(points: Point[], now: number, pct: number, resets: number | null, length: number | null): number | null {
+export function forecast(
+  points: Point[],
+  now: number,
+  pct: number,
+  resets: number | null,
+  length: number | null,
+): number | null {
   if (resets === null || pct >= 100 || pct <= 0 || resets <= now) return null
   let rate: number | null = null
   if (length !== null) {

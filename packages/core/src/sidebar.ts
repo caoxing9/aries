@@ -106,7 +106,12 @@ export function groups({ projects, workspaces, agents, order, open }: Lists): Gr
   const list: Project[] = Object.values(projects)
   for (const w of shown) {
     if (!list.some((p) => p.id === w.projectId)) {
-      list.push({ id: w.projectId, name: w.projectName || folderName(w.projectRoot), rootPath: w.projectRoot, kind: '' })
+      list.push({
+        id: w.projectId,
+        name: w.projectName || folderName(w.projectRoot),
+        rootPath: w.projectRoot,
+        kind: '',
+      })
     }
   }
   const activity = (p: Project) =>
@@ -127,7 +132,9 @@ export function groups({ projects, workspaces, agents, order, open }: Lists): Gr
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   if (pinned.length || conversations.length) out.push({ workspaces: pinned, conversations })
   for (const project of list) {
-    const ws = shown.filter((w) => w.projectId === project.id && !w.pinned).sort((a, b) => b.activityAt.localeCompare(a.activityAt))
+    const ws = shown
+      .filter((w) => w.projectId === project.id && !w.pinned)
+      .sort((a, b) => b.activityAt.localeCompare(a.activityAt))
     out.push({ project, workspaces: ws, conversations: [] })
   }
   return out
@@ -195,7 +202,8 @@ export function pinChanges(row: { agent?: Agent; workspace?: Workspace }, pinned
 }
 
 /** Whether a row shows as pinned: its conversation is, or the workspace it is in. */
-export const rowPinned = (row: { agent?: Agent; workspace?: Workspace }): boolean => !!row.agent?.pinned || !!row.workspace?.pinned
+export const rowPinned = (row: { agent?: Agent; workspace?: Workspace }): boolean =>
+  !!row.agent?.pinned || !!row.workspace?.pinned
 
 /** The newest conversation a workspace row names (a rename names it). */
 export function workspaceShownAgent(w: Workspace, agents: Record<string, Agent>): Agent | undefined {
@@ -220,7 +228,11 @@ function groupEntries(g: Group, lists: Lists): SidebarEntry[] {
   for (const w of g.workspaces) {
     const entry = workspaceEntry(w, lists.agents, lists.open)
     if (entry.kind === 'conversations') {
-      out.push(...entry.agents.slice(0, CONVERSATIONS_SHOWN).map((a): SidebarEntry => ({ kind: 'conversation', agentId: a.id })))
+      out.push(
+        ...entry.agents
+          .slice(0, CONVERSATIONS_SHOWN)
+          .map((a): SidebarEntry => ({ kind: 'conversation', agentId: a.id })),
+      )
     } else if (entry.kind === 'workspace') out.push({ kind: 'workspace', workspaceId: w.id })
   }
   return out
@@ -234,7 +246,18 @@ export function sidebarEntries(lists: Lists, collapsed: string[]): SidebarEntry[
 }
 
 /** The label colours, light and dark. */
-export const LABEL_COLORS = ['violet', 'sky', 'emerald', 'orange', 'pink', 'indigo', 'teal', 'red', 'amber', 'slate'] as const
+export const LABEL_COLORS = [
+  'violet',
+  'sky',
+  'emerald',
+  'orange',
+  'pink',
+  'indigo',
+  'teal',
+  'red',
+  'amber',
+  'slate',
+] as const
 
 // ---------------------------------------------------------------------------
 // Organizing the sidebar, as Claude's: by project (the default), by agent,
@@ -266,7 +289,11 @@ export const ofAgent = (a: Agent, agent: string): boolean => agent === 'all' || 
 export function shownConversations(lists: Lists, organize: Organize): Agent[] {
   const all = Object.values(lists.agents)
   const hidden = hiddenRuns(all, lists.open)
-  const ids = new Set(Object.values(lists.workspaces).filter((w) => !w.archiving && !hidden.has(w.id)).map((w) => w.id))
+  const ids = new Set(
+    Object.values(lists.workspaces)
+      .filter((w) => !w.archiving && !hidden.has(w.id))
+      .map((w) => w.id),
+  )
   return all.filter((a) => listed(a, hidden) && !!a.workspaceId && ids.has(a.workspaceId) && ofAgent(a, organize.agent))
 }
 
@@ -278,7 +305,11 @@ export interface ConversationGroup {
 }
 
 /** By agent or in one list: the conversations not pinned. */
-export function conversationGroups(lists: Lists, organize: Organize, providerLabel: (id: string) => string): ConversationGroup[] {
+export function conversationGroups(
+  lists: Lists,
+  organize: Organize,
+  providerLabel: (id: string) => string,
+): ConversationGroup[] {
   const rest = shownConversations(lists, organize)
     .filter((a) => !a.pinned)
     .sort(newestFirst(organize.sort))
@@ -306,13 +337,23 @@ export function projectLists(lists: Lists, organize: Organize): Lists {
   const agents = Object.fromEntries(Object.entries(lists.agents).filter(([, a]) => ofAgent(a, organize.agent)))
   const keep = new Set(Object.values(agents).map((a) => a.workspaceId))
   const workspaces = Object.fromEntries(
-    Object.entries(lists.workspaces).filter(([id, w]) => keep.has(id) || (organize.agent === 'all' && !Object.values(lists.agents).some((a) => a.workspaceId === id)) || w.pinned),
+    Object.entries(lists.workspaces).filter(
+      ([id, w]) =>
+        keep.has(id) ||
+        (organize.agent === 'all' && !Object.values(lists.agents).some((a) => a.workspaceId === id)) ||
+        w.pinned,
+    ),
   )
   return { ...lists, agents, workspaces }
 }
 
 /** ⌘1–⌘9's rows as the sidebar is organized: Pinned, then the rest. */
-export function organizedEntries(lists: Lists, collapsed: string[], organize: Organize, providerLabel: (id: string) => string): SidebarEntry[] {
+export function organizedEntries(
+  lists: Lists,
+  collapsed: string[],
+  organize: Organize,
+  providerLabel: (id: string) => string,
+): SidebarEntry[] {
   const conversation = (a: Agent): SidebarEntry => ({ kind: 'conversation', agentId: a.id })
   if (organize.mode === 'project') {
     const shown = projectLists(lists, organize)

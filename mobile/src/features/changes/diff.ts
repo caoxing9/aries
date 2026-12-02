@@ -91,7 +91,10 @@ export function diffSetOf(payload: Json): DiffSet {
 }
 
 export function totals(files: DiffFile[]): { additions: number; deletions: number } {
-  return files.reduce((n, f) => ({ additions: n.additions + f.additions, deletions: n.deletions + f.deletions }), { additions: 0, deletions: 0 })
+  return files.reduce((n, f) => ({ additions: n.additions + f.additions, deletions: n.deletions + f.deletions }), {
+    additions: 0,
+    deletions: 0,
+  })
 }
 
 /** A file's letter in the list: Added, Deleted, Renamed, Modified. */
@@ -115,7 +118,16 @@ export function parsePatch(patch: string): DiffFile[] {
   for (const line of patch.split('\n')) {
     if (line.startsWith('diff --git ')) {
       const m = /^diff --git a\/(.*) b\/(.*)$/.exec(line)
-      file = { path: m?.[2] ?? line.slice(11), oldPath: m?.[1], isNew: false, isDeleted: false, additions: 0, deletions: 0, status: 'ok', hunks: [] }
+      file = {
+        path: m?.[2] ?? line.slice(11),
+        oldPath: m?.[1],
+        isNew: false,
+        isDeleted: false,
+        additions: 0,
+        deletions: 0,
+        status: 'ok',
+        hunks: [],
+      }
       files.push(file)
       hunk = null
     } else if (!file) {
@@ -125,7 +137,13 @@ export function parsePatch(patch: string): DiffFile[] {
     else if (!hunk && line.startsWith('Binary files')) file.status = 'binary'
     else if (line.startsWith('@@')) {
       const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line)
-      hunk = { oldStart: Number(m?.[1] ?? 0), oldCount: Number(m?.[2] ?? 1), newStart: Number(m?.[3] ?? 0), newCount: Number(m?.[4] ?? 1), lines: [] }
+      hunk = {
+        oldStart: Number(m?.[1] ?? 0),
+        oldCount: Number(m?.[2] ?? 1),
+        newStart: Number(m?.[3] ?? 0),
+        newCount: Number(m?.[4] ?? 1),
+        lines: [],
+      }
       file.hunks.push(hunk)
     } else if (hunk) {
       if (line.startsWith('+')) {
@@ -167,7 +185,12 @@ export function unifiedRows(files: DiffFile[], heads: boolean, notes: { binary: 
     }
     let lastOldEnd = 1
     file.hunks.forEach((h, hi) => {
-      rows.push({ type: 'hunk', key: `h${fi}:${hi}`, label: hunkLabel(h), hidden: Math.max(0, h.oldStart - lastOldEnd) })
+      rows.push({
+        type: 'hunk',
+        key: `h${fi}:${hi}`,
+        label: hunkLabel(h),
+        hidden: Math.max(0, h.oldStart - lastOldEnd),
+      })
       let oldLine = h.oldStart
       let newLine = h.newStart
       h.lines.forEach((l, li) => {

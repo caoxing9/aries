@@ -70,18 +70,35 @@ describe('usage', () => {
     const utc = () => 0
     const now = 1_794_830_400
     const tokens = { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }
-    const e = (at: number, key: string | null): Entry => ({ at, source: 'claude', model: 'claude-opus-5-5', tokens, key })
+    const e = (at: number, key: string | null): Entry => ({
+      at,
+      source: 'claude',
+      model: 'claude-opus-5-5',
+      tokens,
+      key,
+    })
     const one = costOf('claude-opus-5-5', tokens) ?? 0
     expect(civil(localDay(now, utc))).toEqual([2026, 11, 16])
-    expect(monthCost([e(now - DAY, '1'), e(now - DAY, '1'), e(now - 20 * DAY, null), e(now - 2 * DAY, null)], now, utc)).toBeCloseTo(2 * one)
+    expect(
+      monthCost([e(now - DAY, '1'), e(now - DAY, '1'), e(now - 20 * DAY, null), e(now - 2 * DAY, null)], now, utc),
+    ).toBeCloseTo(2 * one)
   })
 
   it('reads the logs of both agents', () => {
     const line = (id: string, out: number, req = 'r') =>
-      JSON.stringify({ type: 'assistant', requestId: req, timestamp: '2026-11-10T02:00:00Z', message: { model: 'claude-opus-5-5', id, usage: { input_tokens: 1, output_tokens: out } } })
+      JSON.stringify({
+        type: 'assistant',
+        requestId: req,
+        timestamp: '2026-11-10T02:00:00Z',
+        message: { model: 'claude-opus-5-5', id, usage: { input_tokens: 1, output_tokens: out } },
+      })
     expect(claudeLine(line('a', 5))?.tokens.output).toBe(5)
     expect(claudeLine(line('a', 5))?.key).toBe(claudeLine(line('a', 9))?.key)
-    expect(claudeLine('{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":1}},"timestamp":"2026-11-10T02:00:00Z"}')).toBeNull()
+    expect(
+      claudeLine(
+        '{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":1}},"timestamp":"2026-11-10T02:00:00Z"}',
+      ),
+    ).toBeNull()
     expect(claudeLine('not json at all, "assistant" "usage"')).toBeNull()
     const state = codexState()
     expect(codexLine(state, JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-5-codex' } }))).toBeNull()
@@ -89,7 +106,13 @@ describe('usage', () => {
       JSON.stringify({
         type: 'event_msg',
         timestamp: '2026-11-10T02:00:00Z',
-        payload: { type: 'token_count', info: { total_token_usage: { total_tokens: total }, last_token_usage: { input_tokens: 100, cached_input_tokens: 80, output_tokens: 7 } } },
+        payload: {
+          type: 'token_count',
+          info: {
+            total_token_usage: { total_tokens: total },
+            last_token_usage: { input_tokens: 100, cached_input_tokens: 80, output_tokens: 7 },
+          },
+        },
       })
     const e = codexLine(state, count(107))
     expect(e?.model).toBe('gpt-5-codex')
@@ -106,7 +129,12 @@ describe('usage', () => {
     const list = parsePriceList(
       JSON.stringify({
         reseller: { models: { 'claude-new-9': { cost: { input: 99, output: 99 } } } },
-        anthropic: { models: { 'claude-new-9': { cost: { input: 8, output: 40, cache_read: 0.2, cache_write: 10 } }, 'free-one': { cost: { input: 0, output: 0 } } } },
+        anthropic: {
+          models: {
+            'claude-new-9': { cost: { input: 8, output: 40, cache_read: 0.2, cache_write: 10 } },
+            'free-one': { cost: { input: 0, output: 0 } },
+          },
+        },
       }),
     )
     expect(list.get('claude-new-9')).toEqual({ input: 8, output: 40, cacheWrite: 10, cacheRead: 0.2 })
@@ -130,7 +158,9 @@ describe('usage', () => {
     expect(recordLimit(h, 'claude/five_hour', 1_000_060, 10, 1_010_003)).toBe(false)
     expect(recordLimit(h, 'claude/five_hour', 1_000_120, 12, 1_010_000)).toBe(true)
     const p = (at: number, pct: number, resets: number) => ({ at, pct, resets })
-    expect(currentWindow([p(0, 80, 100), p(10, 90, 100), p(20, 5, 5000), p(30, 9, 5000), p(40, 15, 5004)], 5000).length).toBe(3)
+    expect(
+      currentWindow([p(0, 80, 100), p(10, 90, 100), p(20, 5, 5000), p(30, 9, 5000), p(40, 15, 5004)], 5000).length,
+    ).toBe(3)
     const now = 100 * H
     expect(forecast([], now, 60, now + 3 * H, 5 * H)).toBe(now + 80 * 60)
     expect(forecast([], now, 20, now + 3 * H, 5 * H)).toBeNull()

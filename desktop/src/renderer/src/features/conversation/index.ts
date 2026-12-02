@@ -11,7 +11,6 @@ import { type SendBehavior, updateSettings, useSettings } from '@/store/settings
 import { FIND_EVENT } from '@aries/core/conversation'
 import { fork, watchElsewhere } from './store'
 
-
 const openAgent = () => {
   const id = openAgentId()
   return id ? useApp.getState().agents[id] : undefined

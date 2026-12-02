@@ -19,13 +19,7 @@ import { t } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
 import { type PanelDef, useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
-import {
-  closeExplorerTab,
-  showExplorerTab,
-  toggleExplorer,
-  togglePanel,
-  useLayout,
-} from '@/store/layout'
+import { closeExplorerTab, showExplorerTab, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 
 /** The order: Artifacts, Changes, Browser, Files; others after them by their own order. */
 const ORDER = ['artifacts', 'changes', 'browser', 'files']
@@ -51,8 +45,15 @@ function PanelTab({ panel, on }: { panel: PanelDef; on: boolean }) {
         on && 'bg-accent',
       )}
     >
-      <button type="button" aria-label={t(panel.label)} onClick={() => showExplorerTab(panel.id)} className="min-w-0 truncate text-left">
-        <span className={cn('text-[12px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')}>{t(panel.label)}</span>
+      <button
+        type="button"
+        aria-label={t(panel.label)}
+        onClick={() => showExplorerTab(panel.id)}
+        className="min-w-0 truncate text-left"
+      >
+        <span className={cn('text-[12px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')}>
+          {t(panel.label)}
+        </span>
       </button>
       <button
         type="button"
@@ -105,7 +106,19 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
   )
 }
 
-function LauncherRow({ icon, label, keys, extra, onClick }: { icon: ReactNode; label: string; keys?: string; extra?: ReactNode; onClick: () => void }) {
+function LauncherRow({
+  icon,
+  label,
+  keys,
+  extra,
+  onClick,
+}: {
+  icon: ReactNode
+  label: string
+  keys?: string
+  extra?: ReactNode
+  onClick: () => void
+}) {
   return (
     <button
       type="button"
@@ -186,7 +199,11 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
         {opened.map((p) => {
           const Panel = p.component
           return (
-            <div key={p.id} className={cn('absolute inset-0 flex flex-col', p.id !== shown?.id && 'invisible')} data-panel={p.id}>
+            <div
+              key={p.id}
+              className={cn('absolute inset-0 flex flex-col', p.id !== shown?.id && 'invisible')}
+              data-panel={p.id}
+            >
               <Panel workspace={workspace} />
             </div>
           )

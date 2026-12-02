@@ -16,7 +16,9 @@ describe('saved hosts', () => {
   it('are called by their name, else by the address, never a link’s secrets', () => {
     expect(hostLabel(profile('Studio Mac', 'ws://10.0.0.2:6767/ws'))).toBe('Studio Mac')
     expect(hostLabel(profile('', 'ws://10.0.0.2:6767/ws'))).toBe('10.0.0.2')
-    expect(hostLabel(profile('aries://pair?lan=10.0.0.9:6100&token=x', 'aries://pair?lan=10.0.0.9:6100&lanKey=k&token=x'))).toBe('10.0.0.9')
+    expect(
+      hostLabel(profile('aries://pair?lan=10.0.0.9:6100&token=x', 'aries://pair?lan=10.0.0.9:6100&lanKey=k&token=x')),
+    ).toBe('10.0.0.9')
     expect(hostLabel(profile('', 'https://app.paseo.sh/#offer=abc'))).toBe('Remote host')
     expect(spaceHomeOf('space:/Users/me/.aries/spaces/lin')).toBe('/Users/me/.aries/spaces/lin')
     expect(slug("Lin's Space")).toBe('lin-s-space')
@@ -26,10 +28,20 @@ describe('saved hosts', () => {
   it('read and write hosts.json', () => {
     writeFileSync(
       join(dir, 'hosts.json'),
-      JSON.stringify({ current: 'host_a', hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }] }),
+      JSON.stringify({
+        current: 'host_a',
+        hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }],
+      }),
     )
-    expect(loadHosts()).toEqual({ current: 'host_a', hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }] })
-    const added = addHost('', 'aries://pair?lan=10.0.0.3:1&lanKey=BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU%3D&token=t&name=Lin%27s%20Mac', '')
+    expect(loadHosts()).toEqual({
+      current: 'host_a',
+      hosts: [{ id: 'host_a', name: 'Studio', url: '10.0.0.2:6767', password: 'pw' }],
+    })
+    const added = addHost(
+      '',
+      'aries://pair?lan=10.0.0.3:1&lanKey=BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU%3D&token=t&name=Lin%27s%20Mac',
+      '',
+    )
     expect(added.name).toBe("Lin's Mac")
     const file = JSON.parse(readFileSync(join(dir, 'hosts.json'), 'utf8'))
     expect(file.current).toBe(added.id)

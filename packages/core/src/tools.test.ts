@@ -93,10 +93,7 @@ describe('nowDoing', () => {
   })
 
   it('still shows "writing it…" for streaming shell calls before their command arrives', () => {
-    const items: Item[] = [
-      { kind: 'user', text: 'run test' },
-      shell('c1', '', 'running'),
-    ]
+    const items: Item[] = [{ kind: 'user', text: 'run test' }, shell('c1', '', 'running')]
     expect(nowDoing(agent(), items)).toEqual({
       kind: 'shell',
       word: 'Run',
@@ -119,6 +116,8 @@ describe('nowDoing', () => {
 describe('toolVerb and turnBegan', () => {
   it('names common tools and reads the latest user timestamp', () => {
     expect(toolVerb('shell', 'Bash')).toBe('Run')
-    expect(turnBegan([{ kind: 'user', text: 'hi', at: '2026-12-02T03:10:07Z' }])).toBe(Date.parse('2026-12-02T03:10:07Z'))
+    expect(turnBegan([{ kind: 'user', text: 'hi', at: '2026-12-02T03:10:07Z' }])).toBe(
+      Date.parse('2026-12-02T03:10:07Z'),
+    )
   })
 })

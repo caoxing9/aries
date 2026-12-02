@@ -24,14 +24,28 @@ export default function Projects() {
           // iOS: the computer, then the bar's own buttons (pull requests; adding a project, from its menu).
           unstable_headerRightItems: () =>
             hostFirst([
-            { type: 'button', label: t('Pull requests'), icon: { type: 'sfSymbol', name: 'arrow.triangle.pull' }, onPress: () => router.push('/inbox') },
-            {
-              type: 'menu',
-              label: t('Add project'),
-              icon: { type: 'sfSymbol', name: 'plus' },
-              menu: { items: [{ type: 'action', label: t('Add a folder of the computer'), icon: { type: 'sfSymbol', name: 'folder.badge.plus' }, onPress: () => router.push('/add-project') }] },
-            },
-          ]),
+              {
+                type: 'button',
+                label: t('Pull requests'),
+                icon: { type: 'sfSymbol', name: 'arrow.triangle.pull' },
+                onPress: () => router.push('/inbox'),
+              },
+              {
+                type: 'menu',
+                label: t('Add project'),
+                icon: { type: 'sfSymbol', name: 'plus' },
+                menu: {
+                  items: [
+                    {
+                      type: 'action',
+                      label: t('Add a folder of the computer'),
+                      icon: { type: 'sfSymbol', name: 'folder.badge.plus' },
+                      onPress: () => router.push('/add-project'),
+                    },
+                  ],
+                },
+              },
+            ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
           headerSearchBarOptions: {
             placeholder: t('Search projects'),
@@ -42,7 +56,12 @@ export default function Projects() {
           },
         }}
       />
-      <ProjectList query={query} underBar onWorkspace={(w) => openWorkspace(w.id)} onProject={(p) => newInProject(p.id)} />
+      <ProjectList
+        query={query}
+        underBar
+        onWorkspace={(w) => openWorkspace(w.id)}
+        onProject={(p) => newInProject(p.id)}
+      />
     </View>
   )
 }
@@ -60,7 +79,11 @@ function AndroidActions() {
           if (nativeEvent.event === 'folder') router.push('/add-project')
         }}
       >
-        <View className="size-9 items-center justify-center rounded-full bg-secondary" accessibilityRole="button" accessibilityLabel={t('Add project')}>
+        <View
+          className="size-9 items-center justify-center rounded-full bg-secondary"
+          accessibilityRole="button"
+          accessibilityLabel={t('Add project')}
+        >
           <Icon sf="plus" md="add" size={18} />
         </View>
       </MenuView>
@@ -70,7 +93,12 @@ function AndroidActions() {
 
 function RoundButton({ label, onPress, children }: { label: string; onPress: () => void; children: React.ReactNode }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} className="size-9 items-center justify-center rounded-full bg-secondary active:opacity-60">
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      className="size-9 items-center justify-center rounded-full bg-secondary active:opacity-60"
+    >
       {children}
     </Pressable>
   )

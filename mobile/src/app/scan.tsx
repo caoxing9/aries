@@ -30,7 +30,11 @@ export default function Scan() {
     router.dismissAll()
   }
   const close = (
-    <Pressable onPress={() => router.back()} className="absolute left-4 size-11 items-center justify-center rounded-full bg-black/40" style={{ top: insets.top + 8 }}>
+    <Pressable
+      onPress={() => router.back()}
+      className="absolute left-4 size-11 items-center justify-center rounded-full bg-black/40"
+      style={{ top: insets.top + 8 }}
+    >
       <Icon sf="xmark" md="close" size={18} color="#ffffff" />
     </Pressable>
   )
@@ -39,12 +43,16 @@ export default function Scan() {
     return (
       <View className="flex-1 items-center justify-center gap-4 bg-background px-8">
         <Icon sf="camera" md="photo-camera" size={36} color="muted-foreground" />
-        <Text className="text-center text-base text-foreground">{t('Aries needs the camera to scan the pairing code.')}</Text>
+        <Text className="text-center text-base text-foreground">
+          {t('Aries needs the camera to scan the pairing code.')}
+        </Text>
         <Pressable
           onPress={() => (permission.canAskAgain ? void ask() : void Linking.openSettings())}
           className="rounded-full bg-primary px-5 py-3 active:opacity-80"
         >
-          <Text className="text-base font-semibold text-primary-foreground">{permission.canAskAgain ? t('Allow camera') : t('Open Settings')}</Text>
+          <Text className="text-base font-semibold text-primary-foreground">
+            {permission.canAskAgain ? t('Allow camera') : t('Open Settings')}
+          </Text>
         </Pressable>
         {close}
       </View>
@@ -52,10 +60,17 @@ export default function Scan() {
   }
   return (
     <View className="flex-1 bg-black">
-      <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={(r) => onScan(r.data)} />
+      <CameraView
+        style={{ flex: 1 }}
+        facing="back"
+        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+        onBarcodeScanned={(r) => onScan(r.data)}
+      />
       <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
         <View className="size-[260px] rounded-3xl border-2 border-primary" />
-        <Text className="mt-6 px-10 text-center text-sm text-white">{wrong ? t("That isn't a Aries pairing code") : t('Point the camera at the code on your computer')}</Text>
+        <Text className="mt-6 px-10 text-center text-sm text-white">
+          {wrong ? t("That isn't a Aries pairing code") : t('Point the camera at the code on your computer')}
+        </Text>
       </View>
       {close}
     </View>

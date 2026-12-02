@@ -70,7 +70,19 @@ export function Row({
 }
 
 /** A row with a switch. */
-export function SwitchRow({ title, hint, value, onChange, disabled }: { title: string; hint?: string; value: boolean; onChange: (on: boolean) => void; disabled?: boolean }) {
+export function SwitchRow({
+  title,
+  hint,
+  value,
+  onChange,
+  disabled,
+}: {
+  title: string
+  hint?: string
+  value: boolean
+  onChange: (on: boolean) => void
+  disabled?: boolean
+}) {
   const primary = useCSSVariable('--color-primary')
   return (
     <Row title={title} hint={hint}>
@@ -97,7 +109,19 @@ export interface Choice<T extends string> {
  * right, as iOS Settings' pull-down buttons do, not from the middle of the row over its title; the whole row
  * opens it.
  */
-export function ChoiceRow<T extends string>({ title, hint, value, choices, onChange }: { title: string; hint?: string; value: T; choices: Choice<T>[]; onChange: (id: T) => void }) {
+export function ChoiceRow<T extends string>({
+  title,
+  hint,
+  value,
+  choices,
+  onChange,
+}: {
+  title: string
+  hint?: string
+  value: T
+  choices: Choice<T>[]
+  onChange: (id: T) => void
+}) {
   const current = choices.find((c) => c.id === value)
   return (
     <Row title={title} hint={hint}>
@@ -106,13 +130,22 @@ export function ChoiceRow<T extends string>({ title, hint, value, choices, onCha
         preferredMenuElementOrder="fixed"
         // The row's whole width, its height: the value is where the menu shows, not all it takes to open it.
         hitSlop={{ top: 20, bottom: 20, left: 600, right: 16 }}
-        actions={choices.map((c) => ({ id: c.id, title: c.label, subtitle: c.subtitle, state: c.id === value ? 'on' : 'off' }))}
+        actions={choices.map((c) => ({
+          id: c.id,
+          title: c.label,
+          subtitle: c.subtitle,
+          state: c.id === value ? 'on' : 'off',
+        }))}
         onPressAction={({ nativeEvent }) => {
           const picked = choices.find((c) => c.id === nativeEvent.event)
           if (picked) onChange(picked.id)
         }}
       >
-        <View className="max-w-[160px] flex-row items-center gap-1 py-1" accessibilityRole="button" accessibilityLabel={`${title}: ${current?.label ?? ''}`}>
+        <View
+          className="max-w-[160px] flex-row items-center gap-1 py-1"
+          accessibilityRole="button"
+          accessibilityLabel={`${title}: ${current?.label ?? ''}`}
+        >
           <Text className="shrink text-base text-muted-foreground" numberOfLines={1}>
             {current?.label ?? ''}
           </Text>
@@ -124,7 +157,15 @@ export function ChoiceRow<T extends string>({ title, hint, value, choices, onCha
 }
 
 /** A small segmented control. */
-export function Segmented<T extends string>({ value, choices, onChange }: { value: T; choices: Choice<T>[]; onChange: (id: T) => void }) {
+export function Segmented<T extends string>({
+  value,
+  choices,
+  onChange,
+}: {
+  value: T
+  choices: Choice<T>[]
+  onChange: (id: T) => void
+}) {
   return (
     <View className="flex-row rounded-lg bg-secondary p-0.5" accessibilityRole="tablist">
       {choices.map((c) => {
@@ -137,7 +178,10 @@ export function Segmented<T extends string>({ value, choices, onChange }: { valu
             accessibilityState={{ selected: on }}
             className={`flex-1 items-center rounded-md px-3 py-1.5 ${on ? 'bg-card shadow-sm' : 'active:opacity-60'}`}
           >
-            <Text className={`text-sm ${on ? 'font-semibold text-foreground' : 'text-muted-foreground'}`} numberOfLines={1}>
+            <Text
+              className={`text-sm ${on ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}
+              numberOfLines={1}
+            >
               {c.label}
             </Text>
           </Pressable>
@@ -167,15 +211,30 @@ export function Stepper({
 }) {
   return (
     <View className="flex-row items-center rounded-lg bg-secondary">
-      <Pressable onPress={onMinus} disabled={!canMinus} accessibilityLabel={labels.minus} className={`px-3 py-1.5 ${canMinus ? 'active:opacity-50' : 'opacity-30'}`}>
+      <Pressable
+        onPress={onMinus}
+        disabled={!canMinus}
+        accessibilityLabel={labels.minus}
+        className={`px-3 py-1.5 ${canMinus ? 'active:opacity-50' : 'opacity-30'}`}
+      >
         <Icon sf="minus" md="remove" size={14} weight="semibold" />
       </Pressable>
       <View className="h-4 w-px bg-border" />
-      <Pressable onPress={onReset} disabled={!onReset} accessibilityLabel={labels.reset} className="min-w-[44px] items-center px-2 py-1.5 active:opacity-50">
+      <Pressable
+        onPress={onReset}
+        disabled={!onReset}
+        accessibilityLabel={labels.reset}
+        className="min-w-[44px] items-center px-2 py-1.5 active:opacity-50"
+      >
         <Text className="font-mono text-sm text-foreground">{value}</Text>
       </Pressable>
       <View className="h-4 w-px bg-border" />
-      <Pressable onPress={onPlus} disabled={!canPlus} accessibilityLabel={labels.plus} className={`px-3 py-1.5 ${canPlus ? 'active:opacity-50' : 'opacity-30'}`}>
+      <Pressable
+        onPress={onPlus}
+        disabled={!canPlus}
+        accessibilityLabel={labels.plus}
+        className={`px-3 py-1.5 ${canPlus ? 'active:opacity-50' : 'opacity-30'}`}
+      >
         <Icon sf="plus" md="add" size={14} weight="semibold" />
       </Pressable>
     </View>
@@ -184,14 +243,38 @@ export function Stepper({
 
 /** A small status dot. */
 export function Dot({ tone }: { tone: 'success' | 'warning' | 'destructive' | 'muted' | 'faint' }) {
-  const bg = tone === 'success' ? 'bg-success' : tone === 'warning' ? 'bg-warning' : tone === 'destructive' ? 'bg-destructive' : tone === 'muted' ? 'bg-muted-foreground' : 'bg-faint'
+  const bg =
+    tone === 'success'
+      ? 'bg-success'
+      : tone === 'warning'
+        ? 'bg-warning'
+        : tone === 'destructive'
+          ? 'bg-destructive'
+          : tone === 'muted'
+            ? 'bg-muted-foreground'
+            : 'bg-faint'
   return <View className={`size-2 rounded-full ${bg}`} />
 }
 
 /** A small button inside a row ("Clear", "Rename"). */
-export function RowButton({ label, onPress, danger, disabled }: { label: string; onPress: () => void; danger?: boolean; disabled?: boolean }) {
+export function RowButton({
+  label,
+  onPress,
+  danger,
+  disabled,
+}: {
+  label: string
+  onPress: () => void
+  danger?: boolean
+  disabled?: boolean
+}) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" className={`rounded-full bg-secondary px-3 py-1.5 ${disabled ? 'opacity-40' : 'active:opacity-60'}`}>
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      className={`rounded-full bg-secondary px-3 py-1.5 ${disabled ? 'opacity-40' : 'active:opacity-60'}`}
+    >
       <Text className={`text-sm font-medium ${danger ? 'text-destructive' : 'text-primary'}`}>{label}</Text>
     </Pressable>
   )

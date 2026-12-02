@@ -76,7 +76,9 @@ export async function importSessions(sessions: RecentSession[]): Promise<void> {
   useImporting.setState({ progress: undefined })
   const imported = sessions.length - failures
   notify(
-    failures ? tf('Imported {} sessions; {} could not be imported', imported, failures) : tf('Imported {} sessions', imported),
+    failures
+      ? tf('Imported {} sessions; {} could not be imported', imported, failures)
+      : tf('Imported {} sessions', imported),
     failures ? 'error' : 'info',
   )
 }
@@ -121,7 +123,11 @@ function SessionsTab() {
     const timer = setTimeout(
       () => {
         client
-          .request('fetch_recent_provider_sessions_request', { limit: 200, ...(query.trim() ? { query: query.trim() } : {}) }, 60_000)
+          .request(
+            'fetch_recent_provider_sessions_request',
+            { limit: 200, ...(query.trim() ? { query: query.trim() } : {}) },
+            60_000,
+          )
           .then((p) => {
             if (seq !== asked.current) return
             const list = Array.isArray(p.entries) ? p.entries : []
@@ -166,20 +172,40 @@ function SessionsTab() {
 
   return (
     <>
-      <SearchField autoFocus value={query} onChange={setQuery} placeholder={t('Search sessions by what was said')} className="mb-4" />
-      {error && <ErrorLine message={tf('Could not read the sessions: {}', error)} onRetry={() => setAttempt((n) => n + 1)} className="mb-3" />}
+      <SearchField
+        autoFocus
+        value={query}
+        onChange={setQuery}
+        placeholder={t('Search sessions by what was said')}
+        className="mb-4"
+      />
+      {error && (
+        <ErrorLine
+          message={tf('Could not read the sessions: {}', error)}
+          onRetry={() => setAttempt((n) => n + 1)}
+          className="mb-3"
+        />
+      )}
       {!shown && !error && <Loading rows={6} />}
       {shown && shown.length === 0 && (
-        <Empty icon={<MessageSquare />} title={query.trim() ? tf('No session mentions “{}”', query.trim()) : t('Nothing to import')}>
+        <Empty
+          icon={<MessageSquare />}
+          title={query.trim() ? tf('No session mentions “{}”', query.trim()) : t('Nothing to import')}
+        >
           {query.trim() ? null : t('Every Claude Code and Codex session on this computer is in Aries already.')}
         </Empty>
       )}
       {shown && shown.length > 0 && (
         <>
-          <div className="sticky top-0 z-10 mb-2 flex h-10 items-center gap-3 bg-background px-3" data-testid="import-bar">
+          <div
+            className="sticky top-0 z-10 mb-2 flex h-10 items-center gap-3 bg-background px-3"
+            data-testid="import-bar"
+          >
             <Tick on={state(all)} onChange={(on) => tick(all, on)} label={t('Select all')} disabled={!all.length} />
             <span className="text-[12.5px] text-muted-foreground">
-              {chosen.length ? plural(chosen.length, '1 session selected', '{} sessions selected') : plural(shown.length, '1 session', '{} sessions')}
+              {chosen.length
+                ? plural(chosen.length, '1 session selected', '{} sessions selected')
+                : plural(shown.length, '1 session', '{} sessions')}
             </span>
             <div className="flex-1" />
             {chosen.length > 0 && !progress && (
@@ -193,7 +219,11 @@ function SessionsTab() {
               onClick={() => void importSessions(chosen).then(() => setPicked(new Set()))}
             >
               {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
-              {progress ? tf('Importing {} of {}…', progress.done, progress.total) : chosen.length ? plural(chosen.length, 'Import 1 session', 'Import {} sessions') : t('Import')}
+              {progress
+                ? tf('Importing {} of {}…', progress.done, progress.total)
+                : chosen.length
+                  ? plural(chosen.length, 'Import 1 session', 'Import {} sessions')
+                  : t('Import')}
             </Button>
           </div>
           <div className="overflow-hidden rounded-xl border bg-card">
@@ -202,26 +232,43 @@ function SessionsTab() {
               return (
                 <div key={g.cwd || 'none'} className="border-t first:border-t-0" data-testid="import-folder">
                   <div className="flex h-9 items-center gap-3 bg-muted/40 px-3 text-[12px] font-medium text-muted-foreground">
-                    <Tick on={state(handles)} onChange={(on) => tick(handles, on)} label={tf('Select every session in {}', folderName(g.cwd) || t('No folder'))} disabled={!handles.length} />
+                    <Tick
+                      on={state(handles)}
+                      onChange={(on) => tick(handles, on)}
+                      label={tf('Select every session in {}', folderName(g.cwd) || t('No folder'))}
+                      disabled={!handles.length}
+                    />
                     <Folder className="size-3.5 shrink-0" />
                     <span className="min-w-0 truncate" title={g.cwd}>
                       {g.cwd ? tildify(g.cwd) : t('No folder')}
                     </span>
-                    <span className="shrink-0 font-normal">· {plural(g.sessions.length, '1 session', '{} sessions')}</span>
+                    <span className="shrink-0 font-normal">
+                      · {plural(g.sessions.length, '1 session', '{} sessions')}
+                    </span>
                   </div>
                   {g.sessions.map((s) => (
                     <div
                       key={s.handle}
-                      className={cn('group flex h-12 items-center gap-3 border-t px-3 hover:bg-accent/40', picked.has(s.handle) && 'bg-accent/30')}
+                      className={cn(
+                        'group flex h-12 items-center gap-3 border-t px-3 hover:bg-accent/40',
+                        picked.has(s.handle) && 'bg-accent/30',
+                      )}
                       onClick={(e) => s.cwd && tickOne(s.handle, !picked.has(s.handle), e.shiftKey)}
                     >
-                      <Tick on={picked.has(s.handle)} onChange={(on, range) => tickOne(s.handle, on, range)} label={s.title} disabled={!s.cwd} />
+                      <Tick
+                        on={picked.has(s.handle)}
+                        onChange={(on, range) => tickOne(s.handle, on, range)}
+                        label={s.title}
+                        disabled={!s.cwd}
+                      />
                       <ProviderMark provider={s.provider} />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-[13px]">{s.title}</div>
                         <div className="truncate text-[11.5px] text-muted-foreground">{s.providerLabel}</div>
                       </div>
-                      <span className="shrink-0 text-[11.5px] text-muted-foreground group-hover:hidden">{ago(s.lastActivity)}</span>
+                      <span className="shrink-0 text-[11.5px] text-muted-foreground group-hover:hidden">
+                        {ago(s.lastActivity)}
+                      </span>
                       <Button
                         size="sm"
                         variant="outline"
@@ -277,7 +324,10 @@ function ProjectsTab() {
   useEffect(scan, [])
 
   const knownPaths = useMemo(() => Object.values(known).map((p) => p.rootPath), [known])
-  const selected = useMemo(() => picked ?? (found ? importDefaults(found, knownPaths) : new Set<string>()), [picked, found, knownPaths])
+  const selected = useMemo(
+    () => picked ?? (found ? importDefaults(found, knownPaths) : new Set<string>()),
+    [picked, found, knownPaths],
+  )
   const chosen = found?.filter((p) => selected.has(p.path)) ?? []
   const sessions = chosen.flatMap((p) => p.sessions)
   const toggle = (paths: string[], on: boolean) => {
@@ -302,7 +352,10 @@ function ProjectsTab() {
     )
   if (found.length === 0)
     return (
-      <Empty icon={<FolderGit2 />} title={t('Nothing to import: every conversation of Claude Code and Codex here is in Aries')} />
+      <Empty
+        icon={<FolderGit2 />}
+        title={t('Nothing to import: every conversation of Claude Code and Codex here is in Aries')}
+      />
     )
 
   const allOn = found.every((p) => selected.has(p.path))
@@ -310,13 +363,35 @@ function ProjectsTab() {
     <>
       <div className="mb-2 flex items-center gap-3 px-1">
         <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
-          <Tick on={allOn} onChange={(on) => toggle(found.map((p) => p.path), on)} />
-          {plural(found.length, '1 folder', '{} folders')} · {plural(found.reduce((n, p) => n + p.sessions.length, 0), '1 conversation', '{} conversations')}
+          <Tick
+            on={allOn}
+            onChange={(on) =>
+              toggle(
+                found.map((p) => p.path),
+                on,
+              )
+            }
+          />
+          {plural(found.length, '1 folder', '{} folders')} ·{' '}
+          {plural(
+            found.reduce((n, p) => n + p.sessions.length, 0),
+            '1 conversation',
+            '{} conversations',
+          )}
         </label>
         <div className="flex-1" />
-        <Button variant="ghost" size="sm" disabled={!sessions.length || !!progress} onClick={() => void importSessions(sessions)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={!sessions.length || !!progress}
+          onClick={() => void importSessions(sessions)}
+        >
           {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
-          {progress ? tf('Importing {} of {}…', progress.done, progress.total) : chosen.length ? tf('Import {} projects', chosen.length) : t('Import')}
+          {progress
+            ? tf('Importing {} of {}…', progress.done, progress.total)
+            : chosen.length
+              ? tf('Import {} projects', chosen.length)
+              : t('Import')}
         </Button>
       </div>
       <div className="overflow-hidden rounded-xl border bg-card">
@@ -327,7 +402,10 @@ function ProjectsTab() {
               <span className="truncate">{g.label}</span>
             </div>
             {g.items.map((p) => (
-              <label key={p.path} className="flex min-h-11 cursor-default items-center gap-3 border-t px-3 py-2 hover:bg-accent/40">
+              <label
+                key={p.path}
+                className="flex min-h-11 cursor-default items-center gap-3 border-t px-3 py-2 hover:bg-accent/40"
+              >
                 <Tick on={selected.has(p.path)} onChange={(on) => toggle([p.path], on)} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 text-[13px]">
@@ -392,7 +470,9 @@ function ImportPage({ params }: { params?: Record<string, string> }) {
     <Page
       onBack={goBack}
       title={t('Import')}
-      about={t("Claude Code and Codex sessions on this computer that are not in Aries yet. Each comes in as a conversation, in its folder's project.")}
+      about={t(
+        "Claude Code and Codex sessions on this computer that are not in Aries yet. Each comes in as a conversation, in its folder's project.",
+      )}
       actions={
         <Segmented
           value={tab}
@@ -421,6 +501,18 @@ export function ImportLink() {
 
 registerPage({ id: 'import', label: 'Import', icon: <Download />, component: ImportPage })
 registerCommands([
-  { id: 'page.import', label: 'Import sessions', group: 'Go to', keywords: ['claude', 'codex', 'resume'], run: () => showPage('import') },
-  { id: 'page.import-projects', label: 'Import projects', group: 'Actions', keywords: ['claude', 'codex', 'resume'], run: openImportProjects },
+  {
+    id: 'page.import',
+    label: 'Import sessions',
+    group: 'Go to',
+    keywords: ['claude', 'codex', 'resume'],
+    run: () => showPage('import'),
+  },
+  {
+    id: 'page.import-projects',
+    label: 'Import projects',
+    group: 'Actions',
+    keywords: ['claude', 'codex', 'resume'],
+    run: openImportProjects,
+  },
 ])

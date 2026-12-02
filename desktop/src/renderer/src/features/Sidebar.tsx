@@ -48,7 +48,12 @@ import {
   useSensors,
 } from '@dnd-kit/core'
 import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifiers'
-import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -145,7 +150,13 @@ export function currentSidebarEntries(): SidebarEntry[] {
   const { projects, workspaces, agents, view, providers } = useApp.getState()
   const { projectOrder, collapsed, organize } = useLayout.getState()
   return organizedEntries(
-    { projects, workspaces, agents, order: projectOrder, open: view.kind === 'workspace' ? view.workspaceId : undefined },
+    {
+      projects,
+      workspaces,
+      agents,
+      order: projectOrder,
+      open: view.kind === 'workspace' ? view.workspaceId : undefined,
+    },
     collapsed,
     organize,
     (id) => providers.find((p) => p.id === id)?.label ?? id,
@@ -211,7 +222,19 @@ export function Sidebar() {
   )
 }
 
-function NavItem({ icon, label, active, onClick, hint }: { icon: ReactNode; label: string; active?: boolean; onClick: () => void; hint?: string }) {
+function NavItem({
+  icon,
+  label,
+  active,
+  onClick,
+  hint,
+}: {
+  icon: ReactNode
+  label: string
+  active?: boolean
+  onClick: () => void
+  hint?: string
+}) {
   return (
     <button
       type="button"
@@ -230,7 +253,17 @@ function NavItem({ icon, label, active, onClick, hint }: { icon: ReactNode; labe
 }
 
 /** A row's small button: 24 pt, its icon 14. */
-function RowButton({ icon, label, onClick, className }: { icon: ReactNode; label: string; onClick: () => void; className?: string }) {
+function RowButton({
+  icon,
+  label,
+  onClick,
+  className,
+}: {
+  icon: ReactNode
+  label: string
+  onClick: () => void
+  className?: string
+}) {
   return (
     <button
       type="button"
@@ -289,7 +322,12 @@ function ConnMark() {
       {conn.status === 'connecting' ? (
         <Spinner className="size-3.5" />
       ) : (
-        <span className={cn('size-[7px] rounded-full', conn.status === 'open' ? 'bg-[var(--dot-success)]' : 'bg-[var(--dot-danger)]')} />
+        <span
+          className={cn(
+            'size-[7px] rounded-full',
+            conn.status === 'open' ? 'bg-[var(--dot-success)]' : 'bg-[var(--dot-danger)]',
+          )}
+        />
       )}
     </span>
   )
@@ -341,21 +379,43 @@ function HostLine() {
             onSelect={() => void window.aries.hosts?.switchTo(null)}
           />
           {otherSpaces.map((s) => (
-            <MenuRow key={s.id} icon={<Folder />} label={s.name} checked={s.current} onSelect={() => void window.aries.hosts.switchTo(s.id)} />
+            <MenuRow
+              key={s.id}
+              icon={<Folder />}
+              label={s.name}
+              checked={s.current}
+              onSelect={() => void window.aries.hosts.switchTo(s.id)}
+            />
           ))}
-          <MenuRow icon={<FolderPlus />} label={t('New space…')} onSelect={() => openFrameDialog({ kind: 'new-space' })} />
+          <MenuRow
+            icon={<FolderPlus />}
+            label={t('New space…')}
+            onSelect={() => openFrameDialog({ kind: 'new-space' })}
+          />
           {!!hosts?.hosts.length && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{t('Other computers')}</DropdownMenuLabel>
+              <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">
+                {t('Other computers')}
+              </DropdownMenuLabel>
               {hosts.hosts.map((h) => (
-                <MenuRow key={h.id} icon={<Server />} label={h.name} checked={h.current} onSelect={() => void window.aries.hosts.switchTo(h.id)} />
+                <MenuRow
+                  key={h.id}
+                  icon={<Server />}
+                  label={h.name}
+                  checked={h.current}
+                  onSelect={() => void window.aries.hosts.switchTo(h.id)}
+                />
               ))}
             </>
           )}
           <DropdownMenuSeparator />
           <MenuRow icon={<Plus />} label={t('Add host…')} onSelect={() => openFrameDialog({ kind: 'add-host' })} />
-          <MenuRow icon={<Link2 />} label={t('Pair a device…')} onSelect={() => showPage('settings', { tab: 'connections', pair: String(Date.now()) })} />
+          <MenuRow
+            icon={<Link2 />}
+            label={t('Pair a device…')}
+            onSelect={() => showPage('settings', { tab: 'connections', pair: String(Date.now()) })}
+          />
           {current?.id && (
             <>
               <MenuRow
@@ -363,7 +423,12 @@ function HostLine() {
                 label={t('Rename this host…')}
                 onSelect={() => openFrameDialog({ kind: 'rename-host', id: current.id!, name: current.name })}
               />
-              <MenuRow icon={<Trash2 />} danger label={t('Remove this host')} onSelect={() => void window.aries.hosts.remove(current.id!)} />
+              <MenuRow
+                icon={<Trash2 />}
+                danger
+                label={t('Remove this host')}
+                onSelect={() => void window.aries.hosts.remove(current.id!)}
+              />
             </>
           )}
         </DropdownMenuContent>
@@ -375,7 +440,11 @@ function HostLine() {
 // ---------------------------------------------------------------------------
 // Projects
 
-const MODE_TITLE: Record<SidebarMode, string> = { project: 'Projects', agent: 'Conversations by agent', list: 'Recents' }
+const MODE_TITLE: Record<SidebarMode, string> = {
+  project: 'Projects',
+  agent: 'Conversations by agent',
+  list: 'Recents',
+}
 
 /**
  * The heading over the lists: what they are grouped by, the menu that
@@ -388,8 +457,15 @@ function ProjectsHeading({ always = false }: { always?: boolean }) {
   const bare = organize.mode === 'project'
   if (bare && !always) return null
   return (
-    <div className={cn('mx-2 mb-0.5 flex shrink-0 items-center gap-0 pr-1 pl-2', bare ? 'h-6' : 'h-8')} data-testid="projects-heading">
-      {bare ? <span className="flex-1" /> : <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>}
+    <div
+      className={cn('mx-2 mb-0.5 flex shrink-0 items-center gap-0 pr-1 pl-2', bare ? 'h-6' : 'h-8')}
+      data-testid="projects-heading"
+    >
+      {bare ? (
+        <span className="flex-1" />
+      ) : (
+        <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
+      )}
       <OrganizeMenu organize={organize} />
       {/* As Claude's: the new conversation page, where a project is picked or a folder added. */}
       {bare && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
@@ -466,7 +542,10 @@ function ProjectList() {
   // By project, what the agent filter takes away is not in its project.
   const lists = useMemo(() => projectLists(all, organize), [all, organize])
   const groups = useMemo(() => groupsOf(lists), [lists])
-  const rest = useMemo(() => (organize.mode === 'project' ? [] : conversationGroups(all, organize, label)), [all, organize, label])
+  const rest = useMemo(
+    () => (organize.mode === 'project' ? [] : conversationGroups(all, organize, label)),
+    [all, organize, label],
+  )
   const held = useCommandHeld()
   const numbers = useSettings((s) => s.numberShortcuts)
   const badges = useMemo(() => {
@@ -481,7 +560,10 @@ function ProjectList() {
   // A project's new conversation unfolds it.
   useEffect(() => onNewChat((projectId) => expand(projectId)), [])
 
-  const nothing = organize.mode === 'project' ? groups.length === 0 : rest.every((g) => g.agents.length === 0) && pinnedConversations(all, organize).length === 0
+  const nothing =
+    organize.mode === 'project'
+      ? groups.length === 0
+      : rest.every((g) => g.agents.length === 0) && pinnedConversations(all, organize).length === 0
   if (nothing) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -495,31 +577,47 @@ function ProjectList() {
   const order = projects.map((p) => p.project!.id)
   const pinnedByConversation = organize.mode === 'project' ? [] : pinnedConversations(all, organize)
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="project-list" data-organize={organize.mode}>
-      {organize.mode === 'project' && pinned && <PinnedGroup group={pinned} folded={collapsed.includes('pinned')} badges={badges} agents={lists.agents} />}
+    <div
+      className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2"
+      data-testid="project-list"
+      data-organize={organize.mode}
+    >
+      {organize.mode === 'project' && pinned && (
+        <PinnedGroup group={pinned} folded={collapsed.includes('pinned')} badges={badges} agents={lists.agents} />
+      )}
       {organize.mode !== 'project' && pinnedByConversation.length > 0 && (
-        <ConversationSection group={{ key: 'pinned', title: 'Pinned', agents: pinnedByConversation }} folded={collapsed.includes('pinned')} badges={badges} />
+        <ConversationSection
+          group={{ key: 'pinned', title: 'Pinned', agents: pinnedByConversation }}
+          folded={collapsed.includes('pinned')}
+          badges={badges}
+        />
       )}
       <ProjectsHeading />
-      {organize.mode === 'project'
-        ? (
-            <SortableProjects order={order}>
-              {projects.map((g) => (
-                <ProjectGroup key={g.project!.id} group={g} folded={collapsed.includes(g.project!.id)} badges={badges} agents={lists.agents} />
+      {organize.mode === 'project' ? (
+        <SortableProjects order={order}>
+          {projects.map((g) => (
+            <ProjectGroup
+              key={g.project!.id}
+              group={g}
+              folded={collapsed.includes(g.project!.id)}
+              badges={badges}
+              agents={lists.agents}
+            />
+          ))}
+        </SortableProjects>
+      ) : (
+        rest.map((g) =>
+          organize.mode === 'list' ? (
+            <div key={g.key} data-testid="conversation-list">
+              {g.agents.map((a) => (
+                <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
               ))}
-            </SortableProjects>
-          )
-        : rest.map((g) =>
-            organize.mode === 'list' ? (
-              <div key={g.key} data-testid="conversation-list">
-                {g.agents.map((a) => (
-                  <ConversationRow key={a.id} agent={a} badge={badges.get(`a:${a.id}`)} />
-                ))}
-              </div>
-            ) : (
-              <ConversationSection key={g.key} group={g} folded={collapsed.includes(g.key)} badges={badges} />
-            ),
-          )}
+            </div>
+          ) : (
+            <ConversationSection key={g.key} group={g} folded={collapsed.includes(g.key)} badges={badges} />
+          ),
+        )
+      )}
     </div>
   )
 }
@@ -538,11 +636,15 @@ function SectionHeading({ title, folded, onToggle }: { title: string; folded: bo
       onClick={onToggle}
       className="group/heading mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
-      <span className="truncate text-[12px] font-medium text-muted-foreground transition-colors group-hover/heading:text-foreground">{title}</span>
+      <span className="truncate text-[12px] font-medium text-muted-foreground transition-colors group-hover/heading:text-foreground">
+        {title}
+      </span>
       <ChevronDown
         className={cn(
           'size-[13px] shrink-0 text-muted-foreground transition-[opacity,transform]',
-          folded ? '-rotate-90 opacity-100' : 'opacity-0 group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100',
+          folded
+            ? '-rotate-90 opacity-100'
+            : 'opacity-0 group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100',
         )}
       />
     </button>
@@ -565,7 +667,17 @@ function ConversationSection({ group, folded, badges }: { group: ConversationGro
   )
 }
 
-function PinnedGroup({ group, folded, badges, agents }: { group: Group; folded: boolean; badges: Badges; agents: Record<string, Agent> }) {
+function PinnedGroup({
+  group,
+  folded,
+  badges,
+  agents,
+}: {
+  group: Group
+  folded: boolean
+  badges: Badges
+  agents: Record<string, Agent>
+}) {
   return (
     <div className="mb-3">
       <SectionHeading title={t('Pinned')} folded={folded} onToggle={() => toggleCollapsed('pinned')} />
@@ -598,7 +710,12 @@ function SortableProjects({ order, children }: { order: string[]; children: Reac
     moveProject(order, String(active.id), order.indexOf(String(over.id)))
   }
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis, restrictToParentElement]} onDragEnd={onDragEnd}>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+      onDragEnd={onDragEnd}
+    >
       <SortableContext items={order} strategy={verticalListSortingStrategy}>
         <div>{children}</div>
       </SortableContext>
@@ -606,16 +723,33 @@ function SortableProjects({ order, children }: { order: string[]; children: Reac
   )
 }
 
-function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded: boolean; badges: Badges; agents: Record<string, Agent> }) {
+function ProjectGroup({
+  group,
+  folded,
+  badges,
+  agents,
+}: {
+  group: Group
+  folded: boolean
+  badges: Badges
+  agents: Record<string, Agent>
+}) {
   const project = group.project!
   const organize = useLayout((l) => l.organize)
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: project.id })
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id: project.id,
+  })
 
   return (
     <div
       data-project={project.id}
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition, position: 'relative', zIndex: isDragging ? 10 : undefined }}
+      style={{
+        transform: CSS.Translate.toString(transform),
+        transition,
+        position: 'relative',
+        zIndex: isDragging ? 10 : undefined,
+      }}
     >
       <div
         data-project-row={project.id}
@@ -636,7 +770,9 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
           className="flex h-8 min-w-0 flex-1 items-center gap-1.5 outline-none"
           title={project.rootPath}
         >
-          <ChevronDown className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')} />
+          <ChevronDown
+            className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')}
+          />
           <Folder className="size-[15px] shrink-0 text-muted-foreground/70" />
           <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-muted-foreground group-hover:text-foreground">
             {project.name}
@@ -647,7 +783,11 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
           className="flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100"
         >
           <OrganizeMenu organize={organize} />
-          <RowButton icon={<Plus />} label={t('New workspace in project')} onClick={() => project.rootPath && newChatIn(project.id)} />
+          <RowButton
+            icon={<Plus />}
+            label={t('New workspace in project')}
+            onClick={() => project.rootPath && newChatIn(project.id)}
+          />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -659,14 +799,23 @@ function ProjectGroup({ group, folded, badges, agents }: { group: Group; folded:
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <MenuRow icon={<Settings2 />} label={t('Project settings')} onSelect={() => openProjectSettings(project)} />
+              <MenuRow
+                icon={<Settings2 />}
+                label={t('Project settings')}
+                onSelect={() => openProjectSettings(project)}
+              />
               <MenuRow
                 icon={<Pencil />}
                 label={t('Rename')}
                 onSelect={() => openFrameDialog({ kind: 'rename-project', id: project.id, name: project.name })}
               />
               <DropdownMenuSeparator />
-              <MenuRow icon={<Trash2 />} danger label={t('Remove from Aries')} onSelect={() => removeProject(project.id)} />
+              <MenuRow
+                icon={<Trash2 />}
+                danger
+                label={t('Remove from Aries')}
+                onSelect={() => removeProject(project.id)}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -688,7 +837,10 @@ function DraftRow({ project }: { project: Project }) {
   const here = useApp((s) => s.view.kind === 'new' && !!s.view.scoped && s.view.projectId === project.id)
   if (!here) return null
   return (
-    <div className="mx-2 mb-0.5 flex h-8 items-center gap-2 rounded-lg bg-sidebar-accent pr-[8.5px] pl-2" data-testid="draft-row">
+    <div
+      className="mx-2 mb-0.5 flex h-8 items-center gap-2 rounded-lg bg-sidebar-accent pr-[8.5px] pl-2"
+      data-testid="draft-row"
+    >
       <span className="min-w-0 flex-1 truncate text-[14px]">{t('New conversation')}</span>
       <span className="flex w-[15px] items-center justify-center">
         <SquarePen className="size-[13px] text-muted-foreground" />
@@ -698,7 +850,15 @@ function DraftRow({ project }: { project: Project }) {
 }
 
 /** A workspace: its conversations each a row when it has several, else its own row; nothing for a project's bare folder. */
-function WorkspaceEntry({ workspace, badges, agents }: { workspace: Workspace; badges: Badges; agents: Record<string, Agent> }) {
+function WorkspaceEntry({
+  workspace,
+  badges,
+  agents,
+}: {
+  workspace: Workspace
+  badges: Badges
+  agents: Record<string, Agent>
+}) {
   const open = useApp((s) => (s.view.kind === 'workspace' ? s.view.workspaceId : undefined))
   const [limit, setLimit] = useState(CONVERSATIONS_SHOWN)
   const entry = workspaceEntry(workspace, agents, open)
@@ -768,7 +928,14 @@ function Row({
       data-selected={selected || undefined}
     >
       <div className="group flex items-center rounded-lg pr-1 transition-colors hover:bg-sidebar-accent/60">
-        <button type="button" onClick={onOpen} className={cn('flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left', status === 'idle' && !badge && 'pr-1')}>
+        <button
+          type="button"
+          onClick={onOpen}
+          className={cn(
+            'flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left',
+            status === 'idle' && !badge && 'pr-1',
+          )}
+        >
           <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{title}</span>
           {extra}
           <NumberBadge n={badge} />
@@ -813,10 +980,22 @@ function Row({
   )
 }
 
-function PinActions({ pinned, onPin, onArchive }: { pinned: boolean; onPin: (pinned: boolean) => void; onArchive: () => void }) {
+function PinActions({
+  pinned,
+  onPin,
+  onArchive,
+}: {
+  pinned: boolean
+  onPin: (pinned: boolean) => void
+  onArchive: () => void
+}) {
   return (
     <>
-      <RowButton icon={pinned ? <PinOff /> : <Pin />} label={pinned ? t('Unpin') : t('Pin')} onClick={() => onPin(!pinned)} />
+      <RowButton
+        icon={pinned ? <PinOff /> : <Pin />}
+        label={pinned ? t('Unpin') : t('Pin')}
+        onClick={() => onPin(!pinned)}
+      />
       <RowButton icon={<Archive />} label={t('Archive')} onClick={onArchive} />
     </>
   )
@@ -832,7 +1011,9 @@ function pinRow(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean):
 /** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
 function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?: Workspace; badge?: number }) {
   const pinned = rowPinned({ agent, workspace })
-  const selected = useApp((s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId)
+  const selected = useApp(
+    (s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId,
+  )
   const title = conversationTitle(agent)
   return (
     <Row
@@ -842,11 +1023,25 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
       title={title}
       status={rowStatus(agent)}
       badge={badge}
-      actions={<PinActions pinned={pinned} onPin={(p) => pinRow({ agent, workspace }, p)} onArchive={() => archiveAgent(agent.id)} />}
+      actions={
+        <PinActions
+          pinned={pinned}
+          onPin={(p) => pinRow({ agent, workspace }, p)}
+          onArchive={() => archiveAgent(agent.id)}
+        />
+      }
       menu={
         <>
-          <MenuRow icon={<Pencil />} label={t('Rename')} onSelect={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })} />
-          <MenuRow icon={pinned ? <PinOff /> : <Pin />} label={pinned ? t('Unpin') : t('Pin')} onSelect={() => pinRow({ agent, workspace }, !pinned)} />
+          <MenuRow
+            icon={<Pencil />}
+            label={t('Rename')}
+            onSelect={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })}
+          />
+          <MenuRow
+            icon={pinned ? <PinOff /> : <Pin />}
+            label={pinned ? t('Unpin') : t('Pin')}
+            onSelect={() => pinRow({ agent, workspace }, !pinned)}
+          />
           <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
         </>
       }
@@ -875,7 +1070,12 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
         !!w.labels?.length && (
           <span className="flex gap-[3px]">
             {w.labels.map((l) => (
-              <span key={l} title={l} className="size-1.5 rounded-full" style={{ background: labelTone(colors[l] ?? 'violet') }} />
+              <span
+                key={l}
+                title={l}
+                className="size-1.5 rounded-full"
+                style={{ background: labelTone(colors[l] ?? 'violet') }}
+              />
             ))}
           </span>
         )
@@ -883,9 +1083,17 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
       actions={<PinActions pinned={pinned} onPin={(p) => pinRow(row, p)} onArchive={archive} />}
       menu={
         <>
-          <MenuRow icon={pinned ? <PinOff /> : <Pin />} label={pinned ? t('Unpin') : t('Pin')} onSelect={() => pinRow(row, !pinned)} />
+          <MenuRow
+            icon={pinned ? <PinOff /> : <Pin />}
+            label={pinned ? t('Unpin') : t('Pin')}
+            onSelect={() => pinRow(row, !pinned)}
+          />
           <MenuRow icon={<CircleDot />} label={t('Mark as unread')} onSelect={() => markUnread(w.id)} />
-          <MenuRow icon={<Layers />} label={t('Labels…')} onSelect={() => openFrameDialog({ kind: 'labels', workspaceId: w.id })} />
+          <MenuRow
+            icon={<Layers />}
+            label={t('Labels…')}
+            onSelect={() => openFrameDialog({ kind: 'labels', workspaceId: w.id })}
+          />
           <MenuRow
             icon={<RotateCw />}
             label={t('Recover files')}
@@ -939,7 +1147,19 @@ function ServiceStatus() {
 // ---------------------------------------------------------------------------
 // The foot
 
-function FootButton({ icon, label, tip, on, onClick }: { icon: ReactNode; label: string; tip: string; on?: boolean; onClick: () => void }) {
+function FootButton({
+  icon,
+  label,
+  tip,
+  on,
+  onClick,
+}: {
+  icon: ReactNode
+  label: string
+  tip: string
+  on?: boolean
+  onClick: () => void
+}) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -973,10 +1193,31 @@ function Footer() {
       ? () => showPage('plugins', { kind: 'integration' })
       : undefined
   return (
-    <div className="mx-2 flex shrink-0 items-center gap-0.5 border-t border-sidebar-border/60 py-2" data-testid="sidebar-footer">
-      <FootButton icon={<Settings />} label={t('Settings')} tip={t('Settings  ⌘,')} on={page === 'settings'} onClick={() => showPage('settings')} />
-      <FootButton icon={<Activity />} label={t('Usage')} tip={t('Usage')} on={page === 'usage'} onClick={() => showPage('usage')} />
-      <FootButton icon={<History />} label={t('History')} tip={t('History')} on={page === 'history'} onClick={() => showPage('history')} />
+    <div
+      className="mx-2 flex shrink-0 items-center gap-0.5 border-t border-sidebar-border/60 py-2"
+      data-testid="sidebar-footer"
+    >
+      <FootButton
+        icon={<Settings />}
+        label={t('Settings')}
+        tip={t('Settings  ⌘,')}
+        on={page === 'settings'}
+        onClick={() => showPage('settings')}
+      />
+      <FootButton
+        icon={<Activity />}
+        label={t('Usage')}
+        tip={t('Usage')}
+        on={page === 'usage'}
+        onClick={() => showPage('usage')}
+      />
+      <FootButton
+        icon={<History />}
+        label={t('History')}
+        tip={t('History')}
+        on={page === 'history'}
+        onClick={() => showPage('history')}
+      />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button

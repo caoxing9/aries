@@ -11,7 +11,26 @@
 // handed on, and picking some of a parameter's choices (exported for the
 // automation editor too).
 
-import { CalendarClock, Check, ChevronRight, Copy, Download, File, Layers, ListFilter, Plus, RotateCw, Server, Settings, Sparkles, Trash2, Upload, Workflow, X, Zap } from 'lucide-react'
+import {
+  CalendarClock,
+  Check,
+  ChevronRight,
+  Copy,
+  Download,
+  File,
+  Layers,
+  ListFilter,
+  Plus,
+  RotateCw,
+  Server,
+  Settings,
+  Sparkles,
+  Trash2,
+  Upload,
+  Workflow,
+  X,
+  Zap,
+} from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
@@ -20,7 +39,17 @@ import { t, tf } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, onConnected, showPage, useApp } from '@/store/app'
-import { awayOf, type HandedFile, handedFileOf, type Plugin, type PluginChoice, type PluginParam, pluginNeeds, pluginOf, pluginStanding } from './records'
+import {
+  awayOf,
+  type HandedFile,
+  handedFileOf,
+  type Plugin,
+  type PluginChoice,
+  type PluginParam,
+  pluginNeeds,
+  pluginOf,
+  pluginStanding,
+} from './records'
 import { Input, Spinner, Switch } from '@/components/blocks'
 import { SectionCard, TitledPage, SectionLabel, type Tone, ToneBadge, toneText } from './frame'
 
@@ -41,7 +70,14 @@ interface PluginsState {
   working: Record<string, boolean>
 }
 
-export const usePlugins = create<PluginsState>(() => ({ list: null, away: [], busy: {}, setupFailed: {}, open: {}, working: {} }))
+export const usePlugins = create<PluginsState>(() => ({
+  list: null,
+  away: [],
+  busy: {},
+  setupFailed: {},
+  open: {},
+  working: {},
+}))
 
 /** The automation a file someone handed on came with: the automations page opens it, filled in, for its project to be picked. */
 export const useHandedAutomation = create<{ automation: Json | null }>(() => ({ automation: null }))
@@ -57,10 +93,16 @@ const useTakeIn = create<{ file: HandedFile | null }>(() => ({ file: null }))
 /** Every answer about plugins says which are installed now, and may carry a file made, a file read or a file installed. */
 function take(payload: Json): void {
   if (Array.isArray(payload.plugins)) {
-    usePlugins.setState({ list: payload.plugins.map(pluginOf).filter((p): p is Plugin => !!p), away: awayOf(payload), error: undefined })
+    usePlugins.setState({
+      list: payload.plugins.map(pluginOf).filter((p): p is Plugin => !!p),
+      away: awayOf(payload),
+      error: undefined,
+    })
   }
   if (typeof payload.config === 'string') {
-    void navigator.clipboard.writeText(payload.config).then(() => notify(t('Copied. Whoever gets it pastes it under Integrations; it has the secrets in it')))
+    void navigator.clipboard
+      .writeText(payload.config)
+      .then(() => notify(t('Copied. Whoever gets it pastes it under Integrations; it has the secrets in it')))
   }
   if (typeof payload.fileName === 'string' && typeof payload.archive === 'string') {
     const name = payload.fileName
@@ -123,10 +165,12 @@ export async function loadPlugins(): Promise<void> {
 
 onConnected(() => {
   const view = useApp.getState().view
-  if (usePlugins.getState().list || (view.kind === 'page' && (view.page === 'plugins' || view.page === 'integrations'))) void loadPlugins()
+  if (usePlugins.getState().list || (view.kind === 'page' && (view.page === 'plugins' || view.page === 'integrations')))
+    void loadPlugins()
 })
 
-const setParams = (id: string, values: Record<string, string>) => ask('plugin/set', { pluginId: id, values }, t("Could not save the plugin's settings"))
+const setParams = (id: string, values: Record<string, string>) =>
+  ask('plugin/set', { pluginId: id, values }, t("Could not save the plugin's settings"))
 
 /** Runs the plugin's setup on the host: its browser opens there. */
 async function setUp(id: string): Promise<void> {
@@ -190,7 +234,11 @@ function Mark({ plugin }: { plugin: Plugin }) {
         {plugin.name.charAt(0).toUpperCase()}
       </span>
     )
-  return <span className={cn(tile, 'bg-primary/10 text-primary')}>{plugin.kind === 'plugin' ? <Layers className="size-[18px]" /> : <Zap className="size-[18px]" />}</span>
+  return (
+    <span className={cn(tile, 'bg-primary/10 text-primary')}>
+      {plugin.kind === 'plugin' ? <Layers className="size-[18px]" /> : <Zap className="size-[18px]" />}
+    </span>
+  )
 }
 
 const truthy = (v: string) => ['yes', 'true', '1', 'on'].includes(v)
@@ -247,7 +295,11 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
                 <div className="text-[12px]">{p.label}</div>
                 {hint}
               </div>
-              <Switch checked={truthy(p.value)} onCheckedChange={(on) => void setParams(plugin.id, { [p.name]: on ? 'yes' : 'no' })} aria-label={p.label} />
+              <Switch
+                checked={truthy(p.value)}
+                onCheckedChange={(on) => void setParams(plugin.id, { [p.name]: on ? 'yes' : 'no' })}
+                aria-label={p.label}
+              />
             </div>
           )
         if (p.kind === 'multi') {
@@ -258,9 +310,17 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
               {hint}
               <div className="flex flex-wrap items-center gap-2">
                 {picked.map((one) => (
-                  <Chip key={one} value={one} onRemove={() => void setParams(plugin.id, { [p.name]: picked.filter((x) => x !== one).join(',') })} />
+                  <Chip
+                    key={one}
+                    value={one}
+                    onRemove={() => void setParams(plugin.id, { [p.name]: picked.filter((x) => x !== one).join(',') })}
+                  />
                 ))}
-                {picked.length === 0 && <span className="text-[12px] text-muted-foreground">{p.optional ? t('Any') : t('None picked yet')}</span>}
+                {picked.length === 0 && (
+                  <span className="text-[12px] text-muted-foreground">
+                    {p.optional ? t('Any') : t('None picked yet')}
+                  </span>
+                )}
                 <Button size="sm" variant="outline" onClick={() => setChoosing(p)}>
                   <ListFilter />
                   {t('Choose…')}
@@ -269,7 +329,12 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
             </div>
           )
         }
-        const placeholder = p.secret && p.filled ? t('Filled in. Type a new one to replace it') : p.optional ? t('Optional') : t('Not filled in yet')
+        const placeholder =
+          p.secret && p.filled
+            ? t('Filled in. Type a new one to replace it')
+            : p.optional
+              ? t('Optional')
+              : t('Not filled in yet')
         return (
           <label key={p.name} className="flex flex-col gap-1.5">
             <div className="text-[12px]">{p.label}</div>
@@ -305,7 +370,19 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
 }
 
 /** A step of a card: its number (a check once done), what the step is, how it stands, what there is to press. */
-function Step({ number, done, title, status, action }: { number: string; done: boolean; title: string; status: ReactNode; action?: ReactNode }) {
+function Step({
+  number,
+  done,
+  title,
+  status,
+  action,
+}: {
+  number: string
+  done: boolean
+  title: string
+  status: ReactNode
+  action?: ReactNode
+}) {
   return (
     <div className="flex min-h-8 items-center gap-3">
       {done ? (
@@ -313,7 +390,9 @@ function Step({ number, done, title, status, action }: { number: string; done: b
           <Check className="size-3" />
         </span>
       ) : (
-        <span className="flex size-5 items-center justify-center rounded-full bg-foreground/[0.08] text-[11px] font-medium text-muted-foreground">{number}</span>
+        <span className="flex size-5 items-center justify-center rounded-full bg-foreground/[0.08] text-[11px] font-medium text-muted-foreground">
+          {number}
+        </span>
       )}
       <span className="w-[72px] text-[12px] font-medium">{title}</span>
       <div className="min-w-0 flex-1">{status}</div>
@@ -352,20 +431,33 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
             aria-label={t('Update')}
             className="text-muted-foreground"
             disabled={updating}
-            onClick={() => void working(plugin.id, () => ask('plugin/update', { pluginId: plugin.id }, t('Could not update the plugin')))}
+            onClick={() =>
+              void working(plugin.id, () =>
+                ask('plugin/update', { pluginId: plugin.id }, t('Could not update the plugin')),
+              )
+            }
           >
             {updating ? <Spinner className="size-4" /> : <RotateCw />}
           </Button>
         )}
         {/* All of it as a file, to hand on. One a plugin brought goes in that plugin's file. */}
         {!plugin.error && !plugin.from && (
-          <Button variant="ghost" size="icon-sm" title={t('Save as a file to share')} aria-label={t('Save as a file to share')} className="text-muted-foreground" onClick={onHandOn}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t('Save as a file to share')}
+            aria-label={t('Save as a file to share')}
+            className="text-muted-foreground"
+            onClick={onHandOn}
+          >
             <Upload />
           </Button>
         )}
         <Switch
           checked={plugin.enabled}
-          onCheckedChange={(enabled) => void ask('plugin/enable', { pluginId: plugin.id, enabled }, t('Could not turn the integration on or off'))}
+          onCheckedChange={(enabled) =>
+            void ask('plugin/enable', { pluginId: plugin.id, enabled }, t('Could not turn the integration on or off'))
+          }
           aria-label={tf('{} on', plugin.name)}
           title={t('Turned on')}
         />
@@ -383,8 +475,19 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
         )}
       </div>
       {plugin.description && <Small>{plugin.description}</Small>}
-      {plugin.error && <Small tone="danger" className="selectable">{plugin.error}</Small>}
-      {!plugin.error && plugin.from && <Small>{tf('Came with the plugin “{}”: it stays while that does', all.find((p) => p.id === plugin.from)?.name ?? plugin.from)}</Small>}
+      {plugin.error && (
+        <Small tone="danger" className="selectable">
+          {plugin.error}
+        </Small>
+      )}
+      {!plugin.error && plugin.from && (
+        <Small>
+          {tf(
+            'Came with the plugin “{}”: it stays while that does',
+            all.find((p) => p.id === plugin.from)?.name ?? plugin.from,
+          )}
+        </Small>
+      )}
       {!plugin.error && !plugin.enabled && (
         <Small>
           {isPlugin
@@ -422,7 +525,9 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
   const configured = needs.length === 0
   const shownOpen = !configured || open
   const signed = !plugin.setup || !!plugin.account
-  const offered = isPlugin ? plugin.automations.map((a) => a.name).filter(Boolean) : plugin.triggers.map((x) => x.label).filter(Boolean)
+  const offered = isPlugin
+    ? plugin.automations.map((a) => a.name).filter(Boolean)
+    : plugin.triggers.map((x) => x.label).filter(Boolean)
   const steps: ReactNode[] = []
   if (plugin.params.length) {
     steps.push(
@@ -431,10 +536,19 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
         number="1"
         done={configured}
         title={t('Settings')}
-        status={<Small tone={configured ? 'muted' : 'warning'}>{configured ? t('Filled in') : `${t('To fill in: ')}${needs.join(', ')}`}</Small>}
+        status={
+          <Small tone={configured ? 'muted' : 'warning'}>
+            {configured ? t('Filled in') : `${t('To fill in: ')}${needs.join(', ')}`}
+          </Small>
+        }
         action={
           configured && (
-            <Button size="sm" variant="ghost" className="-mr-2.5" onClick={() => usePlugins.setState((s) => ({ open: { ...s.open, [plugin.id]: !open } }))}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="-mr-2.5"
+              onClick={() => usePlugins.setState((s) => ({ open: { ...s.open, [plugin.id]: !open } }))}
+            >
               {open ? t('Close') : t('Change')}
             </Button>
           )
@@ -467,7 +581,12 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
           )
         }
         action={
-          <Button size="sm" variant={signed || !configured ? 'ghost' : 'default'} disabled={!configured || busy} onClick={() => void setUp(plugin.id)}>
+          <Button
+            size="sm"
+            variant={signed || !configured ? 'ghost' : 'default'}
+            disabled={!configured || busy}
+            onClick={() => void setUp(plugin.id)}
+          >
             {plugin.account ? t('Again') : plugin.setupLabel || t('Set up')}
           </Button>
         }
@@ -517,10 +636,23 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
 // The dialogs
 
 /** A dialog: its title over a column as wide as it says. */
-function Sheet({ title, width = 420, onClose, children }: { title: ReactNode; width?: number; onClose: () => void; children: ReactNode }) {
+function Sheet({
+  title,
+  width = 420,
+  onClose,
+  children,
+}: {
+  title: ReactNode
+  width?: number
+  onClose: () => void
+  children: ReactNode
+}) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[90vh] flex-col gap-4 sm:max-w-none" style={{ width: `min(${width + 48}px, calc(100vw - 48px))` }}>
+      <DialogContent
+        className="flex max-h-[90vh] flex-col gap-4 sm:max-w-none"
+        style={{ width: `min(${width + 48}px, calc(100vw - 48px))` }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">{title}</DialogDescription>
@@ -545,7 +677,9 @@ function Actions({ onCancel, children }: { onCancel: () => void; children: React
 function RemoveDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void }) {
   return (
     <Sheet title={plugin.kind === 'plugin' ? t('Remove plugin') : t('Remove integration')} onClose={onClose}>
-      <p className="text-[14px] leading-5 text-muted-foreground">{tf('“{}” goes, and its sign-in and settings with it. To only stop it for now, turn it off', plugin.name)}</p>
+      <p className="text-[14px] leading-5 text-muted-foreground">
+        {tf('“{}” goes, and its sign-in and settings with it. To only stop it for now, turn it off', plugin.name)}
+      </p>
       <Actions onCancel={onClose}>
         <Button
           variant="destructive"
@@ -563,7 +697,19 @@ function RemoveDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
 }
 
 /** A line of a dialog to tick or not: what it is, and a word more. */
-function TickedRow({ on, onPress, label, more, disabled }: { on: boolean; onPress: () => void; label: string; more?: string; disabled?: boolean }) {
+function TickedRow({
+  on,
+  onPress,
+  label,
+  more,
+  disabled,
+}: {
+  on: boolean
+  onPress: () => void
+  label: string
+  more?: string
+  disabled?: boolean
+}) {
   return (
     <button
       type="button"
@@ -573,7 +719,12 @@ function TickedRow({ on, onPress, label, more, disabled }: { on: boolean; onPres
       aria-pressed={on}
       className="flex items-start gap-3 rounded-lg px-2 py-2 text-left hover:bg-accent disabled:opacity-50"
     >
-      <span className={cn('mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border', on ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
+      <span
+        className={cn(
+          'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border',
+          on ? 'border-primary bg-primary text-primary-foreground' : 'border-input',
+        )}
+      >
         {on && <Check className="size-3" />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -598,18 +749,27 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
         setMade(
           list
             .filter((s) => s.plugin === plugin.id || s.integration === plugin.id)
-            .map((s) => ({ id: String(s.id), name: typeof s.name === 'string' && s.name.trim() ? s.name : t('Untitled automation') })),
+            .map((s) => ({
+              id: String(s.id),
+              name: typeof s.name === 'string' && s.name.trim() ? s.name : t('Untitled automation'),
+            })),
         )
       },
       () => {},
     )
   }, [plugin.id])
   // What the file is about: itself, and each integration it counts on.
-  const about = [plugin, ...plugin.requires.map((need) => all.find((p) => p.id === need.id)).filter((p): p is Plugin => !!p)]
+  const about = [
+    plugin,
+    ...plugin.requires.map((need) => all.find((p) => p.id === need.id)).filter((p): p is Plugin => !!p),
+  ]
   const rides = (p: Plugin) => !!p.from && about.some((other) => other.id === p.from && !other.builtin)
   const packed = about.filter((p) => (!p.builtin && !p.from) || rides(p)).map((p) => p.name)
   const named = about.filter((p) => p.builtin).map((p) => p.name)
-  const set = (secret: boolean) => about.flatMap((p) => p.params.filter((x) => x.changed && x.filled && x.secret === secret).map((x) => `${p.name} · ${x.label}`))
+  const set = (secret: boolean) =>
+    about.flatMap((p) =>
+      p.params.filter((x) => x.changed && x.filled && x.secret === secret).map((x) => `${p.name} · ${x.label}`),
+    )
   const plain = set(false)
   const secret = set(true)
   const anySet = plain.length > 0 || secret.length > 0
@@ -620,14 +780,25 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
   const worth = packed.length > 0 || (anySet && settings) || automation !== null
   return (
     <Sheet title={tf('Save “{}” as a file', plugin.name)} width={520} onClose={onClose}>
-      <p className="text-[14px] leading-5 text-muted-foreground">{t('One file with all of it, for someone to add on their computer: nothing to host, and no address to give')}</p>
+      <p className="text-[14px] leading-5 text-muted-foreground">
+        {t('One file with all of it, for someone to add on their computer: nothing to host, and no address to give')}
+      </p>
       {/* Its rows' highlights reach past the text's edge; the text stays on it. */}
       <div className="-mx-2 flex flex-col gap-0.5">
         {packed.length > 0 && <div className="px-2 py-1 text-[12px]">{tf('In the file: {}', packed.join(sep))}</div>}
         {named.length > 0 && (
-          <div className="px-2 py-1 text-[12px] text-muted-foreground">{tf('Named, not packed, since it comes with Aries: {}', named.join(sep))}</div>
+          <div className="px-2 py-1 text-[12px] text-muted-foreground">
+            {tf('Named, not packed, since it comes with Aries: {}', named.join(sep))}
+          </div>
         )}
-        {anySet && <TickedRow on={settings} onPress={() => setSettings(!settings)} label={t('The settings filled in here')} more={[...plain, ...secret].join(sep)} />}
+        {anySet && (
+          <TickedRow
+            on={settings}
+            onPress={() => setSettings(!settings)}
+            label={t('The settings filled in here')}
+            more={[...plain, ...secret].join(sep)}
+          />
+        )}
         {secret.length > 0 && (
           <TickedRow
             on={settings && secrets}
@@ -647,8 +818,14 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
           />
         ))}
       </div>
-      {!worth && <p className="text-[12px] text-warning">{t('Nothing to put in the file yet: it comes with Aries, and nothing is set or made with it here')}</p>}
-      <p className="text-[12px] text-muted-foreground">{t('A sign-in is never in the file: whoever adds it signs in themselves')}</p>
+      {!worth && (
+        <p className="text-[12px] text-warning">
+          {t('Nothing to put in the file yet: it comes with Aries, and nothing is set or made with it here')}
+        </p>
+      )}
+      <p className="text-[12px] text-muted-foreground">
+        {t('A sign-in is never in the file: whoever adds it signs in themselves')}
+      </p>
       <div className="flex items-center gap-2">
         {plugin.params.some((x) => x.filled) && (
           <Button
@@ -672,7 +849,11 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
           onClick={() => {
             onClose()
             const which = !settings ? 'none' : secrets ? 'all' : 'plain'
-            void ask('plugin/pack', { pluginId: plugin.id, settings: which, scheduleId: automation }, t('Could not make the file'))
+            void ask(
+              'plugin/pack',
+              { pluginId: plugin.id, settings: which, scheduleId: automation },
+              t('Could not make the file'),
+            )
           }}
         >
           <Download />
@@ -707,13 +888,17 @@ function TakeInDialog({ file }: { file: HandedFile }) {
                 : [t('Not in the file and not here: add it yourself'), 'warning']
           return (
             <div key={p.id || p.name} className="flex items-start gap-3">
-              <span className="pt-0.5 text-muted-foreground">{p.kind === 'plugin' ? <Layers className="size-4" /> : <Zap className="size-4" />}</span>
+              <span className="pt-0.5 text-muted-foreground">
+                {p.kind === 'plugin' ? <Layers className="size-4" /> : <Zap className="size-4" />}
+              </span>
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <div className="flex items-center gap-2">
                   <span className="text-[14px] font-medium">{p.name}</span>
                   <span className={cn('text-[12px]', toneText(tone))}>{words}</span>
                 </div>
-                {p.description && <span className="line-clamp-2 text-[12px] text-muted-foreground">{p.description}</span>}
+                {p.description && (
+                  <span className="line-clamp-2 text-[12px] text-muted-foreground">{p.description}</span>
+                )}
               </div>
             </div>
           )
@@ -724,7 +909,9 @@ function TakeInDialog({ file }: { file: HandedFile }) {
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="text-[14px] font-medium">{t('Fills in these settings')}</span>
               <span className="text-[12px] text-muted-foreground">
-                {file.settings.map((x) => (x.secret ? tf('{} · {} (secret)', x.whose, x.label) : `${x.whose} · ${x.label}`)).join(sep)}
+                {file.settings
+                  .map((x) => (x.secret ? tf('{} · {} (secret)', x.whose, x.label) : `${x.whose} · ${x.label}`))
+                  .join(sep)}
               </span>
             </div>
           </div>
@@ -734,12 +921,18 @@ function TakeInDialog({ file }: { file: HandedFile }) {
             <CalendarClock className="mt-0.5 size-4 text-muted-foreground" />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="text-[14px] font-medium">{tf('Opens the automation “{}”', file.automation)}</span>
-              <span className="text-[12px] text-muted-foreground">{t('Filled in as it was set up. It is made once you pick its project and create it')}</span>
+              <span className="text-[12px] text-muted-foreground">
+                {t('Filled in as it was set up. It is made once you pick its project and create it')}
+              </span>
             </div>
           </div>
         )}
       </div>
-      {installs && <p className="text-[12px] leading-[18px] text-warning">{t('What it installs runs its scripts on that computer: add only what you trust')}</p>}
+      {installs && (
+        <p className="text-[12px] leading-[18px] text-warning">
+          {t('What it installs runs its scripts on that computer: add only what you trust')}
+        </p>
+      )}
       <Actions onCancel={drop}>
         <Button
           onClick={() => {
@@ -778,7 +971,9 @@ export function PluginChoicesDialog({
 }) {
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState(() => pickedOf(param.value))
-  const [listed, setListed] = useState<{ ok: PluginChoice[] } | { error: string } | null>(param.dynamic ? null : { ok: [] })
+  const [listed, setListed] = useState<{ ok: PluginChoice[] } | { error: string } | null>(
+    param.dynamic ? null : { ok: [] },
+  )
   const first = useRef(picked)
   useEffect(() => {
     if (!param.dynamic) return
@@ -787,7 +982,11 @@ export function PluginChoicesDialog({
         const options = Array.isArray(payload.options) ? (payload.options as Json[]) : []
         setListed({
           ok: options
-            .map((c) => ({ value: String(c.value ?? ''), label: String(c.label ?? c.value ?? ''), hint: String(c.hint ?? '') }))
+            .map((c) => ({
+              value: String(c.value ?? ''),
+              label: String(c.label ?? c.value ?? ''),
+              hint: String(c.hint ?? ''),
+            }))
             .filter((c) => c.value),
         })
       },
@@ -799,9 +998,12 @@ export function PluginChoicesDialog({
     const choices: PluginChoice[] = [...param.options]
     if ('ok' in listed) for (const c of listed.ok) if (!choices.some((k) => k.value === c.value)) choices.push(c)
     // What is picked already and no longer listed stays to untick.
-    for (const v of first.current) if (!choices.some((k) => k.value === v)) choices.unshift({ value: v, label: v, hint: '' })
+    for (const v of first.current)
+      if (!choices.some((k) => k.value === v)) choices.unshift({ value: v, label: v, hint: '' })
     const needle = query.trim().toLowerCase()
-    return choices.filter((c) => !needle || c.value.toLowerCase().includes(needle) || c.label.toLowerCase().includes(needle)).slice(0, 300)
+    return choices
+      .filter((c) => !needle || c.value.toLowerCase().includes(needle) || c.label.toLowerCase().includes(needle))
+      .slice(0, 300)
   }, [listed, param.options, query])
   return (
     <Sheet title={param.label} width={520} onClose={onClose}>
@@ -813,8 +1015,12 @@ export function PluginChoicesDialog({
           </div>
         ) : (
           <div className="flex flex-col gap-0.5">
-            {listed && 'error' in listed && <div className="px-3 py-2 text-[12px] text-destructive">{listed.error}</div>}
-            {shown.length === 0 && <div className="px-3 py-2 text-[12px] text-muted-foreground">{t('Nothing matches')}</div>}
+            {listed && 'error' in listed && (
+              <div className="px-3 py-2 text-[12px] text-destructive">{listed.error}</div>
+            )}
+            {shown.length === 0 && (
+              <div className="px-3 py-2 text-[12px] text-muted-foreground">{t('Nothing matches')}</div>
+            )}
             {shown.map((c) => {
               const on = picked.includes(c.value)
               return (
@@ -824,7 +1030,12 @@ export function PluginChoicesDialog({
                   onClick={() => setPicked(on ? picked.filter((v) => v !== c.value) : [...picked, c.value])}
                   className="flex min-h-8 items-center gap-3 rounded-lg px-3 text-left hover:bg-accent"
                 >
-                  <span className={cn('flex size-4 shrink-0 items-center justify-center rounded border', on ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
+                  <span
+                    className={cn(
+                      'flex size-4 shrink-0 items-center justify-center rounded border',
+                      on ? 'border-primary bg-primary text-primary-foreground' : 'border-input',
+                    )}
+                  >
                     {on && <Check className="size-3" />}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{c.label}</span>
@@ -877,7 +1088,9 @@ function AddCard({ kind }: { kind: Kind }) {
         <Input
           value={source}
           onChange={(e) => setSource(e.target.value)}
-          placeholder={ofPlugins ? t('A git address, or a folder') : t('Settings someone sent you, a git address, or a folder')}
+          placeholder={
+            ofPlugins ? t('A git address, or a folder') : t('Settings someone sent you, a git address, or a folder')
+          }
           className="h-9 flex-1 text-[12px]"
         />
         <Button type="submit" disabled={!source.trim() || adding}>
@@ -900,14 +1113,23 @@ function AddCard({ kind }: { kind: Kind }) {
       </form>
       <Small>
         {ofPlugins
-          ? t('A plugin runs its scripts on that computer, and so do the integrations it brings: add only what you trust')
-          : t('One someone shared with you, its settings filled in. It runs its scripts on that computer: add only what you trust')}
+          ? t(
+              'A plugin runs its scripts on that computer, and so do the integrations it brings: add only what you trust',
+            )
+          : t(
+              'One someone shared with you, its settings filled in. It runs its scripts on that computer: add only what you trust',
+            )}
       </Small>
       {away.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <Small>{t('Comes with Aries:')}</Small>
           {away.map((a) => (
-            <Button key={a.id} size="sm" variant="outline" onClick={() => void ask('plugin/restore', { pluginId: a.id }, t('Could not bring the integration back'))}>
+            <Button
+              key={a.id}
+              size="sm"
+              variant="outline"
+              onClick={() => void ask('plugin/restore', { pluginId: a.id }, t('Could not bring the integration back'))}
+            >
               <Plus />
               {a.name}
             </Button>
@@ -933,11 +1155,22 @@ function PluginsList({ kind }: { kind: Kind }) {
       title={ofPlugins ? t('Plugins') : t('Integrations')}
       about={
         ofPlugins
-          ? t('Automations someone made to hand on, each ready to use. A plugin says which integrations it counts on, and may bring some with it')
-          : t('The accounts and services Aries is connected to. Automations start on what they watch for, and answer through them')
+          ? t(
+              'Automations someone made to hand on, each ready to use. A plugin says which integrations it counts on, and may bring some with it',
+            )
+          : t(
+              'The accounts and services Aries is connected to. Automations start on what they watch for, and answer through them',
+            )
       }
       actions={
-        <Button variant="ghost" size="icon-sm" title={t('Refresh')} aria-label={t('Refresh')} className="text-muted-foreground" onClick={() => void loadPlugins()}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={t('Refresh')}
+          aria-label={t('Refresh')}
+          className="text-muted-foreground"
+          onClick={() => void loadPlugins()}
+        >
           <RotateCw />
         </Button>
       }
@@ -945,8 +1178,14 @@ function PluginsList({ kind }: { kind: Kind }) {
       {error && !list && <Small tone="danger">{error}</Small>}
       {list && installed.length === 0 && (
         <div className="flex flex-col items-center gap-2 py-8">
-          {ofPlugins ? <Layers className="size-6 text-muted-foreground/60" /> : <Workflow className="size-6 text-muted-foreground/60" />}
-          <span className="text-[14px] text-muted-foreground">{ofPlugins ? t('No plugins yet') : t('No integrations yet')}</span>
+          {ofPlugins ? (
+            <Layers className="size-6 text-muted-foreground/60" />
+          ) : (
+            <Workflow className="size-6 text-muted-foreground/60" />
+          )}
+          <span className="text-[14px] text-muted-foreground">
+            {ofPlugins ? t('No plugins yet') : t('No integrations yet')}
+          </span>
         </div>
       )}
       {!list && !error && (
@@ -981,6 +1220,18 @@ function IntegrationsPage() {
 registerPage({ id: 'plugins', label: 'Plugins', icon: <Layers />, component: PluginsPage, sidebarOrder: 40 })
 registerPage({ id: 'integrations', label: 'Integrations', icon: <Workflow />, component: IntegrationsPage })
 registerCommands([
-  { id: 'page.plugins', label: 'Plugins', group: 'Go to', keywords: ['extensions', 'add-ons'], run: () => showPage('plugins') },
-  { id: 'page.integrations', label: 'Integrations', group: 'Go to', keywords: ['accounts', 'connect', 'github', 'slack'], run: () => showPage('integrations') },
+  {
+    id: 'page.plugins',
+    label: 'Plugins',
+    group: 'Go to',
+    keywords: ['extensions', 'add-ons'],
+    run: () => showPage('plugins'),
+  },
+  {
+    id: 'page.integrations',
+    label: 'Integrations',
+    group: 'Go to',
+    keywords: ['accounts', 'connect', 'github', 'slack'],
+    run: () => showPage('integrations'),
+  },
 ])

@@ -15,7 +15,9 @@ const step = (name) => console.log(`pages: ${name}`)
 // Plugins is under the foot's "…".
 const nav = async (name) => {
   if (name === 'Search') {
-    await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu', 'page.search'))
+    await t.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].webContents.send('menu', 'page.search'),
+    )
     return
   }
   if (name === 'Plugins') {
@@ -66,7 +68,11 @@ try {
   await main.getByText('New automation').first().waitFor()
   await t.shot('pages-06-automations-gallery')
   await main.getByRole('button', { name: /Find bugs in recent commits/ }).click()
-  await main.getByText('Tell the agent what to do each time this runs…').or(main.getByLabel('Instructions')).first().waitFor()
+  await main
+    .getByText('Tell the agent what to do each time this runs…')
+    .or(main.getByLabel('Instructions'))
+    .first()
+    .waitFor()
   await t.shot('pages-07-automation-new')
   await main.getByRole('radio', { name: 'Every week' }).click()
   await main.getByText('Runs: Weekdays at 9:00').waitFor()
@@ -76,7 +82,8 @@ try {
   await main.getByRole('switch', { name: 'Active' }).waitFor()
   const list = await t.request('schedule/list')
   if (list.schedules?.length !== 1) throw new Error(`expected one schedule, got ${JSON.stringify(list)}`)
-  if (list.schedules[0].cadence?.expression !== '0 9 * * 1,2,3,4') throw new Error(`cadence: ${JSON.stringify(list.schedules[0].cadence)}`)
+  if (list.schedules[0].cadence?.expression !== '0 9 * * 1,2,3,4')
+    throw new Error(`cadence: ${JSON.stringify(list.schedules[0].cadence)}`)
   await t.shot('pages-08-automation-created')
   await main.getByRole('switch', { name: 'Active' }).click()
   await main.getByText('Paused', { exact: true }).waitFor()
@@ -124,10 +131,13 @@ try {
   await main.getByRole('button', { name: 'Save', exact: true }).click()
   await main.getByText('Connected', { exact: true }).waitFor()
   const acmeNow = (await t.request('plugin/list')).plugins.find((p) => p.id === 'acme')
-  if (acmeNow.params.find((p) => p.name === 'team').value !== 'core') throw new Error(`plugin params: ${JSON.stringify(acmeNow.params)}`)
+  if (acmeNow.params.find((p) => p.name === 'team').value !== 'core')
+    throw new Error(`plugin params: ${JSON.stringify(acmeNow.params)}`)
   await main.getByRole('switch', { name: 'Acme Tracker on' }).click()
   await main.getByText('Turned off').waitFor()
-  await page.waitForFunction(() => document.querySelector('[aria-label="Acme Tracker on"]')?.getAttribute('aria-checked') === 'false')
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Acme Tracker on"]')?.getAttribute('aria-checked') === 'false',
+  )
   await page.waitForTimeout(300)
   await t.shot('pages-11c-integration-off')
 
@@ -136,7 +146,9 @@ try {
   await main.getByText('While an agent is running').waitFor()
   await t.shot('pages-12-settings-general')
   await main.getByRole('tab', { name: 'Interrupt' }).click()
-  const sendBehavior = await page.evaluate(() => JSON.parse(localStorage.getItem('aries.settings') ?? '{}').sendBehavior)
+  const sendBehavior = await page.evaluate(
+    () => JSON.parse(localStorage.getItem('aries.settings') ?? '{}').sendBehavior,
+  )
   if (sendBehavior !== 'interrupt') throw new Error(`sendBehavior: ${sendBehavior}`)
   await main.getByRole('tab', { name: 'Queue' }).click()
   await main.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Appearance' }).click()
@@ -166,7 +178,8 @@ try {
     if (config.config?.appendSystemPrompt === 'Run the tests before you finish.') break
     await page.waitForTimeout(100)
   }
-  if (config.config?.appendSystemPrompt !== 'Run the tests before you finish.') throw new Error(`config: ${JSON.stringify(config.config)}`)
+  if (config.config?.appendSystemPrompt !== 'Run the tests before you finish.')
+    throw new Error(`config: ${JSON.stringify(config.config)}`)
   if (!config.config?.providers?.claude?.env?.ANTHROPIC_BASE_URL) throw new Error('the patch lost the providers')
   await t.shot('pages-15-settings-service')
 
@@ -176,7 +189,10 @@ try {
   await page.keyboard.press('Enter')
   await main.getByRole('heading', { name: 'Usage' }).waitFor()
   await main.getByText("This computer's sessions").waitFor()
-  await main.getByText(/No session logs found|Est\. cost/).first().waitFor({ timeout: 30_000 })
+  await main
+    .getByText(/No session logs found|Est\. cost/)
+    .first()
+    .waitFor({ timeout: 30_000 })
   await main.getByText('Plan limits').waitFor()
   await t.shot('pages-16-usage')
 
@@ -203,7 +219,14 @@ try {
     ['22222222-2222-4222-8222-222222222222', 'Why does the build fail on CI?'],
   ]) {
     const line = (type, message, n) =>
-      JSON.stringify({ type, sessionId: id, cwd: old, uuid: `${id.slice(0, 8)}-${n}`, timestamp: new Date().toISOString(), message })
+      JSON.stringify({
+        type,
+        sessionId: id,
+        cwd: old,
+        uuid: `${id.slice(0, 8)}-${n}`,
+        timestamp: new Date().toISOString(),
+        message,
+      })
     writeFileSync(
       join(kept, `${id}.jsonl`),
       `${line('user', { role: 'user', content: said }, 1)}\n${line('assistant', { role: 'assistant', model: 'claude-mock', content: [{ type: 'text', text: 'On it.' }] }, 2)}\n`,
@@ -228,7 +251,9 @@ try {
   await main.getByText(/1 folder ·/).waitFor({ timeout: 60_000 })
   await t.shot('pages-19-import-projects')
   await main.getByRole('radio', { name: 'Sessions' }).click()
-  const session = main.getByText('Refactor the config parser').locator('xpath=ancestor::div[contains(@class,"group")][1]')
+  const session = main
+    .getByText('Refactor the config parser')
+    .locator('xpath=ancestor::div[contains(@class,"group")][1]')
   await session.hover()
   await session.getByRole('button', { name: 'Import' }).click()
   await page.getByText('On it.').waitFor({ timeout: 30_000 })
@@ -256,7 +281,10 @@ try {
   await t.shot('pages-20-add-project')
   await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click()
   await aside.getByText('notes-app').first().waitFor()
-  const row = aside.getByText('proj-a', { exact: true }).first().locator('xpath=ancestor::div[contains(@class,"group")][1]')
+  const row = aside
+    .getByText('proj-a', { exact: true })
+    .first()
+    .locator('xpath=ancestor::div[contains(@class,"group")][1]')
   await row.hover()
   await row.getByRole('button', { name: 'Project actions' }).click()
   await t.shot('pages-21-project-menu')
@@ -270,7 +298,9 @@ try {
   await t.shot('pages-22-project-settings')
   await settings.getByRole('button', { name: 'Save' }).click()
   await settings.waitFor({ state: 'detached' })
-  const root = (await t.request('project.list.request')).projects.find((p) => p.projectRootPath.endsWith('/proj-a')).projectRootPath
+  const root = (await t.request('project.list.request')).projects.find((p) =>
+    p.projectRootPath.endsWith('/proj-a'),
+  ).projectRootPath
   const read = await t.request('read_project_config_request', { repoRoot: root })
   if (read.config?.setup?.[0] !== 'npm install') throw new Error(`project config: ${JSON.stringify(read)}`)
   await row.hover()

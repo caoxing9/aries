@@ -16,4 +16,8 @@ declare function clearTimeout(id: number | undefined): void
 declare function setInterval(callback: () => void, ms?: number): number
 declare function clearInterval(id: number | undefined): void
 
-declare const console: { error(...args: unknown[]): void; warn(...args: unknown[]): void; log(...args: unknown[]): void }
+declare const console: {
+  error(...args: unknown[]): void
+  warn(...args: unknown[]): void
+  log(...args: unknown[]): void
+}

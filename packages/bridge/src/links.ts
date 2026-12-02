@@ -44,7 +44,7 @@ function key(text: string): Uint8Array | null {
 export function percentDecode(s: string): string {
   const b = utf8(s)
   const out: number[] = []
-  for (let i = 0; i < b.length; ) {
+  for (let i = 0; i < b.length;) {
     if (b[i] === 0x25 && i + 2 < b.length) {
       const hex = String.fromCharCode(b[i + 1], b[i + 2])
       // Rust's `u8::from_str_radix` takes a leading `+` too.
@@ -65,7 +65,11 @@ export function parseRelayOffer(input: string): RelayOffer | null {
   const s = input.trim()
   const at = s.indexOf('#offer=')
   if (at >= 0) {
-    const enc = s.slice(at + 7).trim().replaceAll('-', '+').replaceAll('_', '/')
+    const enc = s
+      .slice(at + 7)
+      .trim()
+      .replaceAll('-', '+')
+      .replaceAll('_', '/')
     const padded = enc + '='.repeat((4 - (enc.length % 4)) % 4)
     try {
       if (!/^[A-Za-z0-9+/]*={0,2}$/.test(padded)) return null

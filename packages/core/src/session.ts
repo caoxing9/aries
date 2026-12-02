@@ -6,7 +6,17 @@
 
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { ConnState, ServiceClient } from './client'
-import { type Agent, agentOf, agentsOf, type Project, projectOf, type Provider, providerOf, type Workspace, workspaceOf } from './model'
+import {
+  type Agent,
+  agentOf,
+  agentsOf,
+  type Project,
+  projectOf,
+  type Provider,
+  providerOf,
+  type Workspace,
+  workspaceOf,
+} from './model'
 import { applyLive, type Cursor, type Item, itemOf, pageOf } from './timeline'
 import { messagePictures } from './conversation'
 
@@ -203,10 +213,17 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         console.error('connected handler failed', error)
       }
     }
-    for (const agentId of Object.keys(get().timelines)) if (hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true })
+    for (const agentId of Object.keys(get().timelines))
+      if (hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true })
     client
       .request('session.events.set_subscription.request', {
-        events: ['project.update', 'agent_permission_request', 'agent_permission_resolved', 'agent_attention_required', 'providers_snapshot_update'],
+        events: [
+          'project.update',
+          'agent_permission_request',
+          'agent_permission_resolved',
+          'agent_attention_required',
+          'providers_snapshot_update',
+        ],
       })
       .catch(() => {})
     await Promise.all([
@@ -234,7 +251,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       .then((p) => {
         const list = Array.isArray(p.labels) ? (p.labels as Json[]) : []
         const colors: Record<string, string> = {}
-        for (const l of list) if (typeof l.name === 'string') colors[l.name] = typeof l.color === 'string' ? l.color : 'violet'
+        for (const l of list)
+          if (typeof l.name === 'string') colors[l.name] = typeof l.color === 'string' ? l.color : 'violet'
         set({ labelColors: colors })
       })
       .catch(() => {})
@@ -242,7 +260,11 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
 
   function setProviders(payload: Json): void {
     if (payload.notModified === true) return
-    const list = Array.isArray(payload.entries) ? payload.entries : Array.isArray(payload.providers) ? payload.providers : []
+    const list = Array.isArray(payload.entries)
+      ? payload.entries
+      : Array.isArray(payload.providers)
+        ? payload.providers
+        : []
     set({ providers: list.map(providerOf).filter((p): p is Provider => !!p) })
   }
 
@@ -343,7 +365,12 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
     try {
       const [payload] = await Promise.all([
-        client.request('fetch_agent_timeline_request', { agentId, direction: 'tail', limit: TIMELINE_PAGE, projection: 'projected' }),
+        client.request('fetch_agent_timeline_request', {
+          agentId,
+          direction: 'tail',
+          limit: TIMELINE_PAGE,
+          projection: 'projected',
+        }),
         client.request('agent.timeline.set_subscription.request', { agentIds: [...watched] }),
       ])
       const page = pageOf(payload)
@@ -390,14 +417,16 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   function clearAttention(agentId: string): void {
     const agent = get().agents[agentId]
     client.request('clear_agent_attention', { agentId }).catch(() => {})
-    if (agent?.workspaceId) client.request('workspace.clear_attention.request', { workspaceId: agent.workspaceId }).catch(() => {})
+    if (agent?.workspaceId)
+      client.request('workspace.clear_attention.request', { workspaceId: agent.workspaceId }).catch(() => {})
   }
 
   /** A conversation opened: its timeline loaded (kept as it was while it comes), its attention cleared. */
   function openAgent(agentId: string): void {
     const agent = get().agents[agentId]
     void loadTimeline(agentId, { quiet: !!get().timelines[agentId] })
-    if (agent && (agent.requiresAttention || (agent.workspaceId && get().workspaces[agent.workspaceId]?.status))) clearAttention(agentId)
+    if (agent && (agent.requiresAttention || (agent.workspaceId && get().workspaces[agent.workspaceId]?.status)))
+      clearAttention(agentId)
   }
 
   // -------------------------------------------------------------------------
@@ -405,7 +434,9 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
 
   async function sendMessage(agentId: string, text: string, extra: SendExtra = {}): Promise<boolean> {
     const messageId = extra.messageId ?? uuid()
-    patchTimeline(agentId, (t) => ({ items: applyLive(t.items, { kind: 'user', text, messageId, at: new Date().toISOString() }) }))
+    patchTimeline(agentId, (t) => ({
+      items: applyLive(t.items, { kind: 'user', text, messageId, at: new Date().toISOString() }),
+    }))
     try {
       const body: Json = { agentId, text, messageId }
       if (extra.activeTurnBehavior) body.activeTurnBehavior = extra.activeTurnBehavior
@@ -416,7 +447,9 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       if (agent) upsertAgent(agent)
       return true
     } catch (error) {
-      patchTimeline(agentId, (t) => ({ items: t.items.filter((i) => !(i.kind === 'user' && i.messageId === messageId)) }))
+      patchTimeline(agentId, (t) => ({
+        items: t.items.filter((i) => !(i.kind === 'user' && i.messageId === messageId)),
+      }))
       failed('Not sent')(error)
       return false
     }
@@ -426,7 +459,12 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     client.request('cancel_agent_request', { agentId }).catch(failed('Could not stop'))
   }
 
-  function answerPermission(agentId: string, permissionId: string, allow: boolean, options: { actionId?: string; updatedInput?: Json } = {}): void {
+  function answerPermission(
+    agentId: string,
+    permissionId: string,
+    allow: boolean,
+    options: { actionId?: string; updatedInput?: Json } = {},
+  ): void {
     const response: Json = { behavior: allow ? 'allow' : 'deny' }
     if (options.actionId) response.selectedActionId = options.actionId
     if (options.updatedInput) response.updatedInput = options.updatedInput
@@ -444,16 +482,22 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   const setAgentMode = (agentId: string, modeId: string) =>
     client.request('set_agent_mode_request', { agentId, modeId }).catch(failed('Could not change the mode'))
   const setAgentThinking = (agentId: string, thinkingOptionId: string) =>
-    client.request('set_agent_thinking_request', { agentId, thinkingOptionId }).catch(failed('Could not change the thinking level'))
+    client
+      .request('set_agent_thinking_request', { agentId, thinkingOptionId })
+      .catch(failed('Could not change the thinking level'))
 
   const renameAgent = (agentId: string, name: string) =>
-    client.request('update_agent_request', { agentId, name, labels: { 'aries.named': '1' } }).catch(failed('Could not rename'))
+    client
+      .request('update_agent_request', { agentId, name, labels: { 'aries.named': '1' } })
+      .catch(failed('Could not rename'))
 
   /** Pins a conversation on its own: under "Pinned". */
   function pinAgent(agentId: string, pinned: boolean): void {
     const agent = get().agents[agentId]
     if (agent) upsertAgent({ ...agent, pinned })
-    client.request('update_agent_request', { agentId, labels: { 'aries.pinned': pinned ? '1' : '0' } }).catch(failed('Could not pin'))
+    client
+      .request('update_agent_request', { agentId, labels: { 'aries.pinned': pinned ? '1' : '0' } })
+      .catch(failed('Could not pin'))
   }
 
   const archiveAgent = (agentId: string): Promise<boolean> =>
@@ -486,7 +530,11 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     const workspace = get().workspaces[workspaceId]
     if (!workspace) return null
     try {
-      const payload = await client.request('create_agent_request', { ...agentInput(input, workspace.directory), workspaceId }, 60_000)
+      const payload = await client.request(
+        'create_agent_request',
+        { ...agentInput(input, workspace.directory), workspaceId },
+        60_000,
+      )
       const agent = agentOf(payload.agent)
       if (!agent) return null
       upsertAgent(agent)
