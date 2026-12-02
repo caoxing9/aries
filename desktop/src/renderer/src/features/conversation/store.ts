@@ -57,7 +57,7 @@ export type Attachment =
 export interface Sent {
   /** Small pictures (data URLs) for the bubble. */
   thumbs: string[]
-  /** The pictures whole, while this window lasts. */
+  /** The pictures whole, while this window lasts (after a restart: none; they are read from disk). */
   images: string[]
   imageNames: string[]
   files: string[]
@@ -102,7 +102,7 @@ function loadSent(): Pick<ConversationState, 'sent' | 'sentByText'> {
     const sent: Record<string, Sent> = {}
     const sentByText: Record<string, Sent> = {}
     for (const [id, text, s] of saved) {
-      const entry = { ...s, images: s.thumbs }
+      const entry = { ...s, images: [] }
       sent[id] = entry
       if (text) sentByText[text] = entry
     }
@@ -570,9 +570,15 @@ export async function editFrom(
   if (!(await rewind(agent.id, item.messageId, 'conversation'))) return
   const sent = sentOf(item)
   const names = sent?.imageNames ?? []
+  // Whole, not the bubble's small copies: after a restart, from disk.
+  const whole = sent?.images.length
+    ? sent.images
+    : sent?.thumbs.length
+      ? await window.aries?.pictures?.find(agent.cwd, item.messageId, item.text).catch(() => []) ?? []
+      : []
   // Its words with its pictures where their `[name]` stood, as it was sent (the text set first and
   // the pictures after raced: the pictures' chips took the place of the words).
-  const images = (sent?.images ?? []).map((url, i) => {
+  const images = (whole.length ? whole : (sent?.thumbs ?? [])).map((url, i) => {
     const mime = /^data:([^;]+);/.exec(url)?.[1] ?? 'image/png'
     return { name: names[i] ?? 'image.png', mime, data: url.slice(url.indexOf(',') + 1) }
   })

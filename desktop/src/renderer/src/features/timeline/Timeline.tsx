@@ -44,10 +44,13 @@ const chipName = (name: string): string => {
   return chars.length <= 24 ? name : `${chars.slice(0, 14).join('')}…${chars.slice(-9).join('')}`
 }
 
-/** An attachment's chip in a sent message, as the composer's: its thumbnail (a file's glyph) and its name; a picture's opens large. */
-function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string; onOpen: () => void }) {
+/**
+ * An attachment's chip in a sent message, as the composer's: its thumbnail (a file's glyph) and its name; a picture's
+ * opens large. The preview over it shows `big`, the picture whole: the small copy is blurred at that size.
+ */
+function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; big?: string; onOpen: () => void }) {
   return (
-    <PictureHover url={thumb} name={chipName(name)}>
+    <PictureHover url={big ?? thumb} name={chipName(name)}>
       <span className="mr-[5px] ml-px inline-block align-middle">
         <span
           role={thumb ? 'button' : undefined}
@@ -89,9 +92,12 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
   const parts = segments(body)
   const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
   const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])
-  const whole = sent?.images.length ? sent.images : pictures
+  // The pictures whole: kept in this run, else (after a restart, or sent elsewhere) read from disk.
+  const whole = sent?.images.length ? sent.images : found?.length ? found : pictures
   useEffect(() => {
-    if (!sent?.thumbs.length && (named > 0 || item.images?.length)) findPictures(cwd, agentId, item.messageId, item.text)
+    if (!sent?.images.length && (named > 0 || item.images?.length || sent?.thumbs.length)) {
+      findPictures(cwd, agentId, item.messageId, item.text)
+    }
   }, [sent, named, cwd, agentId, item.messageId, item.text, item.images])
   // The pictures the text names show as chips where it names them; the rest (sent from a phone) as chips after it,
   // by the names they were sent with.
@@ -105,7 +111,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
         {!body.trim() && unnamed.length > 0 && (
           <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">
             {unnamed.map((url, i) => (
-              <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} onOpen={() => setShown(whole[named + i] ?? url)} />
+              <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} big={whole[named + i]} onOpen={() => setShown(whole[named + i] ?? url)} />
             ))}
           </div>
         )}
@@ -116,11 +122,11 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: "user" }>
                 if ('text' in p) return <span key={i}>{p.text}</span>
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
                 const big = thumb ? (whole[picture - 1] ?? thumb) : undefined
-                return <SentChip key={i} name={p.chip} thumb={thumb} onOpen={() => big && setShown(big)} />
+                return <SentChip key={i} name={p.chip} thumb={thumb} big={big} onOpen={() => big && setShown(big)} />
               })}
               {unnamed.length > 0 && ' '}
               {unnamed.map((url, i) => (
-                <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} onOpen={() => setShown(whole[named + i] ?? url)} />
+                <SentChip key={`p${i}`} name={unnamedNames[i]} thumb={url} big={whole[named + i]} onOpen={() => setShown(whole[named + i] ?? url)} />
               ))}
               {/* Files sent from here the text does not name: their chips after it. */}
               {sent?.files
