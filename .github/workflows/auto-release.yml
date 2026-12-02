@@ -1,9 +1,14 @@
 # Every merge to main is a release, with no one tagging: the patch version
 # goes up by one (0.2.1, 0.2.2, …) and that is released.
 #
-# - Merges that land while a release is still building wait for it and go
-#   out together as the next one, so a burst of merges is not a burst of
-#   versions.
+# - The newest merge goes out first. One that lands while a release is
+#   still building cancels that build (and the run here before it) and
+#   builds again from main as it is now, under the same version: that one
+#   was never released, and this has everything it had. So a burst of
+#   merges is one release, of the last of them, and no Mac builds a
+#   commit that is already out of date.
+# - Only a release that is publishing (its build done, a minute of
+#   uploading) is waited for: then the next version is the one after it.
 # - Changes to documents, the cask or the workflows alone release nothing.
 # - The minor or major version (1.0.0, when it is time) goes up only by
 #   hand: Actions → Auto release → Run workflow.
@@ -33,31 +38,38 @@ permissions:
   contents: write
   actions: write
 
-# One at a time; of those waiting, only the newest is kept, which is what
-# folds the merges made during a build into one release.
+# The newest merge wins: a run here is a minute of deciding, so the one a
+# newer merge cancels has nothing worth finishing (a version it committed
+# but did not start is untagged, and the next run releases it).
 concurrency:
   group: auto-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Wait for a release that is still building
+      # A release still building is not waited for: the one started below
+      # cancels it (Release's build is one at a time, the newest kept). One
+      # whose build is done is publishing: that is waited for, so its tag
+      # is there and the next version is the one after it.
+      - name: Wait for a release that is publishing
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          # Release is the Mac app only (iOS is a workflow of its own): a few
-          # minutes, so a short poll picks the next one up soon after.
-          for try in $(seq 1 330); do
-            BUSY=$(gh run list --repo "$REPO" --workflow release.yml --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length')
-            [ "$BUSY" = 0 ] && exit 0
-            echo "a release is building; waiting"
-            sleep 20
+          for try in $(seq 1 60); do
+            PUBLISHING=0
+            for id in $(gh run list --repo "$REPO" --workflow release.yml --limit 20 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId'); do
+              BUILT=$(gh run view "$id" --repo "$REPO" --json jobs --jq '[.jobs[] | select(.name == "macos" and .conclusion == "success")] | length')
+              [ "$BUILT" != 0 ] && PUBLISHING=1
+            done
+            [ "$PUBLISHING" = 0 ] && exit 0
+            echo "a release is publishing; waiting"
+            sleep 10
           done
-          echo "::error::a release has been building for over 110 minutes"
+          echo "::error::a release has been publishing for over 10 minutes"
           exit 1
       - uses: actions/checkout@v4
         with:
@@ -73,14 +85,13 @@ jobs:
           V=$(scripts/version.sh)
           echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a version: $V"; exit 1; }
 
-          # A version main already carries that was never released: put
-          # there by hand, or one whose release failed (this tries it again
-          # rather than skipping a number).
+          # A version main already carries that was never released: one
+          # still building (this build, of main as it is now, cancels it),
+          # one whose release failed or was cancelled, or one put there by
+          # hand. It is released again rather than skipping a number.
           if ! git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
             gh workflow run release.yml --ref main -f version="$V"
             echo "started the release of $V (on main, not tagged yet)"
-            # Until its run is listed: the next one here waits on that list.
-            sleep 30
             exit 0
           fi
           # What changed since: the app itself, not its cask (once written by
@@ -109,5 +120,3 @@ jobs:
           git push origin HEAD:main
           gh workflow run release.yml --ref main -f version="$NEXT"
           echo "$V -> $NEXT: $CHANGED commits since v$V; release started"
-          # Until its run is listed: the next one here waits on that list.
-          sleep 30
