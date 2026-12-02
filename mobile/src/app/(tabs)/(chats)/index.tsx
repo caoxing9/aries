@@ -1,10 +1,11 @@
-// Chats: every conversation on the computer, pinned first, newest first;
-// a search over their titles and workspaces. Plain rows the width of the
-// screen, as T3 Code's phone app lists threads.
+// Chats: every conversation on the computer, newest first, the pinned in a
+// section of their own above the rest; a search over their titles and
+// workspaces. Plain rows the width of the screen, as T3 Code's phone app
+// lists threads.
 
 import { router, Stack } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { FlatList, Keyboard, Platform, Pressable, Text, View } from 'react-native'
+import { Keyboard, Platform, Pressable, SectionList, Text, View } from 'react-native'
 import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
@@ -31,7 +32,7 @@ export default function Chats() {
   const link = useLink()
   const loaded = useApp((s) => s.loaded)
   const [query, setQuery] = useState('')
-  const list = useMemo(() => {
+  const sections = useMemo(() => {
     const all = Object.values(agents)
     const hidden = hiddenRuns(all)
     const q = query.trim().toLowerCase()
@@ -44,7 +45,14 @@ export default function Chats() {
       })
       .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
     const isPinned = (a: Agent) => !!(a.pinned || (a.workspaceId && workspaces[a.workspaceId]?.pinned))
-    return [...shown.filter(isPinned), ...shown.filter((a) => !isPinned(a))]
+    const pinned = shown.filter(isPinned)
+    const rest = shown.filter((a) => !isPinned(a))
+    // Headed only when there is something pinned: else one plain list, as before.
+    if (!pinned.length) return rest.length ? [{ key: 'recent', title: '', data: rest }] : []
+    return [
+      { key: 'pinned', title: 'Pinned', data: pinned },
+      ...(rest.length ? [{ key: 'recent', title: 'Recent', data: rest }] : []),
+    ]
   }, [agents, workspaces, query])
 
   return (
@@ -73,16 +81,24 @@ export default function Chats() {
           },
         }}
       />
-      <FlatList
+      <SectionList
         contentInsetAdjustmentBehavior="automatic"
-        data={list}
+        sections={sections}
         keyExtractor={(a) => a.id}
         keyboardDismissMode="on-drag"
+        stickySectionHeadersEnabled={false}
         contentContainerClassName="pb-8"
-        renderItem={({ item, index }) => (
+        renderSectionHeader={({ section }) =>
+          section.title ? (
+            <Text className="px-5 pt-4 pb-1 text-sm font-semibold text-muted-foreground" accessibilityRole="header">
+              {t(section.title)}
+            </Text>
+          ) : null
+        }
+        renderItem={({ item, index, section }) => (
           <Row
             agent={item}
-            last={index === list.length - 1}
+            last={index === section.data.length - 1}
             pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
             workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''}
           />
