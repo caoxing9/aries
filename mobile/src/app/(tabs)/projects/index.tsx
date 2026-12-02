@@ -1,5 +1,5 @@
-// Projects: each project a folding group of its workspaces; a workspace
-// opens its latest conversation. Beside the title, the pull requests and
+// Projects: each project a folding group of its conversations; a
+// workspace with none yet starts one. Beside the title, the pull requests and
 // adding a project (a folder of the computer).
 
 import { MenuView } from '@react-native-menu/menu'
@@ -59,6 +59,7 @@ export default function Projects() {
       <ProjectList
         query={query}
         underBar
+        conversations
         onWorkspace={(w) => openWorkspace(w.id)}
         onProject={(p) => newInProject(p.id)}
       />
