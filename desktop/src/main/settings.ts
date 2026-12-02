@@ -30,6 +30,23 @@ const SETTINGS_KEYS = [
   'contentWidthPercent',
   'compact',
   'tableLines',
+  'sidebarTone',
+  'linkColor',
+  'codeTheme',
+  'readFont',
+  'messageSize',
+  'codeSize',
+  'lineHeight',
+  'paragraph',
+  'bubbleStyle',
+  'bubbleSide',
+  'bubbleRadius',
+  'tableZebra',
+  'timestamps',
+  'radius',
+  'composerShape',
+  'vibrancy',
+  'motion',
 ] as const
 const settingsFile = (): string => dataPath('settings.json')
 

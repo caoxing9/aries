@@ -22,6 +22,7 @@ import type { UpdateState } from '../../../../shared/bridge'
 import { Spinner, Switch, Textarea } from '@/components/blocks'
 import { fontFamilies, fontSizeOf } from '../shell/frame'
 import { Actions, Sheet } from './dialogs'
+import { setSidebarWidth, SIDEBAR_MAX, SIDEBAR_MIN, useLayout } from '@/store/layout'
 import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, resetLook, THEME_PRESETS, widePercentOf } from './look'
 import { Markdown } from '../timeline/Markdown'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
@@ -587,17 +588,27 @@ const PREVIEW_REPLY = [
   '| Full width | All of it |',
   '',
   '- Changes show at once',
-  '- They are written to `settings.json`',
+  '- They are written to [settings.json](https://github.com/caoxing9/aries)',
+  '',
+  '```ts',
+  '// Lines between the columns, none after the last',
+  'const td = ({ children }) => <td className="border-r last:border-r-0">{children}</td>',
+  '```',
 ].join('\n')
 
+type CustomizeTab = 'colors' | 'text' | 'messages' | 'layout' | 'effects'
+
 /**
- * Customize: every look setting on the left, and on the right a piece of a
- * conversation drawn as the page draws it, so each pick shows as it is made.
- * The settings apply at once (and go to the settings file); Reset puts them
- * all back.
+ * Customize: every look setting, in five tabs on the left, and on the right
+ * a piece of a conversation drawn as the page draws it, so each pick shows
+ * as it is made. The settings apply at once (and go to the settings file);
+ * Reset puts them all back.
  */
 function CustomizeDialog({ onClose }: { onClose: () => void }) {
   const s = useSettings()
+  const sidebarWidth = useLayout((l) => l.sidebarWidth)
+  const [tab, setTab] = useState<CustomizeTab>('colors')
+  const [fonts, setFonts] = useState<'ui' | 'mono' | 'read' | null>(null)
   const theme = s.colorTheme
   const editTheme = (patch: Partial<Settings['colorTheme']>) => updateSettings({ colorTheme: { ...theme, ...patch } })
   const group = (title: string, children: ReactNode) => (
@@ -606,85 +617,150 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col divide-y rounded-xl border bg-card">{children}</div>
     </div>
   )
-  const row = (title: string, control: ReactNode) => (
+  const row = (title: string, control: ReactNode, hint?: string) => (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2">
-      <span className="text-[13px]">{title}</span>
+      <span className="flex flex-col">
+        <span className="text-[13px]">{title}</span>
+        {hint && <span className="text-[11.5px] text-muted-foreground">{hint}</span>}
+      </span>
       {control}
     </div>
   )
+  /** A choice among a few, as a segmented control. */
+  const seg = <K extends keyof Settings>(key: K, options: [Settings[K] & string, string][]) => (
+    <Seg<Settings[K] & string> label={key} value={s[key] as Settings[K] & string} onChange={(v) => updateSettings({ [key]: v } as Partial<Settings>)} options={options.map(([id, label]) => ({ id, label: t(label) }))} />
+  )
+  const slider = (key: 'messageSize' | 'codeSize' | 'bubbleRadius' | 'radius', min: number, max: number, step: number) => (
+    <Slider value={s[key]} min={min} max={max} step={step} unit="px" label={key} onChange={(v) => updateSettings({ [key]: v })} />
+  )
+  const toggle = (key: 'compact' | 'tableZebra' | 'timestamps' | 'vibrancy', label: string) => (
+    <Switch checked={s[key]} onCheckedChange={(on) => updateSettings({ [key]: on })} aria-label={t(label)} />
+  )
+  const tabs: [CustomizeTab, string][] = [
+    ['colors', 'Colours'],
+    ['text', 'Text'],
+    ['messages', 'Messages'],
+    ['layout', 'Layout'],
+    ['effects', 'Effects'],
+  ]
   return (
-    <Sheet title={t('Customize the look')} width={1000} onOpenChange={(o) => !o && onClose()}>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,420px)_minmax(0,1fr)] gap-5">
-        <div className="scroll-thin flex min-h-0 flex-col gap-4 overflow-y-auto pr-1" data-testid="customize-controls">
-          {group(
-            t('Theme'),
-            <>
-              {row(
-                t('Theme'),
-                <Seg<Settings['appearance']>
-                  label={t('Theme')}
-                  value={s.appearance}
-                  onChange={(appearance) => updateSettings({ appearance })}
-                  options={[
-                    { id: 'system', label: t('System') },
-                    { id: 'light', label: t('Light') },
-                    { id: 'dark', label: t('Dark') },
-                  ]}
-                />,
+    <Sheet title={t('Customize the look')} width={1040} onOpenChange={(o) => !o && onClose()}>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,440px)_minmax(0,1fr)] gap-5">
+        <div className="flex min-h-0 flex-col gap-3">
+          <Seg<CustomizeTab> label={t('Customize the look')} value={tab} onChange={setTab} className="w-full *:flex-1" options={tabs.map(([id, label]) => ({ id, label: t(label) }))} />
+          <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1" data-testid="customize-controls">
+            {tab === 'colors' && (
+              <>
+                {group(
+                  t('Theme'),
+                  <>
+                    {row(t('Theme'), seg('appearance', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]))}
+                    {row(t('Color theme'), <ThemePicker current={theme.preset} onPick={(preset) => editTheme({ preset })} />)}
+                    {row(t('Accent color'), <ColorControl choices={ACCENTS} value={theme.accent} onChange={(accent) => editTheme({ accent })} />, t('Buttons, links and the caret'))}
+                    {row(t('Background'), <ColorControl choices={BACKGROUNDS} value={theme.background} onChange={(background) => editTheme({ background })} />, t('A solid color of your own; light or dark follows it'))}
+                  </>,
+                )}
+                {group(
+                  t('Parts'),
+                  <>
+                    {row(t('Sidebar'), seg('sidebarTone', [['same', 'Same as the page'], ['soft', 'A shade off'], ['strong', 'Darker']]))}
+                    {row(t('Links'), seg('linkColor', [['accent', 'Accent'], ['blue', 'Blue'], ['text', 'Text, underlined']]))}
+                    {row(t('Code block colours'), seg('codeTheme', [['github', 'GitHub'], ['dracula', 'Dracula'], ['solarized', 'Solarized'], ['nord', 'Nord']]))}
+                  </>,
+                )}
+              </>
+            )}
+            {tab === 'text' && (
+              <>
+                {group(
+                  t('Fonts'),
+                  <>
+                    {row(t('Interface font'), <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.fontFamily || t('System font')} onClick={() => setFonts('ui')} />)}
+                    {row(t('Reply font'), <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.readFont || t('The interface font')} onClick={() => setFonts('read')} />, t('A serif for the replies, say'))}
+                    {row(t('Code font'), <SelectTrigger className="h-7 min-w-[180px] justify-between" label={s.monoFontFamily || 'Menlo'} onClick={() => setFonts('mono')} />)}
+                  </>,
+                )}
+                {group(
+                  t('Sizes and spacing'),
+                  <>
+                    {row(t('Interface size'), <TextSizeControl />, t('All of the interface, larger or smaller'))}
+                    {row(t('Message text'), slider('messageSize', 13, 19, 1), t('The conversation alone'))}
+                    {row(t('Code text'), slider('codeSize', 11, 16, 0.5))}
+                    {row(t('Line height'), seg('lineHeight', [['tight', 'Tight'], ['normal', 'Normal'], ['loose', 'Loose']]))}
+                    {row(t('Paragraph spacing'), seg('paragraph', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']]))}
+                  </>,
+                )}
+              </>
+            )}
+            {tab === 'messages' && (
+              <>
+                {group(
+                  t('Your messages'),
+                  <>
+                    {row(t('Colour'), <ColorControl choices={BUBBLES} value={s.bubbleColor} onChange={(bubbleColor) => updateSettings({ bubbleColor })} />)}
+                    {row(t('Style'), seg('bubbleStyle', [['bubble', 'Bubble'], ['line', 'Line at the left'], ['plain', 'Bold, no background']]))}
+                    {row(t('Side'), seg('bubbleSide', [['right', 'Right'], ['left', 'Left']]))}
+                    {s.bubbleStyle === 'bubble' && row(t('Bubble corners'), slider('bubbleRadius', 4, 24, 1))}
+                  </>,
+                )}
+                {group(
+                  t('Replies'),
+                  <>
+                    {row(t('Table lines'), seg('tableLines', [['grid', 'Rows and columns'], ['rows', 'Rows only']]))}
+                    {row(t('Striped tables'), toggle('tableZebra', 'Striped tables'))}
+                    {row(t('Tool calls'), seg('toolCalls', [['quiet', 'One line'], ['stream', 'Each one']]))}
+                    {row(t('Show times'), toggle('timestamps', 'Show times'), t('Under each message, always'))}
+                  </>,
+                )}
+              </>
+            )}
+            {tab === 'layout' && (
+              <>
+                {group(
+                  t('Conversation'),
+                  <>
+                    {row(t('Content width'), seg('contentWidth', [['standard', 'Standard'], ['wide', 'Wide'], ['full', 'Full width']]))}
+                    {s.contentWidth === 'wide' && row(t('Wide width'), <WidePercentControl />, t('Never narrower than Standard'))}
+                    {row(t('Compact'), toggle('compact', 'Compact'), t('Tighter rows and gaps: more on screen'))}
+                  </>,
+                )}
+                {group(
+                  t('Shapes'),
+                  <>
+                    {row(t('Corners'), slider('radius', 0, 16, 1), t('Cards, tables and code blocks'))}
+                    {row(t('Composer'), seg('composerShape', [['round', 'Round'], ['soft', 'Slightly round'], ['square', 'Square']]))}
+                    {row(
+                      t('Sidebar width'),
+                      <Slider value={sidebarWidth} min={SIDEBAR_MIN} max={SIDEBAR_MAX} step={4} unit="px" label={t('Sidebar width')} onChange={setSidebarWidth} />,
+                    )}
+                  </>,
+                )}
+              </>
+            )}
+            {tab === 'effects' &&
+              group(
+                t('Window'),
+                <>
+                  {window.aries?.platform === 'darwin' && row(t('Translucent sidebar'), toggle('vibrancy', 'Translucent sidebar'), t('The desktop shows through'))}
+                  {row(t('Animation'), seg('motion', [['on', 'On'], ['reduced', 'Reduced']]))}
+                </>,
               )}
-              {row(t('Color theme'), <ThemePicker current={theme.preset} onPick={(preset) => editTheme({ preset })} />)}
-              {row(t('Accent color'), <ColorControl choices={ACCENTS} value={theme.accent} onChange={(accent) => editTheme({ accent })} />)}
-              {row(t('Background'), <ColorControl choices={BACKGROUNDS} value={theme.background} onChange={(background) => editTheme({ background })} />)}
-            </>,
-          )}
-          {group(
-            t('Messages'),
-            <>
-              {row(t('Your messages'), <ColorControl choices={BUBBLES} value={s.bubbleColor} onChange={(bubbleColor) => updateSettings({ bubbleColor })} />)}
-              {row(
-                t('Table lines'),
-                <Seg<Settings['tableLines']>
-                  label={t('Table lines')}
-                  value={s.tableLines}
-                  onChange={(tableLines) => updateSettings({ tableLines })}
-                  options={[
-                    { id: 'grid', label: t('Rows and columns') },
-                    { id: 'rows', label: t('Rows only') },
-                  ]}
-                />,
-              )}
-            </>,
-          )}
-          {group(
-            t('Text and layout'),
-            <>
-              {row(t('Text size'), <TextSizeControl />)}
-              {row(
-                t('Content width'),
-                <Seg<Settings['contentWidth']>
-                  label={t('Content width')}
-                  value={s.contentWidth}
-                  onChange={(contentWidth) => updateSettings({ contentWidth })}
-                  options={[
-                    { id: 'standard', label: t('Standard') },
-                    { id: 'wide', label: t('Wide') },
-                    { id: 'full', label: t('Full width') },
-                  ]}
-                />,
-              )}
-              {s.contentWidth === 'wide' && row(t('Wide width'), <WidePercentControl />)}
-              {row(t('Compact'), <Switch checked={s.compact} onCheckedChange={(compact) => updateSettings({ compact })} aria-label={t('Compact')} />)}
-            </>,
-          )}
+          </div>
         </div>
         <div className="flex min-h-0 flex-col gap-2">
           <div className="px-1 text-[12px] font-medium text-muted-foreground">{t('Preview')}</div>
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto rounded-xl border bg-background p-5" data-testid="customize-preview">
             <div className="flex flex-col gap-4">
-              <div className="flex justify-end">
-                <div className="max-w-[82%] rounded-[18px] bg-(--bubble) px-[14px] py-[9px] text-[15px] leading-[22px] text-(--bubble-fg)">{t(PREVIEW_ASK)}</div>
+              <div className="flex flex-col items-end" data-testid="user-message">
+                <div className="flex max-w-[82%] flex-col items-end">
+                  <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">{t(PREVIEW_ASK)}</div>
+                  <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:02</span>
+                </div>
               </div>
-              <Markdown text={t(PREVIEW_REPLY)} />
+              <div className="font-(family-name:--read-font)">
+                <Markdown text={t(PREVIEW_REPLY)} />
+                <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:03</span>
+              </div>
             </div>
           </div>
         </div>
@@ -703,7 +779,21 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
           {t('Done')}
         </Button>
       </div>
+      {fonts && <FontsDialog mono={fonts === 'mono'} read={fonts === 'read'} onClose={() => setFonts(null)} />}
     </Sheet>
+  )
+}
+
+/** A number on a slider, its value beside it. */
+function Slider({ value, min, max, step, unit, label, onChange }: { value: number; min: number; max: number; step: number; unit: string; label: string; onChange: (v: number) => void }) {
+  return (
+    <div className="flex items-center gap-3">
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} className="w-36 accent-primary" />
+      <span className="w-12 text-right text-[13px] tabular-nums text-muted-foreground">
+        {value}
+        {unit}
+      </span>
+    </div>
   )
 }
 
@@ -807,9 +897,9 @@ function ColorControl({ choices, value, onChange }: { choices: number[]; value: 
 }
 
 /** The installed fonts to pick from (the code font: the fixed-width ones), a search, and one typed as is. */
-function FontsDialog({ mono, onClose }: { mono: boolean; onClose: () => void }) {
+function FontsDialog({ mono, read = false, onClose }: { mono: boolean; read?: boolean; onClose: () => void }) {
   const s = useSettings()
-  const current = mono ? s.monoFontFamily : s.fontFamily
+  const current = read ? s.readFont : mono ? s.monoFontFamily : s.fontFamily
   const [query, setQuery] = useState('')
   const [all, setAll] = useState<string[] | null>(null)
   useEffect(() => {
@@ -820,7 +910,7 @@ function FontsDialog({ mono, onClose }: { mono: boolean; onClose: () => void }) 
     }
   }, [mono])
   const pick = (name: string | null) => {
-    updateSettings(mono ? { monoFontFamily: name ?? '' } : { fontFamily: name ?? '' })
+    updateSettings(read ? { readFont: name ?? '' } : mono ? { monoFontFamily: name ?? '' } : { fontFamily: name ?? '' })
     onClose()
   }
   const needle = query.trim().toLowerCase()
@@ -835,10 +925,10 @@ function FontsDialog({ mono, onClose }: { mono: boolean; onClose: () => void }) 
     </button>
   )
   return (
-    <Sheet title={mono ? t('Code font') : t('Interface font')} width={460} onOpenChange={(o) => !o && onClose()}>
+    <Sheet title={read ? t('Reply font') : mono ? t('Code font') : t('Interface font')} width={460} onOpenChange={(o) => !o && onClose()}>
       <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Search fonts')} />
       <div className="scroll-thin flex h-[360px] flex-col gap-px overflow-y-auto">
-        {!needle && row('default', mono ? tf('Default ({})', 'Menlo') : t("Default (the system's font)"), null, !current, null)}
+        {!needle && row('default', read ? t('The interface font') : mono ? tf('Default ({})', 'Menlo') : t("Default (the system's font)"), null, !current, null)}
         {all === null && (
           <div className="flex justify-center py-6">
             <Spinner />

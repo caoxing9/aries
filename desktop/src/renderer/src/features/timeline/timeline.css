@@ -41,3 +41,38 @@
 html[data-table-lines='rows'] .md-table :is(th, td) {
   border-right-width: 0;
 }
+
+/* Settings › Appearance › Customize › Messages. */
+html[data-table-zebra='true'] .md-table tbody tr:nth-child(even) td {
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+}
+/* One's own messages on the left, as the replies are. */
+html[data-bubble-side='left'] [data-testid='user-message'],
+html[data-bubble-side='left'] [data-testid='user-message'] > div,
+html[data-bubble-side='left'] [data-testid='user-message'] .group\/user {
+  align-items: flex-start;
+}
+/* A line at the left in place of a bubble, or bold words on nothing. */
+html[data-bubble-style='line'] .user-bubble {
+  background: transparent;
+  color: var(--foreground);
+  border-radius: 0;
+  border-left: 3px solid var(--bubble-edge, var(--primary));
+  padding: 2px 0 2px 12px;
+}
+html[data-bubble-style='plain'] .user-bubble {
+  background: transparent;
+  color: var(--foreground);
+  padding: 0;
+  font-weight: 600;
+}
+/* Each message's time, always: the one among the actions under the pointer then goes. */
+.msg-time {
+  display: none;
+}
+html[data-timestamps='true'] .msg-time {
+  display: block;
+}
+html[data-timestamps='true'] .hover-time {
+  display: none;
+}

@@ -8,7 +8,7 @@
 // fonts and the text size themselves are the frame's
 // (`features/shell/frame.ts`).
 
-import { type ColorTheme, type Settings, updateSettings, useSettings } from '@/store/settings'
+import { type ColorTheme, defaultSettings, type Settings, updateSettings, useSettings } from '@/store/settings'
 import { fontName, fontSizeOf } from '../shell/frame'
 
 interface Tone {
@@ -25,6 +25,8 @@ export const THEME_PRESETS: [string, string, number, Tone, Tone][] = [
   ['forest', 'Forest', 0x2f855a, { bg: 0xf4f7f2, fg: 0x1c2a1f, accent: 0x2f855a }, { bg: 0x141c17, fg: 0xe6efe8, accent: 0x48bb78 }],
   ['rose', 'Rose', 0xd6336c, { bg: 0xfbf6f7, fg: 0x2a1d21, accent: 0xd6336c }, { bg: 0x1f1719, fg: 0xf4e9ec, accent: 0xf06595 }],
   ['mono', 'Mono', 0x000000, { bg: 0xffffff, fg: 0x000000, accent: 0x000000 }, { bg: 0x000000, fg: 0xffffff, accent: 0xffffff }],
+  ['nord', 'Nord', 0x5e81ac, { bg: 0xeceff4, fg: 0x2e3440, accent: 0x5e81ac }, { bg: 0x2e3440, fg: 0xeceff4, accent: 0x88c0d0 }],
+  ['sand', 'Sand', 0xb7791f, { bg: 0xf6f1e7, fg: 0x2b2620, accent: 0xb7791f }, { bg: 0x1e1b16, fg: 0xf1eadc, accent: 0xd69e2e }],
 ]
 
 export const presetOf = (key: string) => THEME_PRESETS.find((p) => p[0] === key) ?? THEME_PRESETS[0]
@@ -183,11 +185,52 @@ export function applyLook(s: Settings): void {
   if (bubble === null) {
     root.style.removeProperty('--bubble')
     root.style.removeProperty('--bubble-fg')
+    root.style.removeProperty('--bubble-edge')
   } else {
     root.style.setProperty('--bubble', hexOf(bubble))
+    root.style.setProperty('--bubble-edge', hexOf(bubble))
     root.style.setProperty('--bubble-fg', hexOf(luminance(bubble) > 0.45 ? 0x1f1e1d : 0xf5f4ee))
   }
   root.dataset.tableLines = s.tableLines
+  styleElement('aries-tone').textContent = TONES[s.sidebarTone] ?? ''
+  const vars: Record<string, string> = {
+    '--link': s.linkColor === 'blue' ? 'var(--link-blue)' : s.linkColor === 'text' ? 'var(--foreground)' : 'var(--primary)',
+    '--message-size': `${numberIn(s.messageSize, 13, 19, 15)}px`,
+    '--message-leading': String(LEADINGS[s.lineHeight] ?? 1.6),
+    '--para': String(PARAGRAPHS[s.paragraph] ?? 1),
+    '--code-size': `${numberIn(s.codeSize, 11, 16, 13)}px`,
+    '--read-font': s.readFont ? `"${s.readFont}", var(--font-sans)` : 'var(--font-sans)',
+    '--bubble-radius': `${numberIn(s.bubbleRadius, 4, 24, 18)}px`,
+    '--radius': `${numberIn(s.radius, 0, 16, 8)}px`,
+    '--composer-radius': COMPOSER_RADII[s.composerShape] ?? '16px',
+  }
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
+  Object.assign(root.dataset, {
+    linkColor: s.linkColor,
+    bubbleStyle: s.bubbleStyle,
+    bubbleSide: s.bubbleSide,
+    tableZebra: String(s.tableZebra),
+    timestamps: String(s.timestamps),
+    motion: s.motion,
+  })
+  // The sidebar's material (macOS only), or the theme's sidebar colour solid.
+  root.classList.toggle('vibrant', window.aries?.platform === 'darwin' && s.vibrancy)
+}
+
+/** A number setting within its bounds, else its default. */
+const numberIn = (v: number, min: number, max: number, d: number): number => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d)
+
+const LEADINGS = { tight: 1.45, normal: 1.6, loose: 1.85 } as const
+const PARAGRAPHS = { small: 0.6, normal: 1, large: 1.5 } as const
+const COMPOSER_RADII = { round: '16px', soft: '10px', square: '4px' } as const
+
+/** The sidebar against the conversation: the theme's own (`soft`), the same colour, or a step darker. */
+const TONES: Record<Settings['sidebarTone'], string> = {
+  soft: '',
+  same: ':root,html.vibrant{--sidebar:var(--background);--sidebar-accent:color-mix(in oklab, var(--foreground) 7%, var(--background));}',
+  strong:
+    ':root{--sidebar:color-mix(in oklab, var(--foreground) 8%, var(--background));--sidebar-accent:color-mix(in oklab, var(--foreground) 15%, var(--background));}' +
+    'html.vibrant{--sidebar:color-mix(in oklab, color-mix(in oklab, var(--foreground) 12%, var(--background)) 70%, transparent);}',
 }
 
 /** The appearance the window takes: a background of one's own decides it. */
@@ -198,34 +241,46 @@ export const appearanceFor = (s: Settings): Settings['appearance'] => themeCss(s
 // what Settings changes is written there, an edit there by hand shows at
 // once, and a key taken out goes back to its default.
 
-/** The settings the file holds (each with its key there, see `toFile`). */
-const FILE_SETTINGS = [
-  'appearance',
-  'colorTheme',
-  'bubbleColor',
-  'fontFamily',
-  'monoFontFamily',
-  'fontSize',
-  'contentWidth',
-  'contentWidthPercent',
-  'compact',
-  'tableLines',
-] as const satisfies readonly (keyof Settings)[]
+/**
+ * The settings the file holds by their own name, each a choice among
+ * values, a number within bounds, a switch or a colour.
+ */
+type Kind = { of: readonly string[] } | { min: number; max: number } | 'bool' | 'color' | 'font'
+const SIMPLE = {
+  appearance: { of: ['system', 'light', 'dark'] },
+  bubbleColor: 'color',
+  contentWidth: { of: ['standard', 'wide', 'full'] },
+  contentWidthPercent: { min: 50, max: 100 },
+  compact: 'bool',
+  tableLines: { of: ['grid', 'rows'] },
+  sidebarTone: { of: ['same', 'soft', 'strong'] },
+  linkColor: { of: ['accent', 'blue', 'text'] },
+  codeTheme: { of: ['github', 'dracula', 'solarized', 'nord'] },
+  readFont: 'font',
+  messageSize: { min: 13, max: 19 },
+  codeSize: { min: 11, max: 16 },
+  lineHeight: { of: ['tight', 'normal', 'loose'] },
+  paragraph: { of: ['small', 'normal', 'large'] },
+  bubbleStyle: { of: ['bubble', 'line', 'plain'] },
+  bubbleSide: { of: ['right', 'left'] },
+  bubbleRadius: { min: 4, max: 24 },
+  tableZebra: 'bool',
+  timestamps: 'bool',
+  radius: { min: 0, max: 16 },
+  composerShape: { of: ['round', 'soft', 'square'] },
+  vibrancy: 'bool',
+  motion: { of: ['on', 'reduced'] },
+} as const satisfies Partial<Record<keyof Settings, Kind>>
 
-const DEFAULTS: Pick<Settings, (typeof FILE_SETTINGS)[number]> = {
-  appearance: 'system',
-  colorTheme: { preset: '', background: null, accent: null },
-  bubbleColor: null,
-  fontFamily: '',
-  monoFontFamily: '',
-  fontSize: 14,
-  contentWidth: 'standard',
-  contentWidthPercent: 80,
-  compact: false,
-  tableLines: 'grid',
-}
+type SimpleKey = keyof typeof SIMPLE
+const SIMPLE_KEYS = Object.keys(SIMPLE) as SimpleKey[]
 
-const oneOf = <T extends string>(v: unknown, all: readonly T[]): T | undefined => (all.includes(v as T) ? (v as T) : undefined)
+/** The settings the file holds. */
+const FILE_SETTINGS = [...SIMPLE_KEYS, 'colorTheme', 'fontFamily', 'monoFontFamily', 'fontSize'] as const satisfies readonly (keyof Settings)[]
+
+const DEFAULTS = Object.fromEntries(FILE_SETTINGS.map((k) => [k, defaultSettings[k]])) as Pick<Settings, (typeof FILE_SETTINGS)[number]>
+const defaults = (): Partial<Settings> => ({ ...DEFAULTS, colorTheme: { ...DEFAULTS.colorTheme } })
+
 const color = (v: unknown): string | null | undefined => {
   if (v === null) return null
   if (typeof v !== 'string') return undefined
@@ -239,60 +294,54 @@ const presetKey = (v: unknown): string | undefined => {
   return THEME_PRESETS.some((p) => p[0] === k) ? k : undefined
 }
 
+/** A value of the file as `kind` says, or `undefined` when it makes no sense. */
+function read(kind: Kind, v: unknown): unknown {
+  if (kind === 'bool') return typeof v === 'boolean' ? v : undefined
+  if (kind === 'color') return color(v)
+  if (kind === 'font') return typeof v === 'string' ? fontName(v) : undefined
+  if ('of' in kind) return kind.of.includes(v as string) ? v : undefined
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(kind.max, Math.max(kind.min, v)) : undefined
+}
+
 /**
  * The settings the file's keys say: those it has and makes sense of (an odd
  * value is passed over); `whole`, the rest at their defaults too.
  */
 export function fromFile(v: Record<string, unknown>, whole = false): Partial<Settings> {
-  const out: Partial<Settings> = whole ? { ...DEFAULTS, colorTheme: { ...DEFAULTS.colorTheme } } : {}
-  const appearance = oneOf(v.appearance, ['system', 'light', 'dark'] as const)
-  if (appearance) out.appearance = appearance
+  const out: Record<string, unknown> = whole ? defaults() : {}
+  for (const k of SIMPLE_KEYS) {
+    const x = read(SIMPLE[k], v[k])
+    if (x !== undefined) out[k] = k === 'contentWidthPercent' ? widePercentOf(x as number) : x
+  }
   const preset = presetKey(v.colorTheme)
   const accent = color(v.accentColor)
   const background = color(v.backgroundColor)
   if (preset !== undefined || accent !== undefined || background !== undefined || whole) {
-    const now = out.colorTheme ?? useSettings.getState().colorTheme
-    out.colorTheme = {
-      preset: preset ?? (whole ? '' : now.preset),
-      accent: accent !== undefined ? accent : whole ? null : now.accent,
-      background: background !== undefined ? background : whole ? null : now.background,
-    }
+    const now = whole ? DEFAULTS.colorTheme : useSettings.getState().colorTheme
+    out.colorTheme = { preset: preset ?? now.preset, accent: accent !== undefined ? accent : now.accent, background: background !== undefined ? background : now.background }
   }
-  const bubble = color(v.bubbleColor)
-  if (bubble !== undefined) out.bubbleColor = bubble
   if (typeof v.fontFamily === 'string') out.fontFamily = fontName(v.fontFamily)
   if (typeof v.monoFontFamily === 'string') out.monoFontFamily = fontName(v.monoFontFamily)
   if (typeof v.fontSize === 'number' && Number.isFinite(v.fontSize)) out.fontSize = fontSizeOf(v.fontSize)
-  const width = oneOf(v.contentWidth, ['standard', 'wide', 'full'] as const)
-  if (width) out.contentWidth = width
-  if (typeof v.contentWidthPercent === 'number') out.contentWidthPercent = widePercentOf(v.contentWidthPercent)
-  if (typeof v.compact === 'boolean') out.compact = v.compact
-  const lines = oneOf(v.tableLines, ['grid', 'rows'] as const)
-  if (lines) out.tableLines = lines
-  return out
+  return out as Partial<Settings>
 }
 
 /** The file's keys for the settings: a default as `null` (left out of the file). */
 export function toFile(s: Settings): Record<string, unknown> {
-  const or = <T>(v: T, d: T) => (v === d || v === '' ? null : v)
+  const or = (k: keyof typeof DEFAULTS) => (s[k] === DEFAULTS[k] || s[k] === '' ? null : s[k])
   return {
-    appearance: or(s.appearance, DEFAULTS.appearance),
+    ...Object.fromEntries(SIMPLE_KEYS.map((k) => [k, or(k)])),
     colorTheme: s.colorTheme.preset || null,
     accentColor: s.colorTheme.accent,
     backgroundColor: s.colorTheme.background,
-    bubbleColor: s.bubbleColor,
-    fontFamily: or(s.fontFamily, ''),
-    monoFontFamily: or(s.monoFontFamily, ''),
-    fontSize: or(s.fontSize, 14),
-    contentWidth: or(s.contentWidth, DEFAULTS.contentWidth),
-    contentWidthPercent: or(widePercentOf(s.contentWidthPercent), 80),
-    compact: or(s.compact, false),
-    tableLines: or(s.tableLines, DEFAULTS.tableLines),
+    fontFamily: or('fontFamily'),
+    monoFontFamily: or('monoFontFamily'),
+    fontSize: or('fontSize'),
   }
 }
 
 /** All the file's settings back at their defaults (Customize › Reset). */
-export const resetLook = (): void => updateSettings({ ...DEFAULTS, colorTheme: { ...DEFAULTS.colorTheme } })
+export const resetLook = (): void => updateSettings(defaults())
 
 /** Of `patch`, what differs from now (so the file's own news is not written back to it). */
 function changes(patch: Partial<Settings>): Partial<Settings> {
@@ -307,18 +356,10 @@ function startLook(): void {
   // After the shell's own start, which sets the appearance too.
   setTimeout(() => applyLook(useSettings.getState()), 0)
   useSettings.subscribe((s, before) => {
-    if (
-      s.colorTheme !== before.colorTheme ||
-      s.compact !== before.compact ||
-      s.contentWidth !== before.contentWidth ||
-      s.contentWidthPercent !== before.contentWidthPercent ||
-      s.bubbleColor !== before.bubbleColor ||
-      s.tableLines !== before.tableLines ||
-      s.appearance !== before.appearance
-    )
-      // After every other listener (the shell sets the appearance too).
-      queueMicrotask(() => applyLook(useSettings.getState()))
-    if (fileRead && FILE_SETTINGS.some((k) => s[k] !== before[k])) void window.aries.settings?.writeFile(toFile(s))
+    if (!FILE_SETTINGS.some((k) => s[k] !== before[k])) return
+    // After every other listener (the shell sets the appearance too).
+    queueMicrotask(() => applyLook(useSettings.getState()))
+    if (fileRead) void window.aries.settings?.writeFile(toFile(s))
   })
   // What the file says, read as the app starts, wins; then the file is
   // written whole, the settings it did not have included.
