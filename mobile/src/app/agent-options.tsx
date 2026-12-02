@@ -2,8 +2,9 @@
 
 import * as Haptics from 'expo-haptics'
 import { useLocalSearchParams } from 'expo-router'
-import { Pressable, ScrollView, Text, View } from 'react-native'
-import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
+import { useState } from 'react'
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { modelLabel, modesOf, pickableModels, thinkingOptions } from '@aries/core/models'
 import { Icon } from '@/components/Icon'
 import { session, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
@@ -57,6 +58,10 @@ export default function AgentOptions() {
   if (!agent) return null
   const s = session()
   const patch = (fields: Partial<typeof agent>) => s?.upsertAgent({ ...agent, ...fields })
+  const pickModel = (id: string) => {
+    patch({ model: id })
+    void s?.setAgentModel(agent.id, id)
+  }
   return (
     <ScrollView
       className="flex-1 bg-grouped"
@@ -66,12 +71,13 @@ export default function AgentOptions() {
       <Section
         title={t('Model')}
         current={agent.model}
-        options={(provider?.models ?? []).map((m) => ({ id: m.id, label: m.label || modelLabel(provider, m.id) }))}
-        onPick={(id) => {
-          patch({ model: id })
-          void s?.setAgentModel(agent.id, id)
-        }}
+        options={pickableModels(provider, agent.model).map((m) => ({
+          id: m.id,
+          label: m.label || modelLabel(provider, m.id),
+        }))}
+        onPick={pickModel}
       />
+      <OtherModel onUse={pickModel} />
       <Section
         title={t('Thinking')}
         current={agent.thinkingId}
@@ -91,5 +97,41 @@ export default function AgentOptions() {
         }}
       />
     </ScrollView>
+  )
+}
+
+/** A model the list lacks, by its id: what the agent's CLI takes (`claude-opus-5-5`, `gpt-5.5`). */
+function OtherModel({ onUse }: { onUse: (id: string) => void }) {
+  const [id, setId] = useState('')
+  const use = () => {
+    const model = id.trim()
+    if (!model) return
+    void Haptics.selectionAsync()
+    onUse(model)
+    setId('')
+  }
+  return (
+    <View className="-mt-4 gap-1.5">
+      <View className="flex-row items-center gap-2 rounded-xl bg-card py-1 pr-1.5 pl-4">
+        <TextInput
+          value={id}
+          onChangeText={setId}
+          onSubmitEditing={use}
+          placeholder={t('Another model, by its ID')}
+          placeholderTextColorClassName="accent-faint"
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="done"
+          className="flex-1 py-2 font-mono text-sm text-foreground"
+        />
+        <Pressable
+          onPress={use}
+          disabled={!id.trim()}
+          className={`rounded-full bg-secondary px-3 py-1.5 ${id.trim() ? 'active:opacity-60' : 'opacity-40'}`}
+        >
+          <Text className="text-sm font-medium text-primary">{t('Use')}</Text>
+        </Pressable>
+      </View>
+    </View>
   )
 }

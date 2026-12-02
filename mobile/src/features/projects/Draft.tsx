@@ -12,7 +12,7 @@ import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Project, type Provider, providerAvailable, type Workspace } from '@aries/core/model'
-import { defaultsFor, modelLabel, thinkingOptions } from '@aries/core/models'
+import { defaultsFor, modelLabel, pickableModels, thinkingOptions } from '@aries/core/models'
 import type { NewAgentChoice } from '@aries/core/session'
 import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
@@ -312,21 +312,22 @@ function ModelChip({
         thinkingId: m ? (m.defaultThinking ?? m.thinking[0]?.id) : base.thinkingId,
       }
     }
-    const agents: MenuAction[] = usable.map((p) =>
-      p.models.length
+    const agents: MenuAction[] = usable.map((p) => {
+      const models = pickableModels(p, p.id === choice.provider ? choice.model : undefined)
+      return models.length
         ? {
             title: p.label,
             subtitle: p.id === choice.provider ? modelLabel(p, choice.model) : undefined,
             state: p.id === choice.provider ? 'on' : 'off',
-            subactions: p.models.map((m) =>
+            subactions: models.map((m) =>
               act(m.label, () => onChange(withModel(p, m.id)), {
                 subtitle: m.description || undefined,
                 state: p.id === choice.provider && m.id === choice.model ? 'on' : 'off',
               }),
             ),
           }
-        : act(p.label, () => onChange(defaultsFor(p)), { state: p.id === choice.provider ? 'on' : 'off' }),
-    )
+        : act(p.label, () => onChange(defaultsFor(p)), { state: p.id === choice.provider ? 'on' : 'off' })
+    })
     const actions: MenuAction[] = [{ id: 'agents', title: '', displayInline: true, subactions: agents }]
     if (levels.length > 1) {
       actions.push({

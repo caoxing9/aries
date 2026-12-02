@@ -168,9 +168,7 @@ export default function Feedback() {
         disabled={empty || sending}
         className={`mt-2 h-12 items-center justify-center rounded-full bg-primary ${empty || sending ? 'opacity-40' : 'active:opacity-80'}`}
       >
-        <Text className="text-base font-semibold text-primary-foreground">
-          {sending ? t('Sending…') : t('Submit')}
-        </Text>
+        <Text className="text-base font-semibold text-primary-foreground">{sending ? t('Sending…') : t('Submit')}</Text>
       </Pressable>
       <Pressable
         onPress={onGitHub}
