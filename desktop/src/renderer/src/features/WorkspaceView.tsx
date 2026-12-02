@@ -13,7 +13,7 @@ import type { Workspace } from '@aries/core/model'
 import { type PanelDef, useRegistry } from '@/lib/registry'
 import { conversationTitle } from '@aries/core/sidebar'
 import { useApp } from '@/store/app'
-import { EXPLORER_FITS, EXPLORER_MAX, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
+import { EXPLORER_FITS, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
@@ -132,7 +132,6 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   id="explorer-pane"
                   size={rightWidth}
                   minSize={EXPLORER_MIN}
-                  maxSize={EXPLORER_MAX}
                   collapsible
                   collapsedThreshold={60}
                   groupResizeBehavior="preserve-pixel-size"
