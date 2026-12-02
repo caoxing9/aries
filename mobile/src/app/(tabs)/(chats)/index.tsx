@@ -10,7 +10,7 @@ import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
 import { HostChip } from '@/components/HostChip'
-import { hostFirst, useTuckedSearch } from '@/components/TabStack'
+import { hostFirst } from '@/components/TabStack'
 import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { session, useApp } from '@/lib/app'
@@ -55,12 +55,10 @@ export default function Chats() {
     ]
   }, [agents, workspaces, query])
 
-  const tucked = useTuckedSearch<Agent, { key: string; title: string; data: Agent[] }>(
-    sections.some((s) => s.data.length > 0),
-  )
-
   return (
-    <View className="flex-1 bg-background">
+    // The list itself the screen's first view, no view around it: UIKit then follows its scrolling, and the
+    // search under the title is out of sight until the list is pulled down.
+    <>
       <Stack.Screen
         options={{
           title: t('Chats'),
@@ -75,7 +73,7 @@ export default function Chats() {
               },
             ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
-          // Under the title, out of sight until the list is pulled down (`useTuckedSearch`): no button in the bar.
+          // Under the title, out of sight until the list is pulled down (Messages'): no button in the bar.
           headerSearchBarOptions: {
             placeholder: t('Search'),
             placement: 'stacked',
@@ -86,7 +84,7 @@ export default function Chats() {
         }}
       />
       <SectionList
-        {...tucked}
+        className="flex-1 bg-background"
         contentInsetAdjustmentBehavior="automatic"
         sections={sections}
         keyExtractor={(a) => a.id}
@@ -130,7 +128,7 @@ export default function Chats() {
           </View>
         }
       />
-    </View>
+    </>
   )
 }
 

@@ -17,7 +17,9 @@ export default function Projects() {
   useZh()
   const [query, setQuery] = useState('')
   return (
-    <View className="flex-1 bg-grouped">
+    // The list the screen's first view (no view around it): UIKit follows its scrolling and keeps the search
+    // out of sight until it is pulled down. The stack draws the grouped backdrop.
+    <>
       <Stack.Screen
         options={{
           title: t('Projects'),
@@ -48,7 +50,7 @@ export default function Projects() {
         onWorkspace={(w) => openWorkspace(w.id)}
         onProject={(p) => newInProject(p.id)}
       />
-    </View>
+    </>
   )
 }
 
