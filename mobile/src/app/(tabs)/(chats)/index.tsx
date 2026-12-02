@@ -50,11 +50,12 @@ export default function Chats() {
         options={{
           title: t('Chats'),
           ...withHostChip(),
-          // The system's search field, under the large title (as Mail and Messages have it).
+          // Search is the bar's own magnifier (iOS 26), not a field of its own under the title:
+          // the list keeps the room. Kept in the bar, out of the toolbar the tabs would share.
           headerSearchBarOptions: {
             placeholder: t('Search'),
-            placement: 'stacked',
-            hideWhenScrolling: true,
+            placement: 'integratedButton',
+            allowToolbarIntegration: false,
             onChangeText: (e) => setQuery(e.nativeEvent.text),
             onCancelButtonPress: () => setQuery(''),
           },
