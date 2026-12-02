@@ -1641,5 +1641,21 @@
   "Slime": "史莱姆",
   "Jelly": "果冻史莱姆",
   "Ram": "白羊座",
-  "Night Ram": "白羊星夜"
+  "Night Ram": "白羊星夜",
+  "Add folder…": "添加目录…",
+  "Additional folders": "附加目录",
+  "Artifact": "产物",
+  "Could not update additional folders": "无法更新附加目录",
+  "Extra directories Antigravity can read and edit in this conversation.": "Antigravity 在当前会话中可额外读写这些目录。",
+  "Feedback requested": "待反馈",
+  "Primary": "主目录",
+  "Run terminal commands inside Antigravity's sandbox (--sandbox)": "在 Antigravity 沙箱中运行终端命令（--sandbox）",
+  "Sandbox": "沙箱",
+  "Start Antigravity with a custom agent profile (--agent)": "使用自定义 Agent 配置启动 Antigravity（--agent）",
+  "Swarm · {}": "协作群 · {}",
+  "Update CLI": "更新 CLI",
+  "Workflow": "工作流",
+  "ran 1 workflow": "运行了 1 个工作流",
+  "ran {} workflows": "运行了 {} 个工作流",
+  "{} working": "{} 工作中"
 }

@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
 import { type Agent, isRunning, providerFamily } from '@aries/core/model'
-import { createAgent, type NewAgentChoice, onConnected, rememberChoice, setDraft, stopAgent, useApp } from '@/store/app'
+import {
+  createAgent,
+  type NewAgentChoice,
+  onConnected,
+  rememberChoice,
+  setAgentAdditionalDirectories,
+  setDraft,
+  stopAgent,
+  useApp,
+} from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { FindBar } from '../conversation/Find'
 import { FIND_EVENT } from '@aries/core/conversation'
@@ -31,7 +40,7 @@ import { Timeline } from '../timeline/Timeline'
 import { Composer, ComposerHint } from './Composer'
 import { PermissionCard } from './PermissionCard'
 import { AgentPickers, DraftPickers, initialChoice } from './pickers'
-import { WhereChip } from './WhereChip'
+import { AdditionalDirsChip, WhereChip } from './WhereChip'
 
 /** A conversation: its rows, what it waits on you for, and the message box. */
 export function AgentView({ agent }: { agent: Agent }) {
@@ -171,7 +180,17 @@ export function AgentView({ agent }: { agent: Agent }) {
           autoFocus
           suggestion={agent.promptSuggestion}
           inside={<ComposerNotes agentId={agent.id} />}
-          left={<WhereChip workspaceId={agent.workspaceId} cwd={cwd} />}
+          left={
+            <div className="flex min-w-0 flex-1 items-center gap-0.5">
+              <WhereChip workspaceId={agent.workspaceId} cwd={cwd} />
+              <AdditionalDirsChip
+                provider={agent.provider}
+                cwd={cwd}
+                dirs={agent.additionalDirectories ?? []}
+                onChange={(dirs) => setAgentAdditionalDirectories(agent.id, dirs)}
+              />
+            </div>
+          }
           controls={
             <>
               <AgentPickers agent={agent} />
@@ -262,7 +281,17 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
           onSubmit={submit}
           busy={busy || !choice.provider}
           autoFocus
-          left={<WhereChip workspaceId={workspaceId} cwd={cwd} />}
+          left={
+            <div className="flex min-w-0 flex-1 items-center gap-0.5">
+              <WhereChip workspaceId={workspaceId} cwd={cwd} />
+              <AdditionalDirsChip
+                provider={choice.provider}
+                cwd={cwd}
+                dirs={choice.additionalDirectories ?? []}
+                onChange={(additionalDirectories) => setChoice({ ...choice, additionalDirectories })}
+              />
+            </div>
+          }
           controls={<DraftPickers value={choice} onChange={setChoice} cwd={cwd} />}
         />
         <ComposerHint message={hint} error={!!error} />

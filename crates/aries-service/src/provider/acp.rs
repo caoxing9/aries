@@ -249,6 +249,38 @@ fn content_text(call: &Value) -> String {
         .join("\n")
 }
 
+/// Extracts Antigravity's `ArtifactMetadata` from a file-writing tool call.
+fn artifact_metadata(input: &Value) -> Option<Value> {
+    let meta = input
+        .get("ArtifactMetadata")
+        .or_else(|| input.get("artifactMetadata"))
+        .and_then(Value::as_object)?;
+    let summary = meta
+        .get("Summary")
+        .or_else(|| meta.get("summary"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    let user_facing = meta
+        .get("UserFacing")
+        .or_else(|| meta.get("userFacing"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let request_feedback = meta
+        .get("RequestFeedback")
+        .or_else(|| meta.get("requestFeedback"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if summary.is_empty() && !user_facing && !request_feedback {
+        return None;
+    }
+    Some(json!({
+        "summary": summary,
+        "userFacing": user_facing,
+        "requestFeedback": request_feedback,
+    }))
+}
+
 /// A call as the timeline shows it: by what kind of thing it does, with
 /// what it was given and what came of it.
 pub(super) fn row(id: &str, call: &Value) -> Value {
@@ -267,7 +299,7 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
         .flatten()
         .filter(|block| block["type"] == "diff")
         .collect();
-    let (name, detail) = match call["kind"].as_str() {
+    let (name, mut detail) = match call["kind"].as_str() {
         Some("execute") => {
             let command = input["command"]
                 .as_str()
@@ -292,7 +324,7 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
             "read",
             json!({"type":"read","filePath":path.unwrap_or(title)}),
         ),
-        Some("edit" | "delete" | "move") => match diffs.as_slice() {
+        Some("edit" | "write" | "delete" | "move") => match diffs.as_slice() {
             [block] if block["oldText"].is_null() => (
                 "write",
                 diff::write_detail(
@@ -379,6 +411,11 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
                 "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }}),
         ),
     };
+    if matches!(detail["type"].as_str(), Some("write" | "edit"))
+        && let Some(artifact) = artifact_metadata(input)
+    {
+        detail["artifact"] = artifact;
+    }
     // Named by what Gemini called it, where it said.
     let name = if title.is_empty() { name } else { title };
     let failed = call["status"] == "failed";

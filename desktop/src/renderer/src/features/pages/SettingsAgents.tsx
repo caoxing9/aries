@@ -521,7 +521,9 @@ function Details({
       {install?.error && (
         <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
       )}
-      {(installableHere || (latest && d?.path && !update?.updating) || removable) && (
+      {(installableHere ||
+        (d?.path && !update?.updating && (latest || (update?.install && update.command === 'agy update'))) ||
+        removable) && (
         <div className="flex flex-wrap items-center gap-2">
           {installableHere && (
             <Button size="sm" onClick={() => void installAgent(p.id)} disabled={install?.running}>
@@ -533,6 +535,12 @@ function Details({
             <Button size="sm" variant="outline" onClick={() => void updateAgent(d.path!, [p.id])}>
               <Download />
               {tf('Update to {}', latest)}
+            </Button>
+          )}
+          {!latest && update?.install && update.command === 'agy update' && d?.path && !update?.updating && (
+            <Button size="sm" variant="outline" onClick={() => void updateAgent(d.path!, [p.id])}>
+              <Download />
+              {t('Update CLI')}
             </Button>
           )}
           {removable && (

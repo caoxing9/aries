@@ -414,7 +414,8 @@ impl Host {
         let Some(record) = self.state.agents.get(agent) else {
             return;
         };
-        self.publish("agent_update", json!({"kind":"upsert","agent":record}));
+        let enriched = enrich_agent(&self.home, record);
+        self.publish("agent_update", json!({"kind":"upsert","agent":enriched}));
         let Some(workspace) = record["workspaceId"].as_str().map(str::to_owned) else {
             return;
         };
@@ -799,6 +800,69 @@ impl Host {
     }
 }
 
+fn normalize_dirs(value: &Value, cwd: &str) -> Vec<String> {
+    let cwd_trimmed = cwd.trim_end_matches('/');
+    let mut out = Vec::new();
+    for entry in value.as_array().into_iter().flatten() {
+        let Some(raw) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let normalized = raw.trim_end_matches('/');
+        let candidate = if normalized.is_empty() { "/" } else { normalized };
+        if !cwd_trimmed.is_empty() && candidate == cwd_trimmed {
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == candidate) {
+            out.push(candidate.to_owned());
+        }
+    }
+    out
+}
+
+fn provider_features(
+    home: &std::path::Path,
+    provider: &str,
+    cwd: Option<&str>,
+    values: &Value,
+) -> Vec<Value> {
+    let Ok(config) = crate::config::read(home) else {
+        return Vec::new();
+    };
+    let settings = &config["providers"][provider];
+    match provider::family(provider, settings) {
+        Some("antigravity") => provider::antigravity::features(settings, cwd, values),
+        _ => Vec::new(),
+    }
+}
+
+fn feature_values_of(agent: &Value) -> Value {
+    if agent["featureValues"].is_object() {
+        return agent["featureValues"].clone();
+    }
+    let mut map = serde_json::Map::new();
+    for feat in agent["features"].as_array().into_iter().flatten() {
+        if let Some(id) = feat["id"].as_str()
+            && !feat["value"].is_null()
+        {
+            map.insert(id.to_owned(), feat["value"].clone());
+        }
+    }
+    Value::Object(map)
+}
+
+fn enrich_agent(home: &std::path::Path, agent: &Value) -> Value {
+    let mut out = agent.clone();
+    if let Some(provider) = out["provider"].as_str().map(str::to_owned) {
+        let cwd = out["cwd"].as_str().map(str::to_owned);
+        let values = feature_values_of(&out);
+        let features = provider_features(home, &provider, cwd.as_deref(), &values);
+        if !features.is_empty() || out["features"].is_array() {
+            out["features"] = Value::Array(features);
+        }
+    }
+    out
+}
+
 /// The agent's session, started if it has none (or its last one ended).
 fn session(
     shared: &Shared,
@@ -826,9 +890,10 @@ fn session(
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
+    let cwd = text(agent, "cwd")?.to_owned();
     let start = provider::Start {
         family,
-        cwd: text(agent, "cwd")?.to_owned(),
+        cwd: cwd.clone(),
         settings,
         session: agent
             .pointer("/persistence/sessionId")
@@ -857,6 +922,8 @@ fn session(
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_owned),
+        additional_directories: normalize_dirs(&agent["additionalDirectories"], &cwd),
+        features: feature_values_of(agent),
     };
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let commands = provider::start(
@@ -1625,10 +1692,22 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             json!({"entries":host.state.workspaces.values().filter(|workspace|workspace["archivedAt"].is_null()).collect::<Vec<_>>()})
         }
         "fetch_agents_request" => {
-            json!({"entries":host.state.agents.values().filter(|agent| agent["archivedAt"].is_null()).collect::<Vec<_>>()})
+            let entries: Vec<Value> = host
+                .state
+                .agents
+                .values()
+                .filter(|agent| agent["archivedAt"].is_null())
+                .map(|agent| enrich_agent(&host.home, agent))
+                .collect();
+            json!({"entries":entries})
         }
         "fetch_agent_request" => {
-            json!({"agent":host.state.agents.get(text(request,"agentId")?).ok_or("Unknown agent")?})
+            let agent = host
+                .state
+                .agents
+                .get(text(request, "agentId")?)
+                .ok_or("Unknown agent")?;
+            json!({"agent":enrich_agent(&host.home, agent)})
         }
         "get_providers_snapshot_request" => {
             provider::snapshot(&crate::config::read(&host.home).map_err(|error| error.to_string())?)
@@ -1913,7 +1992,27 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 json!({"parentAgentId":parent,"subagentId":started,"rows":page["entries"],"hasOlder":page["hasOlder"]})
             }
         }
-        "list_provider_features_request" => json!({"provider":request["provider"],"features":[]}),
+        "list_provider_features_request" => {
+            let draft = &request["draftConfig"];
+            let provider = draft["provider"]
+                .as_str()
+                .or_else(|| request["provider"].as_str())
+                .unwrap_or_default();
+            let cwd = draft["cwd"]
+                .as_str()
+                .or_else(|| request["cwd"].as_str());
+            let values = if draft["featureValues"].is_object() {
+                &draft["featureValues"]
+            } else {
+                &request["featureValues"]
+            };
+            let features = if provider.is_empty() {
+                Vec::new()
+            } else {
+                provider_features(&host.home, provider, cwd, values)
+            };
+            json!({"provider":provider,"features":features})
+        }
         // The app says whether it is in front, every half minute while it
         // is: a turn's end is not pushed to the phone while someone is
         // here using it (`push`).
@@ -1957,11 +2056,14 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         | "set_agent_model_request"
         | "set_agent_mode_request"
         | "set_agent_thinking_request"
+        | "set_agent_feature_request"
+        | "set_agent_additional_directories_request"
         | "archive_agent_request"
         | "clear_agent_attention"
         | "refresh_agent_request" => {
             let agent_id = text(request, "agentId")?;
             let host = &mut *host;
+            let home = host.home.clone();
             let agent = host.state.agents.get_mut(agent_id).ok_or("Unknown agent")?;
             // Told to the agent's session if it has one; one started
             // later starts with what its record says.
@@ -1977,6 +2079,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     .map(str::to_owned)
             };
             let mut restored = false;
+            let mut restart_if_idle = false;
             match kind {
                 "archive_agent_request" => {
                     agent["archivedAt"] = now();
@@ -2003,6 +2106,30 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     agent["currentModeId"] = json!(mode);
                     tell(Command::Mode(mode.to_owned()));
                 }
+                "set_agent_feature_request" => {
+                    let feature_id = text(request, "featureId")?;
+                    if !agent["featureValues"].is_object() {
+                        agent["featureValues"] = feature_values_of(agent);
+                    }
+                    agent["featureValues"][feature_id] = request["value"].clone();
+                    if let Some(provider) = agent["provider"].as_str().map(str::to_owned) {
+                        let cwd = agent["cwd"].as_str().map(str::to_owned);
+                        let features = provider_features(
+                            &home,
+                            &provider,
+                            cwd.as_deref(),
+                            &agent["featureValues"],
+                        );
+                        agent["features"] = Value::Array(features);
+                    }
+                    restart_if_idle = true;
+                }
+                "set_agent_additional_directories_request" => {
+                    let cwd = agent["cwd"].as_str().unwrap_or_default().to_owned();
+                    let dirs = normalize_dirs(&request["additionalDirectories"], &cwd);
+                    agent["additionalDirectories"] = json!(dirs);
+                    restart_if_idle = true;
+                }
                 "clear_agent_attention" => agent["requiresAttention"] = json!(false),
                 "refresh_agent_request" => {
                     if request["restore"] == true {
@@ -2023,7 +2150,16 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                             agent["labels"][key] = value.clone()
                         }
                     }
+                    if request["additionalDirectories"].is_array() {
+                        let cwd = agent["cwd"].as_str().unwrap_or_default().to_owned();
+                        let dirs = normalize_dirs(&request["additionalDirectories"], &cwd);
+                        agent["additionalDirectories"] = json!(dirs);
+                        restart_if_idle = true;
+                    }
                 }
+            }
+            if restart_if_idle && host.state.agents[agent_id]["status"] != "running" {
+                host.sessions.remove(agent_id);
             }
             // A conversation taken out of the archive comes back with its
             // workspace (and its project): archived with it, the workspace
@@ -2059,7 +2195,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 host.publish(kind, payload);
             }
             host.update_agent(agent_id);
-            json!({"agent":host.state.agents[agent_id]})
+            json!({"agent":enrich_agent(&host.home, &host.state.agents[agent_id])})
         }
         // The client's answer to what an agent asked. The session says
         // when it is settled; with no session left to tell (the service
@@ -2383,12 +2519,32 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             } else {
                 json!({})
             };
-            let agent = json!({"id":agent_id,"provider":provider,"cwd":workspace["workspaceDirectory"],
+            let cwd = workspace["workspaceDirectory"].as_str().unwrap_or_default();
+            let feature_values = if config["featureValues"].is_object() {
+                config["featureValues"].clone()
+            } else {
+                json!({})
+            };
+            let features = provider_features(&host.home, provider, Some(cwd), &feature_values);
+            let additional_directories = normalize_dirs(&config["additionalDirectories"], cwd);
+            let mut agent = json!({"id":agent_id,"provider":provider,"cwd":workspace["workspaceDirectory"],
                 "workspaceId":workspace["id"],"status":"idle","model":config["model"],
                 "thinkingOptionId":config["thinkingOptionId"],"labels":labels,
                 "currentModeId":provider::mode(family, config["modeId"].as_str()),
                 "availableModes":provider::modes(family),"pendingPermissions":[],
                 "title":prompt.chars().take(72).collect::<String>(),"createdAt":created,"updatedAt":created});
+            if feature_values
+                .as_object()
+                .is_some_and(|map| !map.is_empty())
+            {
+                agent["featureValues"] = feature_values;
+            }
+            if !features.is_empty() {
+                agent["features"] = Value::Array(features);
+            }
+            if !additional_directories.is_empty() {
+                agent["additionalDirectories"] = json!(additional_directories);
+            }
             host.state.agents.insert(agent_id.clone(), agent);
             host.persist().map_err(|error| error.to_string())?;
             host.publish(
@@ -2409,7 +2565,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             if kind == "create_agent_request" {
                 response = "status".into();
             }
-            json!({"workspace":workspace,"agent":host.state.agents[&agent_id],"status":"agent_created"})
+            json!({"workspace":workspace,"agent":enrich_agent(&host.home, &host.state.agents[&agent_id]),"status":"agent_created"})
         }
         "send_agent_message_request" => {
             check_input(request)?;

@@ -19,11 +19,13 @@ import {
   ImageIcon,
   Layers,
   LoaderCircle,
+  MessageSquare,
   MoreHorizontal,
   Play,
+  Sparkles,
   X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -46,8 +48,10 @@ import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { openPanel } from '@/store/layout'
 import { openPathFromConversation } from '@/features/terminal/files'
+import { TimelineActionsContext } from '../conversation/MessageActions'
 import { StatusDot } from '../StatusDot'
 import {
+  type ArtifactItem,
   describe,
   type Group,
   shortCount,
@@ -499,6 +503,54 @@ export function MadeCards({ paths }: { paths: string[] }) {
           <ChevronDown className="size-[13px]" />
         </button>
       )}
+    </div>
+  )
+}
+
+/** User-facing artifacts (`ArtifactMetadata`) produced in a turn, with open and feedback-reply actions. */
+export function ArtifactCards({ items }: { items: ArtifactItem[] }) {
+  const ctx = useContext(TimelineActionsContext)
+  if (!items.length) return null
+  return (
+    <div data-find-skip="" data-testid="artifact-cards" className="my-1.5 flex flex-col gap-2 select-none">
+      {items.map((a) => {
+        const name = nameOf(a.path)
+        const dir = shortDir(a.path)
+        return (
+          <div
+            key={a.path}
+            className="flex flex-col gap-2 rounded-xl border border-primary/25 bg-primary/[0.03] px-3.5 py-2.5"
+          >
+            <div className="flex items-center gap-2">
+              <Sparkles className="size-4 shrink-0 text-primary" />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="truncate text-[13.5px] font-medium text-foreground">{name}</span>
+                  <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary">
+                    {t('Artifact')}
+                  </span>
+                  {a.requestFeedback && (
+                    <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10.5px] font-semibold text-primary">
+                      {t('Feedback requested')}
+                    </span>
+                  )}
+                </div>
+                {dir && <span className="truncate text-[11px] text-(--fg-faint)">{dir}</span>}
+              </div>
+              <Button variant="secondary" size="sm" onClick={() => openPathFromConversation(a.path)}>
+                {t('Open')}
+              </Button>
+              {a.requestFeedback && ctx && !ctx.readOnly && ctx.focusComposer && (
+                <Button size="sm" onClick={() => ctx.focusComposer?.()}>
+                  <MessageSquare className="size-3.5" />
+                  {t('Reply')}
+                </Button>
+              )}
+            </div>
+            {a.summary && <p className="selectable text-[13px] leading-[19px] text-foreground/90">{a.summary}</p>}
+          </div>
+        )
+      })}
     </div>
   )
 }

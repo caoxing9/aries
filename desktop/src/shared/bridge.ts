@@ -84,6 +84,7 @@ export interface AppInfo {
 /** How an agent's CLI was installed, by where its binary is (`src/main/settings.ts`). */
 export type CliInstall =
   | { kind: 'claude-native' }
+  | { kind: 'agy-native' }
   | { kind: 'brew-cask'; name: string }
   | { kind: 'brew-formula'; name: string }
   | { kind: 'npm'; name: string }

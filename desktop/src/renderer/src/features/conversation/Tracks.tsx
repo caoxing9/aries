@@ -1,5 +1,6 @@
 import {
   ArrowDown,
+  ArrowUpRight,
   Check,
   CircleDashed,
   Clock,
@@ -8,6 +9,7 @@ import {
   ListTodo,
   Square,
   SquareTerminal,
+  Users,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -18,13 +20,20 @@ import { type Agent, isRunning } from '@aries/core/model'
 import type { Item, TodoLine } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
-import { type BackgroundItem, backgroundWork, type Subagent, type WorkPiece } from '@aries/core/conversation'
+import {
+  type BackgroundItem,
+  backgroundWork,
+  sortSubagents,
+  type Subagent,
+  type WorkPiece,
+} from '@aries/core/conversation'
 import { runTime } from '@aries/core/text'
+import { StatusDot } from '../StatusDot'
 import { closeElsewhere, openSubagent, stopBackground, useConversation } from './store'
 
 const TODO_SHOWN = 3
 
-type Part = 'todo'
+type Part = 'todo' | 'swarm'
 
 /** The latest task list in the conversation. */
 function latestTodos(items: Item[] | undefined): TodoLine[] | null {
@@ -37,22 +46,34 @@ function latestTodos(items: Item[] | undefined): TodoLine[] | null {
 }
 
 /**
- * The agent's todo list over the composer, once a turn has ended with some
- * of it left ("Tasks · 3/7 done"); pressed, the list. Its sub-agents and
- * its background work are one line at the conversation's end
- * (`BackgroundWorkLine`), as T3 Code has them.
+ * The agent's todo list and read-only Swarm board over the composer:
+ * - Tasks once a turn ends with items left ("Tasks · 3/7 done")
+ * - Swarm workers whenever the conversation has an Antigravity Swarm (live or completed, read-only)
  */
 export function WorkTracks({ agent }: { agent: Agent }) {
+  useZh()
   const todos = useApp((s) => latestTodos(s.timelines[agent.id]?.items))
+  const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
+  const swarmWorkers = useMemo(() => sortSubagents(subs.filter((s) => s.swarm)), [subs])
   const [chosen, setChosen] = useState<Part | null | undefined>(undefined)
   const [allTodos, setAllTodos] = useState(false)
   const parts: Part[] = []
   // While the agent works, the conversation shows the list itself, ticked off in place: here once the turn is over and some are left.
   if (!isRunning(agent) && todos?.length && !todos.every((l) => l.done)) parts.push('todo')
+  if (swarmWorkers.length > 0) parts.push('swarm')
   if (!parts.length) return null
   const want = chosen === undefined ? null : chosen
   const open = want && parts.includes(want) ? want : null
   const toggle = (part: Part) => setChosen(open === part ? null : part)
+  const swarmTitle = swarmWorkers.find((w) => w.swarmTitle)?.swarmTitle
+  const swarmRunning = swarmWorkers.filter((w) => w.status === 'running').length
+  const swarmDone = swarmWorkers.filter((w) => w.status === 'completed').length
+  const swarmFailed = swarmWorkers.filter((w) => w.status === 'failed').length
+  const swarmStats = [
+    ...(swarmRunning > 0 ? [tf('{} working', swarmRunning)] : []),
+    ...(swarmDone > 0 ? [tf('{} done', swarmDone)] : []),
+    ...(swarmFailed > 0 ? [tf('{} failed', swarmFailed)] : []),
+  ].join(' · ')
   return (
     <div className="mb-1" data-testid="work-tracks">
       <div className="flex h-7 min-w-0 items-center gap-1 px-1">
@@ -67,14 +88,67 @@ export function WorkTracks({ agent }: { agent: Agent }) {
             </span>
           </TrackTab>
         )}
+        {parts.includes('swarm') && (
+          <TrackTab open={open === 'swarm'} onClick={() => toggle('swarm')} shrink>
+            <Users className="size-3.5 shrink-0 text-primary" />
+            <span className="shrink-0 font-medium text-foreground/80">
+              {swarmTitle ? `${swarmTitle} · ${swarmWorkers.length}` : tf('Swarm · {}', swarmWorkers.length)}
+            </span>
+            {swarmStats && <span className="min-w-0 shrink truncate text-(--fg-faint)">{swarmStats}</span>}
+          </TrackTab>
+        )}
       </div>
       {open && (
-        <div className="scroll-thin mt-0.5 max-h-[120px] overflow-y-auto rounded-xl border bg-card p-1 shadow-sm">
+        <div className="scroll-thin mt-0.5 max-h-[168px] overflow-y-auto rounded-xl border bg-card p-1 shadow-sm">
           {open === 'todo' && todos && (
             <TodoRows lines={todos} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />
           )}
+          {open === 'swarm' && <SwarmBoard agentId={agent.id} workers={swarmWorkers} />}
         </div>
       )}
+    </div>
+  )
+}
+
+function swarmStatusLabel(status: string): string {
+  switch (status) {
+    case 'running':
+      return t('Working')
+    case 'completed':
+      return t('Done')
+    case 'failed':
+      return t('Failed')
+    case 'canceled':
+      return t('Stopped')
+    default:
+      return status
+  }
+}
+
+/** Read-only Swarm worker board: click any worker to inspect its transcript. */
+function SwarmBoard({ agentId, workers }: { agentId: string; workers: Subagent[] }) {
+  return (
+    <div className="flex flex-col gap-0.5" data-testid="swarm-board">
+      {workers.map((w) => {
+        const dot =
+          w.status === 'running' ? 'running' : w.status === 'failed' ? 'failed' : w.status === 'completed' ? 'done' : ''
+        const detail = w.subtitle.replace(/^swarm\s*·?\s*/i, '').trim()
+        return (
+          <button
+            key={w.id}
+            type="button"
+            onClick={() => openSubagent(agentId, w.id)}
+            className="flex min-h-[28px] w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[12px] outline-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <StatusDot status={dot} />
+            <span className="shrink-0 font-mono font-medium text-foreground">{w.title}</span>
+            {detail && <span className="min-w-0 flex-1 truncate text-muted-foreground">{detail}</span>}
+            {!detail && <span className="flex-1" />}
+            <span className="shrink-0 text-[11px] text-(--fg-faint)">{swarmStatusLabel(w.status)}</span>
+            <ArrowUpRight className="size-3 shrink-0 text-(--fg-faint)" />
+          </button>
+        )
+      })}
     </div>
   )
 }

@@ -101,6 +101,41 @@ function Path({ path }: { path: string }) {
   )
 }
 
+function artifactOf(d: Json): { summary: string; userFacing: boolean; requestFeedback: boolean } | null {
+  const a = d.artifact as Json | undefined
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return null
+  const summary = typeof a.summary === 'string' ? a.summary.trim() : ''
+  const userFacing = a.userFacing === true
+  const requestFeedback = a.requestFeedback === true
+  if (!summary && !userFacing && !requestFeedback) return null
+  return { summary, userFacing, requestFeedback }
+}
+
+function ArtifactCallout({
+  artifact,
+}: {
+  artifact: { summary: string; userFacing: boolean; requestFeedback: boolean }
+}) {
+  return (
+    <View className="gap-1.5 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
+      <View className="flex-row flex-wrap items-center gap-1.5">
+        <Icon sf="sparkles" md="auto-awesome" size={13} color="primary" />
+        <Text className="text-xs font-semibold text-primary">{t('Artifact')}</Text>
+        {artifact.requestFeedback && (
+          <View className="rounded-full bg-primary/15 px-2 py-0.5">
+            <Text className="text-[10px] font-semibold text-primary">{t('Feedback requested')}</Text>
+          </View>
+        )}
+      </View>
+      {!!artifact.summary && (
+        <Text selectable className="text-xs leading-[18px] text-foreground">
+          {artifact.summary}
+        </Text>
+      )}
+    </View>
+  )
+}
+
 export function ToolBody({
   tool,
   agentId,
@@ -139,8 +174,10 @@ export function ToolBody({
     }
     case 'write': {
       const path = str(d, 'filePath')
+      const artifact = artifactOf(d)
       const diffEntries = str(d, 'unifiedDiff') ? diffEntriesOf(d) : []
       const content = str(d, 'content')
+      if (artifact) parts.push(<ArtifactCallout key="a" artifact={artifact} />)
       if (path) parts.push(<Path key="p" path={path} />)
       if (diffEntries.length) parts.push(<Diff key="d" list={diffEntries} />)
       else if (content) parts.push(<Code key="c" title={t('Content')} text={content} />)
@@ -148,6 +185,8 @@ export function ToolBody({
     }
     case 'edit': {
       const path = str(d, 'filePath')
+      const artifact = artifactOf(d)
+      if (artifact) parts.push(<ArtifactCallout key="a" artifact={artifact} />)
       if (path) parts.push(<Path key="p" path={path} />)
       const all = diffEntriesOf(d)
       if (all.length) parts.push(<Diff key="d" list={all} />)
@@ -187,6 +226,20 @@ export function ToolBody({
       const result = str(d, 'result')
       if (url) parts.push(<Path key="u" path={url} />)
       if (result) parts.push(<Code key="r" title={t('Result')} text={result} />)
+      break
+    }
+    case 'workflow': {
+      const desc = str(d, 'description')
+      const scriptPath = str(d, 'scriptPath')
+      const out = str(d, 'output')
+      if (desc)
+        parts.push(
+          <Text key="desc" selectable className="text-sm leading-5 text-foreground">
+            {desc}
+          </Text>,
+        )
+      if (scriptPath) parts.push(<Path key="sp" path={scriptPath} />)
+      if (out) parts.push(<Code key="o" title={t('Output')} text={out} />)
       break
     }
     case 'sub_agent':

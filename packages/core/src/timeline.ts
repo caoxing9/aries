@@ -78,6 +78,8 @@ export function summarizeTool(detail: Json): string {
       return field('url') ?? ''
     case 'sub_agent':
       return field('description') ?? field('title') ?? ''
+    case 'workflow':
+      return field('description') ?? field('scriptPath') ?? ''
     case 'plain_text':
       return field('text') ?? ''
     default:

@@ -369,18 +369,29 @@ export interface Subagent {
   status: string
   /** What stops one running in the background. */
   stopToken?: string
+  /** True when this worker belongs to an Antigravity Swarm. */
+  swarm?: boolean
+  /** Optional title set via `swarm title`. */
+  swarmTitle?: string
 }
 
 export function subagentOf(v: unknown): Subagent | null {
   const id = str(v, 'id')
   if (!id) return null
+  const title = str(v, 'title') || str(v, 'description') || 'Sub-agent'
+  const subtitle = str(v, 'subtitle') || str(v, 'description') || ''
+  const swarm =
+    (v as Json | null)?.swarm === true || (title.startsWith('@') && subtitle.toLowerCase().startsWith('swarm'))
+  const swarmTitle = str(v, 'swarmTitle')?.trim() || undefined
   return {
     id,
     parentId: str(v, 'parentAgentId') ?? '',
-    title: str(v, 'title') || str(v, 'description') || 'Sub-agent',
-    subtitle: str(v, 'subtitle') || str(v, 'description') || '',
+    title,
+    subtitle,
     status: str(v, 'status') ?? '',
     stopToken: str(v, 'stopToken'),
+    ...(swarm ? { swarm: true } : {}),
+    ...(swarmTitle ? { swarmTitle } : {}),
   }
 }
 

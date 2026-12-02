@@ -129,6 +129,10 @@ pub struct Start {
     pub record: Option<std::path::PathBuf>,
     /// Extra instructions appended to the agent's system prompt (`appendSystemPrompt` in config).
     pub append_system_prompt: Option<String>,
+    /// Extra directories the agent may access (`--add-dir` / ACP `additionalDirectories`).
+    pub additional_directories: Vec<String>,
+    /// Provider-specific feature values (e.g. Antigravity `sandbox`, `agent`).
+    pub features: Value,
 }
 
 /// What was said in a conversation before its last message, from the

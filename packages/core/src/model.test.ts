@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { permissionOf, providerFamily, providerOf } from './model'
+import { agentOf, permissionOf, providerFamily, providerOf } from './model'
 
 describe('providerOf and providerFamily', () => {
   it('reads explicit family from snapshot and falls back to id prefix', () => {
@@ -58,5 +58,21 @@ describe('permissionOf', () => {
     })
     expect(perm?.description).toBe('npm test')
     expect(perm?.detailType).toBe('shell')
+  })
+})
+
+describe('agentOf', () => {
+  it('parses additionalDirectories and provider features', () => {
+    const agent = agentOf({
+      id: 'a1',
+      provider: 'antigravity',
+      cwd: '/w/app',
+      additionalDirectories: ['/w/shared', '  ', '/w/docs'],
+      features: [{ id: 'sandbox', label: 'Sandbox', type: 'toggle', value: true, options: [] }],
+    })
+    expect(agent?.additionalDirectories).toEqual(['/w/shared', '/w/docs'])
+    expect(agent?.features).toEqual([
+      { id: 'sandbox', label: 'Sandbox', description: '', type: 'toggle', value: true, options: [] },
+    ])
   })
 })

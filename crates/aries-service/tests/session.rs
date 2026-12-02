@@ -4720,3 +4720,166 @@ done
     assert!(session_new_raw.contains("\"proj-mcp\""), "{session_new_raw}");
     assert!(session_new_raw.contains("\"name\":\"K\",\"value\":\"V\""), "{session_new_raw}");
 }
+
+#[tokio::test]
+async fn antigravity_features_additional_dirs_workflow_artifact_and_swarm() {
+    const ACP_RICH: &str = r##"#!/bin/sh
+printf '%s\n' "$*" > "$ARGS_LOG"
+say() { printf '%s\n' "$1"; }
+update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-rich\",\"update\":$1}}"; }
+while IFS= read -r line; do
+    method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$method" in
+        initialize)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"version\":\"1.5.21\"},\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{},\"additionalDirectories\":{}}}}}" ;;
+        authenticate)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        session/new|session/resume)
+            printf '%s\n' "$line" > "$OPEN_LOG"
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"sessionId\":\"s-rich\",\"modes\":{\"currentModeId\":\"default\",\"availableModes\":[{\"id\":\"default\"}]}}}" ;;
+        session/prompt)
+            update '{"sessionUpdate":"tool_call","toolCallId":"wf1","title":"run_workflow","kind":"other","status":"completed","rawInput":{"Description":"Audit workspace","ScriptPath":"/w/audit.py"},"content":[{"type":"content","content":{"type":"text","text":"All 4 modules passed"}}]}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"art1","title":"write_file","kind":"edit","status":"completed","rawInput":{"Path":"/w/report.md","Content":"# Audit\nOK","ArtifactMetadata":{"Summary":"Audit summary ready for review","UserFacing":true,"RequestFeedback":true}}}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"sw1","title":"swarm","kind":"other","status":"completed","rawInput":{"action":"title","title":"Audit Team"}}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"sw2","title":"swarm","kind":"other","status":"completed","rawInput":{"action":"add","name":"checker","model":"gemini-3-pro","brief":"Check tests"}}'
+            update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Done."}}'
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+    esac
+done
+"##;
+    let service = Service(tempfile::tempdir().unwrap());
+    let project_dir = service.0.path().join("proj");
+    let extra_dir = service.0.path().join("extra-lib");
+    let extra_dir2 = service.0.path().join("extra-docs");
+    fs::create_dir_all(project_dir.join(".gemini/agents")).unwrap();
+    fs::create_dir_all(&extra_dir).unwrap();
+    fs::create_dir_all(&extra_dir2).unwrap();
+    fs::write(project_dir.join(".gemini/agents/reviewer.md"), "# Reviewer").unwrap();
+
+    let args_log = service.0.path().join("args.log");
+    let open_log = service.0.path().join("open.log");
+    let script = ACP_RICH
+        .replace("$ARGS_LOG", &args_log.display().to_string())
+        .replace("$OPEN_LOG", &open_log.display().to_string());
+    install(service.0.path(), "agy", &script);
+    let folder = service.0.path().join("agy-home");
+    fs::create_dir_all(folder.join("antigravity-acp")).unwrap();
+    fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":folder}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    // 1. Draft features list includes sandbox + discovered custom agent `reviewer`.
+    let listed = ask(
+        &mut socket,
+        json!({"type":"list_provider_features_request","draftConfig":{"provider":"antigravity","cwd":project_dir}}),
+    )
+    .await;
+    let feats = listed["payload"]["features"].as_array().unwrap();
+    assert!(feats.iter().any(|f| f["id"] == "sandbox" && f["type"] == "toggle"), "{listed}");
+    let agent_feat = feats.iter().find(|f| f["id"] == "agent").expect("agent feature");
+    assert!(
+        agent_feat["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["id"] == "reviewer"),
+        "{listed}"
+    );
+
+    // 2. Create agent with sandbox=true, agent=reviewer, and additionalDirectories.
+    let created = ask(
+        &mut socket,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": project_dir},
+            "agent": {
+                "config": {
+                    "provider": "antigravity",
+                    "featureValues": {"sandbox": true, "agent": "reviewer"},
+                    "additionalDirectories": [extra_dir]
+                },
+                "initialPrompt": "run audit"
+            }
+        }),
+    )
+    .await;
+    let agent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["payload"]["agent"]["additionalDirectories"], json!([extra_dir]));
+    finished(&mut socket).await;
+
+    // CLI args & ACP session/new params both received the features and extra folder.
+    let args_text = fs::read_to_string(&args_log).unwrap();
+    assert!(args_text.contains("--sandbox"), "{args_text}");
+    assert!(args_text.contains("--agent reviewer"), "{args_text}");
+    assert!(args_text.contains(&format!("--add-dir {}", extra_dir.display())), "{args_text}");
+    let open_text = fs::read_to_string(&open_log).unwrap();
+    assert!(open_text.contains("\"additionalDirectories\""), "{open_text}");
+    assert!(open_text.contains(&extra_dir.display().to_string()), "{open_text}");
+
+    // 3. Timeline contains rich workflow + artifact metadata, and subagents carry swarmTitle.
+    let tl = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent_id}),
+    )
+    .await;
+    let rows = tl["payload"]["entries"].as_array().unwrap();
+    assert!(rows.iter().any(|r| {
+        r["item"]["detail"]["type"] == "workflow"
+            && r["item"]["detail"]["description"] == "Audit workspace"
+    }), "{tl}");
+    assert!(rows.iter().any(|r| {
+        r["item"]["detail"]["type"] == "write"
+            && r["item"]["detail"]["artifact"]["userFacing"] == true
+            && r["item"]["detail"]["artifact"]["requestFeedback"] == true
+    }), "{tl}");
+    let subs = ask(
+        &mut socket,
+        json!({"type":"agent.provider_subagents.list.request","parentAgentId":agent_id}),
+    )
+    .await;
+    let sub_list = subs["payload"]["subagents"].as_array().unwrap();
+    assert!(
+        sub_list
+            .iter()
+            .any(|s| s["title"] == "@checker" && s["swarm"] == true && s["swarmTitle"] == "Audit Team"),
+        "{subs}"
+    );
+
+    // 4. Updating feature and additionalDirectories while idle restarts the session on next turn.
+    let updated_feat = ask(
+        &mut socket,
+        json!({"type":"set_agent_feature_request","agentId":agent_id,"featureId":"sandbox","value":false}),
+    )
+    .await;
+    assert_eq!(
+        updated_feat["payload"]["agent"]["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "sandbox")
+            .unwrap()["value"],
+        false
+    );
+    let updated_dirs = ask(
+        &mut socket,
+        json!({"type":"set_agent_additional_directories_request","agentId":agent_id,"additionalDirectories":[extra_dir2]}),
+    )
+    .await;
+    assert_eq!(updated_dirs["payload"]["agent"]["additionalDirectories"], json!([extra_dir2]));
+
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent_id,"text":"second turn"}),
+    )
+    .await;
+    finished(&mut socket).await;
+    let args_after = fs::read_to_string(&args_log).unwrap();
+    assert!(!args_after.contains("--sandbox"), "{args_after}");
+    assert!(args_after.contains(&format!("--add-dir {}", extra_dir2.display())), "{args_after}");
+}

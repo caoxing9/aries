@@ -484,6 +484,8 @@ impl Codex {
             plugins: Vec::new(),
             record: None,
             append_system_prompt: None,
+            additional_directories: Vec::new(),
+            features: Value::Null,
         };
         let process = spawn(settings, cwd, &["app-server".to_owned()], &[])?;
         Ok(Codex {

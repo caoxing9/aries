@@ -26,6 +26,7 @@ import {
   shortPath,
   summarize,
   targetShown,
+  turnArtifacts,
   turnStats,
   workChanges,
 } from '@aries/core/fold'
@@ -56,6 +57,7 @@ const GLYPHS: Record<string, Pick<IconProps, 'sf' | 'md'>> = {
   search: { sf: 'magnifyingglass', md: 'search' },
   fetch: { sf: 'globe', md: 'public' },
   sub_agent: { sf: 'person.2', md: 'smart-toy' },
+  workflow: { sf: 'arrow.triangle.branch', md: 'account-tree' },
   plan: { sf: 'checklist', md: 'checklist' },
   thinking: { sf: 'brain', md: 'psychology' },
 }
@@ -543,6 +545,40 @@ export function RowView({
           files={files}
           icon={{ sf: 'shippingbox', md: 'inventory-2' }}
         />
+      )
+    }
+    case 'artifacts': {
+      const list = turnArtifacts(items, row.start, row.end, agent.cwd)
+      if (!list.length) return null
+      return (
+        <View className="my-1 gap-2">
+          {list.map((a) => {
+            const name = a.path.split('/').pop() || a.path
+            return (
+              <View key={a.path} className="gap-1.5 rounded-2xl border border-primary/25 bg-primary/5 px-3.5 py-2.5">
+                <View className="flex-row flex-wrap items-center gap-1.5">
+                  <Icon sf="sparkles" md="auto-awesome" size={14} color="primary" />
+                  <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
+                    {name}
+                  </Text>
+                  <View className="rounded-full bg-primary/10 px-2 py-0.5">
+                    <Text className="text-[10px] font-medium text-primary">{t('Artifact')}</Text>
+                  </View>
+                  {a.requestFeedback && (
+                    <View className="rounded-full bg-primary/15 px-2 py-0.5">
+                      <Text className="text-[10px] font-semibold text-primary">{t('Feedback requested')}</Text>
+                    </View>
+                  )}
+                </View>
+                {!!a.summary && (
+                  <Text selectable className="text-xs leading-[18px] text-foreground">
+                    {a.summary}
+                  </Text>
+                )}
+              </View>
+            )
+          })}
+        </View>
       )
     }
     case 'item': {

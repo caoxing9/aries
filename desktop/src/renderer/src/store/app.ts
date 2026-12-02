@@ -55,6 +55,8 @@ export interface NewAgentChoice {
   thinkingId?: string
   /** Its switches and choices (`featureValues`), by feature id. */
   features?: Record<string, unknown>
+  /** Extra directories the agent may access (`additionalDirectories`). */
+  additionalDirectories?: string[]
 }
 
 export interface NewAgent extends NewAgentChoice {
@@ -685,6 +687,7 @@ function agentInput(input: NewAgent, cwd: string): Json {
   if (input.modeId) config.modeId = input.modeId
   if (input.thinkingId) config.thinkingOptionId = input.thinkingId
   if (input.features && Object.keys(input.features).length) config.featureValues = input.features
+  if (input.additionalDirectories?.length) config.additionalDirectories = input.additionalDirectories
   const agent: Json = { config, labels: {} }
   if (input.images?.length) agent.images = input.images
   if (input.attachments?.length) agent.attachments = input.attachments
@@ -693,6 +696,15 @@ function agentInput(input: NewAgent, cwd: string): Json {
     agent.clientMessageId = input.messageId ?? crypto.randomUUID()
   }
   return agent
+}
+
+export function setAgentAdditionalDirectories(agentId: string, additionalDirectories: string[]): void {
+  const agent = get().agents[agentId]
+  const clean = [...new Set(additionalDirectories.map((d) => d.trim()).filter(Boolean))]
+  if (agent) upsertAgent({ ...agent, additionalDirectories: clean.length ? clean : undefined })
+  client
+    .request('set_agent_additional_directories_request', { agentId, additionalDirectories: clean })
+    .catch(failed('Could not update additional folders'))
 }
 
 /** A new agent in an existing workspace. */
