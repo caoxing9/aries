@@ -37,6 +37,9 @@ const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) =>
   android: { foregroundImage: `./assets/icons/${id}-android.png`, backgroundColor: background },
 }))
 
+// One string for the library's access, which both the picker and the recent-photo offer ask (iOS keeps one).
+const PHOTOS = 'Aries sends the pictures you pick to your agents, and offers the photo you just took to send.'
+
 const config: ExpoConfig = {
   name: 'Aries',
   slug: 'aries',
@@ -82,8 +85,18 @@ const config: ExpoConfig = {
     [
       'expo-image-picker',
       {
-        photosPermission: 'Aries sends the pictures you pick to your agents.',
+        photosPermission: PHOTOS,
         cameraPermission: 'Aries takes the pictures you send to your agents.',
+      },
+    ],
+    // The photo just taken, offered over the message box: read, never saved; pictures only.
+    [
+      'expo-media-library',
+      {
+        photosPermission: PHOTOS,
+        savePhotosPermission: false,
+        granularPermissions: ['photo'],
+        preventAutomaticLimitedAccessAlert: true,
       },
     ],
     ['expo-notifications', { mode: 'production' }],
