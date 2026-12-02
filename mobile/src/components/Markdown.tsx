@@ -7,8 +7,9 @@ import * as WebBrowser from 'expo-web-browser'
 import { useMemo } from 'react'
 import { EnrichedMarkdownText, type MarkdownStyle, type TextContextMenuItem } from 'react-native-enriched-markdown'
 import { useCSSVariable, useUniwind } from 'uniwind'
-import { parsePullRequestUrl } from '@aries/core/github'
+import { parsePullRequestUrl, shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { useTextScale } from '@/features/settings/store'
+import { t } from '@/lib/i18n'
 
 const MONO = 'Menlo'
 
@@ -16,6 +17,26 @@ const MONO = 'Menlo'
 // space or `([{`, so the text's own are found too. ASCII only (it ends where Chinese starts), and not ending in
 // the sentence's punctuation.
 const BARE_URL = /https?:\/\/[A-Za-z0-9_.~:/?#@!$&*+,;=%-]+[A-Za-z0-9_~/#=&%-]/
+
+// A pull request's link, as on the Mac: a chip with its repository and number (`aries#244`), its page here.
+const PULL_REQUEST = '^https?://(www\\.)?github\\.com/[^/]+/[^/]+/pull/\\d+'
+
+/** Each pull request the text names by its bare URL: the chip's words (a link with words of its own keeps them). */
+function pullRequestChips(text: string): Record<string, { label: string }> {
+  const chips: Record<string, { label: string }> = {}
+  let before = ''
+  for (const part of splitPullRequestLinks(text)) {
+    if (!('pr' in part)) {
+      before = part.text
+      continue
+    }
+    const { pr } = part
+    if (before.endsWith('](')) continue
+    const tab = pr.tab === 'code' ? ` · ${t('Code')}` : pr.tab === 'checks' ? ` · ${t('Checks')}` : ''
+    chips[pr.url] = { label: `${shortPullRequestLabel(pr.repo, pr.number)}${tab}` }
+  }
+  return chips
+}
 
 // Code's colours on the theme's own code background: GitHub's, light and dark (the library's are for a dark
 // block only, and fade to nothing on a light one).
@@ -76,6 +97,7 @@ export function Markdown({
   const k = useTextScale()
   // Every block that draws text gets the theme's colours: what is left out falls back to the library's light
   // theme (#1F2937 text, white table rows), unreadable in the dark.
+  const chips = useMemo(() => pullRequestChips(text), [text])
   const style = useMemo<MarkdownStyle>(() => {
     const body = { fontSize: 16 * k, lineHeight: 24 * k, color: c.foreground }
     const heading = (size: number, line: number, weight: '700' | '600', top: number, bottom: number) => ({
@@ -131,6 +153,13 @@ export function Markdown({
         syntaxColors: dark ? SYNTAX_DARK : SYNTAX_LIGHT,
       },
       link: { color: c.primary, underline: false },
+      linkVariants: {
+        [PULL_REQUEST]: {
+          color: c.foreground,
+          backgroundColor: c.secondary,
+          pill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1, maxWidth: 240 },
+        },
+      },
       strikethrough: { color: c.faint },
       underline: { color: c.foreground },
       table: {
@@ -163,6 +192,7 @@ export function Markdown({
       markdown={text}
       flavor="github"
       linkRecognition={{ text: BARE_URL }}
+      linkPillContent={chips}
       markdownStyle={style}
       selectable
       contextMenuItems={menu}
