@@ -5,7 +5,7 @@
 // model, the effort, the access mode, the context), and the changes made
 // show in the header, at its right.
 
-import { Archive, ChevronDown, Copy, Folder, FolderOpen, GitBranch, GitFork, Monitor, Pencil } from 'lucide-react'
+import { Archive, Bot, ChevronDown, Copy, Folder, FolderOpen, GitBranch, GitFork, Monitor, Pencil } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import {
   DropdownMenu,
@@ -18,11 +18,13 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { t, useZh } from '@/i18n'
+import { t, tf, useZh } from '@/i18n'
 import type { Agent, Workspace } from '@aries/core/model'
 import { tildify } from '@/lib/utils'
 import { archiveAgent, renameAgent, useApp } from '@/store/app'
-import { fork } from './conversation/store'
+import { type Subagent, sortSubagents } from '@aries/core/conversation'
+import { fork, openSubagent, useConversation } from './conversation/store'
+import { StatusDot } from './StatusDot'
 import { openPanel } from '@/store/layout'
 import { useHosts } from './hosts/store'
 
@@ -245,6 +247,8 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
                 letter="F"
                 onSelect={() => void fork(agent)}
               />
+              {/* Every sub-agent, done ones too, each opening its conversation (the ones at work are also the line at the conversation's end). */}
+              <Subagents agent={agent} />
               <DropdownMenuSeparator />
               <Lettered icon={<Archive />} label={t('Archive')} letter="A" onSelect={() => archiveAgent(agent.id)} />
             </>
@@ -256,6 +260,39 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
 }
 
 /** The changes made in the workspace, at the header's right: pressed, the Changes page. */
+const NO_SUBS: Subagent[] = []
+
+function Subagents({ agent }: { agent: Agent }) {
+  const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
+  if (!subs.length) return null
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <Bot />
+        {tf('Sub-agents · {}', subs.length)}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="max-h-[360px] w-80 overflow-y-auto">
+        {sortSubagents(subs).map((s) => (
+          <DropdownMenuItem key={s.id} onSelect={() => openSubagent(agent.id, s.id)}>
+            <StatusDot
+              status={
+                s.status === 'running'
+                  ? 'running'
+                  : s.status === 'failed'
+                    ? 'failed'
+                    : s.status === 'completed'
+                      ? 'done'
+                      : ''
+              }
+            />
+            <span className="min-w-0 flex-1 truncate">{s.title}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  )
+}
+
 export function ChangesChip({ workspace }: { workspace: Workspace }) {
   useZh()
   if (workspace.additions + workspace.deletions <= 0) return null
