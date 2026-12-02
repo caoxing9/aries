@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { targetShown } from '@aries/core/fold'
 import { runTime } from '@aries/core/text'
 import { toolVerb } from './ToolRow'
+import { WorkingMark } from '../shell/Mark'
 
 /** What the agent does now: its step's kind, a word for it and its detail. */
 export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: string; detail: string } {
@@ -48,42 +49,10 @@ function turnThought(items: Item[]): string {
   return ''
 }
 
-/** The dots, each behind the one before: its size (px) and how clearly it shows. */
-const ORBIT = [
-  [4, 1],
-  [3.25, 0.7],
-  [2.5, 0.4],
-] as const
-
-/**
- * The agent at work, as Claude's: three dots in the accent going round a
- * centre, each a little smaller and fainter than the one ahead, a trail.
- * Held still under "Reduce motion".
- */
-export function GoingDots() {
-  return (
-    <span className="going-orbit relative inline-block size-3.5 shrink-0" aria-hidden>
-      {ORBIT.map(([size, opacity], i) => (
-        <span
-          key={i}
-          className="absolute top-1/2 left-1/2 rounded-full bg-primary"
-          style={{
-            width: size,
-            height: size,
-            opacity,
-            // Round the centre, 4.5px out, 70° behind the one ahead.
-            transform: `translate(-50%, -50%) rotate(${-i * 70}deg) translateY(-4.5px)`,
-          }}
-        />
-      ))}
-    </span>
-  )
-}
-
 /**
  * While the agent works, at the end of the conversation (Claude Code's):
- * dots going, what it is at, how long the turn has run; pressed, what it
- * is thinking, whole, under it. The dots line up with the replies' text;
+ * Aries's mark being cast, what it is at, how long the turn has run; pressed, what it
+ * is thinking, whole, under it. The mark lines up with the replies' text;
  * the row's highlight reaches past them on the left as on the right.
  */
 export function LiveRow({ agent, items }: { agent: Agent; items: Item[] }) {
@@ -107,7 +76,7 @@ export function LiveRow({ agent, items }: { agent: Agent; items: Item[] }) {
         onClick={() => thought && setOpen(!open)}
         className="-ml-2 flex min-h-[26px] max-w-full items-center gap-2 self-start rounded-lg px-2 text-left outline-none select-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40"
       >
-        <GoingDots />
+        <WorkingMark />
         <span className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'text-muted-foreground')}>{word}</span>
         <span className="shrink-0 text-[12px] text-(--fg-faint) tabular-nums">{runTime(secs)}</span>
         {thought && <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')} />}

@@ -30,16 +30,6 @@
   }
 }
 
-/* The dots of an agent at work going round, as Claude's (`GoingDots`). */
-@keyframes going-orbit {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.going-orbit {
-  animation: going-orbit 0.9s linear infinite;
-}
-
 /* A reply's search marks. */
 .timeline mark {
   background: color-mix(in oklab, var(--primary) 28%, transparent);

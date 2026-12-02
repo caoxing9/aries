@@ -323,6 +323,43 @@ html.vibrant body {
     opacity: 0;
   }
 }
+/* The mark made small, for an agent at work (WorkingMark): the ring of runes turns, the star is cast
+ * (drawn in its one stroke, held, let go), timings as @aries/core/mark's MARK_TIMING. */
+.mark-working {
+  filter: drop-shadow(0 0 1.5px color-mix(in oklab, currentColor 55%, transparent));
+}
+.mark-working-ring {
+  transform-box: view-box;
+  transform-origin: 512px 512px;
+  animation: mark-turn 5s linear infinite;
+}
+.mark-working-star {
+  stroke-dasharray: var(--star);
+  stroke-dashoffset: var(--star);
+  animation: mark-working-cast 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+@keyframes mark-working-cast {
+  0% {
+    stroke-dashoffset: var(--star);
+    opacity: 1;
+  }
+  55%,
+  78% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.15;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark-working-ring,
+  .mark-working-star {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .mark-cast .mark-turn,
   .mark-cast .mark-turn-back,

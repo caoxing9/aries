@@ -5,6 +5,7 @@
 // stroke, held, and let go, again. Reduced motion shows it still.
 
 import { useId } from 'react'
+import * as small from '@aries/core/mark'
 
 const C = 512
 const pol = (r: number, deg: number): [number, number] => {
@@ -81,5 +82,29 @@ export function Mark({ size = 72, animate = false }: { size?: number; animate?: 
         <path d={OCTAGON} fill="none" stroke={neon} strokeWidth="5" opacity=".8" />
       </svg>
     </div>
+  )
+}
+
+/**
+ * The mark made small, for an agent at work (the live line under a running
+ * conversation): the ring of runes turning, the star cast in its one stroke,
+ * held, let go, again; in the accent, with a faint glow. Still where motion is
+ * reduced. Its paths are `@aries/core/mark`'s, as the phone's.
+ */
+export function WorkingMark({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      viewBox={`0 0 ${small.MARK_VIEW} ${small.MARK_VIEW}`}
+      className="mark-working shrink-0 text-primary"
+      style={{ width: size, height: size, ['--star' as string]: small.STAR_LENGTH }}
+      data-testid="working-mark"
+      aria-hidden
+    >
+      <g fill="none" stroke="currentColor" strokeLinejoin="round" strokeLinecap="round">
+        <circle className="mark-working-ring" cx={small.MARK_VIEW / 2} cy={small.MARK_VIEW / 2} r={small.RING_R} strokeWidth={small.RING_WIDTH} strokeDasharray={small.RING_DASH} />
+        <path d={small.OCTAGON} strokeWidth={small.OCTAGON_WIDTH} opacity={0.55} />
+        <path className="mark-working-star" d={small.STAR} strokeWidth={small.STAR_WIDTH} />
+      </g>
+    </svg>
   )
 }
