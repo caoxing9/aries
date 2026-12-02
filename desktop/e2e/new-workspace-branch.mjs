@@ -1,5 +1,7 @@
 // A new conversation in a worktree, as Claude's: it starts from the
 // repository's main branch (not the branch the folder happens to be on),
+// the remote's (`origin/main`, fetched as the worktree is made: what was
+// merged since the folder last pulled is in it, not the local `main`),
 // or from a branch picked in the folder's menu (Branch ›, searched as
 // typed); Worktree on or off is kept for the next new conversation. The
 // worktrees made are checked for their branch's files. Screenshots to
@@ -7,7 +9,8 @@
 //   npm run build && node e2e/new-workspace-branch.mjs
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launch } from './harness.mjs'
 
@@ -42,6 +45,20 @@ async function start(text) {
 }
 
 try {
+  // The folder a clone of a remote that has since moved on: a commit merged
+  // there the folder has not fetched.
+  const upstream = join(mkdtempSync(join(tmpdir(), 'aries-e2e-upstream-')), 'up.git')
+  const elsewhere = join(upstream, '..', 'elsewhere')
+  execFileSync('git', ['clone', '-q', '--bare', t.project, upstream])
+  git('remote', 'add', 'origin', upstream)
+  git('fetch', '-q', 'origin')
+  git('remote', 'set-head', 'origin', 'main')
+  execFileSync('git', ['clone', '-q', upstream, elsewhere])
+  writeFileSync(join(elsewhere, 'merged-since.txt'), 'merged\n')
+  const there = (...args) => execFileSync('git', args, { cwd: elsewhere, stdio: 'ignore' })
+  there('add', '.')
+  there('-c', 'user.email=e2e@aries', '-c', 'user.name=e2e', 'commit', '-qm', 'merged since')
+  there('push', '-q', 'origin', 'main')
   // main; feature-x with a file of its own; the folder left on wip, with another.
   commitFile('feature-x', 'only-on-x.txt')
   commitFile('wip', 'only-on-wip.txt')
@@ -49,15 +66,17 @@ try {
   // The project settled in the list (a menu opened while it arrives closes again).
   await page.waitForTimeout(1500)
 
-  // Worktree on, nothing picked: from main.
+  // Worktree on, nothing picked: from the remote's main.
   await where.getByRole('checkbox', { name: 'Worktree' }).click()
-  await where.getByText('Worktree · 基于 main').waitFor()
+  await where.getByText('Worktree · 基于 origin/main').waitFor()
   await shot('from-main')
   const first = await start('What is in this folder?')
   assert.ok(
     !existsSync(join(first, 'only-on-wip.txt')) && !existsSync(join(first, 'only-on-x.txt')),
     `the worktree (${first}) starts from main`,
   )
+  assert.ok(existsSync(join(first, 'merged-since.txt')), `the worktree (${first}) has what the remote has now`)
+  assert.ok(!existsSync(join(t.project, 'merged-since.txt')), 'the folder itself is left as it was')
 
   // A new conversation again: Worktree still on.
   await page.keyboard.press('Meta+n')
@@ -70,14 +89,15 @@ try {
     'Worktree is kept on',
   )
 
-  // Another branch, picked in the folder's menu: main first and ticked, then searched.
+  // Another branch, picked in the folder's menu: the remote's main first and ticked, the local one next, then searched.
   await page.getByTestId('project-picker').click()
   const trigger = page.getByTestId('branch-menu')
   await trigger.hover()
   const items = page.locator('[data-slot=dropdown-menu-sub-content] [role=menuitem]')
   await items.first().waitFor()
   await page.waitForTimeout(300)
-  assert.equal((await items.first().innerText()).trim(), 'main', 'main first')
+  assert.equal((await items.first().innerText()).trim(), 'origin/main', 'origin/main first')
+  assert.equal((await items.nth(1).innerText()).trim(), 'main', 'main next')
   const search = page.getByRole('textbox', { name: '搜索分支…' })
   // Into it as a hand goes: along the row, then onto the search.
   const tb = await trigger.boundingBox()

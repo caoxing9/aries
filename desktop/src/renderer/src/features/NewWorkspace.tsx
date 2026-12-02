@@ -353,9 +353,11 @@ const WORKTREE_KEY = 'aries.newWorkspace.worktree'
 /**
  * The repository's main branch, the one a new worktree starts from unless
  * another is picked (most work begins there, as in Claude's): the branch
- * the remote's HEAD names (`origin/main`), as a local branch when there is
- * one; else `main` or `master`; else the one the folder is on. Unknown
- * until git has answered (the folder's own branch is used meanwhile).
+ * the remote's HEAD names (`origin/main`), not the local `main`, which is
+ * behind by whatever was merged since it was last pulled (the service
+ * fetches the remote one as it makes the worktree); else `main` or
+ * `master`; else the one the folder is on. Unknown until git has answered
+ * (the folder's own branch is used meanwhile).
  */
 function useMainBranch(cwd?: string): string | undefined {
   const status = useReview((s) => (cwd ? s.status[cwd] : undefined))
@@ -374,8 +376,6 @@ function useMainBranch(cwd?: string): string | undefined {
   const list = all && all.cwd === cwd ? all.list : null
   if (!cwd || !list) return undefined
   const remote = status?.baseRef
-  const local = remote?.replace(/^[^/]+\//, '')
-  if (local && list.includes(local)) return local
   if (remote && list.includes(remote)) return remote
   return ['main', 'master'].find((b) => list.includes(b)) ?? status?.branch
 }
@@ -383,7 +383,7 @@ function useMainBranch(cwd?: string): string | undefined {
 /**
  * The folder's branches, as Claude's (Branch ›): the one a worktree
  * starts from, the main branch unless another is picked, ticked; the main
- * branch first; searched as typed.
+ * branch first, its local copy next; searched as typed.
  */
 function BranchMenu({
   cwd,
@@ -397,6 +397,9 @@ function BranchMenu({
   onPick: (branch: string) => void
 }) {
   const current = useReview((s) => s.status[cwd]?.branch)
+  const remote = useReview((s) => s.status[cwd]?.baseRef)
+  // `main` beside `origin/main`: the local copy of the remote's main branch.
+  const local = main && main === remote ? main.replace(/^[^/]+\//, '') : undefined
   const [query, setQuery] = useState('')
   const [branches, setBranches] = useState<string[] | null>(null)
   useEffect(() => refreshStatus(cwd), [cwd])
@@ -413,10 +416,10 @@ function BranchMenu({
     }
   }, [cwd, query])
   const shown = base ?? current
-  // The main branch first, then the one the folder is on, then the rest as git lists them.
+  // The main branch first, its local copy, then the one the folder is on, then the rest as git lists them.
   const listed = branches && [...branches].sort((a, b) => rank(a) - rank(b))
   function rank(b: string): number {
-    return b === main ? 0 : b === current ? 1 : 2
+    return b === main ? 0 : b === local ? 1 : b === current ? 2 : 3
   }
   const field = useRef<HTMLInputElement>(null)
   return (
