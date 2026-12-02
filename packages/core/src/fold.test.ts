@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Item } from './timeline'
-import { changes, commandShown, describe as describeSummary, foldAs, made, rowKey, rowOf, shortPath, summarize, turnMade, workChanges } from './fold'
+import { changes, commandShown, describe as describeSummary, foldAs, made, rowKey, rowOf, shortPath, summarize, turnMade, turnStats, workChanges } from './fold'
 
 const tool = (id: string, kind: string, status: string, path: string, detail: Record<string, unknown> = {}): Item => ({
   kind: 'tool',
@@ -105,5 +105,79 @@ describe('fold', () => {
     expect(commandShown('cd /a/b && cd c && cargo test\nmore')).toBe('cargo test')
     expect(shortPath('/Users/me/proj/src/a.rs')).toBe('src/a.rs')
     expect(shortPath('not a path')).toBe('not a path')
+  })
+
+  it('shows centered time dividers only on first turn, after 5+ minute gaps, or across days', () => {
+    const at = (y: number, m: number, d: number, h: number, min: number, s = 0) => new Date(y, m - 1, d, h, min, s).toISOString()
+    const items: Item[] = [
+      { kind: 'user', text: 'first', messageId: 'm1', at: at(2026, 12, 1, 16, 30, 0) },
+      { kind: 'assistant', text: 'r1', at: at(2026, 12, 1, 16, 31, 0) },
+      // 3 minutes after r1 -> close interval, no divider
+      { kind: 'user', text: 'second', messageId: 'm2', at: at(2026, 12, 1, 16, 34, 0) },
+      { kind: 'assistant', text: 'r2', at: at(2026, 12, 1, 16, 34, 15) },
+      // 6 minutes after r2 -> show divider
+      { kind: 'user', text: 'third', messageId: 'm3', at: at(2026, 12, 1, 16, 40, 15) },
+      { kind: 'assistant', text: 'r3', at: at(2026, 12, 1, 23, 59, 0) },
+      // Only 2 minutes after r3, but next calendar day -> show divider
+      { kind: 'user', text: 'fourth', messageId: 'm4', at: at(2026, 12, 2, 0, 1, 0) },
+      { kind: 'assistant', text: 'r4', at: at(2026, 12, 2, 0, 1, 10) },
+    ]
+    const times = foldAs(items, false, {}, 'quiet')
+      .filter((r) => r.kind === 'time')
+      .map((r) => (r.kind === 'time' ? r.id : ''))
+    expect(times).toEqual(['m1', 'm3', 'm4'])
+  })
+
+  it('shows total elapsed duration for completed turns in quiet and stream modes', () => {
+    const t0 = '2026-12-01T08:30:00.000Z'
+    const t1 = '2026-12-01T09:16:11.000Z' // 46m 11s = 2771s
+
+    // 1. Quiet pure reply with thinking -> elapsed row above reply, expandable to show thinking
+    const thoughtTurn: Item[] = [
+      { kind: 'user', text: 'design it', messageId: 'm1', at: t0 },
+      { kind: 'reasoning', text: 'thinking deeply' },
+      { kind: 'assistant', text: 'Done.', at: t1 },
+    ]
+    const closed = foldAs(thoughtTurn, false, {}, 'quiet')
+    expect(closed.map((r) => r.kind)).toEqual(['time', 'item', 'elapsed', 'item'])
+    expect(closed[2]).toMatchObject({ kind: 'elapsed', took: 2771, open: false, hasThought: true })
+    expect(rowOf(closed, 1)).toBe(2)
+
+    const opened = foldAs(thoughtTurn, false, { 'e:m1': true }, 'quiet')
+    expect(opened.map((r) => r.kind)).toEqual(['time', 'item', 'elapsed', 'item', 'item'])
+    expect(opened[3]).toMatchObject({ kind: 'item', index: 1, grouped: true })
+
+    // While live -> no elapsed row yet
+    const liveThought = foldAs(thoughtTurn, true, {}, 'quiet')
+    expect(liveThought.some((r) => r.kind === 'elapsed')).toBe(false)
+
+    // 2. Quiet single tool block -> took attached to GroupLine
+    const singleGroup: Item[] = [
+      { kind: 'user', text: 'check', messageId: 'm2', at: t0 },
+      tool('c1', 'read', 'completed', 'a.ts'),
+      { kind: 'assistant', text: 'Checked.', at: t1 },
+    ]
+    const singleRows = foldAs(singleGroup, false, {}, 'quiet')
+    expect(singleRows[2]).toMatchObject({ kind: 'group', group: { took: 2771 } })
+    expect(singleRows[3]).toMatchObject({ kind: 'item', index: 2, turnEnd: true })
+    expect(singleRows[3]).not.toHaveProperty('turnTook')
+
+    // 3. Quiet multi-segment turn -> turnTook attached to final reply
+    const multiSegment: Item[] = [
+      { kind: 'user', text: 'fix', messageId: 'm3', at: t0 },
+      { kind: 'assistant', text: 'Looking...', at: '2026-12-01T08:30:10.000Z' },
+      tool('c1', 'read', 'completed', 'a.ts'),
+      { kind: 'assistant', text: 'Fixed.', at: t1 },
+    ]
+    const multiRows = foldAs(multiSegment, false, {}, 'quiet')
+    const finalReply = multiRows[multiRows.length - 1]
+    expect(finalReply).toMatchObject({ kind: 'item', index: 3, turnEnd: true, turnTook: 2771 })
+
+    // 4. Stream mode work line carries took, and turnStats respects includeDuration
+    const streamRows = foldAs(singleGroup, false, {}, 'stream')
+    expect(streamRows[2]).toMatchObject({ kind: 'work', group: { took: 2771 } })
+    expect(turnStats(singleGroup, 2, true, true)).toBe('用时 46m 11s · 1 步')
+    expect(turnStats(singleGroup, 2, true, false)).toBe('1 步')
+    expect(turnStats(singleGroup, 2, false, true)).toBe('Took 46m 11s · 1 step')
   })
 })

@@ -89,9 +89,22 @@ function Option({ label, detail, multi, on, onClick }: { label: string; detail: 
 /** A form for an agent's questions: options as choices (one or several), an "Other" answer, and Submit / Dismiss. */
 function Questions({ agentId, permission }: { agentId: string; permission: Permission }) {
   const questions = questionsOf(permission.input) ?? []
-  const [chosen, setChosen] = useState<string[][]>(() => questions.map(() => []))
-  const [other, setOther] = useState<string[]>(() => questions.map(() => ''))
-  const answered = questions.every((_, i) => chosen[i].length > 0 || other[i].trim())
+  const [chosen, setChosen] = useState<string[][]>(() =>
+    questions.map((q) => {
+      if (!q.options.length || q.defaultValue === undefined) return []
+      const labels = new Set(q.options.map((o) => o.label))
+      const raw = Array.isArray(q.defaultValue) ? q.defaultValue : [q.defaultValue]
+      return raw.filter((v) => labels.has(v))
+    }),
+  )
+  const [other, setOther] = useState<string[]>(() =>
+    questions.map((q) => {
+      if (q.defaultValue === undefined || Array.isArray(q.defaultValue)) return ''
+      if (q.options.some((o) => o.label === q.defaultValue)) return ''
+      return q.defaultValue
+    }),
+  )
+  const answered = questions.every((q, i) => q.required === false || chosen[i].length > 0 || other[i].trim())
 
   const pick = (q: number, label: string, multi: boolean) => {
     setChosen((c) =>
@@ -104,31 +117,56 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
 
   const submit = () => {
     const answers: Record<string, string> = {}
+    const values: Record<string, string | string[]> = {}
     questions.forEach((q, i) => {
       const typed = other[i].trim()
-      answers[q.header] = !typed ? chosen[i].join(', ') : q.multi ? [...chosen[i], typed].join(', ') : typed
+      const key = q.id ?? q.header
+      if (q.multi) {
+        const picked = typed ? [...chosen[i], typed] : chosen[i]
+        answers[q.header] = picked.join(', ')
+        values[key] = picked
+      } else {
+        const val = typed || chosen[i][0] || ''
+        answers[q.header] = val
+        values[key] = val
+      }
     })
-    answerPermission(agentId, permission.id, true, { updatedInput: { ...(permission.input ?? {}), answers } })
+    answerPermission(agentId, permission.id, true, { updatedInput: { ...(permission.input ?? {}), answers, values } })
   }
 
   return (
-    <Card icon={<CircleDot className="text-primary" />} title={permission.title}>
+    <Card icon={<CircleDot className="text-primary" />} title={t(permission.title)}>
       <div className="scroll-thin flex max-h-[480px] flex-col gap-4 overflow-y-auto">
         {questions.map((q, qi) => (
           <div key={qi} className="flex flex-col gap-2">
-            <span className="text-[12px] font-medium text-muted-foreground">{q.header}</span>
+            {q.header && q.header !== q.question && <span className="text-[12px] font-medium text-muted-foreground">{q.header}</span>}
             <p className="selectable text-[14px] leading-5">{q.question}</p>
-            <div className="flex flex-col gap-1.5">
-              {q.options.map((o) => (
-                <Option key={o.label} label={o.label} detail={o.description} multi={q.multi} on={chosen[qi].includes(o.label)} onClick={() => pick(qi, o.label, q.multi)} />
-              ))}
-            </div>
-            <input
-              value={other[qi]}
-              onChange={(e) => setOther((list) => list.map((v, i) => (i === qi ? e.target.value : v)))}
-              placeholder={q.options.length ? t('Other…') : t('Your answer')}
-              className="h-9 rounded-lg border bg-background px-3 text-[14px] outline-none placeholder:text-muted-foreground focus:border-primary/60"
-            />
+            {q.options.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                {q.options.map((o) => (
+                  <Option
+                    key={o.label}
+                    label={o.label === 'Yes' || o.label === 'No' ? t(o.label) : o.label}
+                    detail={o.description}
+                    multi={q.multi}
+                    on={chosen[qi].includes(o.label)}
+                    onClick={() => pick(qi, o.label, q.multi)}
+                  />
+                ))}
+              </div>
+            )}
+            {(q.options.length === 0 || q.allowOther !== false) && (
+              <input
+                value={other[qi]}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setOther((list) => list.map((v, i) => (i === qi ? val : v)))
+                  if (!q.multi && val.trim()) setChosen((c) => c.map((list, i) => (i === qi ? [] : list)))
+                }}
+                placeholder={q.options.length ? t('Other…') : t('Your answer')}
+                className="h-9 rounded-lg border bg-background px-3 text-[14px] outline-none placeholder:text-muted-foreground focus:border-primary/60"
+              />
+            )}
           </div>
         ))}
       </div>
@@ -162,8 +200,13 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
       </Card>
     )
   }
+  const isQuestion = permission.kind === 'question'
   return (
-    <Card icon={<TriangleAlert className="text-(--warn)" />} title={permission.title} warning>
+    <Card
+      icon={isQuestion ? <CircleDot className="text-primary" /> : <TriangleAlert className="text-(--warn)" />}
+      title={t(permission.title)}
+      warning={!isQuestion}
+    >
       {permission.description && (
         <div className="rounded-lg bg-secondary px-3 py-2">
           <p

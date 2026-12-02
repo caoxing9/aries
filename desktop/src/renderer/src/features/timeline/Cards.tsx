@@ -60,7 +60,7 @@ import {
   workTally,
 } from '@aries/core/fold'
 import { openPath, previewPath, setFold, statPaths, useTimelineUi } from './store'
-import { extOf, fileKind, fileSize, fileUrl, gist, middleCut, nameOf, shortDir } from '@aries/core/text'
+import { extOf, fileKind, fileSize, fileUrl, gist, middleCut, nameOf, shortDir, tookLabel } from '@aries/core/text'
 import { Lines, ToolGlyph, toolVerb } from './ToolRow'
 
 const KIND_ICONS: Record<string, typeof File> = {
@@ -99,6 +99,7 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
     words = parts.join(' · ')
   }
   const Icon = tl.failed > 0 ? CircleAlert : CircleCheck
+  const took = group.took !== undefined ? tookLabel(group.took, isZh()) : ''
   return (
     <button
       type="button"
@@ -108,6 +109,12 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
       className="group/work -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
       <Icon className="size-3.5 shrink-0 text-(--fg-faint)" />
+      {took && (
+        <>
+          <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums group-hover/work:text-foreground">{took}</span>
+          <span className="shrink-0 text-[12px] text-(--fg-faint)">·</span>
+        </>
+      )}
       <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground group-hover/work:text-foreground">{words}</span>
       <Lines added={added} removed={removed} className="font-sans text-[12px]" />
       <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-90')} />
@@ -118,6 +125,7 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
 /** A run of calls, one line, as Claude's apps write it: what they did ("Ran 6 commands"), the lines they changed, how many failed; pressed, the calls under it. */
 export function GroupLine({ agentId, items, group }: { agentId: string; items: Item[]; group: Group }) {
   const [summary, added, removed] = workSummary(items, group.start, group.end)
+  const took = group.took !== undefined ? tookLabel(group.took, isZh()) : ''
   return (
     <button
       type="button"
@@ -126,6 +134,12 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
       aria-expanded={group.open}
       className="group/run -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-2 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
+      {took && (
+        <>
+          <span className="shrink-0 text-[14px] text-muted-foreground tabular-nums group-hover/run:text-foreground">{took}</span>
+          <span className="shrink-0 text-[14px] text-(--fg-faint)">·</span>
+        </>
+      )}
       <span className="min-w-0 shrink truncate text-[14px] text-muted-foreground group-hover/run:text-foreground">{describe(summary)}</span>
       <Lines added={added} removed={removed} className="font-sans text-[13px]" />
       {summary.failed > 0 && (
@@ -137,6 +151,76 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
       {summary.running > 0 && <StatusDot status="running" />}
       <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', group.open && 'rotate-90')} />
     </button>
+  )
+}
+
+/** A finished turn's total duration above its reply ("用时 46m 11s >"): opens thinking inline when present, else the turn trace. */
+export function ElapsedLine({
+  agentId,
+  items,
+  start,
+  end,
+  id,
+  took,
+  open,
+  hasThought,
+}: {
+  agentId: string
+  items: Item[]
+  start: number
+  end: number
+  id: string
+  took: number
+  open: boolean
+  hasThought: boolean
+}) {
+  const label = tookLabel(took, isZh())
+  if (hasThought) {
+    return (
+      <button
+        type="button"
+        data-find-skip=""
+        data-testid="elapsed-line"
+        onClick={() => setFold(agentId, id, !open)}
+        aria-expanded={open}
+        className="group/elapsed -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
+      >
+        <span className="text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground">{label}</span>
+        <ChevronRight className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')} />
+      </button>
+    )
+  }
+  let reply = -1
+  for (let i = end - 1; i >= start; i--) {
+    if (items[i]?.kind === 'assistant') {
+      reply = i
+      break
+    }
+  }
+  if (reply < 0) {
+    return (
+      <div data-find-skip="" data-testid="elapsed-line" className="flex min-h-[26px] items-center select-none">
+        <span className="text-[14px] text-muted-foreground tabular-nums">{label}</span>
+      </div>
+    )
+  }
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-find-skip=""
+          data-testid="elapsed-line"
+          className="group/elapsed -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl) data-[state=open]:bg-(--hl)"
+        >
+          <span className="text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground">{label}</span>
+          <ChevronRight className="size-[13px] shrink-0 text-(--fg-faint)" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-2">
+        <TurnTrace items={items} reply={reply} />
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -468,15 +552,15 @@ function TurnTrace({ items, reply }: { items: Item[]; reply: number }) {
   )
 }
 
-/** What the turn took, at the reply's foot (the stream display's): pressed, the turn's trace. */
-export function TurnStats({ items, reply }: { items: Item[]; reply: number }) {
-  const stats = turnStats(items, reply, isZh())
+/** What the turn took, at the reply's foot: pressed, the turn's trace. */
+export function TurnStats({ items, reply, showDuration = true }: { items: Item[]; reply: number; showDuration?: boolean }) {
+  const stats = turnStats(items, reply, isZh(), showDuration)
   if (!stats) return null
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button type="button" className="-mr-1.5 flex h-[22px] items-center gap-[3px] rounded-md px-1.5 hover:bg-(--hl) data-[state=open]:bg-(--hl)">
-          <span className="text-[11px] text-(--fg-faint)">{stats}</span>
+          <span className="text-[11px] text-(--fg-faint) tabular-nums">{stats}</span>
           <ChevronDown className="size-[11px] text-(--fg-faint)" />
         </button>
       </PopoverTrigger>
