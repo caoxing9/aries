@@ -24,5 +24,9 @@
   "Background work": "后台工作",
   "Open sub-agent": "打开子 Agent",
   "Stop all": "全部停止",
-  "Nothing running in the background": "后台没有在运行的"
+  "Nothing running in the background": "后台没有在运行的",
+  "Took {}": "用时 {}",
+  "Ask question": "提问",
+  "Yes": "是",
+  "No": "否"
 }

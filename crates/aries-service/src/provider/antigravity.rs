@@ -1297,6 +1297,436 @@ fn todo_item(text: &Value, status: Option<&str>) -> Value {
     json!({"text": text, "completed": completed, "status": status})
 }
 
+/// A single property of an ACP form elicitation, remembered so the user's
+/// answer maps back to the schema's type and option `const` values.
+struct ElicitationField {
+    key: String,
+    answer_key: String,
+    kind: String,
+    choices: Vec<(String, String)>,
+}
+
+/// One pending question asked of the person, by how its answer goes back.
+enum Ask {
+    /// ACP `session/request_permission` (`options`: offered ACP options).
+    Permission { request: Value, options: Value },
+    /// ACP `elicitation/create` in form mode.
+    Elicitation {
+        request: Value,
+        fields: Vec<ElicitationField>,
+    },
+    /// Fallback `ask_question` tool call that paused a turn without
+    /// `elicitation/create`: answered by sending the next `session/prompt`.
+    PromptQuestion {
+        /// `(id, answer_key, question_text)` for each question, in order.
+        questions: Vec<(String, String, String)>,
+    },
+}
+
+/// Compares strings with embedded numbers in numeric order (`q2` before `q10`).
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut ab, mut bb) = (a.as_bytes(), b.as_bytes());
+    while !ab.is_empty() && !bb.is_empty() {
+        if ab[0].is_ascii_digit() && bb[0].is_ascii_digit() {
+            let an = ab.iter().take_while(|c| c.is_ascii_digit()).count();
+            let bn = bb.iter().take_while(|c| c.is_ascii_digit()).count();
+            let a_str = std::str::from_utf8(&ab[..an]).unwrap_or_default();
+            let b_str = std::str::from_utf8(&bb[..bn]).unwrap_or_default();
+            let a_trim = a_str.trim_start_matches('0');
+            let b_trim = b_str.trim_start_matches('0');
+            let ord = a_trim
+                .len()
+                .cmp(&b_trim.len())
+                .then_with(|| a_trim.cmp(b_trim))
+                .then_with(|| an.cmp(&bn));
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+            ab = &ab[an..];
+            bb = &bb[bn..];
+        } else {
+            let ord = ab[0].cmp(&bb[0]);
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+            ab = &ab[1..];
+            bb = &bb[1..];
+        }
+    }
+    ab.len().cmp(&bb.len())
+}
+
+fn is_ask_question(call: &Value) -> bool {
+    let title = call["title"].as_str().unwrap_or_default();
+    let named = title == "ask_question" || title.ends_with("ask_question");
+    named
+        && call["rawInput"]["questions"]
+            .as_array()
+            .is_some_and(|list| !list.is_empty())
+}
+
+/// Normalizes Antigravity's `ask_question` `rawInput.questions` for the client's
+/// question form, returning `(questions_json, [(id, answer_key, question)])`.
+fn ask_question_items(call: &Value) -> (Value, Vec<(String, String, String)>) {
+    let mut out = Vec::new();
+    let mut meta = Vec::new();
+    for (i, q) in call["rawInput"]["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let text = q["question"].as_str().unwrap_or_default().trim().to_owned();
+        if text.is_empty() {
+            continue;
+        }
+        let id = q["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("q{}", i + 1));
+        let header = q["header"].as_str().unwrap_or_default().trim().to_owned();
+        let answer_key = if header.is_empty() {
+            text.clone()
+        } else {
+            header.clone()
+        };
+        let options: Vec<Value> = q["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|opt| {
+                if let Some(label) = opt.as_str() {
+                    let label = label.trim();
+                    (!label.is_empty()).then(|| json!({"label":label,"description":""}))
+                } else {
+                    let label = opt["label"].as_str().or_else(|| opt["title"].as_str())?;
+                    Some(json!({"label":label,"description":opt["description"].as_str().unwrap_or_default()}))
+                }
+            })
+            .collect();
+        let multi = q["is_multi_select"]
+            .as_bool()
+            .or_else(|| q["multiSelect"].as_bool())
+            .unwrap_or(false);
+        out.push(json!({
+            "id": id,
+            "header": header,
+            "question": text,
+            "options": options,
+            "multiSelect": multi,
+            "required": true,
+            "allowOther": true,
+        }));
+        meta.push((id, answer_key, text));
+    }
+    (Value::Array(out), meta)
+}
+
+/// Parses an ACP `elicitation/create` (`mode: "form"`) request's `requestedSchema`
+/// into the client's question form, returning `(title, questions_json, fields)`.
+fn elicitation_form(params: &Value) -> (String, Value, Vec<ElicitationField>) {
+    let message = params["message"].as_str().unwrap_or_default().trim();
+    let schema = &params["requestedSchema"];
+    let required: Vec<String> = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let Some(props) = schema["properties"].as_object() else {
+        let title = if message.is_empty() { "Question" } else { message }.to_owned();
+        return (title, json!([]), Vec::new());
+    };
+    let mut keys: Vec<String> = required
+        .iter()
+        .filter(|k| props.contains_key(*k))
+        .cloned()
+        .collect();
+    let mut rest: Vec<String> = props
+        .keys()
+        .filter(|k| !keys.contains(k))
+        .cloned()
+        .collect();
+    rest.sort_by(|a, b| natural_cmp(a, b));
+    keys.extend(rest);
+
+    let single_field = keys.len() == 1;
+    let mut questions = Vec::new();
+    let mut fields = Vec::new();
+    for key in keys {
+        let Some(prop) = props.get(&key) else {
+            continue;
+        };
+        let kind = prop["type"].as_str().unwrap_or("string").to_owned();
+        let prop_title = prop["title"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let prop_desc = prop["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let (header, question) = match (prop_title, prop_desc) {
+            (Some(t), Some(d)) if t != d => (t.to_owned(), d.to_owned()),
+            (Some(t), _) => (String::new(), t.to_owned()),
+            (None, Some(d)) => (String::new(), d.to_owned()),
+            (None, None) => (
+                String::new(),
+                if single_field && !message.is_empty() {
+                    message.to_owned()
+                } else {
+                    key.clone()
+                },
+            ),
+        };
+        let answer_key = if header.is_empty() {
+            question.clone()
+        } else {
+            header.clone()
+        };
+        let mut choices: Vec<(String, String)> = Vec::new();
+        let mut options: Vec<Value> = Vec::new();
+        let mut multi = false;
+        let mut strict_choices = false;
+
+        let push_titled = |list: &[Value], choices: &mut Vec<(String, String)>, options: &mut Vec<Value>| {
+            for item in list {
+                let Some(val) = item["const"].as_str() else {
+                    continue;
+                };
+                let label = item["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(val);
+                let desc = item["description"].as_str().unwrap_or_default();
+                choices.push((label.to_owned(), val.to_owned()));
+                options.push(json!({"label": label, "description": desc}));
+            }
+        };
+        let push_enum = |list: &[Value], names: Option<&Vec<Value>>, choices: &mut Vec<(String, String)>, options: &mut Vec<Value>| {
+            for (i, item) in list.iter().enumerate() {
+                let Some(val) = item.as_str() else {
+                    continue;
+                };
+                let label = names
+                    .and_then(|n| n.get(i))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(val);
+                choices.push((label.to_owned(), val.to_owned()));
+                options.push(json!({"label": label, "description": ""}));
+            }
+        };
+
+        if kind == "array" {
+            multi = true;
+            if let Some(any_of) = prop["items"]["anyOf"].as_array() {
+                push_titled(any_of, &mut choices, &mut options);
+                strict_choices = !options.is_empty();
+            } else if let Some(list) = prop["items"]["enum"].as_array() {
+                push_enum(list, None, &mut choices, &mut options);
+                strict_choices = !options.is_empty();
+            }
+        } else if kind == "boolean" {
+            choices.push(("Yes".to_owned(), "true".to_owned()));
+            choices.push(("No".to_owned(), "false".to_owned()));
+            options.push(json!({"label": "Yes", "description": ""}));
+            options.push(json!({"label": "No", "description": ""}));
+            strict_choices = true;
+        } else if let Some(one_of) = prop["oneOf"].as_array() {
+            push_titled(one_of, &mut choices, &mut options);
+            strict_choices = !options.is_empty();
+        } else if let Some(list) = prop["enum"].as_array() {
+            push_enum(list, prop["enumNames"].as_array(), &mut choices, &mut options);
+            strict_choices = !options.is_empty();
+        }
+
+        let label_for = |raw: &str| -> String {
+            choices
+                .iter()
+                .find(|(_, val)| val == raw)
+                .map(|(label, _)| label.clone())
+                .unwrap_or_else(|| raw.to_owned())
+        };
+        let default = match &prop["default"] {
+            Value::String(s) => json!(label_for(s)),
+            Value::Bool(b) => json!(if *b { "Yes" } else { "No" }),
+            Value::Number(n) => json!(n.to_string()),
+            Value::Array(arr) => Value::Array(
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| json!(label_for(s)))
+                    .collect(),
+            ),
+            _ => Value::Null,
+        };
+        let is_required = required.contains(&key);
+        let mut q = json!({
+            "id": key,
+            "header": header,
+            "question": question,
+            "options": options,
+            "multiSelect": multi,
+            "required": is_required,
+            "allowOther": !strict_choices,
+        });
+        if !default.is_null() {
+            q["default"] = default;
+        }
+        questions.push(q);
+        fields.push(ElicitationField {
+            key,
+            answer_key,
+            kind,
+            choices,
+        });
+    }
+
+    let schema_title = schema["title"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let title = if !message.is_empty() {
+        message.to_owned()
+    } else if let Some(t) = schema_title {
+        t.to_owned()
+    } else {
+        "Question".to_owned()
+    };
+    (title, Value::Array(questions), fields)
+}
+
+/// Converts the client's question-form response back into ACP `elicitation/create`
+/// `content` matching `fields`'s schema types.
+fn elicitation_content(fields: &[ElicitationField], response: &Value) -> Value {
+    let values = response["updatedInput"]["values"].as_object();
+    let answers = response["updatedInput"]["answers"].as_object();
+    let mut content = serde_json::Map::new();
+    for field in fields {
+        let raw = values
+            .and_then(|v| v.get(&field.key).or_else(|| v.get(&field.answer_key)))
+            .or_else(|| {
+                answers.and_then(|a| a.get(&field.answer_key).or_else(|| a.get(&field.key)))
+            });
+        let Some(raw) = raw else {
+            continue;
+        };
+        let map_choice = |s: &str| -> String {
+            field
+                .choices
+                .iter()
+                .find(|(label, val)| label == s || val == s)
+                .map(|(_, val)| val.clone())
+                .unwrap_or_else(|| s.to_owned())
+        };
+        match field.kind.as_str() {
+            "array" => {
+                let picked: Vec<Value> = match raw {
+                    Value::Array(list) => list
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| json!(map_choice(s)))
+                        .collect(),
+                    Value::String(s) => {
+                        let s = s.trim();
+                        if s.is_empty() {
+                            Vec::new()
+                        } else if field.choices.iter().any(|(l, v)| l == s || v == s) {
+                            vec![json!(map_choice(s))]
+                        } else {
+                            s.split(", ")
+                                .map(str::trim)
+                                .filter(|part| !part.is_empty())
+                                .map(|part| json!(map_choice(part)))
+                                .collect()
+                        }
+                    }
+                    _ => Vec::new(),
+                };
+                if !picked.is_empty() {
+                    content.insert(field.key.clone(), Value::Array(picked));
+                }
+            }
+            "boolean" => {
+                let val = match raw {
+                    Value::Bool(b) => Some(*b),
+                    Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+                        "true" | "yes" | "是" | "1" => Some(true),
+                        "false" | "no" | "否" | "0" => Some(false),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(b) = val {
+                    content.insert(field.key.clone(), json!(b));
+                }
+            }
+            "integer" => {
+                let val = match raw {
+                    Value::Number(n) => n.as_i64(),
+                    Value::String(s) => s.trim().parse::<i64>().ok(),
+                    _ => None,
+                };
+                if let Some(n) = val {
+                    content.insert(field.key.clone(), json!(n));
+                }
+            }
+            "number" => {
+                let val = match raw {
+                    Value::Number(n) => n.as_f64(),
+                    Value::String(s) => s.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+                    _ => None,
+                };
+                if let Some(n) = val {
+                    content.insert(field.key.clone(), json!(n));
+                }
+            }
+            _ => {
+                let text = match raw {
+                    Value::String(s) => s.trim().to_owned(),
+                    Value::Array(list) => list
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    _ => String::new(),
+                };
+                if !text.is_empty() {
+                    content.insert(field.key.clone(), json!(map_choice(&text)));
+                }
+            }
+        }
+    }
+    Value::Object(content)
+}
+
+/// Formats answers to a fallback `ask_question` tool call as a clean text prompt.
+fn format_question_reply(questions: &[(String, String, String)], response: &Value) -> String {
+    let values = response["updatedInput"]["values"].as_object();
+    let answers = response["updatedInput"]["answers"].as_object();
+    let answer_of = |(id, answer_key, text): &(String, String, String)| -> String {
+        let raw = values
+            .and_then(|v| v.get(id).or_else(|| v.get(answer_key)).or_else(|| v.get(text)))
+            .or_else(|| {
+                answers.and_then(|a| a.get(answer_key).or_else(|| a.get(text)).or_else(|| a.get(id)))
+            });
+        match raw {
+            Some(Value::Array(list)) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+            Some(Value::String(s)) => s.trim().to_owned(),
+            _ => String::new(),
+        }
+    };
+    if questions.len() == 1 {
+        return answer_of(&questions[0]);
+    }
+    questions
+        .iter()
+        .enumerate()
+        .map(|(i, q)| format!("{}. {}: {}", i + 1, q.2, answer_of(q)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 struct Antigravity {
     start: Start,
     emit: Emit,
@@ -1316,10 +1746,14 @@ struct Antigravity {
     /// underway goes into it (Antigravity ends the one before with
     /// `end_turn` and goes on), and the turn ends with the last.
     prompts: usize,
-    /// Permissions asked, by the id the client knows them by: the
-    /// request to answer and the options it offered.
-    asks: HashMap<String, (Value, Value)>,
+    /// Pending permissions, elicitations, or fallback `ask_question` prompts,
+    /// by the id the client knows them by.
+    asks: HashMap<String, Ask>,
     calls: HashMap<String, Value>,
+    /// The `toolCallId` of an active `ask_question` call in this turn, kept
+    /// so we can surface its interactive card if the turn pauses without
+    /// sending `elicitation/create`.
+    pending_question_call: Option<String>,
     /// The last checklist sent in this turn, so `tool_call` and
     /// `tool_call_update` for the same `update_steps` call emit it once.
     last_todo: Option<Value>,
@@ -1352,6 +1786,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         prompts: 0,
         asks: HashMap::new(),
         calls: HashMap::new(),
+        pending_question_call: None,
         last_todo: None,
         message: None,
         spoke: false,
@@ -1478,6 +1913,7 @@ impl Antigravity {
         self.process = None;
         self.sent.clear();
         self.calls.clear();
+        self.pending_question_call = None;
         self.last_todo = None;
         self.prompts = 0;
         self.restart = false;
@@ -1532,7 +1968,7 @@ impl Antigravity {
                 .call(
                     "initialize",
                     json!({"protocolVersion":1,
-                        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+                        "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{}}},
                         "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}}),
                 )
                 .await?
@@ -1709,6 +2145,7 @@ impl Antigravity {
         self.stopping = false;
         self.outcome = Outcome::Completed;
         self.message = None;
+        self.pending_question_call = None;
         self.last_todo = None;
         (self.emit)(Event::Busy);
     }
@@ -1720,6 +2157,7 @@ impl Antigravity {
         self.busy = false;
         self.spoke = false;
         self.stop_by = None;
+        self.pending_question_call = None;
         for id in std::mem::take(&mut self.asks).into_keys() {
             (self.emit)(Event::Settled(id));
         }
@@ -1777,6 +2215,17 @@ impl Antigravity {
     async fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
             Command::Prompt { text, images, .. } => {
+                // If a fallback `ask_question` card was waiting, a direct message settles it.
+                let prompt_asks: Vec<String> = self
+                    .asks
+                    .iter()
+                    .filter_map(|(id, ask)| matches!(ask, Ask::PromptQuestion { .. }).then(|| id.clone()))
+                    .collect();
+                for id in prompt_asks {
+                    self.asks.remove(&id);
+                    (self.emit)(Event::Settled(id));
+                }
+                self.pending_question_call = None;
                 // Words and pictures in the order they were written.
                 let mut prompt = Vec::new();
                 for piece in super::pieces(&text, &images) {
@@ -1798,11 +2247,27 @@ impl Antigravity {
                     return Ok(());
                 }
                 self.stopping = true;
-                for (id, (request, _)) in std::mem::take(&mut self.asks) {
+                self.pending_question_call = None;
+                for (id, ask) in std::mem::take(&mut self.asks) {
                     (self.emit)(Event::Settled(id));
-                    self.send(json!({"jsonrpc":"2.0","id":request,
-                        "result":{"outcome":{"outcome":"cancelled"}}}))
-                        .await?;
+                    match ask {
+                        Ask::Permission { request, .. } => {
+                            self.send(json!({"jsonrpc":"2.0","id":request,
+                                "result":{"outcome":{"outcome":"cancelled"}}}))
+                                .await?;
+                        }
+                        Ask::Elicitation { request, .. } => {
+                            self.send(json!({"jsonrpc":"2.0","id":request,
+                                "result":{"action":"cancel"}}))
+                                .await?;
+                        }
+                        Ask::PromptQuestion { .. } => {}
+                    }
+                }
+                if self.prompts == 0 {
+                    self.outcome = Outcome::Canceled;
+                    self.idle();
+                    return Ok(());
                 }
                 let session = self.session.clone();
                 self.stop_by = Some(Instant::now() + STOP_WAIT);
@@ -1810,37 +2275,66 @@ impl Antigravity {
                     .await
             }
             Command::Answer { id, response } => {
-                let Some((request, options)) = self.asks.remove(&id) else {
+                let Some(ask) = self.asks.remove(&id) else {
                     return Ok(());
                 };
-                let options: Vec<&Value> = options.as_array().into_iter().flatten().collect();
-                let picked = response["selectedActionId"].as_str();
-                // A question's answer is its option, picked by its id.
-                let asked = options
-                    .iter()
-                    .find(|option| option["optionId"].as_str() == picked && picked.is_some())
-                    .and_then(|option| option["optionId"].as_str());
-                let chosen = match (asked, response["behavior"] == "allow") {
-                    (Some(option), true) => Some(option),
-                    (_, allowed) => {
-                        let wanted = match (allowed, picked) {
-                            (false, _) => ["reject_once", "reject_always"],
-                            (true, Some("allow_always")) => ["allow_always", "allow_once"],
-                            (true, _) => ["allow_once", "allow_always"],
-                        };
-                        wanted
+                match ask {
+                    Ask::Permission { request, options } => {
+                        let options: Vec<&Value> = options.as_array().into_iter().flatten().collect();
+                        let picked = response["selectedActionId"].as_str();
+                        // A question's answer is its option, picked by its id.
+                        let asked = options
                             .iter()
-                            .find_map(|kind| options.iter().find(|option| option["kind"] == *kind))
-                            .and_then(|option| option["optionId"].as_str())
+                            .find(|option| option["optionId"].as_str() == picked && picked.is_some())
+                            .and_then(|option| option["optionId"].as_str());
+                        let chosen = match (asked, response["behavior"] == "allow") {
+                            (Some(option), true) => Some(option),
+                            (_, allowed) => {
+                                let wanted = match (allowed, picked) {
+                                    (false, _) => ["reject_once", "reject_always"],
+                                    (true, Some("allow_always")) => ["allow_always", "allow_once"],
+                                    (true, _) => ["allow_once", "allow_always"],
+                                };
+                                wanted
+                                    .iter()
+                                    .find_map(|kind| options.iter().find(|option| option["kind"] == *kind))
+                                    .and_then(|option| option["optionId"].as_str())
+                            }
+                        };
+                        let outcome = match chosen {
+                            Some(option) => json!({"outcome":"selected","optionId":option}),
+                            None => json!({"outcome":"cancelled"}),
+                        };
+                        (self.emit)(Event::Settled(id));
+                        self.send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
+                            .await
                     }
-                };
-                let outcome = match chosen {
-                    Some(option) => json!({"outcome":"selected","optionId":option}),
-                    None => json!({"outcome":"cancelled"}),
-                };
-                (self.emit)(Event::Settled(id));
-                self.send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
-                    .await
+                    Ask::Elicitation { request, fields } => {
+                        (self.emit)(Event::Settled(id));
+                        let result = if response["behavior"] == "allow" {
+                            let content = elicitation_content(&fields, &response);
+                            json!({"action":"accept","content":content})
+                        } else {
+                            json!({"action":"cancel"})
+                        };
+                        self.send(json!({"jsonrpc":"2.0","id":request,"result":result}))
+                            .await
+                    }
+                    Ask::PromptQuestion { questions } => {
+                        (self.emit)(Event::Settled(id));
+                        self.pending_question_call = None;
+                        if response["behavior"] != "allow" {
+                            self.idle();
+                            return Ok(());
+                        }
+                        let reply = format_question_reply(&questions, &response);
+                        if reply.trim().is_empty() {
+                            self.idle();
+                            return Ok(());
+                        }
+                        self.prompt(json!([{"type":"text","text":reply}])).await
+                    }
+                }
             }
             Command::Mode(mode) => {
                 self.start.mode = mode.clone();
@@ -1915,6 +2409,34 @@ impl Antigravity {
                 }
                 // A prompt sent into this turn is still underway.
                 if self.prompts == 0 {
+                    // Fallback: if `agy acp` ended the turn with an unfinished
+                    // `ask_question` call (without sending `elicitation/create`),
+                    // surface the interactive question card so the user can pick
+                    // options and submit.
+                    if !self.stopping
+                        && matches!(self.outcome, Outcome::Completed)
+                        && self.asks.is_empty()
+                        && let Some(call_id) = self.pending_question_call.clone()
+                        && let Some(call) = self.calls.get(&call_id)
+                        && is_ask_question(call)
+                    {
+                        let (questions, meta) = ask_question_items(call);
+                        if !meta.is_empty() {
+                            let asked = crate::state::id();
+                            (self.emit)(Event::Asked(json!({
+                                "id": asked,
+                                "provider": "antigravity",
+                                "name": "ask_question",
+                                "kind": "question",
+                                "title": "Question",
+                                "input": {"questions": questions},
+                                "detail": Value::Null,
+                                "actions": []
+                            })));
+                            self.asks.insert(asked, Ask::PromptQuestion { questions: meta });
+                            return Ok(());
+                        }
+                    }
                     self.idle();
                 }
                 Ok(())
@@ -1922,10 +2444,39 @@ impl Antigravity {
         }
     }
 
-    /// A request of Antigravity's: a permission (answered here as the mode
+    /// A request of Antigravity's: an ACP form elicitation (`elicitation/create`),
+    /// a permission (`session/request_permission`, answered here as the mode
     /// says, else shown), or a question (its `interaction_` calls, shown
     /// with their options); anything else is refused, so it does not wait.
     async fn asked(&mut self, method: &str, request: &Value, params: &Value) -> io::Result<()> {
+        if method == "elicitation/create" {
+            if params["mode"].as_str() != Some("form") {
+                return self
+                    .send(json!({"jsonrpc":"2.0","id":request,
+                        "error":{"code":-32602,"message":"Only form elicitation is supported"}}))
+                    .await;
+            }
+            let (title, questions, fields) = elicitation_form(params);
+            let asked = crate::state::id();
+            (self.emit)(Event::Asked(json!({
+                "id": asked,
+                "provider": "antigravity",
+                "name": "ask_question",
+                "kind": "question",
+                "title": title,
+                "input": {"questions": questions},
+                "detail": Value::Null,
+                "actions": []
+            })));
+            self.asks.insert(
+                asked,
+                Ask::Elicitation {
+                    request: request.clone(),
+                    fields,
+                },
+            );
+            return Ok(());
+        }
         if method != "session/request_permission" {
             return self
                 .send(json!({"jsonrpc":"2.0","id":request,
@@ -1943,7 +2494,7 @@ impl Antigravity {
             }
         }
         let options = params["options"].clone();
-        let question = id.starts_with("interaction_");
+        let question = id.starts_with("interaction_") || is_ask_question(&known);
         if !question && answered(&self.start.mode, &known, &self.start.cwd) {
             let pick = ["allow_once", "allow_always"].iter().find_map(|kind| {
                 options
@@ -2004,7 +2555,13 @@ impl Antigravity {
             "input":if input.is_object() && !question { input.clone() } else { json!({"description":description}) },
             "detail":shown["detail"],"actions":actions}),
         ));
-        self.asks.insert(asked, (request.clone(), options));
+        self.asks.insert(
+            asked,
+            Ask::Permission {
+                request: request.clone(),
+                options,
+            },
+        );
         Ok(())
     }
 
@@ -2057,6 +2614,43 @@ impl Antigravity {
                             .collect();
                         self.todo(items);
                     }
+                    return;
+                }
+                if is_ask_question(call) {
+                    let done = matches!(
+                        call["status"].as_str(),
+                        Some("completed" | "failed" | "cancelled" | "canceled")
+                    );
+                    if done {
+                        if self.pending_question_call.as_deref() == Some(id.as_str()) {
+                            self.pending_question_call = None;
+                        }
+                    } else {
+                        self.pending_question_call = Some(id.clone());
+                    }
+                    let summary = call["rawInput"]["questions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|q| q["question"].as_str().map(str::trim))
+                        .filter(|q| !q.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let status = match call["status"].as_str() {
+                        Some("completed") => "completed",
+                        Some("failed") => "failed",
+                        Some("cancelled" | "canceled") => "canceled",
+                        _ => "running",
+                    };
+                    let shown = super::tool(
+                        &id,
+                        "Ask question",
+                        status,
+                        json!({"type":"plain_text","text":summary}),
+                        None,
+                    );
+                    self.fresh = true;
+                    self.item(shown);
                     return;
                 }
                 let shown = row(&id, call);
@@ -2418,6 +3012,7 @@ mod tests {
             prompts: 1,
             asks: HashMap::new(),
             calls: HashMap::new(),
+            pending_question_call: None,
             last_todo: None,
             message: None,
             spoke: false,
@@ -2512,5 +3107,174 @@ mod tests {
             ]}
         }));
         assert_eq!(emitted.borrow().len(), 3);
+    }
+
+    #[test]
+    fn elicitation_form_maps_acp_schema_and_answers_back_to_typed_content() {
+        let params = json!({
+            "sessionId": "s1",
+            "mode": "form",
+            "message": "Clarify details",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q10": {
+                        "type": "string",
+                        "title": "Extra note"
+                    },
+                    "q2": {
+                        "type": "array",
+                        "title": "Pick targets",
+                        "items": {
+                            "anyOf": [
+                                {"const": "mac", "title": "Mac, desktop"},
+                                {"const": "ios", "title": "iPhone"}
+                            ]
+                        }
+                    },
+                    "q1": {
+                        "type": "string",
+                        "title": "Display style",
+                        "oneOf": [
+                            {"const": "top", "title": "Top bar"},
+                            {"const": "bottom", "title": "Bottom footer"}
+                        ],
+                        "default": "top"
+                    },
+                    "confirm": {
+                        "type": "boolean",
+                        "title": "Include backend?",
+                        "default": true
+                    },
+                    "gap": {
+                        "type": "integer",
+                        "title": "Minutes"
+                    }
+                },
+                "required": ["q1", "q2"]
+            }
+        });
+        let (title, questions, fields) = elicitation_form(&params);
+        assert_eq!(title, "Clarify details");
+        let list = questions.as_array().unwrap();
+        // Required keys come first in `required` order, then remaining in natural order (`confirm`, `gap`, `q10`).
+        let ids: Vec<_> = list.iter().map(|q| q["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["q1", "q2", "confirm", "gap", "q10"]);
+        assert_eq!(list[0]["default"], "Top bar");
+        assert_eq!(list[0]["required"], true);
+        assert_eq!(list[0]["allowOther"], false);
+        assert_eq!(list[1]["multiSelect"], true);
+        assert_eq!(list[2]["default"], "Yes");
+        assert_eq!(list[2]["required"], false);
+        assert_eq!(list[4]["allowOther"], true);
+
+        let content = elicitation_content(
+            &fields,
+            &json!({
+                "behavior": "allow",
+                "updatedInput": {
+                    "values": {
+                        "q1": "Top bar",
+                        "q2": ["Mac, desktop", "iPhone"],
+                        "confirm": "Yes",
+                        "gap": "5",
+                        "q10": ""
+                    }
+                }
+            }),
+        );
+        assert_eq!(
+            content,
+            json!({
+                "q1": "top",
+                "q2": ["mac", "ios"],
+                "confirm": true,
+                "gap": 5
+            })
+        );
+    }
+
+    #[test]
+    fn ask_question_tool_call_normalizes_and_tracks_pending_question() {
+        let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = emitted.clone();
+        let mut agent = Antigravity {
+            start: Start {
+                family: "antigravity",
+                cwd: "/w".into(),
+                settings: json!({}),
+                session: None,
+                model: None,
+                thinking: None,
+                mode: "default".into(),
+                cost: 0.0,
+                env: Vec::new(),
+                plugins: Vec::new(),
+                record: None,
+            },
+            emit: Box::new(move |event| {
+                if let Event::Item(item) = event {
+                    sink.borrow_mut().push(item);
+                }
+            }),
+            process: None,
+            run: None,
+            session: None,
+            busy: true,
+            stopping: false,
+            stop_by: None,
+            restart: false,
+            outcome: Outcome::Completed,
+            next: 0,
+            sent: HashMap::new(),
+            prompts: 1,
+            asks: HashMap::new(),
+            calls: HashMap::new(),
+            pending_question_call: None,
+            last_todo: None,
+            message: None,
+            spoke: false,
+            fresh: false,
+            modes: Vec::new(),
+            model: None,
+            thinking: None,
+            mode: None,
+            agent_mode: String::new(),
+        };
+
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_q1",
+            "title": "Run ask_question",
+            "status": "in_progress",
+            "rawInput": {
+                "questions": [
+                    {"question": "Pick one?", "options": ["Opt A", "Opt B"], "is_multi_select": false},
+                    {"question": "Pick many?", "options": ["X", "Y"], "is_multi_select": true}
+                ]
+            }
+        }));
+        assert_eq!(agent.pending_question_call.as_deref(), Some("call_q1"));
+        assert_eq!(emitted.borrow().len(), 1);
+        assert_eq!(emitted.borrow()[0]["name"], "Ask question");
+        assert_eq!(emitted.borrow()[0]["detail"]["type"], "plain_text");
+
+        let (questions, meta) = ask_question_items(&agent.calls["call_q1"]);
+        assert_eq!(questions[0]["multiSelect"], false);
+        assert_eq!(questions[0]["options"][0]["label"], "Opt A");
+        assert_eq!(questions[1]["multiSelect"], true);
+
+        let reply = format_question_reply(
+            &meta,
+            &json!({"updatedInput":{"values":{"q1":"Opt A","q2":["X","Y"]}}}),
+        );
+        assert_eq!(reply, "1. Pick one?: Opt A\n2. Pick many?: X, Y");
+
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_q1",
+            "status": "completed"
+        }));
+        assert_eq!(agent.pending_question_call, None);
     }
 }

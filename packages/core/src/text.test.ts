@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fileOf, fileOfLink, fileSize, isPath, messageWords, middleCut, quotePieces, splitNotes, withNotes } from './text'
+import { chatTime, elapsed, fileOf, fileOfLink, fileSize, isPath, messageWords, middleCut, quotePieces, splitNotes, tookLabel, withNotes } from './text'
 
 describe('a reply\'s quotes', () => {
   it('cuts a reply where its quotes are', () => {
@@ -50,5 +50,36 @@ describe('notes on a reply', () => {
   })
   it('leave another conversation\'s words out of a message copied', () => {
     expect(messageWords('look at this\n\n--- The conversation "other" said …')).toBe('look at this')
+  })
+})
+
+describe('chat timestamps and elapsed duration', () => {
+  it('formats centered chat timestamps for today, yesterday, this year, and earlier years', () => {
+    const now = new Date(2026, 11, 2, 10, 30) // 2026-12-02 10:30 local
+    const today = new Date(2026, 11, 2, 9, 5).toISOString()
+    const yesterday = new Date(2026, 11, 1, 16, 30).toISOString()
+    const thisYear = new Date(2026, 10, 20, 8, 4).toISOString()
+    const lastYear = new Date(2025, 10, 20, 16, 30).toISOString()
+
+    expect(chatTime(today, now, true)).toBe('09:05')
+    expect(chatTime(yesterday, now, true)).toBe('昨天 16:30')
+    expect(chatTime(yesterday, now, false)).toBe('Yesterday 16:30')
+    expect(chatTime(thisYear, now, true)).toBe('11月20日 08:04')
+    expect(chatTime(thisYear, now, false)).toBe('Nov 20, 08:04')
+    expect(chatTime(lastYear, now, true)).toBe('2025年11月20日 16:30')
+    expect(chatTime(lastYear, now, false)).toBe('Nov 20, 2025 16:30')
+    expect(chatTime(undefined, now, true)).toBe('')
+    expect(chatTime('not-a-date', now, true)).toBe('')
+  })
+
+  it('formats elapsed durations and took labels compactly', () => {
+    expect(elapsed(0)).toBe('<1s')
+    expect(elapsed(9)).toBe('9s')
+    expect(elapsed(60)).toBe('1m')
+    expect(elapsed(46 * 60 + 11)).toBe('46m 11s')
+    expect(elapsed(3600)).toBe('1h')
+    expect(elapsed(3600 + 5 * 60 + 40)).toBe('1h 5m')
+    expect(tookLabel(46 * 60 + 11, true)).toBe('用时 46m 11s')
+    expect(tookLabel(46 * 60 + 11, false)).toBe('Took 46m 11s')
   })
 })

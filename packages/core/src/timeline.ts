@@ -25,6 +25,7 @@ export type Item =
       summary: string
       detail: Json
       error?: string
+      at?: string
     }
   | { kind: 'todo'; lines: TodoLine[]; live: boolean }
   | { kind: 'error'; message: string }
@@ -108,6 +109,7 @@ export function itemOf(v: unknown): Item | null {
     case 'tool_call': {
       const detail = ((v as Json).detail as Json | undefined) ?? {}
       const error = (v as Json).error
+      const at = str(v, 'at')
       return {
         kind: 'tool',
         callId: str(v, 'callId') ?? '',
@@ -122,6 +124,7 @@ export function itemOf(v: unknown): Item | null {
             : typeof error === 'string'
               ? error
               : (str(error, 'message') ?? JSON.stringify(error)),
+        ...(at ? { at } : {}),
       }
     }
     case 'todo': {
@@ -164,7 +167,7 @@ export function applyLive(items: Item[], incoming: Item): Item[] {
   switch (incoming.kind) {
     case 'assistant':
       if (last?.kind === 'assistant') {
-        out[out.length - 1] = { ...last, text: last.text + incoming.text, at: last.at ?? incoming.at }
+        out[out.length - 1] = { ...last, text: last.text + incoming.text, at: incoming.at ?? last.at }
       } else if (incoming.text.trim()) {
         out.push(incoming)
       } else {

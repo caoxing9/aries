@@ -251,6 +251,46 @@ export function sentAt(iso: string | undefined, now = new Date()): string {
   return `${at.getFullYear()}/${at.getMonth() + 1}/${at.getDate()}`
 }
 
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** A centered timeline timestamp divider: "16:30" today, "昨天 16:30" / "Yesterday 16:30", "11月20日 16:30" / "Nov 20, 16:30", or with year. */
+export function chatTime(iso: string | undefined, now = new Date(), zh = isZh()): string {
+  if (!iso) return ''
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return ''
+  const hhmm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((startOf(now) - startOf(at)) / 86_400_000)
+  if (days === 0) return hhmm
+  if (days === 1) return zh ? `昨天 ${hhmm}` : `Yesterday ${hhmm}`
+  if (at.getFullYear() === now.getFullYear()) {
+    return zh ? `${at.getMonth() + 1}月${at.getDate()}日 ${hhmm}` : `${MONTHS_EN[at.getMonth()]} ${at.getDate()}, ${hhmm}`
+  }
+  return zh
+    ? `${at.getFullYear()}年${at.getMonth() + 1}月${at.getDate()}日 ${hhmm}`
+    : `${MONTHS_EN[at.getMonth()]} ${at.getDate()}, ${at.getFullYear()} ${hhmm}`
+}
+
+/** Compact elapsed duration for a finished turn: "<1s", "12s", "46m 11s", "1h 5m". */
+export function elapsed(secs: number): string {
+  if (secs < 1) return '<1s'
+  if (secs < 60) return `${secs}s`
+  if (secs < 3600) {
+    const m = Math.floor(secs / 60)
+    const s = secs % 60
+    return s > 0 ? `${m}m ${s}s` : `${m}m`
+  }
+  const h = Math.floor(secs / 3600)
+  const m = Math.floor((secs % 3600) / 60)
+  return m > 0 ? `${h}h ${m}m` : `${h}h`
+}
+
+/** Total duration of a finished turn: "用时 46m 11s" / "Took 46m 11s". */
+export function tookLabel(secs: number, zh = isZh()): string {
+  const dur = elapsed(secs)
+  return zh ? `用时 ${dur}` : `Took ${dur}`
+}
+
 /** How long a turn has run, as the live line says it ("41s", "2m 41s"). */
 export function runTime(secs: number, zh = isZh()): string {
   if (zh) {

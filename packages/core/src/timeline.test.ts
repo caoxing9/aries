@@ -71,17 +71,17 @@ describe('itemOf', () => {
 })
 
 describe('applyLive', () => {
-  it('appends text deltas to the row being written', () => {
+  it('appends text deltas to the row being written and keeps the latest timestamp', () => {
     const items = live([
-      { type: 'user_message', text: 'hi', messageId: 'm1' },
-      { type: 'assistant_message', text: 'Hel' },
-      { type: 'assistant_message', text: 'lo' },
+      { type: 'user_message', text: 'hi', messageId: 'm1', at: '2026-12-02T02:00:00Z' },
+      { type: 'assistant_message', text: 'Hel', at: '2026-12-02T02:00:02Z' },
+      { type: 'assistant_message', text: 'lo', at: '2026-12-02T02:00:15Z' },
       { type: 'reasoning', text: 'a' },
       { type: 'reasoning', text: 'b' },
     ])
     expect(items).toEqual([
-      { kind: 'user', text: 'hi', messageId: 'm1', at: undefined },
-      { kind: 'assistant', text: 'Hello', at: undefined },
+      { kind: 'user', text: 'hi', messageId: 'm1', at: '2026-12-02T02:00:00Z' },
+      { kind: 'assistant', text: 'Hello', at: '2026-12-02T02:00:15Z' },
       { kind: 'reasoning', text: 'ab' },
     ])
   })

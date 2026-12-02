@@ -4144,3 +4144,95 @@ async fn a_projects_settings_from_before_the_name_are_read_and_moved_on_save() {
     let again = ask(&mut socket, json!({"type":"read_project_config_request","repoRoot":folder})).await;
     assert_eq!(again["payload"]["revision"], written["payload"]["revision"], "{again}");
 }
+
+#[tokio::test]
+async fn antigravity_renders_ask_question_via_elicitation_and_fallback() {
+    const ACP_ASK: &str = r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+note() { printf '%s\n' "$1" >> agy-ask-calls; }
+update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agy-q\",\"update\":$1}}"; }
+opened='{"sessionId":"agy-q","modes":{"availableModes":[{"id":"default","name":"Default"}],"currentModeId":"default"}}'
+turns=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"id":950'*'"result"'*)
+            note "elicit $line"
+            update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"got elicitation"}}'
+            say "{\"jsonrpc\":\"2.0\",\"id\":$prompt,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+        *'"method":"initialize"'*)
+            note "init $line"
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"name\":\"Antigravity ACP Server\",\"version\":\"1.5.18\"},\"authMethods\":[{\"id\":\"oauth-personal\",\"name\":\"Google\"}],\"agentCapabilities\":{\"loadSession\":true}}}" ;;
+        *'"method":"authenticate"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        *'"method":"session/new"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$opened}" ;;
+        *'"method":"session/prompt"'*)
+            prompt=$id
+            turns=$((turns + 1))
+            if [ "$turns" = 1 ]; then
+                say '{"jsonrpc":"2.0","id":950,"method":"elicitation/create","params":{"sessionId":"agy-q","mode":"form","message":"Choose display","requestedSchema":{"type":"object","properties":{"style":{"type":"string","title":"Style","oneOf":[{"const":"top","title":"Top line"},{"const":"foot","title":"Footer"}]}},"required":["style"]}}}'
+            elif [ "$turns" = 2 ]; then
+                update '{"sessionUpdate":"tool_call","toolCallId":"call_q2","title":"Run ask_question","status":"in_progress","rawInput":{"questions":[{"question":"Which interval?","options":["5 min","10 min"],"is_multi_select":false}]}}'
+                say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+            else
+                note "fallback $line"
+                update '{"sessionUpdate":"tool_call_update","toolCallId":"call_q2","status":"completed"}'
+                update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"got fallback"}}'
+                say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+            fi ;;
+    esac
+done
+"#;
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "agy", ACP_ASK);
+    let folder = service.0.path().join("agy-home");
+    fs::create_dir_all(folder.join("antigravity-acp")).unwrap();
+    fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":folder}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"start"}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    send(&mut socket, json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+
+    // 1. Native ACP `elicitation/create` surfaces as a structured `question` permission.
+    let asked = until(&mut socket, "permission_requested").await;
+    assert_eq!(asked["request"]["kind"], "question", "{asked}");
+    assert_eq!(asked["request"]["title"], "Choose display", "{asked}");
+    assert_eq!(asked["request"]["input"]["questions"][0]["options"][0]["label"], "Top line", "{asked}");
+    let pid = asked["request"]["id"].clone();
+    send(
+        &mut socket,
+        json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent,
+            "requestId":pid,"response":{"behavior":"allow","updatedInput":{"answers":{"Style":"Top line"},"values":{"style":"Top line"}}}}}),
+    )
+    .await;
+    finished(&mut socket).await;
+
+    // 2. Fallback `ask_question` tool_call that pauses on `end_turn` also surfaces as a structured `question` permission.
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"next"})).await;
+    let asked2 = until(&mut socket, "permission_requested").await;
+    assert_eq!(asked2["request"]["kind"], "question", "{asked2}");
+    assert_eq!(asked2["request"]["input"]["questions"][0]["question"], "Which interval?", "{asked2}");
+    let pid2 = asked2["request"]["id"].clone();
+    send(
+        &mut socket,
+        json!({"type":"session","message":{"type":"agent_permission_response","agentId":agent,
+            "requestId":pid2,"response":{"behavior":"allow","updatedInput":{"answers":{"Which interval?":"5 min"},"values":{"q1":"5 min"}}}}}),
+    )
+    .await;
+    finished(&mut socket).await;
+
+    let calls = fs::read_to_string(service.0.path().join("agy-ask-calls")).unwrap();
+    assert!(calls.contains(r#""elicitation":{"form":{}}"#), "{calls}");
+    assert!(calls.contains(r#""action":"accept""#) && calls.contains(r#""style":"top""#), "{calls}");
+    assert!(calls.contains("fallback ") && calls.contains("5 min"), "{calls}");
+}
