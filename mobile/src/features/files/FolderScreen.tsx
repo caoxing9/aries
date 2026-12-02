@@ -4,13 +4,14 @@
 
 import { router, Stack } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from 'react-native'
+import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/conversation'
 import { Icon } from '@/components/Icon'
 import { useActive, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { Note, TwoLineTitle } from '@/features/changes/parts'
 import { type Entry, kindOf, listDir, nameOf, ROOT } from './api'
+import { WorkingMark } from '@/components/WorkingMark'
 
 /** The icon of an entry, by what it is. */
 export function iconOf(entry: { isDir: boolean; path: string }): { sf: string; md: string } {
@@ -89,7 +90,7 @@ export default function FolderScreen({ workspaceId, dir }: { workspaceId: string
             <Note icon={{ sf: 'exclamationmark.circle', md: 'error-outline' }} text={error} tone="destructive" />
           ) : entries === null ? (
             <View className="items-center pt-24">
-              <ActivityIndicator />
+              <WorkingMark size={24} />
             </View>
           ) : (
             <Note icon={{ sf: 'folder', md: 'folder-open' }} text={t('This folder is empty')} />

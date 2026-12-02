@@ -4,7 +4,7 @@
 // a line, or a selection of lines, opens a draft under it); the bar under
 // the card sends them all, with a note, to the agent.
 
-import { ArrowUp, FileDiff, Loader2, Pencil } from 'lucide-react'
+import { ArrowUp, FileDiff, Pencil } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useMemo, useState } from 'react'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
@@ -14,6 +14,7 @@ import { oneSided, splitPath, totals } from './diff'
 import { DiffFiles } from './DiffFiles'
 import { Segmented, Spinner, Stat } from './parts'
 import { addComment, noteKey, removeComment, sendReview, setNote, useReview, watchChanges } from './store'
+import { WorkingMark } from '@/features/shell/Mark'
 
 const NONE: never[] = []
 
@@ -62,7 +63,7 @@ function ReviewBar({ workspace, path, count }: { workspace: Workspace; path: str
           empty ? 'bg-foreground/[0.06] text-muted-foreground/60' : 'bg-primary text-primary-foreground',
         )}
       >
-        {sending ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-[17px]" />}
+        {sending ? <WorkingMark className="size-4 text-current" /> : <ArrowUp className="size-[17px]" />}
       </button>
     </div>
   )

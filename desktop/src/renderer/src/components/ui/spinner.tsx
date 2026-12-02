@@ -1,15 +1,9 @@
-import { cn } from "@/lib/utils"
-import { Loader2Icon } from "lucide-react"
+// Loading, anywhere in the app: Aries's mark, cast small (features/shell/Mark.tsx).
 
-function Spinner({ className, ...props }: React.ComponentProps<"svg">) {
-  return (
-    <Loader2Icon
-      role="status"
-      aria-label="Loading"
-      className={cn("size-4 animate-spin", className)}
-      {...props}
-    />
-  )
+import { WorkingMark } from "@/features/shell/Mark"
+
+function Spinner({ className }: { className?: string }) {
+  return <WorkingMark className={className} label="Loading" />
 }
 
 export { Spinner }

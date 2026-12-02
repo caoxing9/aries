@@ -9,7 +9,7 @@
 // `useWorkspaceTitle` says what its header names: the workspace while a
 // file or diff shows, else the conversation.
 
-import { LoaderCircle } from 'lucide-react'
+import {  } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { t, tf } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
@@ -19,6 +19,7 @@ import { closeFile, fileKey, isDirty, useFiles } from '../terminal/files'
 import { nameOf } from '../terminal/paths'
 import { TabStrip as Strip, useHasTabs } from './TabStrip'
 import { usePanes } from './store'
+import { WorkingMark } from '@/features/shell/Mark'
 
 export { closePane, openCwd, showPane, usePanes } from './store'
 export { useHasTabs }
@@ -58,7 +59,7 @@ export function useWorkspacePane(workspace: Workspace | undefined): ReactNode | 
     <Suspense
       fallback={
         <div className="flex flex-1 items-center justify-center text-muted-foreground">
-          <LoaderCircle className="size-5 animate-spin" />
+          <WorkingMark className="size-5" />
         </div>
       }
     >

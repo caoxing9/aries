@@ -3,7 +3,7 @@
 // file opened from it as a tab of the workspace (⌘S saves it, ⌘W closes
 // it), their commands and keys.
 
-import { Folder, LoaderCircle, SquareTerminal } from 'lucide-react'
+import { Folder, SquareTerminal } from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
 import type { Workspace } from '@aries/core/model'
 import { registerCommands, registerPanel } from '@/lib/registry'
@@ -12,6 +12,7 @@ import { openPanel, togglePanel, useLayout } from '@/store/layout'
 import { closePane, usePanes } from '../tabs/store'
 import { closeFile, FILES_PANEL, fileKey, isDirty, saveShownFile, shownFile, useFiles } from './files'
 import { createTerminal, killTerminal, TERMINAL_PANEL, useTerminals } from './terminals'
+import { WorkingMark } from '@/features/shell/Mark'
 
 /** A panel loaded when first opened: xterm and CodeMirror stay out of the app's first load. */
 function later(load: () => Promise<ComponentType<{ workspace: Workspace }>>): ComponentType<{ workspace: Workspace }> {
@@ -21,7 +22,7 @@ function later(load: () => Promise<ComponentType<{ workspace: Workspace }>>): Co
       <Suspense
         fallback={
           <div className="flex h-full items-center justify-center text-muted-foreground">
-            <LoaderCircle className="size-4 animate-spin" />
+            <WorkingMark className="size-4" />
           </div>
         }
       >

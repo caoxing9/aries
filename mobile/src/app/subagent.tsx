@@ -2,12 +2,13 @@
 
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useEffect, useMemo } from 'react'
-import { ActivityIndicator, FlatList, View } from 'react-native'
+import { FlatList, View } from 'react-native'
 import { foldAs, rowKey } from '@aries/core/fold'
 import { RowView } from '@/features/chat/Rows'
 import { loadSubTimeline, useChat } from '@/features/chat/store'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
+import { WorkingMark } from '@/components/WorkingMark'
 
 export default function SubagentPage() {
   useZh()
@@ -26,7 +27,7 @@ export default function SubagentPage() {
       <Stack.Screen options={{ title: sub?.title || t('Sub-agent') }} />
       {timeline?.loading && !items.length ? (
         <View className="flex-1 items-center justify-center">
-          <ActivityIndicator />
+          <WorkingMark size={24} />
         </View>
       ) : (
         <FlatList

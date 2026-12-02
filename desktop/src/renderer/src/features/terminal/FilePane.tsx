@@ -4,7 +4,7 @@
 // PDF, a video or a sound shows as what it is; anything else that is not
 // text offers its download.
 
-import { CircleAlert, Download, File, FileText, LoaderCircle, TriangleAlert } from 'lucide-react'
+import { CircleAlert, Download, File, FileText, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
@@ -13,6 +13,7 @@ import { FilePreview, previewType } from '../timeline/Preview'
 import { CodeEditor } from './CodeEditor'
 import { downloadFile, editFile, fileKey, isDirty, type OpenFile, reloadFile, saveFile, useFiles } from './files'
 import { nameOf } from './paths'
+import { WorkingMark } from '@/features/shell/Mark'
 
 /** Opens the workspace's file in the app the system picks for it (this Mac's files). */
 async function openInItsApp(cwd: string, path: string) {
@@ -67,7 +68,7 @@ function Body({ cwd, path, file }: { cwd: string; path: string; file: OpenFile }
   if (file.status === 'loading') {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center">
-        <LoaderCircle className="size-7 animate-spin text-muted-foreground" />
+        <WorkingMark className="size-7" />
       </div>
     )
   }

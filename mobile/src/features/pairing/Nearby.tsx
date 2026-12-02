@@ -13,6 +13,7 @@ import { addHost, switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { type Found, startScan, useNearby } from '@/lib/nearby'
 import { notify } from '@/lib/notice'
+import { WorkingMark } from '@/components/WorkingMark'
 
 /** The paired host whose bridge key is `key`, if any. */
 function pairedWith(key: string): string | undefined {
@@ -62,7 +63,7 @@ export function Nearby() {
       <View className="flex-row items-center px-2">
         <Text className="flex-1 text-xs font-medium text-muted-foreground uppercase">{t('On this network')}</Text>
         {scanning ? (
-          <ActivityIndicator size="small" />
+          <WorkingMark size={16} />
         ) : (
           <Pressable hitSlop={8} onPress={() => setRound((r) => r + 1)}>
             <Icon sf="arrow.clockwise" md="refresh" size={14} color="muted-foreground" />

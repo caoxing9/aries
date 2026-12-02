@@ -4,7 +4,7 @@
 
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import { useNewDraft } from '@/features/projects/store'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
@@ -12,6 +12,7 @@ import { useColors } from '@/lib/theme'
 import { Draft } from '@/features/projects/Draft'
 import { ProjectList } from '@/features/projects/ProjectList'
 import { SearchField } from '@/features/projects/SearchField'
+import { WorkingMark } from '@/components/WorkingMark'
 
 type Place = { workspaceId: string } | { projectId: string } | null
 
@@ -53,7 +54,7 @@ export default function NewConversation() {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         {title}
-        <ActivityIndicator />
+        <WorkingMark size={24} />
       </View>
     )
   }

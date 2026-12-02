@@ -4,7 +4,7 @@
 
 import { router, Stack } from 'expo-router'
 import { useState } from 'react'
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from 'react-native'
+import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native'
 import { Icon } from '@/components/Icon'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
@@ -12,6 +12,7 @@ import { badgeOf, type DiffFile, splitPath, totals } from './diff'
 import { MONO, summaryOf } from './DiffView'
 import { HeaderButton, Note } from './parts'
 import { reloadChanges, useWorkspaceChanges } from './store'
+import { WorkingMark } from '@/components/WorkingMark'
 
 export default function ChangesScreen({ workspaceId }: { workspaceId: string }) {
   useZh()
@@ -73,7 +74,7 @@ export default function ChangesScreen({ workspaceId }: { workspaceId: string }) 
             <Note icon={{ sf: 'exclamationmark.circle', md: 'error-outline' }} text={changes.error} tone="destructive" />
           ) : !changes.loaded ? (
             <View className="items-center pt-24">
-              <ActivityIndicator />
+              <WorkingMark size={24} />
             </View>
           ) : (
             <Note icon={{ sf: 'checkmark.circle', md: 'check-circle-outline' }} text={t('No uncommitted changes')} />

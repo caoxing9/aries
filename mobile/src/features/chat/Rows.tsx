@@ -18,6 +18,7 @@ import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
 import { Icon, type IconProps } from '@/components/Icon'
 import { Image } from 'expo-image'
 import { Markdown } from '@/components/Markdown'
+import { WorkingMark } from '@/components/WorkingMark'
 import { useTextScale } from '@/features/settings/store'
 import { usePictures } from '@/lib/pictures'
 import { t, tf } from '@/lib/i18n'
@@ -206,7 +207,7 @@ function Dot({ delay }: { delay: number }) {
 
 const clock = (secs: number) => (secs < 60 ? tf('{}s', secs) : tf('{}m {}s', Math.floor(secs / 60), secs % 60))
 
-/** While the agent works: what it is at, and how long the turn has run. */
+/** While the agent works: Aries's mark being cast, what it is at, and how long the turn has run. */
 function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
   const [, tick] = useState(0)
   const [mounted] = useState(() => Date.now())
@@ -220,7 +221,7 @@ function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
   const word = !doing.word ? t('Working') : doing.detail.trim() ? `${doing.word} ${doing.detail.trim()}` : doing.word
   return (
     <View className="flex-row items-center gap-2 py-2">
-      <Dots />
+      <WorkingMark />
       <Text className={`shrink text-sm ${agent.pending.length ? 'text-warning' : 'text-muted-foreground'}`} numberOfLines={1}>
         {word}
       </Text>

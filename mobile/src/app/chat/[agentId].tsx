@@ -6,7 +6,7 @@
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react-native'
+import { Alert, FlatList, Pressable, Text, View } from 'react-native'
 import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
@@ -26,6 +26,7 @@ import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/featu
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useCSSVariable } from 'uniwind'
+import { WorkingMark } from '@/components/WorkingMark'
 
 const NO_ITEMS: Item[] = []
 const NO_SUBS: Subagent[] = []
@@ -202,7 +203,7 @@ export default function Chat() {
   if (!agent) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator />
+        <WorkingMark size={24} />
       </View>
     )
   }
@@ -260,7 +261,7 @@ export default function Chat() {
       />
       {timeline?.loading && items.length === 0 ? (
         <View className="flex-1 items-center justify-center">
-          <ActivityIndicator />
+          <WorkingMark size={24} />
         </View>
       ) : (
         <FlatList
@@ -279,7 +280,7 @@ export default function Chat() {
           contentContainerClassName="px-4 pt-3 pb-4"
           onEndReached={() => void session()?.loadOlder(agentId)}
           onEndReachedThreshold={0.6}
-          ListFooterComponent={timeline?.loadingOlder ? <ActivityIndicator className="py-4" /> : undefined}
+          ListFooterComponent={timeline?.loadingOlder ? <View className="items-center py-4"><WorkingMark size={22} /></View> : undefined}
           // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
           ListHeaderComponent={<BackgroundWorkLine agent={agent} />}
           renderItem={({ item }) => <RowView row={item} items={items} agent={agent} onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))} onAttach={attach} />}

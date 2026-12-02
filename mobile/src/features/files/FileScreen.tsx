@@ -19,6 +19,7 @@ import { MONO } from '@/features/changes/DiffView'
 import { HeaderButton, TwoLineTitle } from '@/features/changes/parts'
 import { dirOf, fetchBytes, kindOf, nameOf, readText } from './api'
 import { cacheCopy, download, share } from './save'
+import { WorkingMark } from '@/components/WorkingMark'
 
 /** Text shown at most: a longer file shows its start (it downloads whole). */
 const SHOWN_BYTES = 200_000
@@ -130,7 +131,7 @@ function Body({ state, onDownload, onRetry, busy }: { state: State; onDownload: 
     case 'loading':
       return (
         <View className="flex-1 items-center justify-center gap-3 pb-24">
-          <ActivityIndicator />
+          <WorkingMark size={24} />
           {!!state.received && (
             <Text className="text-xs text-muted-foreground">
               {state.size ? `${fileSize(state.received)} / ${fileSize(state.size)}` : fileSize(state.received)}

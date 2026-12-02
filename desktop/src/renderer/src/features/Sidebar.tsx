@@ -287,7 +287,7 @@ function ConnMark() {
   return (
     <span className="flex size-4 shrink-0 items-center justify-center" data-conn={conn.status}>
       {conn.status === 'connecting' ? (
-        <Spinner className="size-3.5 text-muted-foreground" />
+        <Spinner className="size-3.5" />
       ) : (
         <span className={cn('size-[7px] rounded-full', conn.status === 'open' ? 'bg-[var(--dot-success)]' : 'bg-[var(--dot-danger)]')} />
       )}

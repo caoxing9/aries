@@ -23,6 +23,7 @@ import type { PrAction } from './api'
 import { type Check, checksOf, type Comment, type Detail, detailOf, fixPrompt, inboxOf, isMerged, isOpen, localOf } from './model'
 import { Chip, Message, Person, Segmented, stateMark, type Tone, textTone } from './parts'
 import { checksKey, commentOnPr, diffKey, loadDiff, pullRequestAct, refreshPullRequest, useGitHub, viewKey } from './store'
+import { WorkingMark } from '@/components/WorkingMark'
 
 type Tab = 'summary' | 'code' | 'checks'
 
@@ -119,7 +120,7 @@ export default function PullRequestScreen({ repo, number, agentId }: { repo: str
           title: `#${number}`,
           headerRight: () => (
             <View className="flex-row items-center gap-2">
-              {busy ? <ActivityIndicator /> : <HeaderButton sf="arrow.clockwise" md="refresh" label={t('Refresh')} onPress={() => refreshPullRequest(repo, number)} />}
+              {busy ? <WorkingMark size={24} /> : <HeaderButton sf="arrow.clockwise" md="refresh" label={t('Refresh')} onPress={() => refreshPullRequest(repo, number)} />}
               {detail && (
                 <MenuView actions={menu} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
                   <View className="px-1.5">
@@ -133,7 +134,7 @@ export default function PullRequestScreen({ repo, number, agentId }: { repo: str
       />
       {!answer ? (
         <View className="flex-1 items-center justify-center pb-24">
-          <ActivityIndicator />
+          <WorkingMark size={24} />
         </View>
       ) : !answer.ok || !detail ? (
         <View className="flex-1 items-center justify-center gap-3 px-8 pb-24">
@@ -383,7 +384,7 @@ function Code({ repo, number }: { repo: string; number: number }) {
   if (!answer) {
     return (
       <View className="flex-1 items-center justify-center gap-3 pb-24">
-        <ActivityIndicator />
+        <WorkingMark size={24} />
         <Text className="text-sm text-muted-foreground">{t('Loading changes…')}</Text>
       </View>
     )
@@ -414,7 +415,7 @@ function Checks({ repo, d, checks, agentId, root }: { repo: string; d: Detail; c
   if (!checks) {
     return (
       <View className="flex-1 items-center justify-center gap-3 pb-24">
-        <ActivityIndicator />
+        <WorkingMark size={24} />
         <Text className="text-sm text-muted-foreground">{t('Loading checks…')}</Text>
       </View>
     )
