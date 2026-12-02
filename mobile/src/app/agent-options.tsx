@@ -1,9 +1,11 @@
-// A conversation's model, thinking level and mode, each a list to pick in.
+// A conversation's model, thinking level and mode, each a list to pick in;
+// a model the list lacks, by its ID.
 
 import { useLocalSearchParams } from 'expo-router'
 import { ScrollView } from 'react-native'
-import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
+import { modelLabel, modesOf, pickableModels, thinkingOptions } from '@aries/core/models'
 import { OptionSection as Section } from '@/components/OptionSection'
+import { OtherModel } from '@/components/OtherModel'
 import { session, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 
@@ -15,6 +17,10 @@ export default function AgentOptions() {
   if (!agent) return null
   const s = session()
   const patch = (fields: Partial<typeof agent>) => s?.upsertAgent({ ...agent, ...fields })
+  const pickModel = (id: string) => {
+    patch({ model: id })
+    void s?.setAgentModel(agent.id, id)
+  }
   return (
     <ScrollView
       className="flex-1 bg-grouped"
@@ -24,12 +30,13 @@ export default function AgentOptions() {
       <Section
         title={t('Model')}
         current={agent.model}
-        options={(provider?.models ?? []).map((m) => ({ id: m.id, label: m.label || modelLabel(provider, m.id) }))}
-        onPick={(id) => {
-          patch({ model: id })
-          void s?.setAgentModel(agent.id, id)
-        }}
+        options={pickableModels(provider, agent.model).map((m) => ({
+          id: m.id,
+          label: m.label || modelLabel(provider, m.id),
+        }))}
+        onPick={pickModel}
       />
+      <OtherModel onUse={pickModel} />
       <Section
         title={t('Thinking')}
         current={agent.thinkingId}

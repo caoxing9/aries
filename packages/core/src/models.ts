@@ -1,7 +1,7 @@
 // An agent's model, thinking level and mode: their names and defaults, from
 // what the service's provider snapshot lists.
 
-import type { Agent, Opt, Provider } from './model'
+import { type Agent, type Model, type Opt, type Provider, providerFamily } from './model'
 
 /** A model the provider does not list, by a short name: `claude-opus-5-5` as `Opus 5.5`. */
 export function modelName(id: string): string {
@@ -45,4 +45,27 @@ export function defaultsFor(provider: Provider | undefined): {
     thinkingId: model?.defaultThinking ?? model?.thinking[0]?.id,
     modeId: provider.defaultMode ?? provider.modes[0]?.id,
   }
+}
+
+/** Claude Code's own names for its models, which it resolves itself: offered when the computer keeps no catalog. */
+const CLAUDE_ALIASES: Model[] = [
+  { id: 'opus', label: 'Opus', description: '', isDefault: false, thinking: [] },
+  { id: 'sonnet', label: 'Sonnet', description: '', isDefault: false, thinking: [] },
+  { id: 'haiku', label: 'Haiku', description: '', isDefault: false, thinking: [] },
+]
+
+/**
+ * The models to pick from on the phone: the provider's list; when the computer gave none (Claude Code
+ * without its catalog cache, an API key or a gateway), Claude Code's own names. The model in use comes
+ * first when the list lacks it, so it shows, ticked.
+ */
+export function pickableModels(provider: Provider | undefined, current?: string): Model[] {
+  if (!provider) return []
+  const listed = provider.models.length
+    ? provider.models
+    : providerFamily(provider.id, [provider]) === 'claude'
+      ? CLAUDE_ALIASES
+      : []
+  if (!current || listed.some((m) => m.id === current)) return listed
+  return [{ id: current, label: modelName(current), description: '', isDefault: false, thinking: [] }, ...listed]
 }
