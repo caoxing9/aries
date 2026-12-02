@@ -1,12 +1,15 @@
 // A new conversation's agent and model, thinking level and mode: the
 // levels and modes of the model picked, then every agent's models in one
-// list (a menu inside a menu did not open on the phone).
+// list (a menu inside a menu did not open on the phone); under the agent
+// picked, a model its list lacks, by its ID.
 
+import { Fragment } from 'react'
 import { ScrollView } from 'react-native'
 import { type Provider, providerAvailable } from '@aries/core/model'
-import { defaultsFor, thinkingOptions } from '@aries/core/models'
+import { defaultsFor, pickableModels, thinkingOptions } from '@aries/core/models'
 import type { NewAgentChoice } from '@aries/core/session'
 import { OptionSection } from '@/components/OptionSection'
+import { OtherModel } from '@/components/OtherModel'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { chooseForDraft, useDraftChoice } from '@/features/projects/store'
@@ -53,25 +56,31 @@ export default function NewOptions() {
           onPick={(id) => chooseForDraft({ ...choice, modeId: id })}
         />
       )}
-      {usable.map((p) =>
-        p.models.length ? (
-          <OptionSection
-            key={p.id}
-            title={p.label}
-            current={p.id === choice.provider ? choice.model : undefined}
-            options={p.models.map((m) => ({ id: m.id, label: m.label, description: m.description || undefined }))}
-            onPick={(id) => chooseForDraft(withModel(p, id))}
-          />
-        ) : (
-          <OptionSection
-            key={p.id}
-            title={p.label}
-            current={p.id === choice.provider ? p.id : undefined}
-            options={[{ id: p.id, label: p.label }]}
-            onPick={() => chooseForDraft(defaultsFor(p))}
-          />
-        ),
-      )}
+      {usable.map((p) => {
+        const picked = p.id === choice.provider
+        // The computer listed none: Claude Code's own names, the model in use (see `pickableModels`).
+        const models = pickableModels(p, picked ? choice.model : undefined)
+        return (
+          <Fragment key={p.id}>
+            {models.length ? (
+              <OptionSection
+                title={p.label}
+                current={picked ? choice.model : undefined}
+                options={models.map((m) => ({ id: m.id, label: m.label, description: m.description || undefined }))}
+                onPick={(id) => chooseForDraft(withModel(p, id))}
+              />
+            ) : (
+              <OptionSection
+                title={p.label}
+                current={picked && !choice.model ? p.id : undefined}
+                options={[{ id: p.id, label: p.label }]}
+                onPick={() => chooseForDraft(defaultsFor(p))}
+              />
+            )}
+            {picked && <OtherModel onUse={(id) => chooseForDraft(withModel(p, id))} />}
+          </Fragment>
+        )
+      })}
     </ScrollView>
   )
 }
