@@ -147,9 +147,7 @@ export function groups({ projects, workspaces, agents, order, open, sort = 'upda
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   if (pinned.length || conversations.length) out.push({ workspaces: pinned, conversations })
   for (const project of list) {
-    const ws = shown
-      .filter((w) => w.projectId === project.id && !w.pinned)
-      .sort(newest)
+    const ws = shown.filter((w) => w.projectId === project.id && !w.pinned).sort(newest)
     out.push({ project, workspaces: ws, conversations: [] })
   }
   return out
