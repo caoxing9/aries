@@ -601,8 +601,15 @@ impl Host {
                     .flatten()
                     .map(|task| {
                         let mut item = task.clone();
-                        item["canStop"] = json!(true);
-                        item["stopToken"] = task["id"].clone();
+                        let can_stop = task["canStop"].as_bool().unwrap_or(true);
+                        item["canStop"] = json!(can_stop);
+                        if can_stop {
+                            if item["stopToken"].is_null() {
+                                item["stopToken"] = task["id"].clone();
+                            }
+                        } else if let Some(obj) = item.as_object_mut() {
+                            obj.remove("stopToken");
+                        }
                         item
                     })
                     .collect();
