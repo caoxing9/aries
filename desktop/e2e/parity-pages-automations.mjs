@@ -66,7 +66,7 @@ for (const lang of ['en', 'zh']) {
     await main.getByRole('radio', { name: w('Run a command', '运行命令') }).click()
     await main.getByLabel(w('Run a command', '运行命令')).fill('echo hello from the try')
     await main.getByRole('button', { name: w('Try it', '试运行') }).click()
-    await main.getByText('hello from the try').waitFor({ timeout: 30_000 })
+    await main.getByText('hello from the try', { exact: true }).waitFor({ timeout: 30_000 })
     await shot('command-tried')
     await main.getByRole('radio', { name: w('Start a conversation', '开对话') }).click()
 
