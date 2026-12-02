@@ -1,15 +1,17 @@
-// The Mac awake with its lid closed while its agents run (the `lidAwake`
-// setting): `off`, `power` (only while it is plugged in) or `always`.
+// The Mac awake with its lid closed (the `lidAwake` setting): `off`,
+// `power` (only while it is plugged in) or `always`; and, as `lidWhen`
+// says, only while its agents run or the whole time (reachable from the
+// phone). The window decides the second: `running` is sent true then.
 //
 // A Mac sleeps when its lid closes whatever an app asks; only
 // `pmset disablesleep` keeps it going, and that is root's to set. So,
 // once, with the user's admin password, a sudoers rule lets this user run
 // exactly `pmset -a disablesleep 1` and `… 0`, nothing else.
 //
-// Sleep is given back as soon as it is not wanted: the agents done, the
-// Mac on battery under `power`, the app quitting; a closed Mac then
-// sleeps at once. A mark kept while sleep is held off gives it back at the
-// next launch after a crash.
+// Sleep is given back as soon as it is not wanted: the agents done (when
+// only then), the Mac on battery under `power`, the app quitting; a closed
+// Mac then sleeps at once. A mark kept while sleep is held off gives it
+// back at the next launch after a crash.
 
 import { execFile } from 'node:child_process'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,7 +26,7 @@ export type LidMode = 'off' | 'power' | 'always'
 const PMSET = '/usr/bin/pmset'
 const RULE = '/etc/sudoers.d/aries-lid'
 
-/** Whether sleep should be held off now: the agents at work, and power as the mode asks. */
+/** Whether sleep should be held off now: the window wanting it (agents at work, or always), and power as the mode asks. */
 export function lidWanted(mode: LidMode, busy: boolean, onBattery: boolean): boolean {
   if (!busy || mode === 'off') return false
   return mode === 'always' || !onBattery
@@ -33,7 +35,7 @@ export function lidWanted(mode: LidMode, busy: boolean, onBattery: boolean): boo
 /** The sudoers rule: `user` may run the two commands, as root, without a password; nothing more. */
 export function sudoersRule(user: string): string {
   if (!/^[A-Za-z0-9._-]+$/.test(user)) throw new Error('Unexpected user name')
-  return `# Aries: keep the Mac awake with its lid closed while agents run (Settings → General → Power).\n${user} ALL=(root) NOPASSWD: ${PMSET} -a disablesleep 1, ${PMSET} -a disablesleep 0\n`
+  return `# Aries: keep the Mac awake with its lid closed (Settings → General → Power).\n${user} ALL=(root) NOPASSWD: ${PMSET} -a disablesleep 1, ${PMSET} -a disablesleep 0\n`
 }
 
 /** The shell an admin prompt runs to put the rule (staged at `staged`) in place: checked by visudo first, owned by root, 0440. */
@@ -68,7 +70,7 @@ async function install(): Promise<boolean> {
   if (await ready()) return true
   const staged = join(app.getPath('temp'), `aries-lid-${process.pid}`)
   writeFileSync(staged, sudoersRule(userInfo().username), { mode: 0o600 })
-  const prompt = t('Aries wants to keep this Mac awake with its lid closed while agents run.')
+  const prompt = t('Aries wants to keep this Mac awake with its lid closed.')
   const apple = `do shell script ${JSON.stringify(installScript(staged))} with administrator privileges with prompt ${JSON.stringify(prompt)}`
   const done = await run('/usr/bin/osascript', ['-e', apple])
   rmSync(staged, { force: true })

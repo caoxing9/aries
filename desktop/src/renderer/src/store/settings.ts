@@ -103,6 +103,8 @@ export interface Settings {
   keepAwake: 'off' | 'on' | 'display'
   /** …and with its lid closed: not, only while plugged in, or always (it asks for the admin password once). */
   lidAwake: 'off' | 'power' | 'always'
+  /** …while its agents run, or the whole time (the phone can reach it). */
+  lidWhen: 'running' | 'always'
   /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
   numberShortcuts: boolean
   /** The interface's font family (`fontFamily`); empty, the system's. */
@@ -161,6 +163,7 @@ export const defaultSettings: Settings = {
   linkOpen: 'ask',
   keepAwake: 'on',
   lidAwake: 'off',
+  lidWhen: 'always',
   numberShortcuts: true,
   fontFamily: '',
   monoFontFamily: '',

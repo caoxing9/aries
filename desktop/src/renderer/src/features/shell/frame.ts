@@ -321,17 +321,19 @@ function start(): void {
   let last: string | undefined
   let lastLid: string | undefined
   const awake = () => {
-    const { keepAwake: mode, lidAwake } = useSettings.getState()
+    const { keepAwake: mode, lidAwake, lidWhen } = useSettings.getState()
     const busy = Object.values(useApp.getState().agents).some(isRunning)
     const want = busy ? mode : 'off'
     if (want !== last) {
       last = want
       bridge?.setKeepAwake?.(want)
     }
-    const lid = `${lidAwake}:${busy}`
+    // With the lid closed: while agents run, or the whole time, as its setting says.
+    const lidWanted = busy || lidWhen !== 'running'
+    const lid = `${lidAwake}:${lidWanted}`
     if (lid !== lastLid) {
       lastLid = lid
-      bridge?.setLidAwake?.(lidAwake ?? 'off', busy)
+      bridge?.setLidAwake?.(lidAwake ?? 'off', lidWanted)
     }
   }
   useApp.subscribe((s, b) => s.agents !== b.agents && awake())

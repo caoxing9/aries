@@ -156,11 +156,13 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
 // General
 
 /**
- * Awake with the lid closed while agents run: off, only while plugged in, or always. Turned on, the
- * system asks for the admin password once (what lets the app hold off lid sleep); refused, it stays off.
+ * Awake with the lid closed: off, only while plugged in, or always; and, once on, while agents run or the
+ * whole time. Turned on, the system asks for the admin password once (what lets the app hold off lid
+ * sleep); refused, it stays off.
  */
 function LidRow() {
   const mode = useSettings((s) => s.lidAwake ?? 'off')
+  const when = useSettings((s) => s.lidWhen ?? 'always')
   const [asking, setAsking] = useState(false)
   const choose = async (lidAwake: Settings['lidAwake']) => {
     if (lidAwake === 'off' || !window.aries?.lidSetup) return updateSettings({ lidAwake })
@@ -171,26 +173,44 @@ function LidRow() {
     else notify(t('Not turned on: the Mac did not allow it'), 'error')
   }
   return (
-    <SRow
-      title={t('Lid closed')}
-      hint={t(
-        'Keeps agents running with the lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag',
+    <>
+      <SRow
+        title={t('Lid closed')}
+        hint={t(
+          'The Mac does not sleep with its lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag',
+        )}
+      >
+        <div className="flex items-center gap-2">
+          {asking && <Spinner />}
+          <Seg<Settings['lidAwake']>
+            label={t('Lid closed')}
+            value={mode}
+            onChange={(v) => void choose(v)}
+            options={[
+              { id: 'off', label: t('Off') },
+              { id: 'power', label: t('Plugged in') },
+              { id: 'always', label: t('Always') },
+            ]}
+          />
+        </div>
+      </SRow>
+      {mode !== 'off' && (
+        <SRow
+          title={t('Awake with the lid closed')}
+          hint={t('Only while agents run, or the whole time so the phone can reach this Mac')}
+        >
+          <Seg<Settings['lidWhen']>
+            label={t('Awake with the lid closed')}
+            value={when}
+            onChange={(lidWhen) => updateSettings({ lidWhen })}
+            options={[
+              { id: 'running', label: t('While agents run') },
+              { id: 'always', label: t('The whole time') },
+            ]}
+          />
+        </SRow>
       )}
-    >
-      <div className="flex items-center gap-2">
-        {asking && <Spinner />}
-        <Seg<Settings['lidAwake']>
-          label={t('Lid closed')}
-          value={mode}
-          onChange={(v) => void choose(v)}
-          options={[
-            { id: 'off', label: t('Off') },
-            { id: 'power', label: t('Plugged in') },
-            { id: 'always', label: t('Always') },
-          ]}
-        />
-      </div>
-    </SRow>
+    </>
   )
 }
 
@@ -687,7 +707,11 @@ function WidePercentControl() {
         max={100}
         step={5}
         value={percent}
-        onChange={(e) => updateSettings({ contentWidthPercent: widePercentOf(Number(e.target.value)) })}
+        onChange={(e) =>
+          updateSettings({
+            contentWidthPercent: widePercentOf(Number(e.target.value)),
+          })
+        }
         aria-label={t('Wide width')}
         className="w-40 accent-primary"
       />
@@ -1154,7 +1178,10 @@ function ThemeChip({ preset, size = 18 }: { preset: string; size?: number }) {
 // The Dock's icons, 512 across (`assets/app-icon/build.sh`), by their id.
 const APP_ICON_IMAGES = Object.fromEntries(
   Object.entries(
-    import.meta.glob<string>('../../../../../resources/app-icons/*.png', { eager: true, import: 'default' }),
+    import.meta.glob<string>('../../../../../resources/app-icons/*.png', {
+      eager: true,
+      import: 'default',
+    }),
   ).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1, -'.png'.length), url]),
 ) as Record<AppIconId, string>
 
@@ -1467,7 +1494,11 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
         <Button
           variant="destructive"
           onClick={() => {
-            client.request('restart_server_request', { reason: 'Restarted from Aries' }).catch(() => {})
+            client
+              .request('restart_server_request', {
+                reason: 'Restarted from Aries',
+              })
+              .catch(() => {})
             notify(t('Restarting the service…'))
             onClose()
           }}
@@ -1487,7 +1518,10 @@ const size = (bytes: number): string =>
   bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
 
 function Maintenance() {
-  const [pictures, setPictures] = useState<{ count: number; bytes: number } | null>(null)
+  const [pictures, setPictures] = useState<{
+    count: number
+    bytes: number
+  } | null>(null)
   const read = () => void window.aries.settings?.storage().then(setPictures)
   useEffect(read, [])
   return (
@@ -1546,7 +1580,12 @@ function Maintenance() {
 
 export const openSettings = (tab?: Tab): void => showPage('settings', tab ? { tab } : undefined)
 
-registerPage({ id: 'settings', label: 'Settings', icon: <Settings2 />, component: SettingsPage })
+registerPage({
+  id: 'settings',
+  label: 'Settings',
+  icon: <Settings2 />,
+  component: SettingsPage,
+})
 registerCommands([
   {
     id: 'settings.open',
