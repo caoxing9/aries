@@ -2,9 +2,13 @@
 // them: "Ran 3 commands, edited 2 files". Pure: items in, display rows out.
 
 import { t, tf } from './i18n'
+import { tookLabel } from './text'
 import type { Item } from './timeline'
 
 type Tool = Extract<Item, { kind: 'tool' }>
+
+/** Minimum gap between turns (ms) before showing another centered timestamp divider on the same day. */
+export const TIME_GAP_MS = 5 * 60 * 1000
 
 /** A run of tool calls, or a turn's work: items `start..end`. */
 export interface Group {
@@ -16,11 +20,17 @@ export interface Group {
   live: boolean
   /** Its steps show under it. */
   open: boolean
+  /** Total elapsed seconds for the turn when this group stands for the whole finished turn. */
+  took?: number
 }
 
 export type Row =
+  /** Centered timestamp divider above a turn when separated from the previous turn by enough time (or a new day). */
+  | { kind: 'time'; at: string; id: string }
   /** `grouped`: under an open group's line, indented. `turnEnd`: nothing of the agent's follows it in the turn. */
-  | { kind: 'item'; index: number; grouped: boolean; turnEnd: boolean }
+  | { kind: 'item'; index: number; grouped: boolean; turnEnd: boolean; turnTook?: number }
+  /** A done turn's elapsed header ("用时 12s >") when it has no single work/group row above its reply. */
+  | { kind: 'elapsed'; start: number; end: number; id: string; took: number; open: boolean; hasThought: boolean }
   | { kind: 'group'; group: Group }
   | { kind: 'work'; group: Group }
   | { kind: 'changes'; start: number; end: number; id: string }
@@ -30,8 +40,12 @@ export type Row =
 
 export function rowKey(row: Row): string {
   switch (row.kind) {
+    case 'time':
+      return `t:${row.id}`
     case 'item':
       return String(row.index)
+    case 'elapsed':
+      return row.id
     case 'group':
       return `g:${row.group.id}`
     case 'work':
@@ -64,13 +78,45 @@ const statusOf = (i: Item): string => (i.kind === 'tool' ? i.status : '')
 export function foldAs(items: Item[], running: boolean, choice: Record<string, boolean>, display: ToolDisplay): Row[] {
   const rows: Row[] = []
   let start = 0
+  let prevActivityMs: number | undefined
   while (start < items.length) {
     let end = start + 1
     while (end < items.length && items[end].kind !== 'user') end++
+    let leadAt: string | undefined
+    let leadMs: number | undefined
+    for (let i = start; i < end; i++) {
+      const at = atOf(items[i])
+      const ms = msOf(at)
+      if (at && ms !== undefined) {
+        leadAt = at
+        leadMs = ms
+        break
+      }
+    }
+    if (leadAt && leadMs !== undefined) {
+      const show =
+        prevActivityMs === undefined || !sameDay(prevActivityMs, leadMs) || leadMs - prevActivityMs >= TIME_GAP_MS
+      if (show) {
+        const lead = items[start]
+        const id = lead?.kind === 'user' && lead.messageId ? lead.messageId : `${start}:${leadAt}`
+        rows.push({ kind: 'time', at: leadAt, id })
+      }
+    }
     turn(items, start, end, running, choice, display, rows)
+    for (let i = start; i < end; i++) {
+      const ms = msOf(atOf(items[i]))
+      if (ms !== undefined && (prevActivityMs === undefined || ms > prevActivityMs)) prevActivityMs = ms
+    }
     start = end
   }
   return rows
+}
+
+function elapsedId(items: Item[], start: number): string {
+  const lead = items[start]
+  if (lead?.kind === 'user' && lead.messageId) return `e:${lead.messageId}`
+  if (lead?.kind === 'user' && lead.at) return `e:${lead.at}:${start}`
+  return `e:#${start}`
 }
 
 function turn(
@@ -88,8 +134,41 @@ function turn(
     body++
   }
   const live = running && end === items.length
+  const took = live ? undefined : turnDuration(items, start, end)
   if (display === 'quiet') {
+    const before = rows.length
     quietRange(items, body, end, running, choice, rows)
+    if (!live && took !== undefined && rows.length > before) {
+      const added = rows.slice(before)
+      const groups = added.filter((r): r is Extract<Row, { kind: 'group' }> => r.kind === 'group')
+      if (groups.length === 1 && added[0].kind === 'group') {
+        added[0].group.took = took
+      } else if (groups.length === 0) {
+        const thoughts: number[] = []
+        for (let i = body; i < end; i++) {
+          const it = items[i]
+          if (it.kind === 'reasoning' && it.text.trim()) thoughts.push(i)
+        }
+        const id = elapsedId(items, start)
+        const open = thoughts.length > 0 && (choice[id] ?? false)
+        const extra: Row[] = [{ kind: 'elapsed', start: body, end, id, took, open, hasThought: thoughts.length > 0 }]
+        if (open) {
+          for (const index of thoughts) extra.push({ kind: 'item', index, grouped: true, turnEnd: false })
+        }
+        rows.splice(before, 0, ...extra)
+      } else {
+        let attached = false
+        for (let i = rows.length - 1; i >= before; i--) {
+          const r = rows[i]
+          if (r.kind === 'item' && r.turnEnd) {
+            r.turnTook = took
+            attached = true
+            break
+          }
+        }
+        if (!attached && groups.length > 0) groups[groups.length - 1].group.took = took
+      }
+    }
     if (!live) cards(items, body, end, rows)
     return
   }
@@ -110,6 +189,10 @@ function turn(
     }
   }
   if (first < 0) {
+    if (!live && took !== undefined && body < end) {
+      const id = elapsedId(items, start)
+      rows.push({ kind: 'elapsed', start: body, end, id, took, open: false, hasThought: false })
+    }
     foldRange(items, body, end, running, choice, rows)
     return
   }
@@ -119,10 +202,20 @@ function turn(
   const broke =
     !live && items.slice(body, end).some((i) => i.kind === 'error' || (i.kind === 'tool' && i.status === 'canceled'))
   if (live || broke) {
+    const before = rows.length
     foldRange(items, body, end, running, choice, rows)
+    if (!live && took !== undefined) {
+      for (let i = rows.length - 1; i >= before; i--) {
+        const r = rows[i]
+        if (r.kind === 'item') {
+          r.turnTook = took
+          break
+        }
+      }
+    }
   } else {
     const open = choice[id] ?? false
-    rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open } })
+    rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open, took } })
     if (open) {
       for (let index = body; index < workEnd; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
     } else {
@@ -215,7 +308,9 @@ export function rowOf(rows: Row[], index: number): number {
   const own = rows.findIndex((r) => r.kind === 'item' && r.index === index)
   if (own >= 0) return own
   return rows.findIndex(
-    (r) => (r.kind === 'group' || r.kind === 'work') && !r.group.open && index >= r.group.start && index < r.group.end,
+    (r) =>
+      ((r.kind === 'group' || r.kind === 'work') && !r.group.open && index >= r.group.start && index < r.group.end) ||
+      (r.kind === 'elapsed' && !r.open && index >= r.start && index < r.end),
   )
 }
 
@@ -463,21 +558,44 @@ export function counts(s: Summary): [string, number][] {
 // ---------------------------------------------------------------------------
 // A turn, read off the items
 
-const secondsOf = (iso: string | undefined): number | undefined => {
+const msOf = (iso: string | undefined): number | undefined => {
   if (!iso) return undefined
   const ms = Date.parse(iso)
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+const sameDay = (a: number, b: number): boolean => {
+  const da = new Date(a)
+  const db = new Date(b)
+  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate()
 }
 
 const atOf = (item: Item | undefined): string | undefined =>
-  item && (item.kind === 'user' || item.kind === 'assistant') ? item.at : undefined
+  item && (item.kind === 'user' || item.kind === 'assistant' || item.kind === 'tool') ? item.at : undefined
+
+/** Total elapsed seconds for a turn (`start..end`): from its user message to its latest timestamped item. */
+export function turnDuration(items: Item[], start: number, end: number): number | undefined {
+  if (items[start]?.kind !== 'user') return undefined
+  const from = msOf(items[start].at)
+  if (from === undefined) return undefined
+  let to: number | undefined
+  for (let i = start + 1; i < end; i++) {
+    const ms = msOf(atOf(items[i]))
+    if (ms !== undefined && (to === undefined || ms > to)) to = ms
+  }
+  return to !== undefined && to >= from ? Math.floor((to - from) / 1000) : undefined
+}
 
 /** A done turn's work (`start..end`), with how long the turn took: from the user's message to its reply. */
 export function workTally(items: Item[], start: number, end: number): [Tally, number | undefined] {
   const tl = tally(items.slice(start, end))
-  const from = start > 0 ? secondsOf(atOf(items[start - 1])) : undefined
-  const to = secondsOf(atOf(items[end]))
-  return [tl, from !== undefined && to !== undefined && to >= from ? to - from : undefined]
+  const from = start > 0 ? msOf(atOf(items[start - 1])) : undefined
+  let to: number | undefined
+  for (let i = start; i <= end && i < items.length; i++) {
+    const ms = msOf(atOf(items[i]))
+    if (ms !== undefined && (to === undefined || ms > to)) to = ms
+  }
+  return [tl, from !== undefined && to !== undefined && to >= from ? Math.floor((to - from) / 1000) : undefined]
 }
 
 /** What a turn's work did, and the lines its edits added and took out. */
@@ -493,21 +611,11 @@ export function turnStart(items: Item[], index: number): number {
   return 0
 }
 
-/** What the turn that the reply at `reply` ends took: "47s · 6 steps". */
-export function turnStats(items: Item[], reply: number, zh: boolean): string {
+/** What the turn that the reply at `reply` ends took: "用时 47s · 6 步" / "Took 47s · 6 steps". */
+export function turnStats(items: Item[], reply: number, zh: boolean, includeDuration = true): string {
   const [tl, took] = workTally(items, turnStart(items, reply), reply)
   const parts: string[] = []
-  if (took && took > 0) {
-    parts.push(
-      zh
-        ? took < 60
-          ? `${took} 秒`
-          : `${Math.floor(took / 60)} 分 ${took % 60} 秒`
-        : took < 60
-          ? `${took}s`
-          : `${Math.floor(took / 60)}m ${String(took % 60).padStart(2, '0')}s`,
-    )
-  }
+  if (includeDuration && took !== undefined) parts.push(tookLabel(took, zh))
   if (tl.calls > 0) parts.push(zh ? `${tl.calls} 步` : tl.calls === 1 ? '1 step' : `${tl.calls} steps`)
   return parts.join(' · ')
 }

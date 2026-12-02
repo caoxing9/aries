@@ -36,6 +36,10 @@ impl Items {
     }
 
     fn text(&mut self, kind: &str, text: &str) {
+        self.text_at(kind, text, &Value::Null);
+    }
+
+    fn text_at(&mut self, kind: &str, text: &str, at: &Value) {
         if text.trim().is_empty() {
             return;
         }
@@ -45,7 +49,11 @@ impl Items {
         } else {
             text.to_owned()
         };
-        self.list.push(json!({"type":kind,"text":text}));
+        let mut row = json!({"type":kind,"text":text});
+        if !at.is_null() {
+            row["at"] = at.clone();
+        }
+        self.list.push(row);
     }
 }
 
@@ -140,9 +148,10 @@ fn claude_items(record: &str, sidechain: bool) -> Vec<Value> {
             Some("assistant") if entry["message"]["model"] != "<synthetic>" => {
                 for block in content.as_array().into_iter().flatten() {
                     match block["type"].as_str() {
-                        Some("text") => items.text(
+                        Some("text") => items.text_at(
                             "assistant_message",
                             block["text"].as_str().unwrap_or_default(),
+                            &entry["timestamp"],
                         ),
                         Some("thinking") => {
                             items.text("reasoning", block["thinking"].as_str().unwrap_or_default())
@@ -205,10 +214,18 @@ pub fn codex(record: &str) -> Vec<Value> {
             Some("UserMessage") => {
                 let text = words(&item["content"]);
                 if !text.trim().is_empty() {
-                    items.push(json!({"type":"user_message","text":text,"messageId":id}));
+                    let mut said = json!({"type":"user_message","text":text,"messageId":id});
+                    if !entry["timestamp"].is_null() {
+                        said["at"] = entry["timestamp"].clone();
+                    }
+                    items.push(said);
                 }
             }
-            Some("AgentMessage") => items.text("assistant_message", &words(&item["content"])),
+            Some("AgentMessage") => items.text_at(
+                "assistant_message",
+                &words(&item["content"]),
+                &entry["timestamp"],
+            ),
             Some("Reasoning") => items.text("reasoning", &words(&item["summary_text"])),
             Some("CommandExecution") => {
                 let command = match &item["command"] {
@@ -660,6 +677,29 @@ mod tests {
     fn only_an_id_is_looked_for() {
         assert!(read("claude", &Value::Null, "../../etc/passwd").is_empty());
         assert!(read("codex", &Value::Null, "").is_empty());
+    }
+
+    #[test]
+    fn imported_claude_and_codex_records_keep_assistant_timestamps() {
+        let claude_record = [
+            json!({"type":"user","uuid":"u1","timestamp":"2026-12-01T08:30:00Z","message":{"content":"hi"}}),
+            json!({"type":"assistant","timestamp":"2026-12-01T08:30:45Z","message":{"model":"m","content":[{"type":"text","text":"hello"}]}}),
+        ]
+        .map(|entry| entry.to_string())
+        .join("\n");
+        let c_items = claude(&claude_record);
+        assert_eq!(c_items[0]["at"], "2026-12-01T08:30:00Z");
+        assert_eq!(c_items[1]["at"], "2026-12-01T08:30:45Z");
+
+        let codex_record = [
+            json!({"type":"event_msg","timestamp":"2026-12-01T09:00:00Z","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"go"}]}}}),
+            json!({"type":"event_msg","timestamp":"2026-12-01T09:02:10Z","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a1","content":[{"type":"Text","text":"done"}]}}}),
+        ]
+        .map(|entry| entry.to_string())
+        .join("\n");
+        let x_items = codex(&codex_record);
+        assert_eq!(x_items[0]["at"], "2026-12-01T09:00:00Z");
+        assert_eq!(x_items[1]["at"], "2026-12-01T09:02:10Z");
     }
 }
 

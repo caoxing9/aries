@@ -1,6 +1,6 @@
 import { ChevronDown, CircleAlert, Copy, File, ImageIcon, RotateCw } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { t } from '@/i18n'
+import { isZh, t } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
@@ -9,13 +9,13 @@ import { useSettings } from '@/store/settings'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { ReplyActions, TimelineActionsContext, UserActions } from '../conversation/MessageActions'
 import { deliver, sentOf, useConversation } from '../conversation/store'
-import { ChangesCard, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
+import { ChangesCard, ElapsedLine, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
 import { foldAs, type Row, rowKey, turnMade } from '@aries/core/fold'
 import { LiveRow } from './Live'
 import { Markdown } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
 import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store'
-import { CONTEXT_MARK, gist, quotePieces, retryWords, splitNotes } from '@aries/core/text'
+import { chatTime, CONTEXT_MARK, gist, quotePieces, retryWords, splitNotes } from '@aries/core/text'
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
@@ -163,7 +163,7 @@ function AssistantRow({
   streaming,
   turnEnd,
   turnLive,
-  display,
+  turnTook,
 }: {
   item: Extract<Item, { kind: 'assistant' }>
   index: number
@@ -172,7 +172,8 @@ function AssistantRow({
   turnEnd: boolean
   /** Its turn still goes on: what it took is not said yet. */
   turnLive: boolean
-  display: string
+  /** Present when total turn duration was not already placed on a top work/group/elapsed row. */
+  turnTook?: number
 }) {
   const me = useRef<HTMLDivElement>(null)
   // Written, a reply with quotes in it shows each quote apart, with a copy button of its own.
@@ -191,7 +192,7 @@ function AssistantRow({
         <div className="flex items-center select-none" data-find-skip="">
           <ReplyActions text={item.text} at={item.at} shown={!streaming} root={me} />
           <span className="flex-1" />
-          {!turnLive && display !== 'quiet' && <TurnStats items={items} reply={index} />}
+          {!turnLive && <TurnStats items={items} reply={index} showDuration={turnTook !== undefined} />}
         </div>
       )}
     </div>
@@ -253,15 +254,36 @@ interface RowProps {
   agentId: string
   agent?: Agent
   running: boolean
-  display: 'quiet' | 'stream'
   cwd: string
   readOnly: boolean
 }
 
-const RowView = memo(function RowView({ row, items, agentId, agent, running, display, cwd, readOnly }: RowProps) {
+const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd, readOnly }: RowProps) {
   switch (row.kind) {
+    case 'time': {
+      const label = chatTime(row.at, undefined, isZh())
+      if (!label) return null
+      return (
+        <div className="py-1 text-center text-[12px] text-(--fg-faint) tabular-nums select-none" data-find-skip="" data-testid="time-divider">
+          {label}
+        </div>
+      )
+    }
     case 'live':
       return agent ? <LiveRow agent={agent} items={items} /> : null
+    case 'elapsed':
+      return (
+        <ElapsedLine
+          agentId={agentId}
+          items={items}
+          start={row.start}
+          end={row.end}
+          id={row.id}
+          took={row.took}
+          open={row.open}
+          hasThought={row.hasThought}
+        />
+      )
     case 'work':
       // While the agent works, the desktop says what it does at the conversation's end instead.
       return row.group.live ? null : <WorkLine agentId={agentId} items={items} group={row.group} />
@@ -281,7 +303,7 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, dis
     case 'assistant': {
       const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
       return (
-        <AssistantRow item={item} index={row.index} items={items} streaming={running && last} turnEnd={row.turnEnd} turnLive={turnLive} display={display} />
+        <AssistantRow item={item} index={row.index} items={items} streaming={running && last} turnEnd={row.turnEnd} turnLive={turnLive} turnTook={row.turnTook} />
       )
     }
     case 'reasoning':
@@ -434,19 +456,26 @@ export function Timeline({
       )}
       {timeline?.error && items.length === 0 && <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>}
       <div ref={body} className="rail-gutter relative mx-auto w-full max-w-[868px] pt-4 pb-4">
-        {rows.map((row) => {
+        {rows.map((row, i) => {
+          const prev = rows[i - 1]
           const kind = row.kind === 'item' ? items[row.index]?.kind : undefined
-          const step = row.kind === 'group' || row.kind === 'work' || kind === 'tool' || kind === 'reasoning'
+          const step = row.kind === 'group' || row.kind === 'work' || row.kind === 'elapsed' || kind === 'tool' || kind === 'reasoning'
           const grouped = row.kind === 'item' && row.grouped
           return (
             <div
               key={rowKey(row)}
               data-row={row.kind === 'item' ? row.index : undefined}
-              className={cn('relative px-6', step ? (display === 'quiet' && row.kind === 'group' ? 'py-1' : 'py-px') : 'py-0.5', kind === 'user' && row.kind === 'item' && row.index > 0 && 'pt-5', grouped && 'pl-12')}
+              className={cn(
+                'relative px-6',
+                step ? (row.kind === 'elapsed' || (display === 'quiet' && row.kind === 'group') ? 'py-1' : 'py-px') : 'py-0.5',
+                row.kind === 'time' && i > 0 && 'pt-4',
+                kind === 'user' && row.kind === 'item' && row.index > 0 && prev?.kind !== 'time' && 'pt-5',
+                grouped && 'pl-12',
+              )}
             >
               {/* Under an opened line, a turn's steps hang off a thread down its left. */}
               {grouped && <span className="absolute inset-y-0 left-[30px] w-px bg-border" />}
-              <RowView row={row} items={items} agentId={agentId} agent={agent} running={running} display={display} cwd={cwd} readOnly={readOnly} />
+              <RowView row={row} items={items} agentId={agentId} agent={agent} running={running} cwd={cwd} readOnly={readOnly} />
             </div>
           )
         })}

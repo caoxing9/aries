@@ -149,6 +149,9 @@ impl Timeline {
                 item["text"].as_str().unwrap_or_default()
             );
             last.item["text"] = json!(joined);
+            if !item["at"].is_null() {
+                last.item["at"] = item["at"].clone();
+            }
             last.end = seq;
             self.unsaved.insert(last.start);
             return seq;
@@ -354,6 +357,17 @@ mod tests {
         assert_eq!(page["endCursor"]["seq"], 6);
         assert_eq!(rows.sent("m1"), Some(1));
         assert_eq!(rows.last_reply(), Some("Done"));
+    }
+
+    #[test]
+    fn merged_text_rows_keep_their_latest_timestamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = timeline(&dir);
+        rows.push(&json!({"type":"assistant_message","text":"Hel","at":"2026-12-02T02:00:01Z"}));
+        rows.push(&json!({"type":"assistant_message","text":"lo","at":"2026-12-02T02:00:25Z"}));
+        let page = rows.page("a", &json!({}));
+        assert_eq!(page["entries"][0]["item"]["text"], "Hello");
+        assert_eq!(page["entries"][0]["item"]["at"], "2026-12-02T02:00:25Z");
     }
 
     #[test]

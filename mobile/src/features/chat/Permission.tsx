@@ -69,9 +69,22 @@ function Actions({ agentId, permission }: { agentId: string; permission: Permiss
 
 function Questions({ agentId, permission }: { agentId: string; permission: Permission }) {
   const questions = questionsOf(permission.input) ?? []
-  const [chosen, setChosen] = useState<string[][]>(() => questions.map(() => []))
-  const [other, setOther] = useState<string[]>(() => questions.map(() => ''))
-  const answered = questions.every((_, i) => chosen[i].length > 0 || other[i].trim())
+  const [chosen, setChosen] = useState<string[][]>(() =>
+    questions.map((q) => {
+      if (!q.options.length || q.defaultValue === undefined) return []
+      const labels = new Set(q.options.map((o) => o.label))
+      const raw = Array.isArray(q.defaultValue) ? q.defaultValue : [q.defaultValue]
+      return raw.filter((v) => labels.has(v))
+    }),
+  )
+  const [other, setOther] = useState<string[]>(() =>
+    questions.map((q) => {
+      if (q.defaultValue === undefined || Array.isArray(q.defaultValue)) return ''
+      if (q.options.some((o) => o.label === q.defaultValue)) return ''
+      return q.defaultValue
+    }),
+  )
+  const answered = questions.every((q, i) => q.required === false || chosen[i].length > 0 || other[i].trim())
   const pick = (q: number, label: string, multi: boolean) => {
     void Haptics.selectionAsync()
     setChosen((c) => c.map((list, i) => (i !== q ? list : multi ? (list.includes(label) ? list.filter((l) => l !== label) : [...list, label]) : [label])))
@@ -79,18 +92,28 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
   }
   const submit = () => {
     const answers: Record<string, string> = {}
+    const values: Record<string, string | string[]> = {}
     questions.forEach((q, i) => {
       const typed = other[i].trim()
-      answers[q.header] = !typed ? chosen[i].join(', ') : q.multi ? [...chosen[i], typed].join(', ') : typed
+      const key = q.id ?? q.header
+      if (q.multi) {
+        const picked = typed ? [...chosen[i], typed] : chosen[i]
+        answers[q.header] = picked.join(', ')
+        values[key] = picked
+      } else {
+        const val = typed || chosen[i][0] || ''
+        answers[q.header] = val
+        values[key] = val
+      }
     })
-    answer(agentId, permission, true, { updatedInput: { ...(permission.input ?? {}), answers } })
+    answer(agentId, permission, true, { updatedInput: { ...(permission.input ?? {}), answers, values } })
   }
   return (
-    <Card icon={<Icon sf="questionmark.circle" md="help-outline" size={16} color="primary" />} title={permission.title}>
+    <Card icon={<Icon sf="questionmark.circle" md="help-outline" size={16} color="primary" />} title={t(permission.title)}>
       <ScrollView style={{ maxHeight: 360 }} contentContainerClassName="gap-4" keyboardShouldPersistTaps="handled">
         {questions.map((q, qi) => (
           <View key={qi} className="gap-2">
-            {!!q.header && <Text className="text-xs font-medium text-muted-foreground">{q.header}</Text>}
+            {!!q.header && q.header !== q.question && <Text className="text-xs font-medium text-muted-foreground">{q.header}</Text>}
             <Text className="text-sm leading-5 text-foreground">{q.question}</Text>
             {q.options.map((o) => {
               const on = chosen[qi].includes(o.label)
@@ -104,19 +127,24 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
                     {on && (q.multi ? <Icon sf="checkmark" md="check" size={10} color="primary-foreground" weight="semibold" /> : <View className="size-1.5 rounded-full bg-primary-foreground" />)}
                   </View>
                   <View className="flex-1 gap-0.5">
-                    <Text className="text-sm font-medium text-foreground">{o.label}</Text>
+                    <Text className="text-sm font-medium text-foreground">{o.label === 'Yes' || o.label === 'No' ? t(o.label) : o.label}</Text>
                     {!!o.description && <Text className="text-xs leading-[18px] text-muted-foreground">{o.description}</Text>}
                   </View>
                 </Pressable>
               )
             })}
-            <TextInput
-              value={other[qi]}
-              onChangeText={(v) => setOther((list) => list.map((x, i) => (i === qi ? v : x)))}
-              placeholder={q.options.length ? t('Other…') : t('Your answer')}
-              placeholderTextColorClassName="accent-faint"
-              className="rounded-xl border border-border px-3 py-2.5 text-sm text-foreground"
-            />
+            {(q.options.length === 0 || q.allowOther !== false) && (
+              <TextInput
+                value={other[qi]}
+                onChangeText={(v) => {
+                  setOther((list) => list.map((x, i) => (i === qi ? v : x)))
+                  if (!q.multi && v.trim()) setChosen((c) => c.map((list, i) => (i === qi ? [] : list)))
+                }}
+                placeholder={q.options.length ? t('Other…') : t('Your answer')}
+                placeholderTextColorClassName="accent-faint"
+                className="rounded-xl border border-border px-3 py-2.5 text-sm text-foreground"
+              />
+            )}
           </View>
         ))}
       </ScrollView>
@@ -144,8 +172,18 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
       </Card>
     )
   }
+  const isQuestion = permission.kind === 'question'
   return (
-    <Card icon={<Icon sf="exclamationmark.triangle" md="warning-amber" size={16} color="warning" />} title={permission.title}>
+    <Card
+      icon={
+        isQuestion ? (
+          <Icon sf="questionmark.circle" md="help-outline" size={16} color="primary" />
+        ) : (
+          <Icon sf="exclamationmark.triangle" md="warning-amber" size={16} color="warning" />
+        )
+      }
+      title={t(permission.title)}
+    >
       {!!permission.description && (
         <View className="rounded-xl bg-secondary px-3 py-2">
           <Text selectable className="font-mono text-xs leading-[18px] text-foreground" numberOfLines={8}>

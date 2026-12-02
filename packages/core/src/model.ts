@@ -245,11 +245,19 @@ export function permissionOf(v: unknown): Permission | null {
 }
 
 export interface Question {
+  /** Optional stable field key (e.g. ACP elicitation property name). */
+  id?: string
   /** What the answer is keyed by. */
   header: string
   question: string
   options: { label: string; description: string }[]
   multi: boolean
+  /** False when the field may be left empty (optional elicitation field). Defaults to true. */
+  required?: boolean
+  /** Pre-selected or pre-filled value from schema default. */
+  defaultValue?: string | string[]
+  /** Whether a free-text "Other" input is offered alongside options. Defaults to true. */
+  allowOther?: boolean
 }
 
 export function questionsOf(input: Json | undefined): Question[] | null {
@@ -257,13 +265,28 @@ export function questionsOf(input: Json | undefined): Question[] | null {
   if (!Array.isArray(list)) return null
   return list.map((q) => {
     const question = str(q, 'question') ?? ''
+    const rawDefault = (q as Json | null)?.default
+    const defaultValue =
+      typeof rawDefault === 'string'
+        ? rawDefault
+        : Array.isArray(rawDefault)
+          ? rawDefault.filter((v): v is string => typeof v === 'string')
+          : undefined
     return {
+      id: str(q, 'id'),
       header: str(q, 'header') || question,
       question,
       options: arr(q, 'options')
-        .map((o) => ({ label: str(o, 'label') ?? '', description: str(o, 'description') ?? '' }))
+        .map((o) =>
+          typeof o === 'string'
+            ? { label: o, description: '' }
+            : { label: str(o, 'label') ?? '', description: str(o, 'description') ?? '' },
+        )
         .filter((o) => o.label),
-      multi: bool(q, 'multiSelect') ?? false,
+      multi: bool(q, 'multiSelect') ?? bool(q, 'is_multi_select') ?? false,
+      required: bool(q, 'required') ?? true,
+      defaultValue,
+      allowOther: bool(q, 'allowOther') ?? true,
     }
   })
 }

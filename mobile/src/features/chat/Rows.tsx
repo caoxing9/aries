@@ -11,8 +11,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated'
 import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
-import { describe, linesOf, made, type Row, shortPath, summarize, targetShown, workChanges } from '@aries/core/fold'
+import { describe, linesOf, made, type Row, shortPath, summarize, targetShown, turnStats, workChanges } from '@aries/core/fold'
 import type { Agent } from '@aries/core/model'
+import { chatTime, tookLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
@@ -23,7 +24,7 @@ import { WorkingMark } from '@/components/WorkingMark'
 import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
-import { t, tf } from '@/lib/i18n'
+import { isZh, t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { rewind } from './store'
 
@@ -164,19 +165,20 @@ function SentChip({ name, thumb, scale, onOpen }: { name: string; thumb?: string
  * iOS's own menu (Copy, Copy as Markdown, Look Up) and, in that same menu,
  * attaching what is selected as context; nothing of ours opens over it.
  */
-function Reply({ text, streaming, onAttach }: { text: string; streaming: boolean; onAttach: (text: string) => void }) {
+function Reply({ text, streaming, footer, onAttach }: { text: string; streaming: boolean; footer?: string; onAttach: (text: string) => void }) {
   const menu = useMemo(() => [{ text: t('Attach as context'), icon: 'text.quote', onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text) }], [onAttach, text])
   return (
     <View className="py-1.5">
       <Markdown text={text} streaming={streaming} menu={menu} />
+      {!!footer && !streaming && <Text className="mt-1 text-xs text-faint">{footer}</Text>}
     </View>
   )
 }
 
-function Thinking({ text, live }: { text: string; live: boolean }) {
+function Thinking({ text, live, grouped }: { text: string; live: boolean; grouped?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
-    <Pressable onPress={() => setOpen(!open)} className="gap-1 py-1.5 active:opacity-60">
+    <Pressable onPress={() => setOpen(!open)} className={`gap-1 py-1.5 active:opacity-60 ${grouped ? 'pl-6' : ''}`}>
       <View className="flex-row items-center gap-2">
         <ToolGlyph kind="thinking" />
         <Text className={`text-sm ${live ? 'text-foreground' : 'text-muted-foreground'}`}>{t('Thinking')}</Text>
@@ -308,18 +310,37 @@ export function RowView({
   subId?: string
 }) {
   switch (row.kind) {
+    case 'time': {
+      const label = chatTime(row.at, undefined, isZh())
+      if (!label) return null
+      return <Text className="pt-3 pb-1 text-center text-xs text-faint">{label}</Text>
+    }
     case 'live':
       return <LiveLine agent={agent} items={items} />
+    case 'elapsed': {
+      const label = tookLabel(row.took, isZh())
+      if (!row.hasThought) {
+        return <Text className="py-1.5 text-sm text-muted-foreground">{label}</Text>
+      }
+      return (
+        <Pressable onPress={() => onToggle(row.id)} className="flex-row items-center gap-1.5 py-1.5 active:opacity-60">
+          <Text className="text-sm text-muted-foreground">{label}</Text>
+          <Icon sf={row.open ? 'chevron.down' : 'chevron.right'} md={row.open ? 'expand-more' : 'chevron-right'} size={11} color="faint" />
+        </Pressable>
+      )
+    }
     case 'work':
     case 'group': {
       const words = describe(summarize(items.slice(row.group.start, row.group.end)))
+      const took = row.group.took !== undefined ? tookLabel(row.group.took, isZh()) : ''
+      const line = took && words.trim() ? `${took} · ${words}` : took || words
       // A turn's work that has nothing to say yet: the live line under it already says the agent is at it.
-      if (!words.trim()) return null
+      if (!line.trim()) return null
       return (
         <Pressable onPress={() => onToggle(row.group.id)} className="flex-row items-center gap-2 py-1.5 active:opacity-60">
           {row.group.live ? <Dots /> : <Icon sf="checkmark.circle" md="check-circle-outline" size={14} color="faint" />}
           <Text className="shrink text-sm text-muted-foreground" numberOfLines={1}>
-            {words}
+            {line}
           </Text>
           <Icon sf={row.group.open ? 'chevron.down' : 'chevron.right'} md={row.group.open ? 'expand-more' : 'chevron-right'} size={11} color="faint" />
         </Pressable>
@@ -339,10 +360,12 @@ export function RowView({
       switch (item.kind) {
         case 'user':
           return <UserBubble item={item} agent={agent} onAttach={onAttach} />
-        case 'assistant':
-          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} onAttach={onAttach} />
+        case 'assistant': {
+          const footer = row.turnEnd && row.turnTook !== undefined ? turnStats(items, row.index, isZh(), true) : undefined
+          return <Reply text={item.text} streaming={row.turnEnd === false && row.index === items.length - 1} footer={footer} onAttach={onAttach} />
+        }
         case 'reasoning':
-          return <Thinking text={item.text} live={row.index === items.length - 1} />
+          return <Thinking text={item.text} live={row.index === items.length - 1} grouped={row.grouped} />
         case 'tool':
           return <ToolRow tool={item} agentId={agent.id} index={row.index} grouped={row.grouped} subId={subId} />
         case 'todo':

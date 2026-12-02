@@ -423,9 +423,11 @@ impl Host {
     /// reply is made of is saved with what follows it; anything else
     /// (a message sent, a call made) now.
     fn append(&mut self, agent: &str, mut item: Value) -> Result<u64, String> {
-        // When a reply was written: its first words carry it, and the row
-        // they begin keeps it as more are joined to it.
-        if item["type"] == "assistant_message" && item["at"].is_null() {
+        // When a reply or call finished: each chunk carries the current
+        // time so the row keeps its latest timestamp as words join it.
+        if matches!(item["type"].as_str(), Some("assistant_message" | "tool_call"))
+            && item["at"].is_null()
+        {
             item["at"] = now();
         }
         let timeline = self.timeline(agent)?;
