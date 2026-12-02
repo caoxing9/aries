@@ -42,14 +42,25 @@ export function hasBody(tool: Tool): boolean {
 export function nowDoing(agent: Agent, items: Item[]): { kind: string; word: string; detail: string } {
   const p = agent.pending[0]
   if (p) return { kind: '', word: p.kind === 'question' ? t('Waiting for your answer') : t('Waiting for approval'), detail: p.title }
+  // Prefer any still-running tool in the current turn over an interim reply or
+  // earlier thought (e.g. a background command or parallel call that outlives
+  // a progress update).
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]
     if (it.kind === 'user') break
     if (it.kind === 'tool' && it.status === 'running') {
       // Shown as it begins to be written: its input still coming.
-      const what = it.summary.trim() ? targetShown(it.detailType, it.summary) : t('writing it…')
+      const what = it.summary.trim()
+        ? targetShown(it.detailType, it.summary)
+        : it.detailType === 'unknown'
+          ? ''
+          : t('writing it…')
       return { kind: it.detailType, word: toolVerb(it.detailType, it.name), detail: what }
     }
+  }
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'user') break
     if (it.kind === 'reasoning') return { kind: 'thinking', word: t('Thinking'), detail: '' }
     if (it.kind === 'assistant') return { kind: 'said', word: t('Writing a reply'), detail: '' }
   }

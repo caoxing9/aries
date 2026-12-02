@@ -96,6 +96,12 @@ const LINK_MARK: &str = "__ARIES_ANTIGRAVITY_SIGN_IN__";
 const CODE_REDIRECT_URI: &str = "https://antigravity.google/oauth-callback";
 /// How long a stop waits for the turn to end before the CLI is ended.
 const STOP_WAIT: Duration = Duration::from_secs(15);
+/// After `usage_update` in a detached (post-settle) wake turn, settle once quiet.
+const DETACHED_SETTLE: Duration = Duration::from_secs(2);
+/// Fallback quiet window for a detached wake turn that does not emit `usage_update`.
+const DETACHED_QUIET: Duration = Duration::from_secs(6);
+/// Safety limit while waiting for a model reply after a detached tool or thought.
+const DETACHED_TOOL_WAIT: Duration = Duration::from_secs(60);
 /// The sign-ins the CLI offers, as `authenticate` names them.
 const METHODS: [&str; 4] = [
     "oauth-personal",
@@ -1727,6 +1733,79 @@ fn format_question_reply(questions: &[(String, String, String)], response: &Valu
         .join("\n")
 }
 
+fn is_terminal_call_status(status: Option<&str>) -> bool {
+    matches!(status, Some("completed" | "failed" | "cancelled" | "canceled"))
+}
+
+fn is_schedule_call(call: &Value) -> bool {
+    let title = call["title"].as_str().unwrap_or_default().trim();
+    matches!(title, "Run schedule" | "Running schedule" | "schedule")
+        || title.ends_with(":schedule")
+}
+
+fn is_daemon_execute(call: &Value) -> bool {
+    call["kind"] == "execute"
+        && (call["rawInput"]["IsDaemon"] == true
+            || call["rawInput"]["is_daemon"] == true
+            || call["rawInput"]["isDaemon"] == true)
+}
+
+fn is_background_candidate(call: &Value) -> bool {
+    call["kind"] == "execute" || is_schedule_call(call)
+}
+
+fn call_mentions_background_task(call: &Value) -> bool {
+    call["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["content"]["text"].as_str())
+        .any(|text| text.contains("Tool is running as a background task"))
+}
+
+fn background_entry(id: &str, call: &Value) -> Value {
+    let input = &call["rawInput"];
+    let title = call["title"].as_str().unwrap_or_default().trim();
+    if is_schedule_call(call) {
+        let prompt = input["Prompt"]
+            .as_str()
+            .or_else(|| input["prompt"].as_str())
+            .map(|s| s.lines().next().unwrap_or_default().trim())
+            .filter(|s| !s.is_empty());
+        let description = prompt.unwrap_or(if title.is_empty() { "Schedule" } else { title });
+        return json!({
+            "id": id,
+            "kind": "schedule",
+            "description": description,
+            "canStop": false,
+        });
+    }
+    let command = input["command"]
+        .as_str()
+        .or_else(|| input["CommandLine"].as_str())
+        .or_else(|| input["command_line"].as_str())
+        .or_else(|| input["commandLine"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| (!title.is_empty()).then_some(title));
+    let summary = input["toolSummary"]
+        .as_str()
+        .or_else(|| input["description"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let description = summary.or(command).unwrap_or("Command");
+    let mut item = json!({
+        "id": id,
+        "kind": "local_bash",
+        "description": description,
+        "canStop": false,
+    });
+    if let Some(cmd) = command {
+        item["command"] = json!(cmd);
+    }
+    item
+}
+
 struct Antigravity {
     start: Start,
     emit: Emit,
@@ -1734,7 +1813,14 @@ struct Antigravity {
     /// The folder each run of the CLI unpacks into, removed after it.
     run: Option<PathBuf>,
     session: Option<String>,
+    /// Whether `open()` has finished: unsolicited updates before that are
+    /// startup/resume traffic, not detached background wakeups.
+    ready: bool,
     busy: bool,
+    /// Current turn started from a post-settle wakeup with no open `session/prompt`.
+    detached: bool,
+    /// When a detached wake turn settles once quiet.
+    detached_idle: Option<Instant>,
     stopping: bool,
     /// When a stop that the CLI has not answered gives up on it.
     stop_by: Option<Instant>,
@@ -1750,6 +1836,12 @@ struct Antigravity {
     /// by the id the client knows them by.
     asks: HashMap<String, Ask>,
     calls: HashMap<String, Value>,
+    /// Active (non-terminal) tool call ids in start order.
+    call_order: Vec<String>,
+    /// Active background command / schedule call ids surfaced via `Event::Background`.
+    background: Vec<String>,
+    /// Last `Event::Background` list emitted, to avoid duplicate updates.
+    background_sent: Value,
     /// The `toolCallId` of an active `ask_question` call in this turn, kept
     /// so we can surface its interactive card if the turn pauses without
     /// sending `elicitation/create`.
@@ -1776,7 +1868,10 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         emit,
         process: None,
         run: None,
+        ready: false,
         busy: false,
+        detached: false,
+        detached_idle: None,
         stopping: false,
         stop_by: None,
         restart: false,
@@ -1786,6 +1881,9 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         prompts: 0,
         asks: HashMap::new(),
         calls: HashMap::new(),
+        call_order: Vec::new(),
+        background: Vec::new(),
+        background_sent: json!([]),
         pending_question_call: None,
         last_todo: None,
         message: None,
@@ -1799,6 +1897,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
     };
     loop {
         let stop_by = agent.stop_by;
+        let detached_idle = agent.detached_idle;
         tokio::select! {
             command = inbox.recv() => {
                 let Some(command) = command else { break };
@@ -1821,7 +1920,21 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
                 agent.outcome = Outcome::Canceled;
                 agent.idle();
             }
-            _ = tokio::time::sleep(IDLE), if agent.process.is_some() && !agent.busy => agent.close(),
+            // A detached post-settle wakeup turn has gone quiet: finish it.
+            _ = async { tokio::time::sleep_until(detached_idle.unwrap().into()).await }, if detached_idle.is_some() => {
+                agent.detached_idle = None;
+                if agent.detached
+                    && agent.busy
+                    && agent.prompts == 0
+                    && agent.asks.is_empty()
+                    && !agent.has_foreground_active_call()
+                {
+                    agent.idle();
+                }
+            }
+            // Keep the CLI alive while background commands/schedules are still running
+            // (e.g. a daemon dev server or scheduled wake): closing kills them.
+            _ = tokio::time::sleep(IDLE), if agent.process.is_some() && !agent.busy && agent.background.is_empty() => agent.close(),
         }
     }
     agent.close();
@@ -1909,10 +2022,106 @@ impl Antigravity {
         }
     }
 
+    fn emit_background(&mut self) {
+        let list = Value::Array(
+            self.background
+                .iter()
+                .filter_map(|id| self.calls.get(id).map(|call| background_entry(id, call)))
+                .collect(),
+        );
+        if list == self.background_sent {
+            return;
+        }
+        self.background_sent = list.clone();
+        (self.emit)(Event::Background(list));
+    }
+
+    fn track_background(&mut self, id: &str) {
+        if !self.background.iter().any(|existing| existing == id) {
+            self.background.push(id.to_owned());
+        }
+        self.emit_background();
+    }
+
+    fn untrack_background(&mut self, id: &str) {
+        let before = self.background.len();
+        self.background.retain(|existing| existing != id);
+        if self.background.len() != before {
+            self.emit_background();
+        }
+    }
+
+    fn clear_background(&mut self) {
+        self.background.clear();
+        self.emit_background();
+    }
+
+    fn promote_running_background(&mut self, include_pending: bool) {
+        let mut added = false;
+        for id in &self.call_order {
+            if self.background.iter().any(|existing| existing == id) {
+                continue;
+            }
+            let Some(call) = self.calls.get(id) else {
+                continue;
+            };
+            if !is_background_candidate(call) {
+                continue;
+            }
+            let status = call["status"].as_str();
+            let active = if include_pending {
+                !is_terminal_call_status(status)
+            } else {
+                status == Some("in_progress")
+            };
+            if active {
+                self.background.push(id.clone());
+                added = true;
+            }
+        }
+        if added {
+            self.emit_background();
+        }
+    }
+
+    fn has_foreground_active_call(&self) -> bool {
+        self.call_order.iter().any(|id| {
+            if self.background.iter().any(|bg| bg == id) {
+                return false;
+            }
+            self.calls
+                .get(id)
+                .is_some_and(|call| !is_terminal_call_status(call["status"].as_str()))
+        })
+    }
+
+    fn wake_if_detached(&mut self) {
+        if self.ready && !self.busy && self.prompts == 0 {
+            self.begin();
+            self.detached = true;
+        }
+    }
+
+    fn schedule_detached_idle(&mut self, wait: Duration) {
+        if !self.detached || !self.busy || self.prompts > 0 {
+            return;
+        }
+        if !self.asks.is_empty() || self.has_foreground_active_call() {
+            self.detached_idle = None;
+        } else {
+            self.detached_idle = Some(Instant::now() + wait);
+        }
+    }
+
     fn close(&mut self) {
         self.process = None;
+        self.ready = false;
+        self.detached = false;
+        self.detached_idle = None;
         self.sent.clear();
         self.calls.clear();
+        self.call_order.clear();
+        self.clear_background();
         self.pending_question_call = None;
         self.last_todo = None;
         self.prompts = 0;
@@ -2074,7 +2283,9 @@ impl Antigravity {
             );
         }
         save_auth_state(&home, method, "authenticated");
-        self.choose().await
+        self.choose().await?;
+        self.ready = true;
+        Ok(())
     }
 
     /// Puts the session on the conversation's model, thinking level and
@@ -2142,6 +2353,8 @@ impl Antigravity {
 
     fn begin(&mut self) {
         self.busy = true;
+        self.detached = false;
+        self.detached_idle = None;
         self.stopping = false;
         self.outcome = Outcome::Completed;
         self.message = None;
@@ -2155,16 +2368,20 @@ impl Antigravity {
             return;
         }
         self.busy = false;
+        self.detached = false;
+        self.detached_idle = None;
         self.spoke = false;
         self.stop_by = None;
         self.pending_question_call = None;
         for id in std::mem::take(&mut self.asks).into_keys() {
             (self.emit)(Event::Settled(id));
         }
-        (self.emit)(Event::Idle(std::mem::replace(
-            &mut self.outcome,
-            Outcome::Completed,
-        )));
+        let outcome = std::mem::replace(&mut self.outcome, Outcome::Completed);
+        if !matches!(outcome, Outcome::Completed) {
+            self.call_order.clear();
+            self.clear_background();
+        }
+        (self.emit)(Event::Idle(outcome));
         if self.restart {
             self.close();
         }
@@ -2200,6 +2417,8 @@ impl Antigravity {
     async fn prompt(&mut self, prompt: Value) -> io::Result<()> {
         self.open().await?;
         self.last_todo = None;
+        self.detached = false;
+        self.detached_idle = None;
         if !self.busy {
             // A model or thinking level chosen during the last turn.
             self.choose().await?;
@@ -2265,6 +2484,12 @@ impl Antigravity {
                     }
                 }
                 if self.prompts == 0 {
+                    if self.detached {
+                        let session = self.session.clone();
+                        let _ = self
+                            .send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}))
+                            .await;
+                    }
                     self.outcome = Outcome::Canceled;
                     self.idle();
                     return Ok(());
@@ -2307,7 +2532,9 @@ impl Antigravity {
                         };
                         (self.emit)(Event::Settled(id));
                         self.send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
-                            .await
+                            .await?;
+                        self.schedule_detached_idle(DETACHED_TOOL_WAIT);
+                        Ok(())
                     }
                     Ask::Elicitation { request, fields } => {
                         (self.emit)(Event::Settled(id));
@@ -2318,7 +2545,9 @@ impl Antigravity {
                             json!({"action":"cancel"})
                         };
                         self.send(json!({"jsonrpc":"2.0","id":request,"result":result}))
-                            .await
+                            .await?;
+                        self.schedule_detached_idle(DETACHED_TOOL_WAIT);
+                        Ok(())
                     }
                     Ask::PromptQuestion { questions } => {
                         (self.emit)(Event::Settled(id));
@@ -2409,6 +2638,12 @@ impl Antigravity {
                 }
                 // A prompt sent into this turn is still underway.
                 if self.prompts == 0 {
+                    if !self.stopping && matches!(self.outcome, Outcome::Completed) {
+                        // Any execute/schedule call still open outlives this prompt
+                        // (e.g. a daemon dev server or scheduled timer): surface it
+                        // in background work and keep the process alive.
+                        self.promote_running_background(true);
+                    }
                     // Fallback: if `agy acp` ended the turn with an unfinished
                     // `ask_question` call (without sending `elicitation/create`),
                     // surface the interactive question card so the user can pick
@@ -2456,6 +2691,8 @@ impl Antigravity {
                         "error":{"code":-32602,"message":"Only form elicitation is supported"}}))
                     .await;
             }
+            self.wake_if_detached();
+            self.detached_idle = None;
             let (title, questions, fields) = elicitation_form(params);
             let asked = crate::state::id();
             (self.emit)(Event::Asked(json!({
@@ -2483,6 +2720,7 @@ impl Antigravity {
                     "error":{"code":-32601,"message":"Not supported by this host"}}))
                 .await;
         }
+        self.wake_if_detached();
         let call = &params["toolCall"];
         let id = call["toolCallId"].as_str().unwrap_or_default();
         let mut known = self.calls.get(id).cloned().unwrap_or_else(|| json!({}));
@@ -2511,6 +2749,7 @@ impl Antigravity {
                 .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
                 .await;
         }
+        self.detached_idle = None;
         let shown = row(id, &known);
         let input = &known["rawInput"];
         let asked = crate::state::id();
@@ -2573,8 +2812,17 @@ impl Antigravity {
                     self.fresh = true;
                     self.message = message;
                 }
-                if let Some(text) = update["content"]["text"].as_str() {
+                if let Some(text) = update["content"]["text"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                {
+                    self.wake_if_detached();
+                    // A reply chunk arriving while an execute/schedule call is still
+                    // `in_progress` means that call was moved to the background and
+                    // unblocked the planner (e.g. `run_command` past `WaitMsBeforeAsync`).
+                    self.promote_running_background(false);
                     self.reply(text);
+                    self.schedule_detached_idle(DETACHED_QUIET);
                 }
             }
             Some("agent_thought_chunk") => {
@@ -2584,13 +2832,20 @@ impl Antigravity {
                 else {
                     return;
                 };
+                self.wake_if_detached();
+                self.promote_running_background(false);
                 self.fresh = true;
                 self.item(json!({"type":"reasoning","text":text}));
+                self.schedule_detached_idle(DETACHED_TOOL_WAIT);
             }
             Some(kind @ ("tool_call" | "tool_call_update")) => {
                 let Some(id) = update["toolCallId"].as_str().map(str::to_owned) else {
                     return;
                 };
+                let is_new = kind == "tool_call" && !self.calls.contains_key(&id);
+                if is_new {
+                    self.wake_if_detached();
+                }
                 let call = self.calls.entry(id.clone()).or_insert_with(|| json!({}));
                 if kind == "tool_call" {
                     *call = json!({});
@@ -2604,10 +2859,36 @@ impl Antigravity {
                 }
                 // Its checklist comes as an `update_steps` call, not a
                 // plan: shown as one.
-                let call = &self.calls[&id];
-                let title = call["title"].as_str().unwrap_or_default();
+                let call_snapshot = self.calls[&id].clone();
+                let title = call_snapshot["title"].as_str().unwrap_or_default();
+                let done = is_terminal_call_status(call_snapshot["status"].as_str());
+                if done {
+                    self.call_order.retain(|existing| existing != &id);
+                    self.untrack_background(&id);
+                } else {
+                    if !title.ends_with("update_steps")
+                        && !self.call_order.iter().any(|existing| existing == &id)
+                    {
+                        self.call_order.push(id.clone());
+                    }
+                    if self.background.iter().any(|existing| existing == &id) {
+                        self.emit_background();
+                    } else if is_daemon_execute(&call_snapshot)
+                        || is_schedule_call(&call_snapshot)
+                        || call_mentions_background_task(&call_snapshot)
+                    {
+                        self.track_background(&id);
+                    }
+                }
+                if self.detached {
+                    if done {
+                        self.schedule_detached_idle(DETACHED_TOOL_WAIT);
+                    } else if !title.ends_with("update_steps") {
+                        self.detached_idle = None;
+                    }
+                }
                 if title.ends_with("update_steps") {
-                    if let Some(steps) = call["rawInput"]["steps"].as_array() {
+                    if let Some(steps) = call_snapshot["rawInput"]["steps"].as_array() {
                         let items: Vec<_> = steps
                             .iter()
                             .map(|step| todo_item(&step["title"], step["status"].as_str()))
@@ -2616,11 +2897,7 @@ impl Antigravity {
                     }
                     return;
                 }
-                if is_ask_question(call) {
-                    let done = matches!(
-                        call["status"].as_str(),
-                        Some("completed" | "failed" | "cancelled" | "canceled")
-                    );
+                if is_ask_question(&call_snapshot) {
                     if done {
                         if self.pending_question_call.as_deref() == Some(id.as_str()) {
                             self.pending_question_call = None;
@@ -2628,7 +2905,7 @@ impl Antigravity {
                     } else {
                         self.pending_question_call = Some(id.clone());
                     }
-                    let summary = call["rawInput"]["questions"]
+                    let summary = call_snapshot["rawInput"]["questions"]
                         .as_array()
                         .into_iter()
                         .flatten()
@@ -2636,7 +2913,7 @@ impl Antigravity {
                         .filter(|q| !q.is_empty())
                         .collect::<Vec<_>>()
                         .join("\n");
-                    let status = match call["status"].as_str() {
+                    let status = match call_snapshot["status"].as_str() {
                         Some("completed") => "completed",
                         Some("failed") => "failed",
                         Some("cancelled" | "canceled") => "canceled",
@@ -2653,7 +2930,7 @@ impl Antigravity {
                     self.item(shown);
                     return;
                 }
-                let shown = row(&id, call);
+                let shown = row(&id, &call_snapshot);
                 self.fresh = true;
                 self.item(shown);
             }
@@ -2676,6 +2953,7 @@ impl Antigravity {
                 (self.emit)(Event::Usage(
                     json!({"contextWindowUsedTokens":update["used"],"contextWindowMaxTokens":update["size"]}),
                 ));
+                self.schedule_detached_idle(DETACHED_SETTLE);
             }
             _ => {}
         }
@@ -2976,16 +3254,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn update_steps_emits_once_per_change_and_keeps_status() {
-        let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let sink = emitted.clone();
-        let mut agent = Antigravity {
+    fn test_agent(emit: Emit) -> Antigravity {
+        Antigravity {
             start: Start {
                 family: "antigravity",
                 cwd: "/w".into(),
                 settings: json!({}),
-                session: None,
+                session: Some("s1".into()),
                 model: None,
                 thinking: None,
                 mode: "default".into(),
@@ -2994,15 +3269,14 @@ mod tests {
                 plugins: Vec::new(),
                 record: None,
             },
-            emit: Box::new(move |event| {
-                if let Event::Item(item) = event {
-                    sink.borrow_mut().push(item);
-                }
-            }),
+            emit,
             process: None,
             run: None,
-            session: None,
+            session: Some("s1".into()),
+            ready: true,
             busy: true,
+            detached: false,
+            detached_idle: None,
             stopping: false,
             stop_by: None,
             restart: false,
@@ -3012,6 +3286,9 @@ mod tests {
             prompts: 1,
             asks: HashMap::new(),
             calls: HashMap::new(),
+            call_order: Vec::new(),
+            background: Vec::new(),
+            background_sent: json!([]),
             pending_question_call: None,
             last_todo: None,
             message: None,
@@ -3022,7 +3299,18 @@ mod tests {
             thinking: None,
             mode: None,
             agent_mode: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn update_steps_emits_once_per_change_and_keeps_status() {
+        let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = emitted.clone();
+        let mut agent = test_agent(Box::new(move |event| {
+            if let Event::Item(item) = event {
+                sink.borrow_mut().push(item);
+            }
+        }));
 
         // `tool_call` before `rawInput` arrives: emits neither a tool row nor an empty todo.
         agent.update(&json!({
@@ -3198,49 +3486,11 @@ mod tests {
     fn ask_question_tool_call_normalizes_and_tracks_pending_question() {
         let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = emitted.clone();
-        let mut agent = Antigravity {
-            start: Start {
-                family: "antigravity",
-                cwd: "/w".into(),
-                settings: json!({}),
-                session: None,
-                model: None,
-                thinking: None,
-                mode: "default".into(),
-                cost: 0.0,
-                env: Vec::new(),
-                plugins: Vec::new(),
-                record: None,
-            },
-            emit: Box::new(move |event| {
-                if let Event::Item(item) = event {
-                    sink.borrow_mut().push(item);
-                }
-            }),
-            process: None,
-            run: None,
-            session: None,
-            busy: true,
-            stopping: false,
-            stop_by: None,
-            restart: false,
-            outcome: Outcome::Completed,
-            next: 0,
-            sent: HashMap::new(),
-            prompts: 1,
-            asks: HashMap::new(),
-            calls: HashMap::new(),
-            pending_question_call: None,
-            last_todo: None,
-            message: None,
-            spoke: false,
-            fresh: false,
-            modes: Vec::new(),
-            model: None,
-            thinking: None,
-            mode: None,
-            agent_mode: String::new(),
-        };
+        let mut agent = test_agent(Box::new(move |event| {
+            if let Event::Item(item) = event {
+                sink.borrow_mut().push(item);
+            }
+        }));
 
         agent.update(&json!({
             "sessionUpdate": "tool_call",
@@ -3276,5 +3526,186 @@ mod tests {
             "status": "completed"
         }));
         assert_eq!(agent.pending_question_call, None);
+    }
+
+    #[test]
+    fn background_work_promotes_only_backgrounded_daemons_and_schedules() {
+        let backgrounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = backgrounds.clone();
+        let mut agent = test_agent(Box::new(move |event| {
+            if let Event::Background(list) = event {
+                sink.borrow_mut().push(list);
+            }
+        }));
+
+        // 1. A synchronous foreground command never flashes BackgroundWorkLine.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "sync1",
+            "kind": "execute",
+            "title": "git status",
+            "status": "in_progress",
+            "rawInput": {"CommandLine": "git status"}
+        }));
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "sync1",
+            "status": "completed"
+        }));
+        assert!(backgrounds.borrow().is_empty());
+
+        // 2. A command still `in_progress` when the model emits a reply chunk
+        //    is promoted to background work (like `gh pr checks --watch`) and cleared on completion.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "watch1",
+            "kind": "execute",
+            "title": "gh pr checks 194 --watch",
+            "status": "in_progress",
+            "rawInput": {
+                "CommandLine": "gh pr checks 194 --watch",
+                "toolSummary": "Watch PR 194 CI checks"
+            }
+        }));
+        assert!(backgrounds.borrow().is_empty());
+        agent.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m1",
+            "content": {"type": "text", "text": "Monitoring CI in background."}
+        }));
+        assert_eq!(backgrounds.borrow().len(), 1);
+        assert_eq!(
+            backgrounds.borrow()[0],
+            json!([{
+                "id": "watch1",
+                "kind": "local_bash",
+                "description": "Watch PR 194 CI checks",
+                "command": "gh pr checks 194 --watch",
+                "canStop": false
+            }])
+        );
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "watch1",
+            "status": "completed"
+        }));
+        assert_eq!(backgrounds.borrow().len(), 2);
+        assert_eq!(backgrounds.borrow()[1], json!([]));
+
+        // 3. A daemon command and a schedule immediately appear and survive `idle(Completed)`.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "dev1",
+            "kind": "execute",
+            "title": "npm run dev",
+            "status": "in_progress",
+            "rawInput": {"CommandLine": "npm run dev", "IsDaemon": true}
+        }));
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "sched1",
+            "kind": "other",
+            "title": "Run schedule",
+            "status": "in_progress",
+            "rawInput": {"Prompt": "Check deployment status"}
+        }));
+        assert_eq!(agent.background, vec!["dev1", "sched1"]);
+        agent.prompts = 0;
+        agent.idle();
+        // Normal `end_turn` preserves active background work and keeps the process alive.
+        assert_eq!(agent.background, vec!["dev1", "sched1"]);
+        assert_eq!(
+            backgrounds.borrow().last().unwrap(),
+            &json!([
+                {
+                    "id": "dev1",
+                    "kind": "local_bash",
+                    "description": "npm run dev",
+                    "command": "npm run dev",
+                    "canStop": false
+                },
+                {
+                    "id": "sched1",
+                    "kind": "schedule",
+                    "description": "Check deployment status",
+                    "canStop": false
+                }
+            ])
+        );
+
+        // 4. Closing the process clears background work.
+        agent.close();
+        assert!(agent.background.is_empty());
+        assert_eq!(backgrounds.borrow().last().unwrap(), &json!([]));
+    }
+
+    #[test]
+    fn detached_wakeup_starts_busy_and_schedules_settle_on_usage_update() {
+        let states = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = states.clone();
+        let mut agent = test_agent(Box::new(move |event| match event {
+            Event::Busy => sink.borrow_mut().push("busy"),
+            Event::Idle(_) => sink.borrow_mut().push("idle"),
+            _ => {}
+        }));
+        agent.busy = false;
+        agent.prompts = 0;
+
+        // Pre-existing background command finishing alone does not flip to busy.
+        agent.calls.insert(
+            "dev1".into(),
+            json!({"kind":"execute","title":"npm run dev","status":"in_progress","rawInput":{"IsDaemon":true}}),
+        );
+        agent.call_order.push("dev1".into());
+        agent.track_background("dev1");
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "dev1",
+            "status": "completed"
+        }));
+        assert!(!agent.busy);
+        assert!(agent.background.is_empty());
+        assert!(states.borrow().is_empty());
+
+        // When the model wakes up with no open prompt, the agent enters a detached busy turn.
+        agent.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "wake1",
+            "content": {"type": "text", "text": "Dev server stopped."}
+        }));
+        assert!(agent.busy);
+        assert!(agent.detached);
+        assert!(agent.detached_idle.is_some());
+        assert_eq!(*states.borrow(), vec!["busy"]);
+
+        // A new foreground tool call pauses detached auto-idle until it completes.
+        agent.update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "check1",
+            "kind": "read",
+            "title": "Read log",
+            "status": "in_progress"
+        }));
+        assert!(agent.detached_idle.is_none());
+        agent.update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "check1",
+            "status": "completed"
+        }));
+        assert!(agent.detached_idle.is_some());
+
+        // `usage_update` schedules the short settle timer.
+        agent.update(&json!({
+            "sessionUpdate": "usage_update",
+            "used": 1000,
+            "size": 100000
+        }));
+        assert!(agent.detached_idle.is_some());
+
+        // Settling ends the detached turn cleanly.
+        agent.idle();
+        assert!(!agent.busy);
+        assert!(!agent.detached);
+        assert_eq!(*states.borrow(), vec!["busy", "idle"]);
     }
 }

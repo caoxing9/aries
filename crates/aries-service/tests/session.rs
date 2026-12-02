@@ -4236,3 +4236,140 @@ done
     assert!(calls.contains(r#""action":"accept""#) && calls.contains(r#""style":"top""#), "{calls}");
     assert!(calls.contains("fallback ") && calls.contains("5 min"), "{calls}");
 }
+
+#[tokio::test]
+async fn antigravity_tracks_background_work_and_detached_wakeups() {
+    const ACP_BG: &str = r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agy-bg\",\"update\":$1}}"; }
+opened='{"sessionId":"agy-bg","modes":{"availableModes":[{"id":"default","name":"Default"}],"currentModeId":"default"}}'
+turns=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"name\":\"Antigravity ACP Server\",\"version\":\"1.5.18\"},\"authMethods\":[{\"id\":\"oauth-personal\",\"name\":\"Google\"}],\"agentCapabilities\":{\"loadSession\":true}}}" ;;
+        *'"method":"authenticate"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        *'"method":"session/new"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$opened}" ;;
+        *'"method":"session/prompt"'*)
+            turns=$((turns + 1))
+            if [ "$turns" = 1 ]; then
+                update '{"sessionUpdate":"tool_call","toolCallId":"watch1","kind":"execute","title":"gh pr checks 194 --watch","status":"in_progress","rawInput":{"CommandLine":"gh pr checks 194 --watch","toolSummary":"Watch PR 194 CI checks"}}'
+                update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Monitoring CI in background."}}'
+                while [ ! -f finish-watch ]; do sleep 0.05; done
+                update '{"sessionUpdate":"tool_call_update","toolCallId":"watch1","status":"completed"}'
+                update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"CI green, merged."}}'
+                say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+            else
+                update '{"sessionUpdate":"tool_call","toolCallId":"dev1","kind":"execute","title":"npm run dev","status":"in_progress","rawInput":{"CommandLine":"npm run dev","IsDaemon":true}}'
+                update '{"sessionUpdate":"agent_message_chunk","messageId":"m3","content":{"type":"text","text":"Started dev server."}}'
+                say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+                (
+                    while [ ! -f wake-daemon ]; do sleep 0.05; done
+                    update '{"sessionUpdate":"tool_call_update","toolCallId":"dev1","status":"completed"}'
+                    update '{"sessionUpdate":"agent_message_chunk","messageId":"m4","content":{"type":"text","text":"Dev server exited."}}'
+                    update '{"sessionUpdate":"usage_update","used":1200,"size":200000}'
+                ) &
+            fi ;;
+    esac
+done
+"#;
+    let service = Service(tempfile::tempdir().unwrap());
+    install(service.0.path(), "agy", ACP_BG);
+    let folder = service.0.path().join("agy-home");
+    fs::create_dir_all(folder.join("antigravity-acp")).unwrap();
+    fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":folder}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"ship pr"}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    send(&mut socket, json!({"type":"session","message":
+        {"type":"agent.timeline.set_subscription.request","agentIds":[agent],"requestId":"s"}})).await;
+
+    // 1. Wait until the backgrounded command is surfaced via `agent.background_work.update`.
+    let bg_update = loop {
+        let frame = read(&mut socket).await;
+        let msg = &frame["message"];
+        if msg["type"] == "agent.background_work.update"
+            && msg["payload"]["items"].as_array().is_some_and(|a| !a.is_empty())
+        {
+            break msg.clone();
+        }
+    };
+    assert_eq!(
+        bg_update["payload"]["items"],
+        json!([{
+            "id": "watch1",
+            "kind": "local_bash",
+            "description": "Watch PR 194 CI checks",
+            "command": "gh pr checks 194 --watch",
+            "canStop": false
+        }]),
+        "{bg_update}"
+    );
+    let listed = ask(
+        &mut socket,
+        json!({"type":"agent.background_work.list.request","agentId":agent}),
+    )
+    .await;
+    assert_eq!(listed["payload"]["items"], bg_update["payload"]["items"], "{listed}");
+
+    // Completing the watch command clears background work and finishes turn 1.
+    fs::write(service.0.path().join("finish-watch"), "ok").unwrap();
+    finished(&mut socket).await;
+    let cleared = ask(
+        &mut socket,
+        json!({"type":"agent.background_work.list.request","agentId":agent}),
+    )
+    .await;
+    assert_eq!(cleared["payload"]["items"], json!([]), "{cleared}");
+
+    // 2. A daemon command outlives turn 2 (`end_turn`), stays listed while idle,
+    //    and later wakes the conversation in a detached turn that settles after `usage_update`.
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"start dev"})).await;
+    finished(&mut socket).await;
+    let daemon = ask(
+        &mut socket,
+        json!({"type":"agent.background_work.list.request","agentId":agent}),
+    )
+    .await;
+    assert_eq!(
+        daemon["payload"]["items"],
+        json!([{
+            "id": "dev1",
+            "kind": "local_bash",
+            "description": "npm run dev",
+            "command": "npm run dev",
+            "canStop": false
+        }]),
+        "{daemon}"
+    );
+
+    fs::write(service.0.path().join("wake-daemon"), "ok").unwrap();
+    until(&mut socket, "turn_started").await;
+    finished(&mut socket).await;
+
+    let after_wake = ask(
+        &mut socket,
+        json!({"type":"agent.background_work.list.request","agentId":agent}),
+    )
+    .await;
+    assert_eq!(after_wake["payload"]["items"], json!([]), "{after_wake}");
+
+    let history = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
+    let joined = history["payload"]["entries"].to_string();
+    assert!(joined.contains("Dev server exited."), "{joined}");
+}
