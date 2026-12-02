@@ -290,6 +290,29 @@ export function uploadName(name: string): string {
   return base.length > 200 ? `${base.slice(0, 180)}…${base.slice(-16)}` : base
 }
 
+/**
+ * A name a person can read for an attachment. A file copied out of WeChat, a
+ * browser or a screenshot tool is often named by its hash or a UUID
+ * (`919e2e60b981c4….png`), and a pasted picture by no more than `image.png`:
+ * those become "Image 1.png" ("File 1.pdf" for any other file), numbered past
+ * the names already `taken`. A name of its own is kept.
+ */
+export function readableName(name: string, kind: 'image' | 'file', taken: readonly string[]): string {
+  const base = uploadName(name)
+  const dot = base.lastIndexOf('.')
+  const hasExt = dot >= 0 && /^[A-Za-z0-9]{1,5}$/.test(base.slice(dot + 1))
+  const stem = hasExt ? base.slice(0, dot) : base
+  const bare = stem.replace(/[-_\s]/g, '')
+  const opaque = bare === '' || bare.toLowerCase() === 'image' || (bare.length >= 16 && /^[0-9a-f]+$/i.test(bare))
+  if (!opaque && name.trim()) return base
+  const ext = hasExt ? `.${base.slice(dot + 1).toLowerCase()}` : ''
+  const word = kind === 'image' ? t('Image') : t('File')
+  for (let n = 1; ; n += 1) {
+    const candidate = `${word} ${n}${ext}`
+    if (!taken.includes(candidate)) return candidate
+  }
+}
+
 export const isImageMime = (mime: string): boolean => /^image\/(png|jpe?g|gif|webp)$/.test(mime)
 
 /** `1.5 kB`, `2.3 MB`, as the Finder says it. */

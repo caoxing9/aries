@@ -31,7 +31,7 @@ import {
   takeNext,
   textToSend,
   UPLOAD_LIMIT,
-  uploadName,
+  readableName,
   uniqueBy,
   upsertSubagent,
 } from '@aries/core/conversation'
@@ -168,6 +168,9 @@ function readAsDataUrl(file: Blob): Promise<string> {
   })
 }
 
+/** The names of composer `key`'s attachments. */
+const namesIn = (key: string): string[] => (useConversation.getState().attachments[key] ?? []).map((a) => a.name)
+
 /** Files dropped, pasted or picked: pictures go with the message, anything else is uploaded. */
 export async function addFiles(key: string, files: File[]): Promise<void> {
   for (const file of files) {
@@ -176,7 +179,7 @@ export async function addFiles(key: string, files: File[]): Promise<void> {
       try {
         const url = await readAsDataUrl(file)
         const ext = mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png'
-        const name = uploadName(file.name && file.name !== 'image.png' ? file.name : `image.${ext}`)
+        const name = readableName(file.name || `.${ext}`, 'image', namesIn(key))
         patchAttachments(key, (list) => [
           ...list,
           { id: crypto.randomUUID(), kind: 'image', name, mime, data: url.slice(url.indexOf(',') + 1), url },
@@ -212,7 +215,7 @@ onServiceEvent('rpc_error', (payload) => {
 /** Uploads a file to the service: the request, then its bytes in binary frames under the request's id. */
 async function upload(key: string, file: File): Promise<void> {
   const id = crypto.randomUUID()
-  const name = uploadName(file.name)
+  const name = readableName(file.name, 'file', namesIn(key))
   const mime = file.type || 'application/octet-stream'
   const chip: Attachment = { id, kind: 'file', name, mime, size: file.size, status: 'uploading' }
   patchAttachments(key, (list) => [...list, chip])
