@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { applyLive, COMPACTED, COMPACTING, itemOf, type Item, pageOf, settled } from './timeline'
+import { applyLive, COMPACTED, COMPACTING, type Cursor, itemOf, type Item, joinLive, pageOf, settled } from './timeline'
+
+type Json = Record<string, unknown>
 
 const live = (rows: unknown[]): Item[] =>
   rows.reduce<Item[]>((items, row) => {
@@ -190,5 +192,41 @@ describe('pageOf', () => {
     expect(page.startCursor).toEqual({ epoch: 'e1', seq: 4 })
     expect(page.endCursor).toEqual({ epoch: 'e1', seq: 9 })
     expect(page.hasOlder).toBe(true)
+  })
+})
+
+describe('joinLive', () => {
+  const say = (seq: number | undefined, text: string, epoch = 'a') => ({
+    agentId: 'x',
+    ...(seq === undefined ? {} : { seq, epoch }),
+    event: { type: 'timeline', item: { type: 'assistant_message', text } },
+  })
+  // As the clients do: each event joined unless the rows already hold it.
+  type Shown = { items: Item[]; endCursor?: Cursor }
+  const stream = (rows: Shown, events: Json[]) =>
+    events.reduce<Shown>((shown, event) => {
+      const item = itemOf((event.event as Json).item)
+      return (item && joinLive(shown, item, event)) || shown
+    }, rows)
+  const page = pageOf({
+    epoch: 'a',
+    entries: [
+      { item: { type: 'user_message', text: 'q' }, seqStart: 1, seqEnd: 1 },
+      { item: { type: 'assistant_message', text: 'Hello world' }, seqStart: 2, seqEnd: 4 },
+    ],
+  })
+
+  it('leaves out the deltas a page loaded mid-turn already has', () => {
+    // ` wor` and `ld` were still queued for this client when the page was taken.
+    const shown = stream(page, [say(3, ' wor'), say(4, 'ld'), say(5, '!')])
+    expect(shown.items[1]).toMatchObject({ kind: 'assistant', text: 'Hello world!' })
+    expect(shown.endCursor).toEqual({ epoch: 'a', seq: 5 })
+  })
+
+  it('joins what comes from another epoch, or without a place in the stream', () => {
+    expect(stream(page, [say(3, ' again', 'a.1')]).items[1]).toMatchObject({ text: 'Hello world again' })
+    const placeless = stream(page, [say(undefined, '!')])
+    expect(placeless.items[1]).toMatchObject({ text: 'Hello world!' })
+    expect(placeless.endCursor).toEqual({ epoch: 'a', seq: 4 })
   })
 })
