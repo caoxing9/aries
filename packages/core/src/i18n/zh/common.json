@@ -1188,7 +1188,6 @@
   "The commits from {} will be rebased individually onto {}.": "{} 的提交会逐个变基到 {} 上。",
   "The computer did not allow it": "对方电脑没有允许",
   "The computer is answering another device; try again shortly": "对方电脑正在处理另一台设备的请求，请稍后再试",
-  "The computer's sessions": "电脑上的会话",
   "The device sees and uses only this folder: its projects, conversations and files. Requests for anything outside it are refused. It keeps the device's view to the folder; an agent's own commands still run as you on this Mac.": "这台设备只能看到、使用这个文件夹里的项目、对话和文件，访问文件夹以外的请求会被拒绝。这只限制设备能看到和请求的内容；AI 自己执行的命令仍然以你的身份在这台 Mac 上运行。",
   "The endpoint is a URL starting with https://": "端点须是以 https:// 开头的网址",
   "The folders your Claude Code and Codex conversations ran in, as projects, with their conversations": "把 Claude Code 和 Codex 对话所在的文件夹作为项目导入，连同其中的对话",
