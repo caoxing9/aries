@@ -18,6 +18,7 @@ import {
   matchOffsets,
   moveEarlier,
   onlyPictureNames,
+  readableName,
   type Queued,
   relativeTo,
   removeQueued,
@@ -159,6 +160,25 @@ describe('uploads', () => {
     expect(body.reduce((n, b) => n + b.length, 0)).toBe(bytes.length)
     expect(body[1][0]).toBe(bytes[128 * 1024])
     expect(frames[4].length).toBe(7)
+  })
+})
+
+describe('attachment names', () => {
+  it('names a hash, a UUID or a bare paste by what it is, numbered past those taken', () => {
+    setZh(true)
+    expect(readableName('919e2e60b981c4d7a3f0e5b6c2d1faa93.png', 'image', [])).toBe('图片 1.png')
+    expect(readableName('A5E547FF-0F58-400D-A6A2-0297DFC2FA36.PNG', 'image', [])).toBe('图片 1.png')
+    expect(readableName('image.png', 'image', ['图片 1.png', '图片 2.png'])).toBe('图片 3.png')
+    expect(readableName('0123456789abcdef0123.pdf', 'file', [])).toBe('文件 1.pdf')
+    setZh(false)
+    expect(readableName('.jpg', 'image', [])).toBe('Image 1.jpg')
+    expect(readableName('', 'file', [])).toBe('File 1')
+  })
+
+  it('keeps a name of its own', () => {
+    for (const name of ['shot.png', '林晗 简历.pdf', 'Screenshot 2026-12-02 at 10.00.00.png', 'cafe.png', 'IMG_1234.JPG', 'README']) {
+      expect(readableName(name, 'image', [name])).toBe(name)
+    }
   })
 })
 

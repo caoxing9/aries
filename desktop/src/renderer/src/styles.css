@@ -147,6 +147,8 @@
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
+    /* An underline runs on under g, p and y instead of breaking around them. */
+    text-decoration-skip-ink: none;
   }
   /* A control without a focus style of its own: the app's ring, not the
      system's thick one in the Mac's accent colour. */

@@ -24,7 +24,7 @@ import {
   textToSend,
   UPLOAD_LIMIT,
   uniqueBy,
-  uploadName,
+  readableName,
   upsertSubagent,
 } from '@aries/core/conversation'
 import { type Agent, isRunning } from '@aries/core/model'
@@ -273,7 +273,7 @@ export function chipsFromNames(text: string, list: { id: string; name: string }[
 /** A picture picked or taken (base64, as the service takes it): its chip where the caret is. */
 export function addImage(key: string, image: { name: string; mime: string; data: string; uri: string }): void {
   const id = uuid()
-  patchAttachments(key, (list) => [...list, { id, kind: 'image', ...image, name: uploadName(image.name) }])
+  patchAttachments(key, (list) => [...list, { id, kind: 'image', ...image, name: readableName(image.name, 'image', attachmentsOf(key).map((a) => a.name)) }])
   insertChips(key, [attachmentChip(id)])
 }
 
@@ -282,7 +282,7 @@ const uploads = new Map<string, (result: { file?: Json; error?: string }) => voi
 /** A file picked: uploaded to the service (the request, then its bytes in binary frames under its id). */
 export async function addFile(key: string, file: { name: string; mime: string; bytes: Uint8Array }): Promise<void> {
   const id = uuid()
-  const name = uploadName(file.name)
+  const name = readableName(file.name, 'file', attachmentsOf(key).map((a) => a.name))
   const mark = (patch: Partial<Extract<Attachment, { kind: 'file' }>>) => {
     const was = kept.get(id)
     if (was?.kind === 'file') kept.set(id, { ...was, ...patch })
