@@ -40,6 +40,11 @@ export const SIDEBAR_MAX = 480
 export const EXPLORER_WIDTH = 300
 export const EXPLORER_MIN = 240
 export const EXPLORER_MAX = 640
+/** Below this window width there is no room for the explorer. */
+export const EXPLORER_FITS = 900
+
+/** Ephemeral panels that are not restored across cold launches (no PR is open yet). */
+const EPHEMERAL_PANELS = new Set(['pull-request'])
 
 const initial: Layout = {
   right: null,
@@ -69,7 +74,11 @@ function load(): Layout {
       layout.explorerTabs = [saved.right]
       layout.explorerTab = saved.right
     }
-    return { ...layout, right: derive(layout) }
+    const keptTabs = layout.explorerTabs.filter((id) => !EPHEMERAL_PANELS.has(id))
+    const keptTab =
+      layout.explorerTab && !EPHEMERAL_PANELS.has(layout.explorerTab) ? layout.explorerTab : (keptTabs[0] ?? null)
+    const cleaned = { ...layout, explorerTabs: keptTabs, explorerTab: keptTab }
+    return { ...cleaned, right: derive(cleaned) }
   } catch {
     return initial
   }
@@ -83,7 +92,7 @@ useLayout.subscribe((layout) => {
     useLayout.setState({ right })
     return
   }
-  localStorage.setItem(KEY, JSON.stringify(layout))
+  if (typeof localStorage !== 'undefined') localStorage.setItem(KEY, JSON.stringify(layout))
 })
 
 /** Shows `id` in the explorer: opened as a tab if it was not, and the explorer opened if put away. */

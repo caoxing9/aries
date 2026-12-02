@@ -2,10 +2,12 @@
 // colours, tables, links), in the theme's colours; selectable, and
 // streamed in as it is written.
 
+import { router } from 'expo-router'
 import * as WebBrowser from 'expo-web-browser'
 import { useMemo } from 'react'
 import { EnrichedMarkdownText, type MarkdownStyle, type TextContextMenuItem } from 'react-native-enriched-markdown'
 import { useCSSVariable, useUniwind } from 'uniwind'
+import { parsePullRequestUrl } from '@aries/core/github'
 import { useTextScale } from '@/features/settings/store'
 
 const MONO = 'Menlo'
@@ -55,10 +57,13 @@ export function Markdown({
   text,
   streaming,
   menu,
+  agentId,
 }: {
   text: string
   streaming?: boolean
   menu?: TextContextMenuItem[]
+  /** Active conversation id so GitHub PR links carry context back to this chat. */
+  agentId?: string
 }) {
   const c = useColors()
   const dark = useUniwind().theme === 'dark'
@@ -158,7 +163,23 @@ export function Markdown({
       selectionColor={c.primary}
       streamingAnimation={streaming}
       allowTrailingMargin={false}
-      onLinkPress={({ url }) => void WebBrowser.openBrowserAsync(url)}
+      onLinkPress={({ url }) => {
+        const pr = parsePullRequestUrl(url)
+        if (pr) {
+          router.push({
+            pathname: '/pr',
+            params: {
+              repo: pr.repo,
+              number: String(pr.number),
+              ...(pr.tab ? { tab: pr.tab } : {}),
+              url: pr.url,
+              ...(agentId ? { agentId } : {}),
+            },
+          })
+          return
+        }
+        void WebBrowser.openBrowserAsync(url)
+      }}
     />
   )
 }

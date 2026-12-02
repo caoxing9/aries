@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
+import type { PullRequestTab } from '@aries/core/github'
 import { agoLong } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
@@ -133,10 +134,14 @@ export default function PullRequestScreen({
   repo,
   number,
   agentId,
+  initialTab,
+  url,
 }: {
   repo: string
   number: number
   agentId?: string
+  initialTab?: PullRequestTab
+  url?: string
 }) {
   useZh()
   const answer = useGitHub((s) => s.data[viewKey(repo, number)])
@@ -145,8 +150,12 @@ export default function PullRequestScreen({
   const checks = useMemo(() => (checksAnswer?.ok ? checksOf(checksAnswer.data) : null), [checksAnswer])
   const detail = useMemo(() => (answer?.ok ? detailOf(answer.data) : null), [answer])
   const root = useLocalRoot(repo)
-  const [tab, setTab] = useState<Tab>('summary')
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'summary')
+  const externalUrl = url || detail?.url || `https://github.com/${repo}/pull/${number}`
 
+  useEffect(() => {
+    setTab(initialTab ?? 'summary')
+  }, [repo, number, initialTab])
   useEffect(() => {
     if (repo && number) refreshPullRequest(repo, number)
   }, [repo, number])
@@ -154,14 +163,13 @@ export default function PullRequestScreen({
     if (tab === 'code') loadDiff(repo, number)
   }, [tab, repo, number])
 
-  const ask = () =>
-    detail && fixWithAgent(tf('About pull request {} ({}): ', detail.url, detail.title), undefined, root)
+  const ask = () => detail && fixWithAgent(tf('About pull request {} ({}): ', externalUrl, detail.title), agentId, root)
 
   const menu: MenuAction[] = detail ? menuOf(detail) : []
   const onMenu = (id: string) => {
     if (!detail) return
     if (id === 'copy') copyBranch(detail)
-    else if (id === 'github') openUrl(detail.url)
+    else if (id === 'github') openUrl(externalUrl)
     else if (id === 'ask') ask()
     else confirm(repo, detail, id as PrAction)
   }
@@ -210,6 +218,21 @@ export default function PullRequestScreen({
         <View className="flex-1 items-center justify-center gap-3 px-8 pb-24">
           <Icon sf="exclamationmark.circle" md="error-outline" size={28} color="destructive" />
           <Text className="text-center text-sm text-destructive">{answer.ok ? '' : answer.error}</Text>
+          <View className="flex-row items-center gap-2 pt-1">
+            <Pressable
+              onPress={() => openUrl(externalUrl)}
+              className="flex-row items-center gap-1.5 rounded-full bg-secondary px-4 py-2 active:opacity-70"
+            >
+              <Icon sf="safari" md="open-in-new" size={14} color="foreground" />
+              <Text className="text-sm font-medium text-foreground">{t('Open in browser')}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => refreshPullRequest(repo, number)}
+              className="rounded-full border border-border px-4 py-2 active:opacity-70"
+            >
+              <Text className="text-sm font-medium text-foreground">{t('Try again')}</Text>
+            </Pressable>
+          </View>
         </View>
       ) : (
         <>
@@ -224,7 +247,9 @@ export default function PullRequestScreen({
               ]}
             />
           </View>
-          {tab === 'summary' && <Summary repo={repo} d={detail} onAsk={ask} />}
+          {tab === 'summary' && (
+            <Summary repo={repo} d={detail} externalUrl={externalUrl} agentId={agentId} onAsk={ask} />
+          )}
           {tab === 'code' && <Code repo={repo} number={number} />}
           {tab === 'checks' && <Checks repo={repo} d={detail} checks={checks} agentId={agentId} root={root} />}
         </>
@@ -335,7 +360,7 @@ function Head({ repo, d }: { repo: string; d: Detail }) {
   )
 }
 
-function Actions({ repo, d, onAsk }: { repo: string; d: Detail; onAsk: () => void }) {
+function Actions({ repo, d, externalUrl, onAsk }: { repo: string; d: Detail; externalUrl: string; onAsk: () => void }) {
   const open = isOpen(d)
   const conflicting = open && d.mergeable.toUpperCase() === 'CONFLICTING'
   return (
@@ -407,7 +432,7 @@ function Actions({ repo, d, onAsk }: { repo: string; d: Detail; onAsk: () => voi
         <Outline
           label={t('Review on GitHub')}
           icon={{ sf: 'safari', md: 'open-in-new' }}
-          onPress={() => openUrl(d.url)}
+          onPress={() => openUrl(externalUrl)}
         />
         <Outline label={t('Ask')} icon={{ sf: 'bubble.left', md: 'chat-bubble-outline' }} onPress={onAsk} />
         {open && (
@@ -451,7 +476,19 @@ function Outline({
 // ---------------------------------------------------------------------------
 // Summary
 
-function Summary({ repo, d, onAsk }: { repo: string; d: Detail; onAsk: () => void }) {
+function Summary({
+  repo,
+  d,
+  externalUrl,
+  agentId,
+  onAsk,
+}: {
+  repo: string
+  d: Detail
+  externalUrl: string
+  agentId?: string
+  onAsk: () => void
+}) {
   const body = d.body.trim()
   return (
     <KeyboardAwareScrollView
@@ -461,16 +498,20 @@ function Summary({ repo, d, onAsk }: { repo: string; d: Detail; onAsk: () => voi
       keyboardDismissMode="interactive"
     >
       <Head repo={repo} d={d} />
-      <Actions repo={repo} d={d} onAsk={onAsk} />
+      <Actions repo={repo} d={d} externalUrl={externalUrl} onAsk={onAsk} />
       <View className="h-px bg-border" />
-      {body ? <Markdown text={body} /> : <Text className="text-sm text-muted-foreground">{t('No description')}</Text>}
+      {body ? (
+        <Markdown text={body} agentId={agentId} />
+      ) : (
+        <Text className="text-sm text-muted-foreground">{t('No description')}</Text>
+      )}
       {d.comments.length > 0 && (
         <View className="gap-4 border-t border-border pt-4">
           <Text className="text-xs font-medium text-muted-foreground uppercase">
             {tf('{} comments', d.comments.length)}
           </Text>
           {d.comments.map((c, i) => (
-            <CommentView key={`${c.at}${i}`} c={c} />
+            <CommentView key={`${c.at}${i}`} c={c} agentId={agentId} />
           ))}
         </View>
       )}
@@ -479,7 +520,7 @@ function Summary({ repo, d, onAsk }: { repo: string; d: Detail; onAsk: () => voi
   )
 }
 
-function CommentView({ c }: { c: Comment }) {
+function CommentView({ c, agentId }: { c: Comment; agentId?: string }) {
   const review: [string, Tone] | null =
     c.review === 'APPROVED'
       ? [t('approved'), 'success']
@@ -497,7 +538,7 @@ function CommentView({ c }: { c: Comment }) {
       </View>
       {!!c.body.trim() && (
         <View className="pl-7">
-          <Markdown text={c.body.trim()} />
+          <Markdown text={c.body.trim()} agentId={agentId} />
         </View>
       )}
     </View>

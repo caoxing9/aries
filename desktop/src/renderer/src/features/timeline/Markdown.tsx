@@ -1,11 +1,18 @@
-import { Check, Copy, Folder } from 'lucide-react'
-import { createContext, memo, useContext, useEffect, useState } from 'react'
+import { Check, Copy, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from 'lucide-react'
+import { createContext, isValidElement, memo, type ReactNode, useContext, useEffect, useState } from 'react'
 import { t } from '@/i18n'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { BundledLanguage, HighlighterGeneric, BundledTheme } from 'shiki'
+import {
+  isBarePullRequestLink,
+  parsePullRequestUrl,
+  type PullRequestRef,
+  shortPullRequestLabel,
+} from '@aries/core/github'
 import { cn } from '@/lib/utils'
 import { type Settings, useSettings } from '@/store/settings'
+import { openPullRequestInApp, useInbox, viewKey } from '../github/store'
 import { openPath, openWebLink, previewPath, statPaths, useTimelineUi } from './store'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 
@@ -173,9 +180,128 @@ function InlineCode({ children }: { children: React.ReactNode }) {
   )
 }
 
+function childrenText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(childrenText).join('')
+  if (isValidElement<{ children?: ReactNode }>(node)) return childrenText(node.props.children)
+  return ''
+}
+
+function useCachedPrMeta(repo: string, number: number): { state: string; draft: boolean; title: string } | null {
+  const answer = useInbox((st) => st.data[viewKey(repo, number)])
+  if (!answer?.ok) return null
+  const v = answer.value
+  return {
+    state: typeof v.state === 'string' ? v.state : '',
+    draft: v.draft === true,
+    title: typeof v.title === 'string' ? v.title : '',
+  }
+}
+
+function PrGlyph({ state, draft, className }: { state?: string; draft?: boolean; className?: string }) {
+  switch ((state ?? '').toLowerCase()) {
+    case 'merged':
+      return <GitMerge className={cn('text-[#8250df] dark:text-[#a78bfa]', className)} />
+    case 'closed':
+      return <GitPullRequestClosed className={cn('text-destructive', className)} />
+    case 'open':
+      return draft ? (
+        <GitPullRequestDraft className={cn('text-muted-foreground', className)} />
+      ) : (
+        <GitPullRequest className={cn('text-success', className)} />
+      )
+    default:
+      return <GitPullRequest className={cn('text-muted-foreground', className)} />
+  }
+}
+
+/** A GitHub PR link rendered as a compact inline chip (as `FileChip`); press opens PR detail, ⌘/Ctrl-press opens browser. */
+export function PullRequestChip({
+  pr,
+  agentId,
+  onBubble = false,
+}: {
+  pr: PullRequestRef
+  agentId?: string
+  onBubble?: boolean
+}) {
+  const meta = useCachedPrMeta(pr.repo, pr.number)
+  const hint = t('⌘-click to open in browser')
+  const tip = meta?.title
+    ? `${pr.repo}#${pr.number} · ${meta.title}  ·  ${hint}`
+    : `${pr.repo}#${pr.number}  ·  ${hint}`
+  return (
+    <a
+      href={pr.url}
+      title={tip}
+      data-testid="pr-chip"
+      onClick={(e) => {
+        e.preventDefault()
+        if (e.metaKey || e.ctrlKey) void window.aries.openExternal(pr.url)
+        else openPullRequestInApp(pr, agentId ? { agentId } : undefined)
+      }}
+      className={cn(
+        'mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border px-1.5 align-baseline no-underline transition-colors',
+        onBubble
+          ? 'border-current/20 bg-current/[0.08] text-inherit hover:bg-current/[0.15]'
+          : 'bg-foreground/[0.04] text-foreground hover:bg-foreground/[0.08]',
+      )}
+    >
+      <PrGlyph
+        state={meta?.state}
+        draft={meta?.draft}
+        className={cn('size-3 shrink-0', onBubble && !meta && 'text-current opacity-75')}
+      />
+      <span className="self-baseline truncate text-[13px] leading-[18px] font-medium">
+        {shortPullRequestLabel(pr.repo, pr.number)}
+      </span>
+      {pr.tab === 'code' && (
+        <span className={cn('shrink-0 text-[11px]', onBubble ? 'opacity-75' : 'text-muted-foreground')}>
+          · {t('Code')}
+        </span>
+      )}
+      {pr.tab === 'checks' && (
+        <span className={cn('shrink-0 text-[11px]', onBubble ? 'opacity-75' : 'text-muted-foreground')}>
+          · {t('Checks')}
+        </span>
+      )}
+    </a>
+  )
+}
+
+function PullRequestLink({ pr, children }: { pr: PullRequestRef; children: ReactNode }) {
+  const meta = useCachedPrMeta(pr.repo, pr.number)
+  const plain = childrenText(children)
+  if (isBarePullRequestLink(plain, pr.url)) return <PullRequestChip pr={pr} />
+  const hint = t('⌘-click to open in browser')
+  const tip = meta?.title
+    ? `${pr.repo}#${pr.number} · ${meta.title}  ·  ${hint}`
+    : `${pr.repo}#${pr.number}  ·  ${hint}`
+  return (
+    <a
+      href={pr.url}
+      title={tip}
+      data-testid="pr-link"
+      onClick={(e) => {
+        e.preventDefault()
+        pressLink(pr.url, e.metaKey || e.ctrlKey)
+      }}
+      className="text-(--link) underline decoration-current/40 underline-offset-2 hover:decoration-current"
+    >
+      <PrGlyph
+        state={meta?.state}
+        draft={meta?.draft}
+        className="mr-1 inline size-[13px] -translate-y-px align-middle"
+      />
+      <InLink.Provider value>{children}</InLink.Provider>
+    </a>
+  )
+}
+
 /**
  * A press on a reply's link: a file's shows here as its chip does (⌘: in
- * the Finder); a web page's where links open (⌘: the default browser);
+ * the Finder); a GitHub PR link opens in-app PR detail (⌘/Ctrl: default browser);
+ * another web page's where links open (⌘: the default browser);
  * another (`mailto:`…) in its app. A heading's (`#…`) opens nothing.
  */
 export function pressLink(href: string, cmd: boolean): void {
@@ -184,7 +310,15 @@ export function pressLink(href: string, cmd: boolean): void {
   if (path) {
     if (cmd) openPath(path, true)
     else previewPath(path)
-  } else if (/^https?:\/\//.test(url)) openWebLink(url, cmd)
+    return
+  }
+  const pr = parsePullRequestUrl(url)
+  if (pr) {
+    if (cmd) void window.aries.openExternal(url)
+    else openPullRequestInApp(pr)
+    return
+  }
+  if (/^https?:\/\//.test(url)) openWebLink(url, cmd)
   else if (!url.startsWith('#') && url.includes(':')) void window.aries.openExternal(url)
 }
 
@@ -197,18 +331,22 @@ const components: Components = {
     if (lang || text.includes('\n')) return <CodeBlock code={text.replace(/\n$/, '')} lang={lang} />
     return <InlineCode>{children}</InlineCode>
   },
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      onClick={(e) => {
-        e.preventDefault()
-        pressLink(href ?? '', e.metaKey)
-      }}
-      className="text-(--link) underline decoration-current/40 underline-offset-2 hover:decoration-current"
-    >
-      <InLink.Provider value>{children}</InLink.Provider>
-    </a>
-  ),
+  a: ({ href, children }) => {
+    const pr = href ? parsePullRequestUrl(href) : null
+    if (pr) return <PullRequestLink pr={pr}>{children}</PullRequestLink>
+    return (
+      <a
+        href={href}
+        onClick={(e) => {
+          e.preventDefault()
+          pressLink(href ?? '', e.metaKey || e.ctrlKey)
+        }}
+        className="text-(--link) underline decoration-current/40 underline-offset-2 hover:decoration-current"
+      >
+        <InLink.Provider value>{children}</InLink.Provider>
+      </a>
+    )
+  },
   table: ({ children }) => (
     <div className="scroll-thin my-3 overflow-x-auto rounded-lg border">
       <table className="md-table w-full border-collapse text-[13px]">{children}</table>

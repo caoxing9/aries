@@ -11,8 +11,9 @@ import { ReplyActions, TimelineActionsContext, UserActions } from '../conversati
 import { deliver, sentOf, useConversation } from '../conversation/store'
 import { ChangesCard, ElapsedLine, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
 import { foldAs, type Row, rowKey, turnMade } from '@aries/core/fold'
+import { splitPullRequestLinks } from '@aries/core/github'
 import { LiveRow } from './Live'
-import { Markdown } from './Markdown'
+import { Markdown, PullRequestChip } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
 import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store'
 import { chatTime, CONTEXT_MARK, gist, quotePieces, retryWords, sentAt, splitNotes } from '@aries/core/text'
@@ -127,7 +128,15 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
           <div className="group/user flex flex-col items-end gap-1">
             <div className="user-bubble selectable rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] whitespace-pre-wrap break-words text-(--bubble-fg)">
               {parts.map((p, i) => {
-                if ('text' in p) return <span key={i}>{p.text}</span>
+                if ('text' in p) {
+                  return splitPullRequestLinks(p.text).map((part, j) =>
+                    'text' in part ? (
+                      <span key={`${i}-${j}`}>{part.text}</span>
+                    ) : (
+                      <PullRequestChip key={`${i}-${j}`} pr={part.pr} agentId={agentId} onBubble />
+                    ),
+                  )
+                }
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
                 const big = thumb ? (whole[picture - 1] ?? thumb) : undefined
                 return <SentChip key={i} name={p.chip} thumb={thumb} big={big} onOpen={() => big && setShown(big)} />
