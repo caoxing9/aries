@@ -89,6 +89,7 @@ import {
   loadAgentUpdate,
   loadDiagnostic,
   patchConfig,
+  refreshProviderModels,
   refreshProviders,
   sendSignInReply,
   signIn,
@@ -514,7 +515,7 @@ function Details({
         </Field>
       )}
       {(providerAvailable(p) || offeredModels(p, localModels(p.id, local)).length > 0 || hasFavorites) && (
-        <ModelsSection provider={p} />
+        <ModelsSection provider={p} family={family} />
       )}
       {install?.error && (
         <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
@@ -638,10 +639,11 @@ interface Listed {
   reported: boolean
 }
 
-function ModelsSection({ provider: p }: { provider: Provider }) {
+function ModelsSection({ provider: p, family }: { provider: Provider; family: string }) {
   const s = useSettings()
   const local = useLocal((st) => st.models)
   const [filter, setFilter] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
   // A row toggled on its own keeps its place until a bulk toggle or the row opens again.
   const [held, setHeld] = useState<Record<string, boolean>>({})
   const raw = offeredModels(p, localModels(p.id, local))
@@ -695,6 +697,20 @@ function ModelsSection({ provider: p }: { provider: Provider }) {
         <span className="text-[12px] font-medium">{t('Models')}</span>
         <span className="text-[11px] text-muted-foreground">{stats.join(' · ')}</span>
         <span className="flex-1" />
+        {family === 'antigravity' && providerAvailable(p) && (
+          <button
+            type="button"
+            disabled={refreshing}
+            className={cn(small, 'inline-flex items-center gap-1 disabled:opacity-50')}
+            onClick={() => {
+              setRefreshing(true)
+              void refreshProviderModels(p.id).finally(() => setRefreshing(false))
+            }}
+          >
+            <RotateCw className={cn('size-3', refreshing && 'animate-spin')} />
+            {t('Refresh')}
+          </button>
+        )}
         {order.length > 0 && (
           <button type="button" className={small} onClick={() => setOrder([])}>
             {t('Reset order')}

@@ -255,12 +255,26 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
         .filter(|block| block["type"] == "diff")
         .collect();
     let (name, detail) = match call["kind"].as_str() {
-        Some("execute") => (
-            "shell",
-            json!({"type":"shell","command":input["command"].as_str().unwrap_or(title),
-                "cwd":input["dir_path"].as_str().or(input["directory"].as_str()),
-                "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }}),
-        ),
+        Some("execute") => {
+            let command = input["command"]
+                .as_str()
+                .or_else(|| input["CommandLine"].as_str())
+                .or_else(|| input["command_line"].as_str())
+                .or_else(|| input["commandLine"].as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(title);
+            let cwd = input["dir_path"]
+                .as_str()
+                .or_else(|| input["directory"].as_str())
+                .or_else(|| input["Cwd"].as_str())
+                .or_else(|| input["cwd"].as_str())
+                .filter(|s| !s.is_empty());
+            (
+                "shell",
+                json!({"type":"shell","command":command,"cwd":cwd,
+                    "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }}),
+            )
+        }
         Some("read") => (
             "read",
             json!({"type":"read","filePath":path.unwrap_or(title)}),
@@ -314,14 +328,36 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
                     }),
                 )
             }
-            _ => (
-                "edit",
-                json!({"type":"edit","filePath":path.unwrap_or(title)}),
-            ),
+            _ => {
+                let target = input["Target"]
+                    .as_str()
+                    .or_else(|| input["old_string"].as_str());
+                let replacement = input["Replacement"]
+                    .as_str()
+                    .or_else(|| input["new_string"].as_str());
+                let content = input["Content"]
+                    .as_str()
+                    .or_else(|| input["content"].as_str());
+                let file_path = json!(path.unwrap_or(title));
+                if let (Some(old), Some(new)) = (target, replacement) {
+                    ("edit", diff::edit_from_texts(file_path, old, new))
+                } else if call["kind"] != "delete"
+                    && let Some(text) = content
+                {
+                    ("write", diff::write_detail(file_path, text))
+                } else {
+                    ("edit", json!({"type":"edit","filePath":file_path}))
+                }
+            }
         },
         Some("search") => (
             "search",
-            json!({"type":"search","query":input["pattern"].as_str().or(input["query"].as_str()).unwrap_or(title)}),
+            json!({"type":"search","query":input["pattern"]
+                .as_str()
+                .or_else(|| input["query"].as_str())
+                .or_else(|| input["Pattern"].as_str())
+                .or_else(|| input["Query"].as_str())
+                .unwrap_or(title)}),
         ),
         Some("fetch") => (
             "fetch",
@@ -1015,5 +1051,39 @@ mod tests {
         let diff = multi["detail"]["unifiedDiff"].as_str().unwrap();
         assert!(diff.contains("--- a//w/one.rs\n+++ b//w/one.rs\n"), "{diff}");
         assert!(diff.contains("--- a//w/two.rs\n+++ b//w/two.rs\n"), "{diff}");
+    }
+
+    #[test]
+    fn antigravity_pascal_case_raw_inputs_populate_shell_and_edit_details() {
+        let shell = row(
+            "ag1",
+            &json!({"title":"Run tests","kind":"execute","status":"pending",
+                "rawInput":{"CommandLine":"cargo test --all","Cwd":"/w/repo"}}),
+        );
+        assert_eq!(shell["detail"]["type"], "shell");
+        assert_eq!(shell["detail"]["command"], "cargo test --all");
+        assert_eq!(shell["detail"]["cwd"], "/w/repo");
+
+        let edit = row(
+            "ag2",
+            &json!({"title":"edit_file","kind":"edit","status":"pending",
+                "rawInput":{"Path":"/w/a.ts","Target":"const a = 1\n","Replacement":"const a = 2\n"}}),
+        );
+        assert_eq!(edit["detail"]["type"], "edit");
+        assert_eq!(edit["detail"]["filePath"], "/w/a.ts");
+        assert_eq!(edit["detail"]["addedLines"], 1);
+        assert_eq!(edit["detail"]["removedLines"], 1);
+        assert!(edit["detail"]["unifiedDiff"].as_str().unwrap().contains("-const a = 1"));
+        assert!(edit["detail"]["unifiedDiff"].as_str().unwrap().contains("+const a = 2"));
+
+        let write = row(
+            "ag3",
+            &json!({"title":"write_file","kind":"edit","status":"pending",
+                "rawInput":{"Path":"/w/new.txt","Content":"hello\nworld\n"}}),
+        );
+        assert_eq!(write["detail"]["type"], "write");
+        assert_eq!(write["detail"]["filePath"], "/w/new.txt");
+        assert_eq!(write["detail"]["content"], "hello\nworld\n");
+        assert_eq!(write["detail"]["addedLines"], 2);
     }
 }

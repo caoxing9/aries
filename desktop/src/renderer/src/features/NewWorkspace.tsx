@@ -35,7 +35,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t, tf } from '@/i18n'
-import { type Project, projectOf } from '@aries/core/model'
+import { type Project, projectOf, providerFamily } from '@aries/core/model'
 import { groups } from '@aries/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import {
@@ -141,7 +141,9 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   // The message as the composer makes it: one of Claude Code's interactive
   // commands is Aries's to do; the conversations mentioned go with their words.
   const submit = async (out: Outgoing): Promise<boolean> => {
-    const command = out.attachments.length ? null : native(out.message, choice.provider)
+    const command = out.attachments.length
+      ? null
+      : native(out.message, choice.provider ? providerFamily(choice.provider, useApp.getState().providers) : undefined)
     if (command) {
       void runNative(command, undefined, chosen?.rootPath, choice)
       return true

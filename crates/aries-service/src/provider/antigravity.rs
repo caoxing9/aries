@@ -794,6 +794,13 @@ async fn verify_and_cache_models(
         .map_err(|_| "Antigravity timed out while loading models".to_owned())?
         .map_err(|e| e.to_string())?
         .map_err(|_| "Antigravity signed in, but could not open a session or list its models".to_owned())?;
+    if let Some(sid) = opened["sessionId"].as_str().filter(|s| !s.is_empty())
+        && let Some(p) = process.as_mut()
+    {
+        let _ = p
+            .send(&json!({"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":sid}}))
+            .await;
+    }
     let models = offered_models(&opened);
     if !models.is_empty() {
         let _ = std::fs::write(
@@ -804,6 +811,16 @@ async fn verify_and_cache_models(
     save_auth_state(home, method, "authenticated");
     drop(process);
     Ok(())
+}
+
+/// Probes a live `agy acp` session to refresh the account's cached model list
+/// (`aries-models.json`) and returns the resulting models.
+pub async fn refresh_models(settings: &Value) -> Result<Vec<Value>, String> {
+    let home = home(settings).ok_or_else(|| "No folder for Antigravity".to_owned())?;
+    let method = method(settings);
+    let browser = prepare(&home, settings, method).map_err(|e| e.to_string())?;
+    verify_and_cache_models(settings, &home, &browser, method).await?;
+    Ok(models(settings))
 }
 
 /// Signs the provider in to Google through Antigravity's own sign-in flow:
@@ -1169,10 +1186,12 @@ impl Choice {
     /// The session's option of `category` (or with that id), flattening
     /// both direct options and grouped option lists.
     fn of(opened: &Value, category: &str) -> Option<Choice> {
-        let option = opened["configOptions"]
-            .as_array()?
-            .iter()
-            .find(|option| option["category"] == category || option["id"] == category)?;
+        let option = opened["configOptions"].as_array()?.iter().find(|option| {
+            let id = option["id"]
+                .as_str()
+                .or_else(|| option["configId"].as_str());
+            option["category"] == category || id == Some(category)
+        })?;
         let mut values = Vec::new();
         for entry in option["options"].as_array().into_iter().flatten() {
             if let Some(value) = entry["value"].as_str() {
@@ -1188,7 +1207,10 @@ impl Choice {
             }
         }
         Some(Choice {
-            id: option["id"].as_str()?.to_owned(),
+            id: option["id"]
+                .as_str()
+                .or_else(|| option["configId"].as_str())?
+                .to_owned(),
             current: option["currentValue"]
                 .as_str()
                 .unwrap_or_default()
@@ -1449,7 +1471,7 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
                 .await;
         }
         let offered = offered_models(&opened);
-        if !offered.is_empty() && models(settings).is_empty() {
+        if !offered.is_empty() {
             let _ = std::fs::write(
                 home.join(APP_DATA).join("aries-models.json"),
                 serde_json::to_vec(&offered).unwrap_or_default(),
@@ -1484,6 +1506,39 @@ fn agent_mode(mode: &str, offered: &[String]) -> String {
         "auto" if has("auto") => "auto".to_owned(),
         _ => "default".to_owned(),
     }
+}
+
+/// Maps a server-initiated ACP mode change (`current_mode_update` or
+/// `config_option_update`) back to Aries's host mode, preserving host-enforced
+/// modes (`acceptEdits` / `bypassPermissions`) when Antigravity reports the
+/// `"default"` mode Aries already expects for them.
+fn host_mode_for_agent_update(
+    current_host_mode: &str,
+    new_agent_mode: &str,
+    offered: &[String],
+) -> Option<String> {
+    if agent_mode(current_host_mode, offered) == new_agent_mode {
+        return None;
+    }
+    let mapped = match new_agent_mode {
+        "plan" | "architect" => "plan",
+        "auto" => "auto",
+        "default" => "default",
+        "acceptEdits" => "acceptEdits",
+        "bypassPermissions" => "bypassPermissions",
+        _ => return None,
+    };
+    (mapped != current_host_mode).then(|| mapped.to_owned())
+}
+
+/// Attaches `_meta.antigravity.systemPrompt.append` to `session/new` or
+/// `session/resume` params when the agent advertises support and extra prompt
+/// instructions are configured.
+fn session_open_params(mut params: Value, append_prompt: Option<&str>) -> Value {
+    if let Some(text) = append_prompt.map(str::trim).filter(|s| !s.is_empty()) {
+        params["_meta"]["antigravity"]["systemPrompt"]["append"] = json!(text);
+    }
+    params
 }
 
 /// Whether a permission Antigravity asks is answered here without asking
@@ -3162,6 +3217,11 @@ impl Antigravity {
                 )));
             }
             let resumes = !started["agentCapabilities"]["sessionCapabilities"]["resume"].is_null();
+            let append_prompt = (started
+                .pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
+                == Some(&Value::Bool(true)))
+            .then(|| self.start.append_system_prompt.clone())
+            .flatten();
             // Signed in as the provider's folder says, before any session.
             if let Err((code, said)) = self
                 .call("authenticate", json!({"methodId":method}))
@@ -3175,13 +3235,17 @@ impl Antigravity {
                     said
                 }));
             }
-            let fresh = json!({"cwd":cwd,"mcpServers":[]});
+            let fresh =
+                session_open_params(json!({"cwd":cwd,"mcpServers":[]}), append_prompt.as_deref());
             let opened = match wanted.as_deref().filter(|_| resumes) {
                 Some(session) => {
                     let resumed = self
                         .call(
                             "session/resume",
-                            json!({"sessionId":session,"cwd":cwd,"mcpServers":[]}),
+                            session_open_params(
+                                json!({"sessionId":session,"cwd":cwd,"mcpServers":[]}),
+                                append_prompt.as_deref(),
+                            ),
                         )
                         .await?;
                     match resumed {
@@ -3764,15 +3828,17 @@ impl Antigravity {
             actions
         };
         let mut description = known["title"].as_str().unwrap_or_default().to_owned();
-        if let Some(warning) = warning {
-            description = format!("{description}\n\n⚠ {warning}");
+        if let Some(warn) = warning.as_deref() {
+            description = format!("{description}\n\n⚠ {warn}");
         }
-        (self.emit)(Event::Asked(
-            json!({"id":asked,"provider":"antigravity","name":shown["name"],
+        let mut payload = json!({"id":asked,"provider":"antigravity","name":shown["name"],
             "kind":if question { "question" } else { "tool" },
             "input":if input.is_object() && !question { input.clone() } else { json!({"description":description}) },
-            "detail":shown["detail"],"actions":actions}),
-        ));
+            "detail":shown["detail"],"actions":actions});
+        if let Some(warn) = warning {
+            payload["warning"] = json!(warn);
+        }
+        (self.emit)(Event::Asked(payload));
         self.asks.insert(
             asked,
             Ask::Permission {
@@ -3944,10 +4010,71 @@ impl Antigravity {
                     .collect();
                 self.todo(items);
             }
-            // Its own mode, which this host's stands over.
             Some("current_mode_update") => {
                 if let Some(mode) = update["currentModeId"].as_str() {
                     self.agent_mode = mode.to_owned();
+                    if self.ready
+                        && let Some(next) =
+                            host_mode_for_agent_update(&self.start.mode, mode, &self.modes)
+                    {
+                        self.start.mode = next.clone();
+                        (self.emit)(Event::Mode(next));
+                    }
+                }
+            }
+            Some("config_option_update") => {
+                if let Some(model) = Choice::of(update, "model") {
+                    let current = model.current.clone();
+                    self.model = Some(model);
+                    if self.ready
+                        && !current.is_empty()
+                        && self.start.model.as_deref() != Some(current.as_str())
+                    {
+                        self.start.model = Some(current.clone());
+                        (self.emit)(Event::Model(current));
+                    }
+                }
+                if let Some(thinking) = Choice::of(update, "thought_level") {
+                    let current = thinking.current.clone();
+                    self.thinking = Some(thinking);
+                    if self.ready
+                        && !current.is_empty()
+                        && self.start.thinking.as_deref() != Some(current.as_str())
+                    {
+                        self.start.thinking = Some(current.clone());
+                        (self.emit)(Event::Thinking(current));
+                    }
+                }
+                if let Some(mode) = Choice::of(update, "mode") {
+                    self.modes = mode.values.iter().map(|(id, _)| id.clone()).collect();
+                    let current = mode.current.clone();
+                    self.agent_mode = current.clone();
+                    self.mode = Some(mode);
+                    if self.ready
+                        && let Some(next) =
+                            host_mode_for_agent_update(&self.start.mode, &current, &self.modes)
+                    {
+                        self.start.mode = next.clone();
+                        (self.emit)(Event::Mode(next));
+                    }
+                }
+                let offered = offered_models(update);
+                if !offered.is_empty()
+                    && let Some(home) = home(&self.start.settings)
+                {
+                    let _ = std::fs::write(
+                        home.join(APP_DATA).join("aries-models.json"),
+                        serde_json::to_vec(&offered).unwrap_or_default(),
+                    );
+                }
+            }
+            Some("session_info_update") => {
+                if let Some(title) = update["title"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    (self.emit)(Event::Title(title.to_owned()));
                 }
             }
             Some("usage_update") => {
@@ -4269,6 +4396,7 @@ mod tests {
                 env: Vec::new(),
                 plugins: Vec::new(),
                 record: None,
+                append_system_prompt: None,
             },
             emit,
             process: None,
@@ -4866,5 +4994,87 @@ mod tests {
             "rawInput": {"action": "kill", "name": "fix-2"}
         }));
         assert_eq!(agent.subagents["call_sw1:fix-2"].status, "canceled");
+    }
+
+    #[test]
+    fn session_open_params_attaches_extra_system_prompt() {
+        let plain = session_open_params(json!({"cwd":"/w","mcpServers":[]}), None);
+        assert!(plain.get("_meta").is_none());
+
+        let blank = session_open_params(json!({"cwd":"/w","mcpServers":[]}), Some("   "));
+        assert!(blank.get("_meta").is_none());
+
+        let with_prompt = session_open_params(
+            json!({"cwd":"/w","mcpServers":[]}),
+            Some("  Answer in Chinese.  "),
+        );
+        assert_eq!(
+            with_prompt.pointer("/_meta/antigravity/systemPrompt/append"),
+            Some(&json!("Answer in Chinese."))
+        );
+    }
+
+    #[test]
+    fn live_mode_config_and_title_updates_sync_without_clobbering_host_modes() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let modes = Rc::new(RefCell::new(Vec::<String>::new()));
+        let models = Rc::new(RefCell::new(Vec::<String>::new()));
+        let thinkings = Rc::new(RefCell::new(Vec::<String>::new()));
+        let titles = Rc::new(RefCell::new(Vec::<String>::new()));
+        let (m1, m2, m3, m4) = (modes.clone(), models.clone(), thinkings.clone(), titles.clone());
+        let mut agent = test_agent(Box::new(move |event| match event {
+            Event::Mode(v) => m1.borrow_mut().push(v),
+            Event::Model(v) => m2.borrow_mut().push(v),
+            Event::Thinking(v) => m3.borrow_mut().push(v),
+            Event::Title(v) => m4.borrow_mut().push(v),
+            _ => {}
+        }));
+        agent.modes = vec!["default".into(), "plan".into(), "auto".into()];
+        agent.start.mode = "acceptEdits".into();
+
+        // Host-enforced `acceptEdits` runs on Antigravity's `default` mode: must NOT be clobbered.
+        agent.update(&json!({"sessionUpdate":"current_mode_update","currentModeId":"default"}));
+        assert_eq!(agent.start.mode, "acceptEdits");
+        assert!(modes.borrow().is_empty());
+
+        // Switching into `plan` from the server DOES sync to host mode `plan`.
+        agent.update(&json!({"sessionUpdate":"current_mode_update","currentModeId":"plan"}));
+        assert_eq!(agent.start.mode, "plan");
+        assert_eq!(*modes.borrow(), vec!["plan"]);
+
+        // Exiting `plan` back to `default` syncs back to `default`.
+        agent.update(&json!({"sessionUpdate":"current_mode_update","currentModeId":"default"}));
+        assert_eq!(agent.start.mode, "default");
+        assert_eq!(*modes.borrow(), vec!["plan", "default"]);
+
+        // `config_option_update` syncs model, thinking level, and mode when ready.
+        agent.update(&json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                {"id":"model","category":"model","currentValue":"gemini-3-pro","options":[{"value":"gemini-3-pro","name":"Gemini 3 Pro"}]},
+                {"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"high","name":"High"}]},
+                {"id":"mode","category":"mode","currentValue":"auto","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"}]}
+            ]
+        }));
+        assert_eq!(*models.borrow(), vec!["gemini-3-pro"]);
+        assert_eq!(*thinkings.borrow(), vec!["high"]);
+        assert_eq!(*modes.borrow(), vec!["plan", "default", "auto"]);
+
+        // Before `ready`, `config_option_update` updates local state without clobbering user's Start choices.
+        agent.ready = false;
+        agent.update(&json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                {"id":"model","category":"model","currentValue":"gemini-2.5-flash","options":[{"value":"gemini-2.5-flash","name":"Flash"}]}
+            ]
+        }));
+        assert_eq!(agent.start.model.as_deref(), Some("gemini-3-pro"));
+        assert_eq!(models.borrow().len(), 1);
+
+        // `session_info_update` emits trimmed non-empty titles.
+        agent.update(&json!({"sessionUpdate":"session_info_update","title":"  Fix OAuth flow  "}));
+        assert_eq!(*titles.borrow(), vec!["Fix OAuth flow"]);
     }
 }

@@ -5,6 +5,7 @@
 import * as Haptics from 'expo-haptics'
 import { useState } from 'react'
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { diffEntriesOf } from '@aries/core/diff'
 import { type Permission, questionsOf } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
@@ -194,6 +195,172 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
   )
 }
 
+const MAX_PREVIEW_CHARS = 12_000
+const clipPreview = (s: string) => (s.length <= MAX_PREVIEW_CHARS ? s : `${s.slice(0, MAX_PREVIEW_CHARS)}\n…`)
+const detailStr = (d: Record<string, unknown>, key: string): string | undefined =>
+  typeof d[key] === 'string' && d[key] ? (d[key] as string) : undefined
+
+function hasRichDetail(permission: Permission): boolean {
+  const d = permission.detail
+  if (!d) return false
+  switch (permission.detailType) {
+    case 'shell':
+      return !!detailStr(d, 'command')
+    case 'edit':
+    case 'write':
+      return (
+        !!detailStr(d, 'filePath') ||
+        !!detailStr(d, 'unifiedDiff') ||
+        !!detailStr(d, 'content') ||
+        diffEntriesOf(d).length > 0
+      )
+    case 'read':
+      return !!detailStr(d, 'filePath')
+    case 'fetch':
+      return !!detailStr(d, 'url')
+    case 'search':
+      return !!detailStr(d, 'query')
+    default:
+      return false
+  }
+}
+
+function PermissionPreview({ permission }: { permission: Permission }) {
+  const d = permission.detail
+  if (!d) return null
+  switch (permission.detailType) {
+    case 'shell': {
+      const cmd = detailStr(d, 'command')
+      const cwd = detailStr(d, 'cwd')
+      if (!cmd) return null
+      return (
+        <View className="gap-1.5">
+          {!!cwd && (
+            <View className="flex-row items-center gap-1.5">
+              <Icon sf="terminal" md="terminal" size={12} color="muted-foreground" />
+              <Text selectable className="flex-1 font-mono text-xs text-muted-foreground" numberOfLines={1}>
+                {cwd}
+              </Text>
+            </View>
+          )}
+          <View className="overflow-hidden rounded-xl border border-border bg-secondary">
+            <ScrollView style={{ maxHeight: 160 }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <Text selectable className="px-3 py-2 font-mono text-xs leading-[18px] text-foreground">
+                  {clipPreview(`$ ${cmd}`)}
+                </Text>
+              </ScrollView>
+            </ScrollView>
+          </View>
+        </View>
+      )
+    }
+    case 'edit':
+    case 'write': {
+      const path = detailStr(d, 'filePath')
+      const diffLines = permission.detailType === 'edit' || detailStr(d, 'unifiedDiff') ? diffEntriesOf(d) : []
+      const content = permission.detailType === 'write' ? detailStr(d, 'content') : undefined
+      if (!path && !diffLines.length && !content) return null
+      const added = typeof d.addedLines === 'number' ? d.addedLines : 0
+      const removed = typeof d.removedLines === 'number' ? d.removedLines : 0
+      let chars = 0
+      const shown = []
+      let cut = false
+      for (const line of diffLines) {
+        chars += line.text.length
+        if (chars > MAX_PREVIEW_CHARS) {
+          cut = true
+          break
+        }
+        shown.push(line)
+      }
+      return (
+        <View className="gap-1.5">
+          {!!path && (
+            <View className="flex-row items-center gap-1.5">
+              <Icon
+                sf={permission.detailType === 'write' ? 'doc.text' : 'pencil'}
+                md={permission.detailType === 'write' ? 'description' : 'edit'}
+                size={12}
+                color="muted-foreground"
+              />
+              <Text selectable className="flex-1 font-mono text-xs text-foreground" numberOfLines={2}>
+                {path}
+              </Text>
+              {(added > 0 || removed > 0) && (
+                <View className="flex-row items-center gap-1">
+                  {added > 0 && <Text className="font-mono text-[11px] font-medium text-success">+{added}</Text>}
+                  {removed > 0 && (
+                    <Text className="font-mono text-[11px] font-medium text-destructive">-{removed}</Text>
+                  )}
+                </View>
+              )}
+            </View>
+          )}
+          {shown.length > 0 ? (
+            <View className="overflow-hidden rounded-xl border border-border bg-secondary">
+              <ScrollView style={{ maxHeight: 220 }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View className="py-1">
+                    {shown.map((line, i) => (
+                      <Text
+                        key={i}
+                        selectable
+                        className={`px-3 font-mono text-xs leading-[18px] ${
+                          line.kind === 'add'
+                            ? 'bg-success/10 text-success'
+                            : line.kind === 'del'
+                              ? 'bg-destructive/10 text-destructive'
+                              : line.kind === 'hunk' || line.kind === 'meta'
+                                ? 'text-muted-foreground'
+                                : 'text-foreground'
+                        }`}
+                      >
+                        {line.text || ' '}
+                      </Text>
+                    ))}
+                    {cut && <Text className="px-3 font-mono text-xs leading-[18px] text-muted-foreground">…</Text>}
+                  </View>
+                </ScrollView>
+              </ScrollView>
+            </View>
+          ) : content ? (
+            <View className="overflow-hidden rounded-xl border border-border bg-secondary">
+              <ScrollView style={{ maxHeight: 220 }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <Text selectable className="px-3 py-2 font-mono text-xs leading-[18px] text-foreground">
+                    {clipPreview(content)}
+                  </Text>
+                </ScrollView>
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+      )
+    }
+    case 'read':
+    case 'fetch':
+    case 'search': {
+      const value =
+        permission.detailType === 'read'
+          ? detailStr(d, 'filePath')
+          : permission.detailType === 'fetch'
+            ? detailStr(d, 'url')
+            : detailStr(d, 'query')
+      if (!value) return null
+      return (
+        <View className="rounded-xl bg-secondary px-3 py-2">
+          <Text selectable className="font-mono text-xs leading-[18px] text-foreground" numberOfLines={4}>
+            {value}
+          </Text>
+        </View>
+      )
+    }
+    default:
+      return null
+  }
+}
+
 export function PermissionCard({ agentId, permission }: { agentId: string; permission: Permission }) {
   const questions = questionsOf(permission.input)
   if (questions?.length && (permission.kind === 'question' || permission.actions.length === 0)) {
@@ -211,6 +378,7 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
     )
   }
   const isQuestion = permission.kind === 'question'
+  const rich = !isQuestion && hasRichDetail(permission)
   return (
     <Card
       icon={
@@ -222,10 +390,20 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
       }
       title={t(permission.title)}
     >
-      {!!permission.description && (
+      {rich ? (
+        <PermissionPreview permission={permission} />
+      ) : permission.description ? (
         <View className="rounded-xl bg-secondary px-3 py-2">
           <Text selectable className="font-mono text-xs leading-[18px] text-foreground" numberOfLines={8}>
             {permission.description}
+          </Text>
+        </View>
+      ) : null}
+      {!!permission.warning && (
+        <View className="flex-row items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2">
+          <Icon sf="exclamationmark.triangle" md="warning-amber" size={14} color="warning" />
+          <Text selectable className="flex-1 text-xs leading-[18px] text-warning">
+            {permission.warning}
           </Text>
         </View>
       )}

@@ -154,8 +154,21 @@ export const clearSignIn = (provider: string): void => setSignIn(provider, null)
 
 /** Asks every provider for its version and sign-in again, and the service for its list. */
 export function refreshProviders(ids: string[]): void {
-  client.request('refresh_providers_snapshot_request').catch(() => {})
+  client.request('refresh_providers_snapshot_request', undefined, 60_000).catch(() => {})
   for (const id of ids) void loadDiagnostic(id)
+}
+
+/** Probes a live session (e.g. Antigravity ACP) to refresh `provider`'s cached model list. */
+export async function refreshProviderModels(provider: string): Promise<boolean> {
+  try {
+    await client.request('refresh_providers_snapshot_request', { provider }, 60_000)
+    void loadDiagnostic(provider)
+    notify(t('Models refreshed'))
+    return true
+  } catch (error) {
+    failed(t('Could not refresh models'))(error)
+    return false
+  }
 }
 
 function setSignIn(provider: string, signIn: SignIn | null): void {

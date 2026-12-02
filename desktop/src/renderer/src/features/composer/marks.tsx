@@ -1,9 +1,11 @@
 import { Cpu } from 'lucide-react'
+import { type Provider, providerFamily } from '@aries/core/model'
 import antigravity from './marks/antigravity.svg?raw'
 import claude from './marks/claude.svg?raw'
 import codex from './marks/codex.svg?raw'
 import gemini from './marks/gemini.svg?raw'
 import { cn } from '@/lib/utils'
+import { useApp } from '@/store/app'
 
 const clean = (svg: string) =>
   svg
@@ -19,16 +21,15 @@ const SVGS: Record<string, string> = {
   gemini: clean(gemini),
 }
 
-/** An agent's family from its id (`claude-work` is Claude Code's). */
-export function family(provider: string): string {
-  for (const f of ['claude', 'codex', 'antigravity', 'gemini'])
-    if (provider === f || provider.startsWith(`${f}-`) || provider.startsWith(`${f}_`)) return f
-  return provider
+/** An agent's family from snapshot metadata (`extends`) else its id prefix (`claude-work` is Claude Code's). */
+export function family(provider: string, providers?: readonly Provider[]): string {
+  return providerFamily(provider, providers)
 }
 
 /** The agent's mark: Claude's, Codex's (OpenAI's), Antigravity's or Gemini's, else a glyph. */
 export function Mark({ provider, size = 16, className }: { provider: string; size?: number; className?: string }) {
-  const f = family(provider)
+  const providers = useApp((s) => s.providers)
+  const f = family(provider, providers)
   const svg = SVGS[f]
   if (!svg)
     return <Cpu className={cn('shrink-0 text-muted-foreground', className)} style={{ width: size, height: size }} />

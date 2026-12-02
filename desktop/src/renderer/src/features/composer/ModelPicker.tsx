@@ -276,7 +276,7 @@ function Rail({ providers, tab, setTab }: { providers: Provider[]; tab: Tab; set
         )}
         <div className="h-px bg-border/70" />
         {providers.map((p) => {
-          const shared = providers.filter((q) => family(q.id) === family(p.id)).length > 1
+          const shared = providers.filter((q) => family(q.id, providers) === family(p.id, providers)).length > 1
           return button(
             { kind: 'agent', id: p.id },
             <Mark provider={p.id} size={20} />,

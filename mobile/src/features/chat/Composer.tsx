@@ -15,8 +15,9 @@ import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
 import { applyPick, filterCommands, relativeTo, triggerAt } from '@aries/core/conversation'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
+import { hidden, hint, native, type Native } from '@aries/core/slash'
 import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
 import { session, useApp } from '@/lib/app'
@@ -28,6 +29,7 @@ import {
   editQueued,
   insertText,
   loadCommands,
+  messageOf,
   OBJECT,
   pickMention,
   removeAttachment,
@@ -237,12 +239,67 @@ const BEHAVIORS: [SendBehavior, string, string][] = [
   ['queue', 'Queue', 'After this turn ends'],
 ]
 
+async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, providers: readonly Provider[]): Promise<void> {
+  switch (cmd.kind) {
+    case 'model':
+    case 'permissions':
+      router.push({ pathname: '/agent-options', params: { agentId: agent.id } })
+      return
+    case 'clear':
+      if (agent.workspaceId) router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId } })
+      return
+    case 'resume':
+      router.navigate('/(tabs)/(chats)')
+      return
+    case 'usage':
+      router.navigate('/(tabs)/usage')
+      return
+    case 'config':
+      router.navigate('/(tabs)/settings')
+      return
+    case 'status': {
+      const conn = session()?.store.getState().conn
+      const host = conn?.status === 'open' ? `${conn.hostname} · ${tf('service {}', conn.version)}` : t('Not connected')
+      notify([host, agent.model ?? agent.provider, agent.modeId].filter(Boolean).join(' · '))
+      return
+    }
+    case 'memory': {
+      if (!agent.workspaceId || !cwd) {
+        notify(t('Open a workspace to run it in a terminal'))
+        return
+      }
+      let name = 'AGENTS.md'
+      try {
+        const p = await session()?.client.request('file_explorer_request', { cwd, path: '.', mode: 'list' })
+        const raw = (p?.directory as { entries?: unknown } | undefined)?.entries
+        const names = (Array.isArray(raw) ? raw : []).map((e) => String((e as { name?: string }).name ?? ''))
+        const fam = providerFamily(agent.provider, providers)
+        if (!names.includes('AGENTS.md')) {
+          if ((fam === 'antigravity' || fam === 'gemini') && names.includes('GEMINI.md')) name = 'GEMINI.md'
+          else if (names.includes('CLAUDE.md')) name = 'CLAUDE.md'
+          else if (names.includes('GEMINI.md')) name = 'GEMINI.md'
+        }
+      } catch {
+        // Default to AGENTS.md when directory listing is unavailable.
+      }
+      router.push({ pathname: '/file', params: { workspaceId: agent.workspaceId, path: name } })
+      return
+    }
+    case 'mcp':
+    case 'terminal':
+      notify(t('Available in Aries on the desktop'))
+      return
+  }
+}
+
 export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const key = agent.id
   const text = useChat((s) => s.drafts[key] ?? '')
   const commands = useChat((s) => s.commands[key])
   const suggestions = useChat((s) => s.suggestions)
-  const provider = useApp((s) => s.providers.find((p) => p.id === agent.provider))
+  const providers = useApp((s) => s.providers)
+  const provider = providers.find((p) => p.id === agent.provider)
+  const fam = providerFamily(agent.provider, providers)
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const [caret, setCaret] = useState(0)
   const running = isRunning(agent)
@@ -261,21 +318,40 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
 
   const picks = useMemo(() => {
     if (trigger?.kind === 'slash' && Array.isArray(commands))
-      return filterCommands(commands, trigger.query, 8).map((c) => ({
-        id: c.name,
-        label: `/${c.name}`,
-        detail: c.description,
-      }))
+      return filterCommands(
+        commands.filter((c) => !hidden(c.name)),
+        trigger.query,
+        8,
+      ).map((c) => {
+        const h = hint(c.name, fam)
+        const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
+        return {
+          id: c.name,
+          label: `/${c.name}`,
+          argHint: c.hint || undefined,
+          detail,
+        }
+      })
     if (trigger?.kind === 'mention' && suggestions)
       return suggestions.entries.slice(0, 8).map((s) => ({
         id: relativeTo(s.path, cwd),
         label: relativeTo(s.path, cwd) + (s.directory ? '/' : ''),
+        argHint: undefined,
         detail: '',
       }))
     return []
-  }, [trigger?.kind, trigger?.query, commands, suggestions, cwd])
+  }, [trigger?.kind, trigger?.query, commands, suggestions, cwd, fam])
 
   const send = () => {
+    const attached = useChat.getState().attachments[key] ?? NO_LIST
+    const cmd = attached.length ? null : native(messageOf(key), fam)
+    if (cmd) {
+      setSendNextAs(null)
+      setDraft(key, '', 0)
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+      void runNativeOnPhone(cmd, agent, cwd, providers)
+      return
+    }
     if (sendFromComposer(agent)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
   }
   const sendAs = (b: SendBehavior) => {
@@ -308,9 +384,16 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
               }}
               className={`gap-0.5 px-3 py-2 active:bg-accent ${i ? 'border-t border-border' : ''}`}
             >
-              <Text className="font-mono text-sm text-foreground" numberOfLines={1}>
-                {p.label}
-              </Text>
+              <View className="flex-row items-center gap-1.5">
+                <Text className="font-mono text-sm text-foreground" numberOfLines={1}>
+                  {p.label}
+                </Text>
+                {!!p.argHint && (
+                  <Text className="shrink font-mono text-xs text-muted-foreground" numberOfLines={1}>
+                    {p.argHint}
+                  </Text>
+                )}
+              </View>
               {!!p.detail && (
                 <Text className="text-xs text-muted-foreground" numberOfLines={1}>
                   {p.detail}

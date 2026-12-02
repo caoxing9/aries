@@ -72,6 +72,9 @@ pub enum Event {
     Settled(String),
     Usage(Value),
     Mode(String),
+    Model(String),
+    Thinking(String),
+    Title(String),
     /// The commands the CLI has where the agent runs.
     Commands(Value),
     /// An agent this one started, by its id: what is known of it now
@@ -121,6 +124,8 @@ pub struct Start {
     /// The service's own record of the conversation (its timeline's log):
     /// what was said is taken from it when the CLI has lost its own.
     pub record: Option<std::path::PathBuf>,
+    /// Extra instructions appended to the agent's system prompt (`appendSystemPrompt` in config).
+    pub append_system_prompt: Option<String>,
 }
 
 /// What was said in a conversation before its last message, from the
@@ -336,7 +341,7 @@ fn node_version(path: &std::path::Path) -> Vec<u64> {
         .unwrap_or_default()
 }
 
-fn executable(family: &str, settings: &Value) -> Option<PathBuf> {
+pub(crate) fn executable(family: &str, settings: &Value) -> Option<PathBuf> {
     let explicit = settings.pointer("/command/0").and_then(Value::as_str);
     if explicit.is_none() || explicit == Some(family) {
         return binary(family);
@@ -450,7 +455,7 @@ pub fn snapshot(config: &Value) -> Value {
                 (_, Some(family)) => json!(crate::models::list(family, settings)),
                 _ => json!([]),
             };
-            json!({"provider":provider,"label":settings["label"],
+            json!({"provider":provider,"family":family,"label":settings["label"],
                 "enabled":settings["enabled"].as_bool().unwrap_or(true),"models":models,
                 "defaultModeId":family.map(offered_mode),"modes":modes,
                 "status":if ready {"ready"} else {"unavailable"}})

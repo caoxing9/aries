@@ -24,4 +24,9 @@ describe('slashRows', () => {
     expect(rows.map((r) => r.id)).toEqual(['compact'])
     expect(rows[0].pick).toEqual({ kind: 'slash', insert: '/compact ' })
   })
+
+  it('keeps argument hints from ACP slash commands', () => {
+    const rows = slashRows([{ name: 'plan', description: 'Plan a task', hint: '<goal>', skill: false }], '')
+    expect(rows[0].argHint).toBe('<goal>')
+  })
 })
