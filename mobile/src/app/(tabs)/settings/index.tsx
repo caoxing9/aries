@@ -6,7 +6,7 @@ import * as Application from 'expo-application'
 import Constants from 'expo-constants'
 import * as Haptics from 'expo-haptics'
 import { Image } from 'expo-image'
-import { Stack } from 'expo-router'
+import { Stack, router } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/text'
@@ -55,6 +55,7 @@ export default function Settings() {
           <ComputerSection />
           <Text className="px-8 pb-1.5 text-xs font-medium text-muted-foreground uppercase">{t('Coding agents')}</Text>
           <AgentsCard />
+          <FeedbackSection />
           <AboutSection />
         </View>
       </ScrollView>
@@ -317,6 +318,19 @@ function ComputerSection() {
       <Row title={t('Forget this computer')} hint={t('Pair it again from its QR code')}>
         <RowButton label={t('Forget')} danger onPress={forget} />
       </Row>
+    </Section>
+  )
+}
+
+function FeedbackSection() {
+  return (
+    <Section title={t('Feedback')} footer={t("Bugs, ideas and questions go to Aries's developers")}>
+      <Row
+        title={t('Report an issue')}
+        icon={{ sf: 'exclamationmark.bubble', md: 'feedback' }}
+        chevron
+        onPress={() => router.push('/feedback')}
+      />
     </Section>
   )
 }
