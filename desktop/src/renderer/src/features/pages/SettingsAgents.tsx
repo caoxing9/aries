@@ -536,7 +536,10 @@ function ModelsSection({ provider: p }: { provider: Provider }) {
   const setOrder = (next: string[]) => updateSettings({ modelOrder: { ...s.modelOrder, [p.id]: next } })
   const setHidden = (ids: string[], hide: boolean) => {
     const now = new Set(hidden)
-    for (const id of ids) hide ? now.add(id) : now.delete(id)
+    for (const id of ids) {
+      if (hide) now.add(id)
+      else now.delete(id)
+    }
     updateSettings({ hiddenModels: { ...s.hiddenModels, [p.id]: [...now] } })
   }
   const toggleFav = (id: string) => {

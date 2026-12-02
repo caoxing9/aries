@@ -127,7 +127,7 @@ function encode(s: string): string {
 /** The text as a draft takes it: plain lines, no control characters but tabs, at most `MAX_PROMPT_CHARS`. */
 function clean(text: string): string {
   return [...text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')]
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is taken out
+    // oxlint-disable-next-line no-control-regex -- control characters are what is taken out
     .filter((c) => !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(c))
     .slice(0, MAX_PROMPT_CHARS)
     .join('')

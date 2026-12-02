@@ -166,7 +166,7 @@ export function branchChoices(refs: string[], remotes = ['origin', 'upstream']):
   const local = new Set(refs.filter((r) => !isRemote(r)))
   const out: string[] = []
   for (const r of refs) {
-    if (remotes.includes(r) || /\/HEAD$/.test(r)) continue
+    if (remotes.includes(r) || r.endsWith('/HEAD')) continue
     if (isRemote(r) && local.has(r.slice(r.indexOf('/') + 1))) continue
     if (!out.includes(r)) out.push(r)
   }

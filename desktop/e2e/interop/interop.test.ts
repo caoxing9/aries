@@ -248,7 +248,7 @@ describe('a phone (Rust) through this bridge', () => {
     const phone = interop('phone', link, 'relay', 'Away Phone')
     const lines = await phone.all()
     const came = events.find((e) => e.type === 'connected' && e.device === 'Away Phone')
-    expect((came?.connections as { device: string; relayed: boolean }[]).find((c) => c.device === 'Away Phone')?.relayed).toBe(true)
+    expect((came?.connections as { device: string; relayed: boolean }[] | undefined)?.find((c) => c.device === 'Away Phone')?.relayed).toBe(true)
     expect(lines.find((l) => l.event === 'projects')).toMatchObject({ payload: { projects: [{ projectRootPath: realProject }] } })
     expect(lines.at(-1)?.event).toBe('done')
   })

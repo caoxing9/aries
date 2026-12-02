@@ -91,7 +91,7 @@ try {
   check(true, 'File › New Workspace from the menu')
 
   // Clicking the notification brings the agent back.
-  await main(({}, id) => globalThis.ariesE2E.openFromNotification(id), asked.agentId)
+  await main((_electron, id) => globalThis.ariesE2E.openFromNotification(id), asked.agentId)
   const allow = page.getByRole('button', { name: /^Allow$/ }).first()
   await allow.waitFor({ timeout: 10_000 })
   check(true, 'the notification opens its agent')
@@ -104,7 +104,7 @@ try {
   })
   let finished
   for (let i = 0; i < 120 && !finished; i++) {
-    finished = (await notifications()).find((n) => /^Finished/.test(n.body ?? ''))
+    finished = (await notifications()).find((n) => (n.body ?? '').startsWith('Finished'))
     if (!finished) await page.waitForTimeout(500)
   }
   check(finished, `notified: "${finished?.title}" — ${finished?.body}`)

@@ -256,8 +256,8 @@ export function wordSpans(a: string, b: string): [Span[], Span[]] {
       table[i][j] = ta[i] === tb[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
     }
   }
-  const keptA = new Array<boolean>(n).fill(false)
-  const keptB = new Array<boolean>(m).fill(false)
+  const keptA = Array.from({ length: n }, () => false)
+  const keptB = Array.from({ length: m }, () => false)
   let i = 0
   let j = 0
   while (i < n && j < m) {

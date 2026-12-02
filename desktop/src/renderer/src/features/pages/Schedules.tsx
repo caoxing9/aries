@@ -593,7 +593,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
         // Only a schedule that starts an agent has a folder to change.
         if (!noFolder && path) msg.newAgentConfig = { cwd: path, isolation: !commanding && worktree ? 'worktree' : 'local' }
         // What it runs on, when that was picked again: the rest of how it was made stays.
-        if (repicking) msg.newAgentConfig = { ...((msg.newAgentConfig as Json) ?? {}), provider, model: choice.model ?? null, modeId: mode ?? null }
+        if (repicking) msg.newAgentConfig = { ...(msg.newAgentConfig as Json | undefined), provider, model: choice.model ?? null, modeId: mode ?? null }
         await client.request('schedule/update', msg)
         notify(t('Saved'))
       } else {
