@@ -34,6 +34,7 @@ const GROUPED = new Set([
   'files/[workspaceId]',
   'hosts',
   'agent-options',
+  'feedback',
 ])
 
 export default function RootLayout() {
@@ -93,6 +94,7 @@ export default function RootLayout() {
               name="hosts"
               options={{ ...sheet, headerShown: false, title: t('Computers'), sheetAllowedDetents: 'fitToContents' }}
             />
+            <Stack.Screen name="feedback" options={{ ...sheet, title: t('Report an issue') }} />
             <Stack.Screen
               name="background"
               options={{ ...sheet, title: t('Background work'), sheetAllowedDetents: [0.5, 1] }}
