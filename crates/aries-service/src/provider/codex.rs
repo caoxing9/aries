@@ -722,6 +722,7 @@ impl Codex {
             fork_from: None,
             fork_fallback_context: None,
             access_policy: super::AccessPolicy::Standard,
+            orchestration: super::OrchestrationContext::default(),
         };
         let process = spawn(settings, cwd, args, env)?;
         Ok(Codex {
@@ -1029,7 +1030,9 @@ impl Codex {
             (self.emit)(Event::Settled(id));
         }
         let outcome = std::mem::replace(&mut self.outcome, Outcome::Completed);
-        let planned = matches!(outcome, Outcome::Completed) && self.start.mode == "plan";
+        let planned = matches!(outcome, Outcome::Completed)
+            && self.start.mode == "plan"
+            && self.start.access_policy != super::AccessPolicy::ReadOnly;
         (self.emit)(Event::Idle(outcome));
         // The plan the turn wrote, offered to carry out, as Codex's
         // terminal offers it.
@@ -1090,6 +1093,9 @@ impl Codex {
                 "mode": if self.start.mode == "plan" { "plan" } else { "default" },
                 "settings": {"model":model,"reasoning_effort":self.start.thinking,"developer_instructions":self.start.append_system_prompt},
             });
+        }
+        if let Some(sandbox_policy) = turn_sandbox_policy(&self.start) {
+            params["sandboxPolicy"] = sandbox_policy;
         }
         self.request("turn/start", params, Sent::Turn)
             .await
@@ -1212,7 +1218,7 @@ impl Codex {
                     "" | "plan" => "auto".to_owned(),
                     before => before.to_owned(),
                 };
-                self.start.mode = mode.clone();
+                self.start.sync_mode(&mode);
                 (self.emit)(Event::Mode(mode));
                 self.close();
                 self.open().await?;
@@ -1264,7 +1270,7 @@ impl Codex {
                 if mode == "plan" && self.start.mode != "plan" {
                     self.before_plan = self.start.mode.clone();
                 }
-                self.start.mode = mode.clone();
+                self.start.sync_mode(&mode);
                 (self.emit)(Event::Mode(mode));
                 if self.busy {
                     self.restart = true;
@@ -1414,10 +1420,24 @@ impl Codex {
         } else {
             json!([])
         };
-        (self.emit)(Event::Asked(
-            json!({"id":id,"provider":"codex","name":name,"kind":kind,
-            "input":input,"detail":detail,"actions":actions}),
-        ));
+        let payload = json!({"id":id,"provider":"codex","name":name,"kind":kind,
+            "input":input,"detail":detail,"actions":actions});
+        if questions.is_none() {
+            match super::policy::evaluate_asked(&self.start, &payload, false) {
+                super::policy::Decision::Allow => {
+                    return self
+                        .send(json!({"id":request,"result":{"decision":"accept"}}))
+                        .await;
+                }
+                super::policy::Decision::Deny { .. } => {
+                    return self
+                        .send(json!({"id":request,"result":{"decision":"decline"}}))
+                        .await;
+                }
+                super::policy::Decision::Ask => {}
+            }
+        }
+        (self.emit)(Event::Asked(payload));
         self.asks.insert(
             id,
             Ask {
@@ -1660,17 +1680,32 @@ impl Codex {
 }
 
 /// Builds the shared `thread/start` / `thread/resume` / `thread/fork` parameter
-/// object from `Start`, translating `AccessPolicy::ReadOnly` into Codex's
-/// kernel-enforced read-only sandbox with `approvalPolicy = "never"`.
+/// object from `Start`, translating `AccessPolicy` into Codex's kernel-enforced
+/// sandbox & approval policy (`ReadOnly` -> `sandbox=read-only` + `approvalPolicy=never`;
+/// autonomous `IsolatedWorktree` -> `sandbox=workspace-write` + `approvalPolicy=never`).
 fn thread_base_params(start: &Start) -> Value {
     let mut params = json!({"cwd": start.cwd, "model": start.model});
     if let Some(extra) = &start.append_system_prompt {
         params["developerInstructions"] = json!(extra);
     }
-    if start.access_policy == super::AccessPolicy::ReadOnly {
-        params["approvalPolicy"] = json!("never");
-        params["sandbox"] = json!("read-only");
-        return params;
+    match &start.access_policy {
+        super::AccessPolicy::ReadOnly => {
+            params["approvalPolicy"] = json!("never");
+            params["sandbox"] = json!("read-only");
+            return params;
+        }
+        super::AccessPolicy::IsolatedWorktree {
+            autonomous: true, ..
+        } => {
+            params["approvalPolicy"] = json!("never");
+            params["sandbox"] = if start.mode == "full-access" {
+                json!("danger-full-access")
+            } else {
+                json!("workspace-write")
+            };
+            return params;
+        }
+        _ => {}
     }
     // The default mode is Codex's own settings, said by saying
     // nothing; the others say what they are.
@@ -1697,6 +1732,53 @@ fn thread_base_params(start: &Start) -> Value {
         _ => {}
     }
     params
+}
+
+/// Optional per-turn `sandboxPolicy` override passed in `turn/start` when an
+/// isolated worktree or extra writable directories require `writableRoots`
+/// (e.g. a worktree's `.git/worktrees/<id>` metadata dir so `git status/add/commit`
+/// stays inside the kernel sandbox without prompting).
+fn turn_sandbox_policy(start: &Start) -> Option<Value> {
+    if start.mode == "full-access" || matches!(start.access_policy, super::AccessPolicy::ReadOnly) {
+        return None;
+    }
+    let mut roots: Vec<String> = Vec::new();
+    let mut push_abs = |raw: &str| {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty()
+            && Path::new(trimmed).is_absolute()
+            && !roots.iter().any(|r| r == trimmed)
+        {
+            roots.push(trimmed.to_owned());
+        }
+    };
+    if let super::AccessPolicy::IsolatedWorktree {
+        worktree_dir,
+        git_dir,
+        autonomous: true,
+    } = &start.access_policy
+    {
+        push_abs(worktree_dir);
+        if let Some(gd) = git_dir.as_deref() {
+            push_abs(gd);
+        }
+        for extra in &start.additional_directories {
+            push_abs(extra);
+        }
+        return (!roots.is_empty())
+            .then(|| json!({"type": "workspaceWrite", "writableRoots": roots}));
+    }
+    if !start.additional_directories.is_empty()
+        && !matches!(start.mode.as_str(), "read-only" | "plan")
+    {
+        push_abs(&start.cwd);
+        for extra in &start.additional_directories {
+            push_abs(extra);
+        }
+        return (!roots.is_empty())
+            .then(|| json!({"type": "workspaceWrite", "writableRoots": roots}));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1868,13 +1950,34 @@ mod tests {
             fork_from: Some("thr_parent".into()),
             fork_fallback_context: None,
             access_policy: super::super::AccessPolicy::ReadOnly,
+            orchestration: super::super::OrchestrationContext::default(),
         };
         let ro_params = thread_base_params(&start);
         assert_eq!(ro_params["sandbox"], "read-only");
         assert_eq!(ro_params["approvalPolicy"], "never");
         assert_eq!(ro_params["developerInstructions"], "Stay concise.");
+        assert!(turn_sandbox_policy(&start).is_none());
+
+        // Autonomous isolated worktree runs kernel workspace-write sandbox with zero prompts
+        // and includes the worktree's `.git/worktrees/<id>` metadata dir in writableRoots.
+        start.mode = "auto".into();
+        start.access_policy = super::super::AccessPolicy::IsolatedWorktree {
+            worktree_dir: "/wt/1".into(),
+            git_dir: Some("/repo/.git/worktrees/1".into()),
+            autonomous: true,
+        };
+        let wt_params = thread_base_params(&start);
+        assert_eq!(wt_params["sandbox"], "workspace-write");
+        assert_eq!(wt_params["approvalPolicy"], "never");
+        let wt_sandbox = turn_sandbox_policy(&start).expect("turn sandbox policy");
+        assert_eq!(wt_sandbox["type"], "workspaceWrite");
+        assert_eq!(
+            wt_sandbox["writableRoots"],
+            json!(["/wt/1", "/repo/.git/worktrees/1"])
+        );
 
         // Ordinary interactive user selecting "read-only" mode still asks on request.
+        start.mode = "read-only".into();
         start.access_policy = super::super::AccessPolicy::Standard;
         let interactive_params = thread_base_params(&start);
         assert_eq!(interactive_params["sandbox"], "read-only");

@@ -75,20 +75,59 @@ fn truncate_chars(s: &str, max: usize) -> String {
     out
 }
 
-/// Host-level deterministic permission policy for orchestration:
-/// 1. Parent agents calling Aries's own `aries delegate` / `aries worker ...` CLI
-///    are auto-approved (guarded by `ARIES_AGENT_TOKEN`, depth/group caps, and
-///    permission ceilings) so orchestration doesn't spam Bash prompts.
-/// 2. Supervised read-only workers (`/btw`, `Review with…`, read-only `delegate`):
-///    - Auto-deny `ExitPlanMode` and any write/edit tool (hard read-only, zero popup)
-///    - Auto-allow structured read/search tools (native provider isolation handles
-///      shell/sandboxing: Claude strips write+Bash tools, Codex uses kernel
-///      `sandbox = "read-only"` + `approvalPolicy = "never"`, and ACP providers
-///      receive parent context + workspace snapshot instead of fragile bash regexes)
-/// 3. Supervised `worktree` workers:
-///    - Auto-allow structured read/search tools
-///    - Auto-allow file edits/writes strictly inside the isolated `worktreeDir`
-///      when the worker's permission rank allows edits (`rank >= 2`).
+/// Resolves the unified [`provider::AccessPolicy`] for `agent` from its
+/// persisted `lineage` and `currentModeId`.
+pub(crate) fn access_policy_for(config: &Value, agent: &Value) -> provider::AccessPolicy {
+    let Some(lineage) = agent.get("lineage").filter(|v| v.is_object()) else {
+        return provider::AccessPolicy::Standard;
+    };
+    let is_supervised = lineage["visibility"].as_str() == Some("supervised")
+        && lineage["role"].as_str() != Some("handoff")
+        && agent["parentAgentId"].as_str().is_some();
+    if !is_supervised {
+        return provider::AccessPolicy::Standard;
+    }
+    let isolation = lineage["isolation"].as_str().unwrap_or_default();
+    match isolation {
+        "shared-readonly" => provider::AccessPolicy::ReadOnly,
+        "worktree" => {
+            let Some(wt_dir) = lineage["worktreeDir"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| agent["cwd"].as_str().filter(|s| !s.is_empty()))
+            else {
+                return provider::AccessPolicy::Standard;
+            };
+            let git_dir = lineage["worktreeGitDir"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| provider::policy::resolve_worktree_git_dir(wt_dir));
+            let prov = agent["provider"].as_str().unwrap_or_default();
+            let fam = provider::family(prov, &config["providers"][prov]).unwrap_or(prov);
+            let mode = agent["currentModeId"].as_str().unwrap_or_default();
+            let autonomous = provider::mode_rank(fam, mode) >= 2;
+            provider::AccessPolicy::IsolatedWorktree {
+                worktree_dir: wt_dir.to_owned(),
+                git_dir,
+                autonomous,
+            }
+        }
+        "shared-rw" => {
+            let Some(ws_dir) = agent["cwd"].as_str().filter(|s| !s.is_empty()) else {
+                return provider::AccessPolicy::Standard;
+            };
+            provider::AccessPolicy::SharedWorkspace {
+                workspace_dir: ws_dir.to_owned(),
+            }
+        }
+        _ => provider::AccessPolicy::Standard,
+    }
+}
+
+/// Host-level safety-net permission policy evaluator delegating directly to the
+/// unified [`provider::policy`] engine (all 5 provider adapters evaluate the
+/// exact same policy at the source before emitting `Event::Asked`).
 pub(crate) fn auto_answer_permission(
     host: &Host,
     agent_id: &str,
@@ -103,227 +142,43 @@ fn auto_answer_permission_in(
     agent_id: &str,
     request: &Value,
 ) -> Option<Value> {
-    let kind = request["kind"].as_str().unwrap_or_default();
-    if kind == "question" {
-        return None;
-    }
     let agent = state.agents.get(agent_id)?;
-    let name = request["name"].as_str().unwrap_or_default();
-    let detail = &request["detail"];
-    let detail_type = detail["type"].as_str().unwrap_or_default();
-    let shell_cmd = detail["command"]
-        .as_str()
-        .or_else(|| request.pointer("/input/command").and_then(Value::as_str))
-        .or_else(|| request.pointer("/input/CommandLine").and_then(Value::as_str));
-
-    // Rule A: allow standalone `aries delegate` / `aries worker` invocations for eligible agents.
-    if (detail_type == "shell" || matches!(name, "Bash" | "shell" | "run_command"))
-        && shell_cmd.is_some_and(is_safe_aries_orch_cli)
-        && can_orchestrate(state, agent_id)
-    {
-        return Some(json!({"behavior": "allow", "selectedActionId": "allow"}));
-    }
-
-    // Rule B applies only to supervised orchestration workers (`/btw`, reviewers, delegated workers).
-    let lineage = agent.get("lineage").filter(|v| v.is_object())?;
-    let is_supervised = lineage["visibility"].as_str() == Some("supervised")
-        && lineage["role"].as_str() != Some("handoff")
-        && agent["parentAgentId"].as_str().is_some();
-    if !is_supervised {
-        return None;
-    }
-
-    let isolation = lineage["isolation"].as_str().unwrap_or_default();
-    if isolation == "shared-readonly" {
-        if kind == "plan" || name == "ExitPlanMode" {
-            return Some(json!({
-                "behavior": "deny",
-                "selectedActionId": "deny",
-                "message": "Read-only side/review session: reply directly with your findings in text instead of calling ExitPlanMode."
-            }));
-        }
-        if is_write_tool(name, detail_type) {
-            return Some(json!({
-                "behavior": "deny",
-                "selectedActionId": "deny",
-                "message": "Read-only worker: file modifications are not permitted. Inspect and reply without editing files."
-            }));
-        }
-        if is_read_tool(name, detail_type) {
-            return Some(json!({"behavior": "allow", "selectedActionId": "allow"}));
-        }
-        return None;
-    }
-
-    if isolation == "worktree" {
-        if is_read_tool(name, detail_type) {
-            return Some(json!({"behavior": "allow", "selectedActionId": "allow"}));
-        }
-        if is_write_tool(name, detail_type) {
-            let wt_dir = lineage["worktreeDir"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .or_else(|| agent["cwd"].as_str().filter(|s| !s.is_empty()))?;
-            let config = crate::config::read(home).unwrap_or(Value::Null);
-            let prov = agent["provider"].as_str().unwrap_or_default();
-            let fam = provider::family(prov, &config["providers"][prov]).unwrap_or(prov);
-            let rank = provider::mode_rank(fam, agent["currentModeId"].as_str().unwrap_or_default());
-            if rank >= 2 {
-                let target_path = detail["filePath"]
-                    .as_str()
-                    .or_else(|| request.pointer("/input/file_path").and_then(Value::as_str))
-                    .or_else(|| request.pointer("/input/Path").and_then(Value::as_str))
-                    .or_else(|| request.pointer("/input/TargetFile").and_then(Value::as_str))
-                    .or_else(|| request.pointer("/input/notebook_path").and_then(Value::as_str));
-                let allowed_path = match target_path {
-                    Some(p) => path_within_dir(p, wt_dir),
-                    // Codex `apply_patch` does not include individual paths in requestApproval;
-                    // its sandbox is already pinned to `worktreeDir`.
-                    None => name == "apply_patch",
-                };
-                if allowed_path {
-                    return Some(json!({"behavior": "allow", "selectedActionId": "allow"}));
-                }
-            }
-        }
-    }
-
-    None
-}
-
-fn is_read_tool(name: &str, detail_type: &str) -> bool {
-    matches!(detail_type, "read" | "search" | "think")
-        || matches!(
-            name,
-            "Read"
-                | "Grep"
-                | "Glob"
-                | "LS"
-                | "ViewFile"
-                | "read_file"
-                | "view_file"
-                | "view_file_outline"
-                | "view_code_item"
-                | "list_dir"
-                | "grep_search"
-                | "find_by_name"
-        )
-}
-
-fn is_write_tool(name: &str, detail_type: &str) -> bool {
-    matches!(detail_type, "edit" | "write")
-        || matches!(
-            name,
-            "Edit"
-                | "Write"
-                | "MultiEdit"
-                | "NotebookEdit"
-                | "apply_patch"
-                | "write_file"
-                | "edit_file"
-                | "write_to_file"
-                | "replace_file_content"
-                | "multi_replace_file_content"
-        )
-}
-
-fn path_within_dir(path: &str, dir: &str) -> bool {
-    let p = Path::new(path);
-    let base = Path::new(dir);
-    if p.components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return false;
-    }
-    if p.is_absolute() {
-        p.starts_with(base)
-    } else {
-        !path.trim().is_empty()
-    }
-}
-
-/// Strictly verifies a standalone `aries delegate` or `aries worker` command
-/// (optionally using a single-quoted heredoc `<<'EOF' ... EOF` and `>/dev/null`).
-fn is_safe_aries_orch_cli(cmd: &str) -> bool {
-    let trimmed = cmd.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let mut lines = trimmed.lines();
-    let header = lines.next().unwrap_or_default().trim();
-    let remaining: Vec<&str> = lines.collect();
-
-    // Check optional single-quoted heredoc (`<<'DELIM'`).
-    let header_clean = if !remaining.is_empty() {
-        let Some(pos) = header.find("<<'") else {
-            return false;
-        };
-        let after = &header[pos + 3..];
-        let Some(end_q) = after.find('\'') else {
-            return false;
-        };
-        let delim = &after[..end_q];
-        if delim.is_empty() || !delim.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return false;
-        }
-        let trailing = after[end_q + 1..].trim();
-        if !trailing.is_empty() && !is_safe_devnull_redirect(trailing) {
-            return false;
-        }
-        // Final line must be the ONLY closing delimiter (prevents commands injected after an earlier EOF).
-        if remaining.last().map(|l| l.trim()) != Some(delim)
-            || remaining[..remaining.len() - 1]
-                .iter()
-                .any(|l| l.trim() == delim)
-        {
-            return false;
-        }
-        header[..pos].trim()
-    } else {
-        header
+    let config = crate::config::read(home).unwrap_or(Value::Null);
+    let prov = agent["provider"].as_str().unwrap_or_default();
+    let family = provider::family(prov, &config["providers"][prov]).unwrap_or("claude");
+    let mode = agent["currentModeId"].as_str().unwrap_or_default().to_owned();
+    let cwd = agent["cwd"].as_str().unwrap_or_default().to_owned();
+    let additional_directories = agent["additionalDirectories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let start = provider::Start {
+        family,
+        cwd,
+        settings: Value::Null,
+        session: None,
+        model: None,
+        thinking: None,
+        mode,
+        cost: 0.0,
+        env: Vec::new(),
+        plugins: Vec::new(),
+        record: None,
+        append_system_prompt: None,
+        additional_directories,
+        features: Value::Null,
+        fork_from: None,
+        fork_fallback_context: None,
+        access_policy: access_policy_for(&config, agent),
+        orchestration: provider::OrchestrationContext {
+            can_orchestrate: can_orchestrate(state, agent_id),
+            aries_home: Some(home.to_path_buf()),
+        },
     };
-
-    // Strip benign trailing `>/dev/null` / `2>&1` redirects from the command line.
-    let stripped = strip_devnull_redirects(header_clean);
-    if stripped.contains(';')
-        || stripped.contains("&&")
-        || stripped.contains("||")
-        || stripped.contains('|')
-        || stripped.contains('`')
-        || stripped.contains("$(")
-        || stripped.contains('>')
-        || stripped.contains('<')
-    {
-        return false;
-    }
-    let tokens: Vec<&str> = stripped.split_whitespace().collect();
-    matches!(
-        tokens.as_slice(),
-        ["aries" | "aries-service", "delegate", ..]
-            | [
-                "aries" | "aries-service",
-                "worker",
-                "status" | "list" | "read" | "send" | "cancel",
-                ..
-            ]
-    )
-}
-
-fn is_safe_devnull_redirect(s: &str) -> bool {
-    s.split_whitespace()
-        .all(|t| matches!(t, ">/dev/null" | "2>/dev/null" | "2>&1" | "&>/dev/null"))
-}
-
-fn strip_devnull_redirects(s: &str) -> String {
-    let mut parts: Vec<&str> = s.split_whitespace().collect();
-    while let Some(&last) = parts.last() {
-        if is_safe_devnull_redirect(last) {
-            parts.pop();
-        } else {
-            break;
-        }
-    }
-    parts.join(" ")
+    let is_acp = matches!(family, "antigravity" | "grok" | "gemini");
+    provider::policy::evaluate_asked(&start, request, is_acp).to_response()
 }
 
 /// Ensures the on-demand orchestration skill file exists under `<home>/skills/aries-orchestration/SKILL.md`.
@@ -1548,12 +1403,26 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     .ok()
                     .and_then(|(_, _, m)| m)
             });
-            let target_mode = provider::mode(
-                target_family,
-                requested_mode
-                    .as_deref()
-                    .or(Some(provider::offered_mode(target_family))),
-            );
+            let source_rank = host
+                .state
+                .agents
+                .get(&agent_id)
+                .map(|src| {
+                    let src_prov = src["provider"].as_str().unwrap_or("claude");
+                    let src_fam =
+                        provider::family(src_prov, &config["providers"][src_prov]).unwrap_or("claude");
+                    let src_mode = src["currentModeId"].as_str().unwrap_or("default");
+                    provider::mode_rank(src_fam, src_mode)
+                })
+                .unwrap_or(1);
+            let target_mode = match requested_mode.as_deref() {
+                Some(wanted) => provider::mode(target_family, Some(wanted)),
+                None => provider::inherit_handoff_mode(
+                    target_family,
+                    source_rank,
+                    handoff_mode == "new_conversation",
+                ),
+            };
 
             if handoff_mode == "new_conversation" {
                 let source = host
@@ -1961,6 +1830,31 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     .to_owned();
                 let child_mode = if isolation == "shared-readonly" {
                     provider::read_only_mode(target_family).to_owned()
+                } else if isolation == "worktree" {
+                    if from_token.is_some() {
+                        let ceiling = if parent_rank >= 1 {
+                            parent_rank.max(2)
+                        } else {
+                            0
+                        };
+                        match requested_mode.as_deref() {
+                            Some(wanted) => provider::cap_mode(target_family, Some(wanted), ceiling),
+                            None => provider::worktree_mode_for_parent(
+                                target_family,
+                                parent_rank,
+                                false,
+                            ),
+                        }
+                    } else {
+                        match requested_mode.as_deref() {
+                            Some(wanted) => provider::mode(target_family, Some(wanted)),
+                            None => provider::worktree_mode_for_parent(
+                                target_family,
+                                parent_rank,
+                                true,
+                            ),
+                        }
+                    }
                 } else if from_token.is_some() {
                     match requested_mode.as_deref() {
                         Some(wanted) => provider::cap_mode(target_family, Some(wanted), parent_rank),
@@ -1969,14 +1863,11 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 } else {
                     match requested_mode.as_deref() {
                         Some(wanted) => provider::mode(target_family, Some(wanted)),
-                        None => {
-                            let target_rank = if isolation == "worktree" {
-                                parent_rank.max(2)
-                            } else {
-                                parent_rank.max(1)
-                            };
-                            provider::mode_for_rank(target_family, target_rank)
-                        }
+                        None => provider::worktree_mode_for_parent(
+                            target_family,
+                            parent_rank,
+                            true,
+                        ),
                     }
                 };
 
@@ -1986,11 +1877,22 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 let title = label
                     .clone()
                     .unwrap_or_else(|| truncate_chars(&prompt, 64));
+                let inherited_feature_values = if target_provider == parent_provider {
+                    host.state
+                        .agents
+                        .get(&parent_id)
+                        .and_then(|p| p.get("featureValues"))
+                        .filter(|v| v.is_object())
+                        .cloned()
+                        .unwrap_or_else(|| json!({}))
+                } else {
+                    json!({})
+                };
                 let features = host::provider_features(
                     &host.home,
                     &target_provider,
                     Some(&child_cwd),
-                    &json!({}),
+                    &inherited_feature_values,
                 );
                 let mut lineage = json!({
                     "parentAgentId": parent_id,
@@ -2005,6 +1907,9 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 });
                 if let Some(wt) = &worktree {
                     lineage["worktreeDir"] = wt["path"].clone();
+                    if !wt["gitDir"].is_null() {
+                        lineage["worktreeGitDir"] = wt["gitDir"].clone();
+                    }
                     lineage["worktreeBranch"] = wt["branch"].clone();
                     lineage["baseSha"] = wt["baseSha"].clone();
                     lineage["repoRoot"] = wt["repoRoot"].clone();
@@ -2083,6 +1988,12 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     "updatedAt": created,
                     "lineage": lineage,
                 });
+                if inherited_feature_values
+                    .as_object()
+                    .is_some_and(|map| !map.is_empty())
+                {
+                    child["featureValues"] = inherited_feature_values;
+                }
                 if !features.is_empty() {
                     child["features"] = Value::Array(features);
                 }
@@ -2812,6 +2723,7 @@ mod tests {
 
     #[test]
     fn aries_cli_classifier_allows_safe_orchestration_and_rejects_injections() {
+        use crate::provider::policy::is_safe_aries_orch_cli;
         // Safe `aries delegate` / `aries worker` CLI calls
         assert!(is_safe_aries_orch_cli(
             "aries delegate --to codex --group g1 --label tests \"Write tests\" >/dev/null"
@@ -2861,6 +2773,24 @@ mod tests {
         assert_eq!(provider::mode_for_rank("codex", 2), "auto");
         assert_eq!(provider::mode_for_rank("codex", 0), "read-only");
         assert_eq!(provider::mode_for_rank("claude", 0), "plan");
+
+        // Worktree delegation from Antigravity/Gemini `default` (rank 1) must NOT collapse
+        // Codex to `read-only` or leave Claude/ACP at rank 1 without worktree edit autonomy.
+        assert_eq!(provider::worktree_mode_for_parent("codex", 1, false), "auto");
+        assert_eq!(provider::worktree_mode_for_parent("claude", 1, false), "acceptEdits");
+        assert_eq!(provider::worktree_mode_for_parent("antigravity", 1, false), "acceptEdits");
+        assert_eq!(provider::worktree_mode_for_parent("grok", 1, false), "acceptEdits");
+        assert_eq!(provider::worktree_mode_for_parent("gemini", 1, false), "autoEdit");
+        assert_eq!(provider::worktree_mode_for_parent("codex", 0, false), "read-only");
+        assert_eq!(provider::worktree_mode_for_parent("codex", 0, true), "auto");
+
+        // Handoff preserves permission tier >= 2 across providers instead of dropping to default.
+        assert_eq!(provider::inherit_handoff_mode("antigravity", 3, false), "auto");
+        assert_eq!(provider::inherit_handoff_mode("gemini", 3, false), "autoEdit");
+        assert_eq!(provider::inherit_handoff_mode("antigravity", 2, false), "acceptEdits");
+        assert_eq!(provider::inherit_handoff_mode("codex", 4, false), "full-access");
+        assert_eq!(provider::inherit_handoff_mode("claude", 0, true), "auto");
+        assert_eq!(provider::inherit_handoff_mode("claude", 0, false), "plan");
     }
 
     #[test]
@@ -2907,9 +2837,9 @@ mod tests {
             "allow"
         );
 
-        // /btw side chat: structured read tools auto-allow; write & ExitPlanMode auto-deny;
-        // shell commands are NOT regex-guessed at the host layer (handled natively per provider
-        // or confirmed once by the user); `question` still asks.
+        // /btw side chat (zero-popup hard read-only contract across all providers):
+        // structured reads & strictly read-only inspection shell auto-allow; writes,
+        // ExitPlanMode, and mutating/unverified shell auto-deny (NEVER pop up); `question` still asks.
         assert_eq!(
             auto_answer_permission_in(
                 dir.path(),
@@ -2920,14 +2850,25 @@ mod tests {
             .unwrap()["behavior"],
             "allow"
         );
-        assert!(
+        assert_eq!(
             auto_answer_permission_in(
                 dir.path(),
                 &state,
                 "side",
-                &json!({"kind":"tool","name":"shell","detail":{"type":"shell","command":"git log -n 5 && git stash list"}})
+                &json!({"kind":"tool","name":"shell","detail":{"type":"shell","command":"git log -n 5"}})
             )
-            .is_none()
+            .unwrap()["behavior"],
+            "allow"
+        );
+        assert_eq!(
+            auto_answer_permission_in(
+                dir.path(),
+                &state,
+                "side",
+                &json!({"kind":"tool","name":"shell","detail":{"type":"shell","command":"git log -n 5 && git stash drop"}})
+            )
+            .unwrap()["behavior"],
+            "deny"
         );
         assert_eq!(
             auto_answer_permission_in(
@@ -2959,7 +2900,8 @@ mod tests {
             .is_none()
         );
 
-        // Worktree worker: edits inside worktreeDir auto-allow; edits outside worktreeDir still ask.
+        // Worktree worker: edits & safe dev/test commands inside worktreeDir auto-allow;
+        // edits outside worktreeDir or risky commands (`git push`) still ask.
         assert_eq!(
             auto_answer_permission_in(
                 dir.path(),
@@ -2970,12 +2912,31 @@ mod tests {
             .unwrap()["behavior"],
             "allow"
         );
+        assert_eq!(
+            auto_answer_permission_in(
+                dir.path(),
+                &state,
+                "wt",
+                &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"cargo test --workspace","cwd":"/wt/1"}})
+            )
+            .unwrap()["behavior"],
+            "allow"
+        );
         assert!(
             auto_answer_permission_in(
                 dir.path(),
                 &state,
                 "wt",
                 &json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":"/repo/outside.ts"}})
+            )
+            .is_none()
+        );
+        assert!(
+            auto_answer_permission_in(
+                dir.path(),
+                &state,
+                "wt",
+                &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"git push origin main","cwd":"/wt/1"}})
             )
             .is_none()
         );

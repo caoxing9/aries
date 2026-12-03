@@ -1398,14 +1398,10 @@ fn session(
         .is_none()
         .then(|| field("forkFallbackContext"))
         .flatten();
-    let access_policy = if agent
-        .pointer("/lineage/isolation")
-        .and_then(Value::as_str)
-        == Some("shared-readonly")
-    {
-        provider::AccessPolicy::ReadOnly
-    } else {
-        provider::AccessPolicy::Standard
+    let access_policy = crate::orchestration::access_policy_for(&config, agent);
+    let orchestration = provider::OrchestrationContext {
+        can_orchestrate: crate::orchestration::can_orchestrate(&host.state, agent_id),
+        aries_home: Some(host.home.clone()),
     };
     let start = provider::Start {
         family,
@@ -1432,6 +1428,7 @@ fn session(
         fork_from,
         fork_fallback_context,
         access_policy,
+        orchestration,
     };
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let commands = provider::start(
@@ -2673,6 +2670,17 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
                 "set_agent_mode_request" => {
                     let mode = text(request, "modeId")?;
+                    if agent
+                        .pointer("/lineage/isolation")
+                        .and_then(Value::as_str)
+                        == Some("shared-readonly")
+                        && agent
+                            .pointer("/lineage/visibility")
+                            .and_then(Value::as_str)
+                            == Some("supervised")
+                    {
+                        return Err("Read-only workers cannot change permission mode".into());
+                    }
                     if !agent["availableModes"]
                         .as_array()
                         .is_some_and(|modes| modes.iter().any(|known| known["id"] == mode))

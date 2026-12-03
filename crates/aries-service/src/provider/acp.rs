@@ -1113,7 +1113,7 @@ impl Acp {
                     .await
             }
             Command::Mode(mode) => {
-                self.start.mode = mode.clone();
+                self.start.sync_mode(&mode);
                 (self.emit)(Event::Mode(mode.clone()));
                 if self.process.is_some() && self.start.family == "grok" {
                     self.send(grok::permissions_changed(&self.grok_client, &mode))
@@ -1214,6 +1214,14 @@ impl Acp {
         if self.start.family == "grok"
             && matches!(method, "_x.ai/exit_plan_mode" | "x.ai/exit_plan_mode")
         {
+            if self.start.access_policy == super::AccessPolicy::ReadOnly {
+                return self
+                    .send(json!({"jsonrpc":"2.0","id":request,"result":{
+                        "outcome":"cancelled",
+                        "feedback":"Read-only side/review session: reply directly with your findings in text instead of calling ExitPlanMode."
+                    }}))
+                    .await;
+            }
             let plan = grok::plan_text(params["planContent"].as_str().unwrap_or_default());
             let asked = crate::state::id();
             (self.emit)(Event::Asked(
@@ -1243,27 +1251,49 @@ impl Acp {
                 }
             }
         }
-        // What the mode lets through is let through here, unasked.
-        if self.start.family == "grok"
-            && super::antigravity::answered(&self.start.mode, &known, &self.start.cwd, &[])
-            && let Some(option) = params["options"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|option| option["kind"] == "allow_once")
-                .and_then(|option| option["optionId"].as_str())
-        {
-            return self
-                .send(json!({"jsonrpc":"2.0","id":request,
-                    "result":{"outcome":{"outcome":"selected","optionId":option}}}))
-                .await;
-        }
+        // Normalize Grok tool metadata (e.g., `glob`/`list_dir` -> `kind: "search"`)
+        // BEFORE running the unified permission policy so searches aren't misclassified.
         let known = if self.start.family == "grok" {
             grok::tidy(&known)
         } else {
             known
         };
         let shown = row(id, &known);
+        match super::policy::evaluate_acp(&self.start, &known, &shown, false) {
+            super::policy::Decision::Allow => {
+                let pick = ["allow_once", "allow_always"].iter().find_map(|kind| {
+                    params["options"]
+                        .as_array()?
+                        .iter()
+                        .find(|option| option["kind"] == *kind)?["optionId"]
+                        .as_str()
+                });
+                let outcome = match pick {
+                    Some(option) => json!({"outcome":"selected","optionId":option}),
+                    None => json!({"outcome":"cancelled"}),
+                };
+                return self
+                    .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
+                    .await;
+            }
+            super::policy::Decision::Deny { .. } => {
+                let pick = ["reject_once", "reject_always"].iter().find_map(|kind| {
+                    params["options"]
+                        .as_array()?
+                        .iter()
+                        .find(|option| option["kind"] == *kind)?["optionId"]
+                        .as_str()
+                });
+                let outcome = match pick {
+                    Some(option) => json!({"outcome":"selected","optionId":option}),
+                    None => json!({"outcome":"cancelled"}),
+                };
+                return self
+                    .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
+                    .await;
+            }
+            super::policy::Decision::Ask => {}
+        }
         let input = &known["rawInput"];
         let asked = crate::state::id();
         let always = params["options"]
@@ -1392,6 +1422,9 @@ impl Acp {
                     return;
                 };
                 self.grok_mode = mode.to_owned();
+                if self.start.access_policy == super::AccessPolicy::ReadOnly {
+                    return;
+                }
                 // Out of planning once its plan is carried out; into it
                 // as Grok Build goes there itself.
                 let shown = match (mode, self.start.mode.as_str()) {
@@ -1400,13 +1433,16 @@ impl Acp {
                     _ => None,
                 };
                 if let Some(shown) = shown {
-                    self.start.mode = shown.to_owned();
+                    self.start.sync_mode(shown);
                     (self.emit)(Event::Mode(shown.to_owned()));
                 }
             }
             Some("current_mode_update") => {
+                if self.start.access_policy == super::AccessPolicy::ReadOnly {
+                    return;
+                }
                 if let Some(mode) = update["currentModeId"].as_str() {
-                    self.start.mode = mode.to_owned();
+                    self.start.sync_mode(mode);
                     (self.emit)(Event::Mode(mode.to_owned()));
                 }
             }

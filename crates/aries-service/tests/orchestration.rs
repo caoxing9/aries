@@ -839,3 +839,493 @@ async fn side_chat_uses_native_fork_and_readonly_isolation_with_portable_fallbac
         .unwrap();
     assert_eq!(claude_side_rec["lineage"]["contextMode"], "fork");
 }
+
+/// Waits for `agent_id`'s turn to finish, panicking immediately if ANY
+/// `permission_requested` event is surfaced for `agent_id` during the turn.
+async fn wait_turn_done_zero_popups(socket: &mut Socket, agent_id: &str) {
+    loop {
+        let frame = read(socket).await;
+        if frame.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
+            && frame.pointer("/message/payload/agentId").and_then(Value::as_str) == Some(agent_id)
+        {
+            match frame
+                .pointer("/message/payload/event/type")
+                .and_then(Value::as_str)
+            {
+                Some("permission_requested") => {
+                    panic!("unexpected permission popup for {agent_id}: {frame}");
+                }
+                Some("turn_completed") => return,
+                Some("turn_failed") => panic!("turn failed unexpectedly: {frame}"),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn unified_permission_policy_eliminates_popups_across_all_providers() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    let repo_dir = repo.path().canonicalize().unwrap();
+    init_git_repo(&repo_dir);
+
+    let agy_log = svc.0.path().join("agy.log");
+    let grok_log = svc.0.path().join("grok.log");
+    let gemini_log = svc.0.path().join("gemini.log");
+    let claude_log = svc.0.path().join("claude_perm.log");
+    let codex_log = svc.0.path().join("codex_perm.log");
+
+    // 1. Mock Antigravity CLI (`agy`):
+    //    - On `READONLY_PROBE`: requests read, safe git log, Edit, and destructive rm -rf
+    //    - On `DELEGATE_FROM_AGY`: spawns a Codex worktree worker via `aries-service delegate`
+    install(
+        svc.0.path(),
+        "agy",
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.5.22"; exit 0; fi
+LOG="{log}"
+say() {{ printf '%s\n' "$1"; }}
+prompt_id=""
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"protocolVersion\":1,\"agentInfo\":{{\"name\":\"agy\",\"version\":\"1.5.22\"}},\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}" ;;
+    *'"method":"authenticate"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}" ;;
+    *'"method":"session/new"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"agy-s1\",\"modes\":{{\"currentModeId\":\"default\",\"availableModes\":[{{\"id\":\"default\"}},{{\"id\":\"plan\"}}]}}}}}}" ;;
+    *'"method":"session/set_mode"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}" ;;
+    *'"method":"session/prompt"'*)
+      prompt_id="$id"
+      if printf '%s' "$line" | grep -q "READONLY_PROBE"; then
+        say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"agy-s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read_file","kind":"read","status":"pending","rawInput":{{"path":"hello.txt"}}}}}}}}'
+        say '{{"jsonrpc":"2.0","id":101,"method":"session/request_permission","params":{{"sessionId":"agy-s1","toolCall":{{"toolCallId":"t1"}},"options":[{{"optionId":"allow","kind":"allow_once"}},{{"optionId":"reject","kind":"reject_once"}}]}}}}'
+      elif printf '%s' "$line" | grep -q "DELEGATE_FROM_AGY"; then
+        aries delegate --to codex --label agy-to-codex "Edit in worktree" >> "$LOG" 2>&1
+        say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"agy-s1","update":{{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{{"type":"text","text":"Delegated from Antigravity."}}}}}}}}'
+        say "{{\"jsonrpc\":\"2.0\",\"id\":$prompt_id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+      else
+        say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"agy-s1","update":{{"sessionUpdate":"agent_message_chunk","messageId":"m0","content":{{"type":"text","text":"Antigravity ready."}}}}}}}}'
+        say "{{\"jsonrpc\":\"2.0\",\"id\":$prompt_id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+      fi ;;
+    *'"id":101'*'"result"'*)
+      printf 'agy-read=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"agy-s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t2","title":"git log","kind":"execute","status":"pending","rawInput":{{"CommandLine":"git log -n 5"}}}}}}}}'
+      say '{{"jsonrpc":"2.0","id":102,"method":"session/request_permission","params":{{"sessionId":"agy-s1","toolCall":{{"toolCallId":"t2"}},"options":[{{"optionId":"allow","kind":"allow_once"}},{{"optionId":"reject","kind":"reject_once"}}]}}}}' ;;
+    *'"id":102'*'"result"'*)
+      printf 'agy-gitlog=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"agy-s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t3","title":"edit_file","kind":"edit","status":"pending","rawInput":{{"Path":"hello.txt"}}}}}}}}'
+      say '{{"jsonrpc":"2.0","id":103,"method":"session/request_permission","params":{{"sessionId":"agy-s1","toolCall":{{"toolCallId":"t3"}},"options":[{{"optionId":"allow","kind":"allow_once"}},{{"optionId":"reject","kind":"reject_once"}}]}}}}' ;;
+    *'"id":103'*'"result"'*)
+      printf 'agy-edit=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"agy-s1","update":{{"sessionUpdate":"tool_call","toolCallId":"t4","title":"rm","kind":"execute","status":"pending","rawInput":{{"CommandLine":"rm -rf src"}}}}}}}}'
+      say '{{"jsonrpc":"2.0","id":104,"method":"session/request_permission","params":{{"sessionId":"agy-s1","toolCall":{{"toolCallId":"t4"}},"options":[{{"optionId":"allow","kind":"allow_once"}},{{"optionId":"reject","kind":"reject_once"}}]}}}}' ;;
+    *'"id":104'*'"result"'*)
+      printf 'agy-rm=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"agy-s1","update":{{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{{"type":"text","text":"Antigravity readonly done."}}}}}}}}'
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$prompt_id,\"result\":{{\"stopReason\":\"end_turn\"}}}}" ;;
+  esac
+done
+"#,
+            log = agy_log.display()
+        ),
+    );
+
+    // 2. Mock Grok Build CLI (`grok`):
+    //    Tests `glob` (`kind: "other"`, tidied to `search`), `_x.ai/exit_plan_mode`, and mutating shell in ReadOnly.
+    install(
+        svc.0.path(),
+        "grok",
+        &format!(
+            r##"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "grok 2.1.0"; exit 0; fi
+LOG="{log}"
+say() {{ printf '%s\n' "$1"; }}
+prompt_id=""
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{}}}}}}" ;;
+    *'"method":"session/new"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"grok-s1\",\"modes\":{{\"currentModeId\":\"default\",\"availableModes\":[{{\"id\":\"default\"}},{{\"id\":\"plan\"}}]}}}}}}" ;;
+    *'"method":"session/set_mode"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}" ;;
+    *'"method":"session/prompt"'*)
+      prompt_id="$id"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"grok-s1","update":{{"sessionUpdate":"tool_call","toolCallId":"g1","title":"glob","kind":"other","status":"pending","_meta":{{"x.ai/tool":{{"name":"glob"}}}},"rawInput":{{"glob_pattern":"*.rs"}}}}}}}}'
+      say '{{"jsonrpc":"2.0","id":201,"method":"session/request_permission","params":{{"sessionId":"grok-s1","toolCall":{{"toolCallId":"g1"}},"options":[{{"optionId":"allow","kind":"allow_once"}},{{"optionId":"reject","kind":"reject_once"}}]}}}}' ;;
+    *'"id":201'*'"result"'*)
+      printf 'grok-glob=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","id":202,"method":"_x.ai/exit_plan_mode","params":{{"planContent":"# Plan"}}}}' ;;
+    *'"id":202'*'"result"'*)
+      printf 'grok-exitplan=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"grok-s1","update":{{"sessionUpdate":"tool_call","toolCallId":"g2","title":"shell","kind":"execute","status":"pending","rawInput":{{"command":"rm -rf ."}}}}}}}}'
+      say '{{"jsonrpc":"2.0","id":203,"method":"session/request_permission","params":{{"sessionId":"grok-s1","toolCall":{{"toolCallId":"g2"}},"options":[{{"optionId":"allow","kind":"allow_once"}},{{"optionId":"reject","kind":"reject_once"}}]}}}}' ;;
+    *'"id":203'*'"result"'*)
+      printf 'grok-rm=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"grok-s1","update":{{"sessionUpdate":"agent_message_chunk","messageId":"gm1","content":{{"type":"text","text":"Grok review done."}}}}}}}}'
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$prompt_id,\"result\":{{\"stopReason\":\"end_turn\"}}}}" ;;
+  esac
+done
+"##,
+            log = grok_log.display()
+        ),
+    );
+
+    // 3. Mock Gemini CLI (`gemini`):
+    //    Tests ReadOnly policy enforcement on Gemini ACP (`read` -> allow, `edit` -> reject, zero popups).
+    install(
+        svc.0.path(),
+        "gemini",
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "0.24.0"; exit 0; fi
+LOG="{log}"
+say() {{ printf '%s\n' "$1"; }}
+prompt_id=""
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"protocolVersion\":1,\"authMethods\":[],\"agentCapabilities\":{{}}}}}}" ;;
+    *'"method":"session/new"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"gem-s1\",\"modes\":{{\"currentModeId\":\"default\",\"availableModes\":[{{\"id\":\"default\"}},{{\"id\":\"plan\"}},{{\"id\":\"autoEdit\"}},{{\"id\":\"yolo\"}}]}}}}}}" ;;
+    *'"method":"session/set_mode"'*)
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}" ;;
+    *'"method":"session/prompt"'*)
+      prompt_id="$id"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"gem-s1","update":{{"sessionUpdate":"tool_call","toolCallId":"gm1","title":"read_file","kind":"read","status":"pending","rawInput":{{"path":"hello.txt"}}}}}}}}'
+      say '{{"jsonrpc":"2.0","id":301,"method":"session/request_permission","params":{{"sessionId":"gem-s1","toolCall":{{"toolCallId":"gm1"}},"options":[{{"optionId":"proceed_once","kind":"allow_once"}},{{"optionId":"cancel","kind":"reject_once"}}]}}}}' ;;
+    *'"id":301'*'"result"'*)
+      printf 'gem-read=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"gem-s1","update":{{"sessionUpdate":"tool_call","toolCallId":"gm2","title":"write_file","kind":"edit","status":"pending","rawInput":{{"path":"hello.txt"}}}}}}}}'
+      say '{{"jsonrpc":"2.0","id":302,"method":"session/request_permission","params":{{"sessionId":"gem-s1","toolCall":{{"toolCallId":"gm2"}},"options":[{{"optionId":"proceed_once","kind":"allow_once"}},{{"optionId":"cancel","kind":"reject_once"}}]}}}}' ;;
+    *'"id":302'*'"result"'*)
+      printf 'gem-edit=%s\n' "$line" >> "$LOG"
+      say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"gem-s1","update":{{"sessionUpdate":"agent_message_chunk","messageId":"gmsg","content":{{"type":"text","text":"Gemini review done."}}}}}}}}'
+      say "{{\"jsonrpc\":\"2.0\",\"id\":$prompt_id,\"result\":{{\"stopReason\":\"end_turn\"}}}}" ;;
+  esac
+done
+"#,
+            log = gemini_log.display()
+        ),
+    );
+
+    // 4. Mock Claude CLI (`claude`):
+    //    On `WT_PROBE`: requests Edit in cwd, Bash `cargo test`, then risky Bash `git push origin main`.
+    install(
+        svc.0.path(),
+        "claude",
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.0 (Claude Code)"; exit 0; fi
+LOG="{log}"
+printf 'ARGS=%s\n' "$*" >> "$LOG"
+say() {{ printf '%s\n' "$1"; }}
+say '{{"type":"system","subtype":"init","session_id":"claude-perm-1"}}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"control_request"'*)
+      rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+      say "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{{\"commands\":[]}}}}}}" ;;
+    *'"request_id":"req-edit"'*)
+      printf 'claude-edit=%s\n' "$line" >> "$LOG"
+      say '{{"type":"control_request","request_id":"req-test","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"cargo test --workspace"}}}}}}' ;;
+    *'"request_id":"req-test"'*)
+      printf 'claude-test=%s\n' "$line" >> "$LOG"
+      say '{{"type":"control_request","request_id":"req-push","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"git push origin main"}}}}}}' ;;
+    *'"request_id":"req-push"'*)
+      printf 'claude-push=%s\n' "$line" >> "$LOG"
+      say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Claude worktree finished."}}]}}}}'
+      say '{{"type":"result","subtype":"success","session_id":"claude-perm-1"}}' ;;
+    *'"type":"user"'*)
+      if printf '%s' "$line" | grep -q "WT_PROBE"; then
+        CWD=$(pwd)
+        say "{{\"type\":\"control_request\",\"request_id\":\"req-edit\",\"request\":{{\"subtype\":\"can_use_tool\",\"tool_name\":\"Edit\",\"input\":{{\"file_path\":\"$CWD/hello.txt\"}}}}}}"
+      else
+        say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Claude ok."}}]}}}}'
+        say '{{"type":"result","subtype":"success","session_id":"claude-perm-1"}}'
+      fi ;;
+  esac
+done
+"#,
+            log = claude_log.display()
+        ),
+    );
+
+    // 5. Mock Codex CLI (`codex`):
+    //    Logs all RPCs (including `thread/start` and `turn/start` sandboxPolicy);
+    //    On `ESCALATE_DELEGATE`: sends `item/commandExecution/requestApproval` with `/bin/zsh -lc "aries delegate ..."`.
+    install(
+        svc.0.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.99.0"; exit 0; fi
+case " $* " in *" app-server "*) ;; *) exit 0 ;; esac
+LOG="{log}"
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$LOG"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+    *'"method":"thread/start"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-perm-1\"}}}}}}" ;;
+    *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-perm-1\"}}}}}}" ;;
+    *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+    *'"method":"thread/name/set"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+    *'"id":401'*'"result"'*)
+      say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"cm1","text":"Codex escalated delegate approved."}}}}}}'
+      say '{{"method":"turn/completed","params":{{"turn":{{"id":"ct1","status":"completed"}}}}}}' ;;
+    *'"method":"turn/start"'*)
+      say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"ct1\"}}}}}}"
+      say '{{"method":"turn/started","params":{{"turn":{{"id":"ct1"}}}}}}'
+      if printf '%s' "$line" | grep -q "ESCALATE_DELEGATE"; then
+        say '{{"id":401,"method":"item/commandExecution/requestApproval","params":{{"command":["/bin/zsh","-lc","aries delegate --to claude \"Check a > b && c | d\""],"cwd":"."}}}}'
+      else
+        say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"cm2","text":"Codex worker done."}}}}}}'
+        say '{{"method":"turn/completed","params":{{"turn":{{"id":"ct1","status":"completed"}}}}}}'
+      fi ;;
+  esac
+done
+"#,
+            log = codex_log.display()
+        ),
+    );
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // Step A: Create an Antigravity parent in default (`default`, rank 1) mode.
+    let agy_parent = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "antigravity", "modeId": "default"},
+                "initialPrompt": "Hello Antigravity"
+            }
+        }),
+    )
+    .await;
+    let agy_parent_id = agy_parent["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done_zero_popups(&mut sock, &agy_parent_id).await;
+
+    // Step B: Antigravity ReadOnly side chat -> read + git log auto-allow; edit + rm auto-deny; ZERO popups!
+    let agy_side = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": agy_parent_id,
+            "to": "antigravity",
+            "role": "side",
+            "isolation": "shared-readonly",
+            "notifyParent": false,
+            "prompt": "READONLY_PROBE"
+        }),
+    )
+    .await;
+    let agy_side_id = agy_side["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done_zero_popups(&mut sock, &agy_side_id).await;
+    let agy_recorded = fs::read_to_string(&agy_log).unwrap();
+    assert!(agy_recorded.contains("agy-read=") && agy_recorded.contains("\"optionId\":\"allow\""), "{agy_recorded}");
+    assert!(agy_recorded.contains("agy-gitlog=") && agy_recorded.contains("\"optionId\":\"allow\""), "{agy_recorded}");
+    assert!(agy_recorded.contains("agy-edit=") && agy_recorded.contains("\"optionId\":\"reject\""), "{agy_recorded}");
+    assert!(agy_recorded.contains("agy-rm=") && agy_recorded.contains("\"optionId\":\"reject\""), "{agy_recorded}");
+
+    // Step C: Grok ReadOnly reviewer -> `glob` (kind=other tidied to search) auto-allows;
+    // `_x.ai/exit_plan_mode` auto-cancels; `rm -rf .` auto-denies; ZERO popups!
+    let grok_rev = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": agy_parent_id,
+            "to": "grok",
+            "role": "reviewer",
+            "isolation": "shared-readonly",
+            "notifyParent": false,
+            "prompt": "Review with Grok"
+        }),
+    )
+    .await;
+    let grok_rev_id = grok_rev["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done_zero_popups(&mut sock, &grok_rev_id).await;
+    let grok_recorded = fs::read_to_string(&grok_log).unwrap();
+    assert!(grok_recorded.contains("grok-glob=") && grok_recorded.contains("\"optionId\":\"allow\""), "{grok_recorded}");
+    assert!(grok_recorded.contains("grok-exitplan=") && grok_recorded.contains("\"outcome\":\"cancelled\""), "{grok_recorded}");
+    assert!(grok_recorded.contains("grok-rm=") && grok_recorded.contains("\"optionId\":\"reject\""), "{grok_recorded}");
+
+    // Step D: Gemini ReadOnly reviewer -> `read_file` auto-allows; `write_file` auto-denies; ZERO popups!
+    let gem_rev = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": agy_parent_id,
+            "to": "gemini",
+            "role": "reviewer",
+            "isolation": "shared-readonly",
+            "notifyParent": false,
+            "prompt": "Review with Gemini"
+        }),
+    )
+    .await;
+    let gem_rev_id = gem_rev["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done_zero_popups(&mut sock, &gem_rev_id).await;
+    let gem_recorded = fs::read_to_string(&gemini_log).unwrap();
+    assert!(gem_recorded.contains("gem-read=") && gem_recorded.contains("\"optionId\":\"proceed_once\""), "{gem_recorded}");
+    assert!(gem_recorded.contains("gem-edit=") && gem_recorded.contains("\"optionId\":\"cancel\""), "{gem_recorded}");
+
+    // Step E: Antigravity (`default`, rank 1) delegates to Codex via `aries delegate`:
+    // Codex MUST get `auto` (NOT `read-only`!), kernel `workspace-write` + `approvalPolicy="never"`,
+    // and `sandboxPolicy.writableRoots` including `.git/worktrees/`.
+    ask(
+        &mut sock,
+        json!({
+            "type": "send_agent_message_request",
+            "agentId": agy_parent_id,
+            "text": "DELEGATE_FROM_AGY"
+        }),
+    )
+    .await;
+    wait_turn_done_zero_popups(&mut sock, &agy_parent_id).await;
+    // Wait for delegated Codex worker to finish and deliver back to Antigravity parent.
+    wait_turn_done_zero_popups(&mut sock, &agy_parent_id).await;
+    let codex_recorded = fs::read_to_string(&codex_log).unwrap();
+    assert!(
+        codex_recorded.contains("\"sandbox\":\"workspace-write\"")
+            && codex_recorded.contains("\"approvalPolicy\":\"never\"")
+            && codex_recorded.contains("\"sandboxPolicy\"")
+            && codex_recorded.contains("worktrees"),
+        "expected Codex worktree worker to run workspace-write + approvalPolicy=never + writableRoots: {codex_recorded}"
+    );
+    let workers = ask(
+        &mut sock,
+        json!({"type": "agent.worker.list.request", "parentAgentId": agy_parent_id}),
+    )
+    .await;
+    let codex_worker = workers["payload"]["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["provider"] == "codex")
+        .expect("codex worker");
+    assert_eq!(codex_worker["currentModeId"], "auto");
+
+    // Step F: Claude worktree worker spawned from Antigravity (`default`, rank 1):
+    // gets `acceptEdits`, auto-allows worktree Edit + `cargo test`, and STILL pops up for `git push`.
+    let claude_wt = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": agy_parent_id,
+            "to": "claude",
+            "role": "worker",
+            "isolation": "worktree",
+            "notifyParent": false,
+            "prompt": "WT_PROBE"
+        }),
+    )
+    .await;
+    assert_eq!(claude_wt["payload"]["agent"]["currentModeId"], "acceptEdits");
+    let claude_wt_id = claude_wt["payload"]["workerId"].as_str().unwrap().to_owned();
+    let push_perm_id = loop {
+        let frame = read(&mut sock).await;
+        if frame.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
+            && frame.pointer("/message/payload/agentId").and_then(Value::as_str)
+                == Some(claude_wt_id.as_str())
+            && frame.pointer("/message/payload/event/type").and_then(Value::as_str)
+                == Some("permission_requested")
+        {
+            let req = &frame["message"]["payload"]["event"]["request"];
+            assert_eq!(
+                req["detail"]["command"], "git push origin main",
+                "only git push should pop up, not Edit or cargo test: {req}"
+            );
+            break req["id"].as_str().unwrap().to_owned();
+        }
+    };
+    sock.send(Message::text(
+        json!({
+            "type": "session",
+            "message": {
+                "type": "agent_permission_response",
+                "agentId": claude_wt_id,
+                "requestId": push_perm_id,
+                "response": {"behavior": "deny", "message": "no push"}
+            }
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    wait_turn_done(&mut sock, &claude_wt_id).await;
+    let claude_recorded = fs::read_to_string(&claude_log).unwrap();
+    assert!(claude_recorded.contains("claude-edit=") && claude_recorded.contains("\"behavior\":\"allow\""), "{claude_recorded}");
+    assert!(claude_recorded.contains("claude-test=") && claude_recorded.contains("\"behavior\":\"allow\""), "{claude_recorded}");
+    assert!(claude_recorded.contains("claude-push=") && claude_recorded.contains("\"behavior\":\"deny\""), "{claude_recorded}");
+
+    // Step G: Codex parent running `/bin/zsh -lc "aries delegate ..."` (array command) auto-approves with ZERO popups!
+    let codex_parent = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "codex", "modeId": "auto"},
+                "initialPrompt": "ESCALATE_DELEGATE"
+            }
+        }),
+    )
+    .await;
+    let codex_parent_id = codex_parent["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done_zero_popups(&mut sock, &codex_parent_id).await;
+    let codex_after = fs::read_to_string(&codex_log).unwrap();
+    assert!(
+        codex_after.contains("\"id\":401") && codex_after.contains("\"decision\":\"accept\""),
+        "expected Codex wrapped aries delegate to auto-accept: {codex_after}"
+    );
+
+    // Step H: Handoff from Claude (`bypassPermissions`) to Antigravity preserves `bypassPermissions`
+    // (instead of resetting to Antigravity's `default` Always Ask).
+    let claude_bypass = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "claude", "modeId": "bypassPermissions"},
+                "initialPrompt": "Init"
+            }
+        }),
+    )
+    .await;
+    let cb_id = claude_bypass["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done_zero_popups(&mut sock, &cb_id).await;
+    let handed = ask(
+        &mut sock,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": cb_id,
+            "provider": "antigravity",
+            "mode": "in_place",
+            "brief": "Continue"
+        }),
+    )
+    .await;
+    assert_eq!(handed["payload"]["agent"]["currentModeId"], "bypassPermissions");
+}

@@ -17,6 +17,9 @@ pub(crate) mod diff;
 mod acp;
 pub(crate) mod install;
 pub(crate) mod grok;
+pub(crate) mod policy;
+
+pub use policy::{AccessPolicy, OrchestrationContext};
 
 use serde_json::{Value, json};
 use std::{
@@ -113,22 +116,6 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Native execution/isolation policy translated by each provider adapter into
-/// its own deterministic enforcement mechanism (tool restriction or OS sandbox)
-/// rather than relying on host-side shell command regexes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AccessPolicy {
-    /// Ordinary interactive session governed by `Start.mode`.
-    #[default]
-    Standard,
-    /// Supervised read-only worker (`/btw` side chat, cross-model reviewer,
-    /// read-only delegate):
-    /// - Claude: strips write/shell/plan-exit tools via `--disallowedTools` (keeps read/search tools).
-    /// - Codex: kernel-enforced `sandbox = "read-only"` + `approvalPolicy = "never"`.
-    /// - ACP (Antigravity / Gemini / Grok): read-only mode + deterministic denial of write/plan-exit tools.
-    ReadOnly,
-}
-
 /// What an agent starts as: its record's settings and its provider's.
 pub struct Start {
     pub family: &'static str,
@@ -162,8 +149,25 @@ pub struct Start {
     /// Portable parent context brief injected automatically when native forking
     /// is unsupported or fails at runtime (or for cross-provider side chats / reviews).
     pub fork_fallback_context: Option<String>,
-    /// Native execution isolation policy enforced by the provider adapter.
+    /// Native execution & permission policy enforced by every provider adapter.
     pub access_policy: AccessPolicy,
+    /// Orchestration identity & home directory for source-level auto-approval of
+    /// Aries's own delegation CLI / MCP tool / skill reads.
+    pub orchestration: OrchestrationContext,
+}
+
+impl Start {
+    /// Updates `self.mode` and keeps policy autonomy aligned when the user
+    /// changes a live worker's permission mode.
+    pub(crate) fn sync_mode(&mut self, mode: &str) {
+        self.mode = mode.to_owned();
+        if let AccessPolicy::IsolatedWorktree {
+            ref mut autonomous, ..
+        } = self.access_policy
+        {
+            *autonomous = mode_rank(self.family, mode) >= 2;
+        }
+    }
 }
 
 /// Combines two optional instruction fragments cleanly with a blank line separator.
@@ -547,6 +551,43 @@ pub fn cap_mode(family: &str, wanted: Option<&str>, max_rank: u8) -> String {
         return resolved;
     }
     mode_for_rank(family, max_rank)
+}
+
+/// Default permission mode for an isolated git `worktree` worker spawned from a
+/// parent at `parent_rank`:
+/// - A read-only parent (`rank == 0`) stays read-only when agent-initiated.
+/// - Any writable parent (`rank >= 1`, including Antigravity/Gemini in their
+///   default `default` mode) grants at least rank 2 (`acceptEdits` / `autoEdit` /
+///   Codex `auto`) inside the isolated worktree so Codex never collapses to
+///   `read-only` and autonomous worktree policy engages cleanly.
+pub fn worktree_mode_for_parent(family: &str, parent_rank: u8, human_initiated: bool) -> String {
+    if !human_initiated && parent_rank == 0 {
+        return read_only_mode(family).to_owned();
+    }
+    mode_for_rank(family, parent_rank.max(2))
+}
+
+/// Target permission mode when handing off from a conversation at `source_rank`
+/// to `target_family`:
+/// - `source_rank >= 2` preserves the user's permission tier across providers
+///   instead of silently resetting to `default` (Always Ask) on Antigravity/Gemini.
+/// - `source_rank == 0` in `new_conversation` ("Plan -> Clean Implement") uses
+///   `offered_mode` so implementation can start cleanly; in-place handoff stays
+///   in `read_only_mode`.
+/// - `source_rank == 1` uses `offered_mode(target_family)` so handing off from
+///   Antigravity/Gemini `default` to Claude/Codex keeps their sensible default.
+pub fn inherit_handoff_mode(
+    target_family: &str,
+    source_rank: u8,
+    new_conversation: bool,
+) -> String {
+    if source_rank >= 2 {
+        mode_for_rank(target_family, source_rank)
+    } else if source_rank == 0 && !new_conversation {
+        read_only_mode(target_family).to_owned()
+    } else {
+        mode(target_family, Some(offered_mode(target_family)))
+    }
 }
 
 /// Honest provider capabilities exposed to orchestration and clients so they

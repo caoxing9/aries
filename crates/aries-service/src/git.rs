@@ -667,9 +667,12 @@ pub async fn worktree_for_worker(
     if !result.status.success() {
         return Err(String::from_utf8_lossy(&result.stderr).trim().into());
     }
+    let path_str = target.display().to_string();
+    let git_dir = crate::provider::policy::resolve_worktree_git_dir(&path_str);
     Ok(json!({
         "id": id,
-        "path": target.display().to_string(),
+        "path": path_str,
+        "gitDir": git_dir,
         "branch": branch,
         "baseSha": base_ref,
         "repoRoot": root,

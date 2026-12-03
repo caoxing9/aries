@@ -4,7 +4,14 @@
 
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
-import { type Agent, agentOf, isSupervisedWorker, providerAvailable, providerFamily } from '@aries/core/model'
+import {
+  type Agent,
+  agentOf,
+  isSupervisedWorker,
+  type Provider,
+  providerAvailable,
+  providerFamily,
+} from '@aries/core/model'
 import { client, failed, loadTimeline, notify, openAgent, setPinnedWatchAgent, upsertAgent, useApp } from '@/store/app'
 import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
 import { viewOf } from '../composer/editor'
@@ -23,6 +30,7 @@ export interface HandoffDraft {
   provider: string
   model?: string
   thinkingId?: string
+  modeId?: string
   mode: HandoffMode
   brief: string
   initialPrompt: string
@@ -81,6 +89,69 @@ export function defaultOtherProvider(currentProvider: string): { provider: strin
   return { provider: picked.id, model: def?.id }
 }
 
+/** Mirrors service `provider::mode_rank` so UI permission previews match backend defaults 1:1. */
+export function modeRank(family: string, modeId?: string): number {
+  if (!modeId) return 1
+  if (family === 'codex') {
+    if (modeId === 'read-only' || modeId === 'plan') return 0
+    if (modeId === 'auto') return 2
+    if (modeId === 'auto-review') return 3
+    if (modeId === 'full-access') return 4
+    return 1
+  }
+  if (modeId === 'plan') return 0
+  if (modeId === 'default') return 1
+  if (modeId === 'acceptEdits' || modeId === 'autoEdit') return 2
+  if (modeId === 'auto') return 3
+  if (modeId === 'bypassPermissions' || modeId === 'yolo' || modeId === 'full-access') return 4
+  return 1
+}
+
+/** Highest mode of `provider` whose permission rank is at most `maxRank`. */
+export function modeForRank(provider: Provider | undefined, maxRank: number): string | undefined {
+  if (!provider?.modes.length) return undefined
+  const fam = providerFamily(provider.id, [provider])
+  let best: { rank: number; id: string } | undefined
+  for (const m of provider.modes) {
+    const rank = modeRank(fam, m.id)
+    if (rank <= maxRank && (!best || rank > best.rank)) {
+      best = { rank, id: m.id }
+    }
+  }
+  return best?.id ?? provider.defaultMode ?? provider.modes[0]?.id
+}
+
+/** Default permission mode for an isolated worktree worker spawned from `parent`. */
+export function defaultWorktreeMode(
+  parent: Agent,
+  target: Provider | undefined,
+  providers: readonly Provider[],
+): string | undefined {
+  if (!target?.modes.length) return undefined
+  const parentFam = providerFamily(parent.provider, providers)
+  const parentRank = modeRank(parentFam, parent.modeId)
+  return modeForRank(target, Math.max(parentRank, 2))
+}
+
+/** Inherited target permission mode when handing off from `source` to `target`. */
+export function defaultHandoffMode(
+  source: Agent,
+  target: Provider | undefined,
+  handoffMode: HandoffMode,
+  providers: readonly Provider[],
+): string | undefined {
+  if (!target?.modes.length) return undefined
+  const sourceFam = providerFamily(source.provider, providers)
+  const sourceRank = modeRank(sourceFam, source.modeId)
+  if (sourceRank >= 2) return modeForRank(target, sourceRank)
+  if (sourceRank === 0 && handoffMode === 'in_place') {
+    const ro = target.capabilities?.readOnlyMode
+    if (ro && target.modes.some((m) => m.id === ro)) return ro
+    return modeForRank(target, 0)
+  }
+  return target.defaultMode ?? target.modes[0]?.id
+}
+
 /** Opens the structured handoff dialog, optionally pre-filled with `prefillBrief`. */
 export function openHandoffDialog(
   agent: Agent,
@@ -89,12 +160,14 @@ export function openHandoffDialog(
   mode: HandoffMode = 'in_place',
   prefillBrief?: string,
 ): void {
+  const providers = useApp.getState().providers
   const fallback = defaultOtherProvider(agent.provider)
   const provider = targetProvider || fallback?.provider || agent.provider
-  const providerObj = useApp.getState().providers.find((p) => p.id === provider)
+  const providerObj = providers.find((p) => p.id === provider)
   const model =
     targetModel ?? providerObj?.models.find((m) => m.isDefault)?.id ?? providerObj?.models[0]?.id ?? fallback?.model
   const thinkingId = providerObj?.models.find((m) => m.id === model)?.defaultThinking
+  const modeId = defaultHandoffMode(agent, providerObj, mode, providers)
 
   const hasPrefill = !!prefillBrief?.trim()
   set({
@@ -103,6 +176,7 @@ export function openHandoffDialog(
       provider,
       model,
       thinkingId,
+      modeId,
       mode,
       brief: prefillBrief?.trim() ?? '',
       initialPrompt:
@@ -162,6 +236,7 @@ export async function submitHandoff(): Promise<boolean> {
         provider: h.provider,
         model: h.model,
         thinkingOptionId: h.thinkingId,
+        modeId: h.modeId,
         mode: h.mode,
         brief: h.brief,
         initialPrompt: h.initialPrompt.trim() || undefined,
@@ -249,6 +324,7 @@ export async function spawnDelegatedWorker(
   opts: {
     provider: string
     model?: string
+    modeId?: string
     prompt: string
     label?: string
     isolation: 'worktree' | 'readonly'
@@ -265,6 +341,7 @@ export async function spawnDelegatedWorker(
         to: opts.model ? `${opts.provider}:${opts.model}` : opts.provider,
         role: 'worker',
         isolation: opts.isolation === 'readonly' ? 'shared-readonly' : 'worktree',
+        ...(opts.isolation === 'worktree' && opts.modeId ? { modeId: opts.modeId } : {}),
         notifyParent: true,
         label: opts.label?.trim() || trimmed.slice(0, 42),
         prompt: trimmed,
