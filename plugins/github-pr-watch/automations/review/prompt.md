@@ -7,8 +7,8 @@
 1. 了解 PR：`gh pr view {{url}} --json title,body,author,state,baseRefName,headRefName,headRefOid,files,additions,deletions`，再用 `gh pr diff {{url}}` 读改动。
    - PR 已合并或已关闭：不 review，直接结束。
    - 需要看改动之外的代码、或要核对行号时：如果当前目录就是这个仓库（`git remote get-url origin` 对得上 {{repo}}），执行 `git fetch origin pull/{{number}}/head`，用 `git show FETCH_HEAD:<路径>` 和 `git grep <模式> FETCH_HEAD` 读 PR 里的版本；否则用 `gh api repos/{{repo}}/contents/<路径>?ref=<head 提交>` 读。
-   - 顺带看一眼已有的评论（`gh pr view {{url}} --comments`），别人提过的问题不重复提。
-2. 按技能里的清单 review，给每个问题定级（🔴 阻塞、🟠 重要、🟡 建议、⚪ nit、❓ 疑问），再给出整体评级和风险。
+   - 顺带看一眼已有的评论（`gh pr view {{url}} --comments`）和 CI 结果（`gh pr checks {{url}}`），别人和 CI 已经指出的问题不重复提。
+2. 按技能 review（先读仓库自己的 review 规则，改动涉及安全等方面时读对应的专项清单），提交前按技能逐条核实、删掉驳得倒的，给每个问题定级（🔴 阻塞、🟠 重要、🟡 建议、⚪ nit、❓ 疑问），再给出整体评级和风险。
    {{scope}}
 3. 把结论作为**一次 review** 提交到这个 PR 上：能对应到代码行的问题写成行内评论，总评第一行写「🤖 AI 代为 review」、第二行写评级。提交方法见技能的「怎么提交」。
    {{rule}}

@@ -13,7 +13,7 @@
       "value": false,
       "var": "rule",
       "prompt": {
-        "yes": "没有 🔴 阻塞、🟠 重要和 ❓ 疑问时，review 的 event 用 APPROVE；否则用 COMMENT。不要用 REQUEST_CHANGES。",
+        "yes": "没有 🔴 阻塞、🟠 重要、❓ 疑问，并且 CI 没有失败或未完成时，review 的 event 用 APPROVE；否则用 COMMENT。不要用 REQUEST_CHANGES。",
         "no": "review 的 event 一律用 COMMENT，不要 approve，也不要 request changes。"
       }
     },
