@@ -28,18 +28,12 @@ import sys
 # Settings (mobile: expo-alternate-app-icons; desktop: the Dock's icon).
 THEMES = {
     "ember": dict(bg=("#1d1514", "#0d0a0a", "#050404"), neon=("#ffe6d3", "#f6a073", "#e06a40"), rune="#ffd2b4", glow="#e2683f"),
-    "arcane": dict(bg=("#1c1430", "#0d0a18", "#050409"), neon=("#f4e6ff", "#c18cff", "#8a4dff"), rune="#e3ccff", glow="#9a5cff"),
-    "glacier": dict(bg=("#0f1d2a", "#070e16", "#030508"), neon=("#e8fbff", "#7fdcff", "#2f8fff"), rune="#c8efff", glow="#38bdf8"),
-    "verdant": dict(bg=("#0e1d15", "#060f0a", "#020504"), neon=("#e6ffe9", "#74f0a0", "#1fb866"), rune="#c6f7d4", glow="#22c55e"),
-    "aurum": dict(bg=("#1c170d", "#0d0b07", "#050403"), neon=("#fff6d8", "#f2c75a", "#c4871e"), rune="#ffe7a8", glow="#e0a526"),
     "synthwave": dict(bg=("#121838", "#090c1f", "#04050d"), neon=("#ff4fc8", "#ff6fae", "#38e1ff"), rune="#9ff0ff", glow="#ff3fb4"),
-    "chrome": dict(bg=("#1a1c20", "#0b0c0e", "#030304"), neon=("#ffffff", "#c9d1dc", "#7d8896"), rune="#e6ebf2", glow="#9fb0c8"),
     # Slime: the circle as goo, dripping, glossy, a bubble or two in it.
     "slime": dict(bg=("#123a2a", "#0a1f17", "#04100b"), neon=("#eaffb0", "#8cf04a", "#2fbf5a"), rune="#d8ff9e", glow="#7cff4a", motif="slime"),
     "jelly": dict(bg=("#2c1240", "#170a24", "#0a0412"), neon=("#ffd6f4", "#ff7ad0", "#a05cff"), rune="#ffc6ee", glow="#ff5ec8", motif="slime"),
-    # The ram: Aries's own sign (its horns) at the centre, its stars beside.
-    "ram": dict(bg=("#2a1210", "#140807", "#070302"), neon=("#fff1d6", "#ffb347", "#ff5a36"), rune="#ffd9a8", glow="#ff6a2a", motif="ram"),
-    "nightram": dict(bg=("#14204a", "#0a1029", "#040714"), neon=("#ffffff", "#bcd4ff", "#6f9bff"), rune="#cfe0ff", glow="#5b8cff", motif="ram"),
+    # Inky: the pet (assets/pet) as a dark glass jelly, the ember's light behind it.
+    "inky": dict(bg=("#1d1514", "#0d0a0a", "#050404"), neon=("#ffe6d3", "#f6a073", "#e06a40"), rune="#ffd2b4", glow="#e2683f", motif="jelly"),
     "ivory": dict(bg=("#fffdf8", "#f4efe6", "#e6ddcf"), neon=("#5a3a2c", "#3a2620", "#1c1310"), rune="#5e4a40", glow="#c9b8a4", light=True),
 }
 
@@ -107,38 +101,59 @@ def slime_art(theme, mono=False):
 {bubbles}"""
 
 
-# Aries's sign: a stem rising to two horns curled outward.
-RAM = (
-    "M512,742 L512,452 "
-    "M512,452 C512,340 452,282 382,288 C312,294 282,360 302,412 C318,452 362,466 392,448 "
-    "M512,452 C512,340 572,282 642,288 C712,294 742,360 722,412 C706,452 662,466 632,448"
+# The jelly's body: round shoulders, a belly sagging onto a flat footprint.
+JELLY = ("M512,290 C682,290 802,410 814,570 C824,700 762,782 662,790 L362,790 "
+         "C262,782 200,700 210,570 C222,410 342,290 512,290 Z")
+JELLY_FACE = (
+    "M392,590 Q425,550 458,590 M566,590 Q599,550 632,590"  # eyes, smiling shut
+    " M486,640 Q512,664 538,640"  # mouth
 )
-# Its stars (Hamal, Sheratan, Mesarthim, 41 Arietis), a bent line, beside the stem.
-ARIES_STARS = [(606, 600, 13), (668, 626, 10), (704, 668, 8), (566, 572, 8)]
+SPARKS = "M790,300 l8,22 22,8 -22,8 -8,22 -8,-22 -22,-8 22,-8z M230,380 l5,14 14,5 -14,5 -5,14 -5,-14 -14,-5 14,-5z"
 
 
-def ram_art(theme, mono=False):
-    ink = "#fff" if mono else "url(#neon)"
-    rune = "#fff" if mono else theme["rune"]
-    stars = ARIES_STARS
-    chain = "M" + " L".join(f"{x},{y}" for x, y, _ in [stars[3], stars[0], stars[1], stars[2]])
-    sparks = "".join(
-        f'<path d="M{x},{y - r * 2.2} L{x + r * .45},{y - r * .45} L{x + r * 2.2},{y} L{x + r * .45},{y + r * .45} L{x},{y + r * 2.2} L{x - r * .45},{y + r * .45} L{x - r * 2.2},{y} L{x - r * .45},{y - r * .45} Z" fill="{ink}"/>'
-        for x, y, r in stars
+def jelly_art(theme, mono=False):
+    """The pet as jelly: dark glass, thicker (darker) at its edge, the floor's light in its belly,
+    the sky in its top, a window's highlight; on the floor the light through it, and its shadow."""
+    if mono:
+        return f"""<path d="{JELLY}" fill="none" stroke="#fff" stroke-width="14"/>
+<path d="{JELLY_FACE}" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/>
+<path d="M297,520 C297,410 362,335 452,318" fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round" opacity=".7"/>
+<path d="{SPARKS}" fill="#fff"/>"""
+    rim, light = theme["neon"][1], theme["neon"][0]
+    bubbles = "".join(
+        f'<circle cx="{x}" cy="{y}" r="{r}" fill="none" stroke="#ffcfb0" stroke-opacity=".5" stroke-width="2"/>'
+        f'<circle cx="{x - r * .35:.1f}" cy="{y - r * .4:.1f}" r="{r * .28:.1f}" fill="#fff" opacity=".85"/>'
+        for x, y, r in ((640, 440, 12), (380, 470, 8), (560, 720, 7))
     )
-    ticks = " ".join(f"M{pol(300, a)[0]:.1f},{pol(300, a)[1]:.1f} L{pol(284, a)[0]:.1f},{pol(284, a)[1]:.1f}" for a in range(-90, 270, 30))
-    glow = "" if mono else f"""
-<circle cx="{C}" cy="{C}" r="330" fill="{theme["glow"]}" opacity=".24" filter="url(#b90)"/>
-<path d="{circle(350)} {RAM}" fill="none" stroke="{ink}" stroke-width="44" stroke-linecap="round" opacity=".4" filter="url(#b18)"/>
-<path d="{RAM}" fill="none" stroke="{ink}" stroke-width="30" stroke-linecap="round" opacity=".8" filter="url(#b5)"/>"""
-    return f"""{glow}
-<path d="{circle(350)}" fill="none" stroke="{ink}" stroke-width="7"/>
-<path d="{circle(300)}" fill="none" stroke="{ink}" stroke-width="3" opacity=".7"/>
-<path d="{ticks}" fill="none" stroke="{ink}" stroke-width="5" stroke-linecap="round" opacity=".8"/>
-<text font-family="SF Mono, Menlo, monospace" font-size="30" font-weight="600" fill="{rune}" letter-spacing="6" opacity=".85"><textPath href="#runes">{esc(GLYPHS)}</textPath></text>
-<path d="{chain}" fill="none" stroke="{ink}" stroke-width="2.5" opacity=".55" stroke-dasharray="2 7" stroke-linecap="round"/>
-{sparks}
-<path d="{RAM}" fill="none" stroke="{ink}" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>"""
+    return f"""<defs>
+<radialGradient id="j-fill" cx=".5" cy=".78" r=".75"><stop offset="0" stop-color="#5a3a4e"/><stop offset=".45" stop-color="#2a1b2c"/><stop offset="1" stop-color="#140d17"/></radialGradient>
+<linearGradient id="j-sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="j-spec" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity=".15"/></linearGradient>
+<linearGradient id="j-bounce" x1="0" y1="0" x2="0" y2="1"><stop offset=".55" stop-color="#ffb98f" stop-opacity="0"/><stop offset="1" stop-color="#ffb98f"/></linearGradient>
+<radialGradient id="j-caus" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="{rim}" stop-opacity=".9"/><stop offset=".5" stop-color="{rim}" stop-opacity=".35"/><stop offset="1" stop-color="{rim}" stop-opacity="0"/></radialGradient>
+<clipPath id="j-clip"><path d="{JELLY}"/></clipPath>
+<filter id="b4" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
+<filter id="b12" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="12"/></filter>
+<filter id="b30" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="30"/></filter>
+<filter id="b80" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="80"/></filter>
+</defs>
+<circle cx="512" cy="560" r="300" fill="{theme["glow"]}" opacity=".45" filter="url(#b80)"/>
+<ellipse cx="512" cy="800" rx="360" ry="70" fill="url(#j-caus)" filter="url(#b12)"/>
+<ellipse cx="512" cy="792" rx="250" ry="16" fill="#000" opacity=".7" filter="url(#b12)"/>
+<g clip-path="url(#j-clip)">
+<path d="{JELLY}" fill="url(#j-fill)"/>
+<path d="{JELLY}" fill="none" stroke="#050307" stroke-width="110" opacity=".75" filter="url(#b30)"/>
+{bubbles}
+<path d="{JELLY}" fill="none" stroke="url(#j-bounce)" stroke-width="50" opacity=".9" filter="url(#b12)"/>
+<ellipse cx="490" cy="360" rx="230" ry="150" fill="url(#j-sheen)" filter="url(#b12)"/>
+<path d="{JELLY_FACE}" fill="none" stroke="{light}" stroke-width="22" stroke-linecap="round"/>
+<ellipse cx="372" cy="648" rx="44" ry="24" fill="#ff7a6a" opacity=".55" filter="url(#b12)"/>
+<ellipse cx="652" cy="648" rx="44" ry="24" fill="#ff7a6a" opacity=".55" filter="url(#b12)"/>
+</g>
+<path d="{JELLY}" fill="none" stroke="#ffb98f" stroke-width="3" opacity=".55"/>
+<path d="M297,520 C297,410 362,335 452,318" fill="none" stroke="url(#j-spec)" stroke-width="34" stroke-linecap="round" filter="url(#b4)"/>
+<ellipse cx="662" cy="380" rx="22" ry="14" transform="rotate(35 662 380)" fill="#fff" opacity=".85" filter="url(#b4)"/>
+<path d="{SPARKS}" fill="{theme["rune"]}"/>"""
 
 
 def circle_art(theme, mono=False):
@@ -146,8 +161,8 @@ def circle_art(theme, mono=False):
     motif = theme.get("motif")
     if motif == "slime":
         return slime_art(theme, mono)
-    if motif == "ram":
-        return ram_art(theme, mono)
+    if motif == "jelly":
+        return jelly_art(theme, mono)
     ink = "#fff" if mono else "url(#neon)"
     rune = "#fff" if mono else theme["rune"]
     light = theme.get("light", False)
