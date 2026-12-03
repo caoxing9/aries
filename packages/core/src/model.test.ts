@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { agentOf, permissionOf, providerFamily, providerOf } from './model'
+import {
+  agentOf,
+  bubbledPendingOf,
+  isSupervisedWorker,
+  permissionOf,
+  providerFamily,
+  providerOf,
+  supervisedWorkersOf,
+} from './model'
 
 describe('providerOf and providerFamily', () => {
   it('reads explicit family from snapshot and falls back to id prefix', () => {
@@ -73,6 +81,51 @@ describe('agentOf', () => {
     expect(agent?.additionalDirectories).toEqual(['/w/shared', '/w/docs'])
     expect(agent?.features).toEqual([
       { id: 'sandbox', label: 'Sandbox', description: '', type: 'toggle', value: true, options: [] },
+    ])
+  })
+
+  it('parses orchestration lineage, segments, and bubbles supervised worker permissions', () => {
+    const parent = agentOf({
+      id: 'p1',
+      provider: 'codex',
+      cwd: '/w/app',
+      segments: [{ provider: 'claude', model: 'claude-opus-4-6', endedAt: '2026-12-03T00:00:00Z', summary: 'Planned' }],
+      collaborationStopped: true,
+      consecutiveWorkerFailures: 2,
+    })!
+    const worker = agentOf({
+      id: 'w1',
+      parentAgentId: 'p1',
+      provider: 'claude',
+      cwd: '/w/wt',
+      lineage: {
+        parentAgentId: 'p1',
+        rootAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'worktree',
+        depth: 1,
+        label: 'backend',
+        diffStat: { additions: 12, deletions: 3, files: ['src/a.ts'] },
+      },
+      pendingPermissions: [{ id: 'perm-1', kind: 'tool', name: 'bash', actions: [] }],
+    })!
+    const promoted = agentOf({
+      id: 'w2',
+      parentAgentId: 'p1',
+      provider: 'codex',
+      cwd: '/w/app',
+      lineage: { parentAgentId: 'p1', role: 'reviewer', visibility: 'promoted', isolation: 'shared-readonly' },
+    })!
+    expect(parent.segments).toHaveLength(1)
+    expect(parent.collaborationStopped).toBe(true)
+    expect(parent.consecutiveWorkerFailures).toBe(2)
+    expect(isSupervisedWorker(worker)).toBe(true)
+    expect(isSupervisedWorker(promoted)).toBe(false)
+    const map = { p1: parent, w1: worker, w2: promoted }
+    expect(supervisedWorkersOf(map, 'p1').map((a) => a.id)).toEqual(['w1', 'w2'])
+    expect(bubbledPendingOf(map, 'p1')).toMatchObject([
+      { agent: { id: 'w1' }, permission: { id: 'perm-1' }, fromWorker: true },
     ])
   })
 })

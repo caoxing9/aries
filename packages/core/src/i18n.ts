@@ -16,6 +16,7 @@ import pagesDialogs from './i18n/zh/pages-dialogs.json'
 import pagesPlugins from './i18n/zh/pages-plugins.json'
 import pages from './i18n/zh/pages.json'
 import timeline from './i18n/zh/timeline.json'
+import orchestration from './i18n/zh/orchestration.json'
 import phone from './i18n/zh/phone.json'
 import phoneFiles from './i18n/zh/phone-files.json'
 import phoneProjects from './i18n/zh/phone-projects.json'
@@ -33,6 +34,7 @@ const ZH: Record<string, string> = Object.assign(
   pagesDialogs,
   pagesPlugins,
   timeline,
+  orchestration,
   phone,
   phoneFiles,
   phoneProjects,

@@ -11,7 +11,7 @@ export interface TodoLine {
 
 export type Item =
   /** `images`: the names of the pictures it was sent with; their bytes are asked for (`messagePictures`). */
-  | { kind: 'user'; text: string; messageId?: string; at?: string; images?: string[] }
+  | { kind: 'user'; text: string; messageId?: string; at?: string; images?: string[]; source?: string }
   | { kind: 'assistant'; text: string; at?: string }
   | { kind: 'reasoning'; text: string }
   | {
@@ -31,6 +31,15 @@ export type Item =
   | { kind: 'error'; message: string }
   | { kind: 'notice'; message: string }
   | { kind: 'retry'; attempt: number; max: number; status?: number; error: string; delayMs: number }
+  | {
+      kind: 'handoff'
+      fromProvider: string
+      fromModel?: string
+      toProvider: string
+      toModel?: string
+      summary?: string
+      at?: string
+    }
 
 export const COMPACTING = 'Compacting context…'
 export const COMPACTED = 'Context compacted'
@@ -95,12 +104,14 @@ export function itemOf(v: unknown): Item | null {
     case 'user_message': {
       const raw = (v as { images?: unknown }).images
       const images = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : []
+      const source = str(v, 'source')
       return {
         kind: 'user',
         text,
         messageId: str(v, 'messageId'),
         at: str(v, 'at'),
         ...(images.length ? { images } : {}),
+        ...(source ? { source } : {}),
       }
     }
     case 'assistant_message': {
@@ -157,6 +168,19 @@ export function itemOf(v: unknown): Item | null {
     }
     case 'compaction':
       return { kind: 'notice', message: str(v, 'status') === 'loading' ? COMPACTING : COMPACTED }
+    case 'handoff': {
+      const toProvider = str(v, 'toProvider') ?? ''
+      if (!toProvider) return null
+      return {
+        kind: 'handoff',
+        fromProvider: str(v, 'fromProvider') ?? '',
+        fromModel: str(v, 'fromModel'),
+        toProvider,
+        toModel: str(v, 'toModel'),
+        summary: str(v, 'summary'),
+        at: str(v, 'at'),
+      }
+    }
     default:
       return null
   }

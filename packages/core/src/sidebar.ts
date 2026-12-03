@@ -4,8 +4,7 @@
 // shows each as a row of its own; with one, its own row; the project's own
 // folder with none in it, no row at all.
 
-import type { Agent, Project, Workspace } from './model'
-import { folderName } from './model'
+import { type Agent, folderName, isSupervisedWorker, type Project, type Workspace } from './model'
 
 /** How many of a workspace's conversations show before "Show more". */
 export const CONVERSATIONS_SHOWN = 8
@@ -18,12 +17,22 @@ export type RowStatus = 'idle' | 'running' | 'needs-you' | 'done' | 'failed'
  * or a question (needs you), a failure not yet seen, its work, a finished
  * turn not yet seen (done); nothing once seen.
  */
-export function rowStatus(a: Agent): RowStatus {
+export function rowStatus(a: Agent, agents?: Record<string, Agent>): RowStatus {
   const unseen = a.requiresAttention
-  if (a.pending.length || (unseen && a.attentionReason === 'needs_input')) return 'needs-you'
-  if (unseen && (a.status === 'error' || a.attentionReason === 'error')) return 'failed'
-  if (a.status === 'running' || a.status === 'initializing') return 'running'
-  return unseen ? 'done' : 'idle'
+  let own: RowStatus
+  if (a.pending.length || (unseen && a.attentionReason === 'needs_input')) own = 'needs-you'
+  else if (unseen && (a.status === 'error' || a.attentionReason === 'error')) own = 'failed'
+  else if (a.status === 'running' || a.status === 'initializing') own = 'running'
+  else own = unseen ? 'done' : 'idle'
+  if (!agents) return own
+  const marks: RowStatus[] = [own]
+  for (const child of Object.values(agents)) {
+    if (child.archived || !isSupervisedWorker(child) || child.parentId !== a.id) continue
+    if (child.pending.length) marks.push('needs-you')
+    else if (child.status === 'running' || child.status === 'initializing') marks.push('running')
+    else if (child.requiresAttention && child.status === 'error') marks.push('failed')
+  }
+  return mostUrgent(marks)
 }
 
 const RANK: Record<RowStatus, number> = { 'needs-you': 4, failed: 3, running: 2, done: 1, idle: 0 }
@@ -57,9 +66,9 @@ export function conversationTitle(a: Agent): string {
   return [...line.split(/\s+/).join(' ')].slice(0, 120).join('')
 }
 
-/** A conversation of the lists: its own (not a sub-agent's), not archived, not a schedule's hidden run. */
+/** A conversation of the lists: its own (not a supervised sub-agent's), not archived, not a schedule's hidden run. */
 const listed = (a: Agent, hidden: Set<string>): boolean =>
-  !a.archived && !a.parentId && !(a.scheduled && a.workspaceId !== undefined && hidden.has(a.workspaceId))
+  !a.archived && !isSupervisedWorker(a) && !(a.scheduled && a.workspaceId !== undefined && hidden.has(a.workspaceId))
 
 /**
  * The workspaces that are a schedule's runs and stay out of the lists: every
@@ -70,7 +79,7 @@ export function hiddenRuns(agents: Agent[], open?: string): Set<string> {
   const runs = new Set<string>()
   const others = new Set<string>()
   for (const a of agents) {
-    if (a.parentId || !a.workspaceId) continue
+    if (isSupervisedWorker(a) || !a.workspaceId) continue
     ;(a.scheduled ? runs : others).add(a.workspaceId)
   }
   for (const id of others) runs.delete(id)
@@ -226,9 +235,9 @@ export function workspaceShownAgent(w: Workspace, agents: Record<string, Agent>)
   return (unpinned.length ? unpinned : all).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
 }
 
-/** A workspace row's mark: its conversations' most urgent. */
+/** A workspace row's mark: its conversations' most urgent (including supervised workers). */
 export function workspaceStatus(w: Workspace, agents: Record<string, Agent>): RowStatus {
-  return mostUrgent(workspaceConversations(agents, w.id).map(rowStatus))
+  return mostUrgent(workspaceConversations(agents, w.id).map((a) => rowStatus(a, agents)))
 }
 
 /** What a row of the sidebar opens. */
