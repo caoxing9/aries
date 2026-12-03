@@ -1,19 +1,25 @@
-// A conversation's run settings, a row each: its agent (fixed once it has
-// begun), the model (a model the list lacks, by its ID), thinking level, mode.
+// A conversation's run settings, a row each: its agent, the model (a model
+// the list lacks, by its ID), thinking level, mode. Another agent picked
+// carries the conversation on in it, in place (the service's handoff, as the
+// Mac's model menu does): this timeline kept, a brief of it handed over, that
+// agent's default model, the permission level carried over.
 
-import { useLocalSearchParams } from 'expo-router'
-import { ScrollView } from 'react-native'
+import { router, useLocalSearchParams } from 'expo-router'
+import { Alert, ScrollView } from 'react-native'
+import { isRunning, providerAvailable } from '@aries/core/model'
 import { modelLabel, modesOf, pickableModels, thinkingOptions } from '@aries/core/models'
 import { OtherModel } from '@/components/OtherModel'
 import { type Setting, SettingRows } from '@/components/SettingRows'
 import { session, useApp } from '@/lib/app'
-import { t, useZh } from '@/lib/i18n'
+import { t, tf, useZh } from '@/lib/i18n'
+import { notify } from '@/lib/notice'
 
 export default function AgentOptions() {
   useZh()
   const { agentId } = useLocalSearchParams<{ agentId: string }>()
   const agent = useApp((s) => s.agents[agentId])
-  const provider = useApp((s) => (agent ? s.providers.find((p) => p.id === agent.provider) : undefined))
+  const providers = useApp((s) => s.providers)
+  const provider = agent ? providers.find((p) => p.id === agent.provider) : undefined
   if (!agent) return null
   const s = session()
   const patch = (fields: Partial<typeof agent>) => s?.upsertAgent({ ...agent, ...fields })
@@ -21,15 +27,40 @@ export default function AgentOptions() {
     patch({ model: id })
     void s?.setAgentModel(agent.id, id)
   }
+  const handOff = (id: string) => {
+    if (id === agent.provider) return
+    if (isRunning(agent)) {
+      notify(t('The agent is working: stop it first'), 'error')
+      return
+    }
+    const label = providers.find((p) => p.id === id)?.label ?? id
+    Alert.alert(tf('Switch to {}', label), t('Keep this timeline and switch provider in place'), [
+      { text: t('Cancel'), style: 'cancel' },
+      {
+        text: t('Switch'),
+        onPress: () =>
+          void s?.handoffAgent(agent.id, id).then((ok) => {
+            if (!ok) return
+            notify(tf('Handed off to {}', label))
+            if (router.canGoBack()) router.back()
+          }),
+      },
+    ])
+  }
+  // The agents ready to take it, and its own (signed out or not).
+  const agents = providers.filter((p) => p.id === agent.provider || providerAvailable(p))
   const levels = thinkingOptions(provider, agent.model)
   const modes = modesOf(agent, provider)
   const settings: Setting[] = [
     {
       key: 'agent',
       title: 'Agent',
-      options: [{ id: agent.provider, label: provider?.label ?? agent.provider }],
+      options: agents.length
+        ? agents.map((p) => ({ id: p.id, label: p.label }))
+        : [{ id: agent.provider, label: agent.provider }],
       current: agent.provider,
-      onPick: () => {},
+      value: provider?.label ?? agent.provider,
+      onPick: handOff,
     },
     {
       key: 'model',

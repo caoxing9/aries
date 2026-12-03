@@ -496,6 +496,25 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       .request('set_agent_thinking_request', { agentId, thinkingOptionId })
       .catch(failed('Could not change the thinking level'))
 
+  /**
+   * The conversation continued by another agent, in place (the service's structured handoff): its timeline
+   * kept, a brief of it handed to `provider`. The model, else that agent's default; the permission level
+   * carried over by the service. Refused while the agent works.
+   */
+  const handoffAgent = (agentId: string, provider: string, model?: string): Promise<boolean> =>
+    client
+      .request('agent.handoff.request', { agentId, provider, ...(model ? { model } : {}), mode: 'in_place' }, 60_000)
+      .then((payload) => {
+        const updated = agentOf(payload.agent)
+        if (updated) upsertAgent(updated)
+        void loadTimeline(agentId, { quiet: true })
+        return true
+      })
+      .catch((error) => {
+        failed('Could not hand off')(error)
+        return false
+      })
+
   const renameAgent = (agentId: string, name: string) =>
     client
       .request('update_agent_request', { agentId, name, labels: { 'aries.named': '1' } })
@@ -596,6 +615,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     setAgentModel,
     setAgentMode,
     setAgentThinking,
+    handoffAgent,
     renameAgent,
     pinAgent,
     archiveAgent,

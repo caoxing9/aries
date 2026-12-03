@@ -8,8 +8,8 @@
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, FlatList, Keyboard, Platform, Pressable, Text, View } from 'react-native'
-import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
+import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native'
+import { KeyboardController, KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
@@ -23,6 +23,7 @@ import { Icon } from '@/components/Icon'
 import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ToLatest } from '@/features/chat/ToLatest'
 import { useTapToDismiss } from '@/features/chat/tapToDismiss'
+import { newConversationPlace } from '@/features/projects/newPlace'
 import { useToolDisplay } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer, restingBottom } from '@/features/chat/Composer'
@@ -42,10 +43,19 @@ const NO_SUBS: Subagent[] = []
 /** What once stood beside the menu in the bar, now at its head: a new conversation here, the project's pull requests. */
 type Firsts = { newHere?: () => void; pulls?: () => void }
 
+/** A fork carries on this conversation's work: in its place, its worktree included (New conversation leaves that). */
+function forkHere(agent: Agent): void {
+  void fork(agent).then((key) => {
+    if (key && agent.workspaceId)
+      router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+  })
+}
+
 function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): void {
   const s = session()
   const actions = [
     ...(firsts.newHere ? [{ label: t('New conversation'), run: firsts.newHere }] : []),
+    ...(agent.workspaceId ? [{ label: t('Fork into new agent'), run: () => forkHere(agent) }] : []),
     ...(firsts.pulls ? [{ label: t('Pull requests'), run: firsts.pulls }] : []),
     ...(others.length
       ? [
@@ -76,14 +86,6 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): 
         ]
       : []),
     { label: t('Artifacts'), run: () => router.push({ pathname: '/artifacts', params: { agentId: agent.id } }) },
-    {
-      label: t('Fork into new agent'),
-      run: () =>
-        void fork(agent).then((key) => {
-          if (key && agent.workspaceId)
-            router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
-        }),
-    },
     {
       label: t('Rename'),
       run: () =>
@@ -155,6 +157,16 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
           },
         ]
       : []),
+    ...(agent.workspaceId
+      ? [
+          {
+            type: 'action' as const,
+            label: t('Fork into new agent'),
+            icon: sf('arrow.triangle.branch'),
+            onPress: () => forkHere(agent),
+          },
+        ]
+      : []),
     ...(firsts.pulls
       ? [{ type: 'action' as const, label: t('Pull requests'), icon: sf('arrow.triangle.pull'), onPress: firsts.pulls }]
       : []),
@@ -212,16 +224,6 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
       label: t('Artifacts'),
       icon: sf('square.stack.3d.up'),
       onPress: () => router.push({ pathname: '/artifacts', params: { agentId: agent.id } }),
-    },
-    {
-      type: 'action',
-      label: t('Fork into new agent'),
-      icon: sf('arrow.triangle.branch'),
-      onPress: () =>
-        void fork(agent).then((key) => {
-          if (key && agent.workspaceId)
-            router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
-        }),
     },
   ]
   const manage: MenuItem[] = [
@@ -334,11 +336,14 @@ export default function Chat() {
     )
   }
   const others = agent.workspaceId ? agentsOfWorkspace(agents, agent.workspaceId).filter((a) => a.id !== agent.id) : []
-  // A new conversation in this one's workspace, at the head of the bar's menu: in this one's place, as
-  // switching to another conversation is, so conversations do not pile up under each other.
+  // A new conversation, at the head of the bar's menu: in this one's workspace, or its project's checkout when
+  // that is a worktree (`newConversationPlace`). In this one's place, as switching to another conversation is,
+  // so conversations do not pile up under each other.
   const newHere = () => {
-    Keyboard.dismiss()
-    router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId! } })
+    void KeyboardController.dismiss()
+    const workspaces = session()?.store.getState().workspaces
+    const params = workspace && workspaces ? newConversationPlace(workspace, workspaces) : undefined
+    router.replace({ pathname: '/new', params: params ?? { workspaceId: agent.workspaceId! } })
   }
   const pulls = () => {
     if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })

@@ -6,7 +6,8 @@
 
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { FlatList, Keyboard, Pressable, Text, View } from 'react-native'
+import { FlatList, Pressable, Text, View } from 'react-native'
+import { KeyboardController } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { conversationTitle, hiddenRuns } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
@@ -20,7 +21,7 @@ import type { SearchScope } from '@/lib/pullToSearch'
 
 /** Out of the search, back to the list, then `go` from there. */
 const leave = (go?: () => void) => {
-  Keyboard.dismiss()
+  void KeyboardController.dismiss()
   router.back()
   go?.()
 }

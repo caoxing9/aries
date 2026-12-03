@@ -41,6 +41,7 @@ import {
   useChat,
 } from './store'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
+import { newConversationPlace } from '@/features/projects/newPlace'
 
 const NO_LIST: never[] = []
 
@@ -244,8 +245,15 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
       router.push({ pathname: '/agent-options', params: { agentId: agent.id } })
       return
     case 'clear':
-      // In this conversation's place, as the bar's New conversation.
-      if (agent.workspaceId) router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId } })
+      // In this conversation's place, where the bar's New conversation starts.
+      if (agent.workspaceId) {
+        const workspaces = session()?.store.getState().workspaces
+        const here = workspaces?.[agent.workspaceId]
+        router.replace({
+          pathname: '/new',
+          params: here && workspaces ? newConversationPlace(here, workspaces) : { workspaceId: agent.workspaceId },
+        })
+      }
       return
     case 'resume':
       router.navigate('/(tabs)/(chats)')

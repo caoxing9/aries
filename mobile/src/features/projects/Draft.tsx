@@ -12,8 +12,12 @@
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
-import { Keyboard, Pressable, ScrollView, Text, View } from 'react-native'
-import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
+import { Pressable, ScrollView, Text, View } from 'react-native'
+import {
+  KeyboardController,
+  KeyboardStickyView,
+  useReanimatedKeyboardAnimation,
+} from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Project, type Provider, providerFamily, type Workspace } from '@aries/core/model'
@@ -148,7 +152,7 @@ export function Draft({
       return
     }
     setPending(useChat.getState().drafts[NEW_DRAFT]?.trim() || first.prompt)
-    Keyboard.dismiss()
+    void KeyboardController.dismiss()
     const input = { ...choice, ...first }
     const id = asWorktree
       ? await createInProject(repo, input, { base: from })
@@ -176,7 +180,11 @@ export function Draft({
       {pending !== null ? (
         <Sent text={pending} />
       ) : (
-        <Pressable className="flex-1 items-center justify-center px-8" onPress={Keyboard.dismiss} accessible={false}>
+        <Pressable
+          className="flex-1 items-center justify-center px-8"
+          onPress={() => void KeyboardController.dismiss()}
+          accessible={false}
+        >
           <Hero>
             <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
               {asWorktree || workspace?.branch ? (
@@ -252,7 +260,7 @@ export function Draft({
                     family={providerFamily(choice.provider, providers)}
                     label={modelChip(providers, choice)}
                     onPress={() => {
-                      Keyboard.dismiss()
+                      void KeyboardController.dismiss()
                       router.push('/new-options')
                     }}
                   />

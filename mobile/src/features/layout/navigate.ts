@@ -2,12 +2,12 @@
 // it, so conversations do not pile up behind each other.
 
 import { router } from 'expo-router'
-import { Keyboard } from 'react-native'
+import { KeyboardController } from 'react-native-keyboard-controller'
 import { useSidebar } from '@/lib/useLayout'
 
 /** `pathname`: what the content shows now (expo-router's). */
 export function openBeside(id: string, pathname: string) {
-  Keyboard.dismiss()
+  void KeyboardController.dismiss()
   useSidebar.setState({ open: false })
   const to = { pathname: '/chat/[agentId]', params: { agentId: id } } as const
   if (pathname === `/chat/${id}`) return
@@ -24,7 +24,7 @@ export type Tab = '/(tabs)/(chats)' | '/(tabs)/projects' | '/(tabs)/usage' | '/(
 
 /** One of the tabs, back down to it (as the composer's /usage does): what was over them goes. */
 export function openTab(href: Tab) {
-  Keyboard.dismiss()
+  void KeyboardController.dismiss()
   useSidebar.setState({ open: false })
   router.navigate(href)
 }

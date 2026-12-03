@@ -5,7 +5,8 @@
 
 import { router } from 'expo-router'
 import { useMemo, type ComponentProps } from 'react'
-import { Keyboard, Pressable, SectionList, Text, View } from 'react-native'
+import { Pressable, SectionList, Text, View } from 'react-native'
+import { KeyboardController } from 'react-native-keyboard-controller'
 import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
@@ -20,7 +21,7 @@ import { useLink } from '@/lib/link'
 
 /** A new conversation, pushed over what is open. */
 export function compose() {
-  Keyboard.dismiss()
+  void KeyboardController.dismiss()
   router.push('/new')
 }
 
