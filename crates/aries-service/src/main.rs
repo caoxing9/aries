@@ -9,6 +9,7 @@ mod history;
 mod host;
 mod import;
 mod models;
+mod orchestration;
 mod pack;
 mod pictures;
 mod plugin;
@@ -289,6 +290,23 @@ async fn session(stream: TcpStream, shared: Shared, token: Rc<String>) -> Result
                                 });
                                 continue;
                             }
+                            "agent.handoff.prepare.request"
+                            | "agent.handoff.request"
+                            | "agent.worker.spawn.request"
+                            | "agent.worker.read.request"
+                            | "agent.worker.apply.request"
+                            | "agent.worker.cleanup.request" => {
+                                let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
+                                tokio::task::spawn_local(async move {
+                                    let reply = match orchestration::handle_async(&shared, &request).await {
+                                        Some(Ok(reply)) => reply,
+                                        Some(Err(error)) => envelope("rpc_error", json!({"requestId":request["requestId"],"error":error})),
+                                        None => return,
+                                    };
+                                    let _ = done.send(Done::Reply(reply));
+                                });
+                                continue;
+                            }
                             "list_commands_request" => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
                                 tokio::task::spawn_local(async move {
@@ -497,6 +515,10 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
             .spawn()?;
     }
     Ok(())
+}
+
+pub(crate) async fn request_service(home: &Path, message: Value) -> Result<Value, Error> {
+    request(home, message).await
 }
 
 /// One request of the service running in `home`, as a client of it,
@@ -767,6 +789,247 @@ async fn plugins(home: &Path, args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Reads prompt text from `--prompt-file`, positional args, or piped stdin.
+fn read_cli_prompt(
+    prompt_file: Option<&str>,
+    words: &[&str],
+) -> Result<String, Error> {
+    if let Some(file) = prompt_file {
+        return Ok(fs::read_to_string(file)?);
+    }
+    if !words.is_empty() {
+        return Ok(words.join(" "));
+    }
+    use std::io::{IsTerminal, Read};
+    if !io::stdin().is_terminal() {
+        let mut buf = String::new();
+        io::stdin().read_to_string(&mut buf)?;
+        if !buf.trim().is_empty() {
+            return Ok(buf);
+        }
+    }
+    Err("Prompt is required (pass inline words, --prompt-file FILE, or pipe via stdin)".into())
+}
+
+/// `aries delegate --to TARGET [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group ID] [--label NAME] [--prompt-file FILE] [PROMPT...]`
+async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
+    let mut to: Option<String> = None;
+    let mut role: Option<String> = None;
+    let mut isolation: Option<String> = None;
+    let mut group: Option<String> = None;
+    let mut label: Option<String> = None;
+    let mut prompt_file: Option<String> = None;
+    let mut parent: Option<String> = None;
+    let mut as_json = false;
+    let mut words: Vec<&str> = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "Usage: aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group ID] [--label NAME] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                     Reads prompt from stdin when piped."
+                );
+                return Ok(());
+            }
+            "--home" => {
+                rest.next();
+            }
+            "--to" => to = Some(rest.next().ok_or("--to needs a value")?.clone()),
+            "--role" => role = Some(rest.next().ok_or("--role needs a value")?.clone()),
+            "--isolation" => {
+                isolation = Some(rest.next().ok_or("--isolation needs a value")?.clone())
+            }
+            "--group" => group = Some(rest.next().ok_or("--group needs a value")?.clone()),
+            "--label" => label = Some(rest.next().ok_or("--label needs a value")?.clone()),
+            "--prompt-file" => {
+                prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
+            }
+            "--parent" => parent = Some(rest.next().ok_or("--parent needs a value")?.clone()),
+            "--json" => as_json = true,
+            _ => words.push(arg.as_str()),
+        }
+    }
+    let prompt = read_cli_prompt(prompt_file.as_deref(), &words)?;
+    let token = environment::var("ARIES_AGENT_TOKEN").ok();
+    if token.is_none() && parent.is_none() {
+        return Err(
+            "ARIES_AGENT_TOKEN is not set (run inside an Aries agent session or pass --parent AGENT_ID)"
+                .into(),
+        );
+    }
+    let answer = request(
+        home,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": token,
+            "parentAgentId": parent,
+            "to": to,
+            "role": role,
+            "isolation": isolation,
+            "wakeGroupId": group,
+            "label": label,
+            "prompt": prompt,
+        }),
+    )
+    .await?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&answer)?);
+    } else {
+        println!(
+            "Delegated worker {} ({} / {}, isolation={}, remainingDepth={})",
+            answer["workerId"].as_str().unwrap_or_default(),
+            answer.pointer("/agent/provider").and_then(Value::as_str).unwrap_or_default(),
+            answer.pointer("/agent/model").and_then(Value::as_str).unwrap_or("default"),
+            answer["isolation"].as_str().unwrap_or_default(),
+            answer["remainingDepth"].as_u64().unwrap_or(0),
+        );
+    }
+    Ok(())
+}
+
+/// `aries worker list|status|send|read|cancel ...`
+async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
+    let mut as_json = false;
+    let mut prompt_file: Option<String> = None;
+    let mut parent: Option<String> = None;
+    let mut tail: Option<u64> = None;
+    let mut words: Vec<&str> = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N]\n  aries worker cancel WORKER_ID"
+                );
+                return Ok(());
+            }
+            "--home" => {
+                rest.next();
+            }
+            "--json" => as_json = true,
+            "--prompt-file" => {
+                prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
+            }
+            "--parent" => parent = Some(rest.next().ok_or("--parent needs a value")?.clone()),
+            "--tail" => {
+                tail = Some(
+                    rest.next()
+                        .ok_or("--tail needs a number")?
+                        .parse::<u64>()
+                        .map_err(|_| "--tail must be a positive integer")?,
+                );
+            }
+            _ => words.push(arg.as_str()),
+        }
+    }
+    let token = environment::var("ARIES_AGENT_TOKEN").ok();
+    match words.as_slice() {
+        ["list" | "status", ids @ ..] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.list.request",
+                    "token": token,
+                    "parentAgentId": parent,
+                    "workerIds": if ids.is_empty() { Value::Null } else { json!(ids) },
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                for w in answer["workers"].as_array().into_iter().flatten() {
+                    println!(
+                        "{}\t{}\t{}\t{}\t{}",
+                        w["id"].as_str().unwrap_or_default(),
+                        w["status"].as_str().unwrap_or_default(),
+                        w["provider"].as_str().unwrap_or_default(),
+                        w.pointer("/lineage/isolation").and_then(Value::as_str).unwrap_or("-"),
+                        w["title"].as_str().unwrap_or_default(),
+                    );
+                }
+            }
+            Ok(())
+        }
+        ["send", worker_id, rest_words @ ..] => {
+            let text = read_cli_prompt(prompt_file.as_deref(), rest_words)?;
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.send.request",
+                    "token": token,
+                    "workerId": worker_id,
+                    "text": text,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!("Sent to worker {worker_id}");
+            }
+            Ok(())
+        }
+        ["read", worker_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.read.request",
+                    "token": token,
+                    "workerId": worker_id,
+                    "tail": tail,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!(
+                    "Worker {} ({} / {}) [{}]",
+                    worker_id,
+                    answer["provider"].as_str().unwrap_or_default(),
+                    answer["model"].as_str().unwrap_or("default"),
+                    answer["status"].as_str().unwrap_or_default(),
+                );
+                if let Some(diff) = answer.get("diffStat").filter(|d| d.is_object()) {
+                    println!(
+                        "Diff: +{} / -{}",
+                        diff["additions"].as_u64().unwrap_or(0),
+                        diff["deletions"].as_u64().unwrap_or(0)
+                    );
+                }
+                for m in answer["messages"].as_array().into_iter().flatten() {
+                    println!(
+                        "\n[{}] {}",
+                        m["role"].as_str().unwrap_or_default(),
+                        m["text"].as_str().unwrap_or_default()
+                    );
+                }
+            }
+            Ok(())
+        }
+        ["cancel", worker_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.cancel.request",
+                    "token": token,
+                    "workerId": worker_id,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!("Canceled worker {worker_id}");
+            }
+            Ok(())
+        }
+        _ => Err("Usage: aries worker status|send|read|cancel ...".into()),
+    }
+}
+
 /// `aries reply|react|trigger`: what an automation's agent, or a
 /// program that wants one started, says to the service.
 async fn automation(home: &Path, action: &str, args: &[String]) -> Result<(), Error> {
@@ -912,6 +1175,15 @@ async fn run() -> Result<(), Error> {
         .is_some_and(|action| action == "plugin" || action == "integration")
     {
         return plugins(&home, &args[1..]).await;
+    }
+    if args.first().is_some_and(|action| action == "delegate") {
+        return cli_delegate(&home, &args[1..]).await;
+    }
+    if args.first().is_some_and(|action| action == "worker") {
+        return cli_worker(&home, &args[1..]).await;
+    }
+    if args.first().is_some_and(|action| action == "mcp-orch") {
+        return orchestration::run_mcp_stdio(&home).await;
     }
     if let Some(action @ ("reply" | "react" | "trigger")) = args.first().map(String::as_str) {
         return automation(&home, action, &args[1..]).await;

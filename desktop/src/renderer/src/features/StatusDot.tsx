@@ -8,7 +8,7 @@ export function StatusDot({ status, className }: { status: string; className?: s
   const tone =
     status === 'running' || status === 'initializing'
       ? 'bg-primary pulse-dot'
-      : status === 'needs_input' || status === 'attention' || status === 'permission'
+      : status === 'needs_input' || status === 'needs-you' || status === 'attention' || status === 'permission'
         ? 'bg-warning'
         : status === 'failed' || status === 'error'
           ? 'bg-destructive'
@@ -25,6 +25,7 @@ export function statusLabel(status: string): string {
     case 'initializing':
       return 'Working'
     case 'needs_input':
+    case 'needs-you':
     case 'attention':
       return 'Needs you'
     case 'failed':

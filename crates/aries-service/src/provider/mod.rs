@@ -453,6 +453,69 @@ pub fn offered_mode(family: &str) -> &'static str {
     }
 }
 
+/// The read-only / non-mutating mode of `family`, used for shared-workspace
+/// reviewers and `/btw` side chats so they never touch files unexpectedly.
+pub fn read_only_mode(family: &str) -> &'static str {
+    match family {
+        "codex" => "read-only",
+        "claude" | "antigravity" | "gemini" | "grok" => "plan",
+        _ => "default",
+    }
+}
+
+/// Relative permissiveness of a mode (0 = read-only, 4 = full bypass), so
+/// delegated child workers never exceed their parent agent's permission level.
+pub fn mode_rank(family: &str, mode_id: &str) -> u8 {
+    match (family, mode_id) {
+        ("codex", "read-only") => 0,
+        ("codex", "auto") => 2,
+        ("codex", "auto-review") => 3,
+        ("codex", "full-access") => 4,
+        (_, "plan") => 0,
+        (_, "default") => 1,
+        (_, "acceptEdits" | "autoEdit") => 2,
+        (_, "auto") => 3,
+        (_, "bypassPermissions" | "yolo" | "full-access") => 4,
+        _ => 1,
+    }
+}
+
+/// Resolves `wanted` for `family`, clamping down to at most `max_rank`.
+pub fn cap_mode(family: &str, wanted: Option<&str>, max_rank: u8) -> String {
+    let resolved = mode(family, wanted);
+    if mode_rank(family, &resolved) <= max_rank {
+        return resolved;
+    }
+    let list = modes(family);
+    let mut best: Option<(u8, String)> = None;
+    for entry in list.as_array().into_iter().flatten() {
+        let Some(id) = entry["id"].as_str() else {
+            continue;
+        };
+        let rank = mode_rank(family, id);
+        if rank <= max_rank && best.as_ref().is_none_or(|(r, _)| rank > *r) {
+            best = Some((rank, id.to_owned()));
+        }
+    }
+    best.map(|(_, id)| id)
+        .unwrap_or_else(|| read_only_mode(family).to_owned())
+}
+
+/// Honest provider capabilities exposed to orchestration and clients so they
+/// never branch on vendor names or fake missing guarantees.
+pub fn capabilities(family: &str) -> Value {
+    let ro = read_only_mode(family);
+    json!({
+        "readOnlyMode": ro,
+        "enforcesReadOnly": matches!(family, "claude" | "codex" | "antigravity" | "gemini" | "grok"),
+        "canSteer": matches!(family, "claude" | "codex" | "antigravity"),
+        "canRewindConversation": matches!(family, "claude" | "codex"),
+        "canRewindFiles": family == "claude",
+        "supportsSubagents": matches!(family, "claude" | "codex" | "antigravity"),
+        "supportsMcp": matches!(family, "claude" | "antigravity" | "codex"),
+    })
+}
+
 /// `wanted` if `family` has that mode, else its default.
 pub fn mode(family: &str, wanted: Option<&str>) -> String {
     let modes = modes(family);
@@ -492,9 +555,11 @@ pub fn snapshot(config: &Value) -> Value {
                 _ => json!([]),
             };
             let label = settings["label"].as_str().or_else(|| (provider == "grok").then_some("Grok Build"));
+            let caps = family.map(capabilities);
             json!({"provider":provider,"family":family,"label":label,
                 "enabled":settings["enabled"].as_bool().unwrap_or(true),"models":models,
                 "defaultModeId":family.map(offered_mode),"modes":modes,
+                "capabilities":caps,
                 "status":if ready {"ready"} else {"unavailable"}})
         })
         .collect();

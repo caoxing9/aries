@@ -5,6 +5,7 @@
 import {
   Activity,
   ArrowDownUp,
+  Bell,
   Bot,
   List,
   PanelLeft,
@@ -20,6 +21,7 @@ import {
   Ellipsis,
   Folder,
   FolderPlus,
+  GitFork,
   GitPullRequest,
   History,
   Layers,
@@ -71,7 +73,7 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
-import type { Agent, Project, Workspace } from '@aries/core/model'
+import { type Agent, isRunning, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { useRegistry } from '@/lib/registry'
 import {
   CONVERSATIONS_SHOWN,
@@ -113,7 +115,7 @@ import {
   useApp,
 } from '@/store/app'
 import { expand, moveProject, setOrganize, toggleCollapsed, useLayout } from '@/store/layout'
-import { useSettings } from '@/store/settings'
+import { updateSettings, useSettings } from '@/store/settings'
 import { useShell } from '@/store/shell'
 import { useHosts } from './hosts/store'
 import { removeProject } from './pages/Projects'
@@ -121,6 +123,14 @@ import { openPalette, openProjectSettings } from './pages/store'
 import { labelTone, openFrameDialog } from './shell/dialogs'
 import { openReportIssue } from './shell/Feedback'
 import { openUpdate } from './pages/dialogStore'
+import {
+  closeWorkerView,
+  globalAttentionSummary,
+  ProviderStack,
+  SidebarTreeToggle,
+  SidebarWorkerTree,
+  useOrchestration,
+} from './orchestration'
 import { StatusMark } from './shell/StatusMark'
 
 /** The pages the foot's "…" leads to, by the ids a page may be registered under. */
@@ -491,6 +501,7 @@ function ProjectsHeading({ always = false }: { always?: boolean }) {
 function OrganizeMenu({ organize }: { organize: Organize }) {
   const providers = useApp((s) => s.providers)
   const agents = useApp((s) => s.agents)
+  const display = useSettings((s) => s.orchestrationDisplay)
   const used = useMemo(() => new Set(Object.values(agents).map((a) => a.provider)), [agents])
   const choices = providers.filter((p) => used.has(p.id))
   const pick = (label: string, checked: boolean, onSelect: () => void, icon?: ReactNode) => (
@@ -538,6 +549,19 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
           <DropdownMenuSubContent className="min-w-44">
             {pick(t('All agents'), organize.agent === 'all', () => setOrganize({ agent: 'all' }))}
             {choices.map((p) => pick(p.label, organize.agent === p.id, () => setOrganize({ agent: p.id })))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSeparator />
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="gap-2 text-[13px]">
+            <GitFork className="size-4 text-muted-foreground" />
+            {t('Subtasks')}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="min-w-44">
+            {pick(t('In conversation'), display === 'inline', () => updateSettings({ orchestrationDisplay: 'inline' }))}
+            {pick(t('Sidebar tree'), display === 'sidebar-tree', () =>
+              updateSettings({ orchestrationDisplay: 'sidebar-tree' }),
+            )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       </DropdownMenuContent>
@@ -915,6 +939,7 @@ function NumberBadge({ n }: { n?: number }) {
 function Row({
   selected,
   onOpen,
+  leading,
   title,
   status,
   badge,
@@ -925,6 +950,7 @@ function Row({
 }: {
   selected: boolean
   onOpen: () => void
+  leading?: ReactNode
   title: string
   status: RowStatus
   badge?: number
@@ -947,13 +973,14 @@ function Row({
           onClick={onOpen}
           className={cn(
             'flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left',
-            status === 'idle' && !badge && 'pr-1',
+            status === 'idle' && !badge && !extra && 'pr-1',
           )}
         >
+          {leading}
           <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{title}</span>
-          {extra}
           <NumberBadge n={badge} />
         </button>
+        {extra}
         {!badge && (
           <div
             className={cn(
@@ -1024,111 +1051,165 @@ function pinRow(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean):
 
 /** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
 function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?: Workspace; badge?: number }) {
+  const agents = useApp((s) => s.agents)
+  const display = useSettings((s) => s.orchestrationDisplay)
+  const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
+  const [treeExpanded, setTreeExpanded] = useState(true)
+  const workers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
+  const showTree = display === 'sidebar-tree' && workers.length > 0
   const pinned = rowPinned({ agent, workspace })
   const selected = useApp(
-    (s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId,
+    (s) =>
+      s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId && !openWorker,
   )
   const title = conversationTitle(agent)
   return (
-    <Row
-      testId="conversation-row"
-      selected={selected}
-      onOpen={() => openAgent(agent.id)}
-      title={title}
-      status={rowStatus(agent)}
-      badge={badge}
-      actions={
-        <PinActions
-          pinned={pinned}
-          onPin={(p) => pinRow({ agent, workspace }, p)}
-          onArchive={() => archiveAgent(agent.id)}
-        />
-      }
-      menu={
-        <>
-          <MenuRow
-            icon={<Pencil />}
-            label={t('Rename')}
-            onSelect={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })}
+    <>
+      <Row
+        testId="conversation-row"
+        selected={selected}
+        onOpen={() => {
+          closeWorkerView()
+          openAgent(agent.id)
+        }}
+        leading={
+          <ProviderStack agent={agent} size={14} ringClass={selected ? 'ring-sidebar-accent' : 'ring-sidebar'} />
+        }
+        title={title}
+        status={rowStatus(agent, agents)}
+        badge={badge}
+        extra={
+          showTree ? (
+            <SidebarTreeToggle
+              count={workers.length}
+              runningCount={workers.filter((w) => isRunning(w) && w.pending.length === 0).length}
+              waitingCount={workers.filter((w) => w.pending.length > 0).length}
+              expanded={treeExpanded}
+              onToggle={() => setTreeExpanded((v) => !v)}
+            />
+          ) : undefined
+        }
+        actions={
+          <PinActions
+            pinned={pinned}
+            onPin={(p) => pinRow({ agent, workspace }, p)}
+            onArchive={() => archiveAgent(agent.id)}
           />
-          <MenuRow
-            icon={pinned ? <PinOff /> : <Pin />}
-            label={pinned ? t('Unpin') : t('Pin')}
-            onSelect={() => pinRow({ agent, workspace }, !pinned)}
-          />
-          <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
-        </>
-      }
-    />
+        }
+        menu={
+          <>
+            <MenuRow
+              icon={<Pencil />}
+              label={t('Rename')}
+              onSelect={() => openFrameDialog({ kind: 'rename-agent', id: agent.id, name: title })}
+            />
+            <MenuRow
+              icon={pinned ? <PinOff /> : <Pin />}
+              label={pinned ? t('Unpin') : t('Pin')}
+              onSelect={() => pinRow({ agent, workspace }, !pinned)}
+            />
+            <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
+          </>
+        }
+      />
+      {showTree && treeExpanded && <SidebarWorkerTree parentId={agent.id} workers={workers} />}
+    </>
   )
 }
 
 function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: number }) {
   const agents = useApp((s) => s.agents)
   const colors = useApp((s) => s.labelColors)
-  const selected = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id)
+  const display = useSettings((s) => s.orchestrationDisplay)
+  const [treeExpanded, setTreeExpanded] = useState(true)
   const title = workspaceTitle(w, agents)
   // The row shows its newest conversation: its pin is that conversation's.
-  const row = { agent: workspaceShownAgent(w, agents), workspace: w }
+  const shown = workspaceShownAgent(w, agents)
+  const openWorker = useOrchestration((s) => (shown && s.openWorker?.parentId === shown.id ? s.openWorker : null))
+  const selected = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id && !openWorker)
+  const row = { agent: shown, workspace: w }
+  const workers = useMemo(() => (shown ? supervisedWorkersOf(agents, shown.id) : []), [agents, shown])
+  const showTree = display === 'sidebar-tree' && !!shown && workers.length > 0
   const pinned = rowPinned(row)
   const archive = () => openFrameDialog({ kind: 'archive-workspace', id: w.id, name: w.name || title })
   return (
-    <Row
-      testId="workspace-row"
-      selected={selected}
-      onOpen={() => openWorkspace(w.id)}
-      title={title}
-      status={workspaceStatus(w, agents)}
-      badge={badge}
-      extra={
-        !!w.labels?.length && (
-          <span className="flex gap-[3px]">
-            {w.labels.map((l) => (
-              <span
-                key={l}
-                title={l}
-                className="size-1.5 rounded-full"
-                style={{ background: labelTone(colors[l] ?? 'violet') }}
+    <>
+      <Row
+        testId="workspace-row"
+        selected={selected}
+        onOpen={() => {
+          closeWorkerView()
+          openWorkspace(w.id)
+        }}
+        leading={
+          shown ? (
+            <ProviderStack agent={shown} size={14} ringClass={selected ? 'ring-sidebar-accent' : 'ring-sidebar'} />
+          ) : undefined
+        }
+        title={title}
+        status={workspaceStatus(w, agents)}
+        badge={badge}
+        extra={
+          <>
+            {!!w.labels?.length && (
+              <span className="flex gap-[3px]">
+                {w.labels.map((l) => (
+                  <span
+                    key={l}
+                    title={l}
+                    className="size-1.5 rounded-full"
+                    style={{ background: labelTone(colors[l] ?? 'violet') }}
+                  />
+                ))}
+              </span>
+            )}
+            {showTree && (
+              <SidebarTreeToggle
+                count={workers.length}
+                runningCount={workers.filter((w) => isRunning(w) && w.pending.length === 0).length}
+                waitingCount={workers.filter((w) => w.pending.length > 0).length}
+                expanded={treeExpanded}
+                onToggle={() => setTreeExpanded((v) => !v)}
               />
-            ))}
-          </span>
-        )
-      }
-      actions={<PinActions pinned={pinned} onPin={(p) => pinRow(row, p)} onArchive={archive} />}
-      menu={
-        <>
-          <MenuRow
-            icon={pinned ? <PinOff /> : <Pin />}
-            label={pinned ? t('Unpin') : t('Pin')}
-            onSelect={() => pinRow(row, !pinned)}
-          />
-          <MenuRow icon={<CircleDot />} label={t('Mark as unread')} onSelect={() => markUnread(w.id)} />
-          <MenuRow
-            icon={<Layers />}
-            label={t('Labels…')}
-            onSelect={() => openFrameDialog({ kind: 'labels', workspaceId: w.id })}
-          />
-          <MenuRow
-            icon={<RotateCw />}
-            label={t('Recover files')}
-            description={t('If its folder went missing')}
-            onSelect={() => recoverWorkspace(w.id)}
-          />
-          <MenuRow
-            icon={<Pencil />}
-            label={t('Rename')}
-            onSelect={() => {
-              // The row shows its newest conversation, by that one's title: a rename names it.
-              const shown = workspaceShownAgent(w, agents)
-              if (shown) openFrameDialog({ kind: 'rename-agent', id: shown.id, name: conversationTitle(shown) })
-              else openFrameDialog({ kind: 'rename-workspace', id: w.id, name: w.name })
-            }}
-          />
-          <DropdownMenuSeparator />
-          <MenuRow icon={<Archive />} danger label={t('Archive workspace')} onSelect={archive} />
-        </>
-      }
-    />
+            )}
+          </>
+        }
+        actions={<PinActions pinned={pinned} onPin={(p) => pinRow(row, p)} onArchive={archive} />}
+        menu={
+          <>
+            <MenuRow
+              icon={pinned ? <PinOff /> : <Pin />}
+              label={pinned ? t('Unpin') : t('Pin')}
+              onSelect={() => pinRow(row, !pinned)}
+            />
+            <MenuRow icon={<CircleDot />} label={t('Mark as unread')} onSelect={() => markUnread(w.id)} />
+            <MenuRow
+              icon={<Layers />}
+              label={t('Labels…')}
+              onSelect={() => openFrameDialog({ kind: 'labels', workspaceId: w.id })}
+            />
+            <MenuRow
+              icon={<RotateCw />}
+              label={t('Recover files')}
+              description={t('If its folder went missing')}
+              onSelect={() => recoverWorkspace(w.id)}
+            />
+            <MenuRow
+              icon={<Pencil />}
+              label={t('Rename')}
+              onSelect={() => {
+                // The row shows its newest conversation, by that one's title: a rename names it.
+                if (shown) openFrameDialog({ kind: 'rename-agent', id: shown.id, name: conversationTitle(shown) })
+                else openFrameDialog({ kind: 'rename-workspace', id: w.id, name: w.name })
+              }}
+            />
+            <DropdownMenuSeparator />
+            <MenuRow icon={<Archive />} danger label={t('Archive workspace')} onSelect={archive} />
+          </>
+        }
+      />
+      {showTree && shown && treeExpanded && <SidebarWorkerTree parentId={shown.id} workers={workers} />}
+    </>
   )
 }
 
@@ -1196,6 +1277,11 @@ function FootButton({
 
 function Footer() {
   const page = useApp((s) => (s.view.kind === 'page' ? s.view.page : undefined))
+  // Primitive selector so Footer only re-renders when the urgent badge number changes.
+  const urgentCount = useApp((s) => {
+    const summary = globalAttentionSummary(s.agents)
+    return summary.decisions.length + summary.problems.length
+  })
   const pulls = usePageId(PULL_REQUESTS)
   const integrations = usePageId(INTEGRATIONS)
   const plugins = usePageId(PLUGINS)
@@ -1231,6 +1317,22 @@ function Footer() {
         tip={t('History')}
         on={page === 'history'}
         onClick={() => showPage('history')}
+      />
+      <FootButton
+        icon={
+          <span className="relative flex size-4 items-center justify-center">
+            <Bell className="size-4" />
+            {urgentCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--dot-warn) px-0.5 text-[9px] font-semibold text-white">
+                {urgentCount > 9 ? '9+' : urgentCount}
+              </span>
+            )}
+          </span>
+        }
+        label={t('Needs you')}
+        tip={t('Needs you  ⌘I')}
+        on={page === 'decisions'}
+        onClick={() => showPage('decisions')}
       />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

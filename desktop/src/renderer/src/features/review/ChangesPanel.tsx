@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { plural, t } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
 import { showPane } from '../tabs/store'
+import { ReviewWithButton } from '../orchestration'
 import { totals } from './diff'
 import { DiffFiles } from './DiffFiles'
 import { EmptyState, Spinner, Stat } from './parts'
@@ -61,6 +62,7 @@ function Changes({ workspace }: { workspace: Workspace }) {
         <span className="text-[12px] text-muted-foreground">{plural(files.length, '1 file', '{} files')}</span>
         <Stat {...totals(files)} />
         <span className="flex-1" />
+        <ReviewWithButton workspace={workspace} paths={files.map((f) => f.path)} compact />
         <Button
           variant="ghost"
           size="icon-sm"

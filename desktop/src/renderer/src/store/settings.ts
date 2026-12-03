@@ -8,6 +8,12 @@ import type { Lang } from '@/i18n'
 
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 
+/** Where supervised orchestration child workers are shown: inline inside the conversation or as a sidebar tree. */
+export type OrchestrationDisplay = 'inline' | 'sidebar-tree'
+
+/** Preferred local code editor for quick-opening workspaces. */
+export type PreferredEditor = 'cursor' | 'vscode' | 'zed'
+
 /** Where a reply's web links open: beside the conversation, or the default browser. */
 export type LinkOpen = 'aries' | 'system'
 
@@ -117,6 +123,10 @@ export interface Settings {
   monoFontFamily: string
   /** The interface's base text size in points, 11 to 20 (`fontSize`). */
   fontSize: number
+  /** Where supervised child workers appear: inside the conversation or as a tree under their parent in the sidebar. */
+  orchestrationDisplay: OrchestrationDisplay
+  /** Preferred external code editor for "Open in …". */
+  preferredEditor: PreferredEditor
 }
 
 const KEY = 'aries.settings'
@@ -173,6 +183,8 @@ export const defaultSettings: Settings = {
   fontFamily: '',
   monoFontFamily: '',
   fontSize: 14,
+  orchestrationDisplay: 'inline',
+  preferredEditor: 'cursor',
 }
 
 function load(): Settings {

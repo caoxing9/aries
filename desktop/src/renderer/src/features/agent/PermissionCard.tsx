@@ -12,12 +12,19 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { t } from '@/i18n'
+import { t, tf } from '@/i18n'
 import { diffEntriesOf } from '@aries/core/diff'
 import { type Permission, questionsOf } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { answerPermission } from '@/store/app'
+import { Mark } from '../composer/marks'
 import { Markdown } from '../timeline/Markdown'
+
+export interface PermissionSource {
+  label: string
+  provider: string
+  model?: string
+}
 
 const BIG = 'h-[34px] px-3.5 text-[14px]'
 
@@ -26,11 +33,13 @@ function Card({
   icon,
   title,
   warning,
+  source,
   children,
 }: {
   icon: React.ReactNode
   title: string
   warning?: boolean
+  source?: PermissionSource
   children: React.ReactNode
 }) {
   return (
@@ -41,6 +50,13 @@ function Card({
       )}
       data-testid="permission-card"
     >
+      {source && (
+        <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+          <Mark provider={source.provider} size={13} />
+          <span className="truncate font-medium text-foreground">{tf('From worker: {}', source.label)}</span>
+          {source.model && <span className="truncate font-mono text-[11px] opacity-80">{source.model}</span>}
+        </div>
+      )}
       <div className="flex items-center gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
         {icon}
         <span className="flex-1 text-[14px] font-medium">{title}</span>
@@ -129,7 +145,15 @@ function Option({
 }
 
 /** A form for an agent's questions: options as choices (one or several), an "Other" answer, and Submit / Dismiss. */
-function Questions({ agentId, permission }: { agentId: string; permission: Permission }) {
+function Questions({
+  agentId,
+  permission,
+  source,
+}: {
+  agentId: string
+  permission: Permission
+  source?: PermissionSource
+}) {
   const questions = questionsOf(permission.input) ?? []
   const [chosen, setChosen] = useState<string[][]>(() =>
     questions.map((q) => {
@@ -177,7 +201,7 @@ function Questions({ agentId, permission }: { agentId: string; permission: Permi
   }
 
   return (
-    <Card icon={<CircleDot className="text-primary" />} title={t(permission.title)}>
+    <Card icon={<CircleDot className="text-primary" />} title={t(permission.title)} source={source}>
       <div className="scroll-thin flex max-h-[480px] flex-col gap-4 overflow-y-auto">
         {questions.map((q, qi) => (
           <div key={qi} className="flex flex-col gap-2">
@@ -358,10 +382,18 @@ function PermissionPreview({ permission }: { permission: Permission }) {
 }
 
 /** The first thing the agent waits on you for, over the composer: a question form, a plan to approve, or a tool to allow. */
-export function PermissionCard({ agentId, permission }: { agentId: string; permission: Permission }) {
+export function PermissionCard({
+  agentId,
+  permission,
+  source,
+}: {
+  agentId: string
+  permission: Permission
+  source?: PermissionSource
+}) {
   const questions = questionsOf(permission.input)
   if (questions?.length && (permission.kind === 'question' || permission.actions.length === 0)) {
-    return <Questions key={permission.id} agentId={agentId} permission={permission} />
+    return <Questions key={permission.id} agentId={agentId} permission={permission} source={source} />
   }
   const urlTarget =
     permission.kind === 'url' && typeof permission.input?.url === 'string' && permission.input.url.trim()
@@ -369,7 +401,7 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
       : null
   if (urlTarget) {
     return (
-      <Card icon={<ExternalLink className="text-primary" />} title={t(permission.title)}>
+      <Card icon={<ExternalLink className="text-primary" />} title={t(permission.title)} source={source}>
         {permission.description && (
           <p className="selectable text-[13.5px] leading-5 text-foreground">{permission.description}</p>
         )}
@@ -395,7 +427,7 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
   const plan = typeof permission.input?.plan === 'string' && permission.input.plan.trim() ? permission.input.plan : null
   if (plan) {
     return (
-      <Card icon={<ListTodo className="text-primary" />} title={t('Plan ready for review')}>
+      <Card icon={<ListTodo className="text-primary" />} title={t('Plan ready for review')} source={source}>
         <div className="scroll-thin max-h-80 overflow-y-auto [&_.selectable]:text-[14px] [&_.selectable]:leading-[21px]">
           <Markdown text={plan} />
         </div>
@@ -422,6 +454,7 @@ export function PermissionCard({ agentId, permission }: { agentId: string; permi
       icon={isQuestion ? <CircleDot className="text-primary" /> : <TriangleAlert className="text-(--warn)" />}
       title={t(permission.title)}
       warning={!isQuestion}
+      source={source}
     >
       {hasRichDetail ? (
         preview

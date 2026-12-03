@@ -74,18 +74,21 @@ export function UsageSummary() {
   const list = useReadings()
   if (!list.length) return null
   return (
-    <div className="no-drag flex h-7 shrink-0 items-center rounded-full border bg-card" data-testid="usage-summary">
+    <div
+      className="no-drag flex h-7 min-w-0 shrink items-center overflow-hidden rounded-full border bg-card"
+      data-testid="usage-summary"
+    >
       <button
         type="button"
         aria-label={t('Usage')}
         onClick={() => showPage('usage')}
-        className="flex h-full items-center gap-3 rounded-full pr-1 pl-3 hover:bg-accent/60"
+        className="flex h-full min-w-0 items-center gap-2.5 overflow-hidden rounded-full pr-1 pl-3 hover:bg-accent/60"
       >
-        <span className="text-[11px] text-(--fg-faint)">{t('This week left')}</span>
+        <span className="shrink-0 text-[11px] text-(--fg-faint)">{t('This week left')}</span>
         {list.map((u) => (
-          <span key={u.id} className="flex items-center gap-[5px]">
+          <span key={u.id} className="flex shrink-0 items-center gap-[5px]">
             <Ring pct={u.left} className={tone(u.left)} />
-            <span className="text-[12.5px] font-medium">{u.name}</span>
+            <span className="max-w-28 truncate text-[12.5px] font-medium">{u.name}</span>
             <span className={cn('font-mono text-[12.5px]', tone(u.left))}>{Math.round(u.left)}%</span>
           </span>
         ))}
@@ -95,7 +98,7 @@ export function UsageSummary() {
           <button
             type="button"
             aria-label={t('Usage details')}
-            className="mr-px flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent data-[state=open]:bg-accent"
+            className="mr-px flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent data-[state=open]:bg-accent"
           >
             <ChevronDown className="size-[13px]" />
           </button>

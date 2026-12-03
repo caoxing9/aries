@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils'
 import { client, notify, showPage } from '@/store/app'
 import {
   type NotifyWhen,
+  type OrchestrationDisplay,
   type SendBehavior,
   type Settings,
   type UpdateEvery,
@@ -264,6 +265,17 @@ function General() {
                 { id: 'steer', label: t('Steer') },
                 { id: 'interrupt', label: t('Interrupt') },
                 { id: 'queue', label: t('Queue') },
+              ]}
+            />
+          </SRow>
+          <SRow title={t('Subtasks display')} hint={t('Where delegated workers, reviews, and side chats appear')}>
+            <Seg<OrchestrationDisplay>
+              label={t('Subtasks display')}
+              value={s.orchestrationDisplay}
+              onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
+              options={[
+                { id: 'inline', label: t('In conversation') },
+                { id: 'sidebar-tree', label: t('Sidebar tree') },
               ]}
             />
           </SRow>

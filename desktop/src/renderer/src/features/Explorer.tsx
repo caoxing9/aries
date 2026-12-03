@@ -21,8 +21,8 @@ import { type PanelDef, useRegistry } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { closeExplorerTab, showExplorerTab, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 
-/** The order: Artifacts, Changes, Browser, Pull request, Files; others after them by their own order. */
-const ORDER = ['artifacts', 'changes', 'browser', 'pull-request', 'files']
+/** The order: Subtask, Artifacts, Changes, Browser, Pull request, Files; others after them by their own order. */
+const ORDER = ['workers', 'artifacts', 'changes', 'browser', 'pull-request', 'files']
 const rank = (p: PanelDef) => {
   const i = ORDER.indexOf(p.id)
   return i < 0 ? ORDER.length + p.order / 1000 : i

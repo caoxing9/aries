@@ -15,6 +15,7 @@ import { DiffFiles } from './DiffFiles'
 import { Segmented, Spinner, Stat } from './parts'
 import { addComment, noteKey, quoteDiff, removeComment, sendReview, setNote, useReview, watchChanges } from './store'
 import { WorkingMark } from '@/features/shell/Mark'
+import { ReviewWithButton } from '../orchestration'
 
 const NONE: never[] = []
 
@@ -91,6 +92,7 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
           <span className="min-w-0 shrink truncate text-[14px] font-semibold">{name}</span>
           {dir && <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground/70">{dir}</span>}
           <span className="flex-1" />
+          <ReviewWithButton workspace={workspace} paths={files.map((f) => f.path)} />
           <Stat {...sum} />
           {!single && (
             <div className="ml-2">

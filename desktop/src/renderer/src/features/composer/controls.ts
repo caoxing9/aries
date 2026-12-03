@@ -188,9 +188,15 @@ export function liveTarget(
     setProvider: () => {},
     setModel: (model) => {
       if (refused(provider, model)) return
+      const changed = agent.model && agent.model !== model
       patchAgent(agent.id, { model })
       client
         .request('set_agent_model_request', { agentId: agent.id, modelId: model })
+        .then(() => {
+          if (changed && (agent.contextUsed ?? 0) > 20_000) {
+            notify(t('Model changed · prompt cache may reset on the next turn'))
+          }
+        })
         .catch(failed('Could not change the model'))
     },
     setThinking: (id) => {

@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
+import { access } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
-import type { Appearance } from '../shared/bridge'
+import type { Appearance, EditorId } from '../shared/bridge'
 import { setUpAppIcon } from './appIcon'
 import { setUpDiagnostics } from './diagnostics'
 import { setUpFrame } from './frame'
@@ -100,6 +102,51 @@ function start(): void {
   })
   ipcMain.handle('shell:revealPath', (_event, path: string) => {
     if (typeof path === 'string' && path.startsWith('/')) shell.showItemInFolder(path)
+  })
+  let cachedEditors: Exclude<EditorId, 'finder'>[] | null = null
+  ipcMain.handle('shell:detectedEditors', async () => {
+    if (cachedEditors) return cachedEditors
+    const apps: { id: Exclude<EditorId, 'finder'>; bundle: string }[] = [
+      { id: 'cursor', bundle: 'Cursor.app' },
+      { id: 'vscode', bundle: 'Visual Studio Code.app' },
+      { id: 'zed', bundle: 'Zed.app' },
+    ]
+    const home = homedir()
+    const has = (p: string) =>
+      access(p).then(
+        () => true,
+        () => false,
+      )
+    const checks = await Promise.all(
+      apps.map(async (a) =>
+        (await has(join('/Applications', a.bundle))) || (await has(join(home, 'Applications', a.bundle))) ? a.id : null,
+      ),
+    )
+    cachedEditors = checks.filter((id): id is Exclude<EditorId, 'finder'> => id !== null)
+    return cachedEditors
+  })
+  ipcMain.handle('shell:openInEditor', async (_event, path: string, editor: EditorId) => {
+    if (typeof path !== 'string' || !path.startsWith('/')) return false
+    if (editor === 'finder') {
+      const err = await shell.openPath(path)
+      return !err
+    }
+    const appNames: Record<Exclude<EditorId, 'finder'>, [string, string]> = {
+      cursor: ['Cursor', 'cursor'],
+      vscode: ['Visual Studio Code', 'code'],
+      zed: ['Zed', 'zed'],
+    }
+    const entry = appNames[editor]
+    if (!entry) return false
+    const [appName, cli] = entry
+    if (process.platform === 'darwin') {
+      return new Promise<boolean>((resolve) => {
+        execFile('open', ['-a', appName, path], (err) => resolve(!err))
+      })
+    }
+    return new Promise<boolean>((resolve) => {
+      execFile(cli, [path], (err) => resolve(!err))
+    })
   })
   ipcMain.handle('dialog:pickFolder', async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender)

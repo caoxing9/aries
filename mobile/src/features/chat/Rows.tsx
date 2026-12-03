@@ -672,6 +672,12 @@ export function RowView({
               {tf('Retrying ({} of {}): {}', item.attempt, item.max, item.error)}
             </Text>
           )
+        case 'handoff':
+          return (
+            <Text className="py-1.5 text-center text-xs text-muted-foreground">
+              {tf('Handed off: {} → {}', item.fromModel || item.fromProvider, item.toModel || item.toProvider)}
+            </Text>
+          )
       }
     }
   }

@@ -228,7 +228,7 @@ function turn(
     } else {
       for (let i = body; i < workEnd; i++) {
         const k = items[i].kind
-        if (k === 'error' || k === 'notice' || k === 'retry')
+        if (k === 'error' || k === 'notice' || k === 'retry' || k === 'handoff')
           rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
       }
     }
@@ -662,7 +662,9 @@ const sameDay = (a: number, b: number): boolean => {
 }
 
 const atOf = (item: Item | undefined): string | undefined =>
-  item && (item.kind === 'user' || item.kind === 'assistant' || item.kind === 'tool') ? item.at : undefined
+  item && (item.kind === 'user' || item.kind === 'assistant' || item.kind === 'tool' || item.kind === 'handoff')
+    ? item.at
+    : undefined
 
 /** Total elapsed seconds for a turn (`start..end`): from its user message to its latest timestamped item. */
 export function turnDuration(items: Item[], start: number, end: number): number | undefined {

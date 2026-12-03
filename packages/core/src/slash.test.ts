@@ -48,4 +48,15 @@ describe("Claude Code's interactive commands", () => {
     expect(native('/hooks', 'claude')).toEqual({ kind: 'terminal', command: 'hooks' })
     expect(hint('hooks', 'claude')).toBe('Opens a terminal running claude')
   })
+
+  it('recognizes /btw, /handoff, and /review-with across providers while leaving /review alone', () => {
+    expect(native('/btw')).toEqual({ kind: 'btw', prompt: undefined })
+    expect(native('/btw how does auth work?', 'codex')).toEqual({ kind: 'btw', prompt: 'how does auth work?' })
+    expect(native('/handoff', 'antigravity')).toEqual({ kind: 'handoff' })
+    expect(native('/review-with check error handling', 'claude')).toEqual({
+      kind: 'review-with',
+      prompt: 'check error handling',
+    })
+    expect(native('/review', 'claude')).toBeNull()
+  })
 })

@@ -81,6 +81,33 @@ describe('itemOf', () => {
   it('skips kinds it does not know', () => {
     expect(itemOf({ type: 'something_new' })).toBeNull()
   })
+
+  it('reads handoff segment dividers and orchestration user message sources', () => {
+    expect(
+      itemOf({
+        type: 'handoff',
+        fromProvider: 'claude',
+        fromModel: 'claude-opus-4-6',
+        toProvider: 'codex',
+        toModel: 'gpt-5.4',
+        summary: '## Goal\nShip it',
+        at: '2026-12-03T00:00:00Z',
+      }),
+    ).toEqual({
+      kind: 'handoff',
+      fromProvider: 'claude',
+      fromModel: 'claude-opus-4-6',
+      toProvider: 'codex',
+      toModel: 'gpt-5.4',
+      summary: '## Goal\nShip it',
+      at: '2026-12-03T00:00:00Z',
+    })
+    expect(itemOf({ type: 'user_message', text: 'Worker result', source: 'orchestration' })).toMatchObject({
+      kind: 'user',
+      text: 'Worker result',
+      source: 'orchestration',
+    })
+  })
 })
 
 describe('applyLive', () => {

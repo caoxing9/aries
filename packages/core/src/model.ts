@@ -155,6 +155,16 @@ export interface Model {
   contextWindow?: number
 }
 
+export interface ProviderCapabilities {
+  readOnlyMode?: string
+  enforcesReadOnly?: boolean
+  canSteer?: boolean
+  canRewindConversation?: boolean
+  canRewindFiles?: boolean
+  supportsSubagents?: boolean
+  supportsMcp?: boolean
+}
+
 export interface Provider {
   id: string
   /** Underlying CLI family (`claude` | `codex` | `antigravity` | `gemini` | `grok`), when known. */
@@ -167,6 +177,21 @@ export interface Provider {
   models: Model[]
   modes: Opt[]
   defaultMode?: string
+  capabilities?: ProviderCapabilities
+}
+
+function capabilitiesOf(v: unknown): ProviderCapabilities | undefined {
+  const c = obj(v, 'capabilities')
+  if (!c) return undefined
+  return {
+    readOnlyMode: str(c, 'readOnlyMode'),
+    enforcesReadOnly: bool(c, 'enforcesReadOnly'),
+    canSteer: bool(c, 'canSteer'),
+    canRewindConversation: bool(c, 'canRewindConversation'),
+    canRewindFiles: bool(c, 'canRewindFiles'),
+    supportsSubagents: bool(c, 'supportsSubagents'),
+    supportsMcp: bool(c, 'supportsMcp'),
+  }
 }
 
 export function providerOf(v: unknown): Provider | null {
@@ -188,6 +213,7 @@ export function providerOf(v: unknown): Provider | null {
       }
     })
     .filter((m): m is Model => !!m)
+  const capabilities = capabilitiesOf(v)
   return {
     id,
     family: str(v, 'family'),
@@ -198,6 +224,7 @@ export function providerOf(v: unknown): Provider | null {
     models,
     modes: opts(v, 'modes'),
     defaultMode: str(v, 'defaultModeId'),
+    ...(capabilities ? { capabilities } : {}),
   }
 }
 
@@ -329,6 +356,41 @@ export function questionsOf(input: Json | undefined): Question[] | null {
   })
 }
 
+export interface WorkerDiffStat {
+  additions: number
+  deletions: number
+  files: string[]
+}
+
+export interface AgentLineage {
+  parentAgentId?: string
+  rootAgentId?: string
+  /** `worker` | `reviewer` | `side` | `compare` | `handoff` */
+  role?: string
+  /** `supervised` | `promoted` */
+  visibility?: string
+  /** `shared-readonly` | `worktree` | `shared-rw` */
+  isolation?: string
+  depth?: number
+  label?: string
+  wakeGroupId?: string
+  notifyParent?: boolean
+  worktreeDir?: string
+  worktreeBranch?: string
+  baseSha?: string
+  appliedAt?: string
+  worktreeRemoved?: boolean
+  diffStat?: WorkerDiffStat
+}
+
+export interface AgentSegment {
+  provider: string
+  model?: string
+  sessionId?: string
+  endedAt?: string
+  summary?: string
+}
+
 export interface Agent {
   id: string
   workspaceId?: string
@@ -364,6 +426,60 @@ export interface Agent {
   features?: Feature[]
   /** Extra directories the agent may access beyond `cwd` (Antigravity `--add-dir` / ACP `additionalDirectories`). */
   additionalDirectories?: string[]
+  /** Orchestration provenance & worker metadata, when part of a multi-agent tree. */
+  lineage?: AgentLineage
+  /** Previous provider segments from seamless in-place handoffs. */
+  segments?: AgentSegment[]
+  /** Set when the user stops a parent agent, halting automatic delegation/wakeups until resumed. */
+  collaborationStopped?: boolean
+  /** Consecutive failed delegated workers since last success or human message. */
+  consecutiveWorkerFailures?: number
+}
+
+function lineageOf(v: unknown): AgentLineage | undefined {
+  const l = obj(v, 'lineage')
+  if (!l) return undefined
+  const ds = obj(l, 'diffStat')
+  const diffStat: WorkerDiffStat | undefined = ds
+    ? {
+        additions: num(ds, 'additions') ?? 0,
+        deletions: num(ds, 'deletions') ?? 0,
+        files: arr(ds, 'files').filter((f): f is string => typeof f === 'string'),
+      }
+    : undefined
+  return {
+    parentAgentId: str(l, 'parentAgentId'),
+    rootAgentId: str(l, 'rootAgentId'),
+    role: str(l, 'role'),
+    visibility: str(l, 'visibility'),
+    isolation: str(l, 'isolation'),
+    depth: num(l, 'depth'),
+    label: str(l, 'label'),
+    wakeGroupId: str(l, 'wakeGroupId'),
+    notifyParent: bool(l, 'notifyParent'),
+    worktreeDir: str(l, 'worktreeDir'),
+    worktreeBranch: str(l, 'worktreeBranch'),
+    baseSha: str(l, 'baseSha'),
+    appliedAt: str(l, 'appliedAt'),
+    worktreeRemoved: bool(l, 'worktreeRemoved'),
+    ...(diffStat ? { diffStat } : {}),
+  }
+}
+
+function segmentsOf(v: unknown): AgentSegment[] {
+  return arr(v, 'segments')
+    .map((s): AgentSegment | null => {
+      const provider = str(s, 'provider')
+      if (!provider) return null
+      return {
+        provider,
+        model: str(s, 'model'),
+        sessionId: str(s, 'sessionId'),
+        endedAt: str(s, 'endedAt'),
+        summary: str(s, 'summary'),
+      }
+    })
+    .filter((s): s is AgentSegment => !!s)
 }
 
 export function agentOf(v: unknown): Agent | null {
@@ -374,6 +490,10 @@ export function agentOf(v: unknown): Agent | null {
   const labels = obj(v, 'labels')
   const title = str(v, 'title')
   const extraDirs = arr(v, 'additionalDirectories').filter((d): d is string => typeof d === 'string' && !!d.trim())
+  const lineage = lineageOf(v)
+  const segments = segmentsOf(v)
+  const collaborationStopped = bool(v, 'collaborationStopped')
+  const consecutiveWorkerFailures = num(v, 'consecutiveWorkerFailures')
   return {
     id,
     workspaceId: str(v, 'workspaceId'),
@@ -405,10 +525,69 @@ export function agentOf(v: unknown): Agent | null {
     sessionId: str(obj(v, 'persistence'), 'sessionId'),
     features: featuresOf(v),
     ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}),
+    ...(lineage ? { lineage } : {}),
+    ...(segments.length ? { segments } : {}),
+    ...(collaborationStopped ? { collaborationStopped } : {}),
+    ...(consecutiveWorkerFailures ? { consecutiveWorkerFailures } : {}),
   }
 }
 
 export const isRunning = (a: Agent): boolean => a.status === 'running' || a.status === 'initializing'
+
+/** True when `a` is a supervised child worker rolled up under its parent instead of cluttering the sidebar. */
+export const isSupervisedWorker = (a: Agent): boolean => !!a.parentId && a.lineage?.visibility !== 'promoted'
+
+/** Active (non-archived) supervised child workers of `parentId`, oldest first. */
+export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: string): Agent[] {
+  return Object.values(agents)
+    .filter(
+      (a) =>
+        !a.archived &&
+        (a.parentId === parentId || a.lineage?.parentAgentId === parentId) &&
+        a.lineage?.role !== 'handoff',
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+/** Pending permissions for `agentId` plus any bubbled up from its supervised child workers. */
+export function bubbledPendingOf(
+  agents: Record<string, Agent>,
+  agentId: string,
+): { agent: Agent; permission: Permission; fromWorker: boolean }[] {
+  const out: { agent: Agent; permission: Permission; fromWorker: boolean }[] = []
+  const self = agents[agentId]
+  if (self && !self.archived) {
+    for (const permission of self.pending) out.push({ agent: self, permission, fromWorker: false })
+  }
+  for (const child of supervisedWorkersOf(agents, agentId)) {
+    if (!isSupervisedWorker(child)) continue
+    for (const permission of child.pending) out.push({ agent: child, permission, fromWorker: true })
+  }
+  return out
+}
+
+/**
+ * Chronological provider trail for an agent (historical in-place handoff segments
+ * followed by its active provider), collapsing consecutive duplicate providers so
+ * stacked badges stay crisp and readable.
+ */
+export function providerTrailOf(agent: Agent): { provider: string; model?: string }[] {
+  const raw: { provider: string; model?: string }[] = []
+  for (const seg of agent.segments ?? []) {
+    if (seg.provider) raw.push({ provider: seg.provider, model: seg.model })
+  }
+  if (agent.provider) raw.push({ provider: agent.provider, model: agent.model })
+  const out: { provider: string; model?: string }[] = []
+  for (const item of raw) {
+    const prev = out[out.length - 1]
+    if (prev && prev.provider === item.provider) {
+      out[out.length - 1] = item
+    } else {
+      out.push(item)
+    }
+  }
+  return out
+}
 
 /** The agents list's entries: `{agent: {...}}` or the agent itself. */
 export function agentsOf(payload: unknown): Agent[] {

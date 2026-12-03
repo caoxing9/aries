@@ -16,6 +16,9 @@ export type Native =
   | { kind: 'config' }
   | { kind: 'memory' }
   | { kind: 'mcp' }
+  | { kind: 'btw'; prompt?: string }
+  | { kind: 'handoff' }
+  | { kind: 'review-with'; prompt?: string }
   | { kind: 'terminal'; command: string }
 
 /** Claude Code's command that shows a plan's banked limit resets and uses one. */
@@ -59,7 +62,12 @@ function isAntigravity(provider?: string): boolean {
 
 /** What Aries does for message `text` when it is one of the commands it takes; null: it goes to the agent. */
 export function native(text: string, provider?: string): Native | null {
-  const name = commandOf(text)?.toLowerCase()
+  const trimmed = text.trim()
+  const btw = /^\/btw(?:\s+([\s\S]+))?$/i.exec(trimmed)
+  if (btw) return { kind: 'btw', prompt: btw[1]?.trim() || undefined }
+  const reviewWith = /^\/review-with(?:\s+([\s\S]+))?$/i.exec(trimmed)
+  if (reviewWith) return { kind: 'review-with', prompt: reviewWith[1]?.trim() || undefined }
+  const name = commandOf(trimmed)?.toLowerCase()
   if (!name) return null
   switch (name) {
     case 'model':
@@ -83,6 +91,8 @@ export function native(text: string, provider?: string): Native | null {
       return { kind: 'config' }
     case 'memory':
       return { kind: 'memory' }
+    case 'handoff':
+      return { kind: 'handoff' }
     case 'mcp':
       return isClaude(provider) || isAntigravity(provider) ? { kind: 'mcp' } : null
     default:
