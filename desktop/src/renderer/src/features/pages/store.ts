@@ -292,7 +292,7 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
   if (r.ok) refreshProviders(providers)
 }
 
-/** Installs Claude Code or Codex with its own installer, then asks the providers again. */
+/** Installs an agent's CLI with its own installer, then asks the providers again. */
 export async function installAgent(provider: string): Promise<void> {
   if (usePages.getState().agentInstalls[provider]?.running) return
   set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: true } } }))

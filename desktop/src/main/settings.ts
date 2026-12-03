@@ -292,13 +292,18 @@ async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; e
   }
 }
 
-/** Claude Code's and Codex's own installers, into `~/.local/bin`. */
+/** The agents' own installers, each into `~/.local/bin`. */
 async function installAgent(provider: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   const home = homedir()
   const bin = join(home, '.local/bin')
   let script: string
+  let program = provider
   if (provider === 'claude') script = 'curl -fsSL --retry 3 https://claude.ai/install.sh | bash'
-  else if (provider === 'codex') {
+  else if (provider === 'grok') script = 'curl -fsSL --retry 3 https://x.ai/cli/unified/install.sh | bash'
+  else if (provider === 'antigravity') {
+    script = 'curl -fsSL --retry 3 https://antigravity.google/cli/install.sh | bash'
+    program = 'agy'
+  } else if (provider === 'codex') {
     const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
     script =
       `set -e; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; ` +
@@ -308,11 +313,13 @@ async function installAgent(provider: unknown): Promise<{ ok: true } | { ok: fal
       `mkdir -p "${bin}"; install -m 755 "$F" "${bin}/codex"`
   } else return { ok: false, error: 'Aries does not install this agent' }
   try {
-    await run('/bin/bash', ['-c', script], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home })
+    // Its own shell, for an installer that puts `~/.local/bin` on its `PATH`.
+    const shell = process.env.SHELL ?? '/bin/zsh'
+    await run('/bin/bash', ['-c', script], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, SHELL: shell })
   } catch (error) {
     return { ok: false, error: (error as Error).message }
   }
-  if (!existsSync(join(bin, provider))) return { ok: false, error: `the installer left no ${provider} in ${bin}` }
+  if (!existsSync(join(bin, String(program)))) return { ok: false, error: `the installer left no ${program} in ${bin}` }
   return { ok: true }
 }
 

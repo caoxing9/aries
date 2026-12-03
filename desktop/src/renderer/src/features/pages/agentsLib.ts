@@ -444,5 +444,6 @@ export function newer(installed: string, latest: string): boolean {
   return false
 }
 
-/** Aries installs these two itself, on this Mac. */
-export const installable = (provider: string): boolean => provider === 'claude' || provider === 'codex'
+/** Aries installs these itself, on this Mac, each with its own installer. */
+export const installable = (provider: string): boolean =>
+  provider === 'claude' || provider === 'codex' || provider === 'grok' || provider === 'antigravity'
