@@ -173,8 +173,16 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         tokio::select! {
             command = inbox.recv() => {
                 let Some(command) = command else { break };
-                if let Err(error) = claude.command(command).await {
-                    claude.fail(error.to_string());
+                match claude.command(command).await {
+                    // It ended before it read what was written: why it
+                    // ended (its exit, what it said) is the turn's end,
+                    // not the closed pipe.
+                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe && claude.process.is_some() => {
+                        claude.busy = true;
+                        claude.stopped().await;
+                    }
+                    Err(error) => claude.fail(error.to_string()),
+                    Ok(()) => {}
                 }
             }
             line = super::line(&mut claude.process) => match line {

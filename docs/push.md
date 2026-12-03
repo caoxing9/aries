@@ -40,12 +40,9 @@ Aries service (each space's) ──ws──▶ push gateway (aries-relay /push) 
 - Nothing for a turn the user stopped, an agent another started, an
   automation's run that finished as it should (a failed one is said), or
   anything before the service started.
-- **Someone at the Mac:** a turn's end is not pushed while Aries is the
-  app in front there and the Mac was used in the last five minutes. The
-  app says whether it is in front as that changes and every 30 s
-  (`aries.presence.request {front}`; a word holds 90 s); the service asks
-  macOS how long since the last key or pointer event. Approvals and
-  questions are pushed all the same.
+- **Someone at the Mac:** pushed all the same. The Mac notifies too (for
+  any conversation not on screen there), so the phone and the Mac both
+  hear of it.
 - A plan's limit passing 80% and 95%: the app watches the plans and asks
   the service to push it (`aries.push.usage.request {label, percent, ends}`).
 - Each kind can be turned off on the phone (Turn finished, Approvals,
