@@ -200,6 +200,8 @@ aries react DONE
 - `triggers` 是集成盯着的事，每项有 `id`、给人看的 `label` 和背后的 `probe`（就是上面「事件触发」里的探测脚本，可带 `everyMs`）。客户端新建自动化时按名字列出来供选择，用户不用看脚本。触发器还可以带 `reply`：自动化自己没有回话方式时，由它回给引发事件的人。
 - `use` 是集成提供给别人的命令。插件的脚本、自动化里的 Agent 用 `aries use <id> <参数…>` 调用，由服务以这个集成的身份运行，凭据不外传。
 - `setup` 是装好后要运行一次的命令，比如登录；在客户端的「集成」页里点按钮时由服务运行，没有终端，所以它要自己打开浏览器并等到完成。`setupLabel` 是按钮上的字。`status` 是一条命令，用一行字说明现在是谁的账号，还没设置好时失败。
+- `usage` 是一条读 Agent 套餐余量的命令，集成和插件都可以有：打印一行 JSON，`{"providers":[…]}`，每一项和服务自己读的 Claude、Codex 一样（`providerId`、`displayName`、`planLabel`、`windows`，窗口里是 `id`、`label`、`usedPct` 或 `remainingPct`、`resetsAt`，读不到时带 `error`）。客户端查用量（`provider.usage.list.request`）时，服务运行每个在用的包的这条命令，把结果并进去；失败或打印了别的，就当没有。
+- `"optional": true`：随 Aries 自带、但一开始收起的包，用户在「集成」页里加上才有（加上以后和别的自带包一样，可以关掉、可以再收起）。
 
 **插件的清单**（`.aries-plugin/plugin.json`）只有元数据和它自己的设置：
 

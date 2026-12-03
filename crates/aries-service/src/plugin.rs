@@ -68,7 +68,14 @@
 //! it is turned on again. And one can be removed, what it kept with
 //! it: one installed goes from the disk, one that comes with Aries is
 //! put away, to be brought back. Which are off and which put away is
-//! in `plugins.json` of the service's home.
+//! in `plugins.json` of the service's home. One that comes with Aries
+//! and says `"optional": true` begins put away: not there until
+//! someone brings it in.
+//!
+//! Either may read what is left of an agent's plan (`usage`, a command
+//! that prints one line of JSON: the entries it adds to
+//! `provider.usage.list.response`, each as the service's own are). It
+//! is asked whenever usage is, while it is there and on.
 //!
 //! Its own settings can be handed on: `plugin/export` writes them as
 //! one line of text (its id and each value, the secret ones too:
@@ -211,6 +218,8 @@ pub(crate) fn read(dir: &Path, fallback: &str) -> Result<Value, String> {
         "description": text(&manifest, "description").or_else(|| text(display, "shortDescription")),
         "version": text(&manifest, "version"),
         "use": text(&manifest, "use"),
+        "usage": text(&manifest, "usage"),
+        "optional": manifest["optional"] == true,
         "dir": dir.display().to_string(),
         "color": text(display, "brandColor").filter(|color| {
             color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|digit| digit.is_ascii_hexdigit())
@@ -535,8 +544,9 @@ fn bundled() -> Option<PathBuf> {
         .filter(|folder| folder.is_dir())
 }
 
-/// Which are turned off, and which of those that come with Aries are
-/// put away: `{"off":[ids],"away":[ids]}`.
+/// Which are turned off, which of those that come with Aries are put
+/// away, and which of its optional ones were brought in:
+/// `{"off":[ids],"away":[ids],"brought":[ids]}`.
 pub(crate) fn kept(home: &Path) -> Value {
     fs::read(home.join("plugins.json"))
         .ok()
@@ -567,7 +577,19 @@ pub(crate) fn mark(home: &Path, list: &str, id: &str, on: bool) -> Result<(), St
     .map_err(|error| error.to_string())
 }
 
-/// Those that come with Aries and were put away: to bring back.
+/// Whether one that comes with Aries is put away: it was removed, or it
+/// is optional and nobody brought it in.
+fn hidden(kept: &Value, optional: bool, id: &str) -> bool {
+    among(kept, "away", id) || (optional && !among(kept, "brought", id))
+}
+
+/// One that comes with Aries, there again (or, optional, for the first time).
+fn bring(home: &Path, id: &str) -> Result<(), String> {
+    mark(home, "away", id, false)?;
+    mark(home, "brought", id, true)
+}
+
+/// Those that come with Aries and are put away: to bring back.
 fn away(home: &Path) -> Vec<Value> {
     let kept = kept(home);
     let installed = list(home);
@@ -578,12 +600,13 @@ fn away(home: &Path) -> Vec<Value> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_str()?.to_owned();
-            if !among(&kept, "away", &name)
-                || installed.iter().any(|package| package["id"] == name.as_str())
-            {
+            if installed.iter().any(|package| package["id"] == name.as_str()) {
                 return None;
             }
             let package = read(&entry.path(), &name).ok()?;
+            if !hidden(&kept, package["optional"] == true, &name) {
+                return None;
+            }
             Some(json!({"id":name,"kind":package["kind"],"name":package["name"],"description":package["description"]}))
         })
         .collect()
@@ -609,12 +632,18 @@ pub fn list(home: &Path) -> Vec<Value> {
             if !named(&name) || packages.iter().any(|known| known["id"] == name.as_str()) {
                 continue;
             }
-            // One that comes with Aries and was put away is not there.
-            if builtin && among(&kept, "away", &name) {
-                continue;
-            }
             let path = entry.path();
             if !path.is_dir() {
+                continue;
+            }
+            // One that comes with Aries and is put away is not there.
+            if builtin
+                && hidden(
+                    &kept,
+                    read(&path, &name).is_ok_and(|package| package["optional"] == true),
+                    &name,
+                )
+            {
                 continue;
             }
             let linked =
@@ -924,6 +953,36 @@ async fn run(
     }
 }
 
+/// What those that are there and on read of the agents' plans: the
+/// entries each one's `usage` command prints (`{"providers":[…]}` or the
+/// list itself), for `provider.usage.list.response`. One that fails or
+/// prints something else adds nothing.
+pub async fn usage(home: &Path) -> Vec<Value> {
+    let mut entries = Vec::new();
+    for plugin in list(home) {
+        let (true, Some(command)) = (plugin["enabled"] == true, plugin["usage"].as_str()) else {
+            continue;
+        };
+        let Ok(said) = run(home, &plugin, command, Duration::from_secs(40)).await else {
+            continue;
+        };
+        let Ok(mut read) = serde_json::from_str::<Value>(&said) else {
+            continue;
+        };
+        if read.is_object() {
+            read = read["providers"].take();
+        }
+        entries.extend(
+            read.as_array()
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry["providerId"].is_string() && entry["windows"].is_array())
+                .cloned(),
+        );
+    }
+    entries
+}
+
 /// What is at `path`, gone: a link taken away, a folder with all in it.
 pub(crate) fn clear(path: &Path) -> Result<(), String> {
     let Ok(kind) = fs::symlink_metadata(path) else {
@@ -1190,8 +1249,8 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             // Its settings are why it is wanted: one that comes with
             // Aries and was put away is brought back, one turned off is
             // on again.
-            if among(&kept(&home), "away", wanted) {
-                mark(&home, "away", wanted, false)?;
+            if find(&home, wanted).is_none() {
+                bring(&home, wanted)?;
             }
             find(&home, wanted).ok_or_else(|| {
                 format!("These settings are for {wanted}, which is not here: add it first")
@@ -1356,6 +1415,7 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             }
             if plugin["source"] == "builtin" {
                 mark(&home, "away", id, true)?;
+                mark(&home, "brought", id, false)?;
             } else {
                 clear(&root(&home).join(id))?;
             }
@@ -1370,7 +1430,7 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             if !named(id) {
                 return Err("Unknown plugin".into());
             }
-            mark(&home, "away", id, false)?;
+            bring(&home, id)?;
             find(&home, id).ok_or("Unknown plugin")?;
             json!({})
         }
@@ -1447,8 +1507,41 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AUTOMATION, INTEGRATION, PLUGIN, list, named, read};
+    use super::{AUTOMATION, INTEGRATION, PLUGIN, hidden, list, named, read, usage};
+    use serde_json::json;
     use std::{fs, path::Path};
+
+    #[test]
+    fn an_optional_one_that_comes_with_aries_is_put_away_until_brought_in() {
+        let kept = json!({});
+        assert!(!hidden(&kept, false, "hub"));
+        assert!(hidden(&kept, true, "more"));
+        let kept = json!({"brought":["more"]});
+        assert!(!hidden(&kept, true, "more"));
+        // Removed again: put away as any other is.
+        let kept = json!({"away":["more","hub"]});
+        assert!(hidden(&kept, true, "more"));
+        assert!(hidden(&kept, false, "hub"));
+    }
+
+    #[tokio::test]
+    async fn usage_is_read_from_those_that_are_there_and_on() {
+        let home = tempfile::tempdir().unwrap();
+        let entry = r#"{"providerId":"other","displayName":"Other","windows":[{"id":"weekly","label":"Weekly","usedPct":40}]}"#;
+        let more = home.path().join("plugins/more");
+        put(&more, INTEGRATION, r#"{"id":"more","usage":"cat read.json"}"#);
+        put(&more, "read.json", &format!(r#"{{"providers":[{entry},{{"windows":[]}}]}}"#));
+        // One that fails, and one that says something else, add nothing.
+        put(&home.path().join("plugins/broken"), INTEGRATION, r#"{"id":"broken","usage":"exit 1"}"#);
+        put(&home.path().join("plugins/odd"), INTEGRATION, r#"{"id":"odd","usage":"echo hello"}"#);
+        let read = usage(home.path()).await;
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0]["providerId"], "other");
+        assert_eq!(read[0]["windows"][0]["usedPct"], 40);
+        // Turned off, it is not asked.
+        fs::write(home.path().join("plugins.json"), r#"{"off":["more"]}"#).unwrap();
+        assert!(usage(home.path()).await.is_empty());
+    }
 
     /// `words` as the file `inside` of `dir`, the folders on the way made.
     fn put(dir: &Path, inside: &str, words: &str) {
