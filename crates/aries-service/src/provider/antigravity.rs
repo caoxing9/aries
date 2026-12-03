@@ -2303,46 +2303,36 @@ fn session_open_params(
     params
 }
 
-/// Whether a permission Antigravity asks is answered here without asking
-/// the person, as T3 Code's policy answers it: reading, searching and
-/// thinking always; with full access everything; with accepted edits an
-/// edit whose files are all in the workspace (or its additional directories).
+/// Whether a permission Antigravity asks in `AccessPolicy::Standard` is
+/// answered here without asking the person (delegates to the unified
+/// [`super::policy`] engine).
+#[cfg(test)]
 pub(super) fn answered(mode: &str, call: &Value, cwd: &str, additional_directories: &[String]) -> bool {
-    let kind = call["kind"].as_str().unwrap_or_default();
-    if matches!(kind, "read" | "search" | "think") {
-        return true;
-    }
-    match mode {
-        "bypassPermissions" => true,
-        "acceptEdits" if kind == "edit" => {
-            let roots: Vec<&Path> = std::iter::once(Path::new(cwd))
-                .chain(
-                    additional_directories
-                        .iter()
-                        .map(String::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(Path::new),
-                )
-                .collect();
-            let paths: Vec<&str> = call["locations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|location| location["path"].as_str())
-                .collect();
-            !paths.is_empty()
-                && paths.iter().all(|path| {
-                    let path = Path::new(path);
-                    path.is_absolute()
-                        && !path
-                            .components()
-                            .any(|part| part == std::path::Component::ParentDir)
-                        && roots.iter().any(|root| path.starts_with(root))
-                })
-        }
-        _ => false,
-    }
+    let start = Start {
+        family: "antigravity",
+        cwd: cwd.to_owned(),
+        settings: Value::Null,
+        session: None,
+        model: None,
+        thinking: None,
+        mode: mode.to_owned(),
+        cost: 0.0,
+        env: Vec::new(),
+        plugins: Vec::new(),
+        record: None,
+        append_system_prompt: None,
+        additional_directories: additional_directories.to_vec(),
+        features: Value::Null,
+        fork_from: None,
+        fork_fallback_context: None,
+        access_policy: super::AccessPolicy::Standard,
+        orchestration: super::OrchestrationContext::default(),
+    };
+    let shown = row("", call);
+    matches!(
+        super::policy::evaluate_acp(&start, call, &shown, false),
+        super::policy::Decision::Allow
+    )
 }
 
 fn todo_item(text: &Value, status: Option<&str>) -> Value {
@@ -4617,7 +4607,7 @@ impl Antigravity {
                 }
             }
             Command::Mode(mode) => {
-                self.start.mode = mode.clone();
+                self.start.sync_mode(&mode);
                 (self.emit)(Event::Mode(mode));
                 if self.process.is_some() {
                     self.set_mode().await?;
@@ -4838,31 +4828,45 @@ impl Antigravity {
         }
         let options = params["options"].clone();
         let question = id.starts_with("interaction_") || is_ask_question(&known);
-        if !question
-            && answered(
-                &self.start.mode,
-                &known,
-                &self.start.cwd,
-                &self.start.additional_directories,
-            )
-        {
-            let pick = ["allow_once", "allow_always"].iter().find_map(|kind| {
-                options
-                    .as_array()?
-                    .iter()
-                    .find(|option| option["kind"] == *kind)?["optionId"]
-                    .as_str()
-            });
-            let outcome = match pick {
-                Some(option) => json!({"outcome":"selected","optionId":option}),
-                None => json!({"outcome":"cancelled"}),
-            };
-            return self
-                .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
-                .await;
+        let shown = row(id, &known);
+        if !question {
+            match super::policy::evaluate_acp(&self.start, &known, &shown, false) {
+                super::policy::Decision::Allow => {
+                    let pick = ["allow_once", "allow_always"].iter().find_map(|kind| {
+                        options
+                            .as_array()?
+                            .iter()
+                            .find(|option| option["kind"] == *kind)?["optionId"]
+                            .as_str()
+                    });
+                    let outcome = match pick {
+                        Some(option) => json!({"outcome":"selected","optionId":option}),
+                        None => json!({"outcome":"cancelled"}),
+                    };
+                    return self
+                        .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
+                        .await;
+                }
+                super::policy::Decision::Deny { .. } => {
+                    let pick = ["reject_once", "reject_always"].iter().find_map(|kind| {
+                        options
+                            .as_array()?
+                            .iter()
+                            .find(|option| option["kind"] == *kind)?["optionId"]
+                            .as_str()
+                    });
+                    let outcome = match pick {
+                        Some(option) => json!({"outcome":"selected","optionId":option}),
+                        None => json!({"outcome":"cancelled"}),
+                    };
+                    return self
+                        .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
+                        .await;
+                }
+                super::policy::Decision::Ask => {}
+            }
         }
         self.detached_idle = None;
-        let shown = row(id, &known);
         let input = &known["rawInput"];
         let asked = crate::state::id();
         // What Antigravity warns of with its options.
@@ -5089,10 +5093,11 @@ impl Antigravity {
                 if let Some(mode) = update["currentModeId"].as_str() {
                     self.agent_mode = mode.to_owned();
                     if self.ready
+                        && self.start.access_policy != super::AccessPolicy::ReadOnly
                         && let Some(next) =
                             host_mode_for_agent_update(&self.start.mode, mode, &self.modes)
                     {
-                        self.start.mode = next.clone();
+                        self.start.sync_mode(&next);
                         (self.emit)(Event::Mode(next));
                     }
                 }
@@ -5129,10 +5134,11 @@ impl Antigravity {
                     self.agent_mode = current.clone();
                     self.mode = Some(mode);
                     if self.ready
+                        && self.start.access_policy != super::AccessPolicy::ReadOnly
                         && let Some(next) =
                             host_mode_for_agent_update(&self.start.mode, &current, &self.modes)
                     {
-                        self.start.mode = next.clone();
+                        self.start.sync_mode(&next);
                         (self.emit)(Event::Mode(next));
                     }
                 }
@@ -5499,6 +5505,7 @@ mod tests {
                 fork_from: None,
                 fork_fallback_context: None,
                 access_policy: super::super::AccessPolicy::Standard,
+                orchestration: super::super::OrchestrationContext::default(),
             },
             emit,
             process: None,

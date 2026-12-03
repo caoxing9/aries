@@ -10,18 +10,19 @@ import { providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
-import { closeHandoffDialog, patchHandoff, submitHandoff, useOrchestration } from './store'
+import { closeHandoffDialog, defaultHandoffMode, patchHandoff, submitHandoff, useOrchestration } from './store'
 
 export function HandoffDialog() {
   useZh()
   const handoff = useOrchestration((s) => s.handoff)
-  const providers = useApp((s) => s.providers).filter(providerAvailable)
+  const allProviders = useApp((s) => s.providers)
+  const providers = allProviders.filter(providerAvailable)
   if (!handoff) return null
 
   const targetProvider = providers.find((p) => p.id === handoff.provider)
   const models = targetProvider?.models ?? []
-  const fromLabel =
-    useApp.getState().providers.find((p) => p.id === handoff.agent.provider)?.label ?? handoff.agent.provider
+  const modes = targetProvider?.modes ?? []
+  const fromLabel = allProviders.find((p) => p.id === handoff.agent.provider)?.label ?? handoff.agent.provider
 
   const selectProvider = (providerId: string) => {
     const p = providers.find((x) => x.id === providerId)
@@ -30,6 +31,14 @@ export function HandoffDialog() {
       provider: providerId,
       model: def?.id,
       thinkingId: def?.defaultThinking,
+      modeId: defaultHandoffMode(handoff.agent, p, handoff.mode, allProviders),
+    })
+  }
+
+  const selectHandoffMode = (mode: 'in_place' | 'new_conversation') => {
+    patchHandoff({
+      mode,
+      modeId: defaultHandoffMode(handoff.agent, targetProvider, mode, allProviders),
     })
   }
 
@@ -51,7 +60,7 @@ export function HandoffDialog() {
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => patchHandoff({ mode: 'in_place' })}
+            onClick={() => selectHandoffMode('in_place')}
             className={cn(
               'flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors',
               handoff.mode === 'in_place' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
@@ -67,7 +76,7 @@ export function HandoffDialog() {
           </button>
           <button
             type="button"
-            onClick={() => patchHandoff({ mode: 'new_conversation' })}
+            onClick={() => selectHandoffMode('new_conversation')}
             className={cn(
               'flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors',
               handoff.mode === 'new_conversation' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
@@ -83,7 +92,7 @@ export function HandoffDialog() {
           </button>
         </div>
 
-        {/* Target provider & model pickers */}
+        {/* Target provider, model & permission pickers */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap items-center gap-1">
             {providers.map((p) => (
@@ -103,23 +112,39 @@ export function HandoffDialog() {
               </button>
             ))}
           </div>
-          {models.length > 0 && (
-            <select
-              aria-label={t('Model')}
-              value={handoff.model ?? ''}
-              onChange={(e) => {
-                const m = models.find((x) => x.id === e.target.value)
-                patchHandoff({ model: e.target.value, thinkingId: m?.defaultThinking })
-              }}
-              className="ml-auto h-7 max-w-[220px] rounded-md border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary/60"
-            >
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          )}
+          <div className="ml-auto flex items-center gap-1.5">
+            {models.length > 0 && (
+              <select
+                aria-label={t('Model')}
+                value={handoff.model ?? ''}
+                onChange={(e) => {
+                  const m = models.find((x) => x.id === e.target.value)
+                  patchHandoff({ model: e.target.value, thinkingId: m?.defaultThinking })
+                }}
+                className="h-7 max-w-[180px] rounded-md border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary/60"
+              >
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {modes.length > 0 && (
+              <select
+                aria-label={t('Permissions')}
+                value={handoff.modeId ?? ''}
+                onChange={(e) => patchHandoff({ modeId: e.target.value || undefined })}
+                className="h-7 max-w-[150px] rounded-md border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary/60"
+              >
+                {modes.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {t(m.label)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
 
         {/* Editable structured handoff brief */}

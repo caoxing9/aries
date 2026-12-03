@@ -2,13 +2,30 @@
 // or delegated worktree worker). Shown side-by-side inside the right Explorer workspace
 // (`embedded`) on normal screens, with a full-pane fallback on narrow screens.
 
-import { ArrowLeft, Check, GitBranch, MessageSquareReply, ShieldCheck, Square, Trash2 } from 'lucide-react'
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  GitBranch,
+  MessageSquareReply,
+  Shield,
+  ShieldCheck,
+  Square,
+  Trash2,
+} from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { t, tf, useZh } from '@/i18n'
-import { isRunning } from '@aries/core/model'
+import { isRunning, type Opt } from '@aries/core/model'
 import { cn } from '@/lib/utils'
-import { loadTimeline, stopAgent, useApp } from '@/store/app'
+import { loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
 import { StatusDot } from '../StatusDot'
 import { TimelineActionsContext } from '../conversation/MessageActions'
@@ -34,6 +51,49 @@ function roleLabel(role?: string): string {
     default:
       return t('Worker')
   }
+}
+
+function WorkerModePicker({ workerId, modeId, modes }: { workerId: string; modeId?: string; modes: Opt[] }) {
+  if (!modes.length) return null
+  const current = modes.find((m) => m.id === modeId) ?? modes[0]
+  const pick = (id: string) => {
+    const existing = useApp.getState().agents[workerId]
+    if (existing) upsertAgent({ ...existing, modeId: id })
+    setAgentMode(workerId, id)
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={t('Permissions')}
+          title={t('Permissions')}
+          data-testid="worker-mode-picker"
+          className="flex h-5 shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <Shield className="size-2.5 shrink-0" />
+          <span className="max-w-24 truncate">{t(current.label)}</span>
+          <ChevronDown className="size-2.5 shrink-0 opacity-70" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={4} className="max-w-[calc(100vw-24px)] min-w-56 p-1">
+        <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[11px] font-medium text-muted-foreground">
+          {t('Permissions')}
+        </DropdownMenuLabel>
+        {modes.map((m) => (
+          <DropdownMenuItem key={m.id} onSelect={() => pick(m.id)} className="flex items-start gap-2 px-2 py-1.5">
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-[12.5px] font-medium text-foreground">{t(m.label)}</span>
+              {m.description && (
+                <span className="text-[11px] leading-snug text-muted-foreground">{t(m.description)}</span>
+              )}
+            </span>
+            {m.id === current.id && <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 export function WorkerView({
@@ -85,7 +145,9 @@ export function WorkerView({
 
   const running = isRunning(worker)
   const lineage = worker.lineage
-  const providerLabel = providers.find((p) => p.id === worker.provider)?.label ?? worker.provider
+  const providerObj = providers.find((p) => p.id === worker.provider)
+  const providerLabel = providerObj?.label ?? worker.provider
+  const workerModes = worker.modes.length ? worker.modes : (providerObj?.modes ?? [])
   const isReadOnly = lineage?.isolation === 'shared-readonly'
   const isWorktree = lineage?.isolation === 'worktree'
   const diff = lineage?.diffStat
@@ -159,6 +221,7 @@ export function WorkerView({
             WT
           </span>
         )}
+        {!isReadOnly && <WorkerModePicker workerId={worker.id} modeId={worker.modeId} modes={workerModes} />}
         {hasDiff && diff && (
           <span className="flex items-center gap-1 font-mono text-[10.5px]">
             <span className="text-success">+{diff.additions}</span>

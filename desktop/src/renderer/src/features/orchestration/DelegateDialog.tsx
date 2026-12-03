@@ -15,9 +15,12 @@ import {
   closeDelegateDialog,
   type DelegateDialogState,
   defaultOtherProvider,
+  defaultWorktreeMode,
+  modeRank,
   spawnDelegatedWorker,
   useOrchestration,
 } from './store'
+import { providerFamily } from '@aries/core/model'
 
 function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const providers = useApp((s) => s.providers).filter(providerAvailable)
@@ -28,8 +31,12 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     ...providers.filter((p) => p.id === state.agent.provider),
   ]
   const initial = defaultOtherProvider(state.agent.provider)
-  const [provider, setProvider] = useState(initial?.provider ?? state.agent.provider)
+  const initialProvider = ordered.find((p) => p.id === (initial?.provider ?? state.agent.provider)) ?? ordered[0]
+  const [provider, setProvider] = useState(initialProvider?.id ?? state.agent.provider)
   const [model, setModel] = useState<string | undefined>(initial?.model)
+  const [modeId, setModeId] = useState<string | undefined>(() =>
+    defaultWorktreeMode(state.agent, initialProvider, providers),
+  )
   const [isolation, setIsolation] = useState<'worktree' | 'readonly'>('worktree')
   const [label, setLabel] = useState('')
   const [prompt, setPrompt] = useState(state.prompt)
@@ -37,12 +44,15 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
 
   const targetProvider = ordered.find((p) => p.id === provider) ?? ordered[0]
   const models = targetProvider?.models ?? []
+  const targetFam = targetProvider ? providerFamily(targetProvider.id, providers) : 'claude'
+  const worktreeModes = (targetProvider?.modes ?? []).filter((m) => modeRank(targetFam, m.id) >= 1)
 
   const selectProvider = (id: string) => {
     const p = ordered.find((x) => x.id === id)
     const def = p?.models.find((m) => m.isDefault) ?? p?.models[0]
     setProvider(id)
     setModel(def?.id)
+    setModeId(defaultWorktreeMode(state.agent, p, providers))
   }
 
   const submit = async () => {
@@ -52,6 +62,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     const created = await spawnDelegatedWorker(state.agent, {
       provider: targetProvider.id,
       model,
+      modeId: isolation === 'worktree' ? modeId : undefined,
       prompt: q,
       label: label.trim() || undefined,
       isolation,
@@ -147,18 +158,40 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
           </button>
         </div>
 
-        {/* Optional short worker label */}
-        <div className="flex flex-col gap-1">
-          <label htmlFor="delegate-label" className="text-[12px] font-medium text-muted-foreground">
-            {t('Label (optional)')}
-          </label>
-          <input
-            id="delegate-label"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder={t('e.g. auth-tests, api-refactor')}
-            className="h-8 rounded-lg border bg-background px-3 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
-          />
+        {/* Optional short worker label + worktree permission mode */}
+        <div className="flex items-end gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <label htmlFor="delegate-label" className="text-[12px] font-medium text-muted-foreground">
+              {t('Label (optional)')}
+            </label>
+            <input
+              id="delegate-label"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder={t('e.g. auth-tests, api-refactor')}
+              className="h-8 rounded-lg border bg-background px-3 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+            />
+          </div>
+          {isolation === 'worktree' && worktreeModes.length > 0 && (
+            <div className="flex shrink-0 flex-col gap-1">
+              <label htmlFor="delegate-mode" className="text-[12px] font-medium text-muted-foreground">
+                {t('Permissions')}
+              </label>
+              <select
+                id="delegate-mode"
+                aria-label={t('Permissions')}
+                value={modeId ?? ''}
+                onChange={(e) => setModeId(e.target.value || undefined)}
+                className="h-8 max-w-[190px] rounded-lg border bg-background px-2.5 text-[12px] text-foreground outline-none focus:border-primary/60"
+              >
+                {worktreeModes.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {t(m.label)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Focused subtask instructions */}

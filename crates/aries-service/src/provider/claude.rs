@@ -732,7 +732,7 @@ impl Claude {
                     .await
             }
             Command::Mode(mode) => {
-                self.start.mode = mode.clone();
+                self.start.sync_mode(&mode);
                 (self.emit)(Event::Mode(mode.clone()));
                 self.control(json!({"subtype":"set_permission_mode","mode":mode}))
                     .await
@@ -788,11 +788,31 @@ impl Claude {
         }
     }
 
-    fn mode(&mut self, mode: &Value) {
-        if let Some(mode) = mode.as_str().filter(|mode| *mode != self.start.mode) {
-            self.start.mode = mode.to_owned();
-            (self.emit)(Event::Mode(mode.to_owned()));
+    fn mode(&mut self, mode: &Value) -> Option<String> {
+        let reported = mode.as_str()?;
+        if reported == self.start.mode {
+            return None;
         }
+        // If an autonomous worktree worker requested `auto` (classifier mode) and
+        // this Claude account doesn't offer it (falling back to `default`), upgrade
+        // to `acceptEdits` instead of collapsing all the way to Always Ask.
+        if reported == "default"
+            && self.start.mode == "auto"
+            && matches!(
+                self.start.access_policy,
+                super::AccessPolicy::IsolatedWorktree { autonomous: true, .. }
+            )
+        {
+            self.start.sync_mode("acceptEdits");
+            (self.emit)(Event::Mode("acceptEdits".to_owned()));
+            return Some("acceptEdits".to_owned());
+        }
+        if self.start.access_policy == super::AccessPolicy::ReadOnly && reported != "plan" {
+            return Some("plan".to_owned());
+        }
+        self.start.sync_mode(reported);
+        (self.emit)(Event::Mode(reported.to_owned()));
+        None
     }
 
     async fn read(&mut self, line: &str) -> io::Result<()> {
@@ -805,7 +825,12 @@ impl Claude {
         let within = event["parent_tool_use_id"].as_str().map(str::to_owned);
         let own = within.is_none();
         match event["type"].as_str() {
-            Some("system") => self.system(&event),
+            Some("system") => {
+                if let Some(restore_mode) = self.system(&event) {
+                    self.control(json!({"subtype":"set_permission_mode","mode":restore_mode}))
+                        .await?;
+                }
+            }
             Some("stream_event") if own => self.streaming(&event["event"]),
             Some("assistant") => self.said(&event, within),
             Some("user") if event["isReplay"] == true => {
@@ -828,7 +853,7 @@ impl Claude {
             Some("control_request") => {
                 let id = event["request_id"].as_str().unwrap_or_default().to_owned();
                 if event["request"]["subtype"] == "can_use_tool" {
-                    self.ask(id, &event["request"]);
+                    self.ask(id, &event["request"]).await?;
                 } else {
                     self.send(json!({"type":"control_response",
                         "response":{"subtype":"error","request_id":id,"error":"Not supported by this host"}}))
@@ -882,7 +907,7 @@ impl Claude {
         Ok(())
     }
 
-    fn system(&mut self, event: &Value) {
+    fn system(&mut self, event: &Value) -> Option<String> {
         match event["subtype"].as_str() {
             Some("init") => {
                 if let Some(session) = event["session_id"].as_str()
@@ -901,7 +926,7 @@ impl Claude {
                     self.start.session = Some(session.to_owned());
                     (self.emit)(Event::Session(session.to_owned()));
                 }
-                self.mode(&event["permissionMode"]);
+                return self.mode(&event["permissionMode"]);
             }
             // A name given it (`/rename`, or by another of its clients).
             Some("session_title_changed") => {
@@ -914,7 +939,7 @@ impl Claude {
                 }
             }
             Some("status") => {
-                self.mode(&event["permissionMode"]);
+                let restore = self.mode(&event["permissionMode"]);
                 // Said once: Claude Code says it is at it again and again
                 // while one compaction lasts.
                 let compacting = event["status"] == "compacting";
@@ -922,6 +947,7 @@ impl Claude {
                     self.item(json!({"type":"compaction","status":"loading"}));
                 }
                 self.compacting = compacting;
+                return restore;
             }
             // An agent it started, as Claude Code keeps track of it.
             Some("task_started") => {
@@ -982,6 +1008,7 @@ impl Claude {
             }
             _ => {}
         }
+        None
     }
 
     fn streaming(&mut self, event: &Value) {
@@ -1326,7 +1353,7 @@ impl Claude {
         }
     }
 
-    fn ask(&mut self, request: String, asked: &Value) {
+    async fn ask(&mut self, request: String, asked: &Value) -> io::Result<()> {
         let tool = asked["tool_name"].as_str().unwrap_or_default().to_owned();
         let input = asked["input"].clone();
         let suggestions = asked["permission_suggestions"].clone();
@@ -1355,10 +1382,26 @@ impl Claude {
             _ => ("tool", Value::Null, json!([])),
         };
         let id = crate::state::id();
-        (self.emit)(Event::Asked(
-            json!({"id":id,"provider":"claude","name":tool,"kind":kind,"title":title,
-            "input":input,"detail":detail(&tool, &input),"actions":actions}),
-        ));
+        let payload = json!({"id":id,"provider":"claude","name":tool,"kind":kind,"title":title,
+            "input":input,"detail":detail(&tool, &input),"actions":actions});
+        match super::policy::evaluate_asked(&self.start, &payload, false) {
+            super::policy::Decision::Allow => {
+                return self
+                    .send(json!({"type":"control_response",
+                        "response":{"subtype":"success","request_id":request,
+                            "response":{"behavior":"allow","updatedInput":input}}}))
+                    .await;
+            }
+            super::policy::Decision::Deny { message } => {
+                return self
+                    .send(json!({"type":"control_response",
+                        "response":{"subtype":"success","request_id":request,
+                            "response":{"behavior":"deny","message":message}}}))
+                    .await;
+            }
+            super::policy::Decision::Ask => {}
+        }
+        (self.emit)(Event::Asked(payload));
         self.asks.insert(
             id,
             Ask {
@@ -1368,6 +1411,7 @@ impl Claude {
                 suggestions,
             },
         );
+        Ok(())
     }
 }
 
@@ -1411,8 +1455,7 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
 
 /// Tools stripped natively via `--disallowedTools` when running Claude under
 /// `AccessPolicy::ReadOnly` (`/btw` side chats, cross-model reviews, read-only
-/// delegations): keeps Read/Grep/Glob/LS with zero permission popups and zero
-/// shell regex whitelisting.
+/// delegations): keeps Read/Grep/Glob/LS/NotebookRead with zero permission popups.
 const READ_ONLY_DISALLOWED_TOOLS: &[&str] = &[
     "Edit",
     "Write",
@@ -1420,6 +1463,11 @@ const READ_ONLY_DISALLOWED_TOOLS: &[&str] = &[
     "NotebookEdit",
     "Bash",
     "ExitPlanMode",
+    "EnterPlanMode",
+    "Agent",
+    "Task",
+    "WebFetch",
+    "WebSearch",
 ];
 
 fn build_cli_args(start: &Start) -> Vec<String> {
@@ -1519,6 +1567,7 @@ mod tests {
             fork_from: None,
             fork_fallback_context: None,
             access_policy: super::super::AccessPolicy::Standard,
+            orchestration: super::super::OrchestrationContext::default(),
         }
     }
 
