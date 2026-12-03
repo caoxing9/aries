@@ -436,7 +436,9 @@ function Starting({ text, messageId, controls }: { text: string; messageId: stri
  * behind by whatever was merged since it was last pulled (the service
  * fetches the remote one as it makes the worktree); else `main` or
  * `master`; else the one the folder is on. Unknown until git has answered
- * (the folder's own branch is used meanwhile).
+ * (the folder's own branch is used meanwhile). Each is looked up by name:
+ * the full list stops at 200, and a repository with many branches (every
+ * worktree adds one) has `main` and `origin/main` past that.
  */
 function useMainBranch(cwd?: string): string | undefined {
   const status = useReview((s) => (cwd ? s.status[cwd] : undefined))
@@ -445,18 +447,20 @@ function useMainBranch(cwd?: string): string | undefined {
     if (!cwd) return
     refreshStatus(cwd)
     let live = true
-    searchBranches(cwd, '')
-      .then((list) => live && setAll({ cwd, list }))
+    Promise.all(['main', 'master'].map((name) => searchBranches(cwd, name)))
+      .then((lists) => live && setAll({ cwd, list: lists.flat() }))
       .catch(() => {})
     return () => {
       live = false
     }
   }, [cwd])
   const list = all && all.cwd === cwd ? all.list : null
-  if (!cwd || !list) return undefined
+  if (!cwd) return undefined
+  // `origin/HEAD` names a branch that is there: no list needed to trust it.
   const remote = status?.baseRef
-  if (remote && list.includes(remote)) return remote
-  return ['main', 'master'].find((b) => list.includes(b)) ?? status?.branch
+  if (remote) return remote
+  if (!list || !status) return undefined
+  return ['main', 'master'].find((b) => list.includes(b)) ?? status.branch
 }
 
 /**
@@ -496,7 +500,11 @@ function BranchMenu({
   }, [cwd, query])
   const shown = base ?? current
   // The main branch first, its local copy, then the one the folder is on, then the rest as git lists them.
-  const listed = branches && [...branches].sort((a, b) => rank(a) - rank(b))
+  // Those three are put in when the search would show them but git's list stopped before them.
+  const q = query.trim()
+  const pinned = [main, local, current].filter((b): b is string => !!b && b.includes(q))
+  const listed =
+    branches && [...new Set([...pinned, ...branches])].sort((a, b) => rank(a) - rank(b))
   function rank(b: string): number {
     return b === main ? 0 : b === local ? 1 : b === current ? 2 : 3
   }
