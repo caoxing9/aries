@@ -146,6 +146,13 @@ export function chipOf(
   return null
 }
 
+/** An `@` path as the workspace's files take it: within the workspace, without a trailing slash. */
+export function mentionPath(cwd: string | undefined, path: string): string {
+  const root = cwd?.replace(/\/+$/, '')
+  const inside = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
+  return inside.replace(/\/+$/, '') || '.'
+}
+
 /** A chip's name as a message has it in brackets. */
 export const bracketName = (name: string): string => name.replace(/[[\]\n]/g, ' ').trim()
 

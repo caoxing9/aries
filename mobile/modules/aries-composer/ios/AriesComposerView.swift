@@ -91,7 +91,7 @@ final class ComposerTextView: UITextView {
   }
 }
 
-final class AriesComposerView: ExpoView, UITextViewDelegate {
+final class AriesComposerView: ExpoView, UITextViewDelegate, UIGestureRecognizerDelegate {
   let textView = ComposerTextView()
   let placeholderLabel = UILabel()
 
@@ -99,6 +99,7 @@ final class AriesComposerView: ExpoView, UITextViewDelegate {
   let onSelectRange = EventDispatcher()
   let onHeight = EventDispatcher()
   let onPasteImage = EventDispatcher()
+  let onPressChip = EventDispatcher()
 
   var fontSize: CGFloat = 16
   var lineHeight: CGFloat = 22
@@ -115,6 +116,8 @@ final class AriesComposerView: ExpoView, UITextViewDelegate {
   private var specs: [String: ChipSpec] = [:]
   private var lastHeight: CGFloat = 0
   private var applying = false
+  /// A tap on a chip, to open what it stands for; a tap anywhere else is the text view's.
+  private lazy var chipTap = UITapGestureRecognizer(target: self, action: #selector(tappedChip(_:)))
 
   private static let thumbs = NSCache<NSString, UIImage>()
 
@@ -127,6 +130,8 @@ final class AriesComposerView: ExpoView, UITextViewDelegate {
     textView.alwaysBounceVertical = false
     textView.pasteImage = { [weak self] image in self?.pasted(image) }
     textView.plainText = { [weak self] range in self?.plain(range) ?? "" }
+    chipTap.delegate = self
+    textView.addGestureRecognizer(chipTap)
     addSubview(textView)
     // One line, cut at its end: the field is a line tall while empty, and what stands at the pill's end
     // (the model, the microphone, send) leaves it little room.
@@ -389,6 +394,39 @@ final class AriesComposerView: ExpoView, UITextViewDelegate {
   }
 
   // MARK: Chips
+
+  /// The chip under a point of the text view (its own coordinates), if any.
+  private func chip(at point: CGPoint) -> ChipSpec? {
+    guard let position = textView.closestPosition(to: point) else { return nil }
+    let at = textView.offset(from: textView.beginningOfDocument, to: position)
+    let storage = textView.textStorage
+    // the closest position is on either side of the chip's character
+    for i in [at, at - 1] where i >= 0 && i < storage.length {
+      guard let chip = storage.attribute(.attachment, at: i, effectiveRange: nil) as? ChipAttachment,
+        let start = textView.position(from: textView.beginningOfDocument, offset: i),
+        let end = textView.position(from: start, offset: 1),
+        let range = textView.textRange(from: start, to: end)
+      else { continue }
+      if textView.firstRect(for: range).insetBy(dx: -2, dy: -4).contains(point) { return chip.spec }
+    }
+    return nil
+  }
+
+  @objc private func tappedChip(_ tap: UITapGestureRecognizer) {
+    guard tap.state == .ended, let spec = chip(at: tap.location(in: textView)) else { return }
+    onPressChip(["key": spec.key])
+  }
+
+  // Only a touch that starts on a chip is the chip tap's: everything else goes to the text view as before.
+  func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    gesture !== chipTap || chip(at: touch.location(in: textView)) != nil
+  }
+
+  // On a chip, the text view's own taps and presses wait for the chip's to fail (so a tap opens the chip rather
+  // than putting the caret there); its scrolling does not.
+  func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+    gesture === chipTap && other.view === textView && !(other is UIPanGestureRecognizer)
+  }
 
   private func attachment(_ spec: ChipSpec) -> ChipAttachment {
     let chip = ChipAttachment(spec: spec)

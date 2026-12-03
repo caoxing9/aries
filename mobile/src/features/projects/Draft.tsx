@@ -242,6 +242,8 @@ export function Draft({
                   insetX={8}
                   insetY={(FIELD - 22) / 2}
                   autoFocus
+                  workspaceId={workspace?.id}
+                  cwd={workspace?.directory}
                 />
               }
               trailing={

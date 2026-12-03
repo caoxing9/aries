@@ -18,6 +18,7 @@ const {
   addImage,
   noteCaret,
   attachmentsOf,
+  mentionPath,
 } = store
 
 const K = 'agent-1'
@@ -105,5 +106,17 @@ describe('insertChips', () => {
     insertChips(K, ['m:f:x', 'm:d:y'], 1)
     expect(useChat.getState().drafts[K]).toBe(`a${OBJECT}${OBJECT}b`)
     expect(messageOf(K)).toBe('a@x@yb')
+  })
+})
+
+describe('an @ chip opened', () => {
+  it('is its path within the workspace, a folder without its trailing slash', () => {
+    expect(mentionPath('/w/aries', 'src/app.ts')).toBe('src/app.ts')
+    expect(mentionPath('/w/aries/', '/w/aries/src/app.ts')).toBe('src/app.ts')
+    expect(mentionPath('/w/aries', 'mobile/src/')).toBe('mobile/src')
+    expect(mentionPath(undefined, 'docs/')).toBe('docs')
+    expect(mentionPath('/w/aries', '/w/aries/')).toBe('.')
+    // another workspace's path, by its start, is left as it is
+    expect(mentionPath('/w/aries', '/w/aries-2/x.ts')).toBe('/w/aries-2/x.ts')
   })
 })

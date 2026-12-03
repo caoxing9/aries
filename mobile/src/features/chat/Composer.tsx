@@ -477,6 +477,8 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
               insetX={8}
               insetY={(FIELD - 22) / 2}
               onCaret={setCaret}
+              workspaceId={agent.workspaceId}
+              cwd={cwd}
             />
           }
           trailing={
