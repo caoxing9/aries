@@ -1,6 +1,7 @@
 import { EditorState, type TransactionSpec } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import {
+  addChips,
   beforeCaret,
   chipField,
   chipName,
@@ -145,5 +146,40 @@ describe('undo', () => {
     expect(next && chipsOf(next as EditorState).map((c) => c.data)).toEqual([
       { kind: 'attachment', id: 'x', type: 'image', name: 'x.png', mime: 'image/png' },
     ])
+  })
+
+  it('leaves a chip single when text typed at its edge is undone', async () => {
+    const { history, undo, invertedEffects, isolateHistory } = await import('@codemirror/commands')
+    const { deletedChips } = await import('./doc')
+    const chip = (id: string) => ({
+      kind: 'attachment' as const,
+      id,
+      type: 'image' as const,
+      name: `${id}.png`,
+      mime: 'image/png',
+    })
+    let s = EditorState.create({ doc: '', extensions: [chipField, history(), invertedEffects.of(deletedChips)] })
+    s = apply(s, insertChipsSpec(s, [chip('a')]))
+    s = apply(s, {
+      changes: { from: 1, insert: 'x' },
+      selection: { anchor: 2 },
+      userEvent: 'input.type',
+      annotations: isolateHistory.of('before'),
+    })
+    undo({ state: s, dispatch: (tr) => (s = tr.state) })
+    expect(outgoing(s).attachments).toEqual(['a'])
+    // Another picture after it: the chips stay one each, in order.
+    s = apply(s, { selection: { anchor: s.doc.length } })
+    s = apply(s, insertChipsSpec(s, [chip('b')]))
+    expect(chipsOf(s).map((c) => c.from)).toEqual([0, 1])
+    expect(outgoing(s).attachments).toEqual(['a', 'b'])
+  })
+
+  it('takes a chip added twice at one place once', () => {
+    let s = state('')
+    const data = { kind: 'attachment' as const, id: 'a', type: 'image' as const, name: 'a.png', mime: 'image/png' }
+    s = apply(s, insertChipsSpec(s, [data]))
+    s = apply(s, { effects: addChips.of([{ from: 0, to: 1, data }]) })
+    expect(chipsOf(s)).toHaveLength(1)
   })
 })
