@@ -608,6 +608,30 @@ pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) {
     }
 }
 
+/// The workers that are part of `agent_id`'s conversation, and theirs: shown
+/// only with it, they go with it. One promoted, or handed off to, is a
+/// conversation of its own, and so is what it started.
+pub(crate) fn workers_under(state: &State, agent_id: &str) -> Vec<String> {
+    let mut found = vec![agent_id.to_owned()];
+    let mut at = 0;
+    while at < found.len() {
+        let parent = found[at].clone();
+        for (id, agent) in &state.agents {
+            if agent["parentAgentId"]
+                .as_str()
+                .or_else(|| agent.pointer("/lineage/parentAgentId").and_then(Value::as_str))
+                == Some(parent.as_str())
+                && agent.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+                && !found.contains(id)
+            {
+                found.push(id.clone());
+            }
+        }
+        at += 1;
+    }
+    found.split_off(1)
+}
+
 /// Lifecycle hook invoked from `Host::finished` whenever any agent finishes a turn.
 pub(crate) fn on_finished(
     shared: &Shared,

@@ -49,7 +49,7 @@ Each line: feature — daemon messages — priority/size. `[x]` done, `[~]` part
 - [x] Find in chat (⌘F, client-side over loaded history) + outline of prompts
 - [x] Workspace scripts / services menu: state, health, start / stop, open URL — `workspace.script.*`
 - [x] Import provider session (search + import) — `fetch_recent_provider_sessions_request`, `import_agent_request`
-- [x] History screen with search + restore archived — `fetch_agent_history_request`, `refresh_agent_request`
+- [x] History screen with search + restore archived + delete archived for good, one or many — `fetch_agent_history_request`, `refresh_agent_request`, `delete_agents_request`
 - [x] Context window meter + cost; tasks track; project rename / remove / settings (`paseo.json` editor)
 
 ## P2
