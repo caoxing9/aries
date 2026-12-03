@@ -29,4 +29,10 @@ describe('slashRows', () => {
     const rows = slashRows([{ name: 'plan', description: 'Plan a task', hint: '<goal>', skill: false }], '')
     expect(rows[0].argHint).toBe('<goal>')
   })
+
+  it('surfaces built-in orchestration slash commands in live conversations', () => {
+    const rows = slashRows([command('compact')], '', 'claude', true)
+    expect(rows.slice(0, 4).map((r) => r.label)).toEqual(['/handoff', '/delegate', '/review-with', '/btw'])
+    expect(slashRows([], 'del', 'codex', true).map((r) => r.label)).toEqual(['/delegate'])
+  })
 })

@@ -6,22 +6,36 @@ import {
   permissionOf,
   providerFamily,
   providerOf,
+  providerSignedIn,
   providerTrailOf,
   supervisedWorkersOf,
 } from './model'
 
 describe('providerOf and providerFamily', () => {
-  it('reads explicit family from snapshot and falls back to id prefix', () => {
+  it('reads explicit family and signedIn from snapshot and falls back to id prefix', () => {
     const custom = providerOf({
       provider: 'work',
       family: 'antigravity',
       label: 'Work',
       status: 'ready',
       enabled: true,
+      signedIn: true,
+      models: [],
+      modes: [],
+    })
+    const loggedOut = providerOf({
+      provider: 'codex',
+      family: 'codex',
+      label: 'Codex',
+      status: 'ready',
+      enabled: true,
+      signedIn: false,
       models: [],
       modes: [],
     })
     expect(custom?.family).toBe('antigravity')
+    expect(custom && providerSignedIn(custom)).toBe(true)
+    expect(loggedOut && providerSignedIn(loggedOut)).toBe(false)
     expect(providerFamily('work', custom ? [custom] : [])).toBe('antigravity')
     expect(providerFamily('antigravity-personal')).toBe('antigravity')
     expect(providerFamily('claude_work')).toBe('claude')

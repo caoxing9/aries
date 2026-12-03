@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Provider } from '@aries/core/model'
 import type { NewAgentChoice } from '@/store/app'
-import { draftTarget } from '../composer/controls'
-import { ownAgent } from './pickers'
+import { draftTarget, resolveDefaultMode } from '../composer/controls'
+import { initialChoice, ownAgent } from './pickers'
+import { updateSettings } from '@/store/settings'
 
 const level = (id: string) => ({ id, label: id, description: '' })
 const provider = (id: string, models: string[], mode: string): Provider => ({
@@ -59,5 +60,49 @@ describe('a draft', () => {
       thinkingId: 'codex-high',
       modeId: 'auto',
     })
+  })
+
+  it('maps cross-provider defaultPermission accurately to each provider native mode', () => {
+    const richClaude: Provider = {
+      ...claude,
+      defaultMode: 'auto',
+      modes: ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'].map(level),
+    }
+    const richCodex: Provider = {
+      ...codex,
+      defaultMode: 'auto',
+      modes: ['auto', 'read-only', 'plan', 'auto-review', 'full-access'].map(level),
+    }
+    const richGemini: Provider = {
+      ...provider('gemini', ['gemini-2.5-pro'], 'default'),
+      modes: ['default', 'autoEdit', 'plan', 'yolo'].map(level),
+    }
+
+    expect(resolveDefaultMode(richClaude, 'default')).toBe('auto')
+    expect(resolveDefaultMode(richClaude, 'ask')).toBe('default')
+    expect(resolveDefaultMode(richClaude, 'edits')).toBe('acceptEdits')
+    expect(resolveDefaultMode(richClaude, 'plan')).toBe('plan')
+    expect(resolveDefaultMode(richClaude, 'auto')).toBe('auto')
+    expect(resolveDefaultMode(richClaude, 'full')).toBe('bypassPermissions')
+
+    expect(resolveDefaultMode(richCodex, 'default')).toBe('auto')
+    expect(resolveDefaultMode(richCodex, 'ask')).toBe('read-only')
+    expect(resolveDefaultMode(richCodex, 'edits')).toBe('auto')
+    expect(resolveDefaultMode(richCodex, 'plan')).toBe('plan')
+    expect(resolveDefaultMode(richCodex, 'auto')).toBe('auto-review')
+    expect(resolveDefaultMode(richCodex, 'full')).toBe('full-access')
+
+    expect(resolveDefaultMode(richGemini, 'edits')).toBe('autoEdit')
+    expect(resolveDefaultMode(richGemini, 'full')).toBe('yolo')
+
+    updateSettings({ defaultPermission: 'full' })
+    try {
+      expect(initialChoice([richClaude, richCodex], start).modeId).toBe('bypassPermissions')
+      expect(initialChoice([richClaude, richCodex], { ...start, provider: 'codex', model: 'gpt-6.2' }).modeId).toBe(
+        'full-access',
+      )
+    } finally {
+      updateSettings({ defaultPermission: 'default' })
+    }
   })
 })

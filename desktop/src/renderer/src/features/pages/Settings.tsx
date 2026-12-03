@@ -60,6 +60,7 @@ import {
   widePercentOf,
 } from './look'
 import { Markdown } from '../timeline/Markdown'
+import { MultiProviderReadyCard } from '../orchestration'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
 import { SBlock, SCard, Select, SelectTrigger, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
@@ -148,11 +149,15 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
               {tab === 'appearance' && <Appearance />}
               {tab === 'agents' && (
                 <>
+                  <MultiProviderReadyCard />
                   <SSection title={t('Coding agents')}>
                     <AgentsSection />
                   </SSection>
                   <SSection title={t('New conversations')}>
                     <DefaultModelCard />
+                  </SSection>
+                  <SSection title={t('Agent orchestration')}>
+                    <OrchestrationSettingsCard />
                   </SSection>
                   <SSection title={t('Text generation')}>
                     <TextGenerationCard />
@@ -236,6 +241,25 @@ function LidRow() {
   )
 }
 
+function OrchestrationSettingsCard() {
+  const display = useSettings((s) => s.orchestrationDisplay)
+  return (
+    <SCard>
+      <SRow title={t('Subtasks display')} hint={t('Where delegated workers, reviews, and side chats appear')}>
+        <Seg<OrchestrationDisplay>
+          label={t('Subtasks display')}
+          value={display}
+          onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
+          options={[
+            { id: 'inline', label: t('In conversation') },
+            { id: 'sidebar-tree', label: t('Sidebar tree') },
+          ]}
+        />
+      </SRow>
+    </SCard>
+  )
+}
+
 function General() {
   const s = useSettings()
   return (
@@ -265,17 +289,6 @@ function General() {
                 { id: 'steer', label: t('Steer') },
                 { id: 'interrupt', label: t('Interrupt') },
                 { id: 'queue', label: t('Queue') },
-              ]}
-            />
-          </SRow>
-          <SRow title={t('Subtasks display')} hint={t('Where delegated workers, reviews, and side chats appear')}>
-            <Seg<OrchestrationDisplay>
-              label={t('Subtasks display')}
-              value={s.orchestrationDisplay}
-              onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
-              options={[
-                { id: 'inline', label: t('In conversation') },
-                { id: 'sidebar-tree', label: t('Sidebar tree') },
               ]}
             />
           </SRow>

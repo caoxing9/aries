@@ -18,8 +18,42 @@ export type Native =
   | { kind: 'mcp' }
   | { kind: 'btw'; prompt?: string }
   | { kind: 'handoff' }
+  | { kind: 'delegate'; prompt?: string }
   | { kind: 'review-with'; prompt?: string }
   | { kind: 'terminal'; command: string }
+
+/** Built-in Aries orchestration slash commands surfaced in `/` autocomplete across every provider. */
+export const ORCHESTRATION_SLASH_COMMANDS: ReadonlyArray<{
+  name: string
+  description: string
+  hint: string
+  skill: false
+}> = [
+  {
+    name: 'handoff',
+    description: 'Switch model in place or in a clean chat',
+    hint: '',
+    skill: false,
+  },
+  {
+    name: 'delegate',
+    description: 'Delegate a parallel subtask (isolated worktree)',
+    hint: '<task>',
+    skill: false,
+  },
+  {
+    name: 'review-with',
+    description: 'Review uncommitted changes with another model',
+    hint: '[focus]',
+    skill: false,
+  },
+  {
+    name: 'btw',
+    description: 'Read-only side question without polluting thread',
+    hint: '<question>',
+    skill: false,
+  },
+]
 
 /** Claude Code's command that shows a plan's banked limit resets and uses one. */
 export const LIMIT_RESET = 'limit-reset'
@@ -65,6 +99,8 @@ export function native(text: string, provider?: string): Native | null {
   const trimmed = text.trim()
   const btw = /^\/btw(?:\s+([\s\S]+))?$/i.exec(trimmed)
   if (btw) return { kind: 'btw', prompt: btw[1]?.trim() || undefined }
+  const delegate = /^\/delegate(?:\s+([\s\S]+))?$/i.exec(trimmed)
+  if (delegate) return { kind: 'delegate', prompt: delegate[1]?.trim() || undefined }
   const reviewWith = /^\/review-with(?:\s+([\s\S]+))?$/i.exec(trimmed)
   if (reviewWith) return { kind: 'review-with', prompt: reviewWith[1]?.trim() || undefined }
   const name = commandOf(trimmed)?.toLowerCase()
