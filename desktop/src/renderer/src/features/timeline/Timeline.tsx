@@ -233,16 +233,25 @@ function AssistantRow({
       ) : (
         <Markdown text={item.text} />
       )}
-      <MessageTime at={item.at} />
-      {turnEnd && (
-        <div className="flex items-center select-none" data-find-skip="">
+      {turnEnd ? (
+        // A turn's last reply: its time (when times are shown) with what the
+        // turn took beside it (pressed, its trace); below, the actions under
+        // the pointer, or the live line while the turn runs.
+        <div className="select-none" data-find-skip="">
+          <div className="flex items-center gap-2">
+            <MessageTime at={item.at} />
+            {!turnLive && <TurnStats items={items} reply={index} showDuration={turnTook !== undefined} />}
+          </div>
           {live ? (
-            <LiveRow agent={live} items={items} inline />
+            <div className="flex items-center">
+              <LiveRow agent={live} items={items} inline />
+            </div>
           ) : (
             <ReplyActions text={item.text} at={item.at} shown={!streaming} root={me} />
           )}
-          {!turnLive && <TurnStats items={items} reply={index} showDuration={turnTook !== undefined} />}
         </div>
+      ) : (
+        <MessageTime at={item.at} />
       )}
     </div>
   )

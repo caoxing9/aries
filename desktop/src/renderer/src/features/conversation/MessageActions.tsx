@@ -206,7 +206,7 @@ export function ReplyActions({
   return (
     <div
       className={cn(
-        'mt-0.5 -ml-1.5 flex h-7 items-center gap-0.5 opacity-0 transition-opacity',
+        '-ml-1.5 flex h-7 items-center gap-0.5 opacity-0 transition-opacity',
         shown && 'group-hover/reply:opacity-100 focus-within:opacity-100',
         !shown && 'pointer-events-none',
       )}
