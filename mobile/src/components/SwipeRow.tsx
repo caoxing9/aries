@@ -7,10 +7,7 @@
 import * as Haptics from 'expo-haptics'
 import { type ReactNode, useRef } from 'react'
 import { Pressable, Text, useWindowDimensions, View } from 'react-native'
-import Swipeable, {
-  type SwipeableMethods,
-  SwipeDirection,
-} from 'react-native-gesture-handler/ReanimatedSwipeable'
+import Swipeable, { type SwipeableMethods, SwipeDirection } from 'react-native-gesture-handler/ReanimatedSwipeable'
 import Animated, {
   type SharedValue,
   useAnimatedReaction,
