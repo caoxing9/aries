@@ -3,7 +3,7 @@
 // lights inset into the sidebar's header, and where it was left last time.
 
 import { join } from 'node:path'
-import { app, BrowserWindow, nativeTheme, type Rectangle, screen, shell } from 'electron'
+import { app, autoUpdater, BrowserWindow, nativeTheme, type Rectangle, screen, shell } from 'electron'
 import type { WindowState } from '../shared/bridge'
 import { readPrefs, type WindowBounds, writePrefs } from './prefs'
 
@@ -35,6 +35,15 @@ const DEFAULT_SIZE = { width: 1280, height: 820 }
 const MIN_SIZE = { width: 760, height: 520 }
 
 let main: BrowserWindow | null = null
+
+/** The app is quitting (or restarting into an update): windows close for good. */
+let quitting = false
+app.on('before-quit', () => {
+  quitting = true
+})
+autoUpdater.on('before-quit-for-update', () => {
+  quitting = true
+})
 
 export function mainWindow(): BrowserWindow | null {
   return main && !main.isDestroyed() ? main : null
@@ -128,9 +137,19 @@ export function createMainWindow(): BrowserWindow {
   for (const event of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'] as const) {
     window.on(event as 'resize', keepSoon)
   }
-  window.on('close', () => {
+  window.on('close', (event) => {
     clearTimeout(timer)
     keepBounds(window)
+    // On macOS a closed window is only put away: its page goes on
+    // watching the agents, so a turn that ends or an agent that asks
+    // still says so on this Mac (as it does on the phone), and the Dock
+    // brings the window back as it was. Quitting closes it for good.
+    if (process.platform !== 'darwin' || quitting || process.env.ARIES_E2E) return
+    event.preventDefault()
+    if (window.isFullScreen()) {
+      window.once('leave-full-screen', () => window.hide())
+      window.setFullScreen(false)
+    } else window.hide()
   })
   window.on('closed', () => {
     if (main === window) main = null

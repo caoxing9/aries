@@ -137,6 +137,52 @@ fn now() -> Value {
     json!(chrono::Utc::now().to_rfc3339())
 }
 
+/// What is told a provider that keeps a list of its own threads
+/// (Codex's app lists them, by name, and hides those archived).
+#[derive(Clone)]
+enum Told {
+    Archived(bool),
+    Named(String),
+}
+
+/// The agents archived, restored or renamed told to their providers,
+/// where those keep such a list: in the background, as what is done here
+/// does not wait on them.
+fn tell_codex(host: &Host, agents: &[String], told: &Told) {
+    let Ok(config) = crate::config::read(&host.home) else { return };
+    for agent in agents.iter().filter_map(|id| host.state.agents.get(id)) {
+        let Some(provider) = agent["provider"].as_str() else { continue };
+        let settings = config["providers"][provider].clone();
+        if provider::family(provider, &settings) != Some("codex") {
+            continue;
+        }
+        let Some(thread) = agent
+            .pointer("/persistence/sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        let told = told.clone();
+        tokio::task::spawn_local(async move {
+            let done = match &told {
+                Told::Archived(archived) => {
+                    provider::codex::archive(&settings, &thread, *archived).await
+                }
+                Told::Named(name) => provider::codex::rename(&settings, &thread, name).await,
+            };
+            if let Err(error) = done {
+                let what = match told {
+                    Told::Archived(true) => "Archiving",
+                    Told::Archived(false) => "Unarchiving",
+                    Told::Named(_) => "Naming",
+                };
+                eprintln!("{what} Codex thread {thread}: {error}");
+            }
+        });
+    }
+}
+
 /// What a workspace's agents add up to, the most pressing first.
 fn standing<'a>(agents: impl Iterator<Item = &'a Value> + Clone) -> &'static str {
     let any = |test: fn(&Value) -> bool| agents.clone().any(test);
@@ -2135,6 +2181,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     .map(str::to_owned)
             };
             let mut restored = false;
+            let mut renamed = None;
             let mut restart_if_idle = false;
             match kind {
                 "archive_agent_request" => {
@@ -2197,6 +2244,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     if let Some(name) = request["name"].as_str() {
                         agent["title"] = json!(name);
                         agent["titleCustom"] = json!(true);
+                        renamed = Some(name.to_owned());
                     }
                     if let Some(labels) = request["labels"].as_object() {
                         if !agent["labels"].is_object() {
@@ -2247,6 +2295,12 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
             }
             host.persist().map_err(|error| error.to_string())?;
+            if kind == "archive_agent_request" || restored {
+                tell_codex(host, &[agent_id.to_owned()], &Told::Archived(!restored));
+            }
+            if let Some(name) = renamed {
+                tell_codex(host, &[agent_id.to_owned()], &Told::Named(name));
+            }
             for (kind, payload) in back {
                 host.publish(kind, payload);
             }
@@ -2340,6 +2394,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
             }
             host.persist().map_err(|error| error.to_string())?;
+            tell_codex(host, &changed, &Told::Archived(!at.is_null()));
             for agent in &changed {
                 host.update_agent(agent);
             }

@@ -59,7 +59,7 @@ async function run(lang) {
     await main.getByRole('switch', { name: tr('Number shortcuts') }).click()
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('aries.settings')).numberShortcuts), false)
     await main.getByRole('switch', { name: tr('Number shortcuts') }).click()
-    // Turn finished: never, only when unfocused, always.
+    // Turn finished: never, unless on screen, always.
     await main.getByRole('button', { name: tr('Turn finished') }).click()
     await shot('turn-finished-menu')
     await page.getByRole('menuitem', { name: tr('Always') }).click()
