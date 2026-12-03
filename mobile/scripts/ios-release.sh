@@ -9,9 +9,6 @@ set -eu
 IDENTITY="$1"
 PROFILE="$2"
 WIDGET_PROFILE="${3:-}"
-# The app's bundle id (app.config.ts) and its Live Activity's.
-APP_ID=dev.aries.app
-WIDGET_ID=$APP_ID.LiveActivity
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$HERE"
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
@@ -41,9 +38,9 @@ CI=1 npx expo prebuild -p ios --clean --no-install
 
 # Each target signs with its own profile (one given on the command line
 # would be every target's): named in each of its configurations.
-PROFILE_NAME="$NAME" WIDGET_PROFILE_NAME="$WIDGET_NAME" APP_ID="$APP_ID" WIDGET_ID="$WIDGET_ID" perl -0pi -e '
-  s/(PRODUCT_BUNDLE_IDENTIFIER = "?\Q$ENV{APP_ID}\E"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{PROFILE_NAME}";/g;
-  s/(PRODUCT_BUNDLE_IDENTIFIER = "?\Q$ENV{WIDGET_ID}\E"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{WIDGET_PROFILE_NAME}";/g if $ENV{WIDGET_PROFILE_NAME};
+PROFILE_NAME="$NAME" WIDGET_PROFILE_NAME="$WIDGET_NAME" perl -0pi -e '
+  s/(PRODUCT_BUNDLE_IDENTIFIER = "?dev\.sophon\.app"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{PROFILE_NAME}";/g;
+  s/(PRODUCT_BUNDLE_IDENTIFIER = "?dev\.sophon\.app\.LiveActivity"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{WIDGET_PROFILE_NAME}";/g if $ENV{WIDGET_PROFILE_NAME};
 ' ios/*.xcodeproj/project.pbxproj
 
 rm -rf build && mkdir -p build
@@ -57,7 +54,7 @@ xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
   archive
 
 WIDGET_ENTRY=""
-[ -n "$WIDGET_NAME" ] && WIDGET_ENTRY="<key>$WIDGET_ID</key><string>$WIDGET_NAME</string>"
+[ -n "$WIDGET_NAME" ] && WIDGET_ENTRY="<key>dev.sophon.app.LiveActivity</key><string>$WIDGET_NAME</string>"
 cat > build/ExportOptions.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -66,7 +63,7 @@ cat > build/ExportOptions.plist <<PLIST
   <key>teamID</key><string>$TEAM</string>
   <key>signingStyle</key><string>manual</string>
   <key>signingCertificate</key><string>$IDENTITY</string>
-  <key>provisioningProfiles</key><dict><key>$APP_ID</key><string>$NAME</string>$WIDGET_ENTRY</dict>
+  <key>provisioningProfiles</key><dict><key>dev.sophon.app</key><string>$NAME</string>$WIDGET_ENTRY</dict>
   <key>uploadSymbols</key><true/>
 </dict></plist>
 PLIST

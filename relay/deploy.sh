@@ -12,7 +12,7 @@
 #   ssh root@1.2.3.4 'chmod 600 /etc/aries-relay-apns.p8
 #     printf "APNS_KEY_ID=ABC123DEFG\nAPNS_TEAM_ID=TEAM123456\n" > /etc/aries-relay.env
 #     systemctl restart aries-relay'
-# (APNS_TOPIC=<bundle id> in that file too, when it is not dev.aries.app.)
+# (APNS_TOPIC=<bundle id> in that file too, when it is not dev.sophon.app.)
 # Without them the relay works as before and pushes are answered
 # NotConfigured. The service reads the .p8 as a systemd credential (see
 # aries-relay.service); run by hand, set APNS_KEY_FILE to its path.

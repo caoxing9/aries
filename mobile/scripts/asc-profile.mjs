@@ -3,7 +3,7 @@
 // Store Connect API when there is none: the bundle id registered if it is
 // new, and a profile for it with the signing certificate whose serial
 // number is given. The release uses it for the Live Activity's extension
-// (`dev.aries.app.LiveActivity`), so a new extension needs no trip to the
+// (`dev.sophon.app.LiveActivity`), so a new extension needs no trip to the
 // developer portal.
 //
 //   ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_KEY_P8="$(cat AuthKey.p8)" \
