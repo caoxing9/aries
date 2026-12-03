@@ -3,7 +3,9 @@
 // each opening its choices), then the composer: the message, the agent and
 // model it runs on (with its thinking level and mode) and Send. Sent, the
 // message shows at once while the agent starts; then the conversation
-// takes this screen's place (failed, the draft is as it was). With no
+// takes this screen's place (failed, the draft is as it was). In a git
+// project it can start in a new worktree instead, from the remote's main
+// branch unless another is picked. With no
 // project on the computer yet, it runs in a folder of its own, made in
 // Documents/Aries as it is sent.
 
@@ -38,6 +40,7 @@ import { switchHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import {
+  branchesOf,
   createInProject,
   initialChoice,
   loadLastChoice,
@@ -89,20 +92,49 @@ export function Draft({
     if (!touched && providers.length) useDraftChoice.setState({ choice: initialChoice(providers, last) })
   }, [providers, last, touched])
 
-  const placeName = workspace
-    ? workspace.name || workspace.branch || workspace.projectName
-    : project
-      ? project.name
-      : fresh
-        ? tf('New folder in {}', NEW_FOLDER_PARENT)
-        : ''
-  const projectName = workspace
-    ? workspace.projectName
-    : project
-      ? project.rootPath
-      : fresh
-        ? t('A folder of its own, named from your first message')
-        : ''
+  // A new worktree of the workspace's project (or the project's), from `base`, else the remote's main branch.
+  const repo = useApp((s) => (workspace ? s.projects[workspace.projectId] : project))
+  const isGit = repo?.kind === 'git'
+  const [worktree, setWorktree] = useState(false)
+  const [base, setBase] = useState<string | undefined>()
+  const [branches, setBranches] = useState<{ cwd: string; list: string[]; main?: string } | null>(null)
+  const repoRoot = worktree && isGit ? repo.rootPath : undefined
+  useEffect(() => {
+    if (!repoRoot) return
+    let live = true
+    branchesOf(repoRoot)
+      .then((found) => live && setBranches({ cwd: repoRoot, ...found }))
+      .catch(() => live && setBranches({ cwd: repoRoot, list: [] }))
+    return () => {
+      live = false
+    }
+  }, [repoRoot])
+  // Another project: its own branches, its own main one.
+  useEffect(() => {
+    setBase(undefined)
+  }, [repo?.id])
+  const known = branches && branches.cwd === repoRoot ? branches : null
+  const asWorktree = worktree && isGit
+  const from = base ?? known?.main
+
+  const placeName = asWorktree
+    ? t('New worktree')
+    : workspace
+      ? workspace.name || workspace.branch || workspace.projectName
+      : project
+        ? project.name
+        : fresh
+          ? tf('New folder in {}', NEW_FOLDER_PARENT)
+          : ''
+  const projectName = asWorktree
+    ? repo.name
+    : workspace
+      ? workspace.projectName
+      : project
+        ? project.rootPath
+        : fresh
+          ? t('A folder of its own, named from your first message')
+          : ''
   const canSend =
     hasContent && !!choice.provider && !busy && (!!workspace || !!project || !!fresh) && conn.status === 'open'
 
@@ -118,13 +150,15 @@ export function Draft({
     setPending(useChat.getState().drafts[NEW_DRAFT]?.trim() || first.prompt)
     Keyboard.dismiss()
     const input = { ...choice, ...first }
-    const id = workspace
-      ? await session()?.createAgent(workspace.id, input)
-      : project
-        ? await createInProject(project, input)
-        : fresh
-          ? await inNewFolder(input)
-          : null
+    const id = asWorktree
+      ? await createInProject(repo, input, { base: from })
+      : workspace
+        ? await session()?.createAgent(workspace.id, input)
+        : project
+          ? await createInProject(project, input)
+          : fresh
+            ? await inNewFolder(input)
+            : null
     setBusy(false)
     if (!id) {
       setPending(null)
@@ -145,7 +179,7 @@ export function Draft({
         <Pressable className="flex-1 items-center justify-center px-8" onPress={Keyboard.dismiss} accessible={false}>
           <Hero>
             <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
-              {workspace?.branch ? (
+              {asWorktree || workspace?.branch ? (
                 <Icon sf="arrow.triangle.branch" md="call-split" size={26} color="primary" />
               ) : (
                 <Icon sf="folder" md="folder" size={26} color="primary" />
@@ -171,44 +205,54 @@ export function Draft({
           <View className="gap-2 px-4">
             <View className="flex-row flex-wrap gap-2">
               <WorkspaceChip
-                current={workspace?.id}
-                icon={workspace?.branch ? 'branch' : 'folder'}
-                value={placeName}
-                onPick={onPickWorkspace}
-                onMore={onChangePlace}
+                current={asWorktree ? undefined : workspace?.id}
+                icon={!asWorktree && workspace?.branch ? 'branch' : 'folder'}
+                // A new worktree: the project's name here, where it branches from beside it.
+                value={asWorktree ? repo.name : placeName}
+                onPick={(id) => {
+                  setWorktree(false)
+                  onPickWorkspace(id)
+                }}
+                onMore={() => {
+                  setWorktree(false)
+                  onChangePlace()
+                }}
+                worktree={isGit ? { on: asWorktree, project: repo.name, onPick: () => setWorktree(true) } : undefined}
               />
+              {asWorktree && <BranchChip from={from} branches={known?.list} onPick={setBase} />}
               {many && <ComputerChip />}
             </View>
             <Chips chatKey={contextKey} />
           </View>
-          <RecentPhoto chatKey={NEW_DRAFT} />
-          <ComposerBar
-            attach={<AttachButton chatKey={NEW_DRAFT} />}
-            field={
-              <ChipInput
-                chatKey={NEW_DRAFT}
-                placeholder={t('What should the agent do?')}
-                minHeight={FIELD}
-                maxHeight={192}
-                insetX={8}
-                insetY={(FIELD - 22) / 2}
-                autoFocus
-              />
-            }
-            trailing={
-              <>
-                <ModelChip
-                  family={providerFamily(choice.provider, providers)}
-                  label={modelChip(providers, choice)}
-                  onPress={() => {
-                    Keyboard.dismiss()
-                    router.push('/new-options')
-                  }}
+          <RecentPhoto chatKey={NEW_DRAFT}>
+            <ComposerBar
+              attach={<AttachButton chatKey={NEW_DRAFT} />}
+              field={
+                <ChipInput
+                  chatKey={NEW_DRAFT}
+                  placeholder={t('What should the agent do?')}
+                  minHeight={FIELD}
+                  maxHeight={192}
+                  insetX={8}
+                  insetY={(FIELD - 22) / 2}
+                  autoFocus
                 />
-                <SendButton onPress={send} enabled={canSend} busy={busy} />
-              </>
-            }
-          />
+              }
+              trailing={
+                <>
+                  <ModelChip
+                    family={providerFamily(choice.provider, providers)}
+                    label={modelChip(providers, choice)}
+                    onPress={() => {
+                      Keyboard.dismiss()
+                      router.push('/new-options')
+                    }}
+                  />
+                  <SendButton onPress={send} enabled={canSend} busy={busy} />
+                </>
+              }
+            />
+          </RecentPhoto>
         </View>
       </KeyboardStickyView>
     </View>
@@ -284,19 +328,24 @@ function Sent({ text }: { text: string }) {
   )
 }
 
-/** The workspace it starts in: the recent ones in the row's menu, then all of them (the list). */
+/**
+ * The workspace it starts in: the recent ones in the row's menu, a new
+ * worktree of this project (a git one), then all of them (the list).
+ */
 function WorkspaceChip({
   current,
   icon,
   value,
   onPick,
   onMore,
+  worktree,
 }: {
   current?: string
   icon: 'folder' | 'branch'
   value: string
   onPick: (id: string) => void
   onMore: () => void
+  worktree?: { on: boolean; project: string; onPick: () => void }
 }) {
   const workspaces = useApp((s) => s.workspaces)
   const recent = useMemo(
@@ -314,6 +363,17 @@ function WorkspaceChip({
       image: w.branch ? 'arrow.triangle.branch' : 'folder',
       state: (w.id === current ? 'on' : 'off') as 'on' | 'off',
     })),
+    ...(worktree
+      ? [
+          {
+            id: '__worktree',
+            title: t('New worktree'),
+            subtitle: worktree.project,
+            image: 'plus.square.on.square',
+            state: (worktree.on ? 'on' : 'off') as 'on' | 'off',
+          },
+        ]
+      : []),
     // None yet (a first conversation, in a new folder): a folder of the computer's instead.
     recent.length
       ? { id: '__more', title: t('All workspaces…'), image: 'list.bullet' }
@@ -324,9 +384,52 @@ function WorkspaceChip({
       title={t('Workspace')}
       preferredMenuElementOrder="fixed"
       actions={actions}
-      onPressAction={({ nativeEvent }) => (nativeEvent.event === '__more' ? onMore() : onPick(nativeEvent.event))}
+      onPressAction={({ nativeEvent }) =>
+        nativeEvent.event === '__more'
+          ? onMore()
+          : nativeEvent.event === '__worktree'
+            ? worktree?.onPick()
+            : onPick(nativeEvent.event)
+      }
     >
       <PlaceChip icon={icon} value={value} label={t('Workspace')} />
+    </MenuView>
+  )
+}
+
+/** How many branches the menu lists: the main one and those near it come first, so the rest can wait. */
+const BRANCHES_SHOWN = 40
+
+/** The branch a new worktree starts from: the remote's main one unless another is picked from its menu. */
+function BranchChip({
+  from,
+  branches,
+  onPick,
+}: {
+  from?: string
+  branches?: string[]
+  onPick: (branch: string) => void
+}) {
+  const actions: MenuAction[] = !branches
+    ? [{ id: '__loading', title: t('Loading…'), attributes: { disabled: true } }]
+    : branches.length
+      ? branches.slice(0, BRANCHES_SHOWN).map((b) => ({
+          id: b,
+          title: b,
+          image: 'arrow.triangle.branch',
+          state: b === from ? 'on' : 'off',
+        }))
+      : [{ id: '__none', title: t('No branches found'), attributes: { disabled: true } }]
+  return (
+    <MenuView
+      title={t('Branch')}
+      preferredMenuElementOrder="fixed"
+      actions={actions}
+      onPressAction={({ nativeEvent }) => {
+        if (!nativeEvent.event.startsWith('__')) onPick(nativeEvent.event)
+      }}
+    >
+      <PlaceChip icon="branch" value={from ? tf('Worktree from {}', from) : t('Loading…')} label={t('Branch')} />
     </MenuView>
   )
 }

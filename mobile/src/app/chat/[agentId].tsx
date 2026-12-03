@@ -78,7 +78,7 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): 
       run: () =>
         void fork(agent).then((key) => {
           if (key && agent.workspaceId)
-            router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+            router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
         }),
     },
     {
@@ -217,7 +217,7 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
       onPress: () =>
         void fork(agent).then((key) => {
           if (key && agent.workspaceId)
-            router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+            router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
         }),
     },
   ]
@@ -326,10 +326,11 @@ export default function Chat() {
     )
   }
   const others = agent.workspaceId ? agentsOfWorkspace(agents, agent.workspaceId).filter((a) => a.id !== agent.id) : []
-  // A new conversation in this one's workspace, at the head of the bar's menu.
+  // A new conversation in this one's workspace, at the head of the bar's menu: in this one's place, as
+  // switching to another conversation is, so conversations do not pile up under each other.
   const newHere = () => {
     Keyboard.dismiss()
-    router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } })
+    router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId! } })
   }
   const pulls = () => {
     if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })
