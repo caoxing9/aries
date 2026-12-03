@@ -152,8 +152,11 @@ fn install_mock_claude(dir: &Path, log_path: &Path) {
     let script = format!(
         r#"#!/bin/sh
 LOG="{}"
+printf 'ARGS:%s\n' "$*" >> "$LOG.args"
+SID="claude-sess-1"
+case " $* " in *" --fork-session "*) SID="claude-fork-1" ;; esac
 say() {{ printf '%s\n' "$1"; }}
-say '{{"type":"system","subtype":"init","session_id":"claude-sess-1"}}'
+say "{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$SID\"}}"
 while IFS= read -r line; do
     case "$line" in
         *'"type":"control_request"'*)
@@ -162,7 +165,7 @@ while IFS= read -r line; do
             ;;
         *'"request_id":"ask-defer"'*)
             say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Permission granted and turn 1 finished."}}]}}}}'
-            say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
+            say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
             ;;
         *'"type":"user"'*)
             printf '%s\n' "$line" >> "$LOG"
@@ -170,16 +173,16 @@ while IFS= read -r line; do
                 aries delegate --to codex --group g1 --label w1 "Edit worker1" >/dev/null
                 aries delegate --to codex --group g1 --label w2 "Edit worker2" >/dev/null
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Dispatched two codex workers."}}]}}}}'
-                say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
+                say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
             elif printf '%s' "$line" | grep -q "DELEGATE_AND_ASK"; then
                 aries delegate --to codex --label deferred "Edit worker1" >/dev/null
                 say '{{"type":"control_request","request_id":"ask-defer","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"echo ok"}},"tool_use_id":"tool-defer"}}}}'
             elif printf '%s' "$line" | grep -q "Aries Worker Results"; then
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Synthesized coalesced cohort results."}}]}}}}'
-                say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
+                say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
             else
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Claude analyzed the goal."}}]}}}}'
-                say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
+                say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
             fi
             ;;
     esac
@@ -204,10 +207,18 @@ while IFS= read -r line; do
     case "$line" in
         *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
         *'"method":"thread/start"'*)
+            printf '%s\n' "$line" >> "$LOG.rpc"
             case "$line" in
                 *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
                 *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-sess-1\"}}}}}}" ;;
             esac ;;
+        *'"method":"thread/fork"'*)
+            printf '%s\n' "$line" >> "$LOG.rpc"
+            if [ -f "$LOG.fail_fork" ]; then
+                say "{{\"id\":$id,\"error\":{{\"code\":-32000,\"message\":\"no rollout found\"}}}}"
+            else
+                say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-fork-1\"}}}}}}"
+            fi ;;
         *'"method":"thread/name/set"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
         *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
         *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-sess-1\"}}}}}}" ;;
@@ -629,4 +640,202 @@ async fn defer_not_skip_waits_for_permission_and_stop_barrier_resumes_cleanly() 
         log_resumed.contains("Created worker2.txt"),
         "expected worker2 delivery after resume: {log_resumed}"
     );
+}
+
+#[tokio::test]
+async fn side_chat_uses_native_fork_and_readonly_isolation_with_portable_fallback() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    let repo_dir = repo.path().canonicalize().unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = svc.0.path().join("claude.log");
+    let codex_log = svc.0.path().join("codex.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    install_mock_codex(svc.0.path(), &codex_log);
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // 1. Start a Codex parent conversation so it acquires a native thread ID.
+    let codex_parent = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "codex", "modeId": "auto" },
+                "initialPrompt": "Refactor auth module"
+            }
+        }),
+    )
+    .await;
+    let codex_parent_id = codex_parent["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &codex_parent_id).await;
+
+    // 2. Same-provider Codex /btw side chat -> native `thread/fork` + kernel read-only sandbox with approvalPolicy=never.
+    let codex_side = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": codex_parent_id,
+            "to": "codex",
+            "role": "side",
+            "isolation": "shared-readonly",
+            "notifyParent": false,
+            "label": "Progress?",
+            "prompt": "How is progress?"
+        }),
+    )
+    .await;
+    assert!(codex_side["payload"]["agent"].get("forkFrom").is_none());
+    assert!(codex_side["payload"]["agent"].get("forkFallbackContext").is_none());
+    let codex_side_id = codex_side["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &codex_side_id).await;
+
+    let codex_rpc = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap();
+    assert!(
+        codex_rpc.contains("\"method\":\"thread/fork\"")
+            && codex_rpc.contains("\"threadId\":\"codex-sess-1\"")
+            && codex_rpc.contains("\"sandbox\":\"read-only\"")
+            && codex_rpc.contains("\"approvalPolicy\":\"never\""),
+        "expected native thread/fork + readonly never-ask sandbox: {codex_rpc}"
+    );
+    let listed = ask(&mut sock, json!({"type": "fetch_agents_request"})).await;
+    let codex_side_rec = listed["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == codex_side_id)
+        .unwrap();
+    assert_eq!(codex_side_rec["lineage"]["contextMode"], "fork");
+
+    // 3. Simulated Codex fork failure -> seamlessly falls back to `thread/start` with portable parent context + git snapshot.
+    fs::write(codex_log.with_extension("log.fail_fork"), "1").unwrap();
+    let codex_fallback = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": codex_parent_id,
+            "to": "codex",
+            "role": "side",
+            "isolation": "shared-readonly",
+            "notifyParent": false,
+            "label": "Fallback?",
+            "prompt": "What branch are we on?"
+        }),
+    )
+    .await;
+    let codex_fb_id = codex_fallback["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &codex_fb_id).await;
+
+    let codex_rpc_after = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap();
+    assert!(
+        codex_rpc_after.contains("Refactor auth module") && codex_rpc_after.contains("Branch: main"),
+        "expected portable brief + git snapshot in fallback thread/start: {codex_rpc_after}"
+    );
+    let listed2 = ask(&mut sock, json!({"type": "fetch_agents_request"})).await;
+    let codex_fb_rec = listed2["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == codex_fb_id)
+        .unwrap();
+    assert_eq!(codex_fb_rec["lineage"]["contextMode"], "brief");
+
+    // 4. Cross-provider /btw (Codex parent -> Claude side chat): strips write/Bash tools and passes portable brief via --append-system-prompt.
+    let cross_side = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": codex_parent_id,
+            "to": "claude",
+            "role": "side",
+            "isolation": "shared-readonly",
+            "notifyParent": false,
+            "label": "Cross Claude",
+            "prompt": "Summarize progress"
+        }),
+    )
+    .await;
+    let cross_side_id = cross_side["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &cross_side_id).await;
+
+    let claude_args = fs::read_to_string(claude_log.with_extension("log.args")).unwrap();
+    assert!(
+        claude_args.contains("--disallowedTools Edit")
+            && claude_args.contains("--disallowedTools Bash")
+            && claude_args.contains("--disallowedTools ExitPlanMode")
+            && claude_args.contains("--append-system-prompt")
+            && claude_args.contains("Refactor auth module")
+            && claude_args.contains("Branch: main"),
+        "expected cross-provider Claude side chat with disallowedTools + portable brief: {claude_args}"
+    );
+    let listed3 = ask(&mut sock, json!({"type": "fetch_agents_request"})).await;
+    let cross_rec = listed3["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == cross_side_id)
+        .unwrap();
+    assert_eq!(cross_rec["lineage"]["contextMode"], "brief");
+
+    // 5. Same-provider Claude /btw -> uses native `--resume <parent> --fork-session` without mutating system prompt.
+    let claude_parent = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Ship feature X"
+            }
+        }),
+    )
+    .await;
+    let claude_parent_id = claude_parent["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &claude_parent_id).await;
+
+    let claude_side = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": claude_parent_id,
+            "to": "claude",
+            "role": "side",
+            "isolation": "shared-readonly",
+            "notifyParent": false,
+            "label": "Claude Fork",
+            "prompt": "Status?"
+        }),
+    )
+    .await;
+    let claude_side_id = claude_side["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &claude_side_id).await;
+
+    let claude_args_after = fs::read_to_string(claude_log.with_extension("log.args")).unwrap();
+    let fork_line = claude_args_after
+        .lines()
+        .find(|l| l.contains("--fork-session"))
+        .expect("expected --fork-session invocation");
+    assert!(
+        fork_line.contains("--resume claude-sess-1")
+            && fork_line.contains("--disallowedTools Bash")
+            && !fork_line.contains("--append-system-prompt"),
+        "expected native Claude fork keeping prompt cache untouched: {fork_line}"
+    );
+    let listed4 = ask(&mut sock, json!({"type": "fetch_agents_request"})).await;
+    let claude_side_rec = listed4["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == claude_side_id)
+        .unwrap();
+    assert_eq!(claude_side_rec["lineage"]["contextMode"], "fork");
 }

@@ -130,7 +130,16 @@ export function WorkerView({
         <span className="max-w-44 truncate text-[12.5px] font-medium text-foreground">
           {lineage?.label || worker.title}
         </span>
-        <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+        <span
+          className="rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+          title={
+            lineage?.role === 'side' && lineage.contextMode === 'fork'
+              ? t('Forked from parent conversation')
+              : lineage?.role === 'side' && lineage.contextMode === 'brief'
+                ? t('Carries parent conversation context summary')
+                : undefined
+          }
+        >
           {roleLabel(lineage?.role)}
         </span>
         {!embedded && (

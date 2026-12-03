@@ -75,15 +75,18 @@ fn truncate_chars(s: &str, max: usize) -> String {
     out
 }
 
-/// Host-level permission auto-policy for orchestration:
+/// Host-level deterministic permission policy for orchestration:
 /// 1. Parent agents calling Aries's own `aries delegate` / `aries worker ...` CLI
-///    are auto-approved (already guarded by `ARIES_AGENT_TOKEN`, depth/group caps,
-///    and permission ceilings) so orchestration doesn't spam Bash prompts.
+///    are auto-approved (guarded by `ARIES_AGENT_TOKEN`, depth/group caps, and
+///    permission ceilings) so orchestration doesn't spam Bash prompts.
 /// 2. Supervised read-only workers (`/btw`, `Review with…`, read-only `delegate`):
 ///    - Auto-deny `ExitPlanMode` and any write/edit tool (hard read-only, zero popup)
-///    - Auto-allow read/search tools and strictly verified read-only shell commands
+///    - Auto-allow structured read/search tools (native provider isolation handles
+///      shell/sandboxing: Claude strips write+Bash tools, Codex uses kernel
+///      `sandbox = "read-only"` + `approvalPolicy = "never"`, and ACP providers
+///      receive parent context + workspace snapshot instead of fragile bash regexes)
 /// 3. Supervised `worktree` workers:
-///    - Auto-allow read/search tools and strictly read-only shell commands
+///    - Auto-allow structured read/search tools
 ///    - Auto-allow file edits/writes strictly inside the isolated `worktreeDir`
 ///      when the worker's permission rank allows edits (`rank >= 2`).
 pub(crate) fn auto_answer_permission(
@@ -146,19 +149,15 @@ fn auto_answer_permission_in(
                 "message": "Read-only worker: file modifications are not permitted. Inspect and reply without editing files."
             }));
         }
-        if is_read_tool(name, detail_type)
-            || shell_cmd.is_some_and(is_safe_readonly_shell)
-        {
-            return Some(json!({"behavior": "allow", "selectedActionId": "allow_always"}));
+        if is_read_tool(name, detail_type) {
+            return Some(json!({"behavior": "allow", "selectedActionId": "allow"}));
         }
         return None;
     }
 
     if isolation == "worktree" {
-        if is_read_tool(name, detail_type)
-            || shell_cmd.is_some_and(is_safe_readonly_shell)
-        {
-            return Some(json!({"behavior": "allow", "selectedActionId": "allow_always"}));
+        if is_read_tool(name, detail_type) {
+            return Some(json!({"behavior": "allow", "selectedActionId": "allow"}));
         }
         if is_write_tool(name, detail_type) {
             let wt_dir = lineage["worktreeDir"]
@@ -183,7 +182,7 @@ fn auto_answer_permission_in(
                     None => name == "apply_patch",
                 };
                 if allowed_path {
-                    return Some(json!({"behavior": "allow", "selectedActionId": "allow_always"}));
+                    return Some(json!({"behavior": "allow", "selectedActionId": "allow"}));
                 }
             }
         }
@@ -241,102 +240,6 @@ fn path_within_dir(path: &str, dir: &str) -> bool {
     } else {
         !path.trim().is_empty()
     }
-}
-
-/// Strictly verifies a shell command is purely read-only (safe for `/btw`,
-/// `Review with…`, and supervised inspection workers without prompting).
-fn is_safe_readonly_shell(cmd: &str) -> bool {
-    let cmd = cmd.trim();
-    if cmd.is_empty()
-        || cmd.contains('\n')
-        || cmd.contains('\r')
-        || cmd.contains(';')
-        || cmd.contains("&&")
-        || cmd.contains("||")
-        || cmd.contains('`')
-        || cmd.contains("$(")
-        || cmd.contains('>')
-        || cmd.contains('<')
-    {
-        return false;
-    }
-    cmd.split('|')
-        .all(|segment| is_safe_readonly_segment(segment.trim()))
-}
-
-fn is_safe_readonly_segment(segment: &str) -> bool {
-    let tokens: Vec<&str> = segment.split_whitespace().collect();
-    let Some((&first, rest)) = tokens.split_first() else {
-        return false;
-    };
-    let bin = Path::new(first)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(first);
-    match bin {
-        "git" => is_safe_readonly_git(rest),
-        "ls" | "cat" | "head" | "tail" | "wc" | "pwd" | "which" | "stat" | "file" | "tree"
-        | "rg" | "grep" | "ag" | "fd" | "nl" | "cut" | "sort" | "uniq" | "tr" | "diff"
-        | "basename" | "dirname" | "realpath" | "uname" | "date" => true,
-        "find" => !rest.iter().any(|a| {
-            matches!(
-                *a,
-                "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir" | "-fprint" | "-fprintf"
-            )
-        }),
-        "sed" => {
-            let has_in_place = rest
-                .iter()
-                .any(|a| *a == "-i" || a.starts_with("-i") || *a == "--in-place" || a.starts_with("--in-place="));
-            let has_quiet = rest.iter().any(|a| *a == "-n" || *a == "--quiet" || *a == "--silent");
-            !has_in_place && has_quiet
-        }
-        "aries" | "aries-service" => matches!(
-            rest,
-            ["--version"]
-                | ["worker", "status" | "list" | "read", ..]
-                | ["delegate", "--help" | "-h"]
-        ),
-        _ => false,
-    }
-}
-
-fn is_safe_readonly_git(args: &[&str]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i];
-        if matches!(a, "-C" | "-c" | "--git-dir" | "--work-tree") {
-            i += 2;
-            continue;
-        }
-        if matches!(
-            a,
-            "--no-pager" | "--paginate" | "--literal-pathspecs" | "--no-optional-locks"
-        ) || a.starts_with("--git-dir=")
-            || a.starts_with("--work-tree=")
-        {
-            i += 1;
-            continue;
-        }
-        if a.starts_with('-') {
-            return false;
-        }
-        let rest = &args[i + 1..];
-        return match a {
-            "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "blame" | "grep"
-            | "shortlog" | "describe" | "merge-base" | "rev-list" | "name-rev"
-            | "for-each-ref" | "cat-file" | "ls-tree" => true,
-            "branch" => !rest.iter().any(|f| {
-                matches!(
-                    *f,
-                    "-d" | "-D" | "-m" | "-M" | "-c" | "-C" | "-f" | "--delete" | "--move" | "--copy" | "--force"
-                )
-            }),
-            "tag" => rest.is_empty() || rest.iter().any(|f| matches!(*f, "-l" | "--list")),
-            _ => false,
-        };
-    }
-    false
 }
 
 /// Strictly verifies a standalone `aries delegate` or `aries worker` command
@@ -525,6 +428,9 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
     if let Some(obj) = agent.as_object_mut() {
         obj.remove("agentToken");
         obj.remove("pendingHandoff");
+        obj.remove("forkFrom");
+        obj.remove("forkFallbackContext");
+        obj.remove("workerInstructions");
     }
 }
 
@@ -832,6 +738,32 @@ pub(crate) fn build_handoff_brief(
     git_excerpt: Option<&str>,
     limit: usize,
 ) -> Result<Value, String> {
+    build_context_brief_inner(host, agent_id, git_excerpt, limit, true)
+}
+
+/// Generates a compact portable parent context brief for `/btw` side chats when
+/// native session forking is unavailable (or cross-provider). Includes parent
+/// status, latest checklist (`todo`), touched files, recent turns, and a live
+/// workspace git snapshot — without prompting the side chat to invoke shell CLIs.
+fn build_side_context_brief(
+    host: &mut Host,
+    agent_id: &str,
+    git_snapshot: Option<&str>,
+    limit: usize,
+) -> Option<String> {
+    build_context_brief_inner(host, agent_id, git_snapshot, limit, false)
+        .ok()
+        .and_then(|v| v["brief"].as_str().map(str::to_owned))
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn build_context_brief_inner(
+    host: &mut Host,
+    agent_id: &str,
+    git_excerpt: Option<&str>,
+    limit: usize,
+    handoff_footer: bool,
+) -> Result<Value, String> {
     let record = host
         .state
         .agents
@@ -841,11 +773,13 @@ pub(crate) fn build_handoff_brief(
     let provider_name = record["provider"].as_str().unwrap_or_default().to_owned();
     let model_name = record["model"].as_str().unwrap_or_default().to_owned();
     let title = record["title"].as_str().unwrap_or("Conversation").to_owned();
+    let status = record["status"].as_str().unwrap_or("idle").to_owned();
     let timeline = host.timeline(agent_id)?;
 
     let mut first_user: Option<String> = None;
     let mut turns: Vec<(String, String)> = Vec::new();
     let mut touched: Vec<String> = Vec::new();
+    let mut latest_todos: Vec<(String, String)> = Vec::new();
     let mut turn_count: usize = 0;
 
     for item in timeline.items() {
@@ -878,12 +812,43 @@ pub(crate) fn build_handoff_brief(
                     touched.push(fp.to_owned());
                 }
             }
+            Some("todo") => {
+                if let Some(items) = item["items"].as_array() {
+                    let parsed: Vec<(String, String)> = items
+                        .iter()
+                        .filter_map(|entry| {
+                            let label = entry["text"].as_str()?.trim();
+                            if label.is_empty() {
+                                return None;
+                            }
+                            let st = entry["status"]
+                                .as_str()
+                                .unwrap_or(if entry["completed"] == true { "completed" } else { "pending" });
+                            Some((st.to_owned(), truncate_chars(label, 120)))
+                        })
+                        .take(16)
+                        .collect();
+                    if !parsed.is_empty() {
+                        latest_todos = parsed;
+                    }
+                }
+            }
             _ => {}
         }
     }
 
     let mut brief = String::new();
+    if !handoff_footer {
+        brief.push_str(&format!("## Parent Conversation Status\n{status}\n\n"));
+    }
     brief.push_str(&format!("## Goal\n{}\n", first_user.unwrap_or(title)));
+
+    if !handoff_footer && !latest_todos.is_empty() {
+        brief.push_str("\n## Current Checklist\n");
+        for (st, label) in &latest_todos {
+            brief.push_str(&format!("- [{st}] {label}\n"));
+        }
+    }
 
     if !touched.is_empty() {
         brief.push_str("\n## Files Touched\n");
@@ -893,7 +858,12 @@ pub(crate) fn build_handoff_brief(
     }
 
     if let Some(excerpt) = git_excerpt.map(str::trim).filter(|s| !s.is_empty()) {
-        brief.push_str("\n## Uncommitted Workspace Changes\n```\n");
+        let heading = if handoff_footer {
+            "Uncommitted Workspace Changes"
+        } else {
+            "Workspace Git Snapshot"
+        };
+        brief.push_str(&format!("\n## {heading}\n```\n"));
         brief.push_str(excerpt);
         brief.push_str("\n```\n");
     }
@@ -918,14 +888,16 @@ pub(crate) fn build_handoff_brief(
         }
     }
 
-    let from_label = if model_name.is_empty() {
-        provider_name.clone()
-    } else {
-        format!("{provider_name} / {model_name}")
-    };
-    brief.push_str(&format!(
-        "## Reference\nHanded off from `{from_label}` (conversation `{agent_id}`). Run `aries worker read {agent_id}` if you need earlier turns."
-    ));
+    if handoff_footer {
+        let from_label = if model_name.is_empty() {
+            provider_name.clone()
+        } else {
+            format!("{provider_name} / {model_name}")
+        };
+        brief.push_str(&format!(
+            "## Reference\nHanded off from `{from_label}` (conversation `{agent_id}`). Run `aries worker read {agent_id}` if you need earlier turns."
+        ));
+    }
 
     Ok(json!({
         "agentId": agent_id,
@@ -1013,6 +985,49 @@ pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) {
     }
 }
 
+/// Persists a full uncommitted diff under `<home>/review-diffs/<worker_id>.diff`
+/// when a reviewer's inline preview had to be truncated, pruning older files
+/// beyond 16 so disk usage stays bounded.
+fn write_review_diff_artifact(
+    home: &Path,
+    worker_id: &str,
+    full_patch: &str,
+) -> Option<std::path::PathBuf> {
+    let dir = home.join("review-diffs");
+    fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(format!("{worker_id}.diff"));
+    fs::write(&path, full_patch).ok()?;
+    if let Ok(entries) = fs::read_dir(&dir) {
+        let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()) != Some("diff") || p == path {
+                    return None;
+                }
+                let modified = e
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                Some((modified, p))
+            })
+            .collect();
+        if files.len() >= 16 {
+            files.sort_by_key(|(t, _)| *t);
+            let excess = files.len() + 1 - 16;
+            for (_, old) in files.into_iter().take(excess) {
+                let _ = fs::remove_file(old);
+            }
+        }
+    }
+    Some(path)
+}
+
+fn remove_review_diff_artifact(home: &Path, worker_id: &str) {
+    let _ = fs::remove_file(home.join("review-diffs").join(format!("{worker_id}.diff")));
+}
+
 /// When a parent agent is archived, stop and archive its supervised descendants
 /// (without deleting dirty worktree folders).
 pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) {
@@ -1038,6 +1053,7 @@ pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) {
             child["pendingPermissions"] = json!([]);
         }
         host.drop_session(child_id);
+        remove_review_diff_artifact(&host.home, child_id);
     }
     for child_id in &children {
         host.update_agent(child_id);
@@ -1760,6 +1776,8 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 workspace_id,
                 parent_depth,
                 parent_rank,
+                parent_provider,
+                parent_session_id,
                 target_provider,
                 target_family,
                 target_model,
@@ -1857,6 +1875,12 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                         .unwrap_or("claude");
                 let parent_mode = parent["currentModeId"].as_str().unwrap_or("default");
                 let parent_rank = provider::mode_rank(parent_family, parent_mode);
+                let parent_session_id = parent
+                    .pointer("/persistence/sessionId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
                 let cwd = parent["cwd"].as_str().ok_or("Missing parent cwd")?.to_owned();
                 let ws_id = parent["workspaceId"]
                     .as_str()
@@ -1870,6 +1894,8 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     ws_id,
                     parent_depth,
                     parent_rank,
+                    parent_prov.to_owned(),
+                    parent_session_id,
                     prov,
                     family,
                     explicit_model,
@@ -1886,12 +1912,23 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 )
             };
 
-            // Step 2: determine isolation & create worktree asynchronously if needed.
+            // Step 2: determine isolation, create worktree if needed, and capture
+            // read-only workspace context asynchronously before holding `Host`.
             let has_git_head = git::head_sha(&parent_cwd).await.is_some();
             let isolation = normalize_isolation(raw_isolation.as_deref(), &role, has_git_head);
             let worktree = if isolation == "worktree" {
                 let wt_label = label.as_deref().unwrap_or(&role);
                 Some(git::worktree_for_worker(&home, &parent_cwd, None, wt_label).await?)
+            } else {
+                None
+            };
+            let side_git_snapshot = if role == "side" {
+                git::workspace_snapshot(&parent_cwd, 3_000).await
+            } else {
+                None
+            };
+            let review_diff = if role == "reviewer" {
+                git::review_diff_context(&parent_cwd, 24_000).await
             } else {
                 None
             };
@@ -1972,6 +2009,61 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     lineage["baseSha"] = wt["baseSha"].clone();
                     lineage["repoRoot"] = wt["repoRoot"].clone();
                 }
+                let fork_from = if role == "side" && target_provider == parent_provider {
+                    parent_session_id.clone()
+                } else {
+                    None
+                };
+                let mut review_diff_dir: Option<String> = None;
+                let fork_fallback_context = if role == "side" {
+                    build_side_context_brief(
+                        &mut host,
+                        &parent_id,
+                        side_git_snapshot.as_deref(),
+                        8_000,
+                    )
+                    .map(|brief| {
+                        format!(
+                            "[Aries Side Chat · Parent Conversation Context]\n{brief}\n[End parent context]"
+                        )
+                    })
+                } else if role == "reviewer" {
+                    review_diff.as_ref().map(|diff| {
+                        let artifact_note = diff
+                            .full_patch
+                            .as_deref()
+                            .and_then(|full| write_review_diff_artifact(&host.home, &worker_id, full))
+                            .map(|path| {
+                                if let Some(dir) = path.parent().and_then(Path::to_str) {
+                                    review_diff_dir = Some(dir.to_owned());
+                                }
+                                format!(
+                                    "\nNote: Inline diff above was truncated ({} bytes total). The complete uncommitted patch is saved at `{}` — read or search that file to inspect omitted hunks.",
+                                    diff.total_bytes,
+                                    path.display()
+                                )
+                            })
+                            .unwrap_or_default();
+                        format!(
+                            "[Aries Cross-Model Review · Uncommitted Changes in `{child_cwd}`]\n```diff\n{}\n```{artifact_note}\n[Use file read/search tools for any surrounding context needed.]",
+                            diff.inline
+                        )
+                    })
+                } else {
+                    None
+                };
+                let worker_instructions = if role == "side" {
+                    Some(format!(
+                        "You are in a READ-ONLY side chat in `{child_cwd}`. Answer directly and concisely from the parent conversation context and workspace snapshot first. If you need to inspect code, prefer file read/search tools rather than running shell commands. Do NOT modify files, enter plan mode, or call ExitPlanMode."
+                    ))
+                } else if role == "reviewer" {
+                    Some(format!(
+                        "You are running a READ-ONLY code review in `{child_cwd}`. Inspect the provided uncommitted diff and use file read/search tools as needed without modifying files. Do NOT enter plan mode or call ExitPlanMode; reply directly with concrete findings."
+                    ))
+                } else {
+                    None
+                };
+
                 let mut child = json!({
                     "id": worker_id,
                     "provider": target_provider,
@@ -1994,6 +2086,18 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 if !features.is_empty() {
                     child["features"] = Value::Array(features);
                 }
+                if let Some(dir) = review_diff_dir {
+                    child["additionalDirectories"] = json!([dir]);
+                }
+                if let Some(ref parent_sid) = fork_from {
+                    child["forkFrom"] = json!(parent_sid);
+                }
+                if let Some(ref fallback) = fork_fallback_context {
+                    child["forkFallbackContext"] = json!(fallback);
+                }
+                if let Some(ref instructions) = worker_instructions {
+                    child["workerInstructions"] = json!(instructions);
+                }
                 host.state.agents.insert(worker_id.clone(), child);
                 host.persist().map_err(|e| e.to_string())?;
                 host.update_agent(&worker_id);
@@ -2010,17 +2114,13 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                          When finished, summarize your concrete findings/changes clearly in your final reply. \
                          Do NOT call `aries worker send` back to your parent.\n\n{prompt}"
                     )
-                } else if role == "side" || role == "reviewer" {
+                } else if role == "side" && fork_from.is_some() {
+                    // When natively forking (e.g. Claude `--fork-session`), we keep the parent's
+                    // system prompt untouched for prompt-cache hits, so carry a concise turn-level
+                    // read-only cue in the forked side question.
                     format!(
-                        "[Aries {} · READ-ONLY mode in `{}`]\n\
-                         Inspect code and answer clearly without modifying files. \
-                         Do NOT enter plan mode or call ExitPlanMode; reply directly in text.\n\n{prompt}",
-                        if role == "reviewer" {
-                            "Cross-Model Review"
-                        } else {
-                            "Side Chat"
-                        },
-                        child_cwd
+                        "[Aries Side Question · READ-ONLY]\n\
+                         Answer concisely from this conversation's context without modifying files or calling ExitPlanMode.\n\n{prompt}"
                     )
                 } else {
                     prompt.clone()
@@ -2040,6 +2140,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     // Roll back orphan child record if starting the turn failed.
                     host.state.agents.remove(&worker_id);
                     host.drop_session(&worker_id);
+                    remove_review_diff_artifact(&host.home, &worker_id);
                     let _ = host.persist();
                     host.publish(
                         "agent_update",
@@ -2257,6 +2358,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 }
             }
             host.drop_session(&worker_id);
+            remove_review_diff_artifact(&host.home, &worker_id);
             host.persist().map_err(|e| e.to_string())?;
             host.update_agent(&worker_id);
             Ok(reply(json!({"workerId": worker_id, "cleaned": true})))
@@ -2709,39 +2811,7 @@ mod tests {
     }
 
     #[test]
-    fn readonly_shell_and_aries_cli_classifiers_allow_safe_and_reject_injections() {
-        // Safe read-only inspection commands (used by /btw and Review with…)
-        for ok in [
-            "git status",
-            "git diff HEAD~1 -- src/auth.ts",
-            "git --no-pager diff | head -n 80",
-            "git -C /tmp/repo log --oneline -n 10",
-            "git branch --list",
-            "rg -n foo src/",
-            "ls -la src",
-            "sed -n '1,40p' src/main.rs",
-            "find src -name '*.ts'",
-            "aries worker status",
-        ] {
-            assert!(is_safe_readonly_shell(ok), "should allow: {ok}");
-        }
-        // Unsafe / mutating / chained commands MUST be rejected
-        for bad in [
-            "rm -rf /tmp/x",
-            "git commit -m hi",
-            "git branch -D feat",
-            "git status && rm foo",
-            "git diff > out.patch",
-            "cat foo; ls",
-            "echo $(whoami)",
-            "sed -i 's/a/b/' file.txt",
-            "find . -delete",
-            "find . -exec rm {} +",
-            "npm test",
-        ] {
-            assert!(!is_safe_readonly_shell(bad), "should reject: {bad}");
-        }
-
+    fn aries_cli_classifier_allows_safe_orchestration_and_rejects_injections() {
         // Safe `aries delegate` / `aries worker` CLI calls
         assert!(is_safe_aries_orch_cli(
             "aries delegate --to codex --group g1 --label tests \"Write tests\" >/dev/null"
@@ -2761,6 +2831,26 @@ mod tests {
     }
 
     #[test]
+    fn strip_internal_fields_removes_fork_and_worker_instruction_metadata() {
+        let mut record = json!({
+            "id": "w1",
+            "agentToken": "secret",
+            "pendingHandoff": "brief",
+            "forkFrom": "parent-sid",
+            "forkFallbackContext": "context",
+            "workerInstructions": "readonly rules",
+            "title": "Side chat"
+        });
+        strip_internal_fields(&mut record);
+        assert!(record.get("agentToken").is_none());
+        assert!(record.get("pendingHandoff").is_none());
+        assert!(record.get("forkFrom").is_none());
+        assert!(record.get("forkFallbackContext").is_none());
+        assert!(record.get("workerInstructions").is_none());
+        assert_eq!(record["title"], "Side chat");
+    }
+
+    #[test]
     fn mode_for_rank_inherits_parent_permission_tier_across_providers() {
         assert_eq!(provider::mode_for_rank("claude", 4), "bypassPermissions");
         assert_eq!(provider::mode_for_rank("codex", 4), "full-access");
@@ -2774,7 +2864,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_answer_permission_silences_btw_and_worktree_spam_while_preserving_guards() {
+    fn auto_answer_permission_enforces_deterministic_readonly_and_worktree_guards() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = State::default();
         state.agents.insert(
@@ -2784,7 +2874,7 @@ mod tests {
         state.agents.insert(
             "side".into(),
             json!({
-                "id":"side","parentAgentId":"root","provider":"claude","cwd":"/repo","currentModeId":"plan",
+                "id":"side","parentAgentId":"root","provider":"antigravity","cwd":"/repo","currentModeId":"plan",
                 "lineage":{"parentAgentId":"root","rootAgentId":"root","role":"side","visibility":"supervised","isolation":"shared-readonly","depth":1}
             }),
         );
@@ -2817,16 +2907,27 @@ mod tests {
             "allow"
         );
 
-        // /btw side chat: `git diff` auto-allows, `Edit` & `ExitPlanMode` auto-deny, `question` still asks.
+        // /btw side chat: structured read tools auto-allow; write & ExitPlanMode auto-deny;
+        // shell commands are NOT regex-guessed at the host layer (handled natively per provider
+        // or confirmed once by the user); `question` still asks.
         assert_eq!(
             auto_answer_permission_in(
                 dir.path(),
                 &state,
                 "side",
-                &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"git diff --stat"}})
+                &json!({"kind":"tool","name":"read_file","detail":{"type":"read","filePath":"/repo/a.ts"}})
             )
             .unwrap()["behavior"],
             "allow"
+        );
+        assert!(
+            auto_answer_permission_in(
+                dir.path(),
+                &state,
+                "side",
+                &json!({"kind":"tool","name":"shell","detail":{"type":"shell","command":"git log -n 5 && git stash list"}})
+            )
+            .is_none()
         );
         assert_eq!(
             auto_answer_permission_in(

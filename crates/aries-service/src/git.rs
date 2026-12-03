@@ -762,6 +762,130 @@ pub async fn uncommitted_diff_excerpt(cwd: &str, max_bytes: usize) -> Option<Str
     Some(out)
 }
 
+/// Compact read-only git snapshot (branch, working-tree status, recent commits)
+/// used to orient side chats so questions like "how is progress?" can be
+/// answered directly from context without spawning exploratory shell commands.
+pub async fn workspace_snapshot(cwd: &str, max_bytes: usize) -> Option<String> {
+    if command(cwd, "git", &["rev-parse", "--is-inside-work-tree"])
+        .await
+        .ok()?
+        != "true"
+    {
+        return None;
+    }
+    let branch = command(cwd, "git", &["rev-parse", "--abbrev-ref", "HEAD"])
+        .await
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let status = command(cwd, "git", &["status", "--short"])
+        .await
+        .unwrap_or_default();
+    let log = command(cwd, "git", &["log", "-n", "5", "--oneline", "--decorate"])
+        .await
+        .unwrap_or_default();
+    let mut out = String::new();
+    if let Some(b) = branch {
+        out.push_str(&format!("Branch: {b}\n"));
+    }
+    if status.trim().is_empty() {
+        out.push_str("Working tree: clean\n");
+    } else {
+        out.push_str("Working tree:\n");
+        out.push_str(status.trim());
+        out.push('\n');
+    }
+    if !log.trim().is_empty() {
+        out.push_str("Recent commits:\n");
+        out.push_str(log.trim());
+        out.push('\n');
+    }
+    if out.is_empty() {
+        return None;
+    }
+    if out.len() > max_bytes {
+        out.truncate(out.floor_char_boundary(max_bytes));
+        out.push_str("\n…");
+    }
+    Some(out)
+}
+
+/// Uncommitted review context: always carries an inline preview bounded to
+/// `max_bytes`, plus `full_patch` whenever the patch exceeded `max_bytes` so
+/// tool-restricted reviewers (e.g. Claude without Bash) can read the full patch
+/// from a host-managed artifact file instead of missing truncated hunks.
+pub struct ReviewDiff {
+    pub inline: String,
+    pub full_patch: Option<String>,
+    pub total_bytes: usize,
+}
+
+/// Bounded snapshot of uncommitted changes (status, diff stat, and unified diff)
+/// preloaded for read-only reviewers so tool-restricted providers (e.g. Claude
+/// with Bash disabled) can review changes directly without shell permissions.
+pub async fn review_diff_context(cwd: &str, max_bytes: usize) -> Option<ReviewDiff> {
+    if command(cwd, "git", &["rev-parse", "--is-inside-work-tree"])
+        .await
+        .ok()?
+        != "true"
+    {
+        return None;
+    }
+    let status = command(cwd, "git", &["status", "--short"])
+        .await
+        .unwrap_or_default();
+    let stat = command(cwd, "git", &["diff", "--stat", "HEAD", "--"])
+        .await
+        .unwrap_or_default();
+    let diff = command(cwd, "git", &["diff", "HEAD", "--"])
+        .await
+        .unwrap_or_default();
+    if status.trim().is_empty() && stat.trim().is_empty() && diff.trim().is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    if !status.trim().is_empty() {
+        out.push_str("Status:\n");
+        out.push_str(status.trim());
+        out.push('\n');
+    }
+    if !stat.trim().is_empty() {
+        out.push_str("\nDiff stat:\n");
+        out.push_str(stat.trim());
+        out.push('\n');
+    }
+    if !diff.trim().is_empty() {
+        out.push_str("\nDiff:\n");
+        out.push_str(diff.trim());
+        out.push('\n');
+    }
+    let total_bytes = out.len();
+    if total_bytes > max_bytes {
+        // Cap the saved full patch at 2 MiB to keep review artifacts bounded on giant lockfiles.
+        const MAX_FULL_PATCH: usize = 2 * 1024 * 1024;
+        let full = if out.len() > MAX_FULL_PATCH {
+            let mut capped = out[..out.floor_char_boundary(MAX_FULL_PATCH)].to_owned();
+            capped.push_str("\n…(artifact capped at 2 MiB)");
+            capped
+        } else {
+            out.clone()
+        };
+        out.truncate(out.floor_char_boundary(max_bytes));
+        out.push_str("\n…(truncated)");
+        Some(ReviewDiff {
+            inline: out,
+            full_patch: Some(full),
+            total_bytes,
+        })
+    } else {
+        Some(ReviewDiff {
+            inline: out,
+            full_patch: None,
+            total_bytes,
+        })
+    }
+}
+
 /// Applies all changes made inside a worker worktree (both committed commits
 /// since `base_sha` and uncommitted tracked/untracked files) into `target_cwd`
 /// using `git apply --3way`, keeping `target_cwd` uncommitted so the user stays
@@ -968,5 +1092,48 @@ mod tests {
 
         assert_eq!(run(&folder, &["rev-parse", "HEAD"]), newest);
         assert_eq!(workspace["gitRuntime"]["baseBranch"], "origin/main");
+    }
+
+    #[tokio::test]
+    async fn workspace_snapshot_and_review_diff_capture_branch_status_and_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        run(repo, &["init", "-q", "-b", "feat/test"]);
+        std::fs::write(repo.join("a.txt"), "hello\n").unwrap();
+        run(repo, &["add", "a.txt"]);
+        run(repo, &["commit", "-q", "-m", "initial commit"]);
+
+        let clean = workspace_snapshot(repo.to_str().unwrap(), 4_000)
+            .await
+            .expect("snapshot");
+        assert!(clean.contains("Branch: feat/test"));
+        assert!(clean.contains("Working tree: clean"));
+        assert!(clean.contains("initial commit"));
+        assert!(
+            review_diff_context(repo.to_str().unwrap(), 4_000)
+                .await
+                .is_none()
+        );
+
+        std::fs::write(repo.join("a.txt"), "hello\nworld\n").unwrap();
+        let dirty = workspace_snapshot(repo.to_str().unwrap(), 4_000)
+            .await
+            .expect("dirty snapshot");
+        assert!(dirty.contains("M a.txt"));
+        let diff = review_diff_context(repo.to_str().unwrap(), 4_000)
+            .await
+            .expect("review diff");
+        assert!(diff.inline.contains("a.txt"));
+        assert!(diff.inline.contains("+world"));
+        assert!(diff.full_patch.is_none());
+
+        // When inline limit is smaller than total diff, full_patch preserves omitted hunks.
+        let truncated = review_diff_context(repo.to_str().unwrap(), 40)
+            .await
+            .expect("truncated review diff");
+        assert!(truncated.inline.contains("truncated"));
+        let full = truncated.full_patch.expect("full patch preserved");
+        assert!(full.contains("+world"));
+        assert!(truncated.total_bytes > 40);
     }
 }

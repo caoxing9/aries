@@ -459,6 +459,7 @@ impl Claude {
     }
 
     async fn renew(&mut self) -> io::Result<()> {
+        let was_fork = self.start.fork_from.take().is_some();
         self.renewed = true;
         self.close();
         self.start.session = None;
@@ -466,6 +467,14 @@ impl Claude {
         let Some(mut message) = self.sent.clone() else {
             return Ok(());
         };
+        if was_fork {
+            // Native `--fork-session` failed (e.g. parent session not yet flushed to disk):
+            // seamlessly fall back to a fresh session carrying `fork_fallback_context` via
+            // `--append-system-prompt` without surfacing a lost-session warning.
+            message["session_id"] = json!("");
+            self.open().await?;
+            return self.send(message).await;
+        }
         // What was said before goes with the message, as text: the new
         // session knows it from that (T3 Code's handoff).
         let earlier = self
@@ -516,46 +525,7 @@ impl Claude {
         if self.process.is_some() {
             return Ok(());
         }
-        let mut args: Vec<String> = [
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            // Each message said back as it is taken: one left untaken is
-            // sent again (`unheard`).
-            "--replay-user-messages",
-            "--permission-prompt-tool",
-            "stdio",
-            "--allow-dangerously-skip-permissions",
-            "--permission-mode",
-        ]
-        .map(str::to_owned)
-        .into();
-        args.push(self.start.mode.clone());
-        for (flag, value) in [
-            ("--model", &self.start.model),
-            ("--effort", &self.start.thinking),
-            ("--resume", &self.start.session),
-        ] {
-            if let Some(value) = value {
-                args.extend([flag.to_owned(), value.clone()]);
-            }
-        }
-        for folder in &self.start.plugins {
-            args.extend(["--plugin-dir".to_owned(), folder.clone()]);
-        }
-        for tool in self.start.settings["disallowedTools"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            if let Some(tool) = tool.as_str() {
-                args.extend(["--disallowedTools".to_owned(), tool.to_owned()]);
-            }
-        }
+        let args = build_cli_args(&self.start);
         let mut env = vec![
             ("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1"),
             ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
@@ -650,6 +620,19 @@ impl Claude {
             return;
         };
         let why = process.ended().await;
+        if self.busy
+            && !self.stopping
+            && !self.renewed
+            && !self.spoke
+            && self.start.fork_from.is_some()
+        {
+            eprintln!("claude: native --fork-session exited early ({why}), falling back to portable context");
+            if let Err(error) = self.renew().await {
+                self.outcome = Outcome::Failed(error.to_string());
+                self.idle();
+            }
+            return;
+        }
         self.close();
         if self.busy {
             if !self.stopping {
@@ -905,6 +888,16 @@ impl Claude {
                 if let Some(session) = event["session_id"].as_str()
                     && self.start.session.as_deref() != Some(session)
                 {
+                    let had_session = self.start.session.is_some();
+                    let forked = !had_session && self.start.fork_from.take().is_some();
+                    let used_brief =
+                        !had_session && !forked && self.start.fork_fallback_context.take().is_some();
+                    if forked {
+                        self.start.fork_fallback_context = None;
+                        (self.emit)(Event::ContextMode("fork".to_owned()));
+                    } else if used_brief {
+                        (self.emit)(Event::ContextMode("brief".to_owned()));
+                    }
                     self.start.session = Some(session.to_owned());
                     (self.emit)(Event::Session(session.to_owned()));
                 }
@@ -1416,9 +1409,163 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
         .map_err(|_| io::Error::other("Claude Code did not answer in time"))?
 }
 
+/// Tools stripped natively via `--disallowedTools` when running Claude under
+/// `AccessPolicy::ReadOnly` (`/btw` side chats, cross-model reviews, read-only
+/// delegations): keeps Read/Grep/Glob/LS with zero permission popups and zero
+/// shell regex whitelisting.
+const READ_ONLY_DISALLOWED_TOOLS: &[&str] = &[
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "Bash",
+    "ExitPlanMode",
+];
+
+fn build_cli_args(start: &Start) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        // Each message said back as it is taken: one left untaken is
+        // sent again (`unheard`).
+        "--replay-user-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--allow-dangerously-skip-permissions",
+        "--permission-mode",
+    ]
+    .map(str::to_owned)
+    .into();
+    args.push(start.mode.clone());
+    for (flag, value) in [("--model", &start.model), ("--effort", &start.thinking)] {
+        if let Some(value) = value {
+            args.extend([flag.to_owned(), value.clone()]);
+        }
+    }
+    let forking = start.session.is_none() && start.fork_from.is_some();
+    if let Some(session) = &start.session {
+        args.extend(["--resume".to_owned(), session.clone()]);
+    } else if let Some(parent) = &start.fork_from {
+        args.extend([
+            "--resume".to_owned(),
+            parent.clone(),
+            "--fork-session".to_owned(),
+        ]);
+    }
+    // Preserve parent's cached system prompt prefix byte-for-byte during native fork;
+    // attach system instructions / portable fallback context only on fresh sessions.
+    if !forking
+        && start.session.is_none()
+        && let Some(extra) = super::join_instructions(
+            start.append_system_prompt.as_deref(),
+            start.fork_fallback_context.as_deref(),
+        )
+    {
+        args.extend(["--append-system-prompt".to_owned(), extra]);
+    }
+    for folder in &start.plugins {
+        args.extend(["--plugin-dir".to_owned(), folder.clone()]);
+    }
+    for dir in &start.additional_directories {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            args.extend(["--add-dir".to_owned(), trimmed.to_owned()]);
+        }
+    }
+    let mut disallowed: Vec<String> = start.settings["disallowedTools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool.as_str().map(str::to_owned))
+        .collect();
+    if start.access_policy == super::AccessPolicy::ReadOnly {
+        for &tool in READ_ONLY_DISALLOWED_TOOLS {
+            if !disallowed.iter().any(|existing| existing == tool) {
+                disallowed.push(tool.to_owned());
+            }
+        }
+    }
+    for tool in disallowed {
+        args.extend(["--disallowedTools".to_owned(), tool]);
+    }
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_start() -> Start {
+        Start {
+            family: "claude",
+            cwd: "/repo".into(),
+            settings: json!({}),
+            session: None,
+            model: Some("claude-sonnet-4-6".into()),
+            thinking: None,
+            mode: "plan".into(),
+            cost: 0.0,
+            env: Vec::new(),
+            plugins: Vec::new(),
+            record: None,
+            append_system_prompt: None,
+            additional_directories: Vec::new(),
+            features: json!({}),
+            fork_from: None,
+            fork_fallback_context: None,
+            access_policy: super::super::AccessPolicy::Standard,
+        }
+    }
+
+    #[test]
+    fn cli_args_use_native_fork_and_strip_write_and_shell_tools_when_readonly() {
+        let mut s = test_start();
+        s.fork_from = Some("parent-sid".into());
+        s.fork_fallback_context = Some("portable brief".into());
+        s.append_system_prompt = Some("worker hint".into());
+        s.access_policy = super::super::AccessPolicy::ReadOnly;
+        s.settings = json!({"disallowedTools": ["Bash", "WebFetch"]});
+
+        let args = build_cli_args(&s);
+        assert!(args.windows(2).any(|w| w == ["--resume", "parent-sid"]));
+        assert!(args.contains(&"--fork-session".to_owned()));
+        // Native fork keeps parent prompt cache hot by omitting --append-system-prompt.
+        assert!(!args.contains(&"--append-system-prompt".to_owned()));
+        // ReadOnly strips write/shell/plan-exit tools without duplicating user config.
+        let disallowed: Vec<&str> = args
+            .windows(2)
+            .filter(|w| w[0] == "--disallowedTools")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(disallowed.iter().filter(|t| **t == "Bash").count(), 1);
+        assert!(disallowed.contains(&"WebFetch"));
+        assert!(disallowed.contains(&"Edit"));
+        assert!(disallowed.contains(&"Write"));
+        assert!(disallowed.contains(&"ExitPlanMode"));
+
+        // After falling back (fork_from cleared), portable context goes into --append-system-prompt
+        // and additionalDirectories are forwarded via --add-dir.
+        s.fork_from = None;
+        s.additional_directories = vec!["/tmp/review-diffs".into()];
+        let fallback_args = build_cli_args(&s);
+        assert!(!fallback_args.contains(&"--fork-session".to_owned()));
+        assert!(
+            fallback_args
+                .windows(2)
+                .any(|w| w == ["--add-dir", "/tmp/review-diffs"])
+        );
+        let sys_idx = fallback_args
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .expect("append-system-prompt");
+        assert!(fallback_args[sys_idx + 1].contains("worker hint"));
+        assert!(fallback_args[sys_idx + 1].contains("portable brief"));
+    }
 
     #[test]
     fn a_call_is_shown_by_what_its_tool_does() {

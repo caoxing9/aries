@@ -3207,6 +3207,9 @@ struct Antigravity {
     thinking: Option<Choice>,
     mode: Option<Choice>,
     agent_mode: String,
+    /// Portable parent context prepended once on the first prompt when native
+    /// `session/fork` and `_meta.antigravity.systemPrompt.append` are both unavailable.
+    pending_context_prefix: Option<String>,
 }
 
 pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
@@ -3247,6 +3250,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         thinking: None,
         mode: None,
         agent_mode: String::new(),
+        pending_context_prefix: None,
     };
     loop {
         let stop_by = agent.stop_by;
@@ -4096,6 +4100,9 @@ impl Antigravity {
                 )));
             }
             let resumes = !started["agentCapabilities"]["sessionCapabilities"]["resume"].is_null();
+            let supports_fork = started
+                .pointer("/agentCapabilities/sessionCapabilities/fork")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
             let supports_additional_dirs = started
                 .pointer("/agentCapabilities/sessionCapabilities/additionalDirectories")
                 .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
@@ -4104,11 +4111,30 @@ impl Antigravity {
             let supports_sse =
                 started.pointer("/agentCapabilities/mcpCapabilities/sse") == Some(&Value::Bool(true));
             let mcp_servers = session_mcp_servers(&settings, &cwd, supports_http, supports_sse);
-            let append_prompt = (started
+            let supports_append_prompt = started
                 .pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
-                == Some(&Value::Bool(true)))
-            .then(|| self.start.append_system_prompt.clone())
-            .flatten();
+                == Some(&Value::Bool(true));
+            let append_prompt = supports_append_prompt
+                .then(|| self.start.append_system_prompt.clone())
+                .flatten();
+            let fallback_context = self.start.fork_fallback_context.clone();
+            let fallback_append = if supports_append_prompt {
+                super::join_instructions(append_prompt.as_deref(), fallback_context.as_deref())
+            } else {
+                append_prompt.clone()
+            };
+            let fallback_prefix = if supports_append_prompt {
+                None
+            } else if self.start.access_policy == super::AccessPolicy::ReadOnly
+                || fallback_context.is_some()
+            {
+                super::join_instructions(
+                    self.start.append_system_prompt.as_deref(),
+                    fallback_context.as_deref(),
+                )
+            } else {
+                None
+            };
             let extra_dirs = if supports_additional_dirs {
                 self.start.additional_directories.clone()
             } else {
@@ -4128,7 +4154,12 @@ impl Antigravity {
                     said
                 }));
             }
-            let fresh = session_open_params(
+            let fresh_with_fallback = session_open_params(
+                json!({"cwd":cwd,"mcpServers":mcp_servers}),
+                fallback_append.as_deref(),
+                &extra_dirs,
+            );
+            let fresh_plain = session_open_params(
                 json!({"cwd":cwd,"mcpServers":mcp_servers}),
                 append_prompt.as_deref(),
                 &extra_dirs,
@@ -4146,30 +4177,82 @@ impl Antigravity {
                         )
                         .await?;
                     match resumed {
-                        Ok(result) => Ok((session.to_owned(), result, true)),
+                        Ok(result) => Ok((session.to_owned(), result, true, None, None)),
                         // A session it no longer has: a new one.
                         Err((code, said)) if !needs_sign_in(code, &said) => {
                             eprintln!(
                                 "antigravity: session {session} could not be resumed ({said}): a new one"
                             );
-                            self.call("session/new", fresh).await?.map(|result| {
+                            self.call("session/new", fresh_plain).await?.map(|result| {
                                 (
                                     result["sessionId"].as_str().unwrap_or_default().to_owned(),
                                     result,
                                     false,
+                                    None,
+                                    None,
                                 )
                             })
                         }
                         Err(error) => Err(error),
                     }
                 }
-                None => self.call("session/new", fresh).await?.map(|result| {
-                    (
-                        result["sessionId"].as_str().unwrap_or_default().to_owned(),
-                        result,
-                        false,
-                    )
-                }),
+                None => {
+                    if let Some(parent) = self.start.fork_from.clone().filter(|_| supports_fork) {
+                        let forked = self
+                            .call(
+                                "session/fork",
+                                session_open_params(
+                                    json!({"sessionId":parent,"cwd":cwd,"mcpServers":mcp_servers}),
+                                    append_prompt.as_deref(),
+                                    &extra_dirs,
+                                ),
+                            )
+                            .await?;
+                        match forked {
+                            Ok(result) => Ok((
+                                result["sessionId"].as_str().unwrap_or_default().to_owned(),
+                                result,
+                                false,
+                                Some("fork"),
+                                None,
+                            )),
+                            Err((code, said)) if !needs_sign_in(code, &said) => {
+                                eprintln!(
+                                    "antigravity: session/fork from {parent} failed ({said}); falling back to portable context"
+                                );
+                                let mode = fallback_context.is_some().then_some("brief");
+                                self.call("session/new", fresh_with_fallback)
+                                    .await?
+                                    .map(|result| {
+                                        (
+                                            result["sessionId"]
+                                                .as_str()
+                                                .unwrap_or_default()
+                                                .to_owned(),
+                                            result,
+                                            false,
+                                            mode,
+                                            fallback_prefix,
+                                        )
+                                    })
+                            }
+                            Err(error) => Err(error),
+                        }
+                    } else {
+                        let mode = fallback_context.is_some().then_some("brief");
+                        self.call("session/new", fresh_with_fallback)
+                            .await?
+                            .map(|result| {
+                                (
+                                    result["sessionId"].as_str().unwrap_or_default().to_owned(),
+                                    result,
+                                    false,
+                                    mode,
+                                    fallback_prefix,
+                                )
+                            })
+                    }
+                }
             };
             opened.map_err(|(code, said)| {
                 io::Error::other(if needs_sign_in(code, &said) {
@@ -4183,12 +4266,18 @@ impl Antigravity {
             })
         };
         // Each start unpacks its runtime, which may take a minute.
-        let (session, opened, resumed_existing) =
+        let (session, opened, resumed_existing, context_mode, pending_prefix) =
             tokio::time::timeout(Duration::from_secs(120), opening)
                 .await
                 .map_err(|_| io::Error::other("Antigravity did not start in time"))??;
         if session.is_empty() {
             return Err(io::Error::other("Antigravity opened no session"));
+        }
+        self.start.fork_from = None;
+        self.start.fork_fallback_context = None;
+        self.pending_context_prefix = pending_prefix;
+        if let Some(mode) = context_mode {
+            (self.emit)(Event::ContextMode(mode.to_owned()));
         }
         if self.start.session.as_deref() != Some(session.as_str()) {
             self.start.session = Some(session.clone());
@@ -4356,8 +4445,13 @@ impl Antigravity {
 
     /// `prompt` to the session: a turn of its own, or into the one
     /// underway (Antigravity ends that prompt and goes on with this).
-    async fn prompt(&mut self, prompt: Value) -> io::Result<()> {
+    async fn prompt(&mut self, mut prompt: Value) -> io::Result<()> {
         self.open().await?;
+        if let Some(prefix) = self.pending_context_prefix.take()
+            && let Some(parts) = prompt.as_array_mut()
+        {
+            parts.insert(0, json!({"type": "text", "text": prefix}));
+        }
         self.last_todo = None;
         self.detached = false;
         self.detached_idle = None;
@@ -5402,6 +5496,9 @@ mod tests {
                 append_system_prompt: None,
                 additional_directories: Vec::new(),
                 features: Value::Null,
+                fork_from: None,
+                fork_fallback_context: None,
+                access_policy: super::super::AccessPolicy::Standard,
             },
             emit,
             process: None,
@@ -5438,6 +5535,7 @@ mod tests {
             thinking: None,
             mode: None,
             agent_mode: String::new(),
+            pending_context_prefix: None,
         }
     }
 

@@ -1122,6 +1122,19 @@ impl Host {
                     record["readTo"] = Value::Null;
                 }
                 record["persistence"] = json!({"sessionId":session});
+                if let Some(obj) = record.as_object_mut() {
+                    obj.remove("forkFrom");
+                    obj.remove("forkFallbackContext");
+                }
+            }
+            Event::ContextMode(mode) => {
+                if record["lineage"].is_object() {
+                    record["lineage"]["contextMode"] = json!(mode);
+                }
+                if let Some(obj) = record.as_object_mut() {
+                    obj.remove("forkFrom");
+                    obj.remove("forkFallbackContext");
+                }
             }
             Event::Mode(mode) => {
                 if record["currentModeId"].as_str() == Some(mode.as_str()) {
@@ -1368,20 +1381,35 @@ fn session(
     } else {
         None
     };
-    let append_system_prompt = match (user_prompt, orch_hint) {
-        (Some(u), Some(h)) => Some(format!("{u}\n\n{h}")),
-        (Some(u), None) => Some(u),
-        (None, Some(h)) => Some(h),
-        (None, None) => None,
+    let worker_instructions = field("workerInstructions");
+    let base_prompt =
+        provider::join_instructions(user_prompt.as_deref(), orch_hint.as_deref());
+    let append_system_prompt =
+        provider::join_instructions(base_prompt.as_deref(), worker_instructions.as_deref());
+    let session_id = agent
+        .pointer("/persistence/sessionId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let fork_from = session_id.is_none().then(|| field("forkFrom")).flatten();
+    let fork_fallback_context = session_id
+        .is_none()
+        .then(|| field("forkFallbackContext"))
+        .flatten();
+    let access_policy = if agent
+        .pointer("/lineage/isolation")
+        .and_then(Value::as_str)
+        == Some("shared-readonly")
+    {
+        provider::AccessPolicy::ReadOnly
+    } else {
+        provider::AccessPolicy::Standard
     };
     let start = provider::Start {
         family,
         cwd: cwd.clone(),
         settings,
-        session: agent
-            .pointer("/persistence/sessionId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        session: session_id,
         model: field("model"),
         thinking: field("thinkingOptionId"),
         mode: provider::mode(family, agent["currentModeId"].as_str()),
@@ -1399,6 +1427,9 @@ fn session(
         append_system_prompt,
         additional_directories: normalize_dirs(&agent["additionalDirectories"], &cwd),
         features: feature_values_of(agent),
+        fork_from,
+        fork_fallback_context,
+        access_policy,
     };
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let commands = provider::start(
