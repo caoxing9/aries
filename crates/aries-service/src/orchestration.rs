@@ -516,7 +516,9 @@ pub(crate) fn is_notifying_worker(agent: &Value) -> bool {
 /// - consumes any `pendingHandoff` brief to prepend to the provider prompt (without cluttering the user bubble).
 pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String> {
     let root = root_of(&host.state, agent_id);
-    if let Some(root_agent) = host.state.agents.get_mut(&root) {
+    if agent_id == root
+        && let Some(root_agent) = host.state.agents.get_mut(&root)
+    {
         if root_agent["collaborationStopped"] == true {
             root_agent["collaborationStopped"] = json!(false);
         }
@@ -544,12 +546,16 @@ pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) {
     let has_children = host.state.agents.values().any(|a| {
         a["archivedAt"].is_null()
             && a.pointer("/lineage/rootAgentId").and_then(Value::as_str) == Some(root.as_str())
+            && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
             && a["id"].as_str() != Some(root.as_str())
     });
     if has_children
         && let Some(root_agent) = host.state.agents.get_mut(&root)
     {
         root_agent["collaborationStopped"] = json!(true);
+    }
+    if has_children && root != agent_id {
+        host.update_agent(&root);
     }
     let descendants: Vec<String> = host
         .state
@@ -558,7 +564,8 @@ pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) {
         .filter(|(id, a)| {
             id.as_str() != agent_id
                 && a["archivedAt"].is_null()
-                && a["status"] == "running"
+                && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+                && matches!(a["status"].as_str(), Some("running" | "initializing"))
                 && is_ancestor(&host.state, id, agent_id)
         })
         .map(|(id, _)| id.clone())
@@ -1811,6 +1818,18 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             let mut provider_prompt: Option<String> = None;
             if let Some(tok) = from_token {
                 let caller_id = agent_by_token(&host.state, tok)?;
+                let root = root_of(&host.state, &caller_id);
+                if host
+                    .state
+                    .agents
+                    .get(&root)
+                    .is_some_and(|r| r["collaborationStopped"] == true)
+                {
+                    return Err(
+                        "Collaboration was stopped by the user; wait for the next human message"
+                            .into(),
+                    );
+                }
                 // REVERSE_CHAT_FORBIDDEN: a child worker must never send messages upstream to an ancestor.
                 if is_ancestor(&host.state, &caller_id, &worker_id) {
                     return Err(
@@ -1818,7 +1837,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                             .into(),
                     );
                 }
-                if root_of(&host.state, &caller_id) != root_of(&host.state, &worker_id) {
+                if root != root_of(&host.state, &worker_id) {
                     return Err("Cannot message a worker outside this orchestration tree".into());
                 }
                 provider_prompt = Some(format!(

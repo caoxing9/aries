@@ -160,18 +160,27 @@ while IFS= read -r line; do
             rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
             say "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{{}}}}}}"
             ;;
+        *'"request_id":"ask-defer"'*)
+            say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Permission granted and turn 1 finished."}}]}}}}'
+            say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
+            ;;
         *'"type":"user"'*)
             printf '%s\n' "$line" >> "$LOG"
             if printf '%s' "$line" | grep -q "DELEGATE_COHORT"; then
                 aries delegate --to codex --group g1 --label w1 "Edit worker1" >/dev/null
                 aries delegate --to codex --group g1 --label w2 "Edit worker2" >/dev/null
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Dispatched two codex workers."}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
+            elif printf '%s' "$line" | grep -q "DELEGATE_AND_ASK"; then
+                aries delegate --to codex --label deferred "Edit worker1" >/dev/null
+                say '{{"type":"control_request","request_id":"ask-defer","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"echo ok"}},"tool_use_id":"tool-defer"}}}}'
             elif printf '%s' "$line" | grep -q "Aries Worker Results"; then
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Synthesized coalesced cohort results."}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
             else
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Claude analyzed the goal."}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
             fi
-            say '{{"type":"result","subtype":"success","session_id":"claude-sess-1"}}'
             ;;
     esac
 done
@@ -478,4 +487,137 @@ fn mcp_orch_stdio_exposes_single_compact_tool() {
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0]["name"], "aries_orch");
     assert!(serde_json::to_string(&tools[0]).unwrap().len() < 800);
+}
+
+#[tokio::test]
+async fn defer_not_skip_waits_for_permission_and_stop_barrier_resumes_cleanly() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let claude_log = service.0.path().join("claude.log");
+    let codex_log = service.0.path().join("codex.log");
+    install_mock_claude(service.0.path(), &claude_log);
+    install_mock_codex(service.0.path(), &codex_log);
+    service.start();
+
+    let mut sock = service.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo.path().display().to_string()},
+            "agent": {
+                "config": {"provider": "claude", "modeId": "auto"},
+                "initialPrompt": "DELEGATE_AND_ASK"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+
+    // Wait until BOTH:
+    // 1. Parent emits `permission_requested` (pending human decision)
+    // 2. The delegated Codex worker completes while parent is still waiting!
+    let mut perm_id: Option<String> = None;
+    let mut worker_done = false;
+    while perm_id.is_none() || !worker_done {
+        let frame = read(&mut sock).await;
+        if frame.pointer("/message/type").and_then(Value::as_str) != Some("agent_stream") {
+            continue;
+        }
+        let aid = frame
+            .pointer("/message/payload/agentId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let ev = frame
+            .pointer("/message/payload/event/type")
+            .and_then(Value::as_str);
+        if aid == parent_id && ev == Some("permission_requested") {
+            perm_id = frame
+                .pointer("/message/payload/event/request/id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        } else if aid != parent_id && ev == Some("turn_completed") {
+            worker_done = true;
+        }
+    }
+    // Give the async diff_summary settlement a brief moment to enqueue into inbox.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Defer-not-Skip: parent MUST NOT have been woken with worker results while blocked on permission!
+    let log_before = fs::read_to_string(&claude_log).unwrap();
+    assert!(
+        !log_before.contains("Aries Worker Results"),
+        "inbox should defer while parent awaits human permission: {log_before}"
+    );
+
+    // Approve the pending permission -> parent finishes turn 1 -> inbox flushes automatically on turn 2!
+    sock.send(Message::text(
+        json!({
+            "type": "session",
+            "message": {
+                "type": "agent_permission_response",
+                "agentId": parent_id,
+                "requestId": perm_id.unwrap(),
+                "response": {"behavior": "allow"}
+            }
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    wait_turn_done(&mut sock, &parent_id).await; // turn 1 completes
+    wait_turn_done(&mut sock, &parent_id).await; // turn 2 (deferred inbox delivery) completes!
+
+    let log_after = fs::read_to_string(&claude_log).unwrap();
+    assert!(
+        log_after.contains("Aries Worker Results") && log_after.contains("Created worker1.txt"),
+        "expected deferred inbox result after permission settled: {log_after}"
+    );
+
+    // Now test Whole-Tree Stop Barrier + 1-click `agent.inbox.resume.request`:
+    ask(
+        &mut sock,
+        json!({"type": "cancel_agent_request", "agentId": parent_id}),
+    )
+    .await;
+
+    // Spawn a notifying worker directly while stop barrier is active -> its result should queue, NOT wake parent.
+    let w2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "notifyParent": true,
+            "label": "held-until-resume",
+            "prompt": "Edit worker2"
+        }),
+    )
+    .await;
+    let w2_id = w2["payload"]["workerId"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &w2_id).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let log_stopped = fs::read_to_string(&claude_log).unwrap();
+    assert!(
+        !log_stopped.contains("Created worker2.txt"),
+        "stop barrier should hold worker2 delivery until resumed: {log_stopped}"
+    );
+
+    // 1-click resume clears stop barrier AND flushes the queued worker2 result!
+    let resumed = ask(
+        &mut sock,
+        json!({"type": "agent.inbox.resume.request", "agentId": parent_id}),
+    )
+    .await;
+    assert_eq!(resumed["payload"]["remainingInbox"], 0);
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    let log_resumed = fs::read_to_string(&claude_log).unwrap();
+    assert!(
+        log_resumed.contains("Created worker2.txt"),
+        "expected worker2 delivery after resume: {log_resumed}"
+    );
 }
