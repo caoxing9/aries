@@ -17,8 +17,8 @@ export default function Projects() {
   useZh()
   const [query, setQuery] = useState('')
   return (
-    // The list the screen's first view (no view around it): UIKit follows its scrolling. The stack draws the
-    // grouped backdrop.
+    // The list the screen's first view (no view around it): UIKit follows its scrolling and keeps the search
+    // out of sight until it is pulled down. The stack draws the grouped backdrop.
     <>
       <Stack.Screen
         options={{
@@ -36,10 +36,8 @@ export default function Projects() {
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
           headerSearchBarOptions: {
             placeholder: t('Search projects'),
-            // A button in the bar, not a field always under the title: pressed, the field opens at the top;
-            // Cancel closes it again. In the bar, not moved down into the tab bar.
-            placement: 'integratedButton',
-            allowToolbarIntegration: false,
+            placement: 'stacked',
+            hideWhenScrolling: true,
             onChangeText: (e) => setQuery(e.nativeEvent.text),
             onCancelButtonPress: () => setQuery(''),
           },
