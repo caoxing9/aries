@@ -181,6 +181,7 @@
   "Cannot pair: {}": "无法配对：{}",
   "Cannot reach the Aries service": "无法连接 Aries 服务",
   "Change": "修改",
+  "Change type": "切换类型",
   "Changed 1 file": "改动了 1 个文件",
   "Changed files": "改动的文件",
   "Changed {} files": "改动了 {} 个文件",

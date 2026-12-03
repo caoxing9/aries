@@ -157,6 +157,15 @@ export async function loadSchedules(): Promise<void> {
   }
 }
 
+/** The automations as last loaded (null until then), for the palette to find them by name. */
+export const useScheduleList = (): Schedule[] | null => useSchedules((s) => s.list)
+
+/** The Automations page, with automation `id` open in its editor. */
+export function openAutomation(id: string): void {
+  set({ pane: { kind: 'edit', id } })
+  showPage('schedules')
+}
+
 async function loadPlugins(): Promise<void> {
   try {
     const payload = await client.request('plugin/list')
