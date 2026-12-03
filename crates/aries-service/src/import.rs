@@ -1,4 +1,4 @@
-use crate::state::{State, id};
+use crate::state::{State, id, workspace_record};
 use serde_json::{Value, json};
 use std::{fs, io, path::Path};
 
@@ -37,11 +37,16 @@ pub fn load(source: &Path) -> io::Result<State> {
             .get(required(&entry, "projectId")?)
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let mut workspace = project;
-        workspace["id"] = json!(key);
-        workspace["workspaceKind"] = entry["kind"].clone();
-        workspace["workspaceDirectory"] = json!(required(&entry, "cwd")?);
-        workspace["name"] = json!(entry["title"].as_str().or(entry["displayName"].as_str()));
+        let mut workspace = workspace_record(
+            &project,
+            key,
+            required(&entry, "cwd")?,
+            entry["title"]
+                .as_str()
+                .or(entry["displayName"].as_str())
+                .unwrap_or_default(),
+            entry["kind"].as_str().unwrap_or_default(),
+        );
         workspace["archivedAt"] = entry["archivedAt"].clone();
         workspace["pinnedAt"] = entry["pinnedAt"].clone();
         state.workspaces.insert(key.into(), workspace);

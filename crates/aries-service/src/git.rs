@@ -141,11 +141,9 @@ pub async fn worktree(home: &Path, project: &Value, source: &Value) -> Result<Va
     if !result.status.success() {
         return Err(String::from_utf8_lossy(&result.stderr).trim().into());
     }
-    let mut workspace = project.clone();
-    workspace["id"] = json!(id);
-    workspace["workspaceDirectory"] = json!(target);
-    workspace["workspaceKind"] = json!("worktree");
-    workspace["name"] = json!(branch);
+    let directory = target.to_string_lossy();
+    let mut workspace =
+        crate::state::workspace_record(project, &id, &directory, branch, "worktree");
     workspace["gitRuntime"] = json!({"currentBranch":branch,"baseBranch":base});
     Ok(workspace)
 }

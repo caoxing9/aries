@@ -5271,3 +5271,376 @@ done
     assert!(!args_after.contains("--sandbox"), "{args_after}");
     assert!(args_after.contains(&format!("--add-dir {}", extra_dir2.display())), "{args_after}");
 }
+
+/// Removing a project cascades archival to its workspaces and active agents,
+/// and re-adding that same folder later reactivates the project without leaking
+/// the old `archivedAt` into newly created directory or worktree workspaces.
+#[tokio::test]
+async fn re_adding_a_removed_project_keeps_new_workspaces_and_conversations_listed() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install_provider(service.0.path());
+    let repo = tempfile::tempdir().unwrap();
+    let cwd = fs::canonicalize(repo.path()).unwrap();
+    git(&cwd, &["init", "-b", "main"]);
+    fs::write(cwd.join("README.md"), "hello\n").unwrap();
+    git(&cwd, &["add", "."]);
+    git(&cwd, &["commit", "-m", "initial"]);
+
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    let entry_ids = |reply: Value| -> Vec<String> {
+        let mut ids: Vec<String> = reply["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    // 1. Add project and create a worktree conversation inside it.
+    let added = ask(&mut socket, json!({"type":"project.add.request","cwd":cwd})).await;
+    let project_id = added["payload"]["project"]["projectId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = ask(
+        &mut socket,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "worktree", "cwd": cwd},
+            "agent": {"config": {"provider": "codex"}, "initialPrompt": "first chat"}
+        }),
+    )
+    .await;
+    assert_eq!(first["type"], "workspace.create.response", "{first}");
+    let first_ws = first["payload"]["workspace"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first_agent = first["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    finished(&mut socket).await;
+
+    // 2. Remove the project: project, workspaces, and active agents are all archived.
+    let removed = ask(
+        &mut socket,
+        json!({"type":"project.remove.request","projectId":project_id}),
+    )
+    .await;
+    assert_eq!(removed["type"], "project.remove.response", "{removed}");
+    assert!(
+        ask(&mut socket, json!({"type":"project.list.request"}))
+            .await["payload"]["projects"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(entry_ids(ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await).is_empty());
+    assert!(entry_ids(ask(&mut socket, json!({"type":"fetch_agents_request"})).await).is_empty());
+    // History still preserves the archived conversation.
+    assert_eq!(
+        entry_ids(ask(&mut socket, json!({"type":"fetch_agent_history_request"})).await),
+        [first_agent.as_str()]
+    );
+
+    // 3. Re-add the same folder, rename it, and create a new worktree conversation.
+    let readded = ask(&mut socket, json!({"type":"project.add.request","cwd":cwd})).await;
+    assert_eq!(readded["payload"]["project"]["projectId"], project_id);
+    assert!(
+        readded["payload"]["project"]["archivedAt"].is_null(),
+        "{readded}"
+    );
+    let mut observer = service.connect(true).await;
+    let renamed = ask(
+        &mut socket,
+        json!({"type":"project.rename.request","projectId":project_id,"customName":"renamed-alias"}),
+    )
+    .await;
+    assert_eq!(
+        renamed["payload"]["project"]["projectDisplayName"],
+        "renamed-alias"
+    );
+
+    let second = ask(
+        &mut socket,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "worktree", "cwd": cwd},
+            "agent": {"config": {"provider": "codex"}, "initialPrompt": "second chat"}
+        }),
+    )
+    .await;
+    assert_eq!(second["type"], "workspace.create.response", "{second}");
+    assert!(
+        second["payload"]["workspace"]["archivedAt"].is_null(),
+        "{second}"
+    );
+    let second_ws = second["payload"]["workspace"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second_agent = second["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    finished(&mut socket).await;
+
+    // Renaming the project must never broadcast workspace_update upserts for previously archived workspaces.
+    let mut seen_upserts = Vec::new();
+    loop {
+        let frame = read(&mut observer).await;
+        if frame["message"]["type"] == "workspace_update"
+            && frame["message"]["payload"]["kind"] == "upsert"
+            && let Some(id) = frame["message"]["payload"]["workspace"]["id"].as_str()
+        {
+            seen_upserts.push(id.to_owned());
+            if id == second_ws {
+                break;
+            }
+        }
+    }
+    assert!(!seen_upserts.contains(&first_ws), "{seen_upserts:?}");
+    drop(observer);
+
+    // 4. After a full service restart + fresh sync, the renamed project, its new
+    //    workspaces, and its new conversation remain listed (old archived ones stay hidden).
+    drop(socket);
+    service.cli("stop");
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    let projects = ask(&mut socket, json!({"type":"project.list.request"})).await;
+    let projects = projects["payload"]["projects"].as_array().unwrap();
+    assert_eq!(projects.len(), 1, "{projects:?}");
+    assert_eq!(projects[0]["projectId"], project_id);
+    assert_eq!(projects[0]["projectDisplayName"], "renamed-alias");
+
+    let workspaces = entry_ids(ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await);
+    assert!(workspaces.contains(&second_ws), "{workspaces:?}");
+    assert!(!workspaces.contains(&first_ws), "{workspaces:?}");
+    assert_eq!(workspaces.len(), 2, "directory + new worktree: {workspaces:?}");
+
+    let agents = entry_ids(ask(&mut socket, json!({"type":"fetch_agents_request"})).await);
+    assert_eq!(agents, [second_agent]);
+
+    service.cli("stop");
+}
+
+/// Undoing a workspace archive or creating a new agent inside an archived
+/// workspace reactivates its parent project too so no client loses the thread.
+#[tokio::test]
+async fn workspace_archive_undo_and_create_agent_keep_project_active() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let folder = service.0.path().join("proj");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = fs::canonicalize(&folder).unwrap();
+    let at = "2026-11-29T13:24:39.167767+00:00";
+    fs::write(
+        service.0.path().join("state.json"),
+        json!({
+            "projects": {
+                "p1": {
+                    "projectId": "p1",
+                    "projectRootPath": folder,
+                    "projectDisplayName": "proj",
+                    "projectKind": "directory",
+                    "archivedAt": at
+                }
+            },
+            "workspaces": {
+                "w1": {
+                    "id": "w1",
+                    "projectId": "p1",
+                    "projectRootPath": folder,
+                    "workspaceDirectory": folder,
+                    "name": "proj",
+                    "workspaceKind": "directory",
+                    "archivedAt": at
+                }
+            },
+            "agents": {
+                "a1": {
+                    "id": "a1",
+                    "provider": "claude",
+                    "cwd": folder,
+                    "workspaceId": "w1",
+                    "status": "idle",
+                    "title": "a1",
+                    "archivedAt": at,
+                    "persistence": {},
+                    "createdAt": "2026-11-28T00:00:00Z",
+                    "updatedAt": "2026-11-28T00:00:00Z"
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    assert!(
+        ask(&mut socket, json!({"type":"project.list.request"}))
+            .await["payload"]["projects"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Undo workspace archive brings back workspace, agent, AND its archived project.
+    let undone = ask(
+        &mut socket,
+        json!({"type":"workspace.archive.undo.request","workspaceId":"w1"}),
+    )
+    .await;
+    assert_eq!(undone["type"], "workspace.archive.undo.response", "{undone}");
+    let projects = ask(&mut socket, json!({"type":"project.list.request"})).await;
+    assert_eq!(projects["payload"]["projects"].as_array().unwrap().len(), 1);
+    let workspaces = ask(&mut socket, json!({"type":"fetch_workspaces_request"})).await;
+    assert_eq!(workspaces["payload"]["entries"].as_array().unwrap().len(), 1);
+    let agents = ask(&mut socket, json!({"type":"fetch_agents_request"})).await;
+    assert_eq!(agents["payload"]["entries"].as_array().unwrap().len(), 1);
+
+    // Removing the project again, then starting an agent directly in w1, reactivates both.
+    ask(&mut socket, json!({"type":"project.remove.request","projectId":"p1"})).await;
+    assert!(
+        ask(&mut socket, json!({"type":"project.list.request"}))
+            .await["payload"]["projects"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let created = ask(
+        &mut socket,
+        json!({
+            "type": "create_agent_request",
+            "workspaceId": "w1",
+            "config": {"provider": "claude"}
+        }),
+    )
+    .await;
+    assert_eq!(created["payload"]["status"], "agent_created", "{created}");
+    assert_eq!(
+        ask(&mut socket, json!({"type":"project.list.request"}))
+            .await["payload"]["projects"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        ask(&mut socket, json!({"type":"fetch_workspaces_request"}))
+            .await["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    service.cli("stop");
+}
+
+/// On startup, a `state.json` left corrupted by earlier versions (an active
+/// conversation created after its project/workspace's `archivedAt`, alongside a
+/// stale pre-archive orphan) is reconciled automatically.
+#[tokio::test]
+async fn startup_reconciles_active_conversations_under_archived_project() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let folder = service.0.path().join("readded");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = fs::canonicalize(&folder).unwrap();
+    let archived = "2026-11-29T13:24:39.167767+00:00";
+
+    fs::write(
+        service.0.path().join("state.json"),
+        json!({
+            "projects": {
+                "p1": {
+                    "projectId": "p1",
+                    "projectRootPath": folder,
+                    "projectDisplayName": "teable-ee-fable-5",
+                    "projectKind": "git",
+                    "archivedAt": archived
+                }
+            },
+            "workspaces": {
+                "w_new": {
+                    "id": "w_new",
+                    "projectId": "p1",
+                    "projectRootPath": folder,
+                    "workspaceDirectory": folder,
+                    "name": "aries/new",
+                    "workspaceKind": "worktree",
+                    "archivedAt": archived
+                },
+                "w_stale": {
+                    "id": "w_stale",
+                    "projectId": "p1",
+                    "projectRootPath": folder,
+                    "workspaceDirectory": folder,
+                    "name": "aries/stale",
+                    "workspaceKind": "worktree",
+                    "archivedAt": archived
+                }
+            },
+            "agents": {
+                "a_new": {
+                    "id": "a_new",
+                    "provider": "claude",
+                    "cwd": folder,
+                    "workspaceId": "w_new",
+                    "status": "idle",
+                    "title": "Switching Pi Agent To Omp",
+                    "persistence": {},
+                    "createdAt": "2026-12-03T15:31:03.839777+00:00",
+                    "updatedAt": "2026-12-03T15:31:03.874567+00:00"
+                },
+                "a_stale": {
+                    "id": "a_stale",
+                    "provider": "claude",
+                    "cwd": folder,
+                    "workspaceId": "w_stale",
+                    "status": "idle",
+                    "title": "old orphan",
+                    "persistence": {},
+                    "createdAt": "2026-11-28T10:00:00Z",
+                    "updatedAt": "2026-11-28T10:00:00Z"
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+
+    let projects = ask(&mut socket, json!({"type":"project.list.request"})).await;
+    assert_eq!(projects["payload"]["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(projects["payload"]["projects"][0]["projectId"], "p1");
+
+    let ws_ids: Vec<String> = ask(&mut socket, json!({"type":"fetch_workspaces_request"}))
+        .await["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ws_ids, ["w_new"]);
+
+    let agent_ids: Vec<String> = ask(&mut socket, json!({"type":"fetch_agents_request"}))
+        .await["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(agent_ids, ["a_new"]);
+
+    service.cli("stop");
+}

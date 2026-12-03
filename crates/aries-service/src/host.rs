@@ -288,6 +288,7 @@ impl Host {
     /// (whatever was, its process went with the service that ran it),
     /// and each agent has the modes its provider gives.
     pub fn new(home: PathBuf, mut state: State) -> io::Result<Self> {
+        state.reconcile();
         let config = crate::config::read(&home)?;
         for agent in state.agents.values_mut() {
             let cut_short = agent["status"] == "running" || agent["status"] == "initializing";
@@ -803,6 +804,7 @@ impl Host {
             agent["workspaceId"] == workspace.as_str() && agent["archivedAt"].is_null()
         }));
         if let Some(record) = self.state.workspaces.get_mut(&workspace)
+            && record["archivedAt"].is_null()
             && record["status"] != status
         {
             // A turn began or ended: its lines are counted again.
@@ -2256,6 +2258,58 @@ pub fn dispatch(shared: &Shared, request: &Value) -> Result<Value, String> {
     answer(shared, request, None)
 }
 
+/// Ensures a workspace and its owning project are active (unarchived),
+/// returning any records whose `archivedAt` was cleared so callers can publish
+/// updates in parent-before-child order without duplicate broadcasts.
+fn activate_workspace_ancestors(host: &mut Host, workspace_id: &str) -> (Option<Value>, Option<Value>) {
+    let Some(workspace) = host.state.workspaces.get_mut(workspace_id) else {
+        return (None, None);
+    };
+    let restored_workspace = if !workspace["archivedAt"].is_null() {
+        workspace["archivedAt"] = Value::Null;
+        Some(workspace.clone())
+    } else {
+        None
+    };
+    let project_id = workspace["projectId"].as_str().map(str::to_owned);
+    let restored_project = project_id
+        .as_deref()
+        .and_then(|id| host.state.projects.get_mut(id))
+        .filter(|project| !project["archivedAt"].is_null())
+        .map(|project| {
+            project["archivedAt"] = Value::Null;
+            project.clone()
+        });
+    (restored_project, restored_workspace)
+}
+
+/// Archives every active agent belonging to any workspace in `workspace_ids`,
+/// drops their running sessions, and cascades archival to unpromoted child
+/// workers. Returns the ids of the archived workspace agents.
+fn archive_workspace_agents(
+    host: &mut Host,
+    workspace_ids: &HashSet<String>,
+    at: &Value,
+) -> Vec<String> {
+    let mut changed = Vec::new();
+    for (agent_id, agent) in host.state.agents.iter_mut().filter(|(_, agent)| {
+        agent["workspaceId"]
+            .as_str()
+            .is_some_and(|id| workspace_ids.contains(id))
+            && agent["archivedAt"].is_null()
+    }) {
+        agent["archivedAt"] = at.clone();
+        agent["status"] = json!("idle");
+        agent["pendingPermissions"] = json!([]);
+        changed.push(agent_id.clone());
+    }
+    for agent_id in &changed {
+        host.sessions.remove(agent_id);
+        crate::orchestration::on_parent_archive(host, agent_id);
+    }
+    changed
+}
+
 /// `made`: the worktree checked out for the workspace this request
 /// creates, when it asks for one (`create`).
 fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<Value, String> {
@@ -2693,27 +2747,19 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             // show. The workspace's other conversations stay archived.
             let mut back = Vec::new();
             if restored
-                && let Some(workspace) = host.state.agents[agent_id]["workspaceId"]
+                && let Some(workspace_id) = host.state.agents[agent_id]["workspaceId"]
                     .as_str()
-                    .and_then(|id| host.state.workspaces.get_mut(id))
+                    .map(str::to_owned)
             {
-                if !workspace["archivedAt"].is_null() {
-                    workspace["archivedAt"] = Value::Null;
+                let (project, workspace) = activate_workspace_ancestors(host, &workspace_id);
+                if let Some(project) = project {
+                    back.push(("project.update", json!({"kind":"upsert","project":project})));
+                }
+                if let Some(workspace) = workspace {
                     back.push((
                         "workspace_update",
                         json!({"kind":"upsert","workspace":workspace}),
                     ));
-                }
-                if let Some(project) = workspace["projectId"]
-                    .as_str()
-                    .and_then(|id| host.state.projects.get_mut(id))
-                    .filter(|project| !project["archivedAt"].is_null())
-                {
-                    project["archivedAt"] = Value::Null;
-                    back.insert(
-                        0,
-                        ("project.update", json!({"kind":"upsert","project":project})),
-                    );
                 }
             }
             host.persist().map_err(|error| error.to_string())?;
@@ -2824,32 +2870,30 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             };
             workspace["archivedAt"] = at.clone();
             let workspace = workspace.clone();
-            let mut changed = Vec::new();
-            for (agent_id, agent) in host
-                .state
-                .agents
-                .iter_mut()
-                .filter(|(_, agent)| agent["workspaceId"] == id)
-            {
-                if at.is_null() {
+            let (changed, restored_project) = if at.is_null() {
+                let mut changed = Vec::new();
+                for (agent_id, agent) in host
+                    .state
+                    .agents
+                    .iter_mut()
+                    .filter(|(_, agent)| agent["workspaceId"] == id)
+                {
                     if !was.is_null() && agent["archivedAt"] == was {
                         agent["archivedAt"] = Value::Null;
                         changed.push(agent_id.clone());
                     }
-                } else if agent["archivedAt"].is_null() {
-                    agent["archivedAt"] = at.clone();
-                    agent["status"] = json!("idle");
-                    agent["pendingPermissions"] = json!([]);
-                    changed.push(agent_id.clone());
                 }
-            }
-            for agent in &changed {
-                if !at.is_null() {
-                    host.sessions.remove(agent);
-                }
-            }
+                let (project, _) = activate_workspace_ancestors(host, id);
+                (changed, project)
+            } else {
+                let ids = HashSet::from([id.to_owned()]);
+                (archive_workspace_agents(host, &ids, &at), None)
+            };
             host.persist().map_err(|error| error.to_string())?;
             tell_codex(host, &changed, &Told::Archived(!at.is_null()));
+            if let Some(project) = restored_project {
+                host.publish("project.update", json!({"kind":"upsert","project":project}));
+            }
             for agent in &changed {
                 host.update_agent(agent);
             }
@@ -2960,50 +3004,77 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             );
             json!({})
         }
-        "project.rename.request" | "project.remove.request" => {
+        "project.rename.request" => {
             let key = text(request, "projectId")?;
+            let custom_name = text(request, "customName")?;
             let project = host.state.projects.get_mut(key).ok_or("Unknown project")?;
-            let removing = kind == "project.remove.request";
-            if removing {
-                project["archivedAt"] = now()
-            } else {
-                project["projectDisplayName"] = json!(text(request, "customName")?)
-            }
+            project["projectDisplayName"] = json!(custom_name);
             let project = project.clone();
-            let mut workspaces = Vec::new();
+            let mut active_workspaces = Vec::new();
             for workspace in host
                 .state
                 .workspaces
                 .values_mut()
                 .filter(|workspace| workspace["projectId"] == key)
             {
-                if removing {
-                    workspace["archivedAt"] = project["archivedAt"].clone()
-                }
                 workspace["projectDisplayName"] = project["projectDisplayName"].clone();
-                workspaces.push(workspace.clone());
+                if workspace["archivedAt"].is_null() {
+                    active_workspaces.push(workspace.clone());
+                }
             }
             host.persist().map_err(|error| error.to_string())?;
-            if removing {
-                host.publish("project.update", json!({"kind":"remove","projectId":key}))
-            } else {
-                host.publish("project.update", json!({"kind":"upsert","project":project}))
+            if project["archivedAt"].is_null() {
+                host.publish("project.update", json!({"kind":"upsert","project":project}));
+                for workspace in active_workspaces {
+                    host.publish(
+                        "workspace_update",
+                        json!({"kind":"upsert","workspace":workspace}),
+                    );
+                }
             }
-            for workspace in workspaces {
+            json!({"project":project})
+        }
+        "project.remove.request" => {
+            let key = text(request, "projectId")?;
+            let host = &mut *host;
+            let at = now();
+            let project = host.state.projects.get_mut(key).ok_or("Unknown project")?;
+            if project["archivedAt"].is_null() {
+                project["archivedAt"] = at.clone();
+            }
+            let workspace_ids: HashSet<String> = host
+                .state
+                .workspaces
+                .iter()
+                .filter(|(_, workspace)| workspace["projectId"] == key)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let mut removed_workspaces = Vec::new();
+            for (workspace_id, workspace) in host
+                .state
+                .workspaces
+                .iter_mut()
+                .filter(|(id, _)| workspace_ids.contains(*id))
+            {
+                if workspace["archivedAt"].is_null() {
+                    workspace["archivedAt"] = at.clone();
+                    removed_workspaces.push(workspace_id.clone());
+                }
+            }
+            let archived_agents = archive_workspace_agents(host, &workspace_ids, &at);
+            host.persist().map_err(|error| error.to_string())?;
+            tell_codex(host, &archived_agents, &Told::Archived(true));
+            for agent in &archived_agents {
+                host.update_agent(agent);
+            }
+            host.publish("project.update", json!({"kind":"remove","projectId":key}));
+            for workspace_id in removed_workspaces {
                 host.publish(
                     "workspace_update",
-                    if removing {
-                        json!({"kind":"remove","id":workspace["id"]})
-                    } else {
-                        json!({"kind":"upsert","workspace":workspace})
-                    },
+                    json!({"kind":"remove","id":workspace_id}),
                 );
             }
-            if removing {
-                json!({})
-            } else {
-                json!({"project":project})
-            }
+            json!({})
         }
         "project.add.request" | "project.create_directory.request" => {
             let cwd = if kind == "project.create_directory.request" {
@@ -3043,12 +3114,13 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let family = family_of(&host.home, input)?;
             let config = &input["config"];
             let provider = text(config, "provider")?;
-            let workspace = if kind == "create_agent_request" {
-                host.state
-                    .workspaces
-                    .get(text(request, "workspaceId")?)
-                    .ok_or("Unknown workspace")?
-                    .clone()
+            let (workspace, activated_project) = if kind == "create_agent_request" {
+                let workspace_id = text(request, "workspaceId")?.to_owned();
+                if !host.state.workspaces.contains_key(&workspace_id) {
+                    return Err("Unknown workspace".into());
+                }
+                let (project, _) = activate_workspace_ancestors(&mut host, &workspace_id);
+                (host.state.workspaces[&workspace_id].clone(), project)
             } else {
                 let source = &request["source"];
                 let worktree = match text(source, "kind")? {
@@ -3060,7 +3132,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     .state
                     .project(text(source, if worktree { "cwd" } else { "path" })?)?;
                 host.publish("project.update", json!({"kind":"upsert","project":project}));
-                if worktree {
+                let workspace = if worktree {
                     let workspace = made
                         .take()
                         .ok_or("A worktree is checked out before its workspace is made")?;
@@ -3070,7 +3142,8 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     workspace
                 } else {
                     host.state.workspace(&project)
-                }
+                };
+                (workspace, None)
             };
             let agent_id = id();
             if let Some(key) = key {
@@ -3113,6 +3186,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
             host.state.agents.insert(agent_id.clone(), agent);
             host.persist().map_err(|error| error.to_string())?;
+            if let Some(project) = activated_project {
+                host.publish("project.update", json!({"kind":"upsert","project":project}));
+            }
             host.publish(
                 "workspace_update",
                 json!({"kind":"upsert","workspace":workspace}),
