@@ -441,6 +441,8 @@ export interface ProviderUsage {
   name: string
   plan?: string
   error?: string
+  /** The CLI to update before its limits can be read (an Antigravity too old to say them). */
+  updateProgram?: string
   windows: UsageWindow[]
 }
 
@@ -454,6 +456,7 @@ export function usageOf(payload: unknown): ProviderUsage[] {
         name,
         plan: filled(s(p, 'planLabel')),
         error: filled(s(p, 'error')),
+        updateProgram: filled(s(p, 'updateProgram')),
         windows: list(p, 'windows')
           .map((w): UsageWindow | null => {
             const label = s(w, 'label')

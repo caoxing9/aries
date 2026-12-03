@@ -33,16 +33,16 @@ pub(crate) const DEFAULT_HOME: &str = ".aries/providers/antigravity/default";
 /// CLI puts it under `--gemini-dir` whatever it is given).
 pub(crate) const APP_DATA: &str = "antigravity-acp";
 /// The token files Antigravity CLI may keep in `antigravity-acp`.
-const TOKEN_FILES: [&str; 2] = ["antigravity-oauth-token", "acp_token.json"];
+pub(crate) const TOKEN_FILES: [&str; 2] = ["antigravity-oauth-token", "acp_token.json"];
 /// Aries's own non-secret marker recording the last verified auth state
 /// (`authenticated` / `unauthenticated`) for the active `authMethod`,
 /// because `agy` 1.5.x may keep credentials in the OS keyring or internal
 /// cache rather than a fixed token file.
-const AUTH_STATE_FILE: &str = "aries-auth.json";
+pub(crate) const AUTH_STATE_FILE: &str = "aries-auth.json";
 /// What the service's environment may hold that would sign the CLI in
 /// otherwise than its folder says, or change how it runs: left out, as
 /// T3 Code leaves them out (`antigravityAuthSupport.ts`).
-const REMOVED: &[&str] = &[
+pub(crate) const REMOVED: &[&str] = &[
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
     "GOOGLE_APPLICATION_CREDENTIALS",
@@ -118,7 +118,7 @@ fn has_token(home: &Path) -> bool {
         .any(|name| home.join(APP_DATA).join(name).is_file())
 }
 
-fn read_auth_state(home: &Path, expected_method: &str) -> Option<String> {
+pub(crate) fn read_auth_state(home: &Path, expected_method: &str) -> Option<String> {
     let bytes = std::fs::read(home.join(APP_DATA).join(AUTH_STATE_FILE)).ok()?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
     if value["authMethod"].as_str() != Some(expected_method) {

@@ -41,7 +41,7 @@ fn included(id: &str) -> bool {
     id == DEFAULT_MODEL || id.starts_with("grok-") || id.starts_with("composer-")
 }
 
-pub(super) fn initialize() -> Value {
+pub(crate) fn initialize() -> Value {
     json!({"protocolVersion":1,
         "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
         "clientInfo":{"name":"aries","title":"Aries","version":env!("CARGO_PKG_VERSION")}})

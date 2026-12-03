@@ -89,6 +89,7 @@ target/debug/aries-service daemon start
 | GitHub | 通过宿主机登录的 `gh` 查看、创建和合并 PR |
 | 自动化 | 带时区的 cron 和固定间隔，暂停、恢复、立即执行与运行记录；也可以由集成的触发器或 `aries trigger` 触发；每次运行开一个对话，或只执行一条命令，见[自动化](#自动化) |
 | Codex 额度 | 使用宿主机的 `codex app-server` 查询用量窗口、列出额度重置券，按用户选择和请求幂等键兑换 |
+| Antigravity、Grok 额度 | 只读本机装了、开着、用账号登录过的：Antigravity 用 `agy usage --json`（1.5.22 起，更早的提示升级），令牌在账号目录里就给 CLI 一个自己的 HOME 和一份副本，令牌在系统钥匙串里就只给自带的那个 Antigravity 用本人的 HOME 问（钥匙串各账号共用）；Grok 用 `grok usage --json`，说不出时问 ACP 的 `_x.ai/billing`。读到的保留 60 秒 |
 
 宿主功能以 Aries 的实际工作流为准。[客户端协议清单](parity.md) 用于查询协议覆盖情况。服务随应用发布，设置里的“重启”和“更新”都是让它重新启动。提供商诊断给出 CLI 的路径、版本、配置目录和默认模型。其他提供商、提供商功能开关、工作区脚本和 Claude 额度重置按实际需求排期。
 
@@ -200,7 +201,7 @@ aries react DONE
 - `triggers` 是集成盯着的事，每项有 `id`、给人看的 `label` 和背后的 `probe`（就是上面「事件触发」里的探测脚本，可带 `everyMs`）。客户端新建自动化时按名字列出来供选择，用户不用看脚本。触发器还可以带 `reply`：自动化自己没有回话方式时，由它回给引发事件的人。
 - `use` 是集成提供给别人的命令。插件的脚本、自动化里的 Agent 用 `aries use <id> <参数…>` 调用，由服务以这个集成的身份运行，凭据不外传。
 - `setup` 是装好后要运行一次的命令，比如登录；在客户端的「集成」页里点按钮时由服务运行，没有终端，所以它要自己打开浏览器并等到完成。`setupLabel` 是按钮上的字。`status` 是一条命令，用一行字说明现在是谁的账号，还没设置好时失败。
-- `usage` 是一条读 Agent 套餐余量的命令，集成和插件都可以有：打印一行 JSON，`{"providers":[…]}`，每一项和服务自己读的 Claude、Codex 一样（`providerId`、`displayName`、`planLabel`、`windows`，窗口里是 `id`、`label`、`usedPct` 或 `remainingPct`、`resetsAt`，读不到时带 `error`）。客户端查用量（`provider.usage.list.request`）时，服务运行每个在用的包的这条命令，把结果并进去；失败或打印了别的，就当没有。
+- `usage` 是一条读 Agent 套餐余量的命令，集成和插件都可以有：打印一行 JSON，`{"providers":[…]}`，每一项和服务自己读的 Claude、Codex、Antigravity、Grok 一样（`providerId`、`displayName`、`planLabel`、`windows`，窗口里是 `id`、`label`、`usedPct` 或 `remainingPct`、`resetsAt`，读不到时带 `error`）。客户端查用量（`provider.usage.list.request`）时，服务运行每个在用的包的这条命令，把结果并进去；失败或打印了别的，就当没有。
 - `"optional": true`：随 Aries 自带、但一开始收起的包，用户在「集成」页里加上才有（加上以后和别的自带包一样，可以关掉、可以再收起）。
 
 **插件的清单**（`.aries-plugin/plugin.json`）只有元数据和它自己的设置：
