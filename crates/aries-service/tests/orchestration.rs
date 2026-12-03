@@ -174,6 +174,15 @@ while IFS= read -r line; do
                 aries delegate --to codex --group g1 --label w2 "Edit worker2" >/dev/null
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Dispatched two codex workers."}}]}}}}'
                 say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
+            elif printf '%s' "$line" | grep -q "DELEGATE_REVIEWER"; then
+                aries delegate --to codex --role reviewer --label rev "LONG_REPLY" >/dev/null
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Dispatched read-only reviewer."}}]}}}}'
+                say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
+            elif printf '%s' "$line" | grep -q "DELEGATE_CANCEL_COHORT"; then
+                aries delegate --to codex --group g-cancel --label fast "Edit worker1" >/dev/null
+                aries delegate --to codex --group g-cancel --label slow "SLOW_WORKER" >/dev/null
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Dispatched fast and slow workers."}}]}}}}'
+                say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
             elif printf '%s' "$line" | grep -q "DELEGATE_AND_ASK"; then
                 aries delegate --to codex --label deferred "Edit worker1" >/dev/null
                 say '{{"type":"control_request","request_id":"ask-defer","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"echo ok"}},"tool_use_id":"tool-defer"}}}}'
@@ -222,11 +231,19 @@ while IFS= read -r line; do
         *'"method":"thread/name/set"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
         *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
         *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-sess-1\"}}}}}}" ;;
+        *'"method":"turn/interrupt"'*)
+            say "{{\"id\":$id,\"result\":{{}}}}"
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"turn-1","status":"interrupted"}}}}}}' ;;
         *'"method":"turn/start"'*)
             if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
                 reply="Mock Thread Title"
             else
                 printf '%s\n' "$line" >> "$LOG"
+                if printf '%s' "$line" | grep -q "SLOW_WORKER"; then
+                    say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"turn-1\"}}}}}}"
+                    say '{{"method":"turn/started","params":{{"turn":{{"id":"turn-1"}}}}}}'
+                    continue
+                fi
                 reply="Codex completed."
                 if printf '%s' "$line" | grep -q "Edit worker1"; then
                     printf 'from-worker-1\n' > worker1.txt
@@ -234,6 +251,9 @@ while IFS= read -r line; do
                 elif printf '%s' "$line" | grep -q "Edit worker2"; then
                     printf 'from-worker-2\n' > worker2.txt
                     reply="Created worker2.txt"
+                elif printf '%s' "$line" | grep -q "LONG_REPLY"; then
+                    pad=$(printf 'R%.0s' $(seq 1 4500))
+                    reply="REVIEW_HEAD_${{pad}}_REVIEW_TAIL"
                 elif printf '%s' "$line" | grep -q "TRY_REVERSE"; then
                     parent_id=$(printf '%s' "$line" | sed -n 's/.*PARENT=\([a-zA-Z0-9-]*\).*/\1/p')
                     if aries worker send "$parent_id" "hello upstream" 2>>"$LOG.rev"; then
@@ -1328,4 +1348,220 @@ done
     )
     .await;
     assert_eq!(handed["payload"]["agent"]["currentModeId"], "bypassPermissions");
+}
+
+#[tokio::test]
+async fn delegated_reviewer_wakes_parent_and_single_worker_cancel_unblocks_cohort() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install_mock_codex(dir.path(), &codex_log);
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // 1. Default-mode Claude parent delegates a read-only reviewer via CLI (`aries delegate --role reviewer`).
+    // Reviewer MUST default `notifyParent: true`, deliver full >3000-char review output, and wake parent automatically.
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "default" },
+                "initialPrompt": "DELEGATE_REVIEWER"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+
+    // Turn 1 (dispatch) + Turn 2 (automatic wakeup from reviewer).
+    wait_turn_done(&mut sock, &parent_id).await;
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    let claude_prompts = fs::read_to_string(&claude_log).unwrap();
+    assert!(
+        claude_prompts.contains("Aries Worker Results")
+            && claude_prompts.contains("REVIEW_HEAD_")
+            && claude_prompts.contains("_REVIEW_TAIL"),
+        "expected reviewer findings delivered automatically to parent: {claude_prompts}"
+    );
+
+    let listed = ask(
+        &mut sock,
+        json!({"type": "agent.worker.list.request", "parentAgentId": parent_id}),
+    )
+    .await;
+    let workers = listed["payload"]["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 1);
+    let rev_id = workers[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(workers[0]["lineage"]["role"], "reviewer");
+    assert_eq!(workers[0]["lineage"]["notifyParent"], true);
+
+    // `agent.worker.read.request` must not truncate a 4500-char reply at 3000 chars.
+    let read_res = ask(
+        &mut sock,
+        json!({"type": "agent.worker.read.request", "workerId": rev_id, "tail": 10}),
+    )
+    .await;
+    let last_reply = read_res["payload"]["lastReply"].as_str().unwrap();
+    assert!(
+        last_reply.contains("REVIEW_HEAD_") && last_reply.contains("_REVIEW_TAIL"),
+        "expected untruncated 4500-char review reply, got len {}",
+        last_reply.len()
+    );
+
+    // 2. Cohort with 1 fast + 1 slow worker: stopping ONLY the slow child worker MUST NOT
+    // engage `collaborationStopped` on parent and MUST release the completed sibling into a coalesced wakeup!
+    ask(
+        &mut sock,
+        json!({
+            "type": "send_agent_message_request",
+            "agentId": parent_id,
+            "text": "DELEGATE_CANCEL_COHORT"
+        }),
+    )
+    .await;
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // Wait for `fast` to finish while `slow` stays running.
+    let slow_id = loop {
+        let res = ask(
+            &mut sock,
+            json!({"type": "agent.worker.list.request", "parentAgentId": parent_id}),
+        )
+        .await;
+        let ws = res["payload"]["workers"].as_array().unwrap();
+        let fast = ws.iter().find(|w| w["lineage"]["label"] == "fast");
+        let slow = ws.iter().find(|w| w["lineage"]["label"] == "slow");
+        if let (Some(f), Some(s)) = (fast, slow) {
+            // Also verify worktree coding worker from default-mode (rank 1) parent gets Codex `auto`, NOT `read-only`!
+            assert_eq!(f["currentModeId"], "auto", "worktree worker from default parent must not clamp to read-only");
+            if f["status"] == "idle" && s["status"] == "running" {
+                break s["id"].as_str().unwrap().to_owned();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    // Parent must report `waitingOnWorkers >= 1` and `pendingInboxCount >= 1` while fast is queued waiting on slow.
+    let parent_waiting = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": parent_id}),
+    )
+    .await;
+    assert_eq!(parent_waiting["payload"]["agent"]["waitingOnWorkers"], 1);
+    assert_eq!(parent_waiting["payload"]["agent"]["pendingInboxCount"], 1);
+
+    // Cancel ONLY the slow child worker via UI `cancel_agent_request`.
+    ask(
+        &mut sock,
+        json!({"type": "cancel_agent_request", "agentId": slow_id}),
+    )
+    .await;
+
+    // Parent MUST automatically wake up with the coalesced cohort (fast completed + slow canceled),
+    // and `collaborationStopped` MUST remain false!
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    let parent_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": parent_id}),
+    )
+    .await;
+    assert_ne!(parent_after["payload"]["agent"]["collaborationStopped"], true);
+    let prompts_after = fs::read_to_string(&claude_log).unwrap();
+    assert!(
+        prompts_after.contains("Created worker1.txt") && prompts_after.contains("Status: `canceled`"),
+        "expected coalesced wakeup with fast result + slow canceled notice: {prompts_after}"
+    );
+}
+
+#[tokio::test]
+async fn daemon_restart_recovers_running_worker_and_wakes_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install_mock_codex(dir.path(), &codex_log);
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Start work"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // Spawn a slow notifying worker that stays running while the daemon stops.
+    let spawned = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "notifyParent": true,
+            "label": "long-task",
+            "prompt": "SLOW_WORKER"
+        }),
+    )
+    .await;
+    let worker_id = spawned["payload"]["workerId"].as_str().unwrap().to_owned();
+    drop(sock);
+
+    // Stop and restart the daemon with the worker still marked `running` on disk.
+    let stop = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .args(["daemon", "stop", "--home"])
+        .arg(svc.0.path())
+        .output()
+        .unwrap();
+    assert!(stop.status.success());
+
+    svc.start();
+    let mut sock2 = svc.connect().await;
+
+    // Wait for the startup reconciler to wake the parent with the restart failure delivery.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("Aries service restarted while this worker was running") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for restart recovery delivery; claude log: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Worker must be marked `error` (not silent green `idle`).
+    let worker_after = ask(
+        &mut sock2,
+        json!({"type": "fetch_agent_request", "agentId": worker_id}),
+    )
+    .await;
+    assert_eq!(worker_after["payload"]["agent"]["status"], "error");
 }

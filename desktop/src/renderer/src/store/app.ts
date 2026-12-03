@@ -160,7 +160,12 @@ export function upsertAgent(agent: Agent): void {
   })
   const runningChanged =
     isSupervisedWorker(agent) && (!prev || isRunning(prev) !== isRunning(agent) || prev.archived !== agent.archived)
-  if (runningChanged) syncTimelineSubscription()
+  if (runningChanged) {
+    syncTimelineSubscription()
+    if (!agent.archived && isRunning(agent) && !get().timelines[agent.id]) {
+      void fetchTimelineTail(agent.id)
+    }
+  }
 }
 
 function removeAgent(id: string): void {

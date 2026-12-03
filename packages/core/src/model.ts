@@ -447,6 +447,10 @@ export interface Agent {
   collaborationStopped?: boolean
   /** Consecutive failed delegated workers since last success or human message. */
   consecutiveWorkerFailures?: number
+  /** Number of settled worker deliveries currently queued in this parent's inbox. */
+  pendingInboxCount?: number
+  /** Number of active (running/settling) notifying child workers this parent is waiting on. */
+  waitingOnWorkers?: number
 }
 
 function lineageOf(v: unknown): AgentLineage | undefined {
@@ -508,6 +512,8 @@ export function agentOf(v: unknown): Agent | null {
   const segments = segmentsOf(v)
   const collaborationStopped = bool(v, 'collaborationStopped')
   const consecutiveWorkerFailures = num(v, 'consecutiveWorkerFailures')
+  const pendingInboxCount = num(v, 'pendingInboxCount')
+  const waitingOnWorkers = num(v, 'waitingOnWorkers')
   return {
     id,
     workspaceId: str(v, 'workspaceId'),
@@ -543,6 +549,8 @@ export function agentOf(v: unknown): Agent | null {
     ...(segments.length ? { segments } : {}),
     ...(collaborationStopped ? { collaborationStopped } : {}),
     ...(consecutiveWorkerFailures ? { consecutiveWorkerFailures } : {}),
+    ...(pendingInboxCount ? { pendingInboxCount } : {}),
+    ...(waitingOnWorkers ? { waitingOnWorkers } : {}),
   }
 }
 

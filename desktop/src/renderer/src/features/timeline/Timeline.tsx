@@ -1,6 +1,6 @@
 import { ArrowRight, ChevronDown, CircleAlert, Copy, File, ImageIcon, RotateCw, Users } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { isZh, t } from '@/i18n'
+import { isZh, t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
@@ -85,24 +85,72 @@ function MessageTime({ at }: { at?: string }) {
   ) : null
 }
 
+function parseDeliveryHeadline(firstLine: string): { title: string; status?: 'completed' | 'failed' | 'canceled' } {
+  const single = /^Worker result:\s*(.+?)\s*\([^,]+,\s*(completed|failed|canceled)\)\s*$/i.exec(firstLine)
+  if (single) {
+    return {
+      title: tf('Worker result · {}', single[1].trim()),
+      status: single[2].toLowerCase() as 'completed' | 'failed' | 'canceled',
+    }
+  }
+  const multi = /^Coalesced results from (\d+) workers$/i.exec(firstLine)
+  if (multi) {
+    return { title: tf('{} worker results delivered', Number(multi[1])) }
+  }
+  return { title: firstLine || t('Worker results delivered') }
+}
+
 function OrchestrationDeliveryRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const [orchOpen, setOrchOpen] = useState(false)
-  const firstLine = item.text.split('\n')[0] || t('Worker results delivered')
+  const firstLine = item.text.split('\n')[0] || ''
   const hasMore = item.text.includes('\n')
+  const parsed = parseDeliveryHeadline(firstLine)
+  const statusLabel =
+    parsed.status === 'completed'
+      ? t('Completed')
+      : parsed.status === 'failed'
+        ? t('Failed')
+        : parsed.status === 'canceled'
+          ? t('Stopped')
+          : null
+  const content = (
+    <>
+      <Users className="size-3.5 shrink-0 text-primary" />
+      <span className="min-w-0 flex-1 truncate font-medium text-foreground/85" title={firstLine}>
+        {parsed.title}
+      </span>
+      {statusLabel && (
+        <span
+          className={cn(
+            'shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium',
+            parsed.status === 'completed'
+              ? 'bg-(--dot-success)/12 text-(--dot-success)'
+              : parsed.status === 'failed'
+                ? 'bg-(--danger)/12 text-(--danger)'
+                : 'bg-muted text-muted-foreground',
+          )}
+        >
+          {statusLabel}
+        </span>
+      )}
+      {hasMore && <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', orchOpen && 'rotate-180')} />}
+    </>
+  )
   return (
     <div className="my-1" data-testid="orchestration-delivery">
-      <button
-        type="button"
-        onClick={() => hasMore && setOrchOpen(!orchOpen)}
-        className={cn(
-          'flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-left text-[12px] text-muted-foreground',
-          hasMore && 'hover:bg-muted/70',
-        )}
-      >
-        <Users className="size-3.5 shrink-0 text-primary" />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">{firstLine}</span>
-        {hasMore && <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', orchOpen && 'rotate-180')} />}
-      </button>
+      {hasMore ? (
+        <button
+          type="button"
+          onClick={() => setOrchOpen(!orchOpen)}
+          className="flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-left text-[12px] text-muted-foreground hover:bg-muted/70"
+        >
+          {content}
+        </button>
+      ) : (
+        <div className="flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-left text-[12px] text-muted-foreground">
+          {content}
+        </div>
+      )}
       {orchOpen && hasMore && (
         <div className="mt-1 rounded-lg border border-border/50 bg-muted/25 px-3 py-2 text-[12px] whitespace-pre-wrap text-muted-foreground">
           {item.text}

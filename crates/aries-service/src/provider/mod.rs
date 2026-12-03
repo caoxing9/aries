@@ -64,6 +64,8 @@ pub enum Command {
     Mode(String),
     Model(Option<String>),
     Thinking(Option<String>),
+    /// Keeps an idle CLI process warm while Aries-orchestrated child workers are still running.
+    KeepAlive,
 }
 
 pub enum Event {

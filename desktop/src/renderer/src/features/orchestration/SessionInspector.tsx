@@ -10,10 +10,12 @@
 // state) and a lazily mounted card body so header updates stay cheap.
 
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Check,
   CheckCircle2,
   ChevronDown,
+  CircleDashed,
   Clock,
   Copy,
   CornerDownRight,
@@ -41,13 +43,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, tf, useZh } from '@/i18n'
+import { sortSubagents, type Subagent } from '@aries/core/conversation'
 import { parsePullRequestUrl } from '@aries/core/github'
 import { type Agent, isRunning, providerTrailOf, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
-import { client, failed, notify, openAgent, useApp } from '@/store/app'
+import { client, failed, notify, openAgent, stopAgent, useApp } from '@/store/app'
 import { showExplorerTab } from '@/store/layout'
 import { type PreferredEditor, updateSettings, useSettings } from '@/store/settings'
+import { openSubagent, useConversation } from '../conversation/store'
 import { useHosts } from '../hosts/store'
 import { Mark } from '../composer/marks'
 import { openPullRequestInApp } from '../github/store'
@@ -59,8 +63,17 @@ import { openInBrowser } from '../timeline/store'
 import { useElapsed, workerActivitySummary } from './activity'
 import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
-import { applyWorkerChanges, openDelegateDialog, openHandoffDialog, openSideChatDialog, openWorkerView } from './store'
+import {
+  applyWorkerChanges,
+  openDelegateDialog,
+  openHandoffDialog,
+  openSideChatDialog,
+  openWorkerView,
+  resumeCollaboration,
+} from './store'
 import { type SummaryDisplayMode } from './summaryLayout'
+
+const NO_SUBS: Subagent[] = []
 
 const EDITOR_LABELS: Record<PreferredEditor, string> = {
   cursor: 'Cursor',
@@ -196,7 +209,16 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
           <span className={cn('truncate text-[13px] font-medium', activeRun ? 'shimmer-text' : 'text-foreground')}>
             {lineage?.label || conversationTitle(w)}
           </span>
-          {activity && <span className="truncate text-[11px] text-muted-foreground">{activity}</span>}
+          {activity && (
+            <span
+              className={cn('truncate text-[11px]', waiting ? 'font-medium text-(--warn)' : 'text-muted-foreground')}
+            >
+              {activity}
+            </span>
+          )}
+          {activeRun && lineage?.notifyParent && (
+            <span className="truncate text-[10.5px] text-primary/85">{t('Auto-delivers')}</span>
+          )}
         </span>
         <span className="mt-0.5 flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
           {activeRun && <Spark size={11} />}
@@ -214,6 +236,17 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
           </span>
         </span>
       </button>
+      {running && (
+        <button
+          type="button"
+          title={t('Stop worker')}
+          aria-label={t('Stop worker')}
+          onClick={() => stopAgent(w.id)}
+          className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-(--danger) hover:opacity-100"
+        >
+          <Square className="size-2.5 fill-current" />
+        </button>
+      )}
       {canApply && (
         <button
           type="button"
@@ -250,9 +283,14 @@ function SessionInspectorBody({
   const busy = useReview((s) => (cwd ? s.busy[cwd] : undefined))
 
   const workers = useMemo(() => (agent ? supervisedWorkersOf(agents, agent.id) : []), [agents, agent])
+  const rawSubs = useConversation((s) => (agent ? (s.subagents[agent.id] ?? NO_SUBS) : NO_SUBS))
+  const subs = useMemo(() => sortSubagents(rawSubs), [rawSubs])
   const parentAgent = agent?.lineage?.parentAgentId ? agents[agent.lineage.parentAgentId] : undefined
   const trail = useMemo(() => (agent ? providerTrailOf(agent) : []), [agent])
   const scripts = scriptsOf(workspace)
+  const activeNotifyingWorkers = workers.filter((w) => isRunning(w) && w.lineage?.notifyParent).length
+  const pendingInbox = agent?.pendingInboxCount ?? 0
+  const paused = !!agent?.collaborationStopped || (agent?.consecutiveWorkerFailures ?? 0) >= 3
 
   useEffect(() => {
     let alive = true
@@ -580,6 +618,69 @@ function SessionInspectorBody({
             </div>
           )}
 
+          {/* Main-conversation orchestration status banner (paused / waiting / queued) */}
+          {paused && (
+            <div
+              className="flex items-center gap-2 rounded-lg border border-(--dot-warning)/40 bg-(--warn)/8 px-2 py-1.5 text-[11.5px]"
+              data-testid="inspector-collaboration-paused"
+            >
+              <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
+              <span className="min-w-0 flex-1 truncate text-foreground">
+                {pendingInbox > 0
+                  ? tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)
+                  : (agent.consecutiveWorkerFailures ?? 0) >= 3
+                    ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
+                    : t('Worker collaboration paused after stop')}
+              </span>
+              <button
+                type="button"
+                onClick={() => void resumeCollaboration(agent.id)}
+                className="flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+              >
+                <Play className="size-2.5" />
+                {t('Resume')}
+              </button>
+            </div>
+          )}
+          {!paused && activeNotifyingWorkers > 0 && (
+            <div
+              className="flex items-center gap-2 rounded-lg border border-primary/15 bg-primary/6 px-2 py-1.5 text-[11.5px]"
+              data-testid="inspector-waiting-workers"
+            >
+              <Spark size={11} />
+              <span className="min-w-0 flex-1 truncate font-medium text-primary">
+                {tf(
+                  activeNotifyingWorkers === 1 ? 'Waiting on {} subtask' : 'Waiting on {} subtasks',
+                  activeNotifyingWorkers,
+                )}
+              </span>
+              {pendingInbox > 0 && (
+                <span className="shrink-0 text-[10.5px] text-muted-foreground tabular-nums">
+                  {tf('{} queued', pendingInbox)}
+                </span>
+              )}
+            </div>
+          )}
+          {!paused && activeNotifyingWorkers === 0 && pendingInbox > 0 && (
+            <div
+              className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/6 px-2 py-1.5 text-[11.5px]"
+              data-testid="inspector-pending-inbox"
+            >
+              <Spark size={11} />
+              <span className="min-w-0 flex-1 truncate text-foreground">
+                {tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)}
+              </span>
+              <button
+                type="button"
+                onClick={() => void resumeCollaboration(agent.id)}
+                className="flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+              >
+                <Play className="size-2.5" />
+                {t('Deliver now')}
+              </button>
+            </div>
+          )}
+
           {/* Supervised orchestration child workers */}
           {workers.length > 0 && (
             <div className="-mx-1.5 flex flex-col gap-0.5" data-testid="inspector-workers">
@@ -589,8 +690,58 @@ function SessionInspectorBody({
             </div>
           )}
 
+          {/* Provider-native sub-agents / Swarm workers */}
+          {subs.length > 0 && (
+            <div className="-mx-1.5 flex flex-col gap-0.5" data-testid="inspector-subagents">
+              {workers.length > 0 && (
+                <span className="px-1.5 pt-1 text-[10.5px] font-medium text-muted-foreground">{t('Sub-agents')}</span>
+              )}
+              {subs.map((sub) => {
+                const subRun = sub.status === 'running'
+                const subFail = sub.status === 'failed'
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => {
+                      openSubagent(agent.id, sub.id)
+                      onOverlayNavigate?.()
+                    }}
+                    className="flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-accent/70"
+                  >
+                    <CircleDashed
+                      className={cn(
+                        'size-3.5 shrink-0',
+                        subRun ? 'text-primary' : subFail ? 'text-(--danger)' : 'text-muted-foreground',
+                      )}
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span
+                        className={cn(
+                          'truncate text-[12.5px] font-medium',
+                          subRun ? 'shimmer-text' : 'text-foreground',
+                        )}
+                      >
+                        {sub.title}
+                      </span>
+                      {sub.subtitle && (
+                        <span className="truncate text-[11px] text-muted-foreground">{sub.subtitle}</span>
+                      )}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                      {subRun && <Spark size={10} />}
+                      <span className={cn(subRun && 'font-medium text-primary', subFail && 'text-(--danger)')}>
+                        {subRun ? t('Working') : subFail ? t('Failed') : t('Completed')}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
           {/* Empty relationships hint: quick actions */}
-          {!parentAgent && trail.length <= 1 && workers.length === 0 && (
+          {!parentAgent && trail.length <= 1 && workers.length === 0 && subs.length === 0 && (
             <div className="flex items-center gap-1.5 pt-0.5">
               <button
                 type="button"
@@ -637,55 +788,85 @@ export function SessionInspectorTrigger({
   useZh()
   const agentId = agent?.id
 
-  // Primitive badge selector: trigger only re-renders if its badge tone actually flips.
-  const badge = useApp((s): 'warn' | 'run' | 'ready' | null => {
-    if (!agentId) return null
-    let hasRun = false
-    let hasReady = false
+  // Primitive summary selectors: trigger only re-renders when badge tone or counts flip.
+  const workerSummary = useApp((s): string => {
+    if (!agentId) return ''
+    const self = s.agents[agentId]
+    const paused = !!self?.collaborationStopped || (self?.consecutiveWorkerFailures ?? 0) >= 3
+    const pendingInbox = self?.pendingInboxCount ?? 0
+    let needs = 0
+    let running = 0
+    let ready = 0
     for (const a of Object.values(s.agents)) {
       if (a.archived || a.lineage?.role === 'handoff') continue
       if (a.parentId !== agentId && a.lineage?.parentAgentId !== agentId) continue
-      if (a.pending.length > 0) return 'warn'
-      if (isRunning(a)) hasRun = true
+      if (a.pending.length > 0) needs++
+      if (isRunning(a)) running++
       else if (
         a.lineage?.isolation === 'worktree' &&
         !a.lineage.appliedAt &&
         !a.lineage.worktreeRemoved &&
         ((a.lineage.diffStat?.files.length ?? 0) > 0 || (a.lineage.diffStat?.additions ?? 0) > 0)
       ) {
-        hasReady = true
+        ready++
       }
     }
-    return hasRun ? 'run' : hasReady ? 'ready' : null
+    return `${paused ? 1 : 0}:${needs}:${running}:${pendingInbox}:${ready}`
   })
+  const runningSubs = useConversation((s) =>
+    agentId ? (s.subagents[agentId] ?? NO_SUBS).filter((x) => x.status === 'running').length : 0,
+  )
+
+  const [pausedFlag, needsCount, runningWorkers, pendingInbox, readyCount] = workerSummary
+    ? workerSummary.split(':').map(Number)
+    : [0, 0, 0, 0, 0]
+  const paused = pausedFlag === 1
+  const runningTotal = runningWorkers + runningSubs
+  const hasWarn = needsCount > 0 || paused
+  const compactPill = hasWarn || runningTotal > 0 || pendingInbox > 0
+  const tooltip = hasWarn
+    ? paused
+      ? t('Worker collaboration paused after stop')
+      : tf('{} needs you', needsCount)
+    : runningTotal > 0
+      ? tf('{} running', runningTotal)
+      : pendingInbox > 0
+        ? tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)
+        : t('Summary')
 
   return (
     <button
       ref={triggerRef}
       type="button"
       aria-label={t('Summary')}
-      title={t('Summary')}
+      title={tooltip}
       aria-pressed={open}
       data-testid="session-inspector-trigger"
       onClick={onToggle}
       className={cn(
-        'no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+        'no-drag relative flex h-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+        compactPill ? 'gap-1.5 px-2' : 'w-7',
         open && 'bg-accent text-foreground',
+        !open && runningTotal > 0 && !hasWarn && 'bg-primary/8 text-primary hover:bg-primary/14 hover:text-primary',
+        !open && hasWarn && 'bg-(--warn)/10 text-(--warn) hover:bg-(--warn)/16',
       )}
     >
-      <InspectorGlyph className="size-[17px]" />
-      {badge && (
-        <span
-          className={cn(
-            'pointer-events-none absolute top-1 right-1 size-1.5 rounded-full ring-2 ring-background',
-            badge === 'warn'
-              ? 'bg-(--dot-warning)'
-              : badge === 'run'
-                ? 'animate-pulse bg-primary'
-                : 'bg-(--dot-success)',
-          )}
-        />
-      )}
+      <InspectorGlyph className="size-[17px] shrink-0" />
+      {hasWarn ? (
+        <span className="flex items-center gap-1 text-[11.5px] font-medium tabular-nums">
+          <span className="size-1.5 rounded-full bg-(--dot-warning)" />
+          <span>{needsCount || pendingInbox || '!'}</span>
+        </span>
+      ) : runningTotal > 0 ? (
+        <span className="flex items-center gap-1 text-[11.5px] font-medium tabular-nums">
+          <Spark size={11} />
+          <span>{runningTotal}</span>
+        </span>
+      ) : pendingInbox > 0 ? (
+        <span className="text-[11.5px] font-medium text-primary tabular-nums">{pendingInbox}</span>
+      ) : readyCount > 0 ? (
+        <span className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-(--dot-success) ring-2 ring-background" />
+      ) : null}
     </button>
   )
 }

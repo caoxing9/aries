@@ -4168,18 +4168,38 @@ impl Antigravity {
                         .await?;
                     match resumed {
                         Ok(result) => Ok((session.to_owned(), result, true, None, None)),
-                        // A session it no longer has: a new one.
+                        // A session it no longer has: a new one, told what was said before.
                         Err((code, said)) if !needs_sign_in(code, &said) => {
                             eprintln!(
                                 "antigravity: session {session} could not be resumed ({said}): a new one"
                             );
+                            let earlier = self
+                                .start
+                                .record
+                                .as_deref()
+                                .and_then(|record| super::earlier(record, 60_000))
+                                .map(|earlier| {
+                                    format!(
+                                        "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
+                                    )
+                                });
+                            let resume_prefix = if supports_append_prompt {
+                                earlier
+                            } else if self.start.access_policy == super::AccessPolicy::ReadOnly {
+                                super::join_instructions(
+                                    self.start.append_system_prompt.as_deref(),
+                                    earlier.as_deref(),
+                                )
+                            } else {
+                                earlier
+                            };
                             self.call("session/new", fresh_plain).await?.map(|result| {
                                 (
                                     result["sessionId"].as_str().unwrap_or_default().to_owned(),
                                     result,
                                     false,
                                     None,
-                                    None,
+                                    resume_prefix,
                                 )
                             })
                         }
@@ -4459,6 +4479,7 @@ impl Antigravity {
 
     async fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
+            Command::KeepAlive => Ok(()),
             Command::Prompt { text, images, .. } => {
                 // If a fallback `ask_question` card was waiting, a direct message settles it.
                 let prompt_asks: Vec<String> = self
