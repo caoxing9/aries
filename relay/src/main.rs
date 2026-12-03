@@ -27,7 +27,10 @@
 //!
 //! `/feedback` (`feedback.rs`) files an issue reported from Aries by
 //! someone with no GitHub account, with the relay's own token
-//! (`FEEDBACK_GITHUB_TOKEN`); without one it answers `NotConfigured`.
+//! (`FEEDBACK_GITHUB_TOKEN`); without one it answers `NotConfigured`. The
+//! files attached to them are kept beside the push key
+//! (`$RELAY_STATE_DIR/feedback/`) and served over plain HTTP at
+//! `/feedback/files/<name>`, which the issues link.
 //!
 //! Usage: `aries-relay [ADDR]` (default `0.0.0.0:8443`; `RELAY_ADDR` too).
 
@@ -190,10 +193,16 @@ fn parse(uri: &str) -> Result<Wanted, &'static str> {
 
 async fn serve(stream: TcpStream, state: Shared, gateway: Arc<push::Gateway>, desk: Arc<feedback::Desk>) {
     let peer = stream.peer_addr().ok();
+    // A file kept for an issue, over plain HTTP.
+    if feedback::wants_file(&stream).await {
+        return feedback::serve_file(stream, desk).await;
+    }
     let mut wanted: Result<Route, &'static str> = Err("Expected WebSocket upgrade");
+    let mut host = None;
     let config = push::socket_config(&stream).await;
     let callback = |req: &Request, resp: Response| {
         wanted = route(&req.uri().to_string());
+        host = req.headers().get("host").and_then(|h| h.to_str().ok()).map(str::to_owned);
         match &wanted {
             Ok(_) => Ok(resp),
             Err(e) => {
@@ -208,7 +217,7 @@ async fn serve(stream: TcpStream, state: Shared, gateway: Arc<push::Gateway>, de
     let Wanted { server_id, role } = match wanted {
         Ok(Route::Relay(wanted)) => wanted,
         Ok(Route::Push(wanted)) => return push::serve(ws, wanted, gateway).await,
-        Ok(Route::Feedback) => return feedback::serve(ws, peer.map(|p| p.ip()), desk).await,
+        Ok(Route::Feedback) => return feedback::serve(ws, peer.map(|p| p.ip()), host, desk).await,
         Ok(Route::P2p) => {
             let (mut sink, _) = ws.split();
             let _ = sink.send(Message::Text(p2p::answer(P2P_URL.get().map(String::as_str)).into())).await;

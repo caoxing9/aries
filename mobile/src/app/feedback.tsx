@@ -1,20 +1,42 @@
 // Reporting an issue from the phone: the Mac app's form (`shell/Feedback.tsx`)
-// as a sheet. Submit files it through Aries's relay, no GitHub account
-// needed; "Open in GitHub" opens GitHub's new-issue page filled with it.
+// as a sheet, screenshots from the library attached. Submit files it through
+// Aries's relay, no GitHub account needed, the screenshots kept by the relay
+// and linked; "Open in GitHub" opens GitHub's new-issue page filled with it.
 
+import { File } from 'expo-file-system'
 import * as Haptics from 'expo-haptics'
+import { Image } from 'expo-image'
+import * as ImagePicker from 'expo-image-picker'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useState } from 'react'
-import { Linking, Pressable, Switch, Text, TextInput, View } from 'react-native'
+import { Linking, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useCSSVariable } from 'uniwind'
-import { type Kind, type Report, issueBody, issueLabel, issueTitle, issueUrl } from '@aries/core/feedback'
+import {
+  ATTACHMENT_MAX,
+  ATTACHMENTS_MAX,
+  attachmentRefusal,
+  issueBody,
+  issueLabel,
+  issueTitle,
+  issueUrl,
+  type Kind,
+  type Report,
+} from '@aries/core/feedback'
+import { fileSize } from '@aries/core/text'
 import { Icon } from '@/components/Icon'
 import { environment, type Filed, fileIssue } from '@/features/feedback/file'
 import { Segmented } from '@/features/settings/ui'
-import { t, useZh } from '@/lib/i18n'
+import { t, tf, useZh } from '@/lib/i18n'
 
 const INPUT = 'px-4 py-3 text-base text-foreground'
+
+/** A screenshot attached: where it is on the phone, for its thumbnail, and its bytes. */
+interface Shot {
+  uri: string
+  name: string
+  bytes: Uint8Array
+}
 
 export default function Feedback() {
   useZh()
@@ -29,6 +51,8 @@ export default function Feedback() {
   const [withEnv, setWithEnv] = useState(true)
   const [sending, setSending] = useState(false)
   const [filed, setFiled] = useState<Filed | null>(null)
+  const [shots, setShots] = useState<Shot[]>([])
+  const [refused, setRefused] = useState<string | null>(null)
 
   const empty = !title.trim() && !what.trim()
   const report = (): Report => ({
@@ -43,12 +67,52 @@ export default function Feedback() {
     setSending(true)
     setFiled(null)
     const r = report()
-    const result = await fileIssue({ title: issueTitle(kind, r), body: issueBody(kind, r), label: issueLabel(kind) })
+    const result = await fileIssue({
+      title: issueTitle(kind, r),
+      body: issueBody(kind, r),
+      label: issueLabel(kind),
+      attachments: shots.map((s) => ({ name: s.name, bytes: s.bytes })),
+    })
     setSending(false)
     setFiled(result)
     void Haptics.notificationAsync(
       result.ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error,
     )
+  }
+  const addShots = async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      // JPEG, which the relay takes (not HEIC), and smaller.
+      quality: 0.9,
+      allowsMultipleSelection: true,
+      selectionLimit: Math.max(1, ATTACHMENTS_MAX - shots.length),
+    })
+    if (result.canceled) return
+    let kept = shots
+    let refusal: string | null = null
+    for (const asset of result.assets) {
+      try {
+        const bytes = new Uint8Array(await new File(asset.uri).arrayBuffer())
+        const mime = asset.mimeType ?? 'image/jpeg'
+        const name = asset.fileName ?? `screenshot.${mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`
+        const why = attachmentRefusal(
+          kept.map((s) => ({ size: s.bytes.byteLength })),
+          { name, type: mime, size: bytes.byteLength },
+        )
+        if (why) {
+          refusal =
+            why === 'size'
+              ? tf('{} is larger than {}', name, fileSize(ATTACHMENT_MAX))
+              : why === 'kind'
+                ? tf('{} cannot be attached: only images, videos and text', name)
+                : tf('At most {} files', ATTACHMENTS_MAX)
+          continue
+        }
+        kept = [...kept, { uri: asset.uri, name, bytes }]
+      } catch {}
+    }
+    setShots(kept)
+    setRefused(refusal)
   }
   const onGitHub = () => {
     void Linking.openURL(issueUrl(kind, report()))
@@ -95,6 +159,11 @@ export default function Feedback() {
         <Text className="text-center text-base text-foreground">
           {t('Submitted. Thank you! It is a public issue on GitHub now')}
         </Text>
+        {filed.withoutAttachments ? (
+          <Text className="text-center text-sm text-muted-foreground">
+            {t('The files did not go with it: add them on the issue’s page')}
+          </Text>
+        ) : null}
         <View className="mt-2 w-full gap-3">
           <Pressable
             onPress={() => void Linking.openURL(filed.url)}
@@ -149,6 +218,37 @@ export default function Feedback() {
           </View>
         ))}
       </View>
+      <View className="gap-3 rounded-xl bg-card px-4 py-3">
+        {shots.length > 0 ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2">
+            {shots.map((s, i) => (
+              <View key={s.uri}>
+                <Image source={{ uri: s.uri }} contentFit="cover" style={{ width: 64, height: 64, borderRadius: 8 }} />
+                <Pressable
+                  onPress={() => {
+                    setShots(shots.filter((_, j) => j !== i))
+                    setRefused(null)
+                  }}
+                  hitSlop={8}
+                  accessibilityLabel={tf('Remove {}', s.name)}
+                  className="absolute top-1 right-1 size-5 items-center justify-center rounded-full bg-black/60"
+                >
+                  <Icon sf="xmark" md="close" size={10} color="white" weight="semibold" />
+                </Pressable>
+              </View>
+            ))}
+          </ScrollView>
+        ) : null}
+        <Pressable
+          onPress={() => void addShots()}
+          disabled={shots.length >= ATTACHMENTS_MAX}
+          className={`flex-row items-center gap-2 ${shots.length >= ATTACHMENTS_MAX ? 'opacity-40' : 'active:opacity-60'}`}
+        >
+          <Icon sf="photo.on.rectangle" md="add-photo-alternate" size={18} color="primary" />
+          <Text className="text-base text-primary">{t('Add screenshots')}</Text>
+        </Pressable>
+      </View>
+      {refused ? <Text className="px-1 text-sm text-destructive">{refused}</Text> : null}
       <View className="flex-row items-center gap-3 rounded-xl bg-card px-4 py-3">
         <Text className="flex-1 text-sm text-muted-foreground">
           {t("Include Aries's and the service's versions and the system (nothing of yours)")}
@@ -163,6 +263,11 @@ export default function Feedback() {
       <Text className="px-1 text-xs leading-4 text-muted-foreground">
         {t("Submitted as a public GitHub issue for Aries's developers: no account needed")}
       </Text>
+      {shots.length > 0 ? (
+        <Text className="px-1 text-xs leading-4 text-muted-foreground">
+          {t('Open in GitHub leaves the files behind: drop them on its page again')}
+        </Text>
+      ) : null}
       <Pressable
         onPress={() => void submit()}
         disabled={empty || sending}

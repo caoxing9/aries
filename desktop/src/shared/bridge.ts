@@ -160,12 +160,14 @@ export interface AriesBridge {
   setZoom(zoom: number): void
   /** A line in the app's own log (`~/.aries/aries.log`). */
   log(level: 'INFO' | 'WARN' | 'ERROR', target: string, message: string): void
-  /** Files an issue through Aries's relay, no GitHub account needed: its page, or why not. */
+  /** Files an issue through Aries's relay, no GitHub account needed: its page, or why not. `withoutAttachments`: the relay was too old to take the files. */
   fileIssue(report: {
     title: string
     body: string
     label: string
-  }): Promise<{ ok: true; url: string } | { ok: false; reason: string }>
+    /** Screenshots, recordings, logs: kept by the relay and linked from the issue. */
+    attachments?: { name: string; bytes: Uint8Array }[]
+  }): Promise<{ ok: true; url: string; withoutAttachments?: boolean } | { ok: false; reason: string }>
   /** Quits the app. */
   quit(): void
   windowState(): Promise<WindowState>
