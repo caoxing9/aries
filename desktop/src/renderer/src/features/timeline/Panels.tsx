@@ -691,15 +691,16 @@ export function ArtifactsViewer() {
       >
         <Shown artifact={artifact} />
       </div>
-      <div className="pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3">
-        <div className="pointer-events-auto flex h-8 min-w-0 shrink items-center gap-2 rounded-full bg-black/45 px-3">
+      {/* The name sits in the middle: the corner on the left is the window's traffic lights. */}
+      <div className="pointer-events-none absolute inset-x-4 top-4 grid grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-3">
+        <span />
+        <div className="pointer-events-auto flex h-8 min-w-0 items-center gap-2 rounded-full bg-black/45 px-3">
           <span className="truncate text-[12px] font-medium text-white">{artifact.name}</span>
           {list.length > 1 && (
             <span className="font-mono text-[11px] text-white/70">{`${at + 1} / ${list.length}`}</span>
           )}
         </div>
-        <span className="flex-1" />
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex items-center justify-end gap-2">
           {round(
             t('Attach to message'),
             true,
