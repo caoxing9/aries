@@ -1,0 +1,12 @@
+{
+  "id": "agent-usage",
+  "name": "Antigravity 与 Grok 用量",
+  "description": "把 Antigravity 和 Grok 的套餐余量加进用量里：右上角的余量、用量页、输入框上方的额度提醒。读的是这台电脑上它们各自的登录：Antigravity 用 agy usage（1.5.22 起；更早的版本用它的登录向 Google 查询），Grok 用 grok usage",
+  "version": "0.1.0",
+  "optional": true,
+  "usage": "python3 ./usage.py",
+  "status": "python3 ./usage.py status",
+  "interface": {
+    "brandColor": "#4285f4"
+  }
+}
