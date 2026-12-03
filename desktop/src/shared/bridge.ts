@@ -187,6 +187,8 @@ export interface AriesBridge {
     onState(listener: (state: UpdateState) => void): () => void
     /** Looks for an update now; the state says what was found. */
     check(): Promise<void>
+    /** How often to look by itself, in minutes; 0, never (only `check`). */
+    setEvery(minutes: number): void
     /** Quits, installs the downloaded update and opens the app again. */
     install(): void
     /** The releases after `from` up to `to`, newest first, from GitHub; `null` when they cannot be read. */

@@ -13,6 +13,8 @@ export type LinkOpen = 'aries' | 'system'
 
 /** When a finished turn is told: never, only while Aries is not in front, or always. */
 export type NotifyWhen = 'never' | 'away' | 'always'
+/** How often the app looks for an update. */
+export type UpdateEvery = '5m' | 'hour' | 'day' | 'manual'
 
 /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
 export interface DefaultModel {
@@ -105,6 +107,8 @@ export interface Settings {
   lidAwake: 'off' | 'power' | 'always'
   /** …while its agents run, or the whole time (the phone can reach it). */
   lidWhen: 'running' | 'always'
+  /** How often Aries looks for a newer version of itself; `manual`, only when asked. */
+  updateEvery: UpdateEvery
   /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
   numberShortcuts: boolean
   /** The interface's font family (`fontFamily`); empty, the system's. */
@@ -164,6 +168,7 @@ export const defaultSettings: Settings = {
   keepAwake: 'on',
   lidAwake: 'off',
   lidWhen: 'always',
+  updateEvery: '5m',
   numberShortcuts: true,
   fontFamily: '',
   monoFontFamily: '',
