@@ -46,7 +46,18 @@ import { Spinner, Switch, Textarea } from '@/components/blocks'
 import { fontFamilies, fontSizeOf } from '../shell/frame'
 import { Actions, Sheet } from './dialogs'
 import { setSidebarWidth, SIDEBAR_MAX, SIDEBAR_MIN, useLayout } from '@/store/layout'
-import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, resetLook, THEME_PRESETS, widePercentOf } from './look'
+import {
+  ACCENTS,
+  appearanceFor,
+  BACKGROUNDS,
+  hexOf,
+  parseHex,
+  presetOf,
+  resetLook,
+  THEME_PRESETS,
+  themeCss,
+  widePercentOf,
+} from './look'
 import { Markdown } from '../timeline/Markdown'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
@@ -563,8 +574,16 @@ function Appearance() {
           <SRow title={t('Theme')} hint={t("System follows this device's appearance")}>
             <Seg<Settings['appearance']>
               label={t('Theme')}
-              value={s.appearance}
-              onChange={(appearance) => updateSettings({ appearance })}
+              value={appearanceFor(s)}
+              onChange={(appearance) => {
+                // A background of one's own decides light or dark, so one that says otherwise goes.
+                const scheme = themeCss(theme).scheme
+                updateSettings(
+                  scheme && scheme !== appearance
+                    ? { appearance, colorTheme: { ...theme, background: null } }
+                    : { appearance },
+                )
+              }}
               options={[
                 { id: 'system', label: t('System') },
                 { id: 'light', label: t('Light') },
@@ -582,7 +601,11 @@ function Appearance() {
             <ColorControl
               choices={BACKGROUNDS}
               value={theme.background}
-              onChange={(background) => editTheme({ background })}
+              onChange={(background) => {
+                // ...and the Theme switch shows the side it chose.
+                const scheme = themeCss({ ...theme, background }).scheme
+                updateSettings({ colorTheme: { ...theme, background }, ...(scheme ? { appearance: scheme } : {}) })
+              }}
             />
           </SRow>
           {window.aries?.platform === 'darwin' && (
@@ -884,7 +907,11 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                       <ColorControl
                         choices={BACKGROUNDS}
                         value={theme.background}
-                        onChange={(background) => editTheme({ background })}
+                        onChange={(background) => {
+                // ...and the Theme switch shows the side it chose.
+                const scheme = themeCss({ ...theme, background }).scheme
+                updateSettings({ colorTheme: { ...theme, background }, ...(scheme ? { appearance: scheme } : {}) })
+              }}
                       />,
                       t('A solid color of your own; light or dark follows it'),
                     )}
