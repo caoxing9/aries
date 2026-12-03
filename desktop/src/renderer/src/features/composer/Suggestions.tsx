@@ -15,7 +15,7 @@ import { filterCommands, relativeTo, type SlashCommand, uniqueBy } from '@aries/
 import { providerFamily } from '@aries/core/model'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import { beforeCaret, CONVERSATION, insertMentionSpec, triggerOf } from './doc'
-import { hidden, hint } from '@aries/core/slash'
+import { hidden, hint, ORCHESTRATION_SLASH_COMMANDS } from '@aries/core/slash'
 
 export interface SuggestContext {
   key: string
@@ -45,8 +45,17 @@ const ROW_H = 32
  * (those that start with it, then those that contain it) before the list
  * is cut, so every command and skill can be found however many there are.
  */
-export function slashRows(commands: SlashCommand[], query: string, provider?: string): Row[] {
-  return filterCommands(commands, query)
+export function slashRows(
+  commands: SlashCommand[],
+  query: string,
+  provider?: string,
+  includeOrchestration = false,
+): Row[] {
+  const builtin: SlashCommand[] = includeOrchestration
+    ? ORCHESTRATION_SLASH_COMMANDS.map((c) => ({ ...c, description: t(c.description) }))
+    : []
+  const merged = builtin.length ? [...builtin, ...commands] : commands
+  return filterCommands(merged, query)
     .filter((c) => !hidden(c.name))
     .map((c) => {
       const h = hint(c.name, provider)
@@ -102,8 +111,14 @@ export function useSuggestions(
   const rows: Row[] = useMemo(() => {
     if (!trigger) return []
     if (trigger.kind === 'slash') {
-      if (!Array.isArray(commands)) return []
-      return slashRows(commands, trigger.query, ctx.provider ? providerFamily(ctx.provider, providers) : undefined)
+      const live = !!ctx.agentId
+      if (!Array.isArray(commands) && !live) return []
+      return slashRows(
+        Array.isArray(commands) ? commands : [],
+        trigger.query,
+        ctx.provider ? providerFamily(ctx.provider, providers) : undefined,
+        live,
+      )
     }
     const q = trigger.query.toLowerCase()
     const found = Object.values(agents)

@@ -19,8 +19,14 @@ import {
   Download,
   ExternalLink,
   Info,
+  ListTodo,
+  Lock,
+  PenLine,
   Plus,
   RotateCw,
+  Shield,
+  ShieldCheck,
+  ShieldOff,
   Star,
   Terminal,
   Trash2,
@@ -35,7 +41,7 @@ import { t, tf } from '@/i18n'
 import { type Provider, providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { notify, useApp } from '@/store/app'
-import { updateSettings, useSettings } from '@/store/settings'
+import { type DefaultPermission, updateSettings, useSettings } from '@/store/settings'
 import { Spinner, Switch } from '@/components/blocks'
 import { Actions, Sheet } from './dialogs'
 import { type Diagnostic, methodLabel } from './records'
@@ -1541,7 +1547,51 @@ function RemoveAgentDialog({ id, label, onClose }: { id: string; label: string; 
 // ---------------------------------------------------------------------------
 // New conversations, and text generation
 
-/** What a new conversation starts with: a model of one of the agents and how hard it thinks; "Last used" leaves it as it was. */
+const PERMISSION_CHOICES: {
+  id: DefaultPermission
+  label: string
+  hint: string
+  icon: ReactNode
+}[] = [
+  {
+    id: 'default',
+    label: 'Agent default',
+    hint: 'Each agent uses its own default permission mode',
+    icon: <Shield />,
+  },
+  {
+    id: 'ask',
+    label: 'Always Ask',
+    hint: 'Prompts for approval before edits and commands',
+    icon: <Lock />,
+  },
+  {
+    id: 'edits',
+    label: 'Accept File Edits',
+    hint: 'Approves workspace edits; asks before risky commands',
+    icon: <PenLine />,
+  },
+  {
+    id: 'plan',
+    label: 'Plan Mode',
+    hint: 'Read-only planning before changing files',
+    icon: <ListTodo />,
+  },
+  {
+    id: 'auto',
+    label: 'Auto mode',
+    hint: 'Model classifier reviews permission requests automatically',
+    icon: <ShieldCheck />,
+  },
+  {
+    id: 'full',
+    label: 'Full Access',
+    hint: 'Approves edits and commands without prompting',
+    icon: <ShieldOff className="text-warning" />,
+  },
+]
+
+/** What a new conversation starts with: a model of one of the agents, how hard it thinks, and its default permission. */
 export function DefaultModelCard() {
   const providers = useApp((s) => s.providers)
   const s = useSettings()
@@ -1588,6 +1638,7 @@ export function DefaultModelCard() {
   const levelNow =
     model && (d?.thinking && model.levels.some(([id]) => id === d.thinking) ? d.thinking : model.defaultLevel)
   const levelLabel = model?.levels.find(([id]) => id === levelNow)?.[1] ?? ''
+  const permChoice = PERMISSION_CHOICES.find((c) => c.id === s.defaultPermission) ?? PERMISSION_CHOICES[0]
   return (
     <SCard>
       <SRow
@@ -1615,6 +1666,36 @@ export function DefaultModelCard() {
           />
         </SRow>
       )}
+      <SRow
+        title={t('Permissions')}
+        hint={t('Default permission for new conversations. Can still be changed in each chat')}
+      >
+        <Select
+          icon={permChoice.icon}
+          label={t(permChoice.label)}
+          ariaLabel={t('Permissions')}
+          groups={[
+            {
+              items: PERMISSION_CHOICES.slice(0, 1).map((c) => ({
+                id: c.id,
+                label: t(c.label),
+                hint: t(c.hint),
+                checked: s.defaultPermission === c.id,
+                onSelect: () => updateSettings({ defaultPermission: c.id }),
+              })),
+            },
+            {
+              items: PERMISSION_CHOICES.slice(1).map((c) => ({
+                id: c.id,
+                label: t(c.label),
+                hint: t(c.hint),
+                checked: s.defaultPermission === c.id,
+                onSelect: () => updateSettings({ defaultPermission: c.id }),
+              })),
+            },
+          ]}
+        />
+      </SRow>
     </SCard>
   )
 }

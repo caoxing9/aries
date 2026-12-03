@@ -112,7 +112,12 @@ done
 `,
 )
 
-const t = await launch({ serviceBin: serviceWrapper })
+const t = await launch({
+  serviceBin: serviceWrapper,
+  files: {
+    '.codex/auth.json': JSON.stringify({ tokens: { access_token: 'mock-codex-token' } }),
+  },
+})
 const { page } = t
 let stepIdx = 0
 const shot = (name) => t.shot(`orch-${String(++stepIdx).padStart(2, '0')}-${name}`)
@@ -137,6 +142,26 @@ try {
     await box.fill('Design the cache layer')
     await box.press('Enter')
     await page.getByText('Claude analyzed the repository').first().waitFor({ timeout: 30_000 })
+  })
+
+  await step('slash autocomplete surfaces /handoff, /delegate, /review-with, /btw + /delegate dialog', async () => {
+    const box = composer()
+    await box.click()
+    await box.fill('/')
+    await page.getByText('/handoff').first().waitFor({ timeout: 10_000 })
+    await page.getByText('/delegate').first().waitFor({ timeout: 10_000 })
+    await page.getByText('/review-with').first().waitFor({ timeout: 10_000 })
+    await page.getByText('/btw').first().waitFor({ timeout: 10_000 })
+    await shot('slash-orchestration-menu')
+    await box.fill('/delegate Write auth tests')
+    await box.press('Enter')
+    const dlg = page.getByTestId('delegate-dialog')
+    await dlg.waitFor({ timeout: 10_000 })
+    // Signed-in partner Codex is pre-selected ahead of unsigned-in providers.
+    await dlg.getByRole('button', { name: /Delegate to Codex/i }).waitFor({ timeout: 5_000 })
+    await shot('delegate-dialog')
+    await dlg.getByRole('button', { name: 'Cancel' }).click()
+    await dlg.waitFor({ state: 'hidden', timeout: 5_000 })
   })
 
   await step('/btw side chat in right workspace + quote to main', async () => {

@@ -1272,6 +1272,20 @@ pub(crate) fn enrich(home: &std::path::Path, agent: &Value) -> Value {
 /// outside the mutable `Host` borrow so async worktree/inbox tasks can spawn cleanly.
 fn handle_event(shared: &Shared, agent: &str, event: Event) {
     match event {
+        Event::Asked(request) => {
+            let auto = {
+                let host = shared.borrow();
+                crate::orchestration::auto_answer_permission(&host, agent, &request)
+                    .and_then(|response| host.sessions.get(agent).cloned().map(|tx| (tx, response)))
+            };
+            if let Some((commands, response)) = auto {
+                let id = request["id"].as_str().unwrap_or_default().to_owned();
+                if commands.send(Command::Answer { id, response }).is_ok() {
+                    return;
+                }
+            }
+            shared.borrow_mut().heard(agent, Event::Asked(request));
+        }
         Event::Idle(outcome) => {
             let reply = shared.borrow_mut().finished(agent, &outcome);
             if let Some(reply) = reply {
@@ -1333,6 +1347,33 @@ fn session(
             .map(str::to_owned)
     };
     let cwd = text(agent, "cwd")?.to_owned();
+    let mut plugins = if family == "claude" {
+        crate::schedule::brought(host, agent)
+    } else {
+        Vec::new()
+    };
+    if family == "claude"
+        && crate::orchestration::can_orchestrate(&host.state, agent_id)
+        && let Some(dir) = crate::orchestration::ensure_claude_plugin(&host.home)
+    {
+        plugins.push(dir.display().to_string());
+    }
+    let user_prompt = config["appendSystemPrompt"]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    let orch_hint = if family != "claude" {
+        crate::orchestration::system_prompt_hint(&host.home, &config, &host.state, agent_id)
+    } else {
+        None
+    };
+    let append_system_prompt = match (user_prompt, orch_hint) {
+        (Some(u), Some(h)) => Some(format!("{u}\n\n{h}")),
+        (Some(u), None) => Some(u),
+        (None, Some(h)) => Some(h),
+        (None, None) => None,
+    };
     let start = provider::Start {
         family,
         cwd: cwd.clone(),
@@ -1349,21 +1390,13 @@ fn session(
             .and_then(Value::as_f64)
             .unwrap_or(0.0),
         env,
-        plugins: if family == "claude" {
-            crate::schedule::brought(host, agent)
-        } else {
-            Vec::new()
-        },
+        plugins,
         record: Some(
             host.home
                 .join("timelines")
                 .join(format!("{agent_id}.jsonl")),
         ),
-        append_system_prompt: config["appendSystemPrompt"]
-            .as_str()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned),
+        append_system_prompt,
         additional_directories: normalize_dirs(&agent["additionalDirectories"], &cwd),
         features: feature_values_of(agent),
     };

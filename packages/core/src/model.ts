@@ -173,6 +173,8 @@ export interface Provider {
   /** `ready` | `loading` | `error` | `unavailable` */
   status: string
   enabled: boolean
+  /** Fast local credential check from service snapshot (true when installed and signed in). */
+  signedIn?: boolean
   error?: string
   models: Model[]
   modes: Opt[]
@@ -220,6 +222,7 @@ export function providerOf(v: unknown): Provider | null {
     label: str(v, 'label') || id.charAt(0).toUpperCase() + id.slice(1),
     status: str(v, 'status') ?? '',
     enabled: bool(v, 'enabled') ?? true,
+    signedIn: bool(v, 'signedIn'),
     error: str(v, 'error'),
     models,
     modes: opts(v, 'modes'),
@@ -240,6 +243,8 @@ export function providerFamily(provider: string, providers?: readonly Provider[]
 
 export const providerAvailable = (p: Provider): boolean =>
   p.enabled && p.status !== 'unavailable' && p.status !== 'error'
+
+export const providerSignedIn = (p: Provider): boolean => providerAvailable(p) && p.signedIn === true
 
 export const defaultModel = (p: Provider): Model | undefined => p.models.find((m) => m.isDefault) ?? p.models[0]
 

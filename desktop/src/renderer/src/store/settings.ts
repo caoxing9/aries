@@ -11,6 +11,9 @@ export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 /** Where supervised orchestration child workers are shown: inline inside the conversation or as a sidebar tree. */
 export type OrchestrationDisplay = 'inline' | 'sidebar-tree'
 
+/** Default access/permission level for new conversations, mapped to each provider's native mode. */
+export type DefaultPermission = 'default' | 'ask' | 'edits' | 'plan' | 'auto' | 'full'
+
 /** Preferred local code editor for quick-opening workspaces. */
 export type PreferredEditor = 'cursor' | 'vscode' | 'zed'
 
@@ -87,6 +90,8 @@ export interface Settings {
   motion: 'on' | 'reduced'
   /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
   defaultModel: DefaultModel | null
+  /** Default permission mode for new conversations (Settings › Agents & models). */
+  defaultPermission: DefaultPermission
   /** The dictation shortcut (Settings › General): `Fn`, macOS's own; a recorded one (`⌥Space`); `null`, none. */
   dictationKey: string | null
   /** `system` follows macOS. */
@@ -164,6 +169,7 @@ export const defaultSettings: Settings = {
   vibrancy: true,
   motion: 'on',
   defaultModel: null,
+  defaultPermission: 'default',
   dictationKey: 'Fn',
   appearance: 'system',
   appIcon: 'ember',
@@ -210,7 +216,13 @@ function load(): Settings {
 
 export const useSettings = create<Settings>(load)
 
-useSettings.subscribe((settings) => localStorage.setItem(KEY, JSON.stringify(settings)))
+useSettings.subscribe((settings) => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings))
+  } catch {
+    // Ignore when localStorage is unavailable (e.g. unit tests or private mode).
+  }
+})
 
 export function updateSettings(patch: Partial<Settings>): void {
   if (patch.notifyFinished) patch = { ...patch, notifyOnFinish: patch.notifyFinished !== 'never' }

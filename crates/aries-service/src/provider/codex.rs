@@ -881,6 +881,9 @@ impl Codex {
             .await?;
             self.send(json!({"method":"initialized"})).await?;
             let mut params = json!({"cwd":self.start.cwd,"model":self.start.model});
+            if let Some(extra) = &self.start.append_system_prompt {
+                params["developerInstructions"] = json!(extra);
+            }
             // The default mode is Codex's own settings, said by saying
             // nothing; the others say what they are.
             match self.start.mode.as_str() {
@@ -1065,7 +1068,7 @@ impl Codex {
         if let Some(model) = self.start.model.clone().or_else(|| self.model.clone()) {
             params["collaborationMode"] = json!({
                 "mode": if self.start.mode == "plan" { "plan" } else { "default" },
-                "settings": {"model":model,"reasoning_effort":self.start.thinking,"developer_instructions":null},
+                "settings": {"model":model,"reasoning_effort":self.start.thinking,"developer_instructions":self.start.append_system_prompt},
             });
         }
         self.request("turn/start", params, Sent::Turn)
