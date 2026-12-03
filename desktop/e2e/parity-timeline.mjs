@@ -138,6 +138,16 @@ for (const lang of ['en', 'zh']) {
       await page.getByText('Which file should the report go in?').waitFor({ timeout: 30_000 })
       await page.getByRole('button', { name: 'report.html' }).click()
       await shot('question')
+      // Folded down to its title row, the pick kept; unfolded, still there.
+      const toggle = page.getByTestId('permission-card-toggle')
+      await toggle.click()
+      await page.getByText('Which file should the report go in?').waitFor({ state: 'hidden' })
+      await shot('question-collapsed')
+      await toggle.click()
+      await page.getByText('Which file should the report go in?').waitFor()
+      if ((await toggle.getAttribute('aria-expanded')) !== 'true') throw new Error('the question card did not unfold')
+      if ((await page.getByRole('button', { name: 'report.html' }).getAttribute('aria-pressed')) !== 'true')
+        throw new Error('folding the question card lost the pick')
     })
 
     await step('a command to allow', async () => {

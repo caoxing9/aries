@@ -176,17 +176,19 @@ export async function addFiles(key: string, files: File[]): Promise<void> {
   for (const file of files) {
     const mime = file.type || 'application/octet-stream'
     if (isImageMime(mime) && file.size <= IMAGE_INLINE_MAX) {
+      let url: string
       try {
-        const url = await readAsDataUrl(file)
-        const ext = mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png'
-        const name = readableName(file.name || `.${ext}`, 'image', namesIn(key))
-        patchAttachments(key, (list) => [
-          ...list,
-          { id: crypto.randomUUID(), kind: 'image', name, mime, data: url.slice(url.indexOf(',') + 1), url },
-        ])
+        url = await readAsDataUrl(file)
       } catch (error) {
         notify(tf('Could not upload “{}”: {}', file.name, (error as Error).message), 'error')
+        continue
       }
+      const ext = mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png'
+      const name = readableName(file.name || `.${ext}`, 'image', namesIn(key))
+      patchAttachments(key, (list) => [
+        ...list,
+        { id: crypto.randomUUID(), kind: 'image', name, mime, data: url.slice(url.indexOf(',') + 1), url },
+      ])
       continue
     }
     void upload(key, file)

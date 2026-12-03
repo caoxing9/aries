@@ -11,7 +11,7 @@ import { openCwd } from '../tabs/store'
 import { ChangedFiles, openChangedFiles } from './ChangedFiles'
 import { ChangesBadge, ChangesPanel } from './ChangesPanel'
 import { ReviewDialogs } from './dialogs'
-import { GitRefresh, ScriptsMenu } from './GitHeader'
+import { GitRefresh } from './GitHeader'
 import { prIsOpen } from './git'
 import { type GitAction, openDialog, runGit, useReview } from './store'
 
@@ -28,8 +28,8 @@ registerPanel({
   shortcut: '⇧⌘D',
 })
 
-registerHeaderItem({ id: 'review.scripts', slot: 'actions', order: 10, component: ScriptsMenu })
 // Not things in the header: what keeps git's state fresh, and the dialogs git's commands open.
+// Project scripts now live cleanly inside the top-right SessionInspector card.
 registerHeaderItem({ id: 'review.refresh', slot: 'actions', order: 999, component: GitRefresh })
 registerHeaderItem({ id: 'review.dialogs', slot: 'actions', order: 1000, component: ReviewDialogs })
 registerHeaderItem({ id: 'review.changed-files', slot: 'actions', order: 1001, component: ChangedFiles })

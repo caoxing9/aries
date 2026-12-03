@@ -8,6 +8,15 @@ import type { Lang } from '@/i18n'
 
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 
+/** Where supervised orchestration child workers are shown: inline inside the conversation or as a sidebar tree. */
+export type OrchestrationDisplay = 'inline' | 'sidebar-tree'
+
+/** Default access/permission level for new conversations, mapped to each provider's native mode. */
+export type DefaultPermission = 'default' | 'ask' | 'edits' | 'plan' | 'auto' | 'full'
+
+/** Preferred local code editor for quick-opening workspaces. */
+export type PreferredEditor = 'cursor' | 'vscode' | 'zed'
+
 /** Where a reply's web links open: beside the conversation, or the default browser. */
 export type LinkOpen = 'aries' | 'system'
 
@@ -81,6 +90,8 @@ export interface Settings {
   motion: 'on' | 'reduced'
   /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
   defaultModel: DefaultModel | null
+  /** Default permission mode for new conversations (Settings › Agents & models). */
+  defaultPermission: DefaultPermission
   /** The dictation shortcut (Settings › General): `Fn`, macOS's own; a recorded one (`⌥Space`); `null`, none. */
   dictationKey: string | null
   /** `system` follows macOS. */
@@ -117,6 +128,10 @@ export interface Settings {
   monoFontFamily: string
   /** The interface's base text size in points, 11 to 20 (`fontSize`). */
   fontSize: number
+  /** Where supervised child workers appear: inside the conversation or as a tree under their parent in the sidebar. */
+  orchestrationDisplay: OrchestrationDisplay
+  /** Preferred external code editor for "Open in …". */
+  preferredEditor: PreferredEditor
 }
 
 const KEY = 'aries.settings'
@@ -154,6 +169,7 @@ export const defaultSettings: Settings = {
   vibrancy: true,
   motion: 'on',
   defaultModel: null,
+  defaultPermission: 'default',
   dictationKey: 'Fn',
   appearance: 'system',
   appIcon: 'ember',
@@ -173,6 +189,8 @@ export const defaultSettings: Settings = {
   fontFamily: '',
   monoFontFamily: '',
   fontSize: 14,
+  orchestrationDisplay: 'inline',
+  preferredEditor: 'cursor',
 }
 
 function load(): Settings {
@@ -198,7 +216,13 @@ function load(): Settings {
 
 export const useSettings = create<Settings>(load)
 
-useSettings.subscribe((settings) => localStorage.setItem(KEY, JSON.stringify(settings)))
+useSettings.subscribe((settings) => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings))
+  } catch {
+    // Ignore when localStorage is unavailable (e.g. unit tests or private mode).
+  }
+})
 
 export function updateSettings(patch: Partial<Settings>): void {
   if (patch.notifyFinished) patch = { ...patch, notifyOnFinish: patch.notifyFinished !== 'never' }

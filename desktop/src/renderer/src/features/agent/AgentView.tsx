@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning, providerFamily } from '@aries/core/model'
+import { type Agent, bubbledPendingOf, isRunning, providerFamily } from '@aries/core/model'
 import {
   createAgent,
   type NewAgentChoice,
@@ -12,6 +12,8 @@ import {
   useApp,
 } from '@/store/app'
 import { useSettings } from '@/store/settings'
+import { EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
+import { useWindowWidth } from '../WorkspaceView'
 import { FindBar } from '../conversation/Find'
 import { FIND_EVENT } from '@aries/core/conversation'
 import { TimelineActionsContext } from '../conversation/MessageActions'
@@ -29,11 +31,11 @@ import {
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
 import { BackgroundWorkLine, ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
+import { closeWorkerView, useOrchestration, WORKERS_PANEL_ID, WorkerView } from '../orchestration'
 import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
 import { viewOf } from '../composer/editor'
-import { takeHandoff } from '../composer/handoff'
 import { McpDialog } from '../composer/Mcp'
 import { native } from '@aries/core/slash'
 import { Timeline } from '../timeline/Timeline'
@@ -44,9 +46,12 @@ import { AdditionalDirsChip, WhereChip } from './WhereChip'
 
 /** A conversation: its rows, what it waits on you for, and the message box. */
 export function AgentView({ agent }: { agent: Agent }) {
+  const agents = useApp((s) => s.agents)
   const timeline = useApp((s) => s.timelines[agent.id])
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
+  const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
+  const bubbled = useMemo(() => bubbledPendingOf(agents, agent.id), [agents, agent.id])
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
   const scroller = useRef<HTMLDivElement>(null)
@@ -71,6 +76,8 @@ export function AgentView({ agent }: { agent: Agent }) {
   useEffect(() => {
     const open = useConversation.getState().openSub
     if (open && open.parentId !== agent.id) closeSubagent()
+    const w = useOrchestration.getState().openWorker
+    if (w && w.parentId !== agent.id) closeWorkerView()
   }, [agent.id])
 
   // ⌘F finds in the conversation.
@@ -115,12 +122,21 @@ export function AgentView({ agent }: { agent: Agent }) {
     if (queued) holdQueue(agent.id, true)
     stopAgent(agent.id)
   }
+  const fitsExplorer = useWindowWidth() >= EXPLORER_FITS
+  // If a worker was opened in narrow-window inline mode and the user widens the window, dock it into Explorer.
+  useEffect(() => {
+    if (fitsExplorer && openWorker && !useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {
+      showExplorerTab(WORKERS_PANEL_ID)
+    }
+  }, [fitsExplorer, openWorker])
   const actions = useMemo(
     () => ({ agentId: agent.id, readOnly: false, focusComposer: () => viewOf(agent.id)?.focus() }),
     [agent.id],
   )
 
   if (openSub) return <SubagentView parentId={openSub.parentId} id={openSub.id} />
+  // On normal screens child conversations dock side-by-side in the right Explorer; narrow windows fall back inline.
+  if (openWorker && !fitsExplorer) return <WorkerView parentId={openWorker.parentId} workerId={openWorker.workerId} />
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -160,8 +176,21 @@ export function AgentView({ agent }: { agent: Agent }) {
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}
         />
         <WorkTracks agent={agent} />
-        {agent.pending[0] && (
-          <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
+        {bubbled[0] && (
+          <PermissionCard
+            key={`${bubbled[0].agent.id}:${bubbled[0].permission.id}`}
+            agentId={bubbled[0].agent.id}
+            permission={bubbled[0].permission}
+            source={
+              bubbled[0].fromWorker
+                ? {
+                    label: bubbled[0].agent.lineage?.label || bubbled[0].agent.title,
+                    provider: bubbled[0].agent.provider,
+                    model: bubbled[0].agent.model,
+                  }
+                : undefined
+            }
+          />
         )}
         <QueueTrack agent={agent} />
         <ElsewhereBar agent={agent} />
@@ -223,9 +252,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const providers = useApp((s) => s.providers)
   const lastChoice = useApp((s) => s.lastChoice)
   const context = useConversation((s) => (s.attachments[key] ?? []).find((a) => a.kind === 'file' && a.context))
-  const [choice, setChoice] = useState<NewAgentChoice>(
-    () => takeHandoff(workspaceId) ?? initialChoice(providers, lastChoice),
-  )
+  const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useZh()
@@ -233,11 +260,6 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   useEffect(() => {
     if (!choice.provider && providers.length) setChoice(initialChoice(providers, lastChoice))
   }, [providers, lastChoice, choice.provider])
-  // A conversation continued here: the agent and model it was handed to.
-  useEffect(() => {
-    const handed = takeHandoff(workspaceId)
-    if (handed) setChoice(handed)
-  }, [workspaceId, context])
 
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (!choice.provider || busy) return false

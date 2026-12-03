@@ -58,8 +58,22 @@ export const chipField = StateField.define<RangeSet<ChipMark>>({
   update(chips, tr: Transaction) {
     let next = chips.map(tr.changes)
     for (const e of tr.effects) {
-      if (e.is(addChips))
-        next = next.update({ add: e.value.map((c) => new ChipMark(c.data).range(c.from, c.to)), sort: true })
+      if (e.is(addChips)) {
+        // A chip already there stays the only one (a second would break their order).
+        const fresh = e.value.filter((c, i, all) => {
+          if (all.findIndex((o) => o.from === c.from && o.to === c.to) !== i) return false
+          let taken = false
+          next.between(c.from, c.to, (from, to) => {
+            if (from === c.from && to === c.to) {
+              taken = true
+              return false
+            }
+          })
+          return !taken
+        })
+        if (fresh.length)
+          next = next.update({ add: fresh.map((c) => new ChipMark(c.data).range(c.from, c.to)), sort: true })
+      }
     }
     if (!tr.docChanged && next === chips) return chips
     // One whose text was edited (or deleted) is a chip no more.
@@ -78,8 +92,12 @@ export function deletedChips(tr: Transaction): StateEffect<{ from: number; to: n
   if (!tr.docChanged) return []
   const gone: { from: number; to: number; data: ChipData }[] = []
   tr.startState.field(chipField).between(0, tr.startState.doc.length, (from, to, mark) => {
-    if (tr.changes.touchesRange(from, to) === true || tr.changes.mapPos(from, 1) >= tr.changes.mapPos(to, -1))
-      gone.push({ from, to, data: mark.data })
+    // Text taken from it, or put inside it; text typed at its edge leaves it whole.
+    let hit = false
+    tr.changes.iterChangedRanges((fromA, toA) => {
+      if (fromA < to && toA > from && (toA > fromA || fromA > from)) hit = true
+    })
+    if (hit || tr.changes.mapPos(from, 1) >= tr.changes.mapPos(to, -1)) gone.push({ from, to, data: mark.data })
   })
   return gone.length ? [addChips.of(gone)] : []
 }
@@ -90,7 +108,8 @@ export function chipsOf(state: EditorState): { from: number; to: number; data: C
   state.field(chipField).between(0, state.doc.length, (from, to, mark) => {
     out.push({ from, to, data: mark.data })
   })
-  return out
+  // `between` walks one layer after another, so ranges in two layers would come out of order.
+  return out.sort((a, b) => a.from - b.from || a.to - b.to)
 }
 
 export interface Outgoing {

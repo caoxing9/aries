@@ -3336,6 +3336,176 @@ async fn a_conversation_restored_brings_its_workspace_back() {
     service.cli("stop");
 }
 
+/// Codex as far as its archive goes: a thread taken out of it is listed again.
+const ARCHIVING_CODEX: &str = r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) ;;
+        *'"method":"thread/unarchive"'*)
+            thread=$(printf '%s' "$line" | sed -n 's/.*"threadId":"\([^"]*\)".*/\1/p')
+            mv "$HOME/.codex/archived_sessions/rollout-1-$thread.jsonl" "$HOME/.codex/sessions/2026/01/01/" ;;
+        *) continue ;;
+    esac
+    printf '{"id":%s,"result":{}}\n' "$id"
+done
+"#;
+
+/// A conversation deleted out of the archive takes with it all that Aries
+/// kept of it, and leaves its CLI's own session, which is then one to import.
+#[tokio::test]
+async fn an_archived_conversation_deleted_can_be_imported_again() {
+    let user = tempfile::tempdir().unwrap();
+    let service = Service(tempfile::tempdir().unwrap());
+    let home = service.0.path();
+    install(home, "codex", ARCHIVING_CODEX);
+    let folder = home.join("project");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = fs::canonicalize(&folder).unwrap();
+
+    let claude = user.path().join(".claude/projects/-p");
+    fs::create_dir_all(&claude).unwrap();
+    for session in ["s-gone", "s-worker", "s-kept"] {
+        fs::write(
+            claude.join(format!("{session}.jsonl")),
+            json!({"type":"user","uuid":"u","sessionId":session,"cwd":folder,"message":{"content":session}}).to_string(),
+        )
+        .unwrap();
+    }
+    let codex = user.path().join(".codex");
+    fs::create_dir_all(codex.join("sessions/2026/01/01")).unwrap();
+    fs::create_dir_all(codex.join("archived_sessions")).unwrap();
+    fs::write(
+        codex.join("archived_sessions/rollout-1-t-gone.jsonl"),
+        [
+            json!({"type":"session_meta","payload":{"id":"t-gone","cwd":folder}}),
+            json!({"type":"event_msg","timestamp":"2026-01-01T00:00:00Z","payload":{"type":"user_message","message":"t-gone"}}),
+        ]
+        .map(|line| line.to_string() + "\n")
+        .concat(),
+    )
+    .unwrap();
+
+    let at = "2026-11-12T08:58:53.000Z";
+    let agent = |id: &str, provider: &str, session: &str, archived: bool, more: Value| {
+        let mut agent = json!({"id":id,"provider":provider,"cwd":folder,"workspaceId":"w1","status":"idle","title":id,
+            "archivedAt":if archived { json!(at) } else { Value::Null },
+            "persistence":{"sessionId":session},"createdAt":at,"updatedAt":at});
+        for (key, value) in more.as_object().unwrap() {
+            agent[key] = value.clone();
+        }
+        (id.to_owned(), agent)
+    };
+    let under = |visibility: &str| {
+        json!({"parentAgentId":"gone","lineage":{"parentAgentId":"gone","rootAgentId":"gone","visibility":visibility}})
+    };
+    let agents: serde_json::Map<String, Value> = [
+        agent("gone", "claude", "s-gone", true, json!({})),
+        agent("worker", "claude", "s-worker", true, under("supervised")),
+        agent("promoted", "claude", "s-promoted", true, under("promoted")),
+        agent("thread", "codex", "t-gone", true, json!({})),
+        agent("kept", "claude", "s-kept", false, json!({})),
+    ]
+    .into_iter()
+    .collect();
+    fs::write(
+        home.join("state.json"),
+        json!({
+            "projects":{"p1":{"projectId":"p1","projectRootPath":folder,"projectDisplayName":"project","projectKind":"directory"}},
+            "workspaces":{"w1":{"id":"w1","projectId":"p1","projectRootPath":folder,"workspaceDirectory":folder,
+                "name":"project","workspaceKind":"directory"}},
+            "agents":agents,
+            "creations":{"key":"gone"},
+            "subagents":{"gone":[{"id":"sub","parentAgentId":"gone"}]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let kept_files = |agent: &str| {
+        [
+            home.join(format!("timelines/{agent}.jsonl")),
+            home.join(format!("timelines/{agent}.subs/sub.jsonl")),
+            home.join(format!("pictures/{agent}/m1-0.png")),
+        ]
+    };
+    for path in kept_files("gone").into_iter().chain(kept_files("kept")) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, json!({"s":1,"e":1,"i":{"type":"user_message","text":"hi"}}).to_string() + "\n").unwrap();
+    }
+
+    let own = [("HOME", user.path().to_str().unwrap())];
+    service.cli_with_env("start", &own);
+    let mut socket = service.connect(true).await;
+    let recent = json!({"type":"fetch_recent_provider_sessions_request","limit":50,"providers":["claude","codex"]});
+    let importable = |reply: Value| -> Vec<String> {
+        let mut ids: Vec<String> = reply["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["providerHandleId"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    // Archived, a conversation is in Aries all the same.
+    assert!(importable(ask(&mut socket, recent.clone()).await).is_empty());
+
+    // With one that is not archived among them, none goes.
+    let refused = ask(&mut socket, json!({"type":"delete_agents_request","agentIds":["gone","kept"]})).await;
+    assert_eq!(refused["type"], "rpc_error", "{refused}");
+    assert!(kept_files("gone").iter().all(|path| path.exists()));
+
+    let mut other = service.connect(true).await;
+    let deleted = ask(
+        &mut socket,
+        json!({"type":"delete_agents_request","agentIds":["gone","thread","never-was"]}),
+    )
+    .await;
+    assert_eq!(deleted["payload"]["agentIds"], json!(["gone", "worker", "thread"]), "{deleted}");
+    // Every client hears of each.
+    for id in ["gone", "worker", "thread"] {
+        let heard = loop {
+            let frame = read(&mut other).await;
+            if frame["message"]["type"] == "agent_update" {
+                break frame["message"]["payload"].clone();
+            }
+        };
+        assert_eq!(heard, json!({"kind":"remove","agentId":id}));
+    }
+    assert!(kept_files("gone").iter().all(|path| !path.exists()));
+    assert!(!home.join("timelines/gone.subs").exists() && !home.join("pictures/gone").exists());
+    assert!(kept_files("kept").iter().all(|path| path.exists()));
+
+    // Codex is told in the background.
+    let wanted = ["s-gone", "s-worker", "t-gone"];
+    let mut found = Vec::new();
+    for _ in 0..100 {
+        found = importable(ask(&mut socket, recent.clone()).await);
+        if found == wanted {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(found, wanted);
+
+    // Gone for good, and back as a conversation of its own when imported.
+    service.cli("stop");
+    let state: Value = serde_json::from_slice(&fs::read(home.join("state.json")).unwrap()).unwrap();
+    let left: Vec<&String> = state["agents"].as_object().unwrap().keys().collect();
+    assert_eq!(left, ["kept", "promoted"]);
+    assert_eq!((&state["creations"], &state["subagents"]), (&json!({}), &json!({})));
+    service.cli_with_env("start", &own);
+    let mut socket = service.connect(true).await;
+    let taken = ask(
+        &mut socket,
+        json!({"type":"import_agent_request","providerId":"claude","providerHandleId":"s-gone","cwd":folder}),
+    )
+    .await;
+    assert_eq!(taken["payload"]["status"], "agent_created", "{taken}");
+    assert_ne!(taken["payload"]["agent"]["id"], "gone");
+}
+
 /// Choosing a folder to add as a project: a folder that is no project yet
 /// says which folders it holds, and nothing of its files.
 #[tokio::test]
@@ -4232,9 +4402,23 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
     assert!(!calls.contains("new"), "{calls}");
 
     // Signed in (by its own `--login`, which writes `antigravity-oauth-token`):
-    // a reading goes through, a command is asked.
+    // opening the session broadcasts `providers_snapshot_update` with the offered
+    // models, a reading goes through, and a command is asked.
     fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
     ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"go"})).await;
+    let snapshot = loop {
+        let frame = read(&mut socket).await;
+        if frame["message"]["type"] == "providers_snapshot_update" {
+            break frame["message"]["payload"].clone();
+        }
+    };
+    let agy_entry = snapshot["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == "antigravity")
+        .unwrap();
+    assert_eq!(agy_entry["models"][1]["id"], "claude-sonnet", "{agy_entry}");
     let asked = until(&mut socket, "permission_requested").await;
     assert_eq!(asked["request"]["name"], "ls", "{asked}");
     let waiting = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent["id"]})).await;

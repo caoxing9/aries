@@ -67,6 +67,19 @@ const config: ExpoConfig = {
       // The computer starts and updates its Live Activity by push, often while agents work.
       NSSupportsLiveActivities: LIVE_ACTIVITY,
       NSSupportsLiveActivitiesFrequentUpdates: LIVE_ACTIVITY,
+      // Sideways too, but an iPhone stays upright: `modules/aries-layout`'s app delegate subscriber lets only
+      // an unfolded iPhone Duo turn (its conversations beside the conversation). An iPad turns every way.
+      UISupportedInterfaceOrientations: [
+        'UIInterfaceOrientationPortrait',
+        'UIInterfaceOrientationLandscapeLeft',
+        'UIInterfaceOrientationLandscapeRight',
+      ],
+      'UISupportedInterfaceOrientations~ipad': [
+        'UIInterfaceOrientationPortrait',
+        'UIInterfaceOrientationPortraitUpsideDown',
+        'UIInterfaceOrientationLandscapeLeft',
+        'UIInterfaceOrientationLandscapeRight',
+      ],
     },
   },
   android: {

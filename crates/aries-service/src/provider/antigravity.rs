@@ -802,12 +802,7 @@ async fn verify_and_cache_models(
             .await;
     }
     let models = offered_models(&opened);
-    if !models.is_empty() {
-        let _ = std::fs::write(
-            home.join(APP_DATA).join("aries-models.json"),
-            serde_json::to_vec(&models).unwrap_or_default(),
-        );
-    }
+    save_models(home, &models, false);
     save_auth_state(home, method, "authenticated");
     drop(process);
     Ok(())
@@ -1694,12 +1689,7 @@ pub async fn login(
                 "Antigravity signed in, but could not open a session or list its models".to_owned()
             })?;
         let models = offered_models(&opened);
-        if !models.is_empty() {
-            let _ = std::fs::write(
-                models_home.join(APP_DATA).join("aries-models.json"),
-                serde_json::to_vec(&models).unwrap_or_default(),
-            );
-        }
+        save_models(&models_home, &models, false);
         save_auth_state(&models_home, method, "authenticated");
         drop(process);
         Ok(())
@@ -1820,19 +1810,35 @@ impl Choice {
     }
 }
 
-/// The models a session offers, as the service lists models: its model
-/// option's choices (else `models.availableModels`), the one it is on the
-/// default, with the thinking levels it offers.
-fn offered_models(opened: &Value) -> Vec<Value> {
-    let level = Choice::of(opened, "thought_level");
+/// Builds the service's model list from a session's model choices and optional
+/// thinking levels.
+fn offered_models_from_choices(
+    choices: &[(String, String)],
+    current: &str,
+    level: Option<&Choice>,
+) -> Vec<Value> {
     let thinking: Vec<Value> = level
         .iter()
         .flat_map(|choice| &choice.values)
         .map(|(id, label)| json!({"id":id,"label":label}))
         .collect();
-    let level = level
-        .map(|choice| choice.current)
+    let default_level = level
+        .map(|choice| choice.current.as_str())
         .filter(|current| !current.is_empty());
+    choices
+        .iter()
+        .map(|(id, label)| {
+            json!({"id":id,"label":label,"isDefault":id == current,"isSelectable":true,
+                "thinkingOptions":thinking,"defaultThinkingOptionId":default_level})
+        })
+        .collect()
+}
+
+/// The models a session offers, as the service lists models: its model
+/// option's choices (else `models.availableModels`), the one it is on the
+/// default, with the thinking levels it offers.
+fn offered_models(opened: &Value) -> Vec<Value> {
+    let level = Choice::of(opened, "thought_level");
     let (choices, current) = match Choice::of(opened, "model") {
         Some(choice) => (choice.values, choice.current),
         None => (
@@ -1852,13 +1858,64 @@ fn offered_models(opened: &Value) -> Vec<Value> {
                 .to_owned(),
         ),
     };
-    choices
-        .into_iter()
-        .map(|(id, label)| {
-            json!({"id":id,"label":label,"isDefault":id == current,"isSelectable":true,
-                "thinkingOptions":thinking,"defaultThinkingOptionId":level})
-        })
-        .collect()
+    offered_models_from_choices(&choices, &current, level.as_ref())
+}
+
+/// Caches `offered` in `<home>/antigravity-acp/aries-models.json` when it is
+/// non-empty and differs from what is already stored, returning whether the
+/// cached list changed.
+///
+/// When `keep_default` is true (e.g. a live `config_option_update` or a
+/// resumed session), the previously cached default model and each model's
+/// default thinking level are preserved if still offered, so switching model
+/// or effort in one conversation does not rewrite defaults for new ones.
+fn save_models(home: &Path, offered: &[Value], keep_default: bool) -> bool {
+    if offered.is_empty() {
+        return false;
+    }
+    let dir = home.join(APP_DATA);
+    if !dir.is_dir() {
+        return false;
+    }
+    let path = dir.join("aries-models.json");
+    let previous_bytes = std::fs::read(&path).ok();
+    let mut next = offered.to_vec();
+    if keep_default
+        && let Some(prev) = previous_bytes
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(bytes).ok())
+    {
+        let default_id = prev
+            .iter()
+            .find(|model| model["isDefault"] == true)
+            .and_then(|model| model["id"].as_str())
+            .filter(|id| next.iter().any(|model| model["id"].as_str() == Some(*id)));
+        for model in &mut next {
+            if let Some(default_id) = default_id {
+                model["isDefault"] = json!(model["id"].as_str() == Some(default_id));
+            }
+            if let Some(known) = prev.iter().find(|known| known["id"] == model["id"])
+                && let Some(prev_level) = known["defaultThinkingOptionId"].as_str()
+                && model["thinkingOptions"]
+                    .as_array()
+                    .is_some_and(|opts| opts.iter().any(|opt| opt["id"].as_str() == Some(prev_level)))
+            {
+                model["defaultThinkingOptionId"] = json!(prev_level);
+            }
+        }
+    }
+    let Ok(bytes) = serde_json::to_vec(&next) else {
+        return false;
+    };
+    if previous_bytes.as_deref() == Some(bytes.as_slice()) {
+        return false;
+    }
+    let tmp = dir.join(format!(".aries-models-{}.tmp", crate::state::id()));
+    if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        return true;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::write(&path, &bytes).is_ok()
 }
 
 /// Aries's own UI commands offered alongside Antigravity's ACP slash commands
@@ -2072,12 +2129,7 @@ pub async fn commands(settings: &Value, cwd: &str) -> io::Result<Value> {
                 .await;
         }
         let offered = offered_models(&opened);
-        if !offered.is_empty() {
-            let _ = std::fs::write(
-                home.join(APP_DATA).join("aries-models.json"),
-                serde_json::to_vec(&offered).unwrap_or_default(),
-            );
-        }
+        save_models(&home, &offered, false);
         Ok(found.unwrap_or_else(default_commands))
     };
     let result = tokio::time::timeout(Duration::from_secs(30), asking)
@@ -4070,6 +4122,7 @@ impl Antigravity {
                 return Err(io::Error::other(if needs_sign_in(code, &said) {
                     let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
                     save_auth_state(&home, method, "unauthenticated");
+                    (self.emit)(Event::ProviderModels);
                     NOT_SIGNED_IN.to_owned()
                 } else {
                     said
@@ -4093,7 +4146,7 @@ impl Antigravity {
                         )
                         .await?;
                     match resumed {
-                        Ok(result) => Ok((session.to_owned(), result)),
+                        Ok(result) => Ok((session.to_owned(), result, true)),
                         // A session it no longer has: a new one.
                         Err((code, said)) if !needs_sign_in(code, &said) => {
                             eprintln!(
@@ -4103,6 +4156,7 @@ impl Antigravity {
                                 (
                                     result["sessionId"].as_str().unwrap_or_default().to_owned(),
                                     result,
+                                    false,
                                 )
                             })
                         }
@@ -4113,6 +4167,7 @@ impl Antigravity {
                     (
                         result["sessionId"].as_str().unwrap_or_default().to_owned(),
                         result,
+                        false,
                     )
                 }),
             };
@@ -4120,6 +4175,7 @@ impl Antigravity {
                 io::Error::other(if needs_sign_in(code, &said) {
                     let _ = std::fs::remove_file(home.join(APP_DATA).join("aries-models.json"));
                     save_auth_state(&home, method, "unauthenticated");
+                    (self.emit)(Event::ProviderModels);
                     NOT_SIGNED_IN.to_owned()
                 } else {
                     said
@@ -4127,9 +4183,10 @@ impl Antigravity {
             })
         };
         // Each start unpacks its runtime, which may take a minute.
-        let (session, opened) = tokio::time::timeout(Duration::from_secs(120), opening)
-            .await
-            .map_err(|_| io::Error::other("Antigravity did not start in time"))??;
+        let (session, opened, resumed_existing) =
+            tokio::time::timeout(Duration::from_secs(120), opening)
+                .await
+                .map_err(|_| io::Error::other("Antigravity did not start in time"))??;
         if session.is_empty() {
             return Err(io::Error::other("Antigravity opened no session"));
         }
@@ -4157,13 +4214,11 @@ impl Antigravity {
         }
         // What the account offers, for a new conversation's choice.
         let models = offered_models(&opened);
-        if !models.is_empty() {
-            let _ = std::fs::write(
-                home.join(APP_DATA).join("aries-models.json"),
-                serde_json::to_vec(&models).unwrap_or_default(),
-            );
-        }
+        let models_changed = save_models(&home, &models, resumed_existing);
         save_auth_state(&home, method, "authenticated");
+        if models_changed {
+            (self.emit)(Event::ProviderModels);
+        }
         self.choose().await?;
         self.ready = true;
         Ok(())
@@ -4949,9 +5004,11 @@ impl Antigravity {
                 }
             }
             Some("config_option_update") => {
+                let mut models_updated = false;
                 if let Some(model) = Choice::of(update, "model") {
                     let current = model.current.clone();
                     self.model = Some(model);
+                    models_updated = true;
                     if self.ready
                         && !current.is_empty()
                         && self.start.model.as_deref() != Some(current.as_str())
@@ -4963,6 +5020,7 @@ impl Antigravity {
                 if let Some(thinking) = Choice::of(update, "thought_level") {
                     let current = thinking.current.clone();
                     self.thinking = Some(thinking);
+                    models_updated = true;
                     if self.ready
                         && !current.is_empty()
                         && self.start.thinking.as_deref() != Some(current.as_str())
@@ -4984,14 +5042,23 @@ impl Antigravity {
                         (self.emit)(Event::Mode(next));
                     }
                 }
-                let offered = offered_models(update);
-                if !offered.is_empty()
-                    && let Some(home) = home(&self.start.settings)
-                {
-                    let _ = std::fs::write(
-                        home.join(APP_DATA).join("aries-models.json"),
-                        serde_json::to_vec(&offered).unwrap_or_default(),
-                    );
+                if models_updated {
+                    let offered = self
+                        .model
+                        .as_ref()
+                        .map(|model| {
+                            offered_models_from_choices(
+                                &model.values,
+                                &model.current,
+                                self.thinking.as_ref(),
+                            )
+                        })
+                        .unwrap_or_else(|| offered_models(update));
+                    if let Some(home) = home(&self.start.settings)
+                        && save_models(&home, &offered, true)
+                    {
+                        (self.emit)(Event::ProviderModels);
+                    }
                 }
             }
             Some("session_info_update") => {
@@ -5313,11 +5380,17 @@ mod tests {
     }
 
     fn test_agent(emit: Emit) -> Antigravity {
+        // Point at a unique non-existent temp path so unit tests never read or
+        // overwrite the developer's real `~/.aries/providers/antigravity/default`.
+        let isolated = std::env::temp_dir().join(format!(
+            "aries-antigravity-test-unused-{}",
+            crate::state::id()
+        ));
         Antigravity {
             start: Start {
                 family: "antigravity",
                 cwd: "/w".into(),
-                settings: json!({}),
+                settings: json!({"env": {"GEMINI_HOME": isolated.display().to_string()}}),
                 session: Some("s1".into()),
                 model: None,
                 thinking: None,
@@ -6016,6 +6089,119 @@ mod tests {
         // `session_info_update` emits trimmed non-empty titles.
         agent.update(&json!({"sessionUpdate":"session_info_update","title":"  Fix OAuth flow  "}));
         assert_eq!(*titles.borrow(), vec!["Fix OAuth flow"]);
+    }
+
+    #[test]
+    fn config_option_update_caches_models_preserves_thinking_and_defaults_and_emits_provider_models() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(APP_DATA)).unwrap();
+
+        let provider_model_events = Rc::new(RefCell::new(0usize));
+        let counter = provider_model_events.clone();
+        let mut agent = test_agent(Box::new(move |event| {
+            if matches!(event, Event::ProviderModels) {
+                *counter.borrow_mut() += 1;
+            }
+        }));
+        // `test_agent` itself must never default to the user's real profile folder.
+        if let Some(user_home) = std::env::var_os("HOME").map(PathBuf::from) {
+            assert_ne!(
+                home(&agent.start.settings),
+                Some(user_home.join(DEFAULT_HOME))
+            );
+        }
+        agent.start.settings = json!({"env": {"GEMINI_HOME": dir.path().display().to_string()}});
+
+        // Seed cache from an initial session open.
+        let initial_opened = json!({"configOptions": [
+            {"id":"model","category":"model","currentValue":"gemini-4-neon","options":[
+                {"value":"gemini-4-neon","name":"Gemini 4 Neon"},
+                {"value":"claude-sonnet-5-5","name":"Claude Sonnet 5.5"}
+            ]},
+            {"id":"thought_level","category":"thought_level","currentValue":"high","options":[
+                {"value":"low","name":"Low"},
+                {"value":"high","name":"High"}
+            ]}
+        ]});
+        agent.model = Choice::of(&initial_opened, "model");
+        agent.thinking = Choice::of(&initial_opened, "thought_level");
+        assert!(save_models(dir.path(), &offered_models(&initial_opened), false));
+
+        // Switching model and effort inside one live session preserves cached defaults
+        // and avoids redundant `Event::ProviderModels` broadcasts.
+        agent.update(&json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                {"id":"model","category":"model","currentValue":"claude-sonnet-5-5","options":[
+                    {"value":"gemini-4-neon","name":"Gemini 4 Neon"},
+                    {"value":"claude-sonnet-5-5","name":"Claude Sonnet 5.5"}
+                ]},
+                {"id":"thought_level","category":"thought_level","currentValue":"low","options":[
+                    {"value":"low","name":"Low"},
+                    {"value":"high","name":"High"}
+                ]}
+            ]
+        }));
+        assert_eq!(*provider_model_events.borrow(), 0);
+        let cached = models(&agent.start.settings);
+        assert_eq!(cached[0]["id"], "gemini-4-neon");
+        assert_eq!(cached[0]["isDefault"], true);
+        assert_eq!(cached[1]["isDefault"], false);
+        assert_eq!(cached[0]["defaultThinkingOptionId"], "high");
+
+        // A partial `config_option_update` with only `model` (omitting `thought_level`)
+        // preserves `self.thinking` options instead of wiping `thinkingOptions` to `[]`,
+        // updates the model list, and emits `Event::ProviderModels`.
+        agent.update(&json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                {"id":"model","category":"model","currentValue":"claude-sonnet-5-5","options":[
+                    {"value":"gemini-4-neon","name":"Gemini 4 Neon"},
+                    {"value":"gemini-4-carbon","name":"Gemini 4 Carbon"},
+                    {"value":"claude-sonnet-5-5","name":"Claude Sonnet 5.5"}
+                ]}
+            ]
+        }));
+        assert_eq!(*provider_model_events.borrow(), 1);
+        let cached = models(&agent.start.settings);
+        assert_eq!(cached.len(), 3);
+        assert_eq!(cached[0]["isDefault"], true);
+        assert_eq!(cached[1]["id"], "gemini-4-carbon");
+        assert_eq!(cached[1]["thinkingOptions"].as_array().unwrap().len(), 2);
+        assert_eq!(cached[0]["defaultThinkingOptionId"], "high");
+
+        // A partial `config_option_update` with only `thought_level` refreshes cached
+        // thinking options and emits `Event::ProviderModels`.
+        agent.update(&json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                {"id":"thought_level","category":"thought_level","currentValue":"xhigh","options":[
+                    {"value":"low","name":"Low"},
+                    {"value":"high","name":"High"},
+                    {"value":"xhigh","name":"Extra"}
+                ]}
+            ]
+        }));
+        assert_eq!(*provider_model_events.borrow(), 2);
+        let cached = models(&agent.start.settings);
+        assert_eq!(cached[0]["thinkingOptions"].as_array().unwrap().len(), 3);
+        assert_eq!(cached[0]["thinkingOptions"][2]["id"], "xhigh");
+        assert_eq!(cached[0]["defaultThinkingOptionId"], "high");
+
+        // A `mode`-only update does not touch cached models or emit `Event::ProviderModels`.
+        agent.update(&json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                {"id":"mode","category":"mode","currentValue":"plan","options":[
+                    {"value":"default","name":"Default"},
+                    {"value":"plan","name":"Plan"}
+                ]}
+            ]
+        }));
+        assert_eq!(*provider_model_events.borrow(), 2);
     }
 
     #[test]

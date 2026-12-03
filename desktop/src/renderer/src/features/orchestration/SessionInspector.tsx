@@ -1,0 +1,753 @@
+// Workspace & session "Summary" (摘要) floating inspector card:
+// - Floats in the top-right corner of the conversation pane without touching
+//   or opening the right-hand Explorer workspace.
+// - Pinned mode (wide conversation pane): conversation content smoothly yields
+//   right-side room so the card never covers messages; ignores outside clicks
+//   and Escape, closing only via the header trigger button.
+// - Overlay mode (narrow conversation pane): floats above content with stronger
+//   elevation and dismisses on outside pointer-down (still ignoring Escape).
+// Split into a lightweight trigger (subscribing only to primitive badge/open
+// state) and a lazily mounted card body so header updates stay cheap.
+
+import {
+  ArrowRightLeft,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Copy,
+  CornerDownRight,
+  CornerUpLeft,
+  FileDiff,
+  Folder,
+  GitBranch,
+  GitFork,
+  GitPullRequest,
+  Globe,
+  Laptop,
+  MessageSquareDashed,
+  Play,
+  ShieldCheck,
+  Square,
+  Terminal,
+  XCircle,
+} from 'lucide-react'
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { t, tf, useZh } from '@/i18n'
+import { parsePullRequestUrl } from '@aries/core/github'
+import { type Agent, isRunning, providerTrailOf, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import { conversationTitle } from '@aries/core/sidebar'
+import { cn } from '@/lib/utils'
+import { client, failed, notify, openAgent, useApp } from '@/store/app'
+import { showExplorerTab } from '@/store/layout'
+import { type PreferredEditor, updateSettings, useSettings } from '@/store/settings'
+import { useHosts } from '../hosts/store'
+import { Mark } from '../composer/marks'
+import { openPullRequestInApp } from '../github/store'
+import { totals } from '../review/diff'
+import { checkTone, prIsOpen, prTone, scriptsOf } from '../review/git'
+import { openDialog, refreshGit, runGit, useReview } from '../review/store'
+import { Spark } from '../shell/StatusMark'
+import { openInBrowser } from '../timeline/store'
+import { useElapsed, workerActivitySummary } from './activity'
+import { ProviderStack } from './ProviderStack'
+import { ReviewWithButton } from './ReviewWithMenu'
+import { applyWorkerChanges, openDelegateDialog, openHandoffDialog, openSideChatDialog, openWorkerView } from './store'
+import { type SummaryDisplayMode } from './summaryLayout'
+
+const EDITOR_LABELS: Record<PreferredEditor, string> = {
+  cursor: 'Cursor',
+  vscode: 'VS Code',
+  zed: 'Zed',
+}
+
+// Module-level cache so detectedEditors IPC runs at most once per renderer session.
+let editorsCache: PreferredEditor[] | null = null
+let editorsPromise: Promise<PreferredEditor[]> | null = null
+function loadDetectedEditors(): Promise<PreferredEditor[]> {
+  if (editorsCache) return Promise.resolve(editorsCache)
+  if (!editorsPromise) {
+    editorsPromise = (window.aries?.detectedEditors?.() ?? Promise.resolve([]))
+      .then((found) => {
+        editorsCache = found.length ? found : ['cursor', 'vscode', 'zed']
+        return editorsCache
+      })
+      .catch(() => ['cursor', 'vscode', 'zed'])
+  }
+  return editorsPromise
+}
+
+function useHostLabel(): string {
+  const conn = useApp((s) => s.conn)
+  const hosts = useHosts((s) => s.state)
+  const named = hosts ? [...hosts.spaces, ...hosts.hosts].find((h) => h.current && h.id !== null) : undefined
+  return named?.name || (conn.status === 'open' && conn.hostname ? conn.hostname : t('This Mac'))
+}
+
+/** Framed list glyph matching the minimalist top-right inspector trigger. */
+function InspectorGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <rect x="2.5" y="2.5" width="13" height="13" rx="3" />
+      <path d="M5.75 6.5h6.5M5.75 9h6.5M5.75 11.5h4.25" />
+    </svg>
+  )
+}
+
+function runScript(workspaceId: string, name: string, start: boolean) {
+  client
+    .request(start ? 'workspace.script.start.request' : 'workspace.script.stop.request', {
+      workspaceId,
+      scriptName: name,
+    })
+    .catch(failed(start ? tf('Could not start {}', name) : tf('Could not stop {}', name)))
+}
+
+/** One supervised child worker row inside the Summary card's Session relationships block. */
+function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string; worker: Agent; onOpen?: () => void }) {
+  const running = isRunning(w)
+  const waiting = w.pending.length > 0
+  const failedRun = w.status === 'error'
+  const activeRun = running && !waiting
+  const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
+  // Primitive string selector: only re-renders when the 1-line activity summary actually changes.
+  const activity = useApp((s) => (activeRun || waiting ? workerActivitySummary(w, s.timelines[w.id]?.items) : ''))
+  const lineage = w.lineage
+  const diff = lineage?.diffStat
+  const isWt = lineage?.isolation === 'worktree'
+  const isRo = lineage?.isolation === 'shared-readonly' || lineage?.role === 'reviewer' || lineage?.role === 'side'
+  const canApply =
+    isWt &&
+    !running &&
+    !lineage?.appliedAt &&
+    !lineage?.worktreeRemoved &&
+    ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
+  const statusWord = waiting
+    ? t('Waiting approval')
+    : activeRun
+      ? elapsed
+        ? `${t('Working')} · ${elapsed}`
+        : t('Working')
+      : failedRun
+        ? t('Failed')
+        : lineage?.appliedAt
+          ? t('Applied')
+          : t('Completed')
+
+  return (
+    <div className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70">
+      <button
+        type="button"
+        onClick={() => {
+          openWorkerView(parentId, w.id)
+          onOpen?.()
+        }}
+        className="flex min-w-0 flex-1 items-start gap-2 text-left"
+      >
+        <span className="relative mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+          {activeRun ? (
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden>
+              <path
+                d="M 4 2 V 9 Q 4 12 7 12 H 14"
+                stroke="color-mix(in srgb, var(--primary) 32%, transparent)"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 4 2 V 9 Q 4 12 7 12 H 14"
+                stroke="var(--primary)"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                className="tree-flow-stroke"
+              />
+            </svg>
+          ) : (
+            <>
+              <CornerDownRight className={cn('size-3.5', waiting && 'text-(--dot-warning)')} />
+              <span
+                className={cn(
+                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px] ring-popover',
+                  waiting ? 'bg-(--dot-warning)' : failedRun ? 'bg-(--danger)' : 'bg-(--dot-success)',
+                )}
+              />
+            </>
+          )}
+        </span>
+        <span className="mt-0.5 shrink-0">
+          <Mark provider={w.provider} size={13} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className={cn('truncate text-[13px] font-medium', activeRun ? 'shimmer-text' : 'text-foreground')}>
+            {lineage?.label || conversationTitle(w)}
+          </span>
+          {activity && <span className="truncate text-[11px] text-muted-foreground">{activity}</span>}
+        </span>
+        <span className="mt-0.5 flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+          {activeRun && <Spark size={11} />}
+          {!activeRun && isWt && <GitBranch className="size-3 opacity-75" />}
+          {!activeRun && isRo && <ShieldCheck className="size-3 text-primary/75" />}
+          <span
+            className={cn(
+              'tabular-nums',
+              activeRun && 'font-medium text-primary',
+              waiting && 'font-medium text-(--warn)',
+              failedRun && 'text-(--danger)',
+            )}
+          >
+            {statusWord}
+          </span>
+        </span>
+      </button>
+      {canApply && (
+        <button
+          type="button"
+          onClick={() => void applyWorkerChanges(w, false)}
+          className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+        >
+          {t('Apply')}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function SessionInspectorBody({
+  workspace,
+  agent,
+  onOverlayNavigate,
+}: {
+  workspace: Workspace
+  agent?: Agent
+  /** Called on navigation/dialog actions when rendered as a temporary narrow overlay. */
+  onOverlayNavigate?: () => void
+}) {
+  const [editors, setEditors] = useState<PreferredEditor[]>(() => editorsCache ?? ['cursor', 'vscode', 'zed'])
+  const preferredEditor = useSettings((s) => s.preferredEditor)
+  const agents = useApp((s) => s.agents)
+  const providers = useApp((s) => s.providers)
+  const host = useHostLabel()
+  const cwd = workspace.directory || agent?.cwd || ''
+
+  const status = useReview((s) => (cwd ? s.status[cwd] : undefined))
+  const changes = useReview((s) => (cwd ? s.changes[cwd] : undefined))
+  const pr = useReview((s) => (cwd ? s.prs[cwd] : undefined))
+  const busy = useReview((s) => (cwd ? s.busy[cwd] : undefined))
+
+  const workers = useMemo(() => (agent ? supervisedWorkersOf(agents, agent.id) : []), [agents, agent])
+  const parentAgent = agent?.lineage?.parentAgentId ? agents[agent.lineage.parentAgentId] : undefined
+  const trail = useMemo(() => (agent ? providerTrailOf(agent) : []), [agent])
+  const scripts = scriptsOf(workspace)
+
+  useEffect(() => {
+    let alive = true
+    void loadDetectedEditors().then((found) => {
+      if (alive && found.length) setEditors(found)
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (cwd) refreshGit(cwd)
+  }, [cwd])
+
+  const activeEditor: PreferredEditor = editors.includes(preferredEditor) ? preferredEditor : (editors[0] ?? 'cursor')
+  const openEditor = async (editor: PreferredEditor | 'finder') => {
+    if (!cwd) return
+    if (editor !== 'finder') updateSettings({ preferredEditor: editor })
+    if (window.aries?.openInEditor) {
+      const ok = await window.aries.openInEditor(cwd, editor)
+      if (!ok) {
+        notify(
+          editor === 'finder' ? t('Could not open folder') : tf('Could not open in {}', EDITOR_LABELS[editor]),
+          'error',
+        )
+      }
+    } else if (editor === 'finder') {
+      await window.aries?.revealPath(cwd)
+    }
+  }
+
+  const copyPath = () => {
+    if (!cwd) return
+    void navigator.clipboard.writeText(cwd)
+    notify(t('Path copied'))
+  }
+
+  const diffTotals = changes?.files.length
+    ? totals(changes.files)
+    : { additions: workspace.additions ?? 0, deletions: workspace.deletions ?? 0 }
+  const hasDiff = diffTotals.additions > 0 || diffTotals.deletions > 0 || status?.dirty
+  const branch = status?.branch || workspace.branch
+
+  const prCheckTone = useMemo(() => {
+    if (!pr?.checks.length) return null
+    const tones = pr.checks.map((c) => checkTone(c.status))
+    if (tones.includes('fail')) return 'fail'
+    if (tones.includes('pending')) return 'pending'
+    return 'pass'
+  }, [pr])
+
+  const openPr = () => {
+    if (!pr?.url) return
+    const parsed = parsePullRequestUrl(pr.url)
+    if (parsed) openPullRequestInApp(parsed)
+    else void window.aries?.openExternal(pr.url)
+    onOverlayNavigate?.()
+  }
+
+  const providerLabel = (id: string) => providers.find((p) => p.id === id)?.label ?? id
+  const showGitSection = !!cwd && status?.isGit !== false
+
+  return (
+    <>
+      {/* 1. Environment, Editor & Configured Project Scripts */}
+      <div
+        className={cn('flex flex-col gap-0.5 px-2.5 py-2', (showGitSection || agent) && 'border-b border-border/70')}
+      >
+        <div className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13px] text-foreground">
+          <Laptop className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate font-medium">{host}</span>
+          {cwd && (
+            <button
+              type="button"
+              title={t('Open in Finder')}
+              aria-label={t('Open in Finder')}
+              onClick={() => void openEditor('finder')}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Folder className="size-4" />
+            </button>
+          )}
+        </div>
+
+        {cwd && (
+          <div className="flex h-8 items-center rounded-lg hover:bg-accent/60">
+            <button
+              type="button"
+              onClick={() => void openEditor(activeEditor)}
+              className="flex h-full min-w-0 flex-1 items-center gap-2.5 px-2 text-left text-[13px] text-foreground"
+            >
+              <Terminal className="size-4 shrink-0 text-muted-foreground" />
+              <span className="truncate">{tf('Open in {}', EDITOR_LABELS[activeEditor])}</span>
+            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t('Choose editor')}
+                  className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
+                >
+                  <ChevronDown className="size-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-44" data-summary-portal="true">
+                {(['cursor', 'vscode', 'zed'] as PreferredEditor[]).map((ed) => (
+                  <DropdownMenuItem key={ed} onSelect={() => void openEditor(ed)}>
+                    <span className="flex-1">{tf('Open in {}', EDITOR_LABELS[ed])}</span>
+                    {ed === activeEditor && <Check className="size-3.5 text-primary" />}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => void openEditor('finder')}>
+                  <Folder className="size-3.5" />
+                  {t('Open in Finder')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={copyPath}>
+                  <Copy className="size-3.5" />
+                  {t('Copy folder path')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+
+        {scripts.map((s) => (
+          <div key={s.name} className="flex h-8 items-center gap-1 rounded-lg px-2 hover:bg-accent/60">
+            <button
+              type="button"
+              onClick={() => runScript(workspace.id, s.name, !s.running)}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-[13px] text-foreground"
+            >
+              {s.running ? (
+                <Square className="size-3.5 shrink-0 text-success" />
+              ) : (
+                <Play className="size-3.5 shrink-0 text-muted-foreground" />
+              )}
+              <span className="min-w-0 flex-1 truncate">{s.name}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {s.running ? t('Running') : t('Stopped')}
+              </span>
+            </button>
+            {s.running && s.url && (
+              <button
+                type="button"
+                title={tf('Open {}', s.url)}
+                onClick={() => openInBrowser(s.url as string)}
+                className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
+              >
+                <Globe className="size-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* 2. Git Branch, PR & Changes */}
+      {showGitSection && (
+        <div className={cn('flex flex-col gap-1 px-2.5 py-2', agent && 'border-b border-border/70')}>
+          {branch && (
+            <button
+              type="button"
+              onClick={() => {
+                openDialog({ kind: 'branch', cwd })
+                onOverlayNavigate?.()
+              }}
+              className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-left text-[13px] text-foreground hover:bg-accent/60"
+            >
+              <GitBranch className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate font-medium">{branch}</span>
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+            </button>
+          )}
+
+          {pr && (
+            <div className="flex flex-col gap-1.5 rounded-lg px-2 py-1.5 hover:bg-accent/40">
+              <button type="button" onClick={openPr} className="flex items-start gap-2.5 text-left">
+                <GitPullRequest
+                  className={cn(
+                    'mt-0.5 size-4 shrink-0',
+                    prTone(pr) === 'open'
+                      ? 'text-success'
+                      : prTone(pr) === 'merged'
+                        ? 'text-primary'
+                        : 'text-muted-foreground',
+                  )}
+                />
+                <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[18px] text-foreground">
+                  {pr.title}
+                </span>
+              </button>
+              <div className="flex items-center gap-2 pl-[26px]">
+                {pr.number && <span className="text-[12px] text-muted-foreground">#{pr.number}</span>}
+                {prCheckTone === 'pass' && <CheckCircle2 className="size-3.5 text-success" />}
+                {prCheckTone === 'pending' && <Clock className="size-3.5 text-(--warn)" />}
+                {prCheckTone === 'fail' && <XCircle className="size-3.5 text-(--danger)" />}
+                <span className="flex-1" />
+                {prIsOpen(pr) ? (
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => void runGit(cwd, { kind: 'merge-pr', method: 'squash' })}
+                    className="rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                  >
+                    {t('Merge')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={openPr}
+                    className="rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
+                  >
+                    {t('Open')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex h-8 items-center gap-1 rounded-lg px-2 hover:bg-accent/60">
+            <button
+              type="button"
+              onClick={() => {
+                showExplorerTab('changes')
+                onOverlayNavigate?.()
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-[13px]"
+            >
+              <FileDiff className="size-4 shrink-0 text-muted-foreground" />
+              <span className="shrink-0 text-foreground">{t('Changes')}</span>
+              {status?.baseRef && (
+                <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">
+                  {tf('vs {}', status.baseRef)}
+                </span>
+              )}
+              {!status?.baseRef && <span className="flex-1" />}
+              {hasDiff ? (
+                <span className="shrink-0 font-mono text-[12px] tabular-nums">
+                  <span className="text-success">+{diffTotals.additions.toLocaleString()}</span>
+                  <span className="ml-1.5 text-destructive">−{diffTotals.deletions.toLocaleString()}</span>
+                </span>
+              ) : (
+                <span className="shrink-0 text-[12px] text-muted-foreground">0</span>
+              )}
+            </button>
+            {hasDiff && (
+              <ReviewWithButton workspace={workspace} agent={agent} compact inSummary onStarted={onOverlayNavigate} />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. Session Relationships (Upstream, Handoff trail & Supervised Workers) */}
+      {agent && (
+        <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11.5px] font-medium text-muted-foreground">{t('Session relationships')}</span>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                title={t('Handoff to another model…')}
+                aria-label={t('Handoff to another model…')}
+                onClick={() => {
+                  openHandoffDialog(agent)
+                  onOverlayNavigate?.()
+                }}
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <ArrowRightLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                title={t('Delegate subtask (/delegate)')}
+                aria-label={t('Delegate subtask (/delegate)')}
+                onClick={() => {
+                  openDelegateDialog(agent)
+                  onOverlayNavigate?.()
+                }}
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <GitFork className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                title={t('Side chat (/btw)')}
+                aria-label={t('Side chat (/btw)')}
+                onClick={() => {
+                  openSideChatDialog(agent)
+                  onOverlayNavigate?.()
+                }}
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <MessageSquareDashed className="size-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Upstream parent conversation (Clean Handoff or Fork) */}
+          {parentAgent && !parentAgent.archived && (
+            <button
+              type="button"
+              onClick={() => {
+                openAgent(parentAgent.id)
+                onOverlayNavigate?.()
+              }}
+              className="-mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-accent/70"
+            >
+              <CornerUpLeft className="size-3.5 shrink-0 text-muted-foreground" />
+              <Mark provider={parentAgent.provider} size={14} />
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                {conversationTitle(parentAgent)}
+              </span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{t('From conversation')}</span>
+            </button>
+          )}
+
+          {/* In-place handoff model trail */}
+          {trail.length > 1 && (
+            <div className="flex items-center gap-2 rounded-lg bg-muted/45 px-2 py-1.5 text-[12px]">
+              <ProviderStack agent={agent} size={13} ringClass="ring-muted" />
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                {trail.map((x) => providerLabel(x.provider)).join(' → ')}
+              </span>
+            </div>
+          )}
+
+          {/* Supervised orchestration child workers */}
+          {workers.length > 0 && (
+            <div className="-mx-1.5 flex flex-col gap-0.5" data-testid="inspector-workers">
+              {workers.map((w) => (
+                <InspectorWorkerRow key={w.id} parentId={agent.id} worker={w} onOpen={onOverlayNavigate} />
+              ))}
+            </div>
+          )}
+
+          {/* Empty relationships hint: quick actions */}
+          {!parentAgent && trail.length <= 1 && workers.length === 0 && (
+            <div className="flex items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  openHandoffDialog(agent)
+                  onOverlayNavigate?.()
+                }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
+              >
+                <ArrowRightLeft className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{t('Handoff to another model…')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openDelegateDialog(agent)
+                  onOverlayNavigate?.()
+                }}
+                className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
+              >
+                <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{t('Delegate subtask…')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** Lightweight header button toggling the floating Summary card. */
+export function SessionInspectorTrigger({
+  agent,
+  open,
+  onToggle,
+  triggerRef,
+}: {
+  agent?: Agent
+  open: boolean
+  onToggle: () => void
+  triggerRef?: RefObject<HTMLButtonElement | null>
+}) {
+  useZh()
+  const agentId = agent?.id
+
+  // Primitive badge selector: trigger only re-renders if its badge tone actually flips.
+  const badge = useApp((s): 'warn' | 'run' | 'ready' | null => {
+    if (!agentId) return null
+    let hasRun = false
+    let hasReady = false
+    for (const a of Object.values(s.agents)) {
+      if (a.archived || a.lineage?.role === 'handoff') continue
+      if (a.parentId !== agentId && a.lineage?.parentAgentId !== agentId) continue
+      if (a.pending.length > 0) return 'warn'
+      if (isRunning(a)) hasRun = true
+      else if (
+        a.lineage?.isolation === 'worktree' &&
+        !a.lineage.appliedAt &&
+        !a.lineage.worktreeRemoved &&
+        ((a.lineage.diffStat?.files.length ?? 0) > 0 || (a.lineage.diffStat?.additions ?? 0) > 0)
+      ) {
+        hasReady = true
+      }
+    }
+    return hasRun ? 'run' : hasReady ? 'ready' : null
+  })
+
+  return (
+    <button
+      ref={triggerRef}
+      type="button"
+      aria-label={t('Summary')}
+      title={t('Summary')}
+      aria-pressed={open}
+      data-testid="session-inspector-trigger"
+      onClick={onToggle}
+      className={cn(
+        'no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+        open && 'bg-accent text-foreground',
+      )}
+    >
+      <InspectorGlyph className="size-[17px]" />
+      {badge && (
+        <span
+          className={cn(
+            'pointer-events-none absolute top-1 right-1 size-1.5 rounded-full ring-2 ring-background',
+            badge === 'warn'
+              ? 'bg-(--dot-warning)'
+              : badge === 'run'
+                ? 'animate-pulse bg-primary'
+                : 'bg-(--dot-success)',
+          )}
+        />
+      )}
+    </button>
+  )
+}
+
+/**
+ * Floating Summary card anchored inside the conversation pane's top-right corner.
+ * - `pinned`: stays open beside yielding conversation content; only closes via the trigger (or auto-hide on narrow).
+ * - `overlay`: floats above narrow content with elevated shadow; dismisses on outside click (never on Escape).
+ */
+export function SessionInspectorCard({
+  workspace,
+  agent,
+  mode,
+  triggerRef,
+  onDismissOutside,
+}: {
+  workspace: Workspace
+  agent?: Agent
+  mode: SummaryDisplayMode
+  triggerRef?: RefObject<HTMLButtonElement | null>
+  onDismissOutside: () => void
+}) {
+  useZh()
+  const cardRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (mode !== 'overlay') return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target
+      if (!(target instanceof Node)) return
+      if (cardRef.current?.contains(target)) return
+      if (triggerRef?.current?.contains(target)) return
+      const el = target instanceof Element ? target : target.parentElement
+      // Keep open while interacting with Summary-owned portals (editor menu, review popover)
+      // or dragging pane split handles to give the card room to promote into pinned mode.
+      if (el?.closest('[data-summary-portal="true"], [data-slot="resizable-handle"], [role="separator"]')) return
+      onDismissOutside()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [mode, triggerRef, onDismissOutside])
+
+  if (mode === 'hidden') return null
+
+  return (
+    <aside
+      ref={cardRef}
+      aria-label={t('Summary')}
+      data-testid="session-inspector"
+      data-summary-mode={mode}
+      className={cn(
+        'scroll-thin absolute top-2 right-3 z-30 max-h-[min(calc(100%-1rem),560px)] w-[324px] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl bg-popover p-0 text-popover-foreground animate-in fade-in-0 zoom-in-[0.98] duration-150',
+        mode === 'pinned'
+          ? 'border border-border/80 shadow-sm'
+          : 'border border-border shadow-xl ring-1 ring-black/[0.04] dark:ring-white/[0.06]',
+      )}
+    >
+      <SessionInspectorBody
+        workspace={workspace}
+        agent={agent}
+        onOverlayNavigate={mode === 'overlay' ? onDismissOutside : undefined}
+      />
+    </aside>
+  )
+}

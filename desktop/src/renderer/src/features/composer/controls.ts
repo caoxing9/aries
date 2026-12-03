@@ -9,7 +9,7 @@ import { create } from 'zustand'
 import { t } from '@/i18n'
 import { type Agent, type Feature, featuresOf, type Opt, type Provider } from '@aries/core/model'
 import { client, type NewAgentChoice, notify, upsertAgent, useApp } from '@/store/app'
-import { updateSettings, useSettings } from '@/store/settings'
+import { type DefaultPermission, updateSettings, useSettings } from '@/store/settings'
 import type { LocalModel } from '../../../../shared/models'
 import { onThisMac } from './attach'
 
@@ -188,9 +188,15 @@ export function liveTarget(
     setProvider: () => {},
     setModel: (model) => {
       if (refused(provider, model)) return
+      const changed = agent.model && agent.model !== model
       patchAgent(agent.id, { model })
       client
         .request('set_agent_model_request', { agentId: agent.id, modelId: model })
+        .then(() => {
+          if (changed && (agent.contextUsed ?? 0) > 20_000) {
+            notify(t('Model changed · prompt cache may reset on the next turn'))
+          }
+        })
         .catch(failed('Could not change the model'))
     },
     setThinking: (id) => {
@@ -218,6 +224,35 @@ export function liveTarget(
 // ---------------------------------------------------------------------------
 // A new agent's choice
 
+/** Maps a cross-provider default permission preference to `provider`'s closest native mode id. */
+export function resolveDefaultMode(
+  provider: Provider | undefined,
+  pref: DefaultPermission = 'default',
+): string | undefined {
+  if (!provider) return undefined
+  const fallback = provider.defaultMode ?? provider.modes[0]?.id
+  if (pref === 'default' || !provider.modes.length) return fallback
+  const has = (id: string) => provider.modes.some((m) => m.id === id)
+  const pick = (candidates: string[]) => candidates.find(has)
+  switch (pref) {
+    case 'ask':
+      return pick(['default', 'read-only']) ?? fallback
+    case 'edits':
+      return pick(['acceptEdits', 'autoEdit', 'auto']) ?? fallback
+    case 'plan':
+      return pick(['plan', 'read-only']) ?? fallback
+    case 'auto':
+      // Codex names its classifier-reviewed mode `auto-review` (while `auto` is Default Permissions).
+      return pick(['auto-review', 'auto', 'autoEdit']) ?? fallback
+    case 'full':
+      return (
+        pick(['bypassPermissions', 'full-access', 'yolo']) ??
+        provider.modes.find((m) => fullAccess(m.id))?.id ??
+        fallback
+      )
+  }
+}
+
 /** A provider's defaults: its default model (one allowed), that model's level, its default mode. */
 export function choiceFor(provider: Provider | undefined): NewAgentChoice {
   if (!provider) return { provider: '' }
@@ -228,7 +263,7 @@ export function choiceFor(provider: Provider | undefined): NewAgentChoice {
     provider: provider.id,
     model: model?.id,
     thinkingId: model?.defaultThinking ?? model?.thinking[0]?.id,
-    modeId: provider.defaultMode ?? provider.modes[0]?.id,
+    modeId: resolveDefaultMode(provider, useSettings.getState().defaultPermission),
   }
 }
 

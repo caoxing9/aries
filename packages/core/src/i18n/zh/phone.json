@@ -18,5 +18,11 @@
   "Use suggestion": "使用建议",
   "Photo you may want to send": "你可能要发送的照片",
   "Add the photo just taken": "添加刚拍的照片",
-  "Could not read the photo": "无法读取这张照片"
+  "Could not read the photo": "无法读取这张照片",
+  "Hide sidebar": "隐藏侧栏",
+  "Show conversations": "显示对话列表",
+  "Select a conversation": "选择一个对话",
+  "Show the conversations to open one, or start a new one.": "打开对话列表选一个，或开始新对话。",
+  "Pick one in the list, or start a new one.": "从左侧列表中选一个，或开始新对话。",
+  "Resize sidebar": "调整侧栏宽度"
 }

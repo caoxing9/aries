@@ -1,5 +1,7 @@
 // The app: the pairing screen until a computer is paired, then the tabs
-// with the conversation and what it opens pushed over them.
+// with the conversation and what it opens pushed over them; on a wide
+// window (an iPad, an unfolded iPhone Duo) the conversations in a sidebar
+// beside them (features/layout/Shell).
 
 import 'react-native-get-random-values'
 import '../../global.css'
@@ -11,6 +13,9 @@ import { useEffect } from 'react'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { NoticeView } from '@/components/NoticeView'
+import { Shell } from '@/features/layout/Shell'
+import { SidebarButton } from '@/features/layout/SidebarButton'
+import { LayoutProvider, useLayout } from '@/lib/useLayout'
 import { startApp } from '@/lib/app'
 import { loadSettings, onPushPrefs, pushPrefs } from '@/features/settings/store'
 import { loadHosts, useHosts } from '@/lib/hosts'
@@ -56,46 +61,69 @@ export default function RootLayout() {
     })
   }, [])
   const theme = useNavigationTheme()
-  const c = useColors()
   if (!ready) return null
-  // A sheet from the bottom has no title: the grabber, then what it offers.
-  const sheet = { presentation: 'formSheet', headerShown: false, sheetGrabberVisible: true } as const
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <KeyboardProvider>
-        <ThemeProvider value={theme}>
-          <Stack
-            screenOptions={({ route }) => {
-              const bg = GROUPED.has(route.name) ? c.grouped : c.background
-              return {
-                headerBackButtonDisplayMode: 'minimal',
-                headerShadowVisible: false,
-                headerTintColor: c.primary,
-                headerTitleStyle: { color: c.foreground, fontSize: 17, fontWeight: '600' },
-                headerStyle: { backgroundColor: bg },
-                contentStyle: { backgroundColor: bg },
-                // The status bar is each screen's on iOS (view-controller based): dark text on the light theme.
-                statusBarStyle: theme.dark ? 'light' : 'dark',
-              }
-            }}
-          >
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="connect" options={{ headerShown: false, animation: 'fade' }} />
-            <Stack.Screen name="chat/[agentId]" options={{ title: '' }} />
-            <Stack.Screen name="pair" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
-            <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
-            <Stack.Screen name="tool" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
-            <Stack.Screen name="agent-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
-            <Stack.Screen name="new-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
-            <Stack.Screen name="hosts" options={{ ...sheet, sheetAllowedDetents: 'fitToContents' }} />
-            <Stack.Screen name="feedback" options={sheet} />
-            <Stack.Screen name="background" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
-          </Stack>
-        </ThemeProvider>
-        <NoticeView />
-        {/* The app's look, not the device's: a light theme on a phone in dark mode wants dark text up there. */}
-        <StatusBar style={theme.dark ? 'light' : 'dark'} />
-      </KeyboardProvider>
+      <LayoutProvider>
+        <KeyboardProvider>
+          <ThemeProvider value={theme}>
+            <Shell>
+              <Screens />
+            </Shell>
+          </ThemeProvider>
+          <NoticeView />
+          {/* The app's look, not the device's: a light theme on a phone in dark mode wants dark text up there. */}
+          <StatusBar style={theme.dark ? 'light' : 'dark'} />
+        </KeyboardProvider>
+      </LayoutProvider>
     </GestureHandlerRootView>
+  )
+}
+
+function Screens() {
+  const theme = useNavigationTheme()
+  const c = useColors()
+  const { mode } = useLayout()
+  // A sheet from the bottom has no title: the grabber, then what it offers.
+  const sheet = { presentation: 'formSheet', headerShown: false, sheetGrabberVisible: true } as const
+  // Beside the sidebar a conversation takes the last one's place at once, as a split view's detail does: no
+  // Back (the sidebar is the way to the others), the sidebar's button where it was.
+  const beside =
+    mode === 'phone'
+      ? {}
+      : ({
+          animation: 'none',
+          headerBackVisible: false,
+          gestureEnabled: false,
+          headerLeft: () => <SidebarButton />,
+        } as const)
+  return (
+    <Stack
+      screenOptions={({ route }) => {
+        const bg = GROUPED.has(route.name) ? c.grouped : c.background
+        return {
+          headerBackButtonDisplayMode: 'minimal',
+          headerShadowVisible: false,
+          headerTintColor: c.primary,
+          headerTitleStyle: { color: c.foreground, fontSize: 17, fontWeight: '600' },
+          headerStyle: { backgroundColor: bg },
+          contentStyle: { backgroundColor: bg },
+          // The status bar is each screen's on iOS (view-controller based): dark text on the light theme.
+          statusBarStyle: theme.dark ? 'light' : 'dark',
+        }
+      }}
+    >
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="connect" options={{ headerShown: false, animation: 'fade' }} />
+      <Stack.Screen name="chat/[agentId]" options={{ title: '', ...beside }} />
+      <Stack.Screen name="pair" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
+      <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
+      <Stack.Screen name="tool" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
+      <Stack.Screen name="agent-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
+      <Stack.Screen name="new-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
+      <Stack.Screen name="hosts" options={{ ...sheet, sheetAllowedDetents: 'fitToContents' }} />
+      <Stack.Screen name="feedback" options={sheet} />
+      <Stack.Screen name="background" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
+    </Stack>
   )
 }

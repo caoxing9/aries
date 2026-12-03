@@ -20,6 +20,13 @@ import { CONVERSATION, isImageName, type Part, prependPartsSpec, segments, setTe
 import { edit, stateOf, viewOf } from './editor'
 import { OPEN_MODE_MENU, OPEN_MODEL_PICKER } from './ModelPicker'
 import { type Native, terminalLine } from '@aries/core/slash'
+import {
+  openDelegateDialog,
+  openHandoffDialog,
+  openReviewDialog,
+  openSideChatDialog,
+  spawnSideChat,
+} from '../orchestration'
 import { openMcp } from './Mcp'
 
 // ---------------------------------------------------------------------------
@@ -95,6 +102,35 @@ export async function runNative(
     case 'mcp':
       if (!cwd) notify(t('Open a workspace to see its MCP servers'))
       else openMcp(cwd, agent?.provider ?? draft?.provider)
+      return
+    case 'btw':
+      if (!agent) {
+        notify(t('Start a conversation first to open a side chat'))
+        return
+      }
+      if (n.prompt) void spawnSideChat(agent, n.prompt)
+      else openSideChatDialog(agent, '')
+      return
+    case 'handoff':
+      if (!agent) {
+        notify(t('Start a conversation first to hand off'))
+        return
+      }
+      openHandoffDialog(agent)
+      return
+    case 'delegate':
+      if (!agent) {
+        notify(t('Start a conversation first to delegate a subtask'))
+        return
+      }
+      openDelegateDialog(agent, n.prompt ?? '')
+      return
+    case 'review-with':
+      if (!agent) {
+        notify(t('Start a conversation first to review changes'))
+        return
+      }
+      openReviewDialog(agent, n.prompt ?? '')
       return
     case 'terminal': {
       const workspace = agent?.workspaceId ? useApp.getState().workspaces[agent.workspaceId] : undefined

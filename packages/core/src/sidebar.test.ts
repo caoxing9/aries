@@ -67,6 +67,24 @@ describe('rows', () => {
     expect(rowStatus(agent({ requiresAttention: true, attentionReason: 'needs_input' }))).toBe('needs-you')
     expect(mostUrgent(['done', 'running', 'idle'])).toBe('running')
     expect(mostUrgent([])).toBe('idle')
+    // Supervised worker pending input rolls up to parent rowStatus without listing child in sidebar.
+    const p = agent({ id: 'p1', status: 'idle' })
+    const child = agent({
+      id: 'c1',
+      parentId: 'p1',
+      status: 'running',
+      pending: [{ id: 'perm1', kind: 'tool', title: 'Run', description: '', actions: [] }],
+      lineage: { parentAgentId: 'p1', visibility: 'supervised', role: 'worker' },
+    })
+    expect(rowStatus(p, by(p, child))).toBe('needs-you')
+    const promoted = agent({
+      id: 'c2',
+      parentId: 'p1',
+      createdAt: '2026-02-01T00:00:00Z',
+      lineage: { parentAgentId: 'p1', visibility: 'promoted', role: 'worker' },
+    })
+    const entry = workspaceEntry(ws(), by(p, child, promoted))
+    expect(entry.kind === 'conversations' && entry.agents.map((a) => a.id)).toEqual(['c2', 'p1'])
   })
 
   it('names a conversation by its first line, a given name kept', () => {

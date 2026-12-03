@@ -1,4 +1,14 @@
-import { Copy, FileText, GitBranch, MoreHorizontal, Pencil, RotateCw, TextQuote, Undo2 } from 'lucide-react'
+import {
+  ArrowRightLeft,
+  Copy,
+  FileText,
+  GitBranch,
+  MoreHorizontal,
+  Pencil,
+  RotateCw,
+  TextQuote,
+  Undo2,
+} from 'lucide-react'
 import { createContext, type RefObject, useContext, useEffect, useState } from 'react'
 import {
   DropdownMenu,
@@ -17,6 +27,7 @@ import { chosenIn } from '../timeline/Notes'
 import { messageWords, sentAt } from '@aries/core/text'
 import { type RewindMode, rewindModes } from '@aries/core/conversation'
 import { putMessageBack } from '../composer/actions'
+import { openHandoffDialog } from '../orchestration'
 import { editFrom, fork, rewind } from './store'
 
 /** What the rows of a conversation may do: none in a sub-agent's, read-only one. */
@@ -218,6 +229,12 @@ export function ReplyActions({
         <>
           <Action label={t('Fork conversation')} onClick={() => void fork(agent)}>
             <GitBranch />
+          </Action>
+          <Action
+            label={t('Implement in clean conversation…')}
+            onClick={() => openHandoffDialog(agent, undefined, undefined, 'new_conversation', chosen ?? text)}
+          >
+            <ArrowRightLeft />
           </Action>
           <Action
             label={t('Quote in a message')}

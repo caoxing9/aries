@@ -85,31 +85,75 @@ async function walk(
   }
 }
 
-/** Reads what was added to the file since last time, up to its last whole line. */
-async function readNew(path: string, source: Source, state: FileState, oldest: number): Promise<void> {
-  let handle
+// Read this much at a time: a session log can be larger than the longest
+// string Node can make (about 512 MiB).
+const CHUNK = 8 << 20
+// A line longer than this is a tool's output, never a turn's usage: skipped.
+const LONGEST_LINE = 64 << 20
+
+/**
+ * Hands each whole line of the file between `from` and `to` to `line`, a
+ * chunk at a time; the place after the last whole line handed (or
+ * skipped), from which to read next time.
+ */
+export async function readLines(
+  path: string,
+  from: number,
+  to: number,
+  line: (text: string) => void,
+  chunk = CHUNK,
+  longest = LONGEST_LINE,
+): Promise<number> {
+  const handle = await open(path, 'r')
+  let consumed = from
   try {
-    handle = await open(path, 'r')
-  } catch {
-    return
-  }
-  try {
-    const length = state.size - state.consumed
-    if (length <= 0) return
-    const buf = Buffer.alloc(length)
-    const { bytesRead } = await handle.read(buf, 0, length, state.consumed)
-    const end = buf.lastIndexOf(10, bytesRead - 1)
-    if (end < 0) return
-    const text = buf.subarray(0, end + 1).toString('utf8')
-    state.consumed += end + 1
-    for (const line of text.split('\n')) {
-      if (!line) continue
-      const entry = source === 'claude' ? claudeLine(line) : codexLine(state.codex, line)
-      if (entry && entry.at >= oldest) state.entries.push(entry)
+    const buf = Buffer.alloc(chunk)
+    // The start of a line not ended yet, and whether it is one too long to keep.
+    let carry = Buffer.alloc(0)
+    let skipping = false
+    let at = from
+    while (at < to) {
+      const { bytesRead } = await handle.read(buf, 0, Math.min(chunk, to - at), at)
+      if (bytesRead <= 0) break
+      const base = at
+      at += bytesRead
+      const part = buf.subarray(0, bytesRead)
+      let start = 0
+      if (skipping) {
+        const nl = part.indexOf(10)
+        if (nl < 0) continue
+        start = nl + 1
+        skipping = false
+        consumed = base + start
+      }
+      const end = part.lastIndexOf(10)
+      if (end < start) {
+        carry = Buffer.concat([carry, part.subarray(start)])
+        if (carry.length > longest) {
+          carry = Buffer.alloc(0)
+          skipping = true
+        }
+        continue
+      }
+      const text = Buffer.concat([carry, part.subarray(start, end + 1)]).toString('utf8')
+      // Copied: `buf` is read into again.
+      carry = Buffer.from(part.subarray(end + 1))
+      consumed = base + end + 1
+      for (const l of text.split('\n')) if (l && l.length <= longest) line(l)
     }
   } finally {
     await handle.close()
   }
+  return consumed
+}
+
+/** Reads what was added to the file since last time, up to its last whole line. */
+async function readNew(path: string, source: Source, state: FileState, oldest: number): Promise<void> {
+  if (state.size <= state.consumed) return
+  state.consumed = await readLines(path, state.consumed, state.size, (line) => {
+    const entry = source === 'claude' ? claudeLine(line) : codexLine(state.codex, line)
+    if (entry && entry.at >= oldest) state.entries.push(entry)
+  })
 }
 
 let scanning: Promise<void> | null = null
@@ -139,7 +183,15 @@ async function scanLogs(): Promise<void> {
         state = { size: 0, modified: 0, consumed: 0, codex: codexState(), entries: [] }
       state.size = size
       state.modified = modified
-      await readNew(path, source, state, since)
+      // One log that cannot be read leaves the others counted; it is read
+      // from its start next time.
+      try {
+        await readNew(path, source, state, since)
+      } catch (error) {
+        console.warn(`Usage: could not read ${path}:`, error)
+        cache.delete(path)
+        continue
+      }
       cache.set(path, state)
     }
   })()

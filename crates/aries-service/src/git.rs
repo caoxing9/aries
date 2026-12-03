@@ -586,6 +586,302 @@ pub async fn restore(root: &str, folder: &str, branch: &str) -> Result<(), Strin
         .map(drop)
 }
 
+/// The git repository root of `cwd`, or `None` when `cwd` is not inside a git work tree.
+pub async fn repo_root(cwd: &str) -> Option<String> {
+    let out = command(cwd, "git", &["rev-parse", "--show-toplevel"])
+        .await
+        .ok()?;
+    let trimmed = out.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// The current `HEAD` commit SHA in `cwd`, or `None` on an unborn / non-git directory.
+pub async fn head_sha(cwd: &str) -> Option<String> {
+    let out = command(cwd, "git", &["rev-parse", "--verify", "HEAD"])
+        .await
+        .ok()?;
+    let trimmed = out.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Creates a dedicated temporary git worktree for a delegated worker starting
+/// from `base` (or `HEAD` of `source_cwd`). Returns `{ id, path, branch, baseSha, repoRoot }`.
+pub async fn worktree_for_worker(
+    home: &Path,
+    source_cwd: &str,
+    base: Option<&str>,
+    label: &str,
+) -> Result<Value, String> {
+    let root = repo_root(source_cwd)
+        .await
+        .ok_or("Not a git repository: cannot create an isolated worktree")?;
+    let base_ref = match base.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(b) => {
+            if b.starts_with('-') {
+                return Err("Invalid base ref".into());
+            }
+            command(source_cwd, "git", &["rev-parse", "--verify", b]).await?
+        }
+        None => head_sha(source_cwd)
+            .await
+            .ok_or("Repository has no commits yet: cannot create a worktree")?,
+    };
+    let id = crate::state::id();
+    let slug: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(24)
+        .collect();
+    let branch = if slug.is_empty() {
+        format!("aries/worker-{}", &id[..8])
+    } else {
+        format!("aries/worker-{slug}-{}", &id[..6])
+    };
+    let parent = home.join("worktrees");
+    std::fs::create_dir_all(&parent).map_err(|error| error.to_string())?;
+    let target = std::fs::canonicalize(&parent)
+        .map_err(|error| error.to_string())?
+        .join(&id);
+    let result = timeout(
+        Duration::from_secs(5 * 60),
+        Command::new("git")
+            .current_dir(&root)
+            .args(["worktree", "add", "-b", &branch, "--"])
+            .arg(&target)
+            .arg(&base_ref)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| "Creating the worker worktree timed out".to_owned())?
+    .map_err(|error| error.to_string())?;
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).trim().into());
+    }
+    Ok(json!({
+        "id": id,
+        "path": target.display().to_string(),
+        "branch": branch,
+        "baseSha": base_ref,
+        "repoRoot": root,
+    }))
+}
+
+/// Bounded diff summary (`additions`, `deletions`, `files`) of `cwd` relative
+/// to `base` (or `HEAD`), including untracked files.
+pub async fn diff_summary(cwd: &str, base: Option<&str>) -> Option<Value> {
+    if command(cwd, "git", &["rev-parse", "--is-inside-work-tree"])
+        .await
+        .ok()?
+        != "true"
+    {
+        return None;
+    }
+    let target = base.filter(|s| !s.is_empty()).unwrap_or("HEAD");
+    let mut additions: u64 = 0;
+    let mut deletions: u64 = 0;
+    let mut files: Vec<String> = Vec::new();
+    if let Ok(stats) = command(cwd, "git", &["diff", "--no-renames", "--numstat", target, "--"]).await {
+        for row in stats.lines() {
+            let mut fields = row.splitn(3, '\t');
+            let (Some(add), Some(del), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
+                continue;
+            };
+            additions += add.parse::<u64>().unwrap_or(0);
+            deletions += del.parse::<u64>().unwrap_or(0);
+            if files.len() < 100 {
+                files.push(path.to_owned());
+            }
+        }
+    }
+    if let Ok(untracked) = command(cwd, "git", &["ls-files", "--others", "--exclude-standard"]).await {
+        for path in untracked.lines().filter(|l| !l.is_empty()) {
+            if !files.iter().any(|f| f == path) && files.len() < 100 {
+                let full = Path::new(cwd).join(path);
+                if let Ok(meta) = std::fs::symlink_metadata(&full)
+                    && meta.is_file()
+                    && meta.len() < 512_000
+                    && let Ok(text) = tokio::fs::read_to_string(&full).await
+                {
+                    additions += text.lines().count() as u64;
+                }
+                files.push(path.to_owned());
+            }
+        }
+    }
+    Some(json!({
+        "additions": additions,
+        "deletions": deletions,
+        "files": files,
+    }))
+}
+
+/// Compact excerpt of uncommitted changes in `cwd`, bounded to `max_bytes`,
+/// used to orient handoffs and cross-model reviews.
+pub async fn uncommitted_diff_excerpt(cwd: &str, max_bytes: usize) -> Option<String> {
+    if command(cwd, "git", &["rev-parse", "--is-inside-work-tree"])
+        .await
+        .ok()?
+        != "true"
+    {
+        return None;
+    }
+    let status = command(cwd, "git", &["status", "--short"]).await.ok()?;
+    let stat = command(cwd, "git", &["diff", "--stat", "HEAD", "--"])
+        .await
+        .unwrap_or_default();
+    if status.trim().is_empty() && stat.trim().is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    if !status.trim().is_empty() {
+        out.push_str("Status:\n");
+        out.push_str(status.trim());
+        out.push('\n');
+    }
+    if !stat.trim().is_empty() {
+        out.push_str("\nDiff stat:\n");
+        out.push_str(stat.trim());
+        out.push('\n');
+    }
+    if out.len() > max_bytes {
+        out.truncate(out.floor_char_boundary(max_bytes));
+        out.push_str("\n…");
+    }
+    Some(out)
+}
+
+/// Applies all changes made inside a worker worktree (both committed commits
+/// since `base_sha` and uncommitted tracked/untracked files) into `target_cwd`
+/// using `git apply --3way`, keeping `target_cwd` uncommitted so the user stays
+/// in full control of commits.
+pub async fn apply_worker_worktree(
+    target_cwd: &str,
+    worker_cwd: &str,
+    base_sha: &str,
+) -> Result<Value, String> {
+    if !Path::new(worker_cwd).is_dir() {
+        return Err("Worker worktree folder no longer exists".into());
+    }
+    if base_sha.is_empty() || base_sha.starts_with('-') {
+        return Err("Missing worker base commit".into());
+    }
+    // Snapshot any uncommitted edits onto the throwaway worker branch so
+    // `git diff --binary base_sha..HEAD` captures tracked and untracked files alike.
+    let dirty = command(worker_cwd, "git", &["status", "--porcelain"]).await?;
+    if !dirty.trim().is_empty() {
+        command(worker_cwd, "git", &["add", "-A", "--", "."]).await?;
+        command(
+            worker_cwd,
+            "git",
+            &[
+                "-c",
+                "user.name=Aries",
+                "-c",
+                "user.email=aries@local",
+                "commit",
+                "--no-verify",
+                "-m",
+                "Aries worker snapshot",
+            ],
+        )
+        .await?;
+    }
+    let summary = diff_summary(worker_cwd, Some(base_sha))
+        .await
+        .unwrap_or_else(|| json!({"additions":0,"deletions":0,"files":[]}));
+    let range = format!("{base_sha}..HEAD");
+    let patch = capped(
+        worker_cwd,
+        "git",
+        &["diff", "--binary", "--no-ext-diff", "--no-textconv", &range],
+        16 * 1024 * 1024,
+    )
+    .await?
+    .ok_or("Worker diff exceeds 16 MiB limit; inspect and merge its branch manually")?;
+    if patch.trim().is_empty() {
+        return Err("This worker has no changes to apply".into());
+    }
+    let mut child = Command::new("git")
+        .current_dir(target_cwd)
+        .args(["apply", "--3way", "--whitespace=nowarn", "-"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        stdin
+            .write_all(patch.as_bytes())
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    let output = timeout(Duration::from_secs(90), child.wait_with_output())
+        .await
+        .map_err(|_| "Applying worker changes timed out".to_owned())?
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if stderr.is_empty() {
+            "Could not apply worker patch cleanly".into()
+        } else {
+            stderr
+        });
+    }
+    Ok(summary)
+}
+
+/// Safely removes a worker worktree directory. Unless `force` is true, any
+/// uncommitted files are committed onto the worker's branch first so work is
+/// never silently lost.
+pub async fn remove_worker_worktree(
+    root: &str,
+    worker_cwd: &str,
+    force: bool,
+) -> Result<(), String> {
+    if !Path::new(worker_cwd).is_dir() {
+        let _ = command(root, "git", &["worktree", "prune"]).await;
+        return Ok(());
+    }
+    if !force
+        && let Ok(dirty) = command(worker_cwd, "git", &["status", "--porcelain"]).await
+        && !dirty.trim().is_empty()
+    {
+        let _ = command(worker_cwd, "git", &["add", "-A", "--", "."]).await;
+        let _ = command(
+            worker_cwd,
+            "git",
+            &[
+                "-c",
+                "user.name=Aries",
+                "-c",
+                "user.email=aries@local",
+                "commit",
+                "--no-verify",
+                "-m",
+                "Aries backup before cleanup",
+            ],
+        )
+        .await;
+    }
+    command(root, "git", &["worktree", "remove", "--force", worker_cwd]).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

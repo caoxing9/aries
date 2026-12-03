@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, FlatList, Keyboard, Platform, Pressable, Text, View } from 'react-native'
 import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { readingPadding } from '@/lib/layout'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { foldAs, rowKey } from '@aries/core/fold'
 import { type Agent, isRunning } from '@aries/core/model'
@@ -290,6 +291,10 @@ export default function Chat() {
   // iOS: the bar see-through and the conversation under it, as Messages'; the composer floats over its end.
   const headerHeight = useHeaderHeight()
   const [composerHeight, setComposerHeight] = useState(0)
+  // The column's width: wide (an iPad's, beside the sidebar or without it), the conversation keeps a
+  // reading width in its middle.
+  const [columnWidth, setColumnWidth] = useState(0)
+  const side = readingPadding(columnWidth, 16)
   // The list lifts with the keyboard as the composer does (by the keyboard's height less the home indicator's
   // room, the sticky view's offset): the last messages stay above the composer, not under it and the keys.
   const renderScroll = useCallback(
@@ -340,7 +345,7 @@ export default function Chat() {
     setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
 
   return (
-    <View className="flex-1 bg-background">
+    <View className="flex-1 bg-background" onLayout={(e) => setColumnWidth(e.nativeEvent.layout.width)}>
       <Stack.Screen
         options={{
           // iOS: see-through, the conversation under the title and the buttons, softened by the edge's blur below
@@ -409,9 +414,12 @@ export default function Chat() {
           keyExtractor={rowKey}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
-          contentContainerClassName="px-4"
           // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
-          contentContainerStyle={{ paddingTop: composerHeight + 12, paddingBottom: (IOS ? headerHeight : 0) + 16 }}
+          contentContainerStyle={{
+            paddingTop: composerHeight + 12,
+            paddingBottom: (IOS ? headerHeight : 0) + 16,
+            paddingHorizontal: side,
+          }}
           onEndReached={() => void session()?.loadOlder(agentId)}
           onEndReachedThreshold={0.6}
           ListFooterComponent={
@@ -442,11 +450,13 @@ export default function Chat() {
         onLayout={(e) => setComposerHeight(e.nativeEvent.layout.height)}
       >
         <EdgeFade edge="bottom" height={composerHeight + 24} />
-        <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
-        {agent.pending[0] && (
-          <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
-        )}
-        <Composer agent={agent} bottom={restingBottom(insets.bottom)} />
+        <View style={{ paddingHorizontal: side - 16 }}>
+          <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
+          {agent.pending[0] && (
+            <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
+          )}
+          <Composer agent={agent} bottom={restingBottom(insets.bottom)} />
+        </View>
       </KeyboardStickyView>
     </View>
   )

@@ -343,7 +343,7 @@ function List({
       if (p && !providerAvailable(p))
         note = [tf('{} is not available', p.label), p.error || t("Not installed on this computer, or it can't start")]
       else if (p && c.live && p.id !== c.provider)
-        intro = tf('Continues in {}: a new agent, with this conversation', p.label)
+        intro = tf('Switch to {}: hand off here or in a clean conversation', p.label)
     }
     let hadModels = false
     let rows: Row[] = []

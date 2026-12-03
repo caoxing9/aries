@@ -5,7 +5,21 @@
 // model, the effort, the access mode, the context), and the changes made
 // show in the header, at its right.
 
-import { Archive, Bot, ChevronDown, Copy, Folder, FolderOpen, GitBranch, GitFork, Monitor, Pencil } from 'lucide-react'
+import {
+  Archive,
+  ArrowRightLeft,
+  Bot,
+  ChevronDown,
+  Copy,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  GitFork,
+  MessageSquareDashed,
+  Monitor,
+  Pencil,
+  Users,
+} from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import {
   DropdownMenu,
@@ -24,8 +38,8 @@ import { tildify } from '@/lib/utils'
 import { archiveAgent, renameAgent, useApp } from '@/store/app'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { fork, openSubagent, useConversation } from './conversation/store'
+import { openDelegateDialog, openHandoffDialog, openSideChatDialog } from './orchestration'
 import { StatusDot } from './StatusDot'
-import { openPanel } from '@/store/layout'
 import { useHosts } from './hosts/store'
 
 /** The computer it works on: the host's name, as the hosts list has it, or the service's. */
@@ -123,6 +137,9 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
   const actions: Record<string, () => void> = agent
     ? {
         r: () => (renameNext.current = true),
+        h: () => openHandoffDialog(agent),
+        d: () => openDelegateDialog(agent),
+        s: () => openSideChatDialog(agent),
         f: () => void fork(agent),
         a: () => archiveAgent(agent.id),
       }
@@ -242,6 +259,24 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
               <DropdownMenuSeparator />
               <Lettered icon={<Pencil />} label={t('Rename')} letter="R" onSelect={() => (renameNext.current = true)} />
               <Lettered
+                icon={<ArrowRightLeft />}
+                label={t('Handoff to another model…')}
+                letter="H"
+                onSelect={() => openHandoffDialog(agent)}
+              />
+              <Lettered
+                icon={<Users />}
+                label={t('Delegate subtask…')}
+                letter="D"
+                onSelect={() => openDelegateDialog(agent)}
+              />
+              <Lettered
+                icon={<MessageSquareDashed />}
+                label={t('Side chat (/btw)')}
+                letter="S"
+                onSelect={() => openSideChatDialog(agent)}
+              />
+              <Lettered
                 icon={<GitFork />}
                 label={t('Fork conversation')}
                 letter="F"
@@ -290,23 +325,5 @@ function Subagents({ agent }: { agent: Agent }) {
         ))}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
-  )
-}
-
-export function ChangesChip({ workspace }: { workspace: Workspace }) {
-  useZh()
-  if (workspace.additions + workspace.deletions <= 0) return null
-  return (
-    <button
-      type="button"
-      aria-label={t('Show changes')}
-      title={t('Show changes')}
-      onClick={() => openPanel('changes', 'right')}
-      className="no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 font-mono text-[12.5px] hover:bg-accent"
-      data-testid="changes-chip"
-    >
-      <span className="text-success">+{workspace.additions}</span>
-      <span className="text-destructive">−{workspace.deletions}</span>
-    </button>
   )
 }
