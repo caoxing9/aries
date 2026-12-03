@@ -5,26 +5,20 @@ import type { ExpoConfig } from 'expo/config'
 import pkg from './package.json'
 
 // The icons one can pick in Settings (the magic circle in other colours, as
-// slime or as the ram's sign,
+// slime, or the pet as jelly,
 // `assets/app-icon/build.sh`): iOS's full-bleed one (tinted: the lines in
 // white, as the app's own) and Android's adaptive foreground over its dark.
 // The ids are `@aries/core/appIcons`' (which Expo's config loader cannot
 // import from here), each named in PascalCase as `nativeIconName` gives.
 const ALTERNATE_ICONS: Record<string, string> = {
-  arcane: '#0D0A18',
-  glacier: '#070E16',
-  verdant: '#060F0A',
-  aurum: '#0D0B07',
   synthwave: '#090C1F',
-  chrome: '#0B0C0E',
   slime: '#0A1F17',
   jelly: '#170A24',
-  ram: '#140807',
-  nightram: '#0A1029',
+  inky: '#0D0A0A',
   ivory: '#F4EFE6',
 }
-// A slime's or the ram's tinted icon is its own (`gen_icon.py - - motifs`); the others' is the circle's.
-const OWN_TINTED = new Set(['slime', 'jelly', 'ram', 'nightram'])
+// A slime's or the pet's tinted icon is its own (`gen_icon.py - - motifs`); the others' is the circle's.
+const OWN_TINTED = new Set(['slime', 'jelly', 'inky'])
 const tintedOf = (id: string) =>
   OWN_TINTED.has(id) ? `./assets/icons/${id}-tinted.png` : '../assets/app-icon/icon-tinted-1024.png'
 const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) => ({

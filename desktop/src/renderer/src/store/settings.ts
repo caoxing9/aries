@@ -3,7 +3,7 @@
 
 import { create } from 'zustand'
 
-import type { AppIconId } from '@aries/core/appIcons'
+import { type AppIconId, isAppIconId } from '@aries/core/appIcons'
 import type { Lang } from '@/i18n'
 
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
@@ -188,6 +188,8 @@ function load(): Settings {
       }
       localStorage.setItem(QUIET_KEY, '1')
     }
+    // An icon since taken out of the picker: back to the app's own.
+    if (saved.appIcon !== undefined && !isAppIconId(saved.appIcon)) delete saved.appIcon
     return { ...defaultSettings, ...saved }
   } catch {
     return defaultSettings
