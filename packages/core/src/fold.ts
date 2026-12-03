@@ -4,7 +4,7 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
 import { tookLabel } from './text'
-import type { Item } from './timeline'
+import { type Item, visibleInlineTodos } from './timeline'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
@@ -84,6 +84,15 @@ export function rowKey(row: Row): string {
  */
 export type ToolDisplay = 'quiet' | 'stream'
 
+export interface FoldOptions {
+  /**
+   * True when the host view pins the active (incomplete) task list in a dock
+   * above the composer. Incomplete `todo` items are omitted from the timeline
+   * stream while completed checklists remain as settled milestone cards.
+   */
+  dockedTodos?: boolean
+}
+
 /** How many calls in a row make one line of them. */
 const GROUP_MIN = 3
 
@@ -91,8 +100,16 @@ const isTool = (i: Item | undefined): i is Tool => i?.kind === 'tool'
 const statusOf = (i: Item): string => (i.kind === 'tool' ? i.status : '')
 
 /** The display rows for `items`. `running`: the agent's turn goes on. `choice`: what the user opened or closed, by id. */
-export function foldAs(items: Item[], running: boolean, choice: Record<string, boolean>, display: ToolDisplay): Row[] {
+export function foldAs(
+  items: Item[],
+  running: boolean,
+  choice: Record<string, boolean>,
+  display: ToolDisplay,
+  options?: FoldOptions,
+): Row[] {
   const rows: Row[] = []
+  const inlineTodos = visibleInlineTodos(items, options?.dockedTodos === true)
+  const hiddenTodo = (idx: number): boolean => items[idx]?.kind === 'todo' && !inlineTodos.has(idx)
   let start = 0
   let prevActivityMs: number | undefined
   while (start < items.length) {
@@ -118,7 +135,7 @@ export function foldAs(items: Item[], running: boolean, choice: Record<string, b
         rows.push({ kind: 'time', at: leadAt, id })
       }
     }
-    turn(items, start, end, running, choice, display, rows)
+    turn(items, start, end, running, choice, display, hiddenTodo, rows)
     for (let i = start; i < end; i++) {
       const ms = msOf(atOf(items[i]))
       if (ms !== undefined && (prevActivityMs === undefined || ms > prevActivityMs)) prevActivityMs = ms
@@ -142,6 +159,7 @@ function turn(
   running: boolean,
   choice: Record<string, boolean>,
   display: ToolDisplay,
+  hiddenTodo: (idx: number) => boolean,
   rows: Row[],
 ): void {
   let body = start
@@ -153,7 +171,7 @@ function turn(
   const took = live ? undefined : turnDuration(items, start, end)
   if (display === 'quiet') {
     const before = rows.length
-    quietRange(items, body, end, running, choice, rows)
+    quietRange(items, body, end, running, choice, hiddenTodo, rows)
     const added = rows.slice(before)
     const groups = added.filter((r): r is Extract<Row, { kind: 'group' }> => r.kind === 'group')
     const thoughts: number[] = []
@@ -199,7 +217,7 @@ function turn(
   if (first < 0) {
     // Words alone: the time under the reply, with its actions.
     const before = rows.length
-    foldRange(items, body, end, running, choice, rows)
+    foldRange(items, body, end, running, choice, hiddenTodo, rows)
     if (!live && took !== undefined) tookUnderReply(rows, before, took)
     return
   }
@@ -210,7 +228,7 @@ function turn(
     !live && items.slice(body, end).some((i) => i.kind === 'error' || (i.kind === 'tool' && i.status === 'canceled'))
   if (live || broke) {
     const before = rows.length
-    foldRange(items, body, end, running, choice, rows)
+    foldRange(items, body, end, running, choice, hiddenTodo, rows)
     if (!live && took !== undefined) {
       for (let i = rows.length - 1; i >= before; i--) {
         const r = rows[i]
@@ -224,17 +242,19 @@ function turn(
     const open = choice[id] ?? false
     rows.push({ kind: 'work', group: { start: body, end: workEnd, id, live, open, took } })
     if (open) {
-      for (let index = body; index < workEnd; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+      for (let index = body; index < workEnd; index++) {
+        if (!hiddenTodo(index)) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+      }
     } else {
       for (let i = body; i < workEnd; i++) {
         const k = items[i].kind
-        if (k === 'error' || k === 'notice' || k === 'retry' || k === 'handoff')
+        if (k === 'error' || k === 'notice' || k === 'retry' || k === 'handoff' || (k === 'todo' && !hiddenTodo(i)))
           rows.push({ kind: 'item', index: i, grouped: false, turnEnd: false })
       }
     }
     if (reply !== undefined) {
-      rows.push({ kind: 'item', index: reply, grouped: false, turnEnd: turnEnd(items, reply) })
-      foldRange(items, reply + 1, end, running, choice, rows)
+      rows.push({ kind: 'item', index: reply, grouped: false, turnEnd: turnEnd(items, reply, hiddenTodo) })
+      foldRange(items, reply + 1, end, running, choice, hiddenTodo, rows)
     }
   }
   if (!live) cards(items, body, end, rows)
@@ -274,17 +294,19 @@ function quietRange(
   to: number,
   running: boolean,
   choice: Record<string, boolean>,
+  hiddenTodo: (idx: number) => boolean,
   rows: Row[],
 ): void {
   let i = from
+  const quietRun = (idx: number) => work(items[idx]) || hiddenTodo(idx)
   while (i < to) {
-    if (!work(items[i])) {
-      rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i) })
+    if (!quietRun(i)) {
+      rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i, hiddenTodo) })
       i++
       continue
     }
     let end = i
-    while (end < to && work(items[end])) end++
+    while (end < to && quietRun(end)) end++
     const run = items.slice(i, end)
     if (run.some(isTool)) {
       const firstCall = run.find((x): x is Tool => isTool(x) && !!x.callId)
@@ -293,7 +315,9 @@ function quietRange(
       const open = choice[id] ?? false
       rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
       if (open)
-        for (let index = i; index < end; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+        for (let index = i; index < end; index++) {
+          if (!hiddenTodo(index)) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+        }
     }
     i = end
   }
@@ -306,14 +330,24 @@ function foldRange(
   to: number,
   running: boolean,
   choice: Record<string, boolean>,
+  hiddenTodo: (idx: number) => boolean,
   rows: Row[],
 ): void {
   let i = from
   while (i < to) {
+    if (hiddenTodo(i)) {
+      i++
+      continue
+    }
     let end = i
-    while (end < to && isTool(items[end])) end++
-    if (end - i < GROUP_MIN) {
-      rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i) })
+    let tools = 0
+    while (end < to && (isTool(items[end]) || hiddenTodo(end))) {
+      if (isTool(items[end])) tools++
+      end++
+    }
+    while (end > i && hiddenTodo(end - 1)) end--
+    if (tools < GROUP_MIN) {
+      rows.push({ kind: 'item', index: i, grouped: false, turnEnd: turnEnd(items, i, hiddenTodo) })
       i++
       continue
     }
@@ -324,7 +358,9 @@ function foldRange(
     const open = choice[id] ?? false
     rows.push({ kind: 'group', group: { start: i, end, id, live, open } })
     if (open) {
-      for (let index = i; index < end; index++) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+      for (let index = i; index < end; index++) {
+        if (!hiddenTodo(index)) rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
+      }
     } else if (live) {
       for (let index = i; index < end; index++)
         if (statusOf(items[index]) === 'running') rows.push({ kind: 'item', index, grouped: true, turnEnd: false })
@@ -334,8 +370,10 @@ function foldRange(
 }
 
 /** Whether item `i` ends what the agent did in its turn. */
-function turnEnd(items: Item[], i: number): boolean {
-  const next = items[i + 1]
+function turnEnd(items: Item[], i: number, hiddenTodo: (idx: number) => boolean): boolean {
+  let nextIdx = i + 1
+  while (nextIdx < items.length && hiddenTodo(nextIdx)) nextIdx++
+  const next = items[nextIdx]
   return !(next && (next.kind === 'tool' || next.kind === 'reasoning' || next.kind === 'assistant'))
 }
 

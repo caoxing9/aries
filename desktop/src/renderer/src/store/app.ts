@@ -674,6 +674,16 @@ export function stopAgent(agentId: string): void {
   client.request('cancel_agent_request', { agentId }).catch(failed('Could not stop'))
 }
 
+/** Wakes a pending host-level network recovery timer immediately; returns true if one was waiting. */
+export async function retryRecovery(agentId: string): Promise<boolean> {
+  try {
+    const res = (await client.request('retry_agent_request', { agentId })) as { woken?: boolean } | null
+    return res?.woken === true
+  } catch {
+    return false
+  }
+}
+
 export function answerPermission(
   agentId: string,
   permissionId: string,

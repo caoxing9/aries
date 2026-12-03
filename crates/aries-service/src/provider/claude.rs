@@ -117,7 +117,7 @@ struct Claude {
     renewed: bool,
     fresh: bool,
     /// A notice about the endpoint not answering went out this turn.
-    retried: bool,
+    retries: u32,
     /// Claude Code is compacting, and that was said.
     compacting: bool,
     requests: u64,
@@ -162,7 +162,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         sent: None,
         renewed: false,
         fresh: false,
-        retried: false,
+        retries: 0,
         compacting: false,
         requests: 0,
         model: String::new(),
@@ -575,7 +575,7 @@ impl Claude {
         self.busy = true;
         self.stopping = false;
         self.outcome = Outcome::Completed;
-        self.retried = false;
+        self.retries = 0;
         self.renewed = false;
         (self.emit)(Event::Busy);
     }
@@ -610,7 +610,7 @@ impl Claude {
     fn fail(&mut self, error: String) {
         self.close();
         self.busy = true;
-        self.outcome = Outcome::Failed(error);
+        self.outcome = Outcome::failed(error);
         self.idle();
     }
 
@@ -628,7 +628,7 @@ impl Claude {
         {
             eprintln!("claude: native --fork-session exited early ({why}), falling back to portable context");
             if let Err(error) = self.renew().await {
-                self.outcome = Outcome::Failed(error.to_string());
+                self.outcome = Outcome::failed(error.to_string());
                 self.idle();
             }
             return;
@@ -636,7 +636,7 @@ impl Claude {
         self.close();
         if self.busy {
             if !self.stopping {
-                self.outcome = Outcome::Failed(format!("Claude Code stopped ({why})"));
+                self.outcome = Outcome::failed(format!("Claude Code stopped ({why})"));
             } else {
                 self.outcome = Outcome::Canceled;
             }
@@ -996,16 +996,24 @@ impl Claude {
                     _ => {}
                 }
             }
-            // Said once a turn: Claude Code goes on trying for minutes,
-            // and nothing else would show why nothing comes.
-            Some("api_retry") if !self.retried => {
-                self.retried = true;
-                let why = match event["error_status"].as_u64() {
-                    Some(status) => format!("HTTP {status}"),
-                    None => event["error"].as_str().unwrap_or("no answer").to_owned(),
-                };
-                self.item(json!({"type":"notification",
-                    "message":format!("The model endpoint is not answering ({why}). Claude Code is retrying.")}));
+            // Structured API retry progress (updated in place on the timeline).
+            Some("api_retry") => {
+                self.retries = self.retries.saturating_add(1);
+                let attempt = event["attempt"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|&n| n > 0)
+                    .unwrap_or(self.retries);
+                let max = event["max_retries"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(0);
+                let status = event["error_status"].as_u64();
+                let delay_ms = event["retry_delay_ms"].as_u64().unwrap_or(0);
+                let why = event["error"].as_str().unwrap_or("");
+                self.item(super::retry_item(
+                    attempt, max, status, why, delay_ms, "claude", false,
+                ));
             }
             _ => {}
         }
@@ -1316,7 +1324,7 @@ impl Claude {
         let failed = event["is_error"] == true;
         self.outcome = match (failed, self.stopping) {
             (true, true) => Outcome::Canceled,
-            (true, false) => Outcome::Failed(
+            (true, false) => Outcome::failed(
                 event["result"]
                     .as_str()
                     .filter(|text| !text.is_empty())

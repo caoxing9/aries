@@ -28,5 +28,16 @@
   "Took {}": "用时 {}",
   "Ask question": "提问",
   "Yes": "是",
-  "No": "否"
+  "No": "否",
+  "Continue": "继续",
+  "Waiting for network · retry {}/{}": "等待网络恢复 · 即将重试 {}/{}",
+  "Waiting for network · will resume automatically": "等待网络恢复 · 恢复后自动续跑",
+  "Network interrupted · auto-resuming {}/{} in {} s": "网络中断 · 第 {}/{} 次自动续跑将在 {} 秒后开始",
+  "Network interrupted · resuming ({}/{})…": "网络中断 · 正在自动续跑（{}/{}）…",
+  "Network interrupted · resuming…": "网络中断 · 正在自动续跑…",
+  "Request failed ({}) · retrying ({})": "请求失败（{}）· 第 {} 次重试",
+  "Request failed · retrying ({})": "请求失败 · 第 {} 次重试",
+  "Network interrupted · retried 1 time": "网络中断 · 已重试 1 次",
+  "Network interrupted · retried {} times": "网络中断 · 已重试 {} 次",
+  "Request retried {} times": "请求重试了 {} 次"
 }
