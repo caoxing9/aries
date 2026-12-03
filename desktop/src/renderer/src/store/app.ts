@@ -7,6 +7,7 @@ import {
   type Agent,
   agentOf,
   agentsOf,
+  isSupervisedWorker,
   type Project,
   projectOf,
   type Provider,
@@ -171,7 +172,7 @@ export const openAgentId = (): string | undefined => {
 /** A workspace's agents, oldest first: its tabs. */
 export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: string): Agent[] {
   return Object.values(agents)
-    .filter((a) => a.workspaceId === workspaceId && !a.archived && !a.parentId)
+    .filter((a) => a.workspaceId === workspaceId && !a.archived && !isSupervisedWorker(a))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
@@ -364,10 +365,10 @@ function onEvent(type: string, payload: Json): void {
         case 'turn_completed':
         case 'turn_failed':
         case 'turn_canceled':
-          if (openAgentId() === agentId) {
+          if (openAgentId() === agentId || watchedAgentIds.has(agentId)) {
             void loadTimeline(agentId, { quiet: true })
             // Finished in front of you: nothing unread.
-            if (document.hasFocus()) clearAttention(agentId)
+            if (openAgentId() === agentId && document.hasFocus()) clearAttention(agentId)
           }
           refetchAgent(agentId)
           return
@@ -393,8 +394,14 @@ function onEvent(type: string, payload: Json): void {
 // ---------------------------------------------------------------------------
 // Timelines
 
+const watchedAgentIds = new Set<string>()
+
 export async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
   if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
+  const open = openAgentId()
+  watchedAgentIds.clear()
+  if (open) watchedAgentIds.add(open)
+  watchedAgentIds.add(agentId)
   try {
     const [payload] = await Promise.all([
       client.request('fetch_agent_timeline_request', {
@@ -403,7 +410,7 @@ export async function loadTimeline(agentId: string, { quiet = false } = {}): Pro
         limit: TIMELINE_PAGE,
         projection: 'projected',
       }),
-      client.request('agent.timeline.set_subscription.request', { agentIds: [agentId] }),
+      client.request('agent.timeline.set_subscription.request', { agentIds: [...watchedAgentIds] }),
     ])
     const page = pageOf(payload)
     patchTimeline(agentId, (t) => ({

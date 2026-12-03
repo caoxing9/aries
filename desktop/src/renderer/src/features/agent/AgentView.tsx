@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning, providerFamily } from '@aries/core/model'
+import { type Agent, bubbledPendingOf, isRunning, providerFamily } from '@aries/core/model'
 import {
   createAgent,
   type NewAgentChoice,
@@ -29,6 +29,7 @@ import {
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
 import { BackgroundWorkLine, ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
+import { closeWorkerView, useOrchestration, WorkerView } from '../orchestration'
 import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
@@ -44,9 +45,12 @@ import { AdditionalDirsChip, WhereChip } from './WhereChip'
 
 /** A conversation: its rows, what it waits on you for, and the message box. */
 export function AgentView({ agent }: { agent: Agent }) {
+  const agents = useApp((s) => s.agents)
   const timeline = useApp((s) => s.timelines[agent.id])
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
+  const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
+  const bubbled = useMemo(() => bubbledPendingOf(agents, agent.id), [agents, agent.id])
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
   const scroller = useRef<HTMLDivElement>(null)
@@ -71,6 +75,8 @@ export function AgentView({ agent }: { agent: Agent }) {
   useEffect(() => {
     const open = useConversation.getState().openSub
     if (open && open.parentId !== agent.id) closeSubagent()
+    const w = useOrchestration.getState().openWorker
+    if (w && w.parentId !== agent.id) closeWorkerView()
   }, [agent.id])
 
   // ⌘F finds in the conversation.
@@ -121,6 +127,7 @@ export function AgentView({ agent }: { agent: Agent }) {
   )
 
   if (openSub) return <SubagentView parentId={openSub.parentId} id={openSub.id} />
+  if (openWorker) return <WorkerView parentId={openWorker.parentId} workerId={openWorker.workerId} />
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -160,8 +167,21 @@ export function AgentView({ agent }: { agent: Agent }) {
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}
         />
         <WorkTracks agent={agent} />
-        {agent.pending[0] && (
-          <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
+        {bubbled[0] && (
+          <PermissionCard
+            key={`${bubbled[0].agent.id}:${bubbled[0].permission.id}`}
+            agentId={bubbled[0].agent.id}
+            permission={bubbled[0].permission}
+            source={
+              bubbled[0].fromWorker
+                ? {
+                    label: bubbled[0].agent.lineage?.label || bubbled[0].agent.title,
+                    provider: bubbled[0].agent.provider,
+                    model: bubbled[0].agent.model,
+                  }
+                : undefined
+            }
+          />
         )}
         <QueueTrack agent={agent} />
         <ElsewhereBar agent={agent} />

@@ -1,4 +1,4 @@
-import { ChevronDown, CircleAlert, Copy, File, ImageIcon, RotateCw } from 'lucide-react'
+import { ArrowRight, ChevronDown, CircleAlert, Copy, File, ImageIcon, RotateCw, Users } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isZh, t } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
@@ -20,6 +20,7 @@ import { chatTime, CONTEXT_MARK, gist, quotePieces, retryWords, sentAt, splitNot
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
+import { Mark } from '../composer/marks'
 
 /** The pictures' and files' names in a sent message, `[name.png]`, where their chips stood. */
 export function segments(text: string): ({ text: string } | { chip: string })[] {
@@ -85,6 +86,34 @@ function MessageTime({ at }: { at?: string }) {
 }
 
 function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>; cwd: string; agentId: string }) {
+  const [orchOpen, setOrchOpen] = useState(false)
+  if (item.source === 'orchestration') {
+    const firstLine = item.text.split('\n')[0] || t('Worker results delivered')
+    const hasMore = item.text.includes('\n')
+    return (
+      <div className="my-1" data-testid="orchestration-delivery">
+        <button
+          type="button"
+          onClick={() => hasMore && setOrchOpen(!orchOpen)}
+          className={cn(
+            'flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-left text-[12px] text-muted-foreground',
+            hasMore && 'hover:bg-muted/70',
+          )}
+        >
+          <Users className="size-3.5 shrink-0 text-primary" />
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">{firstLine}</span>
+          {hasMore && (
+            <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', orchOpen && 'rotate-180')} />
+          )}
+        </button>
+        {orchOpen && hasMore && (
+          <div className="mt-1 rounded-lg border border-border/50 bg-muted/25 px-3 py-2 text-[12px] whitespace-pre-wrap text-muted-foreground">
+            {item.text}
+          </div>
+        )}
+      </div>
+    )
+  }
   // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
@@ -274,6 +303,46 @@ function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' 
   )
 }
 
+/** Centered provider-segment divider emitted when handing off in place or into a clean conversation. */
+function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
+  const [open, setOpen] = useState(false)
+  const providers = useApp((s) => s.providers)
+  const labelOf = (provider: string, model?: string) => {
+    const p = providers.find((x) => x.id === provider)?.label ?? provider
+    return model ? `${p} · ${model}` : p
+  }
+  return (
+    <div className="my-2 flex flex-col items-center gap-1.5 select-none" data-testid="handoff-divider">
+      <div className="flex w-full items-center gap-2">
+        <span className="h-px flex-1 bg-border/70" />
+        <button
+          type="button"
+          onClick={() => item.summary && setOpen(!open)}
+          className={cn(
+            'flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-[11.5px] text-muted-foreground',
+            item.summary && 'hover:border-primary/40 hover:text-foreground',
+          )}
+        >
+          {item.fromProvider && <Mark provider={item.fromProvider} size={13} />}
+          <span className="max-w-44 truncate">{labelOf(item.fromProvider, item.fromModel)}</span>
+          <ArrowRight className="size-3 shrink-0 text-primary" />
+          <Mark provider={item.toProvider} size={13} />
+          <span className="max-w-44 truncate font-medium text-foreground">
+            {labelOf(item.toProvider, item.toModel)}
+          </span>
+          {item.summary && <ChevronDown className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} />}
+        </button>
+        <span className="h-px flex-1 bg-border/70" />
+      </div>
+      {open && item.summary && (
+        <div className="selectable w-full rounded-lg border border-border/60 bg-muted/30 px-3 py-2 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-muted-foreground">
+          {item.summary}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Sends the conversation's last message again (after its turn failed, or while Claude Code waits to retry). */
 function retryLast(agentId: string, items: Item[]): void {
   const last = [...items]
@@ -400,6 +469,8 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
       )
     case 'notice':
       return <p className="text-center text-[12px] text-(--fg-faint) select-none">{t(item.message)}</p>
+    case 'handoff':
+      return <HandoffRow item={item} />
   }
 })
 

@@ -5,6 +5,7 @@
 import {
   Activity,
   ArrowDownUp,
+  Bell,
   Bot,
   List,
   PanelLeft,
@@ -121,6 +122,7 @@ import { openPalette, openProjectSettings } from './pages/store'
 import { labelTone, openFrameDialog } from './shell/dialogs'
 import { openReportIssue } from './shell/Feedback'
 import { openUpdate } from './pages/dialogStore'
+import { globalAttentionSummary } from './orchestration'
 import { StatusMark } from './shell/StatusMark'
 
 /** The pages the foot's "…" leads to, by the ids a page may be registered under. */
@@ -1010,6 +1012,7 @@ function pinRow(row: { agent?: Agent; workspace?: Workspace }, pinned: boolean):
 
 /** A conversation's row; `workspace`, the one it is listed under (pinned, it puts the row under Pinned too). */
 function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?: Workspace; badge?: number }) {
+  const agents = useApp((s) => s.agents)
   const pinned = rowPinned({ agent, workspace })
   const selected = useApp(
     (s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId,
@@ -1021,7 +1024,7 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
       selected={selected}
       onOpen={() => openAgent(agent.id)}
       title={title}
-      status={rowStatus(agent)}
+      status={rowStatus(agent, agents)}
       badge={badge}
       actions={
         <PinActions
@@ -1182,6 +1185,11 @@ function FootButton({
 
 function Footer() {
   const page = useApp((s) => (s.view.kind === 'page' ? s.view.page : undefined))
+  const agents = useApp((s) => s.agents)
+  const urgentCount = useMemo(() => {
+    const s = globalAttentionSummary(agents)
+    return s.decisions.length + s.problems.length
+  }, [agents])
   const pulls = usePageId(PULL_REQUESTS)
   const integrations = usePageId(INTEGRATIONS)
   const plugins = usePageId(PLUGINS)
@@ -1217,6 +1225,22 @@ function Footer() {
         tip={t('History')}
         on={page === 'history'}
         onClick={() => showPage('history')}
+      />
+      <FootButton
+        icon={
+          <span className="relative flex size-4 items-center justify-center">
+            <Bell className="size-4" />
+            {urgentCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--dot-warn) px-0.5 text-[9px] font-semibold text-white">
+                {urgentCount > 9 ? '9+' : urgentCount}
+              </span>
+            )}
+          </span>
+        }
+        label={t('Needs you')}
+        tip={t('Needs you  ⌘I')}
+        on={page === 'decisions'}
+        onClick={() => showPage('decisions')}
       />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

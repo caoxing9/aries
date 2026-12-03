@@ -17,6 +17,7 @@ import { ProjectDialogs } from './Projects'
 import { PageDialogs } from './dialogs'
 import './shortcuts'
 import './Inbox'
+import { OrchestrationOverlays } from '../orchestration'
 
 export { useShortcuts } from './shortcuts'
 export { ProjectMenu } from './Projects'
@@ -40,6 +41,7 @@ export function Overlays() {
       <Palette />
       <ProjectDialogs />
       <PageDialogs />
+      <OrchestrationOverlays />
     </>
   )
 }

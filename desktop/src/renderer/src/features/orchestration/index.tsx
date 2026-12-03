@@ -1,0 +1,34 @@
+// Orchestration feature entry: registers Decisions page & commands, and exports
+// overlays + reusable UI components.
+
+import './DecisionsPage'
+import { HandoffDialog } from './HandoffDialog'
+import { ReviewPromptDialog, SideChatDialog } from './ReviewWithMenu'
+
+export { ReviewWithButton } from './ReviewWithMenu'
+export { WorkerView } from './WorkerView'
+export {
+  applyWorkerChanges,
+  cleanupWorker,
+  closeWorkerView,
+  globalAttentionSummary,
+  openHandoffDialog,
+  openReviewDialog,
+  openSideChatDialog,
+  openWorkerView,
+  promoteWorker,
+  resumeCollaboration,
+  spawnReviewWorker,
+  spawnSideChat,
+  useOrchestration,
+} from './store'
+
+export function OrchestrationOverlays() {
+  return (
+    <>
+      <HandoffDialog />
+      <ReviewPromptDialog />
+      <SideChatDialog />
+    </>
+  )
+}

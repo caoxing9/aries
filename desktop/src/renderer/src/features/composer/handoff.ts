@@ -1,27 +1,18 @@
 // A conversation continued in another agent (a model of another agent
-// picked in an open conversation): it is forked, and the new agent's draft
-// opens on that agent and model with the conversation attached.
+// picked in an open conversation): opens the structured handoff dialog
+// (in-place segment switch or clean conversation with an editable brief).
 
 import type { Agent } from '@aries/core/model'
 import type { NewAgentChoice } from '@/store/app'
-import { useApp } from '@/store/app'
-import { fork } from '../conversation/store'
-import { choiceFor, forbiddenModel } from './controls'
+import { openHandoffDialog } from '../orchestration'
+import { forbiddenModel } from './controls'
 
 /** The choice a workspace's next draft starts on, once. */
 const handoffs = new Map<string, NewAgentChoice>()
 
 export function continueIn(agent: Agent, provider: string, model: string): void {
   if (!agent.workspaceId || forbiddenModel(model, '')) return
-  const p = useApp.getState().providers.find((x) => x.id === provider)
-  const base = choiceFor(p)
-  const m = p?.models.find((x) => x.id === model)
-  handoffs.set(agent.workspaceId, {
-    ...base,
-    model: model || base.model,
-    thinkingId: m?.defaultThinking ?? base.thinkingId,
-  })
-  void fork(agent)
+  openHandoffDialog(agent, provider, model || undefined, 'in_place')
 }
 
 /** The choice handed over to workspace `id`'s draft, taken. */

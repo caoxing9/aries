@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUpRight,
   Check,
@@ -6,7 +7,10 @@ import {
   Clock,
   ChevronDown,
   ChevronRight,
+  GitBranch,
   ListTodo,
+  Play,
+  ShieldCheck,
   Square,
   SquareTerminal,
   Users,
@@ -16,10 +20,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
 import type { Item, TodoLine } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
-import { useApp } from '@/store/app'
+import { stopAgent, useApp } from '@/store/app'
 import {
   type BackgroundItem,
   backgroundWork,
@@ -28,12 +32,14 @@ import {
   type WorkPiece,
 } from '@aries/core/conversation'
 import { runTime } from '@aries/core/text'
+import { Mark } from '../composer/marks'
+import { applyWorkerChanges, openWorkerView, promoteWorker, resumeCollaboration } from '../orchestration'
 import { StatusDot } from '../StatusDot'
 import { closeElsewhere, openSubagent, stopBackground, useConversation } from './store'
 
 const TODO_SHOWN = 3
 
-type Part = 'todo' | 'swarm'
+type Part = 'todo' | 'swarm' | 'workers'
 
 /** The latest task list in the conversation. */
 function latestTodos(items: Item[] | undefined): TodoLine[] | null {
@@ -52,16 +58,20 @@ function latestTodos(items: Item[] | undefined): TodoLine[] | null {
  */
 export function WorkTracks({ agent }: { agent: Agent }) {
   useZh()
+  const agents = useApp((s) => s.agents)
   const todos = useApp((s) => latestTodos(s.timelines[agent.id]?.items))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const swarmWorkers = useMemo(() => sortSubagents(subs.filter((s) => s.swarm)), [subs])
+  const managedWorkers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const [chosen, setChosen] = useState<Part | null | undefined>(undefined)
   const [allTodos, setAllTodos] = useState(false)
+  const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
   const parts: Part[] = []
   // While the agent works, the conversation shows the list itself, ticked off in place: here once the turn is over and some are left.
   if (!isRunning(agent) && todos?.length && !todos.every((l) => l.done)) parts.push('todo')
+  if (managedWorkers.length > 0) parts.push('workers')
   if (swarmWorkers.length > 0) parts.push('swarm')
-  if (!parts.length) return null
+  if (!parts.length && !paused) return null
   const want = chosen === undefined ? null : chosen
   const open = want && parts.includes(want) ? want : null
   const toggle = (part: Part) => setChosen(open === part ? null : part)
@@ -74,38 +84,178 @@ export function WorkTracks({ agent }: { agent: Agent }) {
     ...(swarmDone > 0 ? [tf('{} done', swarmDone)] : []),
     ...(swarmFailed > 0 ? [tf('{} failed', swarmFailed)] : []),
   ].join(' · ')
+  const wNeeds = managedWorkers.filter((w) => w.pending.length > 0).length
+  const wRunning = managedWorkers.filter((w) => isRunning(w)).length
+  const wDone = managedWorkers.filter((w) => !isRunning(w) && w.status !== 'error').length
+  const wFailed = managedWorkers.filter((w) => w.status === 'error').length
+  const workerStats = [
+    ...(wNeeds > 0 ? [tf('{} needs you', wNeeds)] : []),
+    ...(wRunning > 0 ? [tf('{} working', wRunning)] : []),
+    ...(wDone > 0 ? [tf('{} done', wDone)] : []),
+    ...(wFailed > 0 ? [tf('{} failed', wFailed)] : []),
+  ].join(' · ')
   return (
     <div className="mb-1" data-testid="work-tracks">
-      <div className="flex h-7 min-w-0 items-center gap-1 px-1">
-        {parts.includes('todo') && todos && (
-          <TrackTab open={open === 'todo'} onClick={() => toggle('todo')} shrink>
-            <ListTodo className="size-3.5 shrink-0 text-primary" />
-            <span className="shrink-0 font-medium text-foreground/80">
-              {tf('Tasks · {}/{} done', todos.filter((l) => l.done).length, todos.length)}
-            </span>
-            <span className="min-w-0 shrink truncate text-(--fg-faint)">
-              {todos.find((l) => l.doing)?.doing ?? todos.find((l) => !l.done)?.text ?? ''}
-            </span>
-          </TrackTab>
-        )}
-        {parts.includes('swarm') && (
-          <TrackTab open={open === 'swarm'} onClick={() => toggle('swarm')} shrink>
-            <Users className="size-3.5 shrink-0 text-primary" />
-            <span className="shrink-0 font-medium text-foreground/80">
-              {swarmTitle ? `${swarmTitle} · ${swarmWorkers.length}` : tf('Swarm · {}', swarmWorkers.length)}
-            </span>
-            {swarmStats && <span className="min-w-0 shrink truncate text-(--fg-faint)">{swarmStats}</span>}
-          </TrackTab>
-        )}
-      </div>
+      {paused && (
+        <div
+          className="mb-1 flex items-center gap-2 rounded-xl border border-(--dot-warn)/40 bg-(--warn)/8 px-3 py-1.5 text-[12px]"
+          data-testid="collaboration-paused"
+        >
+          <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
+          <span className="min-w-0 flex-1 truncate text-foreground">
+            {(agent.consecutiveWorkerFailures ?? 0) >= 3
+              ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
+              : t('Worker collaboration paused after stop')}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-6 px-2 text-[11.5px]"
+            onClick={() => void resumeCollaboration(agent.id)}
+          >
+            <Play className="size-3" />
+            {t('Resume')}
+          </Button>
+        </div>
+      )}
+      {parts.length > 0 && (
+        <div className="flex h-7 min-w-0 items-center gap-1 px-1">
+          {parts.includes('todo') && todos && (
+            <TrackTab open={open === 'todo'} onClick={() => toggle('todo')} shrink>
+              <ListTodo className="size-3.5 shrink-0 text-primary" />
+              <span className="shrink-0 font-medium text-foreground/80">
+                {tf('Tasks · {}/{} done', todos.filter((l) => l.done).length, todos.length)}
+              </span>
+              <span className="min-w-0 shrink truncate text-(--fg-faint)">
+                {todos.find((l) => l.doing)?.doing ?? todos.find((l) => !l.done)?.text ?? ''}
+              </span>
+            </TrackTab>
+          )}
+          {parts.includes('workers') && (
+            <TrackTab open={open === 'workers'} onClick={() => toggle('workers')} shrink>
+              <Users className="size-3.5 shrink-0 text-primary" />
+              <span className="shrink-0 font-medium text-foreground/80">
+                {tf('Workers · {}', managedWorkers.length)}
+              </span>
+              {workerStats && <span className="min-w-0 shrink truncate text-(--fg-faint)">{workerStats}</span>}
+            </TrackTab>
+          )}
+          {parts.includes('swarm') && (
+            <TrackTab open={open === 'swarm'} onClick={() => toggle('swarm')} shrink>
+              <Users className="size-3.5 shrink-0 text-primary" />
+              <span className="shrink-0 font-medium text-foreground/80">
+                {swarmTitle ? `${swarmTitle} · ${swarmWorkers.length}` : tf('Swarm · {}', swarmWorkers.length)}
+              </span>
+              {swarmStats && <span className="min-w-0 shrink truncate text-(--fg-faint)">{swarmStats}</span>}
+            </TrackTab>
+          )}
+        </div>
+      )}
       {open && (
-        <div className="scroll-thin mt-0.5 max-h-[168px] overflow-y-auto rounded-xl border bg-card p-1 shadow-sm">
+        <div className="scroll-thin mt-0.5 max-h-[200px] overflow-y-auto rounded-xl border bg-card p-1 shadow-sm">
           {open === 'todo' && todos && (
             <TodoRows lines={todos} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />
           )}
+          {open === 'workers' && <ManagedWorkersBoard parentId={agent.id} workers={managedWorkers} />}
           {open === 'swarm' && <SwarmBoard agentId={agent.id} workers={swarmWorkers} />}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Interactive board of Aries-orchestrated supervised workers (cross-provider review, side chats, worktree workers). */
+function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers: Agent[] }) {
+  return (
+    <div className="flex flex-col gap-0.5" data-testid="workers-board">
+      {workers.map((w) => {
+        const running = isRunning(w)
+        const dot = w.pending.length ? 'needs-you' : running ? 'running' : w.status === 'error' ? 'failed' : 'done'
+        const lineage = w.lineage
+        const diff = lineage?.diffStat
+        const canApply =
+          lineage?.isolation === 'worktree' &&
+          !running &&
+          !lineage.appliedAt &&
+          !lineage.worktreeRemoved &&
+          ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
+        return (
+          <div
+            key={w.id}
+            className="group/w flex min-h-[30px] w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] hover:bg-(--hl)"
+          >
+            <button
+              type="button"
+              onClick={() => openWorkerView(parentId, w.id)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
+            >
+              <StatusDot status={dot} />
+              <Mark provider={w.provider} size={14} />
+              <span className="max-w-44 truncate font-medium text-foreground">{lineage?.label || w.title}</span>
+              {w.model && (
+                <span className="hidden max-w-28 truncate font-mono text-[10.5px] text-muted-foreground sm:inline">
+                  {w.model}
+                </span>
+              )}
+              {lineage?.isolation === 'shared-readonly' && (
+                <span className="flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">
+                  <ShieldCheck className="size-2.5" />
+                  RO
+                </span>
+              )}
+              {lineage?.isolation === 'worktree' && (
+                <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  <GitBranch className="size-2.5" />
+                  WT
+                </span>
+              )}
+              {diff && (diff.additions > 0 || diff.deletions > 0) && (
+                <span className="shrink-0 font-mono text-[10.5px]">
+                  <span className="text-(--success)">+{diff.additions}</span>{' '}
+                  <span className="text-(--danger)">−{diff.deletions}</span>
+                </span>
+              )}
+              {lineage?.appliedAt && <span className="shrink-0 text-[10.5px] text-(--success)">{t('Applied')}</span>}
+            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {canApply && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-5 px-1.5 text-[11px]"
+                  onClick={() => void applyWorkerChanges(w)}
+                >
+                  <Check className="size-3" />
+                  {t('Apply')}
+                </Button>
+              )}
+              {running ? (
+                <button
+                  type="button"
+                  title={t('Stop')}
+                  aria-label={t('Stop')}
+                  onClick={() => stopAgent(w.id)}
+                  className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+                >
+                  <Square className="size-2.5" />
+                </button>
+              ) : (
+                lineage?.visibility !== 'promoted' && (
+                  <button
+                    type="button"
+                    title={t('Promote to sidebar')}
+                    aria-label={t('Promote to sidebar')}
+                    onClick={() => void promoteWorker(w.id)}
+                    className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/w:opacity-100 hover:bg-background hover:text-foreground"
+                  >
+                    <ArrowUpRight className="size-3" />
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }
