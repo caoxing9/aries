@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { launch } from './harness.mjs'
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
-const realService = join(desktop, '..', 'target', 'debug', 'aries-service')
+const realService = process.env.ARIES_SERVICE_BIN || join(desktop, '..', 'target', 'debug', 'aries-service')
 
 const mockBin = mkdtempSync(join(tmpdir(), 'aries-e2e-orch-bin-'))
 const install = (name, body) => {
@@ -236,28 +236,57 @@ try {
     await shot('timeline-after-handoff')
   })
 
-  await step('top-right SessionInspector persistent panel + sidebar tree toggle', async () => {
-    await page.getByTestId('session-inspector-trigger').click()
-    const inspector = page.getByTestId('session-inspector')
-    await inspector.waitFor({ timeout: 10_000 })
-    await inspector.getByTestId('inspector-workers').waitFor({ timeout: 10_000 })
-    await shot('session-inspector-card')
-    // Pressing Escape or clicking elsewhere keeps the persistent Summary panel open.
-    await page.keyboard.press('Escape')
-    await inspector.waitFor({ state: 'visible', timeout: 3_000 })
+  await step(
+    'top-right floating SessionInspector (overlay & pinned adaptive modes) + sidebar tree toggle',
+    async () => {
+      const trigger = page.getByTestId('session-inspector-trigger')
+      const inspector = page.getByTestId('session-inspector')
 
-    // Switch subtasks display to Sidebar tree via Organize menu (Summary stays open)
-    await page.getByRole('button', { name: 'Organize sidebar' }).click()
-    await page.getByRole('menuitem', { name: 'Subtasks' }).hover()
-    await page.getByRole('menuitem', { name: 'Sidebar tree' }).click()
-    await page.getByTestId('sidebar-worker-tree').first().waitFor({ timeout: 10_000 })
-    await inspector.waitFor({ state: 'visible', timeout: 3_000 })
-    await shot('sidebar-tree-mode')
+      // Explorer is currently open on the 1280px viewport (narrow conversation pane -> temporary overlay mode).
+      await trigger.click()
+      await inspector.waitFor({ timeout: 10_000 })
+      if ((await inspector.getAttribute('data-summary-mode')) !== 'overlay') {
+        throw new Error('expected overlay mode while right Explorer makes conversation pane narrow')
+      }
+      await inspector.getByTestId('inspector-workers').waitFor({ timeout: 10_000 })
+      // Escape never closes the floating Summary card.
+      await page.keyboard.press('Escape')
+      await inspector.waitFor({ state: 'visible', timeout: 3_000 })
+      // Clicking outside auto-hides the temporary overlay.
+      await composer().click()
+      await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
 
-    // Clicking the trigger again closes the Summary tab.
-    await page.getByTestId('session-inspector-trigger').click()
-    await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
-  })
+      // Close the right Explorer so the conversation pane has room for pinned floating mode.
+      await page.getByRole('button', { name: 'Toggle explorer' }).click()
+      await trigger.click()
+      await inspector.waitFor({ state: 'visible', timeout: 10_000 })
+      if ((await inspector.getAttribute('data-summary-mode')) !== 'pinned') {
+        throw new Error('expected pinned mode when conversation pane has enough room')
+      }
+      await shot('session-inspector-card')
+      // Pressing Escape or clicking elsewhere keeps the pinned Summary card open.
+      await page.keyboard.press('Escape')
+      await inspector.waitFor({ state: 'visible', timeout: 3_000 })
+
+      // Switch subtasks display to Sidebar tree via Organize menu (pinned Summary stays open)
+      await page.getByRole('button', { name: 'Organize sidebar' }).click()
+      await page.getByRole('menuitem', { name: 'Subtasks' }).hover()
+      await page.getByRole('menuitem', { name: 'Sidebar tree' }).click()
+      await page.getByTestId('sidebar-worker-tree').first().waitFor({ timeout: 10_000 })
+      await inspector.waitFor({ state: 'visible', timeout: 3_000 })
+      await shot('sidebar-tree-mode')
+
+      // Opening right Explorer auto-hides the pinned card; closing Explorer auto-restores it.
+      await page.getByRole('button', { name: 'Toggle explorer' }).click()
+      await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
+      await page.getByRole('button', { name: 'Toggle explorer' }).click()
+      await inspector.waitFor({ state: 'visible', timeout: 5_000 })
+
+      // Clicking the trigger again closes the pinned Summary card.
+      await trigger.click()
+      await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
+    },
+  )
 
   await step('Needs you (Decisions) global inbox page', async () => {
     await page

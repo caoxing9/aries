@@ -1,10 +1,13 @@
-// Workspace & session "Summary" (摘要) inspector:
-// - Docks persistently in the right-hand Explorer panel on standard windows
-//   (toggled from the top-right header trigger without auto-closing on clicks).
-// - Falls back to a persistent floating popover on narrow windows where the
-//   Explorer does not fit.
+// Workspace & session "Summary" (摘要) floating inspector card:
+// - Floats in the top-right corner of the conversation pane without touching
+//   or opening the right-hand Explorer workspace.
+// - Pinned mode (wide conversation pane): conversation content smoothly yields
+//   right-side room so the card never covers messages; ignores outside clicks
+//   and Escape, closing only via the header trigger button.
+// - Overlay mode (narrow conversation pane): floats above content with stronger
+//   elevation and dismisses on outside pointer-down (still ignoring Escape).
 // Split into a lightweight trigger (subscribing only to primitive badge/open
-// state) and a lazily mounted body so header updates stay cheap across workspaces.
+// state) and a lazily mounted card body so header updates stay cheap.
 
 import {
   ArrowRightLeft,
@@ -29,8 +32,7 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -42,10 +44,9 @@ import { t, tf, useZh } from '@/i18n'
 import { parsePullRequestUrl } from '@aries/core/github'
 import { type Agent, isRunning, providerTrailOf, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
-import { registerPanel } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, openAgent, useApp } from '@/store/app'
-import { showExplorerTab, toggleExplorerTab, useLayout } from '@/store/layout'
+import { showExplorerTab } from '@/store/layout'
 import { type PreferredEditor, updateSettings, useSettings } from '@/store/settings'
 import { useHosts } from '../hosts/store'
 import { Mark } from '../composer/marks'
@@ -59,8 +60,7 @@ import { useElapsed, workerActivitySummary } from './activity'
 import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
 import { applyWorkerChanges, openDelegateDialog, openHandoffDialog, openSideChatDialog, openWorkerView } from './store'
-
-export const SUMMARY_PANEL_ID = 'summary'
+import { type SummaryDisplayMode } from './summaryLayout'
 
 const EDITOR_LABELS: Record<PreferredEditor, string> = {
   cursor: 'Cursor',
@@ -119,8 +119,8 @@ function runScript(workspaceId: string, name: string, start: boolean) {
     .catch(failed(start ? tf('Could not start {}', name) : tf('Could not stop {}', name)))
 }
 
-/** One supervised child worker row inside the Summary panel's Session relationships block. */
-function InspectorWorkerRow({ parentId, worker: w, docked }: { parentId: string; worker: Agent; docked: boolean }) {
+/** One supervised child worker row inside the Summary card's Session relationships block. */
+function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string; worker: Agent; onOpen?: () => void }) {
   const running = isRunning(w)
   const waiting = w.pending.length > 0
   const failedRun = w.status === 'error'
@@ -154,7 +154,10 @@ function InspectorWorkerRow({ parentId, worker: w, docked }: { parentId: string;
     <div className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70">
       <button
         type="button"
-        onClick={() => openWorkerView(parentId, w.id)}
+        onClick={() => {
+          openWorkerView(parentId, w.id)
+          onOpen?.()
+        }}
         className="flex min-w-0 flex-1 items-start gap-2 text-left"
       >
         <span className="relative mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
@@ -179,8 +182,7 @@ function InspectorWorkerRow({ parentId, worker: w, docked }: { parentId: string;
               <CornerDownRight className={cn('size-3.5', waiting && 'text-(--dot-warning)')} />
               <span
                 className={cn(
-                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px]',
-                  docked ? 'ring-background' : 'ring-popover',
+                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px] ring-popover',
                   waiting ? 'bg-(--dot-warning)' : failedRun ? 'bg-(--danger)' : 'bg-(--dot-success)',
                 )}
               />
@@ -228,11 +230,12 @@ function InspectorWorkerRow({ parentId, worker: w, docked }: { parentId: string;
 function SessionInspectorBody({
   workspace,
   agent,
-  docked = false,
+  onOverlayNavigate,
 }: {
   workspace: Workspace
   agent?: Agent
-  docked?: boolean
+  /** Called on navigation/dialog actions when rendered as a temporary narrow overlay. */
+  onOverlayNavigate?: () => void
 }) {
   const [editors, setEditors] = useState<PreferredEditor[]>(() => editorsCache ?? ['cursor', 'vscode', 'zed'])
   const preferredEditor = useSettings((s) => s.preferredEditor)
@@ -307,6 +310,7 @@ function SessionInspectorBody({
     const parsed = parsePullRequestUrl(pr.url)
     if (parsed) openPullRequestInApp(parsed)
     else void window.aries?.openExternal(pr.url)
+    onOverlayNavigate?.()
   }
 
   const providerLabel = (id: string) => providers.find((p) => p.id === id)?.label ?? id
@@ -354,7 +358,7 @@ function SessionInspectorBody({
                   <ChevronDown className="size-3.5" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-44">
+              <DropdownMenuContent align="end" className="min-w-44" data-summary-portal="true">
                 {(['cursor', 'vscode', 'zed'] as PreferredEditor[]).map((ed) => (
                   <DropdownMenuItem key={ed} onSelect={() => void openEditor(ed)}>
                     <span className="flex-1">{tf('Open in {}', EDITOR_LABELS[ed])}</span>
@@ -412,7 +416,10 @@ function SessionInspectorBody({
           {branch && (
             <button
               type="button"
-              onClick={() => openDialog({ kind: 'branch', cwd })}
+              onClick={() => {
+                openDialog({ kind: 'branch', cwd })
+                onOverlayNavigate?.()
+              }}
               className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-left text-[13px] text-foreground hover:bg-accent/60"
             >
               <GitBranch className="size-4 shrink-0 text-muted-foreground" />
@@ -469,7 +476,10 @@ function SessionInspectorBody({
           <div className="flex h-8 items-center gap-1 rounded-lg px-2 hover:bg-accent/60">
             <button
               type="button"
-              onClick={() => showExplorerTab('changes')}
+              onClick={() => {
+                showExplorerTab('changes')
+                onOverlayNavigate?.()
+              }}
               className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-[13px]"
             >
               <FileDiff className="size-4 shrink-0 text-muted-foreground" />
@@ -489,7 +499,9 @@ function SessionInspectorBody({
                 <span className="shrink-0 text-[12px] text-muted-foreground">0</span>
               )}
             </button>
-            {hasDiff && <ReviewWithButton workspace={workspace} agent={agent} compact />}
+            {hasDiff && (
+              <ReviewWithButton workspace={workspace} agent={agent} compact inSummary onStarted={onOverlayNavigate} />
+            )}
           </div>
         </div>
       )}
@@ -504,7 +516,10 @@ function SessionInspectorBody({
                 type="button"
                 title={t('Handoff to another model…')}
                 aria-label={t('Handoff to another model…')}
-                onClick={() => openHandoffDialog(agent)}
+                onClick={() => {
+                  openHandoffDialog(agent)
+                  onOverlayNavigate?.()
+                }}
                 className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <ArrowRightLeft className="size-3.5" />
@@ -513,7 +528,10 @@ function SessionInspectorBody({
                 type="button"
                 title={t('Delegate subtask (/delegate)')}
                 aria-label={t('Delegate subtask (/delegate)')}
-                onClick={() => openDelegateDialog(agent)}
+                onClick={() => {
+                  openDelegateDialog(agent)
+                  onOverlayNavigate?.()
+                }}
                 className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <GitFork className="size-3.5" />
@@ -522,7 +540,10 @@ function SessionInspectorBody({
                 type="button"
                 title={t('Side chat (/btw)')}
                 aria-label={t('Side chat (/btw)')}
-                onClick={() => openSideChatDialog(agent)}
+                onClick={() => {
+                  openSideChatDialog(agent)
+                  onOverlayNavigate?.()
+                }}
                 className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <MessageSquareDashed className="size-3.5" />
@@ -534,7 +555,10 @@ function SessionInspectorBody({
           {parentAgent && !parentAgent.archived && (
             <button
               type="button"
-              onClick={() => openAgent(parentAgent.id)}
+              onClick={() => {
+                openAgent(parentAgent.id)
+                onOverlayNavigate?.()
+              }}
               className="-mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-accent/70"
             >
               <CornerUpLeft className="size-3.5 shrink-0 text-muted-foreground" />
@@ -560,7 +584,7 @@ function SessionInspectorBody({
           {workers.length > 0 && (
             <div className="-mx-1.5 flex flex-col gap-0.5" data-testid="inspector-workers">
               {workers.map((w) => (
-                <InspectorWorkerRow key={w.id} parentId={agent.id} worker={w} docked={docked} />
+                <InspectorWorkerRow key={w.id} parentId={agent.id} worker={w} onOpen={onOverlayNavigate} />
               ))}
             </div>
           )}
@@ -570,7 +594,10 @@ function SessionInspectorBody({
             <div className="flex items-center gap-1.5 pt-0.5">
               <button
                 type="button"
-                onClick={() => openHandoffDialog(agent)}
+                onClick={() => {
+                  openHandoffDialog(agent)
+                  onOverlayNavigate?.()
+                }}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
               >
                 <ArrowRightLeft className="size-3.5 shrink-0 text-muted-foreground" />
@@ -578,7 +605,10 @@ function SessionInspectorBody({
               </button>
               <button
                 type="button"
-                onClick={() => openDelegateDialog(agent)}
+                onClick={() => {
+                  openDelegateDialog(agent)
+                  onOverlayNavigate?.()
+                }}
                 className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
               >
                 <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
@@ -592,58 +622,20 @@ function SessionInspectorBody({
   )
 }
 
-/** Right-hand Explorer panel displaying the persistent Summary inspector. */
-function SummaryPanel({ workspace }: { workspace: Workspace }) {
-  useZh()
-  const visible = useLayout((l) => l.explorerOpen && l.explorerTab === SUMMARY_PANEL_ID)
-  const agent = useApp((s) => {
-    if (!visible || s.drafting === workspace.id) return undefined
-    const id = s.view.kind === 'workspace' && s.view.workspaceId === workspace.id ? s.view.agentId : undefined
-    return id ? s.agents[id] : undefined
-  })
-  if (!visible) return null
-  return (
-    <div
-      className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto"
-      data-panel-page={SUMMARY_PANEL_ID}
-      data-testid="session-inspector"
-    >
-      <SessionInspectorBody workspace={workspace} agent={agent} docked />
-    </div>
-  )
-}
-
-registerPanel({
-  id: SUMMARY_PANEL_ID,
-  label: 'Summary',
-  icon: <InspectorGlyph />,
-  placement: 'right',
-  order: 1,
-  component: SummaryPanel,
-})
-
-export function SessionInspector({
-  workspace,
+/** Lightweight header button toggling the floating Summary card. */
+export function SessionInspectorTrigger({
   agent,
-  fits = true,
+  open,
+  onToggle,
+  triggerRef,
 }: {
-  workspace: Workspace
   agent?: Agent
-  fits?: boolean
+  open: boolean
+  onToggle: () => void
+  triggerRef?: RefObject<HTMLButtonElement | null>
 }) {
   useZh()
-  const [narrowOpen, setNarrowOpen] = useState(false)
-  const dockedOpen = useLayout((l) => l.explorerOpen && l.explorerTab === SUMMARY_PANEL_ID)
   const agentId = agent?.id
-
-  // When a narrow window widens enough to fit the right Explorer, hand off an open
-  // floating summary into the docked Explorer tab instead of leaving it floating.
-  useEffect(() => {
-    if (fits && narrowOpen) {
-      setNarrowOpen(false)
-      showExplorerTab(SUMMARY_PANEL_ID, { prepend: true })
-    }
-  }, [fits, narrowOpen])
 
   // Primitive badge selector: trigger only re-renders if its badge tone actually flips.
   const badge = useApp((s): 'warn' | 'run' | 'ready' | null => {
@@ -667,18 +659,15 @@ export function SessionInspector({
     return hasRun ? 'run' : hasReady ? 'ready' : null
   })
 
-  const open = fits ? dockedOpen : narrowOpen
-  const trigger = (
+  return (
     <button
+      ref={triggerRef}
       type="button"
       aria-label={t('Summary')}
       title={t('Summary')}
       aria-pressed={open}
       data-testid="session-inspector-trigger"
-      onClick={() => {
-        if (fits) toggleExplorerTab(SUMMARY_PANEL_ID, { prepend: true, collapseWhenEmpty: true })
-        else setNarrowOpen((was) => !was)
-      }}
+      onClick={onToggle}
       className={cn(
         'no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
         open && 'bg-accent text-foreground',
@@ -699,26 +688,66 @@ export function SessionInspector({
       )}
     </button>
   )
+}
 
-  if (fits) return trigger
+/**
+ * Floating Summary card anchored inside the conversation pane's top-right corner.
+ * - `pinned`: stays open beside yielding conversation content; only closes via the trigger (or auto-hide on narrow).
+ * - `overlay`: floats above narrow content with elevated shadow; dismisses on outside click (never on Escape).
+ */
+export function SessionInspectorCard({
+  workspace,
+  agent,
+  mode,
+  triggerRef,
+  onDismissOutside,
+}: {
+  workspace: Workspace
+  agent?: Agent
+  mode: SummaryDisplayMode
+  triggerRef?: RefObject<HTMLButtonElement | null>
+  onDismissOutside: () => void
+}) {
+  useZh()
+  const cardRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (mode !== 'overlay') return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target
+      if (!(target instanceof Node)) return
+      if (cardRef.current?.contains(target)) return
+      if (triggerRef?.current?.contains(target)) return
+      const el = target instanceof Element ? target : target.parentElement
+      // Keep open while interacting with Summary-owned portals (editor menu, review popover)
+      // or dragging pane split handles to give the card room to promote into pinned mode.
+      if (el?.closest('[data-summary-portal="true"], [data-slot="resizable-handle"], [role="separator"]')) return
+      onDismissOutside()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [mode, triggerRef, onDismissOutside])
+
+  if (mode === 'hidden') return null
 
   return (
-    <Popover open={narrowOpen} modal={false}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent
-        align="end"
-        sideOffset={8}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        onPointerDownOutside={(e) => e.preventDefault()}
-        onFocusOutside={(e) => e.preventDefault()}
-        onInteractOutside={(e) => e.preventDefault()}
-        onEscapeKeyDown={(e) => e.preventDefault()}
-        className="scroll-thin max-h-[min(80vh,560px)] w-[324px] overflow-y-auto rounded-2xl border border-border/80 bg-popover p-0 shadow-lg"
-        data-testid="session-inspector"
-      >
-        {narrowOpen && <SessionInspectorBody workspace={workspace} agent={agent} />}
-      </PopoverContent>
-    </Popover>
+    <aside
+      ref={cardRef}
+      aria-label={t('Summary')}
+      data-testid="session-inspector"
+      data-summary-mode={mode}
+      className={cn(
+        'scroll-thin absolute top-2 right-3 z-30 max-h-[min(calc(100%-1rem),560px)] w-[324px] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl bg-popover p-0 text-popover-foreground animate-in fade-in-0 zoom-in-[0.98] duration-150',
+        mode === 'pinned'
+          ? 'border border-border/80 shadow-sm'
+          : 'border border-border shadow-xl ring-1 ring-black/[0.04] dark:ring-white/[0.06]',
+      )}
+    >
+      <SessionInspectorBody
+        workspace={workspace}
+        agent={agent}
+        onOverlayNavigate={mode === 'overlay' ? onDismissOutside : undefined}
+      />
+    </aside>
   )
 }

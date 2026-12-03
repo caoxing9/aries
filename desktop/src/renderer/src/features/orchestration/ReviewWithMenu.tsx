@@ -85,12 +85,14 @@ export function ReviewWithButton({
   agent: explicitAgent,
   paths,
   compact = false,
+  inSummary = false,
   onStarted,
 }: {
   workspace: Workspace
   agent?: Agent
   paths?: string[]
   compact?: boolean
+  inSummary?: boolean
   onStarted?: () => void
 }) {
   useZh()
@@ -116,7 +118,12 @@ export function ReviewWithButton({
           {!compact && <span>{t('Review with…')}</span>}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-[290px] p-2">
+      <PopoverContent
+        align="end"
+        sideOffset={6}
+        className="w-[290px] p-2"
+        data-summary-portal={inSummary ? 'true' : undefined}
+      >
         <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[11.5px] text-muted-foreground">
           <ShieldCheck className="size-3.5 text-primary" />
           <span>{t('Read-only review on current uncommitted changes')}</span>
