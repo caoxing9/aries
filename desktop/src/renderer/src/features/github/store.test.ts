@@ -11,6 +11,8 @@ import {
   popPrHistory,
   PR_PANEL,
   promotePrToTab,
+  refreshRepoPrs,
+  repoKey,
   sendPrPromptToAgent,
   useInbox,
   viewKey,
@@ -263,6 +265,27 @@ describe('github PR navigation and store', () => {
       const ok = await fetchOp({ op: 'view', repo: 'caoxing9/aries', number: 198 }, { keepOnError: true })
       expect(ok).toBe(false)
       expect(useInbox.getState().data[key]).toEqual(cached)
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
+    }
+  })
+
+  it("keeps a folder's own pull requests apart from everyone's", async () => {
+    const root = workspace.directory
+    const github = vi.fn(async (op: { mine?: boolean }) => ({
+      ok: true,
+      value: { items: op.mine ? ['a'] : ['a', 'b'] },
+    }))
+    const prevWindow = globalThis.window
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { aries: { github } } })
+    try {
+      refreshRepoPrs(root, 'open')
+      refreshRepoPrs(root, 'open', true)
+      await vi.waitFor(() => expect(Object.keys(useInbox.getState().data)).toHaveLength(2))
+      expect(github.mock.calls.map(([op]) => op.mine)).toEqual([false, true])
+      const { data } = useInbox.getState()
+      expect(data[repoKey(root, 'open')]).toEqual({ ok: true, value: { items: ['a', 'b'] } })
+      expect(data[repoKey(root, 'open', true)]).toEqual({ ok: true, value: { items: ['a'] } })
     } finally {
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
     }

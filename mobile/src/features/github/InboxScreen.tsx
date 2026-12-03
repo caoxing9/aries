@@ -12,7 +12,16 @@ import { t, tn, useZh } from '@/lib/i18n'
 import { HeaderButton } from '@/features/changes/parts'
 import { byRepository, INBOX_MAX, type InboxItem, inboxOf, localOf } from './model'
 import { Chip, Message, Segmented, stateMark } from './parts'
-import { inboxLimit, inboxLoadMore, inboxOpened, listKey, refreshInbox, setInboxFilter, useGitHub } from './store'
+import {
+  inboxLimit,
+  inboxLoadMore,
+  inboxOpened,
+  listKey,
+  refreshInbox,
+  setInboxFilter,
+  setMine,
+  useGitHub,
+} from './store'
 import { WorkingMark } from '@/components/WorkingMark'
 
 type Pick = 'open' | 'draft' | 'merged' | 'closed'
@@ -20,7 +29,8 @@ type Pick = 'open' | 'draft' | 'merged' | 'closed'
 export default function InboxScreen({ root }: { root?: string } = {}) {
   useZh()
   const filter = useGitHub((s) => s.filter)
-  const key = listKey(filter.state, root)
+  const mine = useGitHub((s) => s.mine) && !!root
+  const key = listKey(filter.state, root, mine)
   const answer = useGitHub((s) => s.data[key])
   const loading = useGitHub((s) => !!s.loading[key])
   useGitHub((s) => s.limits)
@@ -30,7 +40,7 @@ export default function InboxScreen({ root }: { root?: string } = {}) {
   const inbox = useMemo(() => (answer?.ok ? inboxOf(answer.data, filter.state) : null), [answer, filter.state])
   const sections = useMemo(() => {
     if (!inbox) return []
-    // A project's closed ones are `gh pr list`'s, merged among them: those apart.
+    // An older Aries on the computer has the merged among a project's closed ones: those apart.
     const items = inbox.items.filter((i) => (!filter.drafts || i.draft) && (!root || i.state === filter.state))
     return byRepository(inbox.local, items).map(([repo, data]) => {
       const root = localOf(inbox.local, repo)
@@ -41,15 +51,17 @@ export default function InboxScreen({ root }: { root?: string } = {}) {
   const more = !!inbox && inbox.items.length >= limit && limit < INBOX_MAX
 
   const pick: Pick = filter.drafts ? 'draft' : filter.state
-  const empty = filter.drafts
-    ? t('No drafts')
-    : filter.state === 'merged'
-      ? t('No merged pull requests')
-      : filter.state === 'closed'
-        ? t('No closed pull requests')
-        : root
-          ? t('No open pull requests')
-          : t('No open pull requests involve you')
+  const empty = mine
+    ? t('No pull requests of yours here')
+    : filter.drafts
+      ? t('No drafts')
+      : filter.state === 'merged'
+        ? t('No merged pull requests')
+        : filter.state === 'closed'
+          ? t('No closed pull requests')
+          : root
+            ? t('No open pull requests')
+            : t('No open pull requests involve you')
 
   return (
     <View className="flex-1 bg-grouped">
@@ -85,6 +97,28 @@ export default function InboxScreen({ root }: { root?: string } = {}) {
                 { value: 'closed', label: t('Closed') },
               ]}
             />
+            {!!root && (
+              <Pressable
+                onPress={() => setMine(!mine, root)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={t('Only pull requests you opened')}
+                accessibilityState={{ selected: mine }}
+                className={`mt-3 flex-row items-center gap-1.5 self-end rounded-full px-3 py-1.5 active:opacity-70 ${mine ? 'bg-primary' : 'bg-card'}`}
+              >
+                <Icon
+                  sf="person"
+                  md="person-outline"
+                  size={13}
+                  color={mine ? 'primary-foreground' : 'muted-foreground'}
+                />
+                <Text
+                  className={`text-[13px] font-medium ${mine ? 'text-primary-foreground' : 'text-muted-foreground'}`}
+                >
+                  {t('Mine')}
+                </Text>
+              </Pressable>
+            )}
           </View>
         }
         renderSectionHeader={({ section }) => (
