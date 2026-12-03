@@ -1,8 +1,8 @@
 {
   "id": "github-pr-watch",
   "name": "GitHub PR 值守",
-  "description": "有人在 GitHub 上把你设为 reviewer 时，在飞书告诉对方你在 review，替你 review 这个 PR；结论提交在 PR 上，并在飞书通知作者。对方再请求你 review、或在 PR 里 @你时，接着原来的对话处理",
-  "version": "0.8.0",
+  "description": "有人在 GitHub 上把你设为 reviewer 时，在飞书告诉对方你在 review，替你 review 这个 PR：问题分级写在对应的代码行上，整体给出评级，并在飞书通知作者。对方再请求你 review、或在 PR 里 @你时，接着原来的对话核对上次的评论",
+  "version": "0.9.0",
   "requires": [
     "github",
     "feishu"
