@@ -2957,6 +2957,184 @@ async fn background_work_a_fork_and_going_back() {
     );
 }
 
+/// A conversation resumed in a terminal: what is said there comes into
+/// Aries, once and in its place, and the next message from here goes to a
+/// process that knows of it.
+#[tokio::test]
+async fn what_is_said_in_a_terminal_comes_into_the_conversation() {
+    let user = tempfile::tempdir().unwrap();
+    let folder = user.path().join(".claude/projects/-p");
+    fs::create_dir_all(&folder).unwrap();
+    let record = folder.join("session-1.jsonl");
+    let write = |entries: &[Value]| {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new().create(true).append(true).open(&record).unwrap();
+        for entry in entries {
+            writeln!(file, "{entry}").unwrap();
+        }
+    };
+    let person = |id: &str, at: &str, text: &str| json!({"type":"user","uuid":id,"timestamp":at,"message":{"content":text}});
+    let reply = |text: &str| json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":text}]}});
+    let (first, second) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+    // Before any turn the test runs ended, and after all of them.
+    let (before, after) = ("2020-01-01T00:00:00Z", "2099-01-01T00:00:00Z");
+
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "claude",
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> args
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    case "$line" in *'"type":"user"'*)
+        say '{"type":"system","subtype":"init","session_id":"session-1"}'
+        say '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[{"type":"text","text":"ok"}]}}'
+        say '{"type":"result","is_error":false}' ;;
+    esac
+done
+"#,
+    );
+    service.cli_with_env("start", &[("HOME", user.path().to_str().unwrap())]);
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request","source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"claude"},"initialPrompt":"one","clientMessageId":first}})).await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    finished(&mut socket).await;
+
+    async fn refresh(socket: &mut Socket, agent: &Value) {
+        let done = ask(socket, json!({"type":"refresh_agent_request","agentId":agent})).await;
+        assert_eq!(done["type"], "refresh_agent_response", "{done}");
+    }
+    /// What the conversation says, a call by how it stands.
+    async fn said(socket: &mut Socket, agent: &Value) -> Vec<String> {
+        let timeline = ask(socket, json!({"type":"fetch_agent_timeline_request","agentId":agent})).await;
+        timeline["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let item = &row["item"];
+                item["text"].as_str().or(item["status"].as_str()).unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    // What ran here is in the record too, and is not read again.
+    write(&[person(first, before, "one"), reply("ok")]);
+    refresh(&mut socket, &agent).await;
+    assert_eq!(said(&mut socket, &agent).await, ["one", "ok"]);
+
+    // A turn in a terminal, read in the middle of a command.
+    write(&[
+        person("t1", after, "from a terminal"),
+        json!({"type":"assistant","message":{"model":"m","content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"}}]}}),
+    ]);
+    send(&mut socket, json!({"type":"session","message":{"type":"refresh_agent_request","agentId":agent,"requestId":"r"}})).await;
+    // A client with it open is told to load it again.
+    let told = loop {
+        let frame = read(&mut socket).await;
+        if frame["message"]["type"] == "agent.timeline.replacement" {
+            break frame["message"]["payload"]["agentId"].clone();
+        }
+    };
+    assert_eq!(told, agent);
+    assert_eq!(said(&mut socket, &agent).await, ["one", "ok", "from a terminal", "running"]);
+
+    // The rest of it, the service having started again meanwhile.
+    service.cli("stop");
+    write(&[
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"a.txt"}]}}),
+        reply("One file."),
+    ]);
+    service.cli_with_env("start", &[("HOME", user.path().to_str().unwrap())]);
+    let mut socket = service.connect(true).await;
+    for _ in 0..2 {
+        refresh(&mut socket, &agent).await;
+        assert_eq!(
+            said(&mut socket, &agent).await,
+            ["one", "ok", "from a terminal", "completed", "One file."]
+        );
+    }
+
+    // From here: the process that takes it stays for the next message.
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"two","messageId":second})).await;
+    finished(&mut socket).await;
+    let starts = || fs::read_to_string(service.0.path().join("args")).unwrap().lines().count();
+    assert_eq!(starts(), 2);
+
+    // Said in the terminal and not read yet when the next message is sent
+    // from here: it goes before it, and a new process resumes them both.
+    write(&[person(second, before, "two"), reply("ok"), person("t2", after, "again"), reply("yes")]);
+    // As if written well after the last turn here ended.
+    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+    fs::File::options().append(true).open(&record).unwrap().set_modified(later).unwrap();
+    ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent,"text":"three"})).await;
+    finished(&mut socket).await;
+    let all = ["one", "ok", "from a terminal", "completed", "One file.", "two", "ok", "again", "yes", "three", "ok"];
+    assert_eq!(said(&mut socket, &agent).await, all);
+    assert_eq!(starts(), 3);
+    let args = fs::read_to_string(service.0.path().join("args")).unwrap();
+    assert!(args.lines().last().unwrap().contains("--resume session-1"), "{args}");
+
+    // All of it is here: nothing is read twice.
+    refresh(&mut socket, &agent).await;
+    assert_eq!(said(&mut socket, &agent).await, all);
+}
+
+/// Codex's record names messages its own way: a turn the service stopped
+/// under is not taken for one of a terminal's, and one of a terminal's is.
+#[tokio::test]
+async fn a_codex_turn_cut_short_is_not_read_as_a_terminal_s() {
+    let user = tempfile::tempdir().unwrap();
+    let folder = user.path().join(".codex/sessions/2026/01/01");
+    fs::create_dir_all(&folder).unwrap();
+    let record = folder.join("rollout-2026-01-01-thread-1.jsonl");
+    let done = |at: &str, kind: &str, id: &str, text: &str| {
+        json!({"type":"event_msg","timestamp":at,"payload":{"type":"item_completed",
+            "item":{"type":kind,"id":id,"content":[{"type":"text","text":text}]}}})
+        .to_string()
+            + "\n"
+    };
+    let here = done("2026-01-01T00:00:01Z", "UserMessage", "item-1", "go");
+    fs::write(&record, &here).unwrap();
+
+    let service = Service(tempfile::tempdir().unwrap());
+    let home = service.0.path();
+    fs::write(
+        home.join("state.json"),
+        json!({"projects":{},"workspaces":{},"agents":{"a1":{"id":"a1","provider":"codex","cwd":home,
+            "status":"running","persistence":{"sessionId":"thread-1"},"updatedAt":"2026-01-01T00:00:00Z"}}})
+        .to_string(),
+    )
+    .unwrap();
+    fs::create_dir_all(home.join("timelines")).unwrap();
+    fs::write(
+        home.join("timelines/a1.jsonl"),
+        json!({"s":1,"e":1,"i":{"type":"user_message","text":"go","messageId":"m1"}}).to_string() + "\n",
+    )
+    .unwrap();
+    service.cli_with_env("start", &[("HOME", user.path().to_str().unwrap())]);
+    let mut socket = service.connect(true).await;
+    let there = here
+        + &done("2099-01-01T00:00:00Z", "UserMessage", "item-2", "from a terminal")
+        + &done("2099-01-01T00:00:01Z", "AgentMessage", "item-3", "yes");
+    for (written, wanted) in [(None, vec!["go"]), (Some(there), vec!["go", "from a terminal", "yes"])] {
+        if let Some(written) = written {
+            fs::write(&record, written).unwrap();
+        }
+        ask(&mut socket, json!({"type":"refresh_agent_request","agentId":"a1"})).await;
+        let timeline = ask(&mut socket, json!({"type":"fetch_agent_timeline_request","agentId":"a1"})).await;
+        let said: Vec<_> = timeline["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["item"]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(said, wanted, "{timeline}");
+    }
+}
+
 /// Going back, with the real Claude Code: its files and its memory.
 #[tokio::test]
 #[ignore = "runs the host's own Claude Code, on its account"]

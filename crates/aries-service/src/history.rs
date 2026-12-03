@@ -6,7 +6,9 @@
 //! `<home>/sessions/<date>/rollout-…-<thread>.jsonl`), and a
 //! conversation brought over from the old service arrives as its id
 //! and nothing said in it. So the first time such a conversation is
-//! opened, its record is read into its timeline.
+//! opened, its record is read into its timeline. And a conversation may
+//! go on outside Aries, in a terminal that resumed its session: what the
+//! record says since is read after it (`Host::catch_up`).
 //!
 //! Only by the session id a conversation here has: nothing is looked
 //! for, or listed, that this service was not already given.
@@ -27,9 +29,35 @@ use std::{
 #[derive(Default)]
 struct Items {
     list: Vec<Value>,
+    /// How many were there where what is asked for begins.
+    before: Option<usize>,
+}
+
+/// The lines of `record`, each with the byte it begins at.
+fn lines(record: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut next = 0;
+    record.split_inclusive('\n').map(move |line| {
+        let start = next;
+        next += line.len();
+        (start, line)
+    })
 }
 
 impl Items {
+    /// A line that begins at `start` is about to be read; what is asked
+    /// for is what the lines from `from` on say.
+    fn line(&mut self, start: usize, from: usize) {
+        if start >= from {
+            self.before.get_or_insert(self.list.len());
+        }
+    }
+
+    /// What was asked for.
+    fn asked(mut self) -> Vec<Value> {
+        let before = self.before.unwrap_or(self.list.len());
+        self.list.split_off(before)
+    }
+
     fn push(&mut self, item: Value) {
         self.list.push(item);
     }
@@ -66,22 +94,31 @@ fn typed(text: &str) -> Option<&str> {
 }
 
 /// Claude Code's record of a session, as timeline items.
-pub fn claude(record: &str) -> Vec<Value> {
-    claude_items(record, false)
+#[cfg(test)]
+fn claude(record: &str) -> Vec<Value> {
+    claude_items(record, false, 0)
 }
 
 /// Claude Code's record as timeline items: a session's (`sidechain`
 /// false: what an agent it started said is left out), or the record of an
 /// agent a session started (`sidechain` true: every line of it is one).
-fn claude_items(record: &str, sidechain: bool) -> Vec<Value> {
+/// Only what its lines from byte `from` on say; a call made before that
+/// and answered after it is known by then.
+fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Value> {
     let mut items = Items::default();
     let mut calls: HashMap<String, (String, Value)> = HashMap::new();
-    for line in record.lines() {
+    for (start, line) in lines(record) {
+        items.line(start, from);
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        // An agent it started, and what Claude Code noted for itself.
-        if (entry["isSidechain"] == true && !sidechain) || entry["isMeta"] == true {
+        // An agent it started, and what Claude Code noted for itself: the
+        // summary it goes on from once it has compacted is written as the
+        // person's, who never said it.
+        if (entry["isSidechain"] == true && !sidechain)
+            || entry["isMeta"] == true
+            || entry["isCompactSummary"] == true
+        {
             continue;
         }
         let content = &entry["message"]["content"];
@@ -174,17 +211,26 @@ fn claude_items(record: &str, sidechain: bool) -> Vec<Value> {
                     }
                 }
             }
+            Some("system") if entry["subtype"] == "compact_boundary" => {
+                items.push(json!({"type":"compaction","status":"completed"}))
+            }
             _ => {}
         }
     }
-    items.list
+    items.asked()
+}
+
+#[cfg(test)]
+fn codex(record: &str) -> Vec<Value> {
+    codex_items(record, 0)
 }
 
 /// Codex's record of a thread, as timeline items: what it noted as each
-/// item of a turn was done.
-pub fn codex(record: &str) -> Vec<Value> {
+/// item of a turn was done. Only what its lines from byte `from` on say.
+fn codex_items(record: &str, from: usize) -> Vec<Value> {
     let mut items = Items::default();
-    for line in record.lines() {
+    for (start, line) in lines(record) {
+        items.line(start, from);
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
@@ -258,7 +304,7 @@ pub fn codex(record: &str) -> Vec<Value> {
             _ => {}
         }
     }
-    items.list
+    items.asked()
 }
 
 /// The file named `name` (or whose name ends with it) at most `depth`
@@ -322,7 +368,7 @@ pub fn claude_subagent(settings: &Value, session: &str, call: &str) -> Option<Ve
             continue;
         }
         let record = fs::read_to_string(dir.join(format!("{stem}.jsonl"))).ok()?;
-        return Some(claude_items(&record, true));
+        return Some(claude_items(&record, true, 0));
     }
     None
 }
@@ -766,43 +812,64 @@ pub fn cut(settings: &Value, session: &str, message: &str) -> Result<Option<Stri
     Ok(Some(fresh))
 }
 
+/// Where the CLI of a provider of `family` (Claude Code or Codex) keeps
+/// its record of `session`, if it is on this host.
+pub fn record(family: &str, settings: &Value, session: &str) -> Option<PathBuf> {
+    match family {
+        "claude" => claude_record(settings, session),
+        // An id, as the CLIs make them: not a path to anywhere.
+        "codex"
+            if !session.is_empty()
+                && session
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-') =>
+        {
+            let tail = format!("-{session}.jsonl");
+            find(
+                &crate::models::kept(settings, "CODEX_HOME", ".codex").join("sessions"),
+                3,
+                &|name| name.starts_with("rollout-") && name.ends_with(&tail),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// What the record at `path` says from byte `from` on, and the byte it
+/// was read to: where to go on from as the CLI writes more. A line it is
+/// in the middle of writing is left for then.
+pub fn since(family: &str, path: &Path, from: usize) -> std::io::Result<(Vec<Value>, usize)> {
+    let mut text = fs::read_to_string(path)?;
+    let last = text.rfind('\n').map_or(0, |at| at + 1);
+    if serde_json::from_str::<Value>(&text[last..]).is_err() {
+        text.truncate(last);
+    }
+    let items = if family == "codex" {
+        codex_items(&text, from)
+    } else {
+        claude_items(&text, false, from)
+    };
+    Ok((items, text.len()))
+}
+
 /// What was said in `session` of a provider of `family`, by its CLI's
 /// record: nothing if there is no such record here.
 pub fn read(family: &str, settings: &Value, session: &str) -> Vec<Value> {
-    // An id, as the CLIs make them: not a path to anywhere.
-    if session.is_empty()
-        || !session
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
-        return Vec::new();
-    }
     if family == "antigravity" {
+        // An id, as the CLIs make them: not a path to anywhere.
+        if session.is_empty()
+            || !session
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return Vec::new();
+        }
         return antigravity_subagent(settings, session).unwrap_or_default();
     }
-    let record = if family == "codex" {
-        let tail = format!("-{session}.jsonl");
-        find(
-            &crate::models::kept(settings, "CODEX_HOME", ".codex").join("sessions"),
-            3,
-            &|name| name.starts_with("rollout-") && name.ends_with(&tail),
-        )
-    } else {
-        let name = format!("{session}.jsonl");
-        find(
-            &crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("projects"),
-            1,
-            &|found| found == name,
-        )
-    };
-    let Some(text) = record.and_then(|path| fs::read_to_string(path).ok()) else {
-        return Vec::new();
-    };
-    if family == "codex" {
-        codex(&text)
-    } else {
-        claude(&text)
-    }
+    record(family, settings, session)
+        .and_then(|path| since(family, &path, 0).ok())
+        .map(|(said, _)| said)
+        .unwrap_or_default()
 }
 
 /// Where a folder's repository is kept, from its `origin` (`git@github.com:
@@ -1022,6 +1089,58 @@ mod tests {
             (&json!("completed"), &json!("a.txt"))
         );
         assert_eq!(items[5]["text"], "\n\nDone.");
+    }
+
+    #[test]
+    fn a_record_is_read_on_from_where_it_was_read_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s1.jsonl");
+        let line = |entry: Value| format!("{entry}\n");
+        let mut record = line(json!({"type":"user","uuid":"u1","message":{"content":"look"}}))
+            + &line(json!({"type":"assistant","message":{"model":"m","content":[
+                {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}));
+        fs::write(&path, &record).unwrap();
+        let (said, end) = since("claude", &path, 0).unwrap();
+        assert_eq!((said.len(), end), (2, record.len()));
+        assert_eq!(since("claude", &path, end).unwrap(), (vec![], end));
+
+        // The call made before is known when it is answered; the line
+        // being written now is left for the next time.
+        record += &line(json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"t1","content":"a.txt"}]}}));
+        record += &line(json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"One."}]}}));
+        let whole = record.len();
+        fs::write(&path, format!("{record}{}", r#"{"type":"assis"#)).unwrap();
+        let (said, end) = since("claude", &path, end).unwrap();
+        assert_eq!(end, whole);
+        assert_eq!(
+            (&said[0]["callId"], &said[0]["status"], &said[0]["detail"]["command"]),
+            (&json!("t1"), &json!("completed"), &json!("ls"))
+        );
+        assert_eq!((said.len(), &said[1]["text"]), (2, &json!("One.")));
+
+        // A reply that goes on joins what was read of it.
+        record += &line(json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"Two."}]}}));
+        fs::write(&path, &record).unwrap();
+        let (said, _) = since("claude", &path, end).unwrap();
+        assert_eq!((said.len(), &said[0]["text"]), (1, &json!("\n\nTwo.")));
+    }
+
+    #[test]
+    fn a_compaction_is_said_and_its_summary_is_not_the_person_s() {
+        let record = [
+            json!({"type":"user","uuid":"u1","message":{"content":"go"}}),
+            json!({"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}),
+            json!({"type":"user","uuid":"u2","isCompactSummary":true,"message":{"content":"This session is being continued"}}),
+            json!({"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"On."}]}}),
+        ]
+        .map(|entry| entry.to_string())
+        .join("\n");
+        let kinds: Vec<_> = claude(&record)
+            .iter()
+            .map(|item| item["type"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(kinds, ["user_message", "compaction", "assistant_message"]);
     }
 
     #[test]
