@@ -411,8 +411,7 @@ function Notifications() {
   const [permission, setPermission] = useState<Permission>(() =>
     typeof Notification === 'undefined' ? 'unavailable' : Notification.permission,
   )
-  const whenName = (w: NotifyWhen) =>
-    w === 'never' ? t('Never') : w === 'away' ? t('Only when unfocused') : t('Always')
+  const whenName = (w: NotifyWhen) => (w === 'never' ? t('Never') : w === 'away' ? t('Unless on screen') : t('Always'))
   return (
     <SCard>
       <SRow

@@ -767,7 +767,7 @@
   "One file with all of it, for someone to add on their computer: nothing to host, and no address to give": "所有内容都在一个文件里，对方在自己电脑上添加即可：不用托管，也不用给地址",
   "One someone shared with you, its settings filled in. It runs its scripts on that computer: add only what you trust": "别人分享给你的集成，设置已经填好。它会在那台电脑上运行自己的脚本：只添加你信任的来源",
   "Only pull requests you opened": "只看你创建的 PR",
-  "Only when unfocused": "仅在未聚焦时",
+  "Unless on screen": "不在眼前时",
   "Open": "打开",
   "Open Integrations": "打开集成页",
   "Open Plugins": "打开插件页",

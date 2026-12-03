@@ -760,13 +760,13 @@ export function TurnStats({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="-mr-1.5 flex h-[22px] items-center gap-[3px] rounded-md px-1.5 hover:bg-(--hl) data-[state=open]:bg-(--hl)"
+          className="-mx-1.5 flex h-[22px] items-center gap-[3px] rounded-md px-1.5 hover:bg-(--hl) data-[state=open]:bg-(--hl)"
         >
           <span className="text-[11px] text-(--fg-faint) tabular-nums">{stats}</span>
           <ChevronDown className="size-[11px] text-(--fg-faint)" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-auto p-2">
+      <PopoverContent align="start" className="w-auto p-2">
         <TurnTrace items={items} reply={reply} />
       </PopoverContent>
     </Popover>
