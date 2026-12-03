@@ -200,6 +200,7 @@ function AssistantRow({
   turnEnd,
   turnLive,
   turnTook,
+  live,
 }: {
   item: Extract<Item, { kind: 'assistant' }>
   index: number
@@ -210,6 +211,8 @@ function AssistantRow({
   turnLive: boolean
   /** Present when total turn duration was not already placed on a top work/group/elapsed row. */
   turnTook?: number
+  /** The agent, while its turn runs and these are its last words: the live line in the actions' row. */
+  live?: Agent
 }) {
   const me = useRef<HTMLDivElement>(null)
   // Written, a reply with quotes in it shows each quote apart, with a copy button of its own.
@@ -233,7 +236,11 @@ function AssistantRow({
       <MessageTime at={item.at} />
       {turnEnd && (
         <div className="flex items-center select-none" data-find-skip="">
-          <ReplyActions text={item.text} at={item.at} shown={!streaming} root={me} />
+          {live ? (
+            <LiveRow agent={live} items={items} inline />
+          ) : (
+            <ReplyActions text={item.text} at={item.at} shown={!streaming} root={me} />
+          )}
           <span className="flex-1" />
           {!turnLive && <TurnStats items={items} reply={index} showDuration={turnTook !== undefined} />}
         </div>
@@ -337,6 +344,7 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
           took={row.took}
           open={row.open}
           hasThought={row.hasThought}
+          live={row.live}
         />
       )
     case 'work':
@@ -368,6 +376,7 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
           turnEnd={row.turnEnd}
           turnLive={turnLive}
           turnTook={row.turnTook}
+          live={running && !readOnly && last && row.turnEnd && agent ? agent : undefined}
         />
       )
     }
@@ -462,7 +471,11 @@ export function Timeline({
 
   const rows = useMemo(() => {
     const list = foldAs(items, running || settling, folds, display)
-    if (running && !readOnly) list.push({ kind: 'live' })
+    // The live line under the turn's last words stands in their actions' row (see AssistantRow), not a row of its
+    // own: when the turn ends the actions take its place, and nothing under the reply goes away.
+    const tail = list[list.length - 1]
+    const inReply = tail?.kind === 'item' && tail.turnEnd && items[tail.index]?.kind === 'assistant'
+    if (running && !readOnly && !inReply) list.push({ kind: 'live' })
     return list
   }, [items, running, settling, folds, display, readOnly])
 

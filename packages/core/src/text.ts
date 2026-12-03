@@ -300,6 +300,19 @@ export function tookLabel(secs: number, zh = isZh()): string {
   return zh ? `用时 ${dur}` : `Took ${dur}`
 }
 
+/** A running turn's thinking line, counting ("工作中 12s"): it becomes "用时 12s" in place when the turn ends. */
+export function workingLabel(secs: number, zh = isZh()): string {
+  const dur = secs < 1 ? '0s' : elapsed(secs)
+  return zh ? `工作中 ${dur}` : `Working ${dur}`
+}
+
+/** Seconds since a turn's message was sent (its `at`), counted from `fallback` when it has none. */
+export function secondsSince(at: string | undefined, fallback: number, now = Date.now()): number {
+  const began = Date.parse(at ?? '')
+  const from = Number.isFinite(began) && began <= now ? began : fallback
+  return Math.max(0, Math.floor((now - from) / 1000))
+}
+
 /** How long a turn has run, as the live line says it ("41s", "2m 41s"). */
 export function runTime(secs: number, zh = isZh()): string {
   if (zh) {

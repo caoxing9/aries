@@ -64,7 +64,19 @@ import {
   workTally,
 } from '@aries/core/fold'
 import { openPath, previewPath, setFold, statPaths, useTimelineUi } from './store'
-import { extOf, fileKind, fileSize, fileUrl, gist, middleCut, nameOf, shortDir, tookLabel } from '@aries/core/text'
+import {
+  extOf,
+  fileKind,
+  fileSize,
+  fileUrl,
+  gist,
+  middleCut,
+  nameOf,
+  secondsSince,
+  shortDir,
+  tookLabel,
+  workingLabel,
+} from '@aries/core/text'
 import { Lines, ToolGlyph, toolVerb } from './ToolRow'
 
 const KIND_ICONS: Record<string, typeof File> = {
@@ -170,7 +182,23 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
   )
 }
 
-/** A finished turn's total duration above its reply ("用时 46m 11s >"): opens thinking inline when present, else the turn trace. */
+/** Seconds the running turn (its message at `items[start - 1]`) has run, ticking each second. */
+function useRunning(items: Item[], start: number, on: boolean): number {
+  const [mounted] = useState(() => Date.now())
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!on) return
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [on])
+  const lead = items[start - 1]
+  return secondsSince(lead?.kind === 'user' ? lead.at : undefined, mounted)
+}
+
+/**
+ * A turn's thinking, folded, where it began: "工作中 12s" while the turn runs, the same line "用时 12s >" once
+ * it is done (so the reply under it does not move); opens the thinking inline, else the turn trace.
+ */
 export function ElapsedLine({
   agentId,
   items,
@@ -180,6 +208,7 @@ export function ElapsedLine({
   took,
   open,
   hasThought,
+  live = false,
 }: {
   agentId: string
   items: Item[]
@@ -189,8 +218,10 @@ export function ElapsedLine({
   took: number
   open: boolean
   hasThought: boolean
+  live?: boolean
 }) {
-  const label = tookLabel(took, isZh())
+  const running = useRunning(items, start, live)
+  const label = live ? workingLabel(running, isZh()) : tookLabel(took, isZh())
   if (hasThought) {
     return (
       <button
@@ -201,7 +232,12 @@ export function ElapsedLine({
         aria-expanded={open}
         className="group/elapsed -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
       >
-        <span className="text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground">
+        <span
+          className={cn(
+            'text-[14px] text-muted-foreground tabular-nums group-hover/elapsed:text-foreground',
+            live && 'shimmer-text',
+          )}
+        >
           {label}
         </span>
         <ChevronRight

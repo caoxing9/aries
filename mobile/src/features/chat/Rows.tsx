@@ -32,7 +32,7 @@ import {
 } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import type { Agent } from '@aries/core/model'
-import { chatTime, tookLabel } from '@aries/core/text'
+import { chatTime, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
@@ -307,6 +307,42 @@ function Reply({
   )
 }
 
+/**
+ * A running turn's thinking, folded, where it began: "工作中 12s", counting; the same line becomes
+ * "用时 12s" when the turn ends, so the reply under it does not move.
+ */
+function WorkingLine({
+  items,
+  start,
+  open,
+  onPress,
+}: {
+  items: Item[]
+  start: number
+  open: boolean
+  onPress: () => void
+}) {
+  const [mounted] = useState(() => Date.now())
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const lead = items[start - 1]
+  const label = workingLabel(secondsSince(lead?.kind === 'user' ? lead.at : undefined, mounted), isZh())
+  return (
+    <Pressable onPress={onPress} className="flex-row items-center gap-1.5 py-1.5 active:opacity-60">
+      <Text className="text-sm text-muted-foreground">{label}</Text>
+      <Icon
+        sf={open ? 'chevron.down' : 'chevron.right'}
+        md={open ? 'expand-more' : 'chevron-right'}
+        size={11}
+        color="faint"
+      />
+    </Pressable>
+  )
+}
+
 function Thinking({ text, live, grouped }: { text: string; live: boolean; grouped?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
@@ -499,6 +535,8 @@ export function RowView({
     case 'live':
       return <LiveLine agent={agent} items={items} />
     case 'elapsed': {
+      if (row.live)
+        return <WorkingLine items={items} start={row.start} open={row.open} onPress={() => onToggle(row.id)} />
       const label = tookLabel(row.took, isZh())
       if (!row.hasThought) {
         return <Text className="py-1.5 text-sm text-muted-foreground">{label}</Text>
