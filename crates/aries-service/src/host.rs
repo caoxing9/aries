@@ -2115,13 +2115,6 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             };
             json!({"provider":provider,"features":features})
         }
-        // The app says whether it is in front, every half minute while it
-        // is: a turn's end is not pushed to the phone while someone is
-        // here using it (`push`).
-        "aries.presence.request" => {
-            host.push.presence(request["front"] == true);
-            json!({})
-        }
         // The plan's limit is near: the app watches the plans, the push
         // goes from here.
         "aries.push.usage.request" => {

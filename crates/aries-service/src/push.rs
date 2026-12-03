@@ -10,9 +10,9 @@
 //! What is said, and when:
 //! - an approval or a question: at once;
 //! - a turn that finished or failed: five seconds later, unless another
-//!   turn began meanwhile (a follow-up queued) — and not while someone is
-//!   at this Mac using Aries (its window in front, the Mac used within
-//!   five minutes): the app says so ([`Pusher::presence`]);
+//!   turn began meanwhile (a follow-up queued) — whether or not someone is
+//!   at this Mac: the Mac notifies too, and the phone is not kept quiet
+//!   for it;
 //! - a turn the user stopped, or one before this service started: nothing;
 //! - several turns done together: one push for them all.
 
@@ -30,10 +30,6 @@ use crate::host::Shared;
 /// How long a turn's end waits before it is said: a follow-up that begins
 /// meanwhile makes it no news.
 const CONFIRM: Duration = Duration::from_secs(5);
-/// How long the app's word that it is in front holds without another.
-const PRESENT_FOR: Duration = Duration::from_secs(90);
-/// How long without a key or the pointer before the Mac is left (seconds).
-const AWAY_AFTER: f64 = 300.0;
 
 pub struct Pusher {
     home: PathBuf,
@@ -43,13 +39,11 @@ pub struct Pusher {
     tx: Option<mpsc::UnboundedSender<Value>>,
     /// Turns' ends waiting to be said, with when.
     waiting: Vec<(Instant, Note)>,
-    /// Until when the app said it is in front.
-    present_until: Option<Instant>,
 }
 
 impl Pusher {
     pub fn new(home: PathBuf) -> Self {
-        let mut pusher = Self { home, file: ServiceFile::default(), read_at: None, tx: None, waiting: Vec::new(), present_until: None };
+        let mut pusher = Self { home, file: ServiceFile::default(), read_at: None, tx: None, waiting: Vec::new() };
         pusher.reload();
         pusher
     }
@@ -83,18 +77,6 @@ impl Pusher {
         self.waiting.retain(|(_, n)| n.agent != agent);
     }
 
-    /// The app is in front (`true`, said again every half minute while it
-    /// is) or not.
-    pub fn presence(&mut self, front: bool) {
-        self.present_until = front.then(|| Instant::now() + PRESENT_FOR);
-    }
-
-    /// Someone is at this Mac using Aries: its window in front, and the
-    /// Mac used lately.
-    fn in_use(&self) -> bool {
-        self.present_until.is_some_and(|until| until > Instant::now()) && idle_secs().is_none_or(|idle| idle < AWAY_AFTER)
-    }
-
     /// Each second: the app's record read again if it changed; the turns'
     /// ends that are due said, together.
     pub fn tick(&mut self) {
@@ -105,9 +87,6 @@ impl Pusher {
         }
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|(at, _)| *at <= now);
         self.waiting = later;
-        if self.in_use() {
-            return;
-        }
         let notes: Vec<Note> = due.into_iter().map(|(_, n)| n).collect();
         self.send(&notes);
     }
@@ -129,24 +108,6 @@ impl Pusher {
             }
         }
     }
-}
-
-/// Seconds since a key or the pointer was last used on this Mac.
-#[cfg(target_os = "macos")]
-fn idle_secs() -> Option<f64> {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
-    }
-    // The combined session's state, any input event.
-    // SAFETY: a plain C call with no pointers.
-    let secs = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
-    secs.is_finite().then_some(secs)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn idle_secs() -> Option<f64> {
-    None
 }
 
 /// The gateway's socket, for as long as the service runs: what the app's
