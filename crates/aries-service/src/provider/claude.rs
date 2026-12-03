@@ -693,13 +693,16 @@ impl Claude {
                 self.send(message).await?;
                 // Its title, asked once a message says enough to name the
                 // conversation by ("hi" does not): one already kept is
-                // answered at once, without the model.
+                // answered at once, without the model. Not asked of a CLI
+                // already gone, which says why itself as it ends.
                 if !self.titled && text.trim().chars().count() >= 10 {
                     self.titled = true;
                     self.titling = Some(format!("aries-{}", self.requests + 1));
-                    self.control(json!({"subtype":"generate_session_title",
-                        "description":text,"persist":true}))
-                        .await?;
+                    let asked = json!({"subtype":"generate_session_title",
+                        "description":text,"persist":true});
+                    if self.control(asked).await.is_err() {
+                        self.titling = None;
+                    }
                 }
                 Ok(())
             }
