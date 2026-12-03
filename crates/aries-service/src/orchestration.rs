@@ -23,6 +23,8 @@ pub const MAX_DEPTH: u8 = 4;
 pub const MAX_WORKERS_PER_GROUP: usize = 4;
 /// Consecutive failed delegated workers before tripping the parent circuit breaker.
 pub const MAX_CONSECUTIVE_FAILURES: u64 = 3;
+/// Maximum queued inbox deliveries retained per parent to bound state.json growth.
+pub const MAX_INBOX_PER_PARENT: usize = 64;
 /// Default character budget for a structured handoff brief.
 pub const HANDOFF_BUDGET_CHARS: usize = 12_000;
 
@@ -591,7 +593,9 @@ pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) {
         .map(|(id, _)| id.clone())
         .collect();
     let at = now();
+    host.state.inbox.remove(agent_id);
     for child_id in &children {
+        host.state.inbox.remove(child_id);
         if let Some(child) = host.state.agents.get_mut(child_id) {
             child["archivedAt"] = at.clone();
             child["status"] = json!("idle");
@@ -723,11 +727,12 @@ fn finish_worker_delivery(
                 return;
             }
             if !canceled {
-                host.state
-                    .inbox
-                    .entry(parent_id.clone())
-                    .or_default()
-                    .push(delivery);
+                let queue = host.state.inbox.entry(parent_id.clone()).or_default();
+                queue.push(delivery);
+                if queue.len() > MAX_INBOX_PER_PARENT {
+                    let excess = queue.len() - MAX_INBOX_PER_PARENT;
+                    queue.drain(0..excess);
+                }
             }
             let mut tripped = false;
             if let Some(parent) = host.state.agents.get_mut(&parent_id) {
@@ -1432,143 +1437,170 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
             };
 
             // Step 3: create child Agent with `lineage` and start its turn.
-            let mut host = shared.borrow_mut();
-            if isolation == "shared-rw" {
-                let conflicting_writer = host.state.agents.values().any(|a| {
-                    a["archivedAt"].is_null()
-                        && matches!(a["status"].as_str(), Some("running" | "initializing"))
-                        && a["cwd"].as_str() == Some(parent_cwd.as_str())
-                        && a["parentAgentId"].as_str().is_some()
-                        && a.pointer("/lineage/isolation").and_then(Value::as_str)
-                            == Some("shared-rw")
+            // Scope `host` borrow strictly inside this block so no RefMut is ever held across `.await`.
+            let spawn_result: Result<Value, String> = (|| {
+                let mut host = shared.borrow_mut();
+                if isolation == "shared-rw" {
+                    let conflicting_writer = host.state.agents.values().any(|a| {
+                        a["archivedAt"].is_null()
+                            && matches!(a["status"].as_str(), Some("running" | "initializing"))
+                            && a["cwd"].as_str() == Some(parent_cwd.as_str())
+                            && a["parentAgentId"].as_str().is_some()
+                            && a.pointer("/lineage/isolation").and_then(Value::as_str)
+                                == Some("shared-rw")
+                    });
+                    if conflicting_writer {
+                        return Err(
+                            "Another shared-rw worker is already running in this folder; use worktree or readonly isolation"
+                                .into(),
+                        );
+                    }
+                }
+
+                let child_cwd = worktree
+                    .as_ref()
+                    .and_then(|w| w["path"].as_str())
+                    .unwrap_or(&parent_cwd)
+                    .to_owned();
+                let child_mode = if isolation == "shared-readonly" {
+                    provider::read_only_mode(target_family).to_owned()
+                } else if from_token.is_some() {
+                    let wanted = requested_mode
+                        .as_deref()
+                        .or(Some(provider::offered_mode(target_family)));
+                    provider::cap_mode(target_family, wanted, parent_rank)
+                } else {
+                    provider::mode(
+                        target_family,
+                        requested_mode
+                            .as_deref()
+                            .or(Some(provider::offered_mode(target_family))),
+                    )
+                };
+
+                let worker_id = id();
+                let created = now();
+                let child_depth = parent_depth.saturating_add(1);
+                let title = label
+                    .clone()
+                    .unwrap_or_else(|| truncate_chars(&prompt, 64));
+                let features = host::provider_features(
+                    &host.home,
+                    &target_provider,
+                    Some(&child_cwd),
+                    &json!({}),
+                );
+                let mut lineage = json!({
+                    "parentAgentId": parent_id,
+                    "rootAgentId": root_id,
+                    "role": role,
+                    "visibility": "supervised",
+                    "isolation": isolation,
+                    "depth": child_depth,
+                    "label": label,
+                    "wakeGroupId": wake_group,
+                    "notifyParent": notify_parent,
                 });
-                if conflicting_writer {
-                    return Err(
-                        "Another shared-rw worker is already running in this folder; use worktree or readonly isolation"
-                            .into(),
+                if let Some(wt) = &worktree {
+                    lineage["worktreeDir"] = wt["path"].clone();
+                    lineage["worktreeBranch"] = wt["branch"].clone();
+                    lineage["baseSha"] = wt["baseSha"].clone();
+                    lineage["repoRoot"] = wt["repoRoot"].clone();
+                }
+                let mut child = json!({
+                    "id": worker_id,
+                    "provider": target_provider,
+                    "cwd": child_cwd,
+                    "workspaceId": workspace_id,
+                    "parentAgentId": parent_id,
+                    "status": "idle",
+                    "model": target_model,
+                    "thinkingOptionId": requested_thinking,
+                    "labels": {},
+                    "currentModeId": child_mode,
+                    "availableModes": provider::modes(target_family),
+                    "pendingPermissions": [],
+                    "title": title,
+                    "createdAt": created,
+                    "updatedAt": created,
+                    "lineage": lineage,
+                });
+                if !features.is_empty() {
+                    child["features"] = Value::Array(features);
+                }
+                host.state.agents.insert(worker_id.clone(), child);
+                host.persist().map_err(|e| e.to_string())?;
+                host.update_agent(&worker_id);
+
+                // Wrap delegated prompts with non-human provenance + read-only reminder when applicable.
+                let provider_prompt = if from_token.is_some() {
+                    let ro_note = if isolation == "shared-readonly" {
+                        " You are running in READ-ONLY mode in the shared workspace: inspect files/diffs only and DO NOT modify files."
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "[Aries Delegated Task · from parent `{parent_id}` · role `{role}` · isolation `{isolation}`]{ro_note}\n\
+                         When finished, summarize your concrete findings/changes clearly in your final reply. \
+                         Do NOT call `aries worker send` back to your parent.\n\n{prompt}"
+                    )
+                } else if role == "side" || role == "reviewer" {
+                    format!(
+                        "[Aries {} · READ-ONLY mode in `{}`]\n\
+                         Inspect code and answer clearly without modifying files.\n\n{prompt}",
+                        if role == "reviewer" {
+                            "Cross-Model Review"
+                        } else {
+                            "Side Chat"
+                        },
+                        child_cwd
+                    )
+                } else {
+                    prompt.clone()
+                };
+
+                let turn_result = host::send_turn(
+                    shared,
+                    &mut host,
+                    &worker_id,
+                    &prompt,
+                    Some(provider_prompt),
+                    None,
+                    &json!(id()),
+                    &json!({}),
+                );
+                if let Err(err) = turn_result {
+                    // Roll back orphan child record if starting the turn failed.
+                    host.state.agents.remove(&worker_id);
+                    host.drop_session(&worker_id);
+                    let _ = host.persist();
+                    host.publish(
+                        "agent_update",
+                        json!({"kind": "remove", "agentId": worker_id}),
                     );
+                    return Err(err);
+                }
+                let enriched = host::enrich(&host.home, &host.state.agents[&worker_id]);
+                Ok(json!({
+                    "workerId": worker_id,
+                    "agent": enriched,
+                    "isolation": isolation,
+                    "remainingDepth": MAX_DEPTH.saturating_sub(child_depth),
+                }))
+            })();
+
+            match spawn_result {
+                Ok(body) => Ok(reply(body)),
+                Err(err) => {
+                    if let Some(wt) = &worktree
+                        && let (Some(root), Some(dir)) =
+                            (wt["repoRoot"].as_str(), wt["path"].as_str())
+                    {
+                        let _ = git::remove_worker_worktree(root, dir, true).await;
+                    }
+                    Err(err)
                 }
             }
-
-            let child_cwd = worktree
-                .as_ref()
-                .and_then(|w| w["path"].as_str())
-                .unwrap_or(&parent_cwd)
-                .to_owned();
-            let child_mode = if isolation == "shared-readonly" {
-                provider::read_only_mode(target_family).to_owned()
-            } else if from_token.is_some() {
-                let wanted = requested_mode
-                    .as_deref()
-                    .or(Some(provider::offered_mode(target_family)));
-                provider::cap_mode(target_family, wanted, parent_rank)
-            } else {
-                provider::mode(
-                    target_family,
-                    requested_mode
-                        .as_deref()
-                        .or(Some(provider::offered_mode(target_family))),
-                )
-            };
-
-            let worker_id = id();
-            let created = now();
-            let child_depth = parent_depth.saturating_add(1);
-            let title = label
-                .clone()
-                .unwrap_or_else(|| truncate_chars(&prompt, 64));
-            let features = host::provider_features(
-                &host.home,
-                &target_provider,
-                Some(&child_cwd),
-                &json!({}),
-            );
-            let mut lineage = json!({
-                "parentAgentId": parent_id,
-                "rootAgentId": root_id,
-                "role": role,
-                "visibility": "supervised",
-                "isolation": isolation,
-                "depth": child_depth,
-                "label": label,
-                "wakeGroupId": wake_group,
-                "notifyParent": notify_parent,
-            });
-            if let Some(wt) = &worktree {
-                lineage["worktreeDir"] = wt["path"].clone();
-                lineage["worktreeBranch"] = wt["branch"].clone();
-                lineage["baseSha"] = wt["baseSha"].clone();
-                lineage["repoRoot"] = wt["repoRoot"].clone();
-            }
-            let mut child = json!({
-                "id": worker_id,
-                "provider": target_provider,
-                "cwd": child_cwd,
-                "workspaceId": workspace_id,
-                "parentAgentId": parent_id,
-                "status": "idle",
-                "model": target_model,
-                "thinkingOptionId": requested_thinking,
-                "labels": {},
-                "currentModeId": child_mode,
-                "availableModes": provider::modes(target_family),
-                "pendingPermissions": [],
-                "title": title,
-                "createdAt": created,
-                "updatedAt": created,
-                "lineage": lineage,
-            });
-            if !features.is_empty() {
-                child["features"] = Value::Array(features);
-            }
-            host.state.agents.insert(worker_id.clone(), child);
-            host.persist().map_err(|e| e.to_string())?;
-            host.update_agent(&worker_id);
-
-            // Wrap delegated prompts with non-human provenance + read-only reminder when applicable.
-            let provider_prompt = if from_token.is_some() {
-                let ro_note = if isolation == "shared-readonly" {
-                    " You are running in READ-ONLY mode in the shared workspace: inspect files/diffs only and DO NOT modify files."
-                } else {
-                    ""
-                };
-                format!(
-                    "[Aries Delegated Task · from parent `{parent_id}` · role `{role}` · isolation `{isolation}`]{ro_note}\n\
-                     When finished, summarize your concrete findings/changes clearly in your final reply. \
-                     Do NOT call `aries worker send` back to your parent.\n\n{prompt}"
-                )
-            } else if role == "side" || role == "reviewer" {
-                format!(
-                    "[Aries {} · READ-ONLY mode in `{}`]\n\
-                     Inspect code and answer clearly without modifying files.\n\n{prompt}",
-                    if role == "reviewer" {
-                        "Cross-Model Review"
-                    } else {
-                        "Side Chat"
-                    },
-                    child_cwd
-                )
-            } else {
-                prompt.clone()
-            };
-
-            host::send_turn(
-                shared,
-                &mut host,
-                &worker_id,
-                &prompt,
-                Some(provider_prompt),
-                None,
-                &json!(id()),
-                &json!({}),
-            )?;
-            let enriched = host::enrich(&host.home, &host.state.agents[&worker_id]);
-            Ok(reply(json!({
-                "workerId": worker_id,
-                "agent": enriched,
-                "isolation": isolation,
-                "remainingDepth": MAX_DEPTH.saturating_sub(child_depth),
-            })))
         }
         .await,
 
@@ -1748,6 +1780,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 git::remove_worker_worktree(&root, &dir, force).await?;
             }
             let mut host = shared.borrow_mut();
+            host.state.inbox.remove(&worker_id);
             if let Some(worker) = host.state.agents.get_mut(&worker_id) {
                 worker["archivedAt"] = now();
                 worker["status"] = json!("idle");

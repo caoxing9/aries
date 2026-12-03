@@ -266,12 +266,9 @@ impl Host {
     }
 
     pub(crate) fn cancel_single(&mut self, agent: &str) {
-        if self
-            .state
-            .agents
-            .get(agent)
-            .is_some_and(|record| record["status"] == "running")
-        {
+        if self.state.agents.get(agent).is_some_and(|record| {
+            matches!(record["status"].as_str(), Some("running" | "initializing"))
+        }) {
             let told = !self.stopping.contains(agent)
                 && self
                     .sessions
