@@ -265,6 +265,27 @@ impl Timeline {
             .and_then(|row| row.item["text"].as_str())
     }
 
+    /// All assistant message text produced during the latest turn (since the last
+    /// `user_message`), joined with blank lines so tool calls between blocks do not
+    /// hide an earlier detailed report behind a short trailing `"Done."`.
+    pub fn last_turn_reply(&self) -> Option<String> {
+        let start = self
+            .rows
+            .iter()
+            .rposition(|row| row.item["type"] == "user_message")
+            .map_or(0, |idx| idx + 1);
+        let parts: Vec<&str> = self.rows[start..]
+            .iter()
+            .filter(|row| row.item["type"] == "assistant_message")
+            .filter_map(|row| row.item["text"].as_str().map(str::trim))
+            .filter(|text| !text.is_empty())
+            .collect();
+        if !parts.is_empty() {
+            return Some(parts.join("\n\n"));
+        }
+        self.last_reply().map(str::to_owned)
+    }
+
     /// Calls still shown as running, which nothing is running any more
     /// (their turn was stopped, or their agent's process ended): each as
     /// `status`, for the stream.

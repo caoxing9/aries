@@ -21,6 +21,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf, useZh } from '@/i18n'
 import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
+import { conversationTitle } from '@aries/core/sidebar'
 import type { Item, TodoLine } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { stopAgent, useApp } from '@/store/app'
@@ -35,6 +36,8 @@ import {
 import { runTime } from '@aries/core/text'
 import { Mark } from '../composer/marks'
 import { applyWorkerChanges, openWorkerView, resumeCollaboration } from '../orchestration'
+import { useElapsed, workerActivitySummary } from '../orchestration/activity'
+import { Spark } from '../shell/StatusMark'
 import { StatusDot } from '../StatusDot'
 import { closeElsewhere, openSubagent, stopBackground, useConversation } from './store'
 
@@ -68,6 +71,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   const [allTodos, setAllTodos] = useState(false)
   const display = useSettings((s) => s.orchestrationDisplay)
   const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
+  const pendingInbox = agent.pendingInboxCount ?? 0
   const parts: Part[] = []
   // While the agent works, the conversation shows the list itself, ticked off in place: here once the turn is over and some are left.
   if (!isRunning(agent) && todos?.length && !todos.every((l) => l.done)) parts.push('todo')
@@ -109,6 +113,11 @@ export function WorkTracks({ agent }: { agent: Agent }) {
               ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
               : t('Worker collaboration paused after stop')}
           </span>
+          {pendingInbox > 0 && (
+            <span className="shrink-0 rounded-md bg-(--warn)/15 px-1.5 py-0.5 text-[11px] font-medium text-(--warn) tabular-nums">
+              {tf('{} queued', pendingInbox)}
+            </span>
+          )}
           <Button
             size="sm"
             variant="secondary"
@@ -135,11 +144,15 @@ export function WorkTracks({ agent }: { agent: Agent }) {
           )}
           {parts.includes('workers') && (
             <TrackTab open={open === 'workers'} onClick={() => toggle('workers')} shrink>
-              <Users className="size-3.5 shrink-0 text-primary" />
+              {wRunning > 0 ? <Spark size={12} /> : <Users className="size-3.5 shrink-0 text-primary" />}
               <span className="shrink-0 font-medium text-foreground/80">
                 {tf('Workers · {}', managedWorkers.length)}
               </span>
-              {workerStats && <span className="min-w-0 shrink truncate text-(--fg-faint)">{workerStats}</span>}
+              {workerStats && (
+                <span className={cn('min-w-0 shrink truncate', wRunning > 0 ? 'text-primary' : 'text-(--fg-faint)')}>
+                  {workerStats}
+                </span>
+              )}
             </TrackTab>
           )}
           {parts.includes('swarm') && (
@@ -237,9 +250,9 @@ function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers:
                   title={t('Stop')}
                   aria-label={t('Stop')}
                   onClick={() => stopAgent(w.id)}
-                  className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+                  className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-(--danger)"
                 >
-                  <Square className="size-2.5" />
+                  <Square className="size-2.5 fill-current" />
                 </button>
               )}
             </div>
@@ -311,113 +324,248 @@ function stopAll(agentId: string, pieces: WorkPiece[]): void {
   for (const p of pieces) if (p.stopToken) stopBackground(agentId, p.id, p.stopToken)
 }
 
+/** One live orchestrated worker row rendered directly in the main conversation timeline footer. */
+function LiveWorkerRow({ parentId, worker: w }: { parentId: string; worker: Agent }) {
+  const running = isRunning(w)
+  const waiting = w.pending.length > 0
+  const activeRun = running && !waiting
+  const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
+  const activity = useApp((s) => workerActivitySummary(w, s.timelines[w.id]?.items))
+  const lineage = w.lineage
+  const isRo = lineage?.isolation === 'shared-readonly' || lineage?.role === 'reviewer' || lineage?.role === 'side'
+  const isWt = lineage?.isolation === 'worktree'
+  return (
+    <div
+      className="group/lw flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-(--hl)"
+      data-testid="live-worker-row"
+    >
+      <button
+        type="button"
+        onClick={() => openWorkerView(parentId, w.id)}
+        className="flex min-w-0 flex-1 items-start gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      >
+        <span className="mt-1 flex size-3.5 shrink-0 items-center justify-center">
+          {waiting ? <span className="size-2 rounded-full bg-(--dot-warning)" /> : <Spark size={12} />}
+        </span>
+        <span className="mt-0.5 shrink-0">
+          <Mark provider={w.provider} size={14} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={cn('min-w-0 truncate text-[13px] font-medium', activeRun ? 'shimmer-text' : 'text-foreground')}
+              title={w.model ? `${lineage?.label || conversationTitle(w)} (${w.model})` : undefined}
+            >
+              {lineage?.label || conversationTitle(w)}
+            </span>
+            {!lineage?.notifyParent && isRo && (
+              <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                <ShieldCheck className="size-2.5" />
+                {lineage?.role === 'side' ? t('Side chat') : t('Read-only')}
+              </span>
+            )}
+            {isWt && (
+              <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                <GitBranch className="size-2.5" />
+                WT
+              </span>
+            )}
+          </span>
+          {activity && (
+            <span
+              className={cn('truncate text-[12px]', waiting ? 'font-medium text-(--warn)' : 'text-muted-foreground')}
+              title={activity}
+            >
+              {activity}
+            </span>
+          )}
+        </span>
+      </button>
+      <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
+        {elapsed && <span className="text-[11.5px] text-(--fg-faint) tabular-nums">{elapsed}</span>}
+        <button
+          type="button"
+          onClick={() => openWorkerView(parentId, w.id)}
+          className="rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-background hover:text-foreground"
+        >
+          {t('Inspect')}
+        </button>
+        {running && (
+          <button
+            type="button"
+            title={t('Stop worker')}
+            aria-label={t('Stop worker')}
+            onClick={() => stopAgent(w.id)}
+            className="flex size-5 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-(--danger)"
+          >
+            <Square className="size-2.5 fill-current" />
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /**
  * What the agent has going outside its turn, as T3 Code has it: one line
- * at the conversation's end (where the working line is), not a mark of its
- * own by the composer. A terminal (commands only) or a dashed circle (a
- * sub-agent among them); what runs ("Running · npm run dev", or "Running 2
- * commands and 1 sub-agent" and their names under it); how long one has
- * run; Details (each piece: its command, Open sub-agent, Stop) and Stop
- * (all of them). Gone when nothing runs.
+ * at the conversation's end (where the working line is), plus any live
+ * Aries-orchestrated supervised workers (delegated tasks, reviews, side chats)
+ * so the main conversation visibly tracks them while they work and before
+ * their results arrive.
  */
 export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   useZh()
+  const agents = useApp((s) => s.agents)
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const background = useConversation((s) => s.background[agent.id] ?? NO_WORK)
   const work = useMemo(() => backgroundWork(background, subs), [background, subs])
+  const activeWorkers = useMemo(
+    () => supervisedWorkersOf(agents, agent.id).filter((w) => isRunning(w) || w.pending.length > 0),
+    [agents, agent.id],
+  )
+  const notifyingActive = activeWorkers.filter((w) => w.lineage?.notifyParent).length
+  const pendingInbox = agent.pendingInboxCount ?? 0
+  const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
+  const showPendingInbox = pendingInbox > 0 && !isRunning(agent) && !paused
   const [details, setDetails] = useState(false)
   const now = Date.now()
   for (const p of work?.pieces ?? []) if (!firstSeen.has(p.id)) firstSeen.set(p.id, now)
   const only = work?.pieces.length === 1 ? work.pieces[0] : undefined
   useSecondTick(!!only)
-  if (!work) return null
-  const commandsOnly = work.pieces.every((p) => p.kind === 'command')
-  const schedulesOnly = work.pieces.every((p) => p.kind === 'schedule')
+  if (!work && activeWorkers.length === 0 && !showPendingInbox) return null
+  const commandsOnly = work ? work.pieces.every((p) => p.kind === 'command') : false
+  const schedulesOnly = work ? work.pieces.every((p) => p.kind === 'schedule') : false
   const Icon = commandsOnly ? SquareTerminal : schedulesOnly ? Clock : CircleDashed
-  const stoppable = work.pieces.some((p) => p.stopToken)
+  const stoppable = work ? work.pieces.some((p) => p.stopToken) : false
   const fallbackKind = (kind: WorkPiece['kind']) =>
     kind === 'schedule' ? t('Schedule') : kind === 'command' ? t('Command') : t('Sub-agent')
-  const under = only ? only.detail : work.pieces.map((p) => p.label || fallbackKind(p.kind)).join(t(', '))
+  const under = work ? (only ? only.detail : work.pieces.map((p) => p.label || fallbackKind(p.kind)).join(t(', '))) : ''
   const secs = only ? Math.max(1, Math.floor((now - (firstSeen.get(only.id) ?? now)) / 1000)) : 0
   const link =
     'shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
   return (
-    <div className="px-6 pt-1 pb-1" data-find-skip="" data-testid="background-work">
-      <div className="flex min-h-[26px] items-center gap-2">
-        <Icon className="size-[15px] shrink-0 text-muted-foreground" />
-        <span
-          className={cn(
-            'min-w-0 truncate text-[13px] text-foreground/85',
-            only?.command && only.label === only.command && 'font-mono text-[12px]',
+    <div className="flex flex-col gap-2 px-6 pt-1 pb-2" data-find-skip="" data-testid="background-work">
+      {activeWorkers.length > 0 && (
+        <div className="rounded-xl border border-border/80 bg-card/75 p-1.5 shadow-2xs" data-testid="live-workers">
+          {notifyingActive > 0 && (
+            <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-1 text-[11.5px] text-muted-foreground">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
+                <span className="truncate">
+                  {tf(notifyingActive === 1 ? 'Waiting on {} subtask' : 'Waiting on {} subtasks', notifyingActive)}
+                </span>
+              </span>
+              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                {t('Auto-delivers to main')}
+              </span>
+            </div>
           )}
-          title={work.title}
-        >
-          {work.title}
-        </span>
-        <span className="flex-1" />
-        {only && <span className="shrink-0 text-[12px] text-(--fg-faint) tabular-nums">{runTime(secs)}</span>}
-        <button type="button" className={link} onClick={() => setDetails(true)}>
-          {t('Details')}
-        </button>
-        {stoppable && (
-          <button type="button" className={link} onClick={() => stopAll(agent.id, work.pieces)}>
-            {t('Stop')}
-          </button>
-        )}
-      </div>
-      {under && <div className="truncate pl-[23px] text-[12px] text-(--fg-faint)">{under}</div>}
-      <Dialog open={details} onOpenChange={setDetails}>
-        <DialogContent className="sm:max-w-[520px]">
-          <DialogHeader>
-            <DialogTitle>{t('Background work')}</DialogTitle>
-            <DialogDescription className="sr-only">{work.title}</DialogDescription>
-          </DialogHeader>
-          <div className="scroll-thin flex max-h-[60vh] flex-col gap-5 overflow-y-auto">
-            {work.pieces.map((p) => (
-              <section key={p.id} className="flex flex-col gap-2">
-                <div className="flex items-baseline gap-3">
-                  <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium">
-                    {p.label && p.label !== p.command ? p.label : fallbackKind(p.kind)}
-                  </h3>
-                  <span className="shrink-0 text-[12px] text-muted-foreground">
-                    {p.kind === 'schedule' ? t('Scheduled') : t('Running')}
-                  </span>
-                </div>
-                {p.command && (
-                  <pre className="selectable rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap break-words">
-                    {p.command}
-                  </pre>
-                )}
-                {p.detail && <span className="text-[12px] text-muted-foreground">{p.detail}</span>}
-                <div className="flex gap-2">
-                  {p.kind === 'subagent' && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setDetails(false)
-                        openSubagent(agent.id, p.id)
-                      }}
-                    >
-                      {t('Open sub-agent')}
-                    </Button>
-                  )}
-                  {p.stopToken && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`${t('Stop')} ${p.label}`}
-                      onClick={() => stopBackground(agent.id, p.id, p.stopToken!)}
-                    >
-                      {t('Stop')}
-                    </Button>
-                  )}
-                </div>
-              </section>
+          <div className="flex flex-col gap-0.5">
+            {activeWorkers.map((w) => (
+              <LiveWorkerRow key={w.id} parentId={agent.id} worker={w} />
             ))}
           </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      )}
+      {showPendingInbox && (
+        <div
+          className="flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-1.5 text-[12px]"
+          data-testid="pending-inbox-banner"
+        >
+          <Spark size={12} />
+          <span className="min-w-0 flex-1 truncate text-foreground">
+            {tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-6 px-2 text-[11.5px]"
+            onClick={() => void resumeCollaboration(agent.id)}
+          >
+            <Play className="size-3" />
+            {t('Deliver now')}
+          </Button>
+        </div>
+      )}
+      {work && (
+        <div>
+          <div className="flex min-h-[26px] items-center gap-2">
+            <Icon className="size-[15px] shrink-0 text-muted-foreground" />
+            <span
+              className={cn(
+                'min-w-0 truncate text-[13px] text-foreground/85',
+                only?.command && only.label === only.command && 'font-mono text-[12px]',
+              )}
+              title={work.title}
+            >
+              {work.title}
+            </span>
+            <span className="flex-1" />
+            {only && <span className="shrink-0 text-[12px] text-(--fg-faint) tabular-nums">{runTime(secs)}</span>}
+            <button type="button" className={link} onClick={() => setDetails(true)}>
+              {t('Details')}
+            </button>
+            {stoppable && (
+              <button type="button" className={link} onClick={() => stopAll(agent.id, work.pieces)}>
+                {t('Stop')}
+              </button>
+            )}
+          </div>
+          {under && <div className="truncate pl-[23px] text-[12px] text-(--fg-faint)">{under}</div>}
+          <Dialog open={details} onOpenChange={setDetails}>
+            <DialogContent className="sm:max-w-[520px]">
+              <DialogHeader>
+                <DialogTitle>{t('Background work')}</DialogTitle>
+                <DialogDescription className="sr-only">{work.title}</DialogDescription>
+              </DialogHeader>
+              <div className="scroll-thin flex max-h-[60vh] flex-col gap-5 overflow-y-auto">
+                {work.pieces.map((p) => (
+                  <section key={p.id} className="flex flex-col gap-2">
+                    <div className="flex items-baseline gap-3">
+                      <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                        {p.label && p.label !== p.command ? p.label : fallbackKind(p.kind)}
+                      </h3>
+                      <span className="shrink-0 text-[12px] text-muted-foreground">
+                        {p.kind === 'schedule' ? t('Scheduled') : t('Running')}
+                      </span>
+                    </div>
+                    {p.command && (
+                      <pre className="selectable rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap break-words">
+                        {p.command}
+                      </pre>
+                    )}
+                    {p.detail && <span className="text-[12px] text-muted-foreground">{p.detail}</span>}
+                    <div className="flex gap-2">
+                      {p.kind === 'subagent' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setDetails(false)
+                            openSubagent(agent.id, p.id)
+                          }}
+                        >
+                          {t('Open sub-agent')}
+                        </Button>
+                      )}
+                      {p.stopToken && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`${t('Stop')} ${p.label}`}
+                          onClick={() => stopBackground(agent.id, p.id, p.stopToken!)}
+                        >
+                          {t('Stop')}
+                        </Button>
+                      )}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
+      )}
     </div>
   )
 }

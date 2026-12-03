@@ -50,11 +50,18 @@ while IFS= read -r line; do
         aries-service delegate --to codex --group g1 --label w1 "Edit worker1" >/dev/null
         aries-service delegate --to codex --group g1 --label w2 "Edit worker2" >/dev/null
         say '{"type":"assistant","message":{"content":[{"type":"text","text":"Dispatched two isolated Codex workers (w1, w2)."}]}}'
+      elif printf '%s' "$line" | grep -q "DELEGATE_LIVE_REVIEW"; then
+        aries-service delegate --to codex --role reviewer --label "Codex Review" "LIVE_REVIEW_SLOW" >/dev/null
+        say '{"type":"assistant","message":{"content":[{"type":"text","text":"Dispatched read-only reviewer; waiting for automatic wakeup."}]}}'
       elif printf '%s' "$line" | grep -q "Aries Worker Results"; then
-        say '{"type":"assistant","message":{"content":[{"type":"text","text":"Synthesized both Codex workers cleanly."}]}}'
-      elif printf '%s' "$line" | grep -q "Side Chat"; then
+        if printf '%s' "$line" | grep -q "Live review complete"; then
+          say '{"type":"assistant","message":{"content":[{"type":"text","text":"Received reviewer callback automatically and verified all findings."}]}}'
+        else
+          say '{"type":"assistant","message":{"content":[{"type":"text","text":"Synthesized both Codex workers cleanly."}]}}'
+        fi
+      elif printf '%s' "$line" | grep -qE "Side Chat|Side Question"; then
         say '{"type":"assistant","message":{"content":[{"type":"text","text":"README.md contains the heading # A."}]}}'
-      elif printf '%s' "$line" | grep -q "Cross-Model Review"; then
+      elif printf '%s' "$line" | grep -qiE "Cross-Model Review|uncommitted changes"; then
         say '{"type":"assistant","message":{"content":[{"type":"text","text":"Review finding: worker1.txt looks clean; consider adding a doc comment."}]}}'
       else
         say '{"type":"assistant","message":{"content":[{"type":"text","text":"Claude analyzed the repository and proposed a cache design."}]}}'
@@ -96,7 +103,19 @@ while IFS= read -r line; do
         elif printf '%s' "$line" | grep -q "Edit worker2"; then
           printf 'from-worker-2\\n' > worker2.txt
           reply="Implemented worker2.txt in isolated worktree."
-        elif printf '%s' "$line" | grep -q "Cross-Model Review"; then
+        elif printf '%s' "$line" | grep -q "LIVE_REVIEW_SLOW"; then
+          say "{\\"id\\":$id,\\"result\\":{\\"turn\\":{\\"id\\":\\"turn-live\\"}}}"
+          say '{"method":"turn/started","params":{"turn":{"id":"turn-live"}}}'
+          say '{"method":"item/started","params":{"item":{"type":"commandExecution","id":"c1","command":"git diff --stat","status":"inProgress"}}}'
+          sleep 3
+          say '{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"c1","command":"git diff --stat","status":"completed"}}}'
+          reply="Live review complete: no blocking defects found."
+          say '{"method":"item/started","params":{"item":{"type":"agentMessage","id":"m1","text":""}}}'
+          say "{\\"method\\":\\"item/agentMessage/delta\\",\\"params\\":{\\"itemId\\":\\"m1\\",\\"delta\\":\\"$reply\\"}}"
+          say "{\\"method\\":\\"item/completed\\",\\"params\\":{\\"item\\":{\\"type\\":\\"agentMessage\\",\\"id\\":\\"m1\\",\\"text\\":\\"$reply\\"}}}"
+          say '{"method":"turn/completed","params":{"turn":{"id":"turn-live","status":"completed"}}}'
+          continue
+        elif printf '%s' "$line" | grep -qiE "Cross-Model Review|uncommitted changes"; then
           reply="Codex Review: worker1.txt looks good; no blocking issues found."
         fi
       fi
@@ -176,6 +195,31 @@ try {
     await shot('side-chat-worker-view')
     await panel.getByRole('button', { name: 'Quote to main' }).click()
   })
+
+  await step(
+    'live delegated reviewer shows in main conversation + Summary and wakes parent automatically',
+    async () => {
+      const box = composer()
+      await box.fill('DELEGATE_LIVE_REVIEW')
+      await box.press('Enter')
+      const liveWorkers = page.getByTestId('live-workers')
+      await liveWorkers.waitFor({ timeout: 20_000 })
+      await liveWorkers.getByText('Codex Review').first().waitFor({ timeout: 10_000 })
+      await liveWorkers.getByText('Auto-delivers to main').first().waitFor({ timeout: 10_000 })
+      const trigger = page.getByTestId('session-inspector-trigger')
+      await trigger.click()
+      const inspector = page.getByTestId('session-inspector')
+      await inspector.waitFor({ timeout: 10_000 })
+      await inspector.getByTestId('inspector-waiting-workers').waitFor({ timeout: 10_000 })
+      await shot('live-worker-in-main-and-summary')
+      // Close inspector so subsequent steps start from clean state.
+      await trigger.click()
+      await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
+      // Reviewer finishes and automatically wakes the parent conversation!
+      await page.getByText('Received reviewer callback automatically').first().waitFor({ timeout: 30_000 })
+      await liveWorkers.waitFor({ state: 'hidden', timeout: 10_000 })
+    },
+  )
 
   await step('cross-provider cohort delegation + workers board + apply worktree', async () => {
     const box = composer()

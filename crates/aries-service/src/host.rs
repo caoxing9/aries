@@ -123,6 +123,11 @@ pub struct Host {
     behind: HashSet<String>,
     /// Push notifications to paired phones (`push`).
     pub push: crate::push::Pusher,
+    /// Exponential backoff for retrying failed orchestration inbox deliveries:
+    /// `(attempt_count, next_retry_at)` keyed by parent agent id.
+    pub(crate) inbox_retry: HashMap<String, (u32, Instant)>,
+    /// Last time waiting parent sessions were sent `Command::KeepAlive`.
+    last_keepalive: Instant,
 }
 
 /// Keeps the workspaces' branch and uncommitted lines (`gitRuntime.
@@ -290,10 +295,44 @@ impl Host {
     pub fn new(home: PathBuf, mut state: State) -> io::Result<Self> {
         state.reconcile();
         let config = crate::config::read(&home)?;
-        for agent in state.agents.values_mut() {
+        let mut interrupted_deliveries: Vec<(String, Value)> = Vec::new();
+        for (agent_id, agent) in state.agents.iter_mut() {
             let cut_short = agent["status"] == "running" || agent["status"] == "initializing";
+            let is_active_notifying = cut_short
+                && agent["archivedAt"].is_null()
+                && crate::orchestration::is_notifying_worker(agent);
             if cut_short {
-                agent["status"] = json!("idle");
+                if is_active_notifying {
+                    agent["status"] = json!("error");
+                    agent["requiresAttention"] = json!(true);
+                    agent["attentionReason"] = json!("error");
+                    if let Some(parent_id) = agent
+                        .pointer("/lineage/parentAgentId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                    {
+                        interrupted_deliveries.push((
+                            parent_id,
+                            json!({
+                                "id": id(),
+                                "workerId": agent_id,
+                                "provider": agent["provider"],
+                                "model": agent["model"],
+                                "role": agent.pointer("/lineage/role").cloned().unwrap_or_else(|| json!("worker")),
+                                "label": agent.pointer("/lineage/label").cloned().unwrap_or_else(|| agent["title"].clone()),
+                                "isolation": agent.pointer("/lineage/isolation").cloned().unwrap_or_else(|| json!("shared-readonly")),
+                                "wakeGroupId": agent.pointer("/lineage/wakeGroupId").cloned().unwrap_or(Value::Null),
+                                "worktreeBranch": agent.pointer("/lineage/worktreeBranch").cloned().unwrap_or(Value::Null),
+                                "status": "failed",
+                                "error": "The Aries service restarted while this worker was running",
+                                "reply": "",
+                                "at": now(),
+                            }),
+                        ));
+                    }
+                } else {
+                    agent["status"] = json!("idle");
+                }
             }
             if let Some(lineage) = agent["lineage"].as_object_mut() {
                 lineage.remove("settling");
@@ -311,6 +350,27 @@ impl Host {
                 // of that turn, and not said outside Aries (`Outside`).
                 if cut_short && family == "codex" {
                     agent["updatedAt"] = now();
+                }
+            }
+        }
+        state.inbox.retain(|parent_id, items| {
+            !items.is_empty()
+                && state
+                    .agents
+                    .get(parent_id)
+                    .is_some_and(|parent| parent["archivedAt"].is_null())
+        });
+        for (parent_id, delivery) in interrupted_deliveries {
+            if state
+                .agents
+                .get(&parent_id)
+                .is_some_and(|parent| parent["archivedAt"].is_null())
+            {
+                let queue = state.inbox.entry(parent_id).or_default();
+                queue.push(delivery);
+                if queue.len() > crate::orchestration::MAX_INBOX_PER_PARENT {
+                    let excess = queue.len() - crate::orchestration::MAX_INBOX_PER_PARENT;
+                    queue.drain(0..excess);
                 }
             }
         }
@@ -334,6 +394,8 @@ impl Host {
             counting: HashSet::new(),
             behind: HashSet::new(),
             push: crate::push::Pusher::new(home_for_push),
+            inbox_retry: HashMap::new(),
+            last_keepalive: Instant::now(),
         };
         // A run the last service left underway ended with it: it would
         // count as at work for good, and its automation start nothing.
@@ -415,7 +477,10 @@ impl Host {
         self.stale.insert(workspace.to_owned());
     }
 
-    pub(crate) fn cancel_single(&mut self, agent: &str) {
+    /// Stops one running agent. Returns `true` when it had to be force-finished
+    /// synchronously (so the caller should invoke `orchestration::on_finished`
+    /// once the `Host` borrow is released).
+    pub(crate) fn cancel_single(&mut self, agent: &str) -> bool {
         if self.state.agents.get(agent).is_some_and(|record| {
             matches!(record["status"].as_str(), Some("running" | "initializing"))
         }) {
@@ -429,6 +494,34 @@ impl Host {
             } else {
                 self.sessions.remove(agent);
                 self.finished(agent, &Outcome::Canceled);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Periodically refreshes the idle timeout of warm parent sessions that are
+    /// actively waiting on delegated notifying workers.
+    pub(crate) fn keepalive_waiting_parents(&mut self) {
+        if self.last_keepalive.elapsed() < Duration::from_secs(60) {
+            return;
+        }
+        self.last_keepalive = Instant::now();
+        let waiting: Vec<String> = self
+            .sessions
+            .keys()
+            .filter(|id| {
+                self.state.agents.get(*id).is_some_and(|agent| {
+                    agent["archivedAt"].is_null()
+                        && agent["status"] != "running"
+                        && crate::orchestration::active_notifying_workers(&self.state, id) > 0
+                })
+            })
+            .cloned()
+            .collect();
+        for id in waiting {
+            if let Some(commands) = self.sessions.get(&id) {
+                let _ = commands.send(Command::KeepAlive);
             }
         }
     }
@@ -795,7 +888,7 @@ impl Host {
         let Some(record) = self.state.agents.get(agent) else {
             return;
         };
-        let enriched = enrich_agent(&self.home, record);
+        let enriched = enrich_agent(&self.home, &self.state, record);
         self.publish("agent_update", json!({"kind":"upsert","agent":enriched}));
         let Some(workspace) = record["workspaceId"].as_str().map(str::to_owned) else {
             return;
@@ -917,14 +1010,21 @@ impl Host {
         }
         let reply = self.timeline(agent).ok().and_then(|timeline| {
             let _ = timeline.save();
-            timeline.last_reply().map(str::to_owned)
+            timeline.last_turn_reply()
         });
+        let waiting_workers = ended == "completed"
+            && (crate::orchestration::active_notifying_workers(&self.state, agent) > 0
+                || self
+                    .state
+                    .inbox
+                    .get(agent)
+                    .is_some_and(|queue| !queue.is_empty()));
         let record = self.state.agents.get_mut(agent).unwrap();
         let quiet_worker_done = crate::orchestration::is_notifying_worker(record);
         record["status"] = json!(if ended == "failed" { "error" } else { "idle" });
         record["pendingPermissions"] = json!([]);
         record["updatedAt"] = now();
-        if ended != "canceled" {
+        if ended != "canceled" && !waiting_workers {
             record["requiresAttention"] = json!(true);
             record["attentionReason"] = json!(if ended == "failed" {
                 "error"
@@ -934,9 +1034,10 @@ impl Host {
         }
         // The owner's phone hears of it after a moment (`push`): not of a
         // turn stopped, nor one a follow-up comes after, nor an intermediate
-        // delegated worker that automatically wakes its parent.
+        // delegated worker that automatically wakes its parent, nor a parent
+        // still waiting on delegated workers to report back.
         let told = match outcome {
-            Outcome::Completed if !quiet_worker_done => Some((
+            Outcome::Completed if !quiet_worker_done && !waiting_workers => Some((
                 aries_push::Kind::Finished,
                 aries_push::excerpt(reply.as_deref().unwrap_or_default()),
             )),
@@ -1265,9 +1366,19 @@ fn feature_values_of(agent: &Value) -> Value {
     Value::Object(map)
 }
 
-fn enrich_agent(home: &std::path::Path, agent: &Value) -> Value {
+fn enrich_agent(home: &std::path::Path, state: &State, agent: &Value) -> Value {
     let mut out = agent.clone();
     crate::orchestration::strip_internal_fields(&mut out);
+    if let Some(id) = out["id"].as_str().map(str::to_owned) {
+        let pending = state.inbox.get(&id).map_or(0, Vec::len);
+        if pending > 0 {
+            out["pendingInboxCount"] = json!(pending);
+        }
+        let waiting = crate::orchestration::active_notifying_workers(state, &id);
+        if waiting > 0 {
+            out["waitingOnWorkers"] = json!(waiting);
+        }
+    }
     if let Some(provider) = out["provider"].as_str().map(str::to_owned) {
         let cwd = out["cwd"].as_str().map(str::to_owned);
         let values = feature_values_of(&out);
@@ -1279,8 +1390,8 @@ fn enrich_agent(home: &std::path::Path, agent: &Value) -> Value {
     out
 }
 
-pub(crate) fn enrich(home: &std::path::Path, agent: &Value) -> Value {
-    enrich_agent(home, agent)
+pub(crate) fn enrich(home: &std::path::Path, state: &State, agent: &Value) -> Value {
+    enrich_agent(home, state, agent)
 }
 
 /// Dispatches provider session events into `Host`, then invokes orchestration hooks
@@ -1544,18 +1655,24 @@ pub(crate) fn send_turn(
             json!({"agentId":agent_id,"event":{"type":"turn_started"}}),
         );
     }
-    if commands
-        .send(Command::Prompt {
-            id: message_id.clone(),
-            text: provider_prompt,
-            images,
-        })
-        .is_err()
-    {
-        host.finished(
-            agent_id,
-            &Outcome::Failed("The agent's session ended".into()),
-        );
+    let cmd = Command::Prompt {
+        id: message_id.clone(),
+        text: provider_prompt,
+        images,
+    };
+    if let Err(err) = commands.send(cmd) {
+        // The cached session exited right as we wrote to it; respawn once and retry.
+        host.drop_session(agent_id);
+        let resent = session(shared, host, agent_id)
+            .ok()
+            .is_some_and(|fresh| fresh.send(err.0).is_ok());
+        if !resent {
+            host.finished(
+                agent_id,
+                &Outcome::Failed("The agent's session ended".into()),
+            );
+            return Err("The agent's session ended".into());
+        }
     }
     Ok(receipt(seq))
 }
@@ -2313,6 +2430,8 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
     let mut host = shared.borrow_mut();
     let kind = text(request, "type")?;
     let mut response = kind.replace("request", "response");
+    let mut force_canceled: Vec<String> = Vec::new();
+    let mut flush_parents: Vec<String> = Vec::new();
     let mut payload = match kind {
         "session.events.set_subscription.request" | "agent.timeline.set_subscription.request" => {
             json!({})
@@ -2329,7 +2448,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 .agents
                 .values()
                 .filter(|agent| agent["archivedAt"].is_null())
-                .map(|agent| enrich_agent(&host.home, agent))
+                .map(|agent| enrich_agent(&host.home, &host.state, agent))
                 .collect();
             json!({"entries":entries})
         }
@@ -2339,7 +2458,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 .agents
                 .get(text(request, "agentId")?)
                 .ok_or("Unknown agent")?;
-            json!({"agent":enrich_agent(&host.home, agent)})
+            json!({"agent":enrich_agent(&host.home, &host.state, agent)})
         }
         "get_providers_snapshot_request" => {
             provider::snapshot(&crate::config::read(&host.home).map_err(|error| error.to_string())?)
@@ -2379,7 +2498,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let agent = text(request, "agentId")?;
             let epoch = host.epoch(agent);
             let mut page = host.timeline(agent)?.page(&epoch, request);
-            page["agent"] = enrich_agent(&host.home, &host.state.agents[agent]);
+            page["agent"] = enrich_agent(&host.home, &host.state, &host.state.agents[agent]);
             page
         }
         // A message's pictures: kept here when it was sent, else in
@@ -2618,7 +2737,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             });
             let enriched: Vec<Value> = entries
                 .into_iter()
-                .map(|agent| enrich_agent(&host.home, agent))
+                .map(|agent| enrich_agent(&host.home, &host.state, agent))
                 .collect();
             json!({"entries":enriched})
         }
@@ -2650,10 +2769,19 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             };
             let mut restored = false;
             let mut archived = false;
+            let mut archived_parent: Option<String> = None;
             let mut renamed = None;
             let mut restart_if_idle = false;
             match kind {
                 "archive_agent_request" => {
+                    archived_parent = agent
+                        .pointer("/lineage/parentAgentId")
+                        .and_then(Value::as_str)
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_owned);
+                    if let Some(lineage) = agent["lineage"].as_object_mut() {
+                        lineage.remove("settling");
+                    }
                     agent["archivedAt"] = now();
                     agent["status"] = json!("idle");
                     agent["pendingPermissions"] = json!([]);
@@ -2745,6 +2873,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
             if archived {
                 crate::orchestration::on_parent_archive(host, agent_id);
+                if let Some(parent_id) = archived_parent {
+                    flush_parents.push(parent_id);
+                }
             }
             if restart_if_idle && host.state.agents[agent_id]["status"] != "running" {
                 host.sessions.remove(agent_id);
@@ -2781,7 +2912,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 host.publish(kind, payload);
             }
             host.update_agent(agent_id);
-            json!({"agent":enrich_agent(&host.home, &host.state.agents[agent_id])})
+            json!({"agent":enrich_agent(&host.home, &host.state, &host.state.agents[agent_id])})
         }
         // Conversations deleted for good, out of the archive: all of them
         // or, when one is not in it (restored meanwhile), none.
@@ -3115,7 +3246,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     .and_then(|id| host.state.workspaces.get(id));
                 return Ok(envelope(
                     &response,
-                    json!({"requestId":request["requestId"],"agent":enrich_agent(&host.home, agent),"workspace":workspace}),
+                    json!({"requestId":request["requestId"],"agent":enrich_agent(&host.home, &host.state, agent),"workspace":workspace}),
                 ));
             }
             let input = request.get("agent").unwrap_or(request);
@@ -3215,7 +3346,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             if kind == "create_agent_request" {
                 response = "status".into();
             }
-            json!({"workspace":workspace,"agent":enrich_agent(&host.home, &host.state.agents[&agent_id]),"status":"agent_created"})
+            json!({"workspace":workspace,"agent":enrich_agent(&host.home, &host.state, &host.state.agents[&agent_id]),"status":"agent_created"})
         }
         "send_agent_message_request" => {
             check_input(request)?;
@@ -3233,14 +3364,24 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // process goes and the turn is over as of now.
         "cancel_agent_request" => {
             let agent = text(request, "agentId")?.to_owned();
-            host.cancel_single(&agent);
-            crate::orchestration::on_parent_cancel(&mut host, &agent);
+            if host.cancel_single(&agent) {
+                force_canceled.push(agent.clone());
+            }
+            force_canceled.extend(crate::orchestration::on_parent_cancel(&mut host, &agent));
             let _ = host.persist();
             host.update_agent(&agent);
             json!({"agentId":agent})
         }
         _ => return Err(format!("Unsupported service request: {kind}")),
     };
+    drop(host);
+    for id in force_canceled {
+        crate::orchestration::on_finished(shared, &id, &Outcome::Canceled, None);
+    }
+    for parent_id in flush_parents {
+        crate::orchestration::maybe_flush_inbox(shared, &parent_id);
+        shared.borrow_mut().update_agent(&parent_id);
+    }
     payload["requestId"] = request["requestId"].clone();
     Ok(envelope(&response, payload))
 }

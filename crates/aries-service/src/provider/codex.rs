@@ -1304,6 +1304,7 @@ impl Codex {
                 self.start.thinking = thinking;
                 Ok(())
             }
+            Command::KeepAlive => Ok(()),
         }
     }
 

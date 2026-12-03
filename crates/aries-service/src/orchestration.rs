@@ -13,8 +13,10 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    cmp::Reverse,
     fs,
     path::Path,
+    time::{Duration, Instant},
 };
 
 /// Maximum causal delegation depth before requiring human continuation.
@@ -33,16 +35,16 @@ name: aries-orchestration
 description: Delegate parallel subtasks or cross-provider reviews to another coding agent via the local `aries` CLI. Use ONLY when a task genuinely benefits from independent parallel work or a second-opinion review from another model/provider — never for ordinary single-agent coding.
 ---
 
-Use the `aries` CLI (already on `PATH` with `ARIES_AGENT_TOKEN` set; available `--to` providers are listed in `ARIES_READY_PROVIDERS`, e.g. `claude`, `codex`, `antigravity`, `grok`, or `provider:model`):
+Use the `aries` CLI (already on `PATH` with `ARIES_AGENT_TOKEN` set; run `aries delegate --list` to inspect ready providers and models, e.g. `claude`, `codex`, `antigravity`, `grok`, or `provider:model`):
 
-- Delegate asynchronously (never blocks; results arrive automatically in a coalesced follow-up turn):
+- Delegate asynchronously (never blocks; results arrive automatically in a coalesced follow-up turn for both `worker` and `reviewer` roles):
   `aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group <id>] [--label <name>] <<'EOF'`
   `<focused instructions>`
   `EOF`
 - Inspect, follow up, read, or stop workers:
   `aries worker status [id...]`
   `aries worker send <id> <<'EOF' ... EOF`
-  `aries worker read <id> [--tail 20]`
+  `aries worker read <id> [--tail 20] [--full]`
   `aries worker cancel <id>`
 
 Defaults: `reviewer` runs `shared-readonly` (sees uncommitted edits safely); `worker` defaults to an isolated git `worktree` when in a git repo. Never poll in a loop — finish your turn and wait for Aries to deliver coalesced worker results.
@@ -439,6 +441,104 @@ fn agent_by_token(state: &State, token: &str) -> Result<String, String> {
         .ok_or_else(|| "Unknown or inactive agent token".into())
 }
 
+fn normalize_target_tokens(s: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            cur.push(ch.to_ascii_lowercase());
+        } else if !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn score_model_match(wanted: &str, model: &Value) -> Option<(u8, u8, Reverse<usize>)> {
+    let w = wanted.trim();
+    if w.is_empty() {
+        return None;
+    }
+    let id = model["id"].as_str().unwrap_or_default();
+    let label = model["label"].as_str().unwrap_or_default();
+    if id.is_empty() && label.is_empty() {
+        return None;
+    }
+    let id_suffix = id.rsplit('/').next().unwrap_or(id);
+    let w_low = w.to_ascii_lowercase();
+    let id_low = id.to_ascii_lowercase();
+    let label_low = label.to_ascii_lowercase();
+    let w_tokens = normalize_target_tokens(w);
+    let w_norm = w_tokens.join(" ");
+    let id_tokens = normalize_target_tokens(id);
+    let id_norm = id_tokens.join(" ");
+    let suffix_tokens = normalize_target_tokens(id_suffix);
+    let suffix_norm = suffix_tokens.join(" ");
+    let label_tokens = normalize_target_tokens(label);
+    let label_norm = label_tokens.join(" ");
+
+    let tier = if id_low == w_low || label_low == w_low {
+        100
+    } else if id_suffix.eq_ignore_ascii_case(w) {
+        90
+    } else if !w_norm.is_empty()
+        && (id_norm == w_norm || suffix_norm == w_norm || label_norm == w_norm)
+    {
+        80
+    } else if !w_tokens.is_empty()
+        && (w_tokens.iter().all(|t| suffix_tokens.contains(t))
+            || w_tokens.iter().all(|t| label_tokens.contains(t)))
+    {
+        70
+    } else if !w_tokens.is_empty() && w_tokens.iter().all(|t| id_tokens.contains(t)) {
+        60
+    } else if !w_norm.is_empty() && (id_norm.contains(&w_norm) || label_norm.contains(&w_norm)) {
+        50
+    } else if id_low.contains(&w_low) || label_low.contains(&w_low) {
+        40
+    } else {
+        return None;
+    };
+
+    let is_default = u8::from(model["isDefault"] == true);
+    Some((tier, is_default, Reverse(id.len())))
+}
+
+/// Lists enabled/ready providers and their discovered models for `aries delegate --list`.
+pub(crate) fn list_targets(config: &Value) -> Value {
+    let snapshot = provider::snapshot(config);
+    let entries: Vec<Value> = snapshot["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["enabled"] != false)
+        .map(|e| {
+            let models: Vec<Value> = e["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| {
+                    json!({
+                        "id": m["id"],
+                        "label": m["label"],
+                        "isDefault": m["isDefault"] == true,
+                    })
+                })
+                .collect();
+            json!({
+                "provider": e["provider"],
+                "label": e["label"],
+                "status": e["status"],
+                "models": models,
+            })
+        })
+        .collect();
+    json!({ "providers": entries })
+}
+
 /// Resolves a target spec (`provider`, `provider:model`, or model name) against `config`.
 pub(crate) fn resolve_target(
     config: &Value,
@@ -454,26 +554,17 @@ pub(crate) fn resolve_target(
     let pick_model = |entry: &Value, wanted: Option<&str>| -> Option<String> {
         let models = entry["models"].as_array();
         if let Some(w) = wanted.map(str::trim).filter(|s| !s.is_empty()) {
-            let low = w.to_ascii_lowercase();
-            if let Some(m) = models.into_iter().flatten().find(|m| {
-                m["id"]
-                    .as_str()
-                    .is_some_and(|id| id.eq_ignore_ascii_case(w))
-                    || m["label"]
-                        .as_str()
-                        .is_some_and(|l| l.eq_ignore_ascii_case(w))
-            }) {
-                return m["id"].as_str().map(str::to_owned);
-            }
-            if let Some(m) = models.into_iter().flatten().find(|m| {
-                m["id"]
-                    .as_str()
-                    .is_some_and(|id| id.to_ascii_lowercase().contains(&low))
-                    || m["label"]
-                        .as_str()
-                        .is_some_and(|l| l.to_ascii_lowercase().contains(&low))
-            }) {
-                return m["id"].as_str().map(str::to_owned);
+            let best = models
+                .into_iter()
+                .flatten()
+                .filter_map(|m| {
+                    let score = score_model_match(w, m)?;
+                    let id = m["id"].as_str()?;
+                    Some((score, id.to_owned()))
+                })
+                .max_by_key(|(score, _)| *score);
+            if let Some((_, id)) = best {
+                return Some(id);
             }
             return Some(w.to_owned());
         }
@@ -518,8 +609,8 @@ pub(crate) fn resolve_target(
         return Ok((spec.to_owned(), family, pick_model(&entry, None)));
     }
 
-    // 2. Match provider label or model id/label across enabled providers
-    let low = spec.to_ascii_lowercase();
+    // 2. Provider label exact match (prefer ready providers)
+    let mut label_hit: Option<(u8, String, &'static str, Option<String>)> = None;
     for entry in &entries {
         if entry["enabled"] == false {
             continue;
@@ -534,35 +625,71 @@ pub(crate) fn resolve_target(
             .as_str()
             .is_some_and(|l| l.eq_ignore_ascii_case(spec))
         {
-            return Ok((prov.to_owned(), family, pick_model(entry, None)));
-        }
-        if let Some(m) = entry["models"].as_array().into_iter().flatten().find(|m| {
-            m["id"]
-                .as_str()
-                .is_some_and(|id| id.to_ascii_lowercase().contains(&low))
-                || m["label"]
-                    .as_str()
-                    .is_some_and(|l| l.to_ascii_lowercase().contains(&low))
-        }) {
-            return Ok((
-                prov.to_owned(),
-                family,
-                m["id"].as_str().map(str::to_owned),
-            ));
+            let ready = u8::from(entry["status"] == "ready");
+            if label_hit.as_ref().is_none_or(|(r, ..)| ready > *r) {
+                label_hit = Some((ready, prov.to_owned(), family, pick_model(entry, None)));
+            }
         }
     }
+    if let Some((_, prov, family, model)) = label_hit {
+        return Ok((prov, family, model));
+    }
 
-    let available: Vec<&str> = entries
+    // 3. Best scored model match across enabled providers (ready providers first).
+    let mut best_model: Option<((u8, u8, u8, Reverse<usize>), String, &'static str, String)> = None;
+    for entry in &entries {
+        if entry["enabled"] == false {
+            continue;
+        }
+        let Some(prov) = entry["provider"].as_str() else {
+            continue;
+        };
+        let Some(family) = provider::family(prov, &config["providers"][prov]) else {
+            continue;
+        };
+        let ready = u8::from(entry["status"] == "ready");
+        for m in entry["models"].as_array().into_iter().flatten() {
+            let Some((tier, is_default, rev_len)) = score_model_match(spec, m) else {
+                continue;
+            };
+            let Some(model_id) = m["id"].as_str() else {
+                continue;
+            };
+            let key = (ready, tier, is_default, rev_len);
+            if best_model.as_ref().is_none_or(|(k, ..)| key > *k) {
+                best_model = Some((key, prov.to_owned(), family, model_id.to_owned()));
+            }
+        }
+    }
+    if let Some((_, prov, family, model)) = best_model {
+        return Ok((prov, family, Some(model)));
+    }
+
+    let available: Vec<String> = entries
         .iter()
         .filter(|e| e["enabled"] != false && e["status"] == "ready")
-        .filter_map(|e| e["provider"].as_str())
+        .filter_map(|e| {
+            let prov = e["provider"].as_str()?;
+            let sample: Vec<&str> = e["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["id"].as_str())
+                .take(3)
+                .collect();
+            Some(if sample.is_empty() {
+                prov.to_owned()
+            } else {
+                format!("{prov} ({})", sample.join(", "))
+            })
+        })
         .collect();
     Err(format!(
-        "Could not resolve target '{spec}'. Ready providers: {}",
+        "Could not resolve target '{spec}'. Ready providers: {}. Run `aries delegate --list` for all available targets.",
         if available.is_empty() {
             "none".to_owned()
         } else {
-            available.join(", ")
+            available.join("; ")
         }
     ))
 }
@@ -776,11 +903,60 @@ pub(crate) fn is_notifying_worker(agent: &Value) -> bool {
             .is_some_and(|p| !p.is_empty())
 }
 
+/// Number of active (running, initializing, or settling) supervised child workers
+/// under `parent_id` that are configured to automatically wake `parent_id`.
+pub(crate) fn active_notifying_workers(state: &State, parent_id: &str) -> usize {
+    state
+        .agents
+        .values()
+        .filter(|a| {
+            a["archivedAt"].is_null()
+                && a.pointer("/lineage/parentAgentId").and_then(Value::as_str) == Some(parent_id)
+                && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+                && is_notifying_worker(a)
+                && (matches!(a["status"].as_str(), Some("running" | "initializing"))
+                    || a.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true))
+        })
+        .count()
+}
+
+/// Periodic reconciler (called at daemon startup and every 2s):
+/// - keeps warm parent sessions alive while notifying workers are running
+/// - retries/flushes any ready deliveries persisted in `state.inbox` (respecting
+///   exponential backoff for transient failures).
+pub(crate) fn reconcile_inboxes(shared: &Shared) {
+    let due_parents: Vec<String> = {
+        let mut host = shared.borrow_mut();
+        host.keepalive_waiting_parents();
+        if host.state.inbox.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        host.state
+            .inbox
+            .iter()
+            .filter(|(parent_id, items)| {
+                !items.is_empty()
+                    && host
+                        .inbox_retry
+                        .get(*parent_id)
+                        .is_none_or(|(_, next_at)| now >= *next_at)
+            })
+            .map(|(parent_id, _)| parent_id.clone())
+            .collect()
+    };
+    for parent_id in due_parents {
+        maybe_flush_inbox(shared, &parent_id);
+    }
+}
+
 /// Called when a human sends a normal message to `agent_id`:
 /// - clears `collaborationStopped` and resets `consecutiveWorkerFailures` on root
 /// - consumes any `pendingHandoff` brief to prepend to the provider prompt (without cluttering the user bubble).
 pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String> {
     let root = root_of(&host.state, agent_id);
+    host.inbox_retry.remove(agent_id);
+    host.inbox_retry.remove(&root);
     if agent_id == root
         && let Some(root_agent) = host.state.agents.get_mut(&root)
     {
@@ -803,24 +979,28 @@ pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String
     pending
 }
 
-/// Whole-tree stop barrier: when the user cancels a parent agent, mark
-/// `collaborationStopped = true` on root and stop all running supervised descendants.
-pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) {
+/// Whole-tree stop barrier: when the user cancels a root conversation that has
+/// supervised workers, mark `collaborationStopped = true` on root and stop all
+/// running supervised descendants. Canceling a single child worker stops only
+/// that worker (and its own descendants) without freezing the parent tree.
+/// Returns any descendants that were synchronously force-canceled so the caller
+/// can fire `on_finished` outside the `Host` borrow.
+pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) -> Vec<String> {
     let root = root_of(&host.state, agent_id);
-    // Only engage the stop barrier when the tree actually has supervised workers.
-    let has_children = host.state.agents.values().any(|a| {
-        a["archivedAt"].is_null()
-            && a.pointer("/lineage/rootAgentId").and_then(Value::as_str) == Some(root.as_str())
-            && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
-            && a["id"].as_str() != Some(root.as_str())
-    });
-    if has_children
-        && let Some(root_agent) = host.state.agents.get_mut(&root)
-    {
-        root_agent["collaborationStopped"] = json!(true);
-    }
-    if has_children && root != agent_id {
-        host.update_agent(&root);
+    // Only engage the whole-tree stop barrier when the root conversation itself
+    // is canceled and actually has non-archived supervised workers.
+    if agent_id == root {
+        let has_children = host.state.agents.values().any(|a| {
+            a["archivedAt"].is_null()
+                && a.pointer("/lineage/rootAgentId").and_then(Value::as_str) == Some(root.as_str())
+                && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+                && a["id"].as_str() != Some(root.as_str())
+        });
+        if has_children
+            && let Some(root_agent) = host.state.agents.get_mut(&root)
+        {
+            root_agent["collaborationStopped"] = json!(true);
+        }
     }
     let descendants: Vec<String> = host
         .state
@@ -835,9 +1015,13 @@ pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) {
         })
         .map(|(id, _)| id.clone())
         .collect();
+    let mut force_canceled = Vec::new();
     for child_id in descendants {
-        host.cancel_single(&child_id);
+        if host.cancel_single(&child_id) {
+            force_canceled.push(child_id);
+        }
     }
+    force_canceled
 }
 
 /// Persists a full uncommitted diff under `<home>/review-diffs/<worker_id>.diff`
@@ -946,9 +1130,9 @@ pub(crate) fn on_finished(
     outcome: &Outcome,
     reply: Option<&str>,
 ) {
-    let (notify_parent, parent_id, worktree_info, worker_summary) = {
-        let host = shared.borrow();
-        let Some(agent) = host.state.agents.get(agent_id) else {
+    let (notify_parent, parent_id, canceled_by_parent, worktree_info, worker_summary) = {
+        let mut host = shared.borrow_mut();
+        let Some(agent) = host.state.agents.get_mut(agent_id) else {
             return;
         };
         let parent_id = agent
@@ -956,6 +1140,15 @@ pub(crate) fn on_finished(
             .and_then(Value::as_str)
             .map(str::to_owned);
         let notify_parent = is_notifying_worker(agent);
+        let canceled_by_parent = agent
+            .pointer("/lineage/canceledByParent")
+            .and_then(Value::as_bool)
+            == Some(true);
+        if canceled_by_parent
+            && let Some(lineage) = agent["lineage"].as_object_mut()
+        {
+            lineage.remove("canceledByParent");
+        }
         let wt = agent
             .pointer("/lineage/worktreeDir")
             .and_then(Value::as_str)
@@ -989,10 +1182,10 @@ pub(crate) fn on_finished(
             "worktreeBranch": agent.pointer("/lineage/worktreeBranch").cloned().unwrap_or(Value::Null),
             "status": status,
             "error": error,
-            "reply": truncate_chars(reply.unwrap_or_default().trim(), 4000),
+            "reply": truncate_chars(reply.unwrap_or_default().trim(), 6000),
             "at": now(),
         });
-        (notify_parent, parent_id, wt, summary)
+        (notify_parent, parent_id, canceled_by_parent, wt, summary)
     };
 
     // If a worktree exists, refresh its diffStat asynchronously before flushing inbox.
@@ -1028,10 +1221,24 @@ pub(crate) fn on_finished(
                     delivery["diffStat"] = diff;
                 }
             }
-            finish_worker_delivery(&shared, &worker_id, notify_parent, parent_id, delivery);
+            finish_worker_delivery(
+                &shared,
+                &worker_id,
+                notify_parent,
+                parent_id,
+                canceled_by_parent,
+                delivery,
+            );
         });
     } else {
-        finish_worker_delivery(shared, agent_id, notify_parent, parent_id, worker_summary);
+        finish_worker_delivery(
+            shared,
+            agent_id,
+            notify_parent,
+            parent_id,
+            canceled_by_parent,
+            worker_summary,
+        );
     }
 }
 
@@ -1040,6 +1247,7 @@ fn finish_worker_delivery(
     agent_id: &str,
     notify_parent: bool,
     parent_id: Option<String>,
+    canceled_by_parent: bool,
     delivery: Value,
 ) {
     if notify_parent
@@ -1047,7 +1255,7 @@ fn finish_worker_delivery(
     {
         let failed = delivery["status"] == "failed";
         let canceled = delivery["status"] == "canceled";
-        let tripped = {
+        let (tripped, tree_stopped) = {
             let mut host = shared.borrow_mut();
             let exists = host
                 .state
@@ -1057,7 +1265,16 @@ fn finish_worker_delivery(
             if !exists {
                 return;
             }
-            if !canceled {
+            let root = root_of(&host.state, &parent_id);
+            let tree_stopped = host
+                .state
+                .agents
+                .get(&root)
+                .is_some_and(|r| r["collaborationStopped"] == true);
+            // Always enqueue completed/failed deliveries; for canceled workers, enqueue a
+            // canceled notice only when the user stopped that individual worker (not when
+            // the whole tree was stopped or the parent canceled its own worker via CLI).
+            if !canceled || (!tree_stopped && !canceled_by_parent) {
                 let queue = host.state.inbox.entry(parent_id.clone()).or_default();
                 queue.push(delivery);
                 if queue.len() > MAX_INBOX_PER_PARENT {
@@ -1092,9 +1309,11 @@ fn finish_worker_delivery(
             }
             let _ = host.persist();
             host.update_agent(&parent_id);
-            tripped
+            (tripped, tree_stopped)
         };
-        if !tripped && !canceled {
+        // Always attempt to flush unless circuit breaker or stop barrier is engaged,
+        // so canceling one worker unblocks any completed siblings waiting in its cohort.
+        if !tripped && !tree_stopped {
             maybe_flush_inbox(shared, &parent_id);
         }
     }
@@ -1268,13 +1487,13 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             envelope_prompt.push('\n');
         }
         envelope_prompt.push_str(&format!(
-            "\n(Full transcript: `aries worker read {wid}`)\n"
+            "\n(Full transcript: `aries worker read {wid} --full`)\n"
         ));
     }
 
     let mut host = shared.borrow_mut();
     let msg_id = id();
-    if let Err(err) = host::send_turn(
+    match host::send_turn(
         shared,
         &mut host,
         parent_id,
@@ -1284,14 +1503,33 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         &json!(msg_id),
         &json!({}),
     ) {
-        eprintln!("Could not deliver coalesced worker results to {parent_id}: {err}");
-        // Put the batch back so nothing is lost.
-        let mut back = batch;
-        if let Some(existing) = host.state.inbox.remove(parent_id) {
-            back.extend(existing);
+        Ok(_) => {
+            host.inbox_retry.remove(parent_id);
+            host.update_agent(parent_id);
         }
-        host.state.inbox.insert(parent_id.to_owned(), back);
-        let _ = host.persist();
+        Err(err) => {
+            eprintln!("Could not deliver coalesced worker results to {parent_id}: {err}");
+            // Put the batch back and schedule exponential backoff retry via `reconcile_inboxes`.
+            let mut back = batch;
+            if let Some(existing) = host.state.inbox.remove(parent_id) {
+                back.extend(existing);
+            }
+            host.state.inbox.insert(parent_id.to_owned(), back);
+            let attempts = host
+                .inbox_retry
+                .get(parent_id)
+                .map_or(0, |(count, _)| *count);
+            let delay_secs = (2u64 << attempts.min(4)).min(30);
+            host.inbox_retry.insert(
+                parent_id.to_owned(),
+                (
+                    attempts.saturating_add(1),
+                    Instant::now() + Duration::from_secs(delay_secs),
+                ),
+            );
+            let _ = host.persist();
+            host.update_agent(parent_id);
+        }
     }
 }
 
@@ -1516,7 +1754,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                         &json!({}),
                     )?;
                 }
-                let out = host::enrich(&host.home, &host.state.agents[&new_id]);
+                let out = host::enrich(&host.home, &host.state, &host.state.agents[&new_id]);
                 Ok(reply(json!({"agent": out, "mode": "new_conversation"})))
             } else {
                 // Seamless in-place provider segment switch!
@@ -1602,7 +1840,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                         &json!({}),
                     )?;
                 }
-                let out = host::enrich(&host.home, &host.state.agents[&agent_id]);
+                let out = host::enrich(&host.home, &host.state, &host.state.agents[&agent_id]);
                 Ok(reply(json!({"agent": out, "mode": "in_place"})))
             }
         }
@@ -1632,9 +1870,12 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
+            // Agent-initiated delegations (`token` present) always default to waking their
+            // parent regardless of role (`worker` OR `reviewer`), while UI callers pass
+            // `notifyParent` explicitly (`true` for delegated workers, `false` for `/btw` & Review).
             let notify_parent = request["notifyParent"]
                 .as_bool()
-                .unwrap_or(role == "worker");
+                .unwrap_or(from_token.is_some() || role == "worker");
 
             // Step 1: validate parent, guardrails, target provider/model under short Host borrow.
             let (
@@ -2059,7 +2300,11 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     );
                     return Err(err);
                 }
-                let enriched = host::enrich(&host.home, &host.state.agents[&worker_id]);
+                if notify_parent {
+                    host.update_agent(&parent_id);
+                }
+                let enriched =
+                    host::enrich(&host.home, &host.state, &host.state.agents[&worker_id]);
                 Ok(json!({
                     "workerId": worker_id,
                     "agent": enriched,
@@ -2085,7 +2330,10 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
 
         "agent.worker.read.request" => async {
             let worker_id = text(request, "workerId")?.to_owned();
+            let full = request["full"].as_bool().unwrap_or(false);
             let tail = request["tail"].as_u64().unwrap_or(20).clamp(1, 200) as usize;
+            let user_cap = if full { 32_000 } else { 4_000 };
+            let assistant_cap = if full { 120_000 } else { 24_000 };
             let (worker_info, wt_info) = {
                 let mut host = shared.borrow_mut();
                 if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
@@ -2106,11 +2354,11 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     match item["type"].as_str() {
                         Some("user_message") => lines.push(json!({
                             "role": "user",
-                            "text": truncate_chars(item["text"].as_str().unwrap_or_default(), 1500),
+                            "text": truncate_chars(item["text"].as_str().unwrap_or_default(), user_cap),
                         })),
                         Some("assistant_message") => lines.push(json!({
                             "role": "assistant",
-                            "text": truncate_chars(item["text"].as_str().unwrap_or_default(), 3000),
+                            "text": truncate_chars(item["text"].as_str().unwrap_or_default(), assistant_cap),
                         })),
                         Some("error") => lines.push(json!({
                             "role": "error",
@@ -2122,8 +2370,8 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 let from = lines.len().saturating_sub(tail);
                 let excerpt = lines[from..].to_vec();
                 let last_reply = timeline
-                    .last_reply()
-                    .map(|s| truncate_chars(s, 4000))
+                    .last_turn_reply()
+                    .map(|s| truncate_chars(&s, assistant_cap))
                     .unwrap_or_default();
                 let wt = record
                     .pointer("/lineage/worktreeDir")
@@ -2258,20 +2506,34 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
             if let Some((root, dir)) = wt_info {
                 git::remove_worker_worktree(&root, &dir, force).await?;
             }
-            let mut host = shared.borrow_mut();
-            host.state.inbox.remove(&worker_id);
-            if let Some(worker) = host.state.agents.get_mut(&worker_id) {
-                worker["archivedAt"] = now();
-                worker["status"] = json!("idle");
-                worker["pendingPermissions"] = json!([]);
-                if worker["lineage"].is_object() {
-                    worker["lineage"]["worktreeRemoved"] = json!(true);
+            let parent_id = {
+                let mut host = shared.borrow_mut();
+                host.state.inbox.remove(&worker_id);
+                let mut parent_id = None;
+                if let Some(worker) = host.state.agents.get_mut(&worker_id) {
+                    parent_id = worker
+                        .pointer("/lineage/parentAgentId")
+                        .and_then(Value::as_str)
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_owned);
+                    worker["archivedAt"] = now();
+                    worker["status"] = json!("idle");
+                    worker["pendingPermissions"] = json!([]);
+                    if let Some(lineage) = worker["lineage"].as_object_mut() {
+                        lineage.remove("settling");
+                        lineage.insert("worktreeRemoved".into(), json!(true));
+                    }
                 }
+                host.drop_session(&worker_id);
+                remove_review_diff_artifact(&host.home, &worker_id);
+                host.persist().map_err(|e| e.to_string())?;
+                host.update_agent(&worker_id);
+                parent_id
+            };
+            if let Some(parent_id) = parent_id {
+                maybe_flush_inbox(shared, &parent_id);
+                shared.borrow_mut().update_agent(&parent_id);
             }
-            host.drop_session(&worker_id);
-            remove_review_diff_artifact(&host.home, &worker_id);
-            host.persist().map_err(|e| e.to_string())?;
-            host.update_agent(&worker_id);
             Ok(reply(json!({"workerId": worker_id, "cleaned": true})))
         }
         .await,
@@ -2314,7 +2576,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                             || a["id"].as_str().is_some_and(|id| ids.contains(&id))
                     })
                 })
-                .map(|a| host::enrich(&host.home, a))
+                .map(|a| host::enrich(&host.home, &host.state, a))
                 .collect();
             workers.sort_by(|a, b| a["createdAt"].as_str().cmp(&b["createdAt"].as_str()));
             Ok(reply(json!({"parentAgentId": parent_id, "workers": workers})))
@@ -2378,39 +2640,70 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
 
         "agent.worker.cancel.request" => (|| {
             let worker_id = text(request, "workerId")?.to_owned();
-            let mut host = shared.borrow_mut();
-            if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
-                let caller = agent_by_token(&host.state, tok)?;
-                if root_of(&host.state, &caller) != root_of(&host.state, &worker_id)
-                    || is_ancestor(&host.state, &caller, &worker_id)
-                {
-                    return Err("Cannot cancel an ancestor or unrelated agent".into());
+            let force_canceled = {
+                let mut host = shared.borrow_mut();
+                let from_token = request["token"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if let Some(ref tok) = from_token {
+                    let caller = agent_by_token(&host.state, tok)?;
+                    if root_of(&host.state, &caller) != root_of(&host.state, &worker_id)
+                        || is_ancestor(&host.state, &caller, &worker_id)
+                    {
+                        return Err("Cannot cancel an ancestor or unrelated agent".into());
+                    }
                 }
+                if !host.state.agents.contains_key(&worker_id) {
+                    return Err("Unknown worker".into());
+                }
+                if from_token.is_some()
+                    && let Some(worker) = host.state.agents.get_mut(&worker_id)
+                    && let Some(lineage) = worker["lineage"].as_object_mut()
+                {
+                    lineage.insert("canceledByParent".into(), json!(true));
+                }
+                host.cancel_single(&worker_id)
+            };
+            if force_canceled {
+                on_finished(shared, &worker_id, &Outcome::Canceled, None);
             }
-            if !host.state.agents.contains_key(&worker_id) {
-                return Err("Unknown worker".into());
-            }
-            host.cancel_single(&worker_id);
             Ok(reply(json!({"workerId": worker_id})))
         })(),
 
         "agent.worker.promote.request" => (|| {
             let worker_id = text(request, "workerId")?.to_owned();
-            let mut host = shared.borrow_mut();
-            let agent = host
-                .state
-                .agents
-                .get_mut(&worker_id)
-                .ok_or("Unknown worker")?;
-            if !agent["lineage"].is_object() {
-                agent["lineage"] = json!({});
+            let (out, parent_id) = {
+                let mut host = shared.borrow_mut();
+                let agent = host
+                    .state
+                    .agents
+                    .get_mut(&worker_id)
+                    .ok_or("Unknown worker")?;
+                let parent_id = agent
+                    .pointer("/lineage/parentAgentId")
+                    .and_then(Value::as_str)
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_owned);
+                if !agent["lineage"].is_object() {
+                    agent["lineage"] = json!({});
+                }
+                if let Some(lineage) = agent["lineage"].as_object_mut() {
+                    lineage.insert("visibility".into(), json!("promoted"));
+                    lineage.insert("notifyParent".into(), json!(false));
+                    lineage.remove("wakeGroupId");
+                    lineage.remove("settling");
+                }
+                agent["updatedAt"] = now();
+                host.persist().map_err(|e| e.to_string())?;
+                host.update_agent(&worker_id);
+                let out = host::enrich(&host.home, &host.state, &host.state.agents[&worker_id]);
+                (out, parent_id)
+            };
+            if let Some(parent_id) = parent_id {
+                maybe_flush_inbox(shared, &parent_id);
+                shared.borrow_mut().update_agent(&parent_id);
             }
-            agent["lineage"]["visibility"] = json!("promoted");
-            agent["lineage"]["notifyParent"] = json!(false);
-            agent["updatedAt"] = now();
-            host.persist().map_err(|e| e.to_string())?;
-            host.update_agent(&worker_id);
-            let out = host::enrich(&host.home, &host.state.agents[&worker_id]);
             Ok(reply(json!({"agent": out})))
         })(),
 
@@ -2422,6 +2715,8 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                     return Err("Unknown agent".into());
                 }
                 let root = root_of(&host.state, &agent_id);
+                host.inbox_retry.remove(&agent_id);
+                host.inbox_retry.remove(&root);
                 if let Some(root_agent) = host.state.agents.get_mut(&root) {
                     root_agent["collaborationStopped"] = json!(false);
                 }
@@ -2520,6 +2815,7 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "isolation": args["isolation"],
                         "wakeGroupId": args["group"],
                         "label": args["label"],
+                        "notifyParent": true,
                     })),
                     "status" => Ok(json!({
                         "type": "agent.worker.list.request",
@@ -2536,6 +2832,7 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "type": "agent.worker.read.request",
                         "token": token,
                         "workerId": args["workerId"],
+                        "full": args["full"],
                     })),
                     "cancel" => Ok(json!({
                         "type": "agent.worker.cancel.request",
@@ -2940,5 +3237,51 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn resolve_target_matches_normalized_model_names_and_lists_targets() {
+        let cfg = json!({
+            "providers": {
+                "codex": {
+                    "enabled": true,
+                    "models": [
+                        {"id": "auto/gpt-6-astra", "label": "GPT 6 Astra", "isDefault": true},
+                        {"id": "teable-ai-gateway/gpt-6.2-astra", "label": "GPT 6.2 Astra", "isDefault": false}
+                    ]
+                }
+            }
+        });
+        let (p, f, m) = resolve_target(&cfg, "GPT 6.2 Astra").unwrap();
+        assert_eq!(
+            (p.as_str(), f, m.as_deref()),
+            ("codex", "codex", Some("teable-ai-gateway/gpt-6.2-astra"))
+        );
+        let (_, _, m2) = resolve_target(&cfg, "codex:gpt-6.2-astra").unwrap();
+        assert_eq!(m2.as_deref(), Some("teable-ai-gateway/gpt-6.2-astra"));
+        let (_, _, m3) = resolve_target(&cfg, "6.2 astra").unwrap();
+        assert_eq!(m3.as_deref(), Some("teable-ai-gateway/gpt-6.2-astra"));
+
+        let listed = list_targets(&cfg);
+        assert!(
+            listed["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["provider"] == "codex")
+        );
+    }
+
+    #[test]
+    fn last_turn_reply_combines_multiple_assistant_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tl = crate::timeline::Timeline::load(dir.path().join("tl.jsonl")).unwrap();
+        tl.push(&json!({"type": "user_message", "text": "Review changes"}));
+        tl.push(&json!({"type": "assistant_message", "text": "Finding 1: race condition in foo.rs"}));
+        tl.push(&json!({"type": "tool_call", "name": "read_file"}));
+        tl.push(&json!({"type": "assistant_message", "text": "Summary: please fix Finding 1."}));
+        let joined = tl.last_turn_reply().unwrap();
+        assert!(joined.contains("Finding 1: race condition in foo.rs"));
+        assert!(joined.contains("Summary: please fix Finding 1."));
     }
 }

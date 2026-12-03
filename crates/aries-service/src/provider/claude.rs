@@ -785,6 +785,7 @@ impl Claude {
                 }
                 Ok(())
             }
+            Command::KeepAlive => Ok(()),
         }
     }
 

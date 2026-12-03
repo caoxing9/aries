@@ -107,6 +107,8 @@ describe('agentOf', () => {
       segments: [{ provider: 'claude', model: 'claude-opus-4-6', endedAt: '2026-12-03T00:00:00Z', summary: 'Planned' }],
       collaborationStopped: true,
       consecutiveWorkerFailures: 2,
+      pendingInboxCount: 1,
+      waitingOnWorkers: 2,
     })!
     const worker = agentOf({
       id: 'w1',
@@ -135,6 +137,8 @@ describe('agentOf', () => {
     expect(parent.segments).toHaveLength(1)
     expect(parent.collaborationStopped).toBe(true)
     expect(parent.consecutiveWorkerFailures).toBe(2)
+    expect(parent.pendingInboxCount).toBe(1)
+    expect(parent.waitingOnWorkers).toBe(2)
     expect(isSupervisedWorker(worker)).toBe(true)
     expect(isSupervisedWorker(promoted)).toBe(false)
     const map = { p1: parent, w1: worker, w2: promoted }

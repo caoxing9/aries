@@ -623,14 +623,33 @@ impl Acp {
                                 json!({"sessionId":session,"cwd":cwd,"mcpServers":[]}),
                             )
                             .await?;
-                        // A session Gemini no longer has: a new one, which
-                        // goes on from here without what was said.
+                        // A session Gemini no longer has: a new one, told what
+                        // was said before when a record exists.
                         match loaded {
                             Ok(result) => Ok((session.to_owned(), result, None, None)),
                             Err((code, said)) if code != -32000 => {
                                 eprintln!(
                                     "gemini: session {session} could not be loaded ({said}): a new one"
                                 );
+                                let earlier = self
+                                    .start
+                                    .record
+                                    .as_deref()
+                                    .and_then(|record| super::earlier(record, 60_000))
+                                    .map(|earlier| {
+                                        format!(
+                                            "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
+                                        )
+                                    });
+                                let resume_prefix =
+                                    if self.start.access_policy == super::AccessPolicy::ReadOnly {
+                                        super::join_instructions(
+                                            self.start.append_system_prompt.as_deref(),
+                                            earlier.as_deref(),
+                                        )
+                                    } else {
+                                        earlier
+                                    };
                                 self.call("session/new", json!({"cwd":cwd,"mcpServers":[]}))
                                     .await?
                                     .map(|result| {
@@ -641,7 +660,7 @@ impl Acp {
                                                 .to_owned(),
                                             result,
                                             None,
-                                            None,
+                                            resume_prefix,
                                         )
                                     })
                             }
@@ -1030,6 +1049,7 @@ impl Acp {
 
     async fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
+            Command::KeepAlive => Ok(()),
             Command::Prompt { text, images, .. } => {
                 // Words and pictures in the order they were written.
                 let mut prompt = Vec::new();

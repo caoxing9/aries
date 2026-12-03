@@ -460,10 +460,16 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     // looks at what is marked.
     let mut checkouts = interval(Duration::from_secs(2));
     checkouts.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Recover any worker deliveries persisted across a restart and periodically
+    // retry failed inbox flushes / keep warm waiting parent sessions alive.
+    orchestration::reconcile_inboxes(&host);
+    let mut inboxes = interval(Duration::from_secs(2));
+    inboxes.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = schedules.tick() => schedule::due(&host),
             _ = checkouts.tick() => host::watch_checkouts(&host),
+            _ = inboxes.tick() => orchestration::reconcile_inboxes(&host),
             _ = pushes.tick() => {
                 let host = &mut *host.borrow_mut();
                 host.push.tick();
@@ -552,8 +558,13 @@ async fn request(home: &Path, mut message: Value) -> Result<Value, Error> {
             json!({"type":"session","message":message}).to_string(),
         ))
         .await?;
-    // As long as a reply script may take, and a little.
-    let answer = timeout(Duration::from_secs(40), async {
+    // Worktree creation on large repos can exceed 40s; allow 3 minutes for worker spawn.
+    let wait = if message["type"] == "agent.worker.spawn.request" {
+        Duration::from_secs(180)
+    } else {
+        Duration::from_secs(40)
+    };
+    let answer = timeout(wait, async {
         while let Some(frame) = socket.next().await {
             let Ok(text) = frame?.into_text() else {
                 continue;
@@ -826,6 +837,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut prompt_file: Option<String> = None;
     let mut parent: Option<String> = None;
     let mut as_json = false;
+    let mut list_only = false;
     let mut words: Vec<&str> = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -833,6 +845,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "--help" | "-h" => {
                 println!(
                     "Usage: aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group ID] [--label NAME] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                     Use `aries delegate --list` to list ready providers and models.\n\
                      Reads prompt from stdin when piped."
                 );
                 return Ok(());
@@ -840,6 +853,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "--home" => {
                 rest.next();
             }
+            "--list" => list_only = true,
             "--to" => to = Some(rest.next().ok_or("--to needs a value")?.clone()),
             "--role" => role = Some(rest.next().ok_or("--role needs a value")?.clone()),
             "--isolation" => {
@@ -854,6 +868,40 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "--json" => as_json = true,
             _ => words.push(arg.as_str()),
         }
+    }
+    if list_only {
+        let cfg = config::read(home)?;
+        let targets = orchestration::list_targets(&cfg);
+        if as_json {
+            println!("{}", serde_json::to_string_pretty(&targets)?);
+        } else {
+            for p in targets["providers"].as_array().into_iter().flatten() {
+                let prov = p["provider"].as_str().unwrap_or_default();
+                let status = p["status"].as_str().unwrap_or_default();
+                let models: Vec<String> = p["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| {
+                        let id = m["id"].as_str()?;
+                        if m["isDefault"] == true {
+                            Some(format!("{id} (default)"))
+                        } else {
+                            Some(id.to_owned())
+                        }
+                    })
+                    .collect();
+                println!(
+                    "{prov}\t[{status}]\t{}",
+                    if models.is_empty() {
+                        "(default)".to_owned()
+                    } else {
+                        models.join(", ")
+                    }
+                );
+            }
+        }
+        return Ok(());
     }
     let prompt = read_cli_prompt(prompt_file.as_deref(), &words)?;
     let token = environment::var("ARIES_AGENT_TOKEN").ok();
@@ -875,6 +923,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "wakeGroupId": group,
             "label": label,
             "prompt": prompt,
+            "notifyParent": true,
         }),
     )
     .await?;
@@ -896,6 +945,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
 /// `aries worker list|status|send|read|cancel ...`
 async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut as_json = false;
+    let mut full = false;
     let mut prompt_file: Option<String> = None;
     let mut parent: Option<String> = None;
     let mut tail: Option<u64> = None;
@@ -905,7 +955,7 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N]\n  aries worker cancel WORKER_ID"
+                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--full]\n  aries worker cancel WORKER_ID"
                 );
                 return Ok(());
             }
@@ -913,6 +963,7 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
                 rest.next();
             }
             "--json" => as_json = true,
+            "--full" => full = true,
             "--prompt-file" => {
                 prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
             }
@@ -984,6 +1035,7 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
                     "token": token,
                     "workerId": worker_id,
                     "tail": tail,
+                    "full": full,
                 }),
             )
             .await?;
