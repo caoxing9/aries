@@ -130,14 +130,17 @@ try {
     await page.getByText('Claude analyzed the repository').first().waitFor({ timeout: 30_000 })
   })
 
-  await step('/btw side chat + quote to main', async () => {
+  await step('/btw side chat in right workspace + quote to main', async () => {
     const box = composer()
     await box.fill('/btw What is in README.md?')
     await box.press('Enter')
-    await page.getByText('README.md contains the heading # A.').first().waitFor({ timeout: 30_000 })
-    await shot('side-chat-worker-view')
-    await page.getByRole('button', { name: 'Quote to main' }).click()
+    const panel = page.getByTestId('workers-panel')
+    await panel.waitFor({ timeout: 20_000 })
+    await panel.getByText('README.md contains the heading # A.').first().waitFor({ timeout: 30_000 })
+    // Main conversation stays visible side-by-side beside the right workspace!
     await page.getByText('Claude analyzed the repository').first().waitFor({ timeout: 10_000 })
+    await shot('side-chat-worker-view')
+    await panel.getByRole('button', { name: 'Quote to main' }).click()
   })
 
   await step('cross-provider cohort delegation + workers board + apply worktree', async () => {
@@ -151,20 +154,21 @@ try {
     await page.getByRole('button', { name: /w1/ }).first().waitFor({ timeout: 10_000 })
     await shot('delegation-workers-board')
     await page.getByRole('button', { name: /w1/ }).first().click()
-    await page.getByText('Implemented worker1.txt in isolated worktree.').first().waitFor({ timeout: 20_000 })
+    const panel = page.getByTestId('workers-panel')
+    await panel.getByText('Implemented worker1.txt in isolated worktree.').first().waitFor({ timeout: 20_000 })
     await shot('worker-view-worktree')
-    await page.getByRole('button', { name: 'Apply changes' }).click()
+    await panel.getByRole('button', { name: 'Apply changes' }).click()
     await page.waitForTimeout(800)
     if (!existsSync(join(t.project, 'worker1.txt'))) {
       throw new Error('worker1.txt was not applied to main project directory')
     }
     const content = readFileSync(join(t.project, 'worker1.txt'), 'utf8')
     if (content.trim() !== 'from-worker-1') throw new Error(`unexpected worker1.txt content: ${content}`)
-    await page.getByRole('button', { name: 'Back' }).click()
   })
 
   await step('Review with… cross-model reviewer', async () => {
-    await page.getByRole('button', { name: 'Changes' }).first().click()
+    await page.getByRole('button', { name: 'Open a panel' }).click()
+    await page.getByRole('menuitem', { name: /Changes/i }).click()
     await page.getByRole('button', { name: 'Review with…' }).first().waitFor({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Review with…' }).first().click()
     await shot('review-with-menu')
@@ -172,9 +176,10 @@ try {
       .getByRole('button', { name: /Codex.*2nd opinion/i })
       .first()
       .click()
-    await page.getByText('Codex Review: worker1.txt looks good').first().waitFor({ timeout: 30_000 })
+    const panel = page.getByTestId('workers-panel')
+    await panel.getByText('Codex Review: worker1.txt looks good').first().waitFor({ timeout: 30_000 })
     await shot('reviewer-worker-view')
-    await page.getByRole('button', { name: 'Send to fix' }).click()
+    await panel.getByRole('button', { name: 'Send to fix' }).click()
   })
 
   await step('in-place handoff (claude -> codex) + timeline divider + stacked marks', async () => {

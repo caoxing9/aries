@@ -2,7 +2,7 @@
 // their parent conversation in the sidebar (active when `orchestrationDisplay`
 // is `'sidebar-tree'`).
 
-import { Archive, ArrowUpRight, Check, ChevronDown, Ellipsis, GitBranch, ShieldCheck, Square } from 'lucide-react'
+import { Archive, Check, ChevronDown, Ellipsis, GitBranch, ShieldCheck, Square } from 'lucide-react'
 import { useState } from 'react'
 import {
   DropdownMenu,
@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 import { openAgent, stopAgent, useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
 import { StatusMark } from '../shell/StatusMark'
-import { applyWorkerChanges, cleanupWorker, openWorkerView, promoteWorker, useOrchestration } from './store'
+import { applyWorkerChanges, cleanupWorker, openWorkerView, useOrchestration } from './store'
 
 /** Compact fold toggle shown on the parent conversation row in sidebar-tree mode. */
 export function SidebarTreeToggle({
@@ -191,17 +191,13 @@ function SidebarWorkerRow({
                   {t('Apply changes')}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onSelect={() => void promoteWorker(w.id)}>
-                <ArrowUpRight className="size-3.5" />
-                {t('Promote to sidebar')}
-              </DropdownMenuItem>
               {running && (
                 <DropdownMenuItem onSelect={() => stopAgent(w.id)}>
                   <Square className="size-3.5" />
                   {t('Stop')}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuSeparator />
+              {(canApply || running) && <DropdownMenuSeparator />}
               <DropdownMenuItem variant="destructive" onSelect={() => void cleanupWorker(w.id, false)}>
                 <Archive className="size-3.5" />
                 {t('Archive worker')}

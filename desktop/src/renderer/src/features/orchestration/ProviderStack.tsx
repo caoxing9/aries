@@ -1,8 +1,12 @@
-// Layered provider mark(s) for a conversation row or header:
-// - Single model: crisp single Mark aligned with the title.
-// - In-place handoff chain: overlapping circular badges showing historical
-//   providers stacked beneath the active provider (latest on top), up to 3 deep.
+// Compact layered provider mark(s) for a conversation row or summary card:
+// - Single model: crisp Mark with a Tooltip naming the active provider & model.
+// - In-place handoff chain: tightly overlapped circular badges (50% overlap,
+//   capped at 3 visible badges / max 34px width) with a structured Tooltip
+//   displaying the full chronological handoff history.
 
+import { ArrowRight } from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { t } from '@/i18n'
 import { type Agent, providerTrailOf } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
@@ -28,62 +32,82 @@ export function ProviderStack({
 
   const labelOf = (entry: { provider: string; model?: string }) => {
     const p = providers.find((x) => x.id === entry.provider)?.label ?? entry.provider
-    return entry.model ? `${p} (${entry.model})` : p
+    return entry.model ? `${p} · ${entry.model}` : p
   }
-  const title = trail.map(labelOf).join(' → ')
 
   if (trail.length === 1) {
     return (
-      <span
-        className={cn('inline-flex shrink-0 items-center justify-center', className)}
-        title={title}
-        data-testid="provider-stack"
-        data-count={1}
-      >
-        <Mark provider={trail[0].provider} size={size} />
-      </span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            className={cn('inline-flex shrink-0 items-center justify-center', className)}
+            data-testid="provider-stack"
+            data-count={1}
+          >
+            <Mark provider={trail[0].provider} size={size} />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={8} className="text-[11.5px]">
+          {labelOf(trail[0])}
+        </TooltipContent>
+      </Tooltip>
     )
   }
 
-  const hidden = Math.max(0, trail.length - MAX_STACK)
   const shown = trail.slice(-MAX_STACK)
-  const badgeBox = size + 4
+  const overflow = trail.length > MAX_STACK
+  const badgeBox = size + 2
+  const glyphSize = Math.max(10, size - 3)
+  const overlapPx = Math.round(badgeBox * 0.44)
+  const maxWidth = badgeBox + (MAX_STACK - 1) * (badgeBox - overlapPx)
 
   return (
-    <span
-      className={cn('inline-flex shrink-0 items-center', className)}
-      title={title}
-      data-testid="provider-stack"
-      data-count={trail.length}
-    >
-      {hidden > 0 && (
+    <Tooltip>
+      <TooltipTrigger asChild>
         <span
-          className={cn(
-            'inline-flex items-center justify-center rounded-full bg-muted text-[9px] font-semibold text-muted-foreground ring-[1.5px]',
-            ringClass,
-          )}
-          style={{ width: badgeBox, height: badgeBox, zIndex: 0 }}
+          className={cn('inline-flex shrink-0 items-center', className)}
+          style={{ maxWidth }}
+          data-testid="provider-stack"
+          data-count={trail.length}
         >
-          +{hidden}
+          {shown.map((entry, idx) => {
+            const isCurrent = idx === shown.length - 1
+            return (
+              <span
+                key={`${entry.provider}:${idx}`}
+                className={cn(
+                  'inline-flex shrink-0 items-center justify-center rounded-full bg-card ring-1 transition-opacity',
+                  ringClass,
+                  !isCurrent && 'opacity-80',
+                  overflow && idx === 0 && 'shadow-[-2px_0_0_0_var(--border)]',
+                )}
+                style={{
+                  width: badgeBox,
+                  height: badgeBox,
+                  marginLeft: idx > 0 ? -overlapPx : 0,
+                  zIndex: idx + 1,
+                }}
+              >
+                <Mark provider={entry.provider} size={glyphSize} />
+              </span>
+            )
+          })}
         </span>
-      )}
-      {shown.map((entry, idx) => {
-        const isCurrent = idx === shown.length - 1
-        return (
-          <span
-            key={`${entry.provider}:${idx}`}
-            className={cn(
-              'inline-flex items-center justify-center rounded-full bg-card ring-[1.5px] transition-opacity',
-              ringClass,
-              (idx > 0 || hidden > 0) && '-ml-1.5',
-              !isCurrent && 'opacity-75',
-            )}
-            style={{ width: badgeBox, height: badgeBox, zIndex: idx + 1 }}
-          >
-            <Mark provider={entry.provider} size={Math.max(11, size - 2)} />
-          </span>
-        )
-      })}
-    </span>
+      </TooltipTrigger>
+      <TooltipContent side="right" sideOffset={8} className="max-w-[300px] p-2">
+        <div className="flex flex-col gap-1">
+          <span className="text-[10.5px] font-medium opacity-75">{t('Handoff history')}</span>
+          <div className="flex flex-wrap items-center gap-1 text-[11.5px]">
+            {trail.map((entry, idx) => (
+              <span key={`${entry.provider}:${idx}`} className="inline-flex items-center gap-1">
+                {idx > 0 && <ArrowRight className="size-3 opacity-60" />}
+                <Mark provider={entry.provider} size={12} />
+                <span className={cn(idx === trail.length - 1 ? 'font-medium' : 'opacity-80')}>{labelOf(entry)}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      </TooltipContent>
+    </Tooltip>
   )
 }

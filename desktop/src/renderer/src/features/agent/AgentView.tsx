@@ -12,6 +12,8 @@ import {
   useApp,
 } from '@/store/app'
 import { useSettings } from '@/store/settings'
+import { EXPLORER_FITS } from '@/store/layout'
+import { useWindowWidth } from '../WorkspaceView'
 import { FindBar } from '../conversation/Find'
 import { FIND_EVENT } from '@aries/core/conversation'
 import { TimelineActionsContext } from '../conversation/MessageActions'
@@ -121,13 +123,15 @@ export function AgentView({ agent }: { agent: Agent }) {
     if (queued) holdQueue(agent.id, true)
     stopAgent(agent.id)
   }
+  const fitsExplorer = useWindowWidth() >= EXPLORER_FITS
   const actions = useMemo(
     () => ({ agentId: agent.id, readOnly: false, focusComposer: () => viewOf(agent.id)?.focus() }),
     [agent.id],
   )
 
   if (openSub) return <SubagentView parentId={openSub.parentId} id={openSub.id} />
-  if (openWorker) return <WorkerView parentId={openWorker.parentId} workerId={openWorker.workerId} />
+  // On normal screens child conversations dock side-by-side in the right Explorer; narrow windows fall back inline.
+  if (openWorker && !fitsExplorer) return <WorkerView parentId={openWorker.parentId} workerId={openWorker.workerId} />
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">

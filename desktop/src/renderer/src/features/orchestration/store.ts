@@ -6,8 +6,15 @@ import { create } from 'zustand'
 import { t, tf } from '@/i18n'
 import { type Agent, agentOf, isSupervisedWorker, providerAvailable, providerFamily } from '@aries/core/model'
 import { client, failed, loadTimeline, notify, openAgent, upsertAgent, useApp } from '@/store/app'
+import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
+import { viewOf } from '../composer/editor'
 import { reloadChanges } from '../review/store'
 import { quoteInComposer } from '../conversation/MessageActions'
+
+export const WORKERS_PANEL_ID = 'workers'
+
+/** True when the window is wide enough to dock child conversations in the right Explorer pane. */
+export const canDockWorkerRight = (): boolean => typeof window !== 'undefined' && window.innerWidth >= EXPLORER_FITS
 
 export type HandoffMode = 'in_place' | 'new_conversation'
 
@@ -166,13 +173,32 @@ export async function submitHandoff(): Promise<boolean> {
 export function openWorkerView(parentId: string, workerId: string): void {
   set({ openWorker: { parentId, workerId } })
   void loadTimeline(workerId)
+  if (canDockWorkerRight()) {
+    if (useLayout.getState().rightWidth < 400) useLayout.setState({ rightWidth: 440 })
+    showExplorerTab(WORKERS_PANEL_ID)
+  }
 }
 
 export function closeWorkerView(): void {
   const prev = get().openWorker
   set({ openWorker: null })
+  if (useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {
+    closeExplorerTab(WORKERS_PANEL_ID)
+  }
   if (prev) void loadTimeline(prev.parentId, { quiet: true })
 }
+
+// Keep `openWorker` in sync if the user closes the right-hand Subtask tab with its × button.
+useLayout.subscribe((layout, prev) => {
+  if (
+    prev.explorerTabs.includes(WORKERS_PANEL_ID) &&
+    !layout.explorerTabs.includes(WORKERS_PANEL_ID) &&
+    get().openWorker &&
+    canDockWorkerRight()
+  ) {
+    set({ openWorker: null })
+  }
+})
 
 export function openReviewDialog(agent: Agent, focus = ''): void {
   set({ reviewDialog: { agent, focus } })
@@ -345,7 +371,7 @@ export async function resumeCollaboration(agentId: string): Promise<boolean> {
 }
 
 /** Sends a worker's findings (review or side-chat excerpt) back to the parent composer so user can approve & send. */
-export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, words: string): void {
+export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, words: string, closeAfter = false): void {
   const clean = words.trim()
   if (!clean) {
     notify(t('No reply from this worker yet'))
@@ -355,7 +381,8 @@ export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, word
   const tag = worker.lineage?.role === 'reviewer' ? t('Review feedback') : t('Side chat note')
   const source = `${tag} (${worker.model || worker.provider || fam}):`
   quoteInComposer(parentId, clean, source)
-  closeWorkerView()
+  if (closeAfter) closeWorkerView()
+  viewOf(parentId)?.focus()
   notify(t('Added to main composer'))
 }
 

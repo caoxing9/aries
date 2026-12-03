@@ -207,8 +207,8 @@ export function SessionInspector({ workspace, agent }: { workspace: Workspace; a
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={t('Session details')}
-          title={t('Session details')}
+          aria-label={t('Summary')}
+          title={t('Summary')}
           data-testid="session-inspector-trigger"
           className={cn(
             'no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
@@ -232,6 +232,16 @@ export function SessionInspector({ workspace, agent }: { workspace: Workspace; a
         className="w-[324px] rounded-2xl border border-border/80 bg-popover p-0 shadow-lg"
         data-testid="session-inspector"
       >
+        {/* Card header */}
+        <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2">
+          <span className="text-[12.5px] font-semibold text-foreground">{t('Summary')}</span>
+          {agent && (
+            <span className="max-w-44 truncate text-[11.5px] text-muted-foreground">
+              {providerLabel(agent.provider)}
+            </span>
+          )}
+        </div>
+
         {/* 1. Environment, Editor & Project Scripts */}
         <div className="flex flex-col gap-0.5 border-b border-border/70 px-2.5 py-2">
           <div className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13px] text-foreground">

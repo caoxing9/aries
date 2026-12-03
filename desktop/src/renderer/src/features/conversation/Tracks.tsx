@@ -34,7 +34,7 @@ import {
 } from '@aries/core/conversation'
 import { runTime } from '@aries/core/text'
 import { Mark } from '../composer/marks'
-import { applyWorkerChanges, openWorkerView, promoteWorker, resumeCollaboration } from '../orchestration'
+import { applyWorkerChanges, openWorkerView, resumeCollaboration } from '../orchestration'
 import { StatusDot } from '../StatusDot'
 import { closeElsewhere, openSubagent, stopBackground, useConversation } from './store'
 
@@ -231,7 +231,7 @@ function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers:
                   {t('Apply')}
                 </Button>
               )}
-              {running ? (
+              {running && (
                 <button
                   type="button"
                   title={t('Stop')}
@@ -241,18 +241,6 @@ function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers:
                 >
                   <Square className="size-2.5" />
                 </button>
-              ) : (
-                lineage?.visibility !== 'promoted' && (
-                  <button
-                    type="button"
-                    title={t('Promote to sidebar')}
-                    aria-label={t('Promote to sidebar')}
-                    onClick={() => void promoteWorker(w.id)}
-                    className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/w:opacity-100 hover:bg-background hover:text-foreground"
-                  >
-                    <ArrowUpRight className="size-3" />
-                  </button>
-                )
               )}
             </div>
           </div>

@@ -2,6 +2,7 @@
 // overlays + reusable UI components.
 
 import './DecisionsPage'
+import './WorkersPanel'
 import { HandoffDialog } from './HandoffDialog'
 import { ReviewPromptDialog, SideChatDialog } from './ReviewWithMenu'
 

@@ -1,20 +1,13 @@
 // Interactive view for an Aries-managed supervised worker (reviewer, `/btw` side chat,
-// or delegated worktree worker), opened in place of its parent conversation with Esc / Back.
+// or delegated worktree worker). Shown side-by-side inside the right Explorer workspace
+// (`embedded`) on normal screens, with a full-pane fallback on narrow screens.
 
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  Check,
-  GitBranch,
-  MessageSquareReply,
-  ShieldCheck,
-  Square,
-  Trash2,
-} from 'lucide-react'
+import { ArrowLeft, Check, GitBranch, MessageSquareReply, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf, useZh } from '@/i18n'
 import { isRunning } from '@aries/core/model'
+import { cn } from '@/lib/utils'
 import { loadTimeline, stopAgent, useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
 import { StatusDot } from '../StatusDot'
@@ -26,7 +19,6 @@ import {
   cleanupWorker,
   closeWorkerView,
   lastAssistantReply,
-  promoteWorker,
   sendToWorker,
   sendWorkerFeedbackToParent,
 } from './store'
@@ -44,7 +36,16 @@ function roleLabel(role?: string): string {
   }
 }
 
-export function WorkerView({ parentId, workerId }: { parentId: string; workerId: string }) {
+export function WorkerView({
+  parentId,
+  workerId,
+  embedded = false,
+}: {
+  parentId: string
+  workerId: string
+  /** True when mounted inside the right-hand Explorer workspace beside the main conversation. */
+  embedded?: boolean
+}) {
   useZh()
   const worker = useApp((s) => s.agents[workerId])
   const timeline = useApp((s) => s.timelines[workerId])
@@ -58,12 +59,13 @@ export function WorkerView({ parentId, workerId }: { parentId: string; workerId:
   }, [workerId])
 
   useEffect(() => {
+    if (embedded) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) closeWorkerView()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [embedded])
 
   const actions = useMemo(() => ({ agentId: workerId, readOnly: false }), [workerId])
 
@@ -71,9 +73,11 @@ export function WorkerView({ parentId, workerId }: { parentId: string; workerId:
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground">
         <p className="text-[13px]">{t('Worker no longer exists')}</p>
-        <Button size="sm" variant="secondary" onClick={closeWorkerView}>
-          {t('Back')}
-        </Button>
+        {!embedded && (
+          <Button size="sm" variant="secondary" onClick={closeWorkerView}>
+            {t('Back')}
+          </Button>
+        )}
       </div>
     )
   }
@@ -98,45 +102,56 @@ export function WorkerView({ parentId, workerId }: { parentId: string; workerId:
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="worker-view">
-      {/* Header bar */}
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1.5">
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-muted-foreground" onClick={closeWorkerView}>
-          <ArrowLeft className="size-3.5" />
-          {t('Back')}
-        </Button>
-        <div className="h-4 w-px bg-border" />
-        <Mark provider={worker.provider} size={15} />
-        <span className="max-w-44 truncate text-[13px] font-medium text-foreground">
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="worker-view" data-embedded={embedded || undefined}>
+      {/* Compact header bar */}
+      <div
+        className={cn(
+          'flex shrink-0 flex-wrap items-center gap-1.5 border-b',
+          embedded ? 'px-3 py-1.5' : 'min-h-10 gap-2 px-4 py-1.5',
+        )}
+      >
+        {!embedded && (
+          <>
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-muted-foreground" onClick={closeWorkerView}>
+              <ArrowLeft className="size-3.5" />
+              {t('Back')}
+            </Button>
+            <div className="h-4 w-px bg-border" />
+          </>
+        )}
+        <Mark provider={worker.provider} size={14} />
+        <span className="max-w-44 truncate text-[12.5px] font-medium text-foreground">
           {lineage?.label || worker.title}
         </span>
-        <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+        <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
           {roleLabel(lineage?.role)}
         </span>
-        <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-          {worker.model || providerLabel}
-        </span>
+        {!embedded && (
+          <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+            {worker.model || providerLabel}
+          </span>
+        )}
         {isReadOnly && (
-          <span className="flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+          <span className="flex items-center gap-0.5 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
             <ShieldCheck className="size-3" />
             {t('Read-only')}
           </span>
         )}
         {isWorktree && (
-          <span className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <span className="flex items-center gap-0.5 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
             <GitBranch className="size-3" />
-            {t('Worktree')}
+            WT
           </span>
         )}
         {diff && (diff.additions > 0 || diff.deletions > 0 || diff.files.length > 0) && (
-          <span className="flex items-center gap-1 font-mono text-[11px]">
-            <span className="text-(--success)">+{diff.additions}</span>
-            <span className="text-(--danger)">−{diff.deletions}</span>
+          <span className="flex items-center gap-1 font-mono text-[10.5px]">
+            <span className="text-(--diff-add)">+{diff.additions}</span>
+            <span className="text-(--diff-del)">−{diff.deletions}</span>
           </span>
         )}
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <span className="mr-1 flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <span className="mr-0.5 flex items-center">
             <StatusDot
               status={
                 worker.pending.length
@@ -153,20 +168,20 @@ export function WorkerView({ parentId, workerId }: { parentId: string; workerId:
             <Button
               size="sm"
               variant="secondary"
-              className="h-7 px-2 text-[12px]"
+              className="h-6 px-2 text-[11.5px]"
               onClick={() => {
                 const reply = lastAssistantReply(worker.id)
-                sendWorkerFeedbackToParent(parentId, worker, reply)
+                sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
               }}
             >
-              <MessageSquareReply className="size-3.5" />
+              <MessageSquareReply className="size-3" />
               {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
             </Button>
           )}
           {canApply && (
             <Button
               size="sm"
-              className="h-7 px-2 text-[12px]"
+              className="h-6 px-2 text-[11.5px]"
               disabled={applying}
               onClick={async () => {
                 setApplying(true)
@@ -174,38 +189,26 @@ export function WorkerView({ parentId, workerId }: { parentId: string; workerId:
                 setApplying(false)
               }}
             >
-              <Check className="size-3.5" />
+              <Check className="size-3" />
               {t('Apply changes')}
             </Button>
           )}
           {lineage?.appliedAt && (
-            <span className="flex items-center gap-1 text-[11.5px] font-medium text-(--success)">
-              <Check className="size-3.5" />
+            <span className="flex items-center gap-0.5 text-[11px] font-medium text-(--diff-add)">
+              <Check className="size-3" />
               {t('Applied')}
             </span>
           )}
-          {lineage?.visibility !== 'promoted' && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 px-2 text-[12px] text-muted-foreground"
-              title={t('Promote to sidebar conversation')}
-              onClick={() => void promoteWorker(worker.id)}
-            >
-              <ArrowUpRight className="size-3.5" />
-              {t('Promote')}
-            </Button>
-          )}
           {running ? (
-            <Button size="sm" variant="outline" className="h-7 px-2 text-[12px]" onClick={() => stopAgent(worker.id)}>
-              <Square className="size-3" />
+            <Button size="sm" variant="outline" className="h-6 px-2 text-[11.5px]" onClick={() => stopAgent(worker.id)}>
+              <Square className="size-2.5" />
               {t('Stop')}
             </Button>
           ) : (
             <Button
               size="icon"
               variant="ghost"
-              className="size-7 text-muted-foreground hover:text-(--danger)"
+              className="size-6 text-muted-foreground hover:text-(--danger)"
               title={t('Archive worker')}
               aria-label={t('Archive worker')}
               onClick={() => void cleanupWorker(worker.id)}
@@ -224,11 +227,11 @@ export function WorkerView({ parentId, workerId }: { parentId: string; workerId:
       </TimelineActionsContext.Provider>
 
       {/* Bottom permissions + quick follow-up input */}
-      <div className="mx-auto w-full max-w-[var(--content-width,868px)] px-6 pb-4">
+      <div className={cn('mx-auto w-full', embedded ? 'px-3 pb-3' : 'max-w-[var(--content-width,868px)] px-6 pb-4')}>
         {worker.pending[0] && (
           <PermissionCard key={worker.pending[0].id} agentId={worker.id} permission={worker.pending[0]} />
         )}
-        <div className="flex items-center gap-2 rounded-xl border bg-card px-3 py-1.5 shadow-sm focus-within:border-primary/60">
+        <div className="flex items-center gap-1.5 rounded-xl border bg-card px-2.5 py-1 shadow-sm focus-within:border-primary/60">
           <input
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
@@ -239,11 +242,11 @@ export function WorkerView({ parentId, workerId }: { parentId: string; workerId:
               }
             }}
             placeholder={tf('Follow up with {}…', providerLabel)}
-            className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
           />
           <Button
             size="sm"
-            className="h-7 px-3 text-[12px]"
+            className="h-6 px-2.5 text-[11.5px]"
             disabled={!replyText.trim() || sending}
             onClick={() => void sendFollowUp()}
           >
