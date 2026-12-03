@@ -56,13 +56,12 @@ export default function Chats() {
   }, [agents, workspaces, query])
 
   return (
-    // The list itself the screen's first view, no view around it: UIKit then follows its scrolling, and the
-    // search under the title is out of sight until the list is pulled down.
+    // The list itself the screen's first view, no view around it: UIKit then follows its scrolling.
     <>
       <Stack.Screen
         options={{
           title: t('Chats'),
-          // iOS: the computer, then a new conversation; search comes with a pull on the list.
+          // iOS: the computer, then a new conversation; search is the bar's own button beside them.
           unstable_headerRightItems: () =>
             hostFirst([
               {
@@ -73,11 +72,12 @@ export default function Chats() {
               },
             ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
-          // Under the title, out of sight until the list is pulled down (Messages'): no button in the bar.
           headerSearchBarOptions: {
             placeholder: t('Search'),
-            placement: 'stacked',
-            hideWhenScrolling: true,
+            // A button in the bar, not a field always under the title: pressed, the field opens at the top;
+            // Cancel closes it again. In the bar, not moved down into the tab bar.
+            placement: 'integratedButton',
+            allowToolbarIntegration: false,
             onChangeText: (e) => setQuery(e.nativeEvent.text),
             onCancelButtonPress: () => setQuery(''),
           },
