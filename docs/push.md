@@ -221,7 +221,7 @@ Gateway → computer: `{ "type": "pushed", "ref": 7, "ok": true }` or
 `NotConfigured`, `BadRequest`, `RateLimited`, `Unreachable`); `{ "type": "pong" }`.
 
 The APNs request: `POST https://api.push.apple.com/3/device/<token>`
-(`api.sandbox.push.apple.com` for `development`), `apns-topic: dev.sophon.app`,
+(`api.sandbox.push.apple.com` for `development`), `apns-topic: dev.aries.app`,
 `apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id` when given,
 `authorization: bearer <ES256 JWT: iss team id, iat, kid key id>` (kept for
 50 minutes), body:
@@ -234,7 +234,7 @@ The APNs request: `POST https://api.push.apple.com/3/device/<token>`
 
 `interruption-level` is `time-sensitive` for `PERMISSION` only.
 
-A Live Activity's: `apns-topic: dev.sophon.app.push-type.liveactivity`,
+A Live Activity's: `apns-topic: dev.aries.app.push-type.liveactivity`,
 `apns-push-type: liveactivity`, `apns-priority: 10` for a start, an end or
 one said aloud and `5` for a mere update (Apple keeps a budget of the
 others), body:
@@ -258,7 +258,7 @@ Limits: a frame is at most 16 KB; a socket sends at most 60 pushes a
 minute; one device token receives at most 30 a minute.
 
 Configuration (environment): `APNS_KEY_FILE` (the `.p8`), `APNS_KEY_ID`,
-`APNS_TEAM_ID`, `APNS_TOPIC` (default `dev.sophon.app`), `RELAY_STATE_DIR`
+`APNS_TEAM_ID`, `APNS_TOPIC` (default `dev.aries.app`), `RELAY_STATE_DIR`
 (default `/var/lib/aries-relay`: the gateway's own key, `push.key`, made
 on the first start).
 
