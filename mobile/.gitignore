@@ -13,3 +13,4 @@ modules/*/android/build/
 *.p12
 *.key
 *.mobileprovision
+targets/*/Assets.xcassets/

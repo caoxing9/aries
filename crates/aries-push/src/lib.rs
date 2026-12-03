@@ -118,6 +118,33 @@ pub struct Wants {
     pub space: Option<String>,
     /// What it wants to hear of.
     pub events: Events,
+    /// Its Live Activity's tokens: what starts one, and the one showing now.
+    pub activity: ActivityTokens,
+}
+
+/// A phone's Live Activity tokens (hex), as it last registered them.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ActivityTokens {
+    /// Starts a Live Activity by push (iOS 17.2+); empty: it wants none.
+    pub start: String,
+    /// The Live Activity of this computer showing now; empty: none.
+    pub live: String,
+}
+
+impl ActivityTokens {
+    fn from_json(v: Option<&Value>) -> Self {
+        let s = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_str).filter(|t| hex_token(t)).unwrap_or_default().to_owned();
+        Self { start: s("start"), live: s("live") }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "start": self.start, "live": self.live })
+    }
+}
+
+/// An APNs token: hex, as long as Apple's are.
+pub fn hex_token(t: &str) -> bool {
+    !t.is_empty() && t.len() <= 400 && t.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl Wants {
@@ -131,11 +158,12 @@ impl Wants {
             pairing: s("pairing"),
             space: d.get("space").and_then(Value::as_str).map(str::to_owned),
             events: Events::from_json(d.get("events")),
+            activity: ActivityTokens::from_json(d.get("activity")),
         }
     }
 
     fn to_json(&self) -> Value {
-        json!({ "token": self.token, "env": self.env, "lang": self.lang, "hide": self.hide, "pairing": self.pairing, "space": self.space, "events": self.events.to_json() })
+        json!({ "token": self.token, "env": self.env, "lang": self.lang, "hide": self.hide, "pairing": self.pairing, "space": self.space, "events": self.events.to_json(), "activity": self.activity.to_json() })
     }
 }
 
@@ -437,47 +465,74 @@ pub struct Note {
     pub detail: String,
     /// The approval waited for, for the notification's actions.
     pub permission: Option<String>,
+    /// The automation whose run it is.
+    pub schedule: Option<String>,
 }
 
 fn zh(lang: &str) -> bool {
     lang.starts_with("zh")
 }
 
-/// The words of a note's state: "Waiting for your approval", "Done"…
-fn state_words(kind: Kind, zh: bool) -> &'static str {
-    match (kind, zh) {
-        (Kind::Permission, true) => "等待你的确认",
-        (Kind::Permission, false) => "Waiting for your approval",
-        (Kind::Question, true) => "在等你回答",
-        (Kind::Question, false) => "Waiting for your answer",
-        (Kind::Finished, true) => "已完成",
-        (Kind::Finished, false) => "Done",
-        (Kind::Failed, true) => "出错了",
-        (Kind::Failed, false) => "Failed",
-        (Kind::Usage, true) => "额度",
-        (Kind::Usage, false) => "Plan limit",
-    }
+/// What a note's state says before its project ("Approval needed"), as
+/// Lody's notifications say it: nothing for a turn that finished, whose
+/// reply says it; an automation's run says it is one.
+fn status_words(kind: Kind, scheduled: bool, zh: bool) -> Option<&'static str> {
+    Some(match (kind, scheduled, zh) {
+        (Kind::Finished, _, _) => return None,
+        (Kind::Permission, false, true) => "需要授权",
+        (Kind::Permission, false, false) => "Approval needed",
+        (Kind::Permission, true, true) => "自动化需要授权",
+        (Kind::Permission, true, false) => "Automation needs approval",
+        (Kind::Question, false, true) => "需要回答",
+        (Kind::Question, false, false) => "Answer needed",
+        (Kind::Question, true, true) => "自动化需要回答",
+        (Kind::Question, true, false) => "Automation needs an answer",
+        (Kind::Failed, false, true) => "执行失败",
+        (Kind::Failed, false, false) => "Execution failed",
+        (Kind::Failed, true, true) => "自动化执行失败",
+        (Kind::Failed, true, false) => "Automation failed",
+        (Kind::Usage, _, true) => "额度",
+        (Kind::Usage, _, false) => "Plan limit",
+    })
+}
+
+/// What a hidden note says: its state alone.
+fn hidden_words(kind: Kind, zh: bool) -> &'static str {
+    status_words(kind, false, zh).unwrap_or(if zh { "已完成" } else { "Done" })
+}
+
+fn untitled(zh: bool) -> &'static str {
+    if zh { "未命名对话" } else { "Untitled conversation" }
 }
 
 /// The push of `note` to a device that `wants` it (`docs/push.md`, the
-/// sealed JSON), from the computer called `host` at the gateway. The title
-/// is the conversation; the body its state, the project and what it is
-/// about ("Done · aries\nThe tests pass now…"). Hidden: the state alone.
+/// sealed JSON), from the computer called `host` at the gateway, worded as
+/// Lody's: the title is the conversation; the body's first line its state
+/// (none when it just finished), project and automation ("Approval needed ·
+/// aries"), the second what it is about (the command, the question, the
+/// reply's first words, the error). Hidden: the state alone.
 pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
     let zh = zh(&wants.lang);
-    let state = state_words(note.kind, zh);
     let body = if wants.hide {
-        state.to_owned()
+        hidden_words(note.kind, zh).to_owned()
     } else {
-        let head = if note.project.is_empty() { state.to_owned() } else { format!("{state} · {}", note.project) };
-        match (note.kind, clip(&note.detail, 200)) {
-            (_, d) if d.is_empty() => head,
-            // An approval and a question say what, on the same line.
-            (Kind::Permission | Kind::Question, d) => format!("{state}{}{d}{}", if zh { "：" } else { ": " }, if note.project.is_empty() { String::new() } else { format!(" · {}", note.project) }),
-            (_, d) => format!("{head}\n{d}"),
-        }
+        let title = note.title.trim();
+        let schedule = note.schedule.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != title);
+        let context: Vec<String> = [status_words(note.kind, note.schedule.is_some(), zh).map(str::to_owned), Some(clip(&note.project, 64)), schedule.map(|s| clip(s, 64))]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect();
+        let lines: Vec<String> = [context.join(" · "), clip(&note.detail, 200)].into_iter().filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() { if zh { "打开对话查看详情。" } else { "Open the conversation to see more." }.to_owned() } else { lines.join("\n") }
     };
-    let title = if wants.hide || note.title.trim().is_empty() { "Aries".to_owned() } else { clip(&note.title, 80) };
+    let title = if wants.hide {
+        "Aries".to_owned()
+    } else if note.title.trim().is_empty() {
+        untitled(zh).to_owned()
+    } else {
+        clip(&note.title, 80)
+    };
     let mut data = json!({ "host": host, "agent": note.agent });
     if let Some(p) = &note.permission {
         data["permission"] = p.clone().into();
@@ -515,8 +570,9 @@ pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
             } else {
                 many.iter()
                     .map(|n| {
-                        let mark = if n.kind == Kind::Failed { if zh { "（出错）" } else { " (failed)" } } else { "" };
-                        format!("{}{mark}", clip(&n.title, 60))
+                        let mark = if n.kind == Kind::Failed { if zh { "（执行失败）" } else { " (failed)" } } else { "" };
+                        let title = if n.title.trim().is_empty() { untitled(zh).to_owned() } else { clip(&n.title, 60) };
+                        format!("{title}{mark}")
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
@@ -553,6 +609,202 @@ pub fn usage_push(host: &str, label: &str, percent: u32, ends: Option<&str>, wan
         "collapse": format!("usage-{}", clip(label, 40)),
         "data": { "host": host },
     })
+}
+
+// ------------------------------------------------------- the Live Activity
+
+/// The type the phone's Live Activity is (`AriesActivityAttributes` in its
+/// widget and in the app's module, which must agree with this).
+pub const ACTIVITY_TYPE: &str = "AriesActivityAttributes";
+/// The rows a Live Activity shows at most (its push is at most 4 KB).
+pub const ACTIVITY_ROWS: usize = 5;
+
+/// Where a conversation is, as the Live Activity says it (and orders it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    Question,
+    Permission,
+    Running,
+    Failed,
+    Done,
+}
+
+impl Stage {
+    fn key(self) -> &'static str {
+        match self {
+            Stage::Question => "question",
+            Stage::Permission => "permission",
+            Stage::Running => "running",
+            Stage::Failed => "failed",
+            Stage::Done => "done",
+        }
+    }
+
+    fn words(self, zh: bool) -> &'static str {
+        match (self, zh) {
+            (Stage::Question, true) => "需要回答",
+            (Stage::Question, false) => "Answer needed",
+            (Stage::Permission, true) => "需要授权",
+            (Stage::Permission, false) => "Approval needed",
+            (Stage::Running, true) => "运行中",
+            (Stage::Running, false) => "Running",
+            (Stage::Failed, true) => "执行失败",
+            (Stage::Failed, false) => "Failed",
+            (Stage::Done, true) => "已完成",
+            (Stage::Done, false) => "Done",
+        }
+    }
+
+    /// It waits for its owner.
+    pub fn waiting(self) -> bool {
+        matches!(self, Stage::Question | Stage::Permission)
+    }
+}
+
+/// A conversation on the Live Activity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub agent: String,
+    pub stage: Stage,
+    pub title: String,
+    /// The agent's provider (`claude`, `codex`…), for its mark.
+    pub provider: String,
+    /// What it waits on: the command, the question.
+    pub detail: String,
+    /// The approval waited for.
+    pub permission: Option<String>,
+    /// When it last changed (Unix seconds).
+    pub at: i64,
+}
+
+/// What the Live Activity shows: the conversations that are running, wait
+/// for their owner, or just ended, most pressing first.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Summary {
+    pub rows: Vec<Row>,
+}
+
+impl Summary {
+    /// Its rows in order: waiting first, then running, then ended; the
+    /// newest first within each.
+    pub fn new(mut rows: Vec<Row>) -> Self {
+        rows.sort_by(|a, b| a.stage.cmp(&b.stage).then(b.at.cmp(&a.at)));
+        Self { rows }
+    }
+
+    /// Something is running or waits: a Live Activity has reason to show.
+    pub fn active(&self) -> bool {
+        self.rows.iter().any(|r| r.stage != Stage::Done && r.stage != Stage::Failed)
+    }
+
+    fn count(&self, f: impl Fn(Stage) -> bool) -> usize {
+        self.rows.iter().filter(|r| f(r.stage)).count()
+    }
+
+    /// The approvals and questions it shows, by id: one new among them is
+    /// said aloud on the Live Activity.
+    pub fn asking(&self) -> Vec<String> {
+        self.rows.iter().filter(|r| r.stage.waiting()).map(|r| r.permission.clone().unwrap_or_else(|| r.agent.clone())).collect()
+    }
+}
+
+/// A provider's mark on the Live Activity: two letters, as Lody's.
+fn mark(provider: &str) -> String {
+    match provider {
+        "claude" => "CC".into(),
+        "codex" => "CX".into(),
+        "gemini" => "GE".into(),
+        "antigravity" => "AG".into(),
+        "opencode" => "OC".into(),
+        other => other.chars().filter(char::is_ascii_alphanumeric).take(2).collect::<String>().to_ascii_uppercase(),
+    }
+}
+
+/// The Live Activity's `content-state` for a device (`ContentState` of
+/// `AriesActivityAttributes`): the counts, and the rows with their words in
+/// its language. Hidden: no titles, no commands.
+pub fn activity_state(summary: &Summary, wants: &Wants) -> Value {
+    let zh = zh(&wants.lang);
+    let rows: Vec<Value> = summary
+        .rows
+        .iter()
+        .take(ACTIVITY_ROWS)
+        .map(|r| {
+            let title = if wants.hide || r.title.trim().is_empty() { untitled(zh).to_owned() } else { clip(&r.title, 60) };
+            let detail = if wants.hide || !r.stage.waiting() { String::new() } else { clip(&r.detail, 120) };
+            json!({ "id": r.agent, "stage": r.stage.key(), "label": r.stage.words(zh), "title": title, "mark": mark(&r.provider), "detail": detail, "at": r.at })
+        })
+        .collect();
+    json!({
+        "waiting": summary.count(Stage::waiting),
+        "running": summary.count(|s| s == Stage::Running),
+        "done": summary.count(|s| s == Stage::Done || s == Stage::Failed),
+        "rows": rows,
+    })
+}
+
+/// What the Live Activity's push does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityEvent {
+    /// Starts one (with the push-to-start token).
+    Start,
+    Update,
+    /// Ends it: the last word stays on the Lock Screen for a while.
+    End,
+}
+
+/// The push of a Live Activity (`docs/push.md`, the sealed JSON with
+/// `activity`) to the token `token` of a device that `wants` it, from the
+/// computer called `host` at the gateway (which the activity keeps, to
+/// say which computer it is of). `alert`: a word said aloud with it (a new
+/// approval); a start always has one, as Apple asks.
+pub fn activity_push(host: &str, token: &str, event: ActivityEvent, summary: &Summary, wants: &Wants, alert: Option<(String, String)>, now: i64) -> Value {
+    let zh = zh(&wants.lang);
+    let state = activity_state(summary, wants);
+    let mut activity = json!({
+        "event": match event { ActivityEvent::Start => "start", ActivityEvent::Update => "update", ActivityEvent::End => "end" },
+        "state": state,
+        // Not heard from in half an hour (the Mac asleep): the phone shows
+        // it as old.
+        "stale": now + 30 * 60,
+    });
+    let alert = match (event, alert) {
+        (_, Some(a)) => Some(a),
+        (ActivityEvent::Start, None) => Some(("Aries".to_owned(), start_words(summary, zh))),
+        _ => None,
+    };
+    if let Some((title, body)) = alert {
+        let (title, body) = if wants.hide { ("Aries".to_owned(), start_words(summary, zh)) } else { (clip(&title, 80), clip(&body, 160)) };
+        activity["alert"] = json!({ "title": title, "body": body });
+    }
+    match event {
+        ActivityEvent::Start => {
+            activity["type"] = json!(ACTIVITY_TYPE);
+            activity["attributes"] = json!({ "host": host });
+        }
+        ActivityEvent::End => activity["dismissal"] = json!(now + 15 * 60),
+        ActivityEvent::Update => {}
+    }
+    json!({ "token": token, "env": wants.env, "activity": activity })
+}
+
+/// "2 running, 1 waits for you."
+fn start_words(summary: &Summary, zh: bool) -> String {
+    let (waiting, running) = (summary.count(Stage::waiting), summary.count(|s| s == Stage::Running));
+    match (zh, waiting) {
+        (true, 0) => format!("{running} 个对话运行中"),
+        (true, w) => format!("{w} 个对话在等你"),
+        (false, 0) => format!("{running} running"),
+        (false, w) => format!("{w} waiting for you"),
+    }
+}
+
+/// The words a new approval or question is said aloud with on the Live
+/// Activity: the conversation, and what it asks.
+pub fn activity_alert(row: &Row, zh: bool) -> (String, String) {
+    let title = if row.title.trim().is_empty() { untitled(zh).to_owned() } else { row.title.clone() };
+    let body = if row.detail.trim().is_empty() { row.stage.words(zh).to_owned() } else { format!("{}{}{}", row.stage.words(zh), if zh { "：" } else { ": " }, row.detail) };
+    (title, body)
 }
 
 /// The mark a limit at `percent` has reached: 95, 80, or 0 below them. A
@@ -657,6 +909,9 @@ pub enum Act {
     /// The device forgot this computer: its push registration (by the id
     /// it made for itself) goes, and so does its own pairing.
     Forget { device: String },
+    /// The device's Live Activity of this computer, started by a push while
+    /// the app was not open: its token (empty: it ended).
+    Activity { live: String },
 }
 
 /// The action a device sealed to the computer (the sealed JSON of
@@ -666,6 +921,7 @@ pub fn act_json(token: &str, at: u64, act: &Act) -> Value {
         Act::Permission { agent, permission, allow } => json!({ "token": token, "at": at, "kind": "permission", "agent": agent, "permission": permission, "allow": allow }),
         Act::Reply { agent, text } => json!({ "token": token, "at": at, "kind": "reply", "agent": agent, "text": text }),
         Act::Forget { device } => json!({ "token": token, "at": at, "kind": "forget", "device": device }),
+        Act::Activity { live } => json!({ "token": token, "at": at, "kind": "activity", "live": live }),
     }
 }
 
@@ -688,12 +944,20 @@ pub fn check_act(secret: &[u8; 32], sealed: &str, tokens: &[String], now: u64) -
         "permission" => Act::Permission { agent: s("agent"), permission: s("permission"), allow: v.get("allow").and_then(Value::as_bool).unwrap_or(false) },
         "reply" => Act::Reply { agent: s("agent"), text: s("text") },
         "forget" => Act::Forget { device: s("device") },
+        "activity" => {
+            let live = s("live");
+            if !live.is_empty() && !hex_token(&live) {
+                return Err("incomplete action");
+            }
+            Act::Activity { live }
+        }
         _ => return Err("unknown action"),
     };
     let complete = match &act {
         Act::Permission { agent, permission, .. } => !agent.is_empty() && !permission.is_empty(),
         Act::Reply { agent, text } => !agent.is_empty() && !text.trim().is_empty(),
         Act::Forget { device } => !device.is_empty(),
+        Act::Activity { .. } => true,
     };
     if !complete {
         return Err("incomplete action");

@@ -31,6 +31,12 @@ const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) =>
   android: { foregroundImage: `./assets/icons/${id}-android.png`, backgroundColor: background },
 }))
 
+// The Live Activity (`targets/live-activity`: the Dynamic Island and the Lock
+// Screen) is an extension of its own, with its own bundle id and profile;
+// `ARIES_LIVE_ACTIVITY=0` builds the app without it (a build that has no
+// profile for it).
+const LIVE_ACTIVITY = process.env.ARIES_LIVE_ACTIVITY !== '0'
+
 // One string for the library's access, which both the picker and the recent-photo offer ask (iOS keeps one).
 const PHOTOS = 'Aries sends the pictures you pick to your agents, and offers the photo you just took to send.'
 
@@ -44,6 +50,8 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'automatic',
   ios: {
     bundleIdentifier: 'dev.sophon.app',
+    // The team that signs it (the release script reads it from the profile).
+    appleTeamId: process.env.APPLE_TEAM_ID || undefined,
     // The release's run number (CI), so each upload is a new build.
     buildNumber: process.env.BUILD_NUMBER ?? '1',
     supportsTablet: true,
@@ -56,6 +64,9 @@ const config: ExpoConfig = {
       UIFileSharingEnabled: true,
       LSSupportsOpeningDocumentsInPlace: true,
       ITSAppUsesNonExemptEncryption: false,
+      // The computer starts and updates its Live Activity by push, often while agents work.
+      NSSupportsLiveActivities: LIVE_ACTIVITY,
+      NSSupportsLiveActivitiesFrequentUpdates: LIVE_ACTIVITY,
     },
   },
   android: {
@@ -94,6 +105,7 @@ const config: ExpoConfig = {
       },
     ],
     ['expo-notifications', { mode: 'production' }],
+    ...(LIVE_ACTIVITY ? ['@bacons/apple-targets'] : []),
     [
       'expo-speech-recognition',
       {

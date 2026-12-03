@@ -169,17 +169,84 @@ impl Window {
 
 // ---------------------------------------------------------------- a notification
 
-/// The sealed JSON of a `push`.
+/// The sealed JSON of a `push`: a notification, or a Live Activity's.
 #[derive(Debug)]
 struct Notification {
     token: String,
     development: bool,
-    title: String,
-    body: String,
-    category: String,
-    thread: Option<String>,
-    collapse: Option<String>,
-    data: Option<Value>,
+    what: What,
+}
+
+#[derive(Debug)]
+enum What {
+    Alert { title: String, body: String, category: String, thread: Option<String>, collapse: Option<String>, data: Option<Value> },
+    Activity(Activity),
+}
+
+/// A Live Activity's push (`activity` in the sealed JSON): it starts one,
+/// or updates or ends the one whose token it is sent to.
+#[derive(Debug)]
+struct Activity {
+    event: &'static str,
+    state: Value,
+    /// A start's: the activity's type and its fixed attributes.
+    kind: Option<(String, Value)>,
+    alert: Option<(String, String)>,
+    stale: Option<u64>,
+    dismissal: Option<u64>,
+}
+
+impl Activity {
+    fn parse(v: &Value) -> Option<Self> {
+        let event = match v.get("event")?.as_str()? {
+            "start" => "start",
+            "update" => "update",
+            "end" => "end",
+            _ => return None,
+        };
+        let state = v.get("state").filter(|s| s.is_object())?.clone();
+        let kind = match event {
+            "start" => {
+                let kind = v.get("type")?.as_str().filter(|t| !t.is_empty() && t.len() <= 100)?.to_owned();
+                Some((kind, v.get("attributes").filter(|a| a.is_object())?.clone()))
+            }
+            _ => None,
+        };
+        let alert = match v.get("alert") {
+            None | Some(Value::Null) => None,
+            Some(a) => Some((a.get("title")?.as_str()?.to_owned(), a.get("body")?.as_str()?.to_owned())),
+        };
+        // Apple asks a start to say something.
+        if event == "start" && alert.is_none() {
+            return None;
+        }
+        Some(Self { event, state, kind, alert, stale: v.get("stale").and_then(Value::as_u64), dismissal: v.get("dismissal").and_then(Value::as_u64) })
+    }
+
+    fn payload(&self, now: u64) -> Value {
+        let mut aps = json!({ "timestamp": now, "event": self.event, "content-state": self.state });
+        if let Some((kind, attributes)) = &self.kind {
+            aps["attributes-type"] = json!(kind);
+            aps["attributes"] = attributes.clone();
+        }
+        if let Some((title, body)) = &self.alert {
+            aps["alert"] = json!({ "title": title, "body": body });
+        }
+        if let Some(stale) = self.stale {
+            aps["stale-date"] = json!(stale);
+        }
+        if let Some(dismissal) = self.dismissal {
+            aps["dismissal-date"] = json!(dismissal);
+        }
+        json!({ "aps": aps })
+    }
+
+    /// One said aloud, or one that starts or ends it, goes at once; a mere
+    /// update waits for the phone's own time (Apple keeps a budget of the
+    /// others).
+    fn priority(&self) -> &'static str {
+        if self.event != "update" || self.alert.is_some() { "10" } else { "5" }
+    }
 }
 
 impl Notification {
@@ -189,7 +256,7 @@ impl Notification {
         let optional = |k: &str| required(k).filter(|s| !s.is_empty());
         let token = required("token")?;
         // It becomes a part of the request's path.
-        if token.is_empty() || token.len() > 200 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if token.is_empty() || token.len() > 400 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let development = match v.get("env")?.as_str()? {
@@ -197,6 +264,9 @@ impl Notification {
             "development" => true,
             _ => return None,
         };
+        if let Some(activity) = v.get("activity") {
+            return Some(Self { token, development, what: What::Activity(Activity::parse(activity)?) });
+        }
         let data = match v.get("data") {
             None | Some(Value::Null) => None,
             Some(d @ Value::Object(_)) => Some(d.clone()),
@@ -205,29 +275,35 @@ impl Notification {
         Some(Self {
             token,
             development,
-            title: required("title")?,
-            body: required("body")?,
-            category: required("category")?,
-            thread: optional("thread"),
-            collapse: optional("collapse"),
-            data,
+            what: What::Alert {
+                title: required("title")?,
+                body: required("body")?,
+                category: required("category")?,
+                thread: optional("thread"),
+                collapse: optional("collapse"),
+                data,
+            },
         })
     }
 
     fn payload(&self) -> Value {
+        let (title, body, category, thread, data) = match &self.what {
+            What::Activity(a) => return a.payload(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)),
+            What::Alert { title, body, category, thread, data, .. } => (title, body, category, thread, data),
+        };
         let mut aps = json!({
-            "alert": { "title": self.title, "body": self.body },
+            "alert": { "title": title, "body": body },
             "sound": "default",
-            "category": self.category,
+            "category": category,
         });
-        if let Some(thread) = &self.thread {
+        if let Some(thread) = thread {
             aps["thread-id"] = json!(thread);
         }
-        if self.category == "PERMISSION" {
+        if category == "PERMISSION" {
             aps["interruption-level"] = json!("time-sensitive");
         }
         let mut payload = json!({ "aps": aps });
-        if let Some(data) = &self.data {
+        if let Some(data) = data {
             payload["aries"] = data.clone();
         }
         payload
@@ -334,15 +410,20 @@ impl Apns {
     /// Sends one notification; an error is the `reason` of `pushed`.
     async fn send(&self, n: &Notification) -> Result<(), String> {
         let base = if n.development { &self.development } else { &self.production };
+        // A Live Activity's push goes to the app's topic for them.
+        let (topic, kind, priority) = match &n.what {
+            What::Activity(a) => (format!("{}.push-type.liveactivity", self.topic), "liveactivity", a.priority()),
+            What::Alert { .. } => (self.topic.clone(), "alert", "10"),
+        };
         let mut request = self
             .client
             .post(format!("{base}/3/device/{}", n.token))
             .header("authorization", format!("bearer {}", self.jwt()))
-            .header("apns-topic", &self.topic)
-            .header("apns-push-type", "alert")
-            .header("apns-priority", "10")
+            .header("apns-topic", topic)
+            .header("apns-push-type", kind)
+            .header("apns-priority", priority)
             .header("content-type", "application/json");
-        if let Some(collapse) = &n.collapse {
+        if let What::Alert { collapse: Some(collapse), .. } = &n.what {
             request = request.header("apns-collapse-id", collapse);
         }
         let response = match request.body(n.payload().to_string()).send().await {

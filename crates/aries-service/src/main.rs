@@ -445,7 +445,11 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
         tokio::select! {
             _ = schedules.tick() => schedule::due(&host),
             _ = checkouts.tick() => host::watch_checkouts(&host),
-            _ = pushes.tick() => host.borrow_mut().push.tick(),
+            _ = pushes.tick() => {
+                let host = &mut *host.borrow_mut();
+                host.push.tick();
+                host.push.live(&host.state);
+            }
             // A connection that could not be taken (too many files
             // open, one gone before it was taken) is that connection's
             // loss, not the service's.

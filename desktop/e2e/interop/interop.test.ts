@@ -251,6 +251,7 @@ describe('a phone (Rust) through this bridge', () => {
         pairing: qr,
         space: null,
         events: { finished: false, permission: true, attention: true, usage: true },
+        activity: { start: '', live: '' },
       },
     ])
     expect(service.secret).toBe(bridgeFile().private)

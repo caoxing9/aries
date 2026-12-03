@@ -27,7 +27,7 @@ import * as folderScope from './folderScope'
 import { formatPairingLink, formatRelayOffer } from '@aries/bridge/links'
 import { deviceName, lanIp, tailscaleIp } from './net'
 import * as pictures from './pictures'
-import { eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
+import { activityFrom, eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
 import { Socket, TimeoutError } from './socket'
 import type { GithubOp } from '../../shared/github'
 import { runGithub } from '../github'
@@ -428,6 +428,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       pairing,
       space,
       events: eventsFrom(v.events),
+      activity: activityFrom(v.activity),
     }
     const good = this.goodTokens()
     if (device) {

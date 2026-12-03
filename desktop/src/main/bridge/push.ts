@@ -25,6 +25,20 @@ export function eventsFrom(v: unknown): Events {
   return { finished: on('finished'), permission: on('permission'), attention: on('attention'), usage: on('usage') }
 }
 
+/** A phone's Live Activity tokens (hex): what starts one by push, and the one of this computer showing now. */
+export interface ActivityTokens {
+  start: string
+  live: string
+}
+
+const hexToken = (v: unknown): string => (typeof v === 'string' && /^[0-9a-fA-F]{1,400}$/.test(v) ? v : '')
+
+/** What a device said of its Live Activity; empty when it said nothing (an older app). */
+export function activityFrom(v: unknown): ActivityTokens {
+  const o = isObject(v) ? v : {}
+  return { start: hexToken(o.start), live: hexToken(o.live) }
+}
+
 /** A device that wants notifications: its APNs token and how it reads. */
 export interface Wants {
   token: string
@@ -36,6 +50,7 @@ export interface Wants {
   /** The space it reaches (its service's home); `null`: the first. */
   space: string | null
   events: Events
+  activity: ActivityTokens
 }
 
 function wantsFrom(d: unknown): Wants {
@@ -49,6 +64,7 @@ function wantsFrom(d: unknown): Wants {
     pairing: s('pairing'),
     space: str(o.space) ?? null,
     events: eventsFrom(o.events),
+    activity: activityFrom(o.activity),
   }
 }
 
@@ -65,6 +81,7 @@ const wantsJson = (w: Wants) => ({
     attention: w.events.attention,
     usage: w.events.usage,
   },
+  activity: { start: w.activity.start, live: w.activity.live },
 })
 
 /** FNV-1a, 64 bits: a short, steady name for a path. */

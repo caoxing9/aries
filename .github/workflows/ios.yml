@@ -111,6 +111,27 @@ jobs:
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
           echo "IDENTITY=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(Apple Distribution[^"]*\)".*/\1/p' | head -n1)" >> "$GITHUB_ENV"
+      # The Live Activity's extension (dev.sophon.app.LiveActivity) signs
+      # with a profile of its own: IOS_WIDGET_PROFILE (base64 .mobileprovision)
+      # when set, else made with the App Store Connect key (which then needs
+      # the Admin or App Manager role). Neither: the app is built without it.
+      - name: Live Activity profile
+        if: env.HAS_SIGNING == 'true'
+        continue-on-error: true
+        env:
+          WIDGET_PROFILE: ${{ secrets.IOS_WIDGET_PROFILE }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          OUT="$RUNNER_TEMP/live-activity.mobileprovision"
+          if [ -n "$WIDGET_PROFILE" ]; then
+            echo "$WIDGET_PROFILE" | base64 --decode > "$OUT"
+          elif [ -n "$ASC_KEY_P8" ]; then
+            SERIAL=$(security find-certificate -c "$IDENTITY" -p "$RUNNER_TEMP/sign.keychain-db" | openssl x509 -noout -serial | cut -d= -f2)
+            node mobile/scripts/asc-profile.mjs dev.sophon.app.LiveActivity "Aries Live Activity" "$SERIAL" "$OUT" \
+              || { echo "::warning::No profile for the Live Activity: the iPhone app is built without it"; rm -f "$OUT"; }
+          fi
       # The Expo app (mobile/): its native project from app.config.ts, an
       # archive signed with the identity and profile above, its .ipa.
       - name: Device build
@@ -118,7 +139,7 @@ jobs:
         # Above the numbers the builds in release.yml used (up to 146).
         run: |
           export BUILD_NUMBER=$((1000 + GITHUB_RUN_NUMBER))
-          mobile/scripts/ios-release.sh "$IDENTITY" "$RUNNER_TEMP/app.mobileprovision"
+          mobile/scripts/ios-release.sh "$IDENTITY" "$RUNNER_TEMP/app.mobileprovision" "$RUNNER_TEMP/live-activity.mobileprovision"
       # An upload that fails is reported and does not hold back the release.
       - name: TestFlight
         if: env.HAS_SIGNING == 'true' && env.HAS_ASC == 'true'

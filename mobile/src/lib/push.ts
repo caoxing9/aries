@@ -6,6 +6,12 @@
 // gateway. A press opens the conversation; the one on screen is not shown
 // a banner about itself. A computer forgotten here is told so (`forget`),
 // again at each launch until it hears it.
+//
+// The Live Activity (iOS 17.2+, `modules/aries-live-activity`): the token
+// that starts one goes with the registration, so the computer can start it
+// when its agents begin; the one it started is told back as its token comes
+// (over the session, or sealed through the gateway when the app was woken
+// in the background for it), so the computer can update and end it.
 
 import * as Application from 'expo-application'
 import * as Notifications from 'expo-notifications'
@@ -20,6 +26,15 @@ import { session, useActive } from './app'
 import { type Host, useHosts } from './hosts'
 import { isZh, t } from './i18n'
 import { movedEarlier } from './earlier'
+import {
+  endActivities,
+  liveActivitySupported,
+  onActivity,
+  onStartToken,
+  type Showing,
+  showing,
+  startToken,
+} from '../../modules/aries-live-activity'
 
 type Json = Record<string, unknown>
 
@@ -27,12 +42,14 @@ type Json = Record<string, unknown>
 export interface PushPrefs {
   on: boolean
   hide: boolean
+  live: boolean
   events: { finished: boolean; permission: boolean; attention: boolean; usage: boolean }
 }
 
 let prefs: () => PushPrefs = () => ({
   on: true,
   hide: false,
+  live: true,
   events: { finished: true, permission: true, attention: true, usage: true },
 })
 /** Where the preferences come from (the settings store); registration is sent again when they change. */
@@ -102,6 +119,12 @@ const hostOfGateway = (id: string | undefined): Host | undefined => {
   if (!id) return undefined
   const hostId = Object.entries(gateways).find(([, g]) => g.id === id)?.[0]
   return useHosts.getState().hosts.find((h) => h.id === hostId)
+}
+
+/** The computer a Live Activity is of (its id at the gateway), read from the Keychain on a cold start by its link. */
+export async function hostForGateway(id: string): Promise<Host | undefined> {
+  if (!Object.keys(gateways).length) gateways = await readJson(GATEWAYS, {})
+  return hostOfGateway(id)
 }
 
 /** Sends a sealed action to computer `g` through its gateway; whether it said ok. */
@@ -202,9 +225,25 @@ export async function register(): Promise<void> {
     (await Application.getIosPushNotificationServiceEnvironmentAsync().catch(() => null)) === 'development'
       ? 'development'
       : 'production'
+  // The Live Activity: what starts one, and the one of this computer showing now.
+  const live = token !== '' && p.live && liveActivitySupported()
+  if (!p.live) void endActivities()
+  const gatewayId = gateways[host.id]?.id
+  const activity = live
+    ? { start: startToken(), live: showing().find((a) => a.host === gatewayId)?.token ?? '' }
+    : { start: '', live: '' }
   const reply = await s.client
     .ask(
-      { type: 'aries_push_register', device, token, env, lang: isZh() ? 'zh' : 'en', hide: p.hide, events: p.events },
+      {
+        type: 'aries_push_register',
+        device,
+        token,
+        env,
+        lang: isZh() ? 'zh' : 'en',
+        hide: p.hide,
+        events: p.events,
+        activity,
+      },
       'aries_push_info',
       () => true,
       15_000,
@@ -217,6 +256,25 @@ export async function register(): Promise<void> {
     }
     void writeJson(GATEWAYS, gateways)
   }
+}
+
+/**
+ * A Live Activity's token (or its end) for its computer: told by registering
+ * again when the app is connected to it, else sealed through its gateway
+ * (the app woken in the background by a start the computer pushed).
+ */
+async function tellActivity(a: Showing): Promise<void> {
+  const host = hostOfGateway(a.host)
+  if (!host) return
+  const s = session()
+  if (s && useHosts.getState().current === host.id && s.store.getState().conn.status === 'open') {
+    await register()
+    return
+  }
+  const g = gateways[host.id]
+  const cred = credentialsOf(host)
+  if (!g?.gateway || !cred) return
+  await act(g, cred.key, { token: cred.token, at: Math.floor(Date.now() / 1000), kind: 'activity', live: a.token })
 }
 
 /** A computer forgotten here: it is told to stop pushing to this phone, now and at each launch until it hears. */
@@ -273,6 +331,9 @@ export async function startPush(): Promise<void> {
     },
   })
   await categories()
+  // The Live Activity's tokens, as Apple gives them.
+  onStartToken(() => void register())
+  onActivity((a) => void tellActivity(a))
   Notifications.addNotificationResponseReceivedListener((r) => void onResponse(r))
   const last = await Notifications.getLastNotificationResponseAsync()
   if (last) void onResponse(last)
