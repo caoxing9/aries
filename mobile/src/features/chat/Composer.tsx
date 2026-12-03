@@ -239,7 +239,8 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
       router.push({ pathname: '/agent-options', params: { agentId: agent.id } })
       return
     case 'clear':
-      if (agent.workspaceId) router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId } })
+      // In this conversation's place, as the bar's New conversation.
+      if (agent.workspaceId) router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId } })
       return
     case 'resume':
       router.navigate('/(tabs)/(chats)')
@@ -459,42 +460,43 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
           ))}
         </View>
       )}
-      <RecentPhoto chatKey={key} />
-      <ComposerBar
-        attach={<AttachButton chatKey={key} />}
-        field={
-          <ChipInput
-            chatKey={key}
-            placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
-            minHeight={FIELD}
-            maxHeight={160}
-            insetX={8}
-            insetY={(FIELD - 22) / 2}
-            onCaret={setCaret}
-          />
-        }
-        trailing={
-          <>
-            <ModelChip
-              family={fam}
-              label={chip}
-              onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
+      <RecentPhoto chatKey={key}>
+        <ComposerBar
+          attach={<AttachButton chatKey={key} />}
+          field={
+            <ChipInput
+              chatKey={key}
+              placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
+              minHeight={FIELD}
+              maxHeight={160}
+              insetX={8}
+              insetY={(FIELD - 22) / 2}
+              onCaret={setCaret}
             />
-            {running && !canSend ? (
-              <Pressable
-                onPress={() => session()?.stopAgent(agent.id)}
-                accessibilityRole="button"
-                accessibilityLabel={t('Stop')}
-                className="size-9 items-center justify-center rounded-full bg-foreground active:opacity-70"
-              >
-                <View className="size-3 rounded-sm bg-background" />
-              </Pressable>
-            ) : (
-              <SendButton onPress={send} enabled={canSend} />
-            )}
-          </>
-        }
-      />
+          }
+          trailing={
+            <>
+              <ModelChip
+                family={fam}
+                label={chip}
+                onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
+              />
+              {running && !canSend ? (
+                <Pressable
+                  onPress={() => session()?.stopAgent(agent.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Stop')}
+                  className="size-9 items-center justify-center rounded-full bg-foreground active:opacity-70"
+                >
+                  <View className="size-3 rounded-sm bg-background" />
+                </Pressable>
+              ) : (
+                <SendButton onPress={send} enabled={canSend} />
+              )}
+            </>
+          }
+        />
+      </RecentPhoto>
     </View>
   )
 }

@@ -8,7 +8,7 @@ import * as Haptics from 'expo-haptics'
 import { Image } from 'expo-image'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import * as MediaLibrary from 'expo-media-library/legacy'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { AppState, Pressable, Text, View } from 'react-native'
 import { create } from 'zustand'
 import { Icon } from '@/components/Icon'
@@ -20,6 +20,9 @@ import { addImage, useChat } from './store'
 const FRESH_MS = 60_000
 /** How long an offer stays. */
 const SHOWN_MS = 30_000
+/** The thumbnail: small, as it floats over what is above the message box. */
+const PHOTO_W = 56
+const PHOTO_H = 76
 
 interface Offer {
   id: string
@@ -87,8 +90,11 @@ async function attach(key: string, offer: Offer): Promise<void> {
   })
 }
 
-/** Over a composer: the photo just taken, a tap adding it to the draft. */
-export function RecentPhoto({ chatKey }: { chatKey: string }) {
+/**
+ * Around a composer bar: the photo just taken floats over its right end, a tap
+ * adding it to the draft. Out of the layout, so nothing above it moves.
+ */
+export function RecentPhoto({ chatKey, children }: { chatKey: string; children: ReactNode }) {
   const offer = useOffer((s) => s.offer)
   const [busy, setBusy] = useState(false)
   const draft = useChat((s) => s.drafts[chatKey] ?? '')
@@ -115,39 +121,54 @@ export function RecentPhoto({ chatKey }: { chatKey: string }) {
     if (draft) dismiss()
   }, [draft])
 
-  if (!offer) return null
   return (
-    <View className="mx-4 mb-2 flex-row">
-      <View className="gap-1.5 rounded-2xl border border-border bg-card p-2 shadow-sm">
-        <View className="flex-row items-center gap-2 pl-1">
-          <Text className="text-xs font-medium text-muted-foreground">{t('Photo you may want to send')}</Text>
+    <View>
+      {children}
+      {offer && (
+        <View
+          className="absolute right-4 gap-1 rounded-xl border border-border bg-card p-1.5 shadow-sm"
+          style={{ bottom: '100%', marginBottom: 9, width: PHOTO_W + 14 }}
+        >
+          <Text className="text-center text-[10px] leading-3 text-muted-foreground" numberOfLines={3}>
+            {t('Photo you may want to send')}
+          </Text>
+          <Pressable
+            disabled={busy}
+            onPress={() => {
+              void Haptics.selectionAsync()
+              setBusy(true)
+              attach(chatKey, offer)
+                .then(dismiss)
+                .catch((error: Error) => notify(error.message, 'error'))
+                .finally(() => setBusy(false))
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={t('Add the photo just taken')}
+            className={busy ? 'opacity-50' : 'active:opacity-70'}
+          >
+            <Image
+              source={{ uri: offer.uri }}
+              style={{ width: PHOTO_W, height: PHOTO_H, borderRadius: 8 }}
+              contentFit="cover"
+            />
+          </Pressable>
+          {/* The bubble's tail, down to the message box (as WeChat's): a square turned, half of it under the card. */}
+          <View
+            pointerEvents="none"
+            className="absolute size-2.5 border-b border-r border-border bg-card"
+            style={{ bottom: -5, right: 14, transform: [{ rotate: '45deg' }] }}
+          />
           <Pressable
             onPress={dismiss}
-            hitSlop={10}
+            hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={t('Close')}
-            className="active:opacity-60"
+            className="absolute -right-1.5 -top-1.5 size-5 items-center justify-center rounded-full border border-border bg-card active:opacity-60"
           >
-            <Icon sf="xmark" md="close" size={11} color="faint" weight="semibold" />
+            <Icon sf="xmark" md="close" size={8} color="faint" weight="semibold" />
           </Pressable>
         </View>
-        <Pressable
-          disabled={busy}
-          onPress={() => {
-            void Haptics.selectionAsync()
-            setBusy(true)
-            attach(chatKey, offer)
-              .then(dismiss)
-              .catch((error: Error) => notify(error.message, 'error'))
-              .finally(() => setBusy(false))
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={t('Add the photo just taken')}
-          className={busy ? 'opacity-50' : 'active:opacity-70'}
-        >
-          <Image source={{ uri: offer.uri }} style={{ width: 96, height: 128, borderRadius: 10 }} contentFit="cover" />
-        </Pressable>
-      </View>
+      )}
     </View>
   )
 }
