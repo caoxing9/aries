@@ -177,7 +177,7 @@ try {
     await page.getByRole('button', { name: 'Send to fix' }).click()
   })
 
-  await step('in-place handoff (claude -> codex) + timeline divider', async () => {
+  await step('in-place handoff (claude -> codex) + timeline divider + stacked marks', async () => {
     const box = composer()
     await box.fill('/handoff ')
     await box.press('Enter')
@@ -192,7 +192,25 @@ try {
     await box2.fill('Continue implementing the cache')
     await box2.press('Enter')
     await page.getByText('Codex picked up the handoff and completed cleanly.').first().waitFor({ timeout: 30_000 })
+    // Verify sidebar row shows stacked provider marks (claude -> codex = count 2)
+    await page.locator('[data-testid="provider-stack"][data-count="2"]').first().waitFor({ timeout: 10_000 })
     await shot('timeline-after-handoff')
+  })
+
+  await step('top-right SessionInspector card + sidebar tree toggle', async () => {
+    await page.getByTestId('session-inspector-trigger').click()
+    const inspector = page.getByTestId('session-inspector')
+    await inspector.waitFor({ timeout: 10_000 })
+    await inspector.getByTestId('inspector-workers').waitFor({ timeout: 10_000 })
+    await shot('session-inspector-card')
+    await page.keyboard.press('Escape')
+
+    // Switch subtasks display to Sidebar tree via Organize menu
+    await page.getByRole('button', { name: 'Organize sidebar' }).click()
+    await page.getByRole('menuitem', { name: 'Subtasks' }).hover()
+    await page.getByRole('menuitem', { name: 'Sidebar tree' }).click()
+    await page.getByTestId('sidebar-worker-tree').first().waitFor({ timeout: 10_000 })
+    await shot('sidebar-tree-mode')
   })
 
   await step('Needs you (Decisions) global inbox page', async () => {

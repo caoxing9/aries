@@ -24,6 +24,7 @@ import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
 import type { Item, TodoLine } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { stopAgent, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import {
   type BackgroundItem,
   backgroundWork,
@@ -65,11 +66,12 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   const managedWorkers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const [chosen, setChosen] = useState<Part | null | undefined>(undefined)
   const [allTodos, setAllTodos] = useState(false)
+  const display = useSettings((s) => s.orchestrationDisplay)
   const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
   const parts: Part[] = []
   // While the agent works, the conversation shows the list itself, ticked off in place: here once the turn is over and some are left.
   if (!isRunning(agent) && todos?.length && !todos.every((l) => l.done)) parts.push('todo')
-  if (managedWorkers.length > 0) parts.push('workers')
+  if (managedWorkers.length > 0 && display === 'inline') parts.push('workers')
   if (swarmWorkers.length > 0) parts.push('swarm')
   if (!parts.length && !paused) return null
   const want = chosen === undefined ? null : chosen

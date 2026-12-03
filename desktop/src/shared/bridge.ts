@@ -35,6 +35,9 @@ export type EndpointResult = { ok: true; endpoint: ServiceEndpoint } | { ok: fal
 /** `system` follows macOS. */
 export type Appearance = 'system' | 'light' | 'dark'
 
+/** Local editors Aries can open a workspace folder in. */
+export type EditorId = 'cursor' | 'vscode' | 'zed' | 'finder'
+
 /** What the window chrome depends on. */
 export interface WindowState {
   /** In full screen there are no traffic lights to leave room for. */
@@ -131,6 +134,10 @@ export interface AriesBridge {
   openExternal(url: string): Promise<void>
   /** Shows a file or folder in the Finder. */
   revealPath(path: string): Promise<void>
+  /** Opens a workspace folder in a local editor (Cursor, VS Code, Zed) or Finder. */
+  openInEditor?(path: string, editor: EditorId): Promise<boolean>
+  /** Local code editors detected on this computer (in preference order). */
+  detectedEditors?(): Promise<Exclude<EditorId, 'finder'>[]>
   /** Asks for a folder; `null` when the dialog was cancelled. */
   pickFolder(): Promise<string | null>
 

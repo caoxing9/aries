@@ -17,6 +17,7 @@ import { EXPLORER_FITS, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } f
 import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
+import { SessionInspector } from './orchestration'
 import { TabStrip, useHasTabs, useWorkspacePane } from './tabs'
 import { ChangesChip, TitleMenu } from './TitleMenu'
 import { UsageSummary } from './UsageSummary'
@@ -99,6 +100,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   {fits && <UsageSummary />}
                   {/* The open conversation's state and actions. */}
                   {agent && !drafting && <AgentTools />}
+                  <SessionInspector workspace={workspace} agent={!drafting ? agent : undefined} />
                   <div className="no-drag flex items-center gap-1 empty:hidden">
                     <HeaderItems workspace={workspace} slot="actions" />
                   </div>

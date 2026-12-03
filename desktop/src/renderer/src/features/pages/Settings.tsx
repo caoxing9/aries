@@ -33,7 +33,14 @@ import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, notify, showPage } from '@/store/app'
-import { type NotifyWhen, type SendBehavior, type Settings, updateSettings, useSettings } from '@/store/settings'
+import {
+  type NotifyWhen,
+  type OrchestrationDisplay,
+  type SendBehavior,
+  type Settings,
+  updateSettings,
+  useSettings,
+} from '@/store/settings'
 import type { UpdateState } from '../../../../shared/bridge'
 import { Spinner, Switch, Textarea } from '@/components/blocks'
 import { fontFamilies, fontSizeOf } from '../shell/frame'
@@ -223,6 +230,17 @@ function General() {
                 { id: 'steer', label: t('Steer') },
                 { id: 'interrupt', label: t('Interrupt') },
                 { id: 'queue', label: t('Queue') },
+              ]}
+            />
+          </SRow>
+          <SRow title={t('Subtasks display')} hint={t('Where delegated workers, reviews, and side chats appear')}>
+            <Seg<OrchestrationDisplay>
+              label={t('Subtasks display')}
+              value={s.orchestrationDisplay}
+              onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
+              options={[
+                { id: 'inline', label: t('In conversation') },
+                { id: 'sidebar-tree', label: t('Sidebar tree') },
               ]}
             />
           </SRow>

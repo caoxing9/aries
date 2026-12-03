@@ -5,7 +5,10 @@ import './DecisionsPage'
 import { HandoffDialog } from './HandoffDialog'
 import { ReviewPromptDialog, SideChatDialog } from './ReviewWithMenu'
 
+export { ProviderStack } from './ProviderStack'
 export { ReviewWithButton } from './ReviewWithMenu'
+export { SessionInspector } from './SessionInspector'
+export { SidebarTreeToggle, SidebarWorkerTree } from './SidebarWorkers'
 export { WorkerView } from './WorkerView'
 export {
   applyWorkerChanges,

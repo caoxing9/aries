@@ -566,6 +566,29 @@ export function bubbledPendingOf(
   return out
 }
 
+/**
+ * Chronological provider trail for an agent (historical in-place handoff segments
+ * followed by its active provider), collapsing consecutive duplicate providers so
+ * stacked badges stay crisp and readable.
+ */
+export function providerTrailOf(agent: Agent): { provider: string; model?: string }[] {
+  const raw: { provider: string; model?: string }[] = []
+  for (const seg of agent.segments ?? []) {
+    if (seg.provider) raw.push({ provider: seg.provider, model: seg.model })
+  }
+  if (agent.provider) raw.push({ provider: agent.provider, model: agent.model })
+  const out: { provider: string; model?: string }[] = []
+  for (const item of raw) {
+    const prev = out[out.length - 1]
+    if (prev && prev.provider === item.provider) {
+      out[out.length - 1] = item
+    } else {
+      out.push(item)
+    }
+  }
+  return out
+}
+
 /** The agents list's entries: `{agent: {...}}` or the agent itself. */
 export function agentsOf(payload: unknown): Agent[] {
   return arr(payload, 'entries')

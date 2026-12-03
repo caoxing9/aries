@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
-import type { Appearance } from '../shared/bridge'
+import type { Appearance, EditorId } from '../shared/bridge'
 import { setUpAppIcon } from './appIcon'
 import { setUpDiagnostics } from './diagnostics'
 import { setUpFrame } from './frame'
@@ -100,6 +102,34 @@ function start(): void {
   })
   ipcMain.handle('shell:revealPath', (_event, path: string) => {
     if (typeof path === 'string' && path.startsWith('/')) shell.showItemInFolder(path)
+  })
+  ipcMain.handle('shell:detectedEditors', () => {
+    const apps: { id: Exclude<EditorId, 'finder'>; bundle: string }[] = [
+      { id: 'cursor', bundle: 'Cursor.app' },
+      { id: 'vscode', bundle: 'Visual Studio Code.app' },
+      { id: 'zed', bundle: 'Zed.app' },
+    ]
+    const home = homedir()
+    return apps
+      .filter((a) => existsSync(join('/Applications', a.bundle)) || existsSync(join(home, 'Applications', a.bundle)))
+      .map((a) => a.id)
+  })
+  ipcMain.handle('shell:openInEditor', async (_event, path: string, editor: EditorId) => {
+    if (typeof path !== 'string' || !path.startsWith('/')) return false
+    if (editor === 'finder') {
+      const err = await shell.openPath(path)
+      return !err
+    }
+    const appName = editor === 'cursor' ? 'Cursor' : editor === 'vscode' ? 'Visual Studio Code' : 'Zed'
+    if (process.platform === 'darwin') {
+      return new Promise<boolean>((resolve) => {
+        execFile('open', ['-a', appName, path], (err) => resolve(!err))
+      })
+    }
+    const cli = editor === 'vscode' ? 'code' : editor
+    return new Promise<boolean>((resolve) => {
+      execFile(cli, [path], (err) => resolve(!err))
+    })
   })
   ipcMain.handle('dialog:pickFolder', async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender)

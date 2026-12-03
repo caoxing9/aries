@@ -6,6 +6,7 @@ import {
   permissionOf,
   providerFamily,
   providerOf,
+  providerTrailOf,
   supervisedWorkersOf,
 } from './model'
 
@@ -126,6 +127,29 @@ describe('agentOf', () => {
     expect(supervisedWorkersOf(map, 'p1').map((a) => a.id)).toEqual(['w1', 'w2'])
     expect(bubbledPendingOf(map, 'p1')).toMatchObject([
       { agent: { id: 'w1' }, permission: { id: 'perm-1' }, fromWorker: true },
+    ])
+    expect(providerTrailOf(parent)).toEqual([
+      { provider: 'claude', model: 'claude-opus-4-6' },
+      { provider: 'codex', model: undefined },
+    ])
+  })
+
+  it('providerTrailOf collapses consecutive duplicate providers while preserving handoff order', () => {
+    const a = agentOf({
+      id: 'p2',
+      provider: 'gemini',
+      model: 'gemini-2.5-pro',
+      cwd: '/w/app',
+      segments: [
+        { provider: 'claude', model: 'claude-sonnet-4-6', endedAt: '2026-12-03T00:00:00Z' },
+        { provider: 'claude', model: 'claude-opus-4-6', endedAt: '2026-12-03T00:01:00Z' },
+        { provider: 'codex', model: 'gpt-5.4', endedAt: '2026-12-03T00:02:00Z' },
+      ],
+    })!
+    expect(providerTrailOf(a)).toEqual([
+      { provider: 'claude', model: 'claude-opus-4-6' },
+      { provider: 'codex', model: 'gpt-5.4' },
+      { provider: 'gemini', model: 'gemini-2.5-pro' },
     ])
   })
 })

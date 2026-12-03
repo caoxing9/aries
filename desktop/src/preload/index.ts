@@ -81,6 +81,8 @@ const bridge: AriesBridge = {
   endpoint: () => ipcRenderer.invoke('service:endpoint'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   revealPath: (path) => ipcRenderer.invoke('shell:revealPath', path),
+  openInEditor: (path, editor) => ipcRenderer.invoke('shell:openInEditor', path, editor),
+  detectedEditors: () => ipcRenderer.invoke('shell:detectedEditors'),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
 
   appInfo: () => ipcRenderer.invoke('app:info'),
