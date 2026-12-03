@@ -8,7 +8,8 @@ import { type ComponentType, lazy, Suspense } from 'react'
 import type { Workspace } from '@aries/core/model'
 import { registerCommands, registerPanel } from '@/lib/registry'
 import { useApp } from '@/store/app'
-import { openPanel, togglePanel, useLayout } from '@/store/layout'
+import { closeExplorerTab, EXPLORER_FITS, openPanel, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
+import { closeArtifacts, useTimelineUi } from '../timeline/store'
 import { closePane, usePanes } from '../tabs/store'
 import { closeFile, FILES_PANEL, fileKey, isDirty, saveShownFile, shownFile, useFiles } from './files'
 import { createTerminal, killTerminal, TERMINAL_PANEL, useTerminals } from './terminals'
@@ -101,10 +102,14 @@ registerCommands([
   },
 ])
 
-/** ⌘W: the terminal the keyboard is in, else the file or diff shown. False when there is neither. */
+/** ⌘W: the artifact shown large, the terminal the keyboard is in, else the file or diff shown, else the explorer's tab, else the empty explorer itself. False when there is none: the window closes. */
 function closeShown(): boolean {
   const workspace = openWorkspace()
   if (!workspace) return false
+  if (useTimelineUi.getState().viewing) {
+    closeArtifacts()
+    return true
+  }
   const cwd = workspace.directory
   const el = document.activeElement
   if (el?.closest('[data-panel="terminal"]')) {
@@ -115,12 +120,21 @@ function closeShown(): boolean {
     return true
   }
   const pane = usePanes.getState().shown[cwd]
-  if (!pane) return false
+  if (!pane) return closeExplorerShown()
   const file = shownFile(cwd)
   // Unsaved: the tab's own × asks first; ⌘W leaves it be.
   if (file && isDirty(useFiles.getState().files[fileKey(cwd, file)])) return false
   if (file) closeFile(cwd, file)
   else closePane(cwd)
+  return true
+}
+
+/** The explorer's tab shown, when the explorer is on screen; with no tab (its launcher), the explorer is put away. */
+function closeExplorerShown(): boolean {
+  const { explorerOpen, explorerTab } = useLayout.getState()
+  if (!explorerOpen || window.innerWidth < EXPLORER_FITS) return false
+  if (explorerTab) closeExplorerTab(explorerTab)
+  else toggleExplorer()
   return true
 }
 

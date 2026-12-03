@@ -61,8 +61,11 @@ macOS 应用包自带 `aries-service`，按需启动。源码开发时先运行 
 
 ```sh
 brew tap caoxing9/aries https://github.com/caoxing9/aries
+brew trust --cask caoxing9/aries/aries
 brew install --cask aries
 ```
+
+Homebrew 默认不加载第三方 tap 里的 cask，要先信任它，也就是第二行。如果提示没有 `trust` 命令，先运行 `brew update`。
 
 **一行命令**
 

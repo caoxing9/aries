@@ -40,6 +40,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "aries-push"
+version = "0.2.86"
+dependencies = [
+ "base64",
+ "crypto_box",
+ "futures-util",
+ "log",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "uuid",
+]
+
+[[package]]
+name = "aries-service"
+version = "0.2.141"
+dependencies = [
+ "aries-push",
+ "base64",
+ "cap-std",
+ "chrono",
+ "chrono-tz",
+ "croner",
+ "flate2",
+ "futures-util",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "uuid",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1153,42 +1189,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "aries-push"
-version = "0.2.86"
-dependencies = [
- "base64",
- "crypto_box",
- "futures-util",
- "log",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
- "uuid",
-]
-
-[[package]]
-name = "aries-service"
-version = "0.2.125"
-dependencies = [
- "base64",
- "cap-std",
- "chrono",
- "chrono-tz",
- "croner",
- "flate2",
- "futures-util",
- "portable-pty",
- "serde",
- "serde_json",
- "aries-push",
- "tar",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "uuid",
 ]
 
 [[package]]

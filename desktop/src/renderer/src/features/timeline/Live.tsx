@@ -26,7 +26,7 @@ function turnThought(items: Item[]): string {
  * is thinking, whole, under it. The mark lines up with the replies' text;
  * the row's highlight reaches past them on the left as on the right.
  */
-export function LiveRow({ agent, items }: { agent: Agent; items: Item[] }) {
+export function LiveRow({ agent, items, inline = false }: { agent: Agent; items: Item[]; inline?: boolean }) {
   const [open, setOpen] = useState(false)
   const [mounted] = useState(() => Date.now())
   const [, tick] = useState(0)
@@ -41,11 +41,12 @@ export function LiveRow({ agent, items }: { agent: Agent; items: Item[] }) {
   const secs = Math.max(0, Math.floor((Date.now() - (began <= Date.now() ? began : mounted)) / 1000))
   const word = !doing.word ? t('Working') : doing.detail.trim() ? `${doing.word} ${doing.detail.trim()}` : doing.word
   return (
-    <div className="pt-2 pb-1" data-find-skip="" data-testid="live-row">
+    // Inline (in a reply's actions' row): as tall as that row, so the actions take its place without a jump.
+    <div className={inline ? 'mt-0.5 min-h-7 min-w-0 flex-1' : 'pt-2 pb-1'} data-find-skip="" data-testid="live-row">
       <button
         type="button"
         onClick={() => thought && setOpen(!open)}
-        className="-ml-2 flex min-h-[26px] max-w-full items-center gap-2 self-start rounded-lg px-2 text-left outline-none select-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="-ml-2 flex min-h-7 max-w-full items-center gap-2 self-start rounded-lg px-2 text-left outline-none select-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <WorkingMark />
         <span

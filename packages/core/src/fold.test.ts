@@ -223,9 +223,39 @@ describe('fold', () => {
     expect(opened.map((r) => r.kind)).toEqual(['time', 'item', 'elapsed', 'item', 'item'])
     expect(opened[3]).toMatchObject({ kind: 'item', index: 1, grouped: true })
 
-    // While live -> no elapsed row yet
+    // While live -> the same row, counting, where the thinking began: nothing comes in above the reply when it ends
     const liveThought = foldAs(thoughtTurn, true, {}, 'quiet')
-    expect(liveThought.some((r) => r.kind === 'elapsed')).toBe(false)
+    expect(liveThought.map((r) => r.kind)).toEqual(['time', 'item', 'elapsed', 'item'])
+    expect(liveThought[2]).toMatchObject({ kind: 'elapsed', id: 'e:m1', live: true, hasThought: true })
+    const thinking = foldAs(thoughtTurn.slice(0, 2), true, {}, 'quiet')
+    expect(thinking.map((r) => r.kind)).toEqual(['time', 'item', 'elapsed'])
+
+    // Words before the thinking stay above its line
+    const laterThought: Item[] = [
+      { kind: 'user', text: 'look', messageId: 'm5', at: t0 },
+      { kind: 'assistant', text: 'First,' },
+      { kind: 'reasoning', text: 'hmm' },
+      { kind: 'assistant', text: 'Then.', at: t1 },
+    ]
+    expect(foldAs(laterThought, false, {}, 'quiet').map((r) => r.kind)).toEqual([
+      'time',
+      'item',
+      'item',
+      'elapsed',
+      'item',
+    ])
+
+    // Words alone -> no line above the reply; the time goes under it, with its actions
+    const plain: Item[] = [
+      { kind: 'user', text: 'hi', messageId: 'm6', at: t0 },
+      { kind: 'assistant', text: 'Hello.', at: t1 },
+    ]
+    for (const display of ['quiet', 'stream'] as const) {
+      const done = foldAs(plain, false, {}, display)
+      expect(done.map((r) => r.kind)).toEqual(['time', 'item', 'item'])
+      expect(done[2]).toMatchObject({ kind: 'item', index: 1, turnEnd: true, turnTook: 2771 })
+      expect(foldAs(plain, true, {}, display).some((r) => r.kind === 'elapsed')).toBe(false)
+    }
 
     // 2. Quiet single tool block -> took attached to GroupLine
     const singleGroup: Item[] = [

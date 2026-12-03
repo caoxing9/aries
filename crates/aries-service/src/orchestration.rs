@@ -1521,6 +1521,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     "availableModes": provider::modes(target_family),
                     "pendingPermissions": [],
                     "title": title,
+                    "titleCustom": label.is_some(),
                     "createdAt": created,
                     "updatedAt": created,
                     "lineage": lineage,
@@ -2149,14 +2150,17 @@ mod tests {
         assert_eq!(provider::read_only_mode("codex"), "read-only");
         assert_eq!(provider::read_only_mode("claude"), "plan");
         assert_eq!(provider::read_only_mode("antigravity"), "plan");
+        assert_eq!(provider::read_only_mode("grok"), "plan");
         // Parent in read-only (rank 0): child requesting bypassPermissions is clamped to plan/read-only.
         assert_eq!(provider::cap_mode("claude", Some("bypassPermissions"), 0), "plan");
         assert_eq!(provider::cap_mode("codex", Some("full-access"), 0), "read-only");
-        // Parent in default (rank 1): child requesting bypassPermissions clamps to default.
+        // Parent in default (rank 1): child requesting bypassPermissions clamps to default / read-only.
         assert_eq!(provider::cap_mode("claude", Some("bypassPermissions"), 1), "default");
         assert_eq!(provider::cap_mode("codex", Some("full-access"), 1), "read-only");
-        // Parent in auto (rank 3): codex auto (rank 2) allowed, full-access (rank 4) clamped to auto.
-        assert_eq!(provider::cap_mode("codex", Some("full-access"), 3), "auto");
+        // Parent in acceptEdits (rank 2): codex full-access clamps to codex default permissions ("auto", rank 2).
+        assert_eq!(provider::cap_mode("codex", Some("full-access"), 2), "auto");
+        // Parent in auto (rank 3): codex full-access clamps to reviewer-guarded "auto-review" (rank 3).
+        assert_eq!(provider::cap_mode("codex", Some("full-access"), 3), "auto-review");
     }
 
     #[test]

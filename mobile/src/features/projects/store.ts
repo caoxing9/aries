@@ -1,6 +1,6 @@
 // The Projects tab's and the new conversation's state and requests: which
-// projects are folded, the agent and model chosen last, the projects with
-// their workspaces as the tab lists them, where a workspace's row leads,
+// projects are folded, the agent and model chosen last, the workspace last
+// worked in, the projects with their workspaces as the tab lists them, where a workspace's row leads,
 // the computer's folders (to add one as a project) and a conversation
 // started in a project that has no workspace yet.
 
@@ -61,6 +61,16 @@ const CHOICE_KEY = 'aries.lastChoice'
 
 export const useLastChoice = create<{ choice: NewAgentChoice | null }>(() => ({ choice: null }))
 
+/** The open draft's agent and model, thinking and mode: the draft and the sheet that picks them share it. `touched` once picked by hand. */
+export const useDraftChoice = create<{ choice: NewAgentChoice; touched: boolean }>(() => ({
+  choice: { provider: '' },
+  touched: false,
+}))
+
+export function chooseForDraft(choice: NewAgentChoice): void {
+  useDraftChoice.setState({ choice, touched: true })
+}
+
 let choiceRead = false
 
 export function loadLastChoice(): void {
@@ -89,6 +99,33 @@ export function initialChoice(providers: Provider[], last: NewAgentChoice | null
     return model ? last : defaultsFor(known)
   }
   return defaultsFor(usable.find((p) => p.id === 'claude') ?? usable[0])
+}
+
+// ---------------------------------------------------------------------------
+// The workspace a new conversation starts in: the one last worked in here
+
+const PLACE_KEY = 'aries.lastWorkspace'
+
+export const useLastPlace = create<{ workspaceId: string | null }>(() => ({ workspaceId: null }))
+
+let placeRead = false
+
+export function loadLastPlace(): void {
+  if (placeRead) return
+  placeRead = true
+  SecureStore.getItemAsync(PLACE_KEY)
+    .then((saved) => {
+      // One chosen since (a conversation opened) is newer than what was kept.
+      if (saved && !useLastPlace.getState().workspaceId) useLastPlace.setState({ workspaceId: saved })
+    })
+    .catch(() => {})
+}
+
+/** A conversation opened or started in `workspaceId`: the next new one starts there. */
+export function rememberPlace(workspaceId: string | undefined): void {
+  if (!workspaceId || useLastPlace.getState().workspaceId === workspaceId) return
+  useLastPlace.setState({ workspaceId })
+  SecureStore.setItemAsync(PLACE_KEY, workspaceId).catch(() => {})
 }
 
 // ---------------------------------------------------------------------------
@@ -166,21 +203,31 @@ function agentInput(input: NewAgent, cwd: string): Json {
 }
 
 /**
- * A conversation in the project's own folder, its workspace made with it
- * in one request (`workspace.create.request`, as the Mac app's
- * `createWorkspace`); the agent's id, or null.
+ * A conversation in the project's own folder, or in a new worktree of it
+ * (`worktree`, from `base`, else from what the service takes for the
+ * remote's main branch), its workspace made with it in one request
+ * (`workspace.create.request`, as the Mac app's `createWorkspace`); the
+ * agent's id, or null.
  */
-export async function createInProject(project: Project, input: NewAgent): Promise<string | null> {
+export async function createInProject(
+  project: Project,
+  input: NewAgent,
+  worktree?: { base?: string },
+): Promise<string | null> {
   const s = session()
   if (!s) return null
+  const source = worktree
+    ? {
+        kind: 'worktree',
+        cwd: project.rootPath,
+        action: 'branch-off',
+        ...(worktree.base ? { baseBranch: worktree.base } : {}),
+      }
+    : { kind: 'directory', path: project.rootPath }
   try {
     const payload = await s.client.request(
       'workspace.create.request',
-      {
-        idempotencyKey: uuid(),
-        source: { kind: 'directory', path: project.rootPath },
-        agent: agentInput(input, project.rootPath),
-      },
+      { idempotencyKey: uuid(), source, agent: agentInput(input, project.rootPath) },
       120_000,
     )
     const workspace = workspaceOf(payload.workspace)
@@ -193,6 +240,34 @@ export async function createInProject(project: Project, input: NewAgent): Promis
     notify(`Could not create the workspace: ${(error as Error).message}`, 'error')
     return null
   }
+}
+
+/**
+ * A repository's branches, to start a worktree from: the remote's main
+ * one first (`origin/main`, as `origin/HEAD` names it; else `main` or
+ * `master`; else the one the folder is on), its local copy next, the
+ * folder's own, then the rest as git lists them. `main` is that first
+ * one, the worktree's start unless another is picked.
+ */
+export async function branchesOf(cwd: string): Promise<{ list: string[]; main?: string }> {
+  const s = session()
+  if (!s) return { list: [] }
+  const [found, status] = await Promise.all([
+    s.client.request('branch_suggestions_request', { cwd, query: '', limit: 200 }),
+    s.client.request('checkout_status_request', { cwd }).catch(() => ({}) as Json),
+  ])
+  const raw = Array.isArray(found.branches) ? (found.branches as unknown[]) : []
+  // `origin/HEAD` lists as `origin`: a name for the main branch, not a branch of its own.
+  const all = raw.filter((b): b is string => typeof b === 'string' && b !== 'origin' && !b.endsWith('/HEAD'))
+  const remote = typeof status.baseRef === 'string' ? status.baseRef : undefined
+  const current = typeof status.currentBranch === 'string' ? status.currentBranch : undefined
+  const main =
+    (remote && all.includes(remote) ? remote : undefined) ??
+    ['origin/main', 'origin/master', 'main', 'master'].find((b) => all.includes(b)) ??
+    current
+  const local = main?.includes('/') ? main.replace(/^[^/]+\//, '') : undefined
+  const rank = (b: string) => (b === main ? 0 : b === local ? 1 : b === current ? 2 : 3)
+  return { list: [...all].sort((a, b) => rank(a) - rank(b)), main }
 }
 
 // ---------------------------------------------------------------------------

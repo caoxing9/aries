@@ -3,7 +3,7 @@
 
 import { create } from 'zustand'
 
-import type { AppIconId } from '@aries/core/appIcons'
+import { type AppIconId, isAppIconId } from '@aries/core/appIcons'
 import type { Lang } from '@/i18n'
 
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
@@ -19,6 +19,8 @@ export type LinkOpen = 'aries' | 'system'
 
 /** When a finished turn is told: never, only while Aries is not in front, or always. */
 export type NotifyWhen = 'never' | 'away' | 'always'
+/** How often the app looks for an update. */
+export type UpdateEvery = '5m' | 'hour' | 'day' | 'manual'
 
 /** What a new conversation starts with (Settings › Agents & models); `null`: the one used last. */
 export interface DefaultModel {
@@ -109,6 +111,10 @@ export interface Settings {
   keepAwake: 'off' | 'on' | 'display'
   /** …and with its lid closed: not, only while plugged in, or always (it asks for the admin password once). */
   lidAwake: 'off' | 'power' | 'always'
+  /** …while its agents run, or the whole time (the phone can reach it). */
+  lidWhen: 'running' | 'always'
+  /** How often Aries looks for a newer version of itself; `manual`, only when asked. */
+  updateEvery: UpdateEvery
   /** ⌘1–⌘9 open the sidebar's first nine rows (their numbers show while ⌘ is held). */
   numberShortcuts: boolean
   /** The interface's font family (`fontFamily`); empty, the system's. */
@@ -171,6 +177,8 @@ export const defaultSettings: Settings = {
   linkOpen: 'ask',
   keepAwake: 'on',
   lidAwake: 'off',
+  lidWhen: 'always',
+  updateEvery: '5m',
   numberShortcuts: true,
   fontFamily: '',
   monoFontFamily: '',
@@ -192,6 +200,8 @@ function load(): Settings {
       }
       localStorage.setItem(QUIET_KEY, '1')
     }
+    // An icon since taken out of the picker: back to the app's own.
+    if (saved.appIcon !== undefined && !isAppIconId(saved.appIcon)) delete saved.appIcon
     return { ...defaultSettings, ...saved }
   } catch {
     return defaultSettings

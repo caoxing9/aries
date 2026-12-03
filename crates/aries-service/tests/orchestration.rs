@@ -203,24 +203,33 @@ while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
     case "$line" in
         *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
-        *'"method":"thread/start"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-sess-1\"}}}}}}" ;;
+        *'"method":"thread/start"'*)
+            case "$line" in
+                *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
+                *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-sess-1\"}}}}}}" ;;
+            esac ;;
+        *'"method":"thread/name/set"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
         *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
         *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-sess-1\"}}}}}}" ;;
         *'"method":"turn/start"'*)
-            printf '%s\n' "$line" >> "$LOG"
-            reply="Codex completed."
-            if printf '%s' "$line" | grep -q "Edit worker1"; then
-                printf 'from-worker-1\n' > worker1.txt
-                reply="Created worker1.txt"
-            elif printf '%s' "$line" | grep -q "Edit worker2"; then
-                printf 'from-worker-2\n' > worker2.txt
-                reply="Created worker2.txt"
-            elif printf '%s' "$line" | grep -q "TRY_REVERSE"; then
-                parent_id=$(printf '%s' "$line" | sed -n 's/.*PARENT=\([a-zA-Z0-9-]*\).*/\1/p')
-                if aries worker send "$parent_id" "hello upstream" 2>"$LOG.rev"; then
-                    reply="REVERSE_ALLOWED"
-                else
-                    reply="REVERSE_BLOCKED"
+            if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
+                reply="Mock Thread Title"
+            else
+                printf '%s\n' "$line" >> "$LOG"
+                reply="Codex completed."
+                if printf '%s' "$line" | grep -q "Edit worker1"; then
+                    printf 'from-worker-1\n' > worker1.txt
+                    reply="Created worker1.txt"
+                elif printf '%s' "$line" | grep -q "Edit worker2"; then
+                    printf 'from-worker-2\n' > worker2.txt
+                    reply="Created worker2.txt"
+                elif printf '%s' "$line" | grep -q "TRY_REVERSE"; then
+                    parent_id=$(printf '%s' "$line" | sed -n 's/.*PARENT=\([a-zA-Z0-9-]*\).*/\1/p')
+                    if aries worker send "$parent_id" "hello upstream" 2>>"$LOG.rev"; then
+                        reply="REVERSE_ALLOWED"
+                    else
+                        reply="REVERSE_BLOCKED"
+                    fi
                 fi
             fi
             say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"turn-1\"}}}}}}"

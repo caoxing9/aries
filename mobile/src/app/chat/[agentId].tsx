@@ -1,12 +1,14 @@
 // A conversation: its timeline (the agent's work folded into lines), the
 // line of what the agent does outside its turn at its end, the first
-// pending permission and the composer; its header's menu for the rest
-// (switch agent, files, fork, rename, pin, sub-agents, stop, archive).
+// pending permission and the composer. Its header: a new conversation in
+// its workspace, its project's pull requests (a git project's) and the menu
+// for the rest (switch agent, files, changes, fork, rename, pin,
+// sub-agents, archive); stopping is the composer's own button.
 
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, FlatList, Pressable, Text, View } from 'react-native'
+import { Alert, FlatList, Keyboard, Platform, Pressable, Text, View } from 'react-native'
 import { KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
@@ -15,14 +17,17 @@ import { type Agent, isRunning } from '@aries/core/model'
 import { agentsOfWorkspace } from '@aries/core/session'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
+import { EdgeFade, Glass, GLASS } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
+import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ToLatest } from '@/features/chat/ToLatest'
 import { useToolDisplay } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
-import { Composer } from '@/features/chat/Composer'
+import { Composer, restingBottom } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
+import { rememberPlace } from '@/features/projects/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useCSSVariable } from 'uniwind'
@@ -31,9 +36,14 @@ import { WorkingMark } from '@/components/WorkingMark'
 const NO_ITEMS: Item[] = []
 const NO_SUBS: Subagent[] = []
 
-function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
+/** What once stood beside the menu in the bar, now at its head: a new conversation here, the project's pull requests. */
+type Firsts = { newHere?: () => void; pulls?: () => void }
+
+function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): void {
   const s = session()
   const actions = [
+    ...(firsts.newHere ? [{ label: t('New conversation'), run: firsts.newHere }] : []),
+    ...(firsts.pulls ? [{ label: t('Pull requests'), run: firsts.pulls }] : []),
     ...(others.length
       ? [
           {
@@ -56,22 +66,19 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
             run: () =>
               router.push({ pathname: '/files/[workspaceId]', params: { workspaceId: agent.workspaceId!, dir: '.' } }),
           },
-        ]
-      : []),
-    ...(agent.workspaceId
-      ? [
           {
-            label: t('New conversation here'),
-            run: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }),
+            label: t('Changes'),
+            run: () => router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
           },
         ]
       : []),
+    { label: t('Artifacts'), run: () => router.push({ pathname: '/artifacts', params: { agentId: agent.id } }) },
     {
       label: t('Fork into new agent'),
       run: () =>
         void fork(agent).then((key) => {
           if (key && agent.workspaceId)
-            router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+            router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
         }),
     },
     {
@@ -101,7 +108,6 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[]): void {
           },
         ]
       : []),
-    ...(isRunning(agent) ? [{ label: t('Stop'), run: () => s?.stopAgent(agent.id) }] : []),
     {
       label: t('Archive agent'),
       destructive: true,
@@ -132,9 +138,24 @@ type SubMenu = {
 const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 
 /** The same actions as `menu`, as iOS's own pull-down menu from the bar's button: icons, submenus, sections. */
-function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem | SubMenu)[] {
+function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): (MenuItem | SubMenu)[] {
   const s = session()
   const go = (id: string) => router.replace({ pathname: '/chat/[agentId]', params: { agentId: id } })
+  const head: MenuItem[] = [
+    ...(firsts.newHere
+      ? [
+          {
+            type: 'action' as const,
+            label: t('New conversation'),
+            icon: sf('square.and.pencil'),
+            onPress: firsts.newHere,
+          },
+        ]
+      : []),
+    ...(firsts.pulls
+      ? [{ type: 'action' as const, label: t('Pull requests'), icon: sf('arrow.triangle.pull'), onPress: firsts.pulls }]
+      : []),
+  ]
   const top: (MenuItem | SubMenu)[] = [
     ...(others.length
       ? [
@@ -176,12 +197,19 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
           },
           {
             type: 'action' as const,
-            label: t('New conversation here'),
-            icon: sf('square.and.pencil'),
-            onPress: () => router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId! } }),
+            label: t('Changes'),
+            icon: sf('plusminus'),
+            onPress: () =>
+              router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
           },
         ]
       : []),
+    {
+      type: 'action',
+      label: t('Artifacts'),
+      icon: sf('square.stack.3d.up'),
+      onPress: () => router.push({ pathname: '/artifacts', params: { agentId: agent.id } }),
+    },
     {
       type: 'action',
       label: t('Fork into new agent'),
@@ -189,7 +217,7 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
       onPress: () =>
         void fork(agent).then((key) => {
           if (key && agent.workspaceId)
-            router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
+            router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId, draft: key } })
         }),
     },
   ]
@@ -213,16 +241,6 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
       icon: sf(agent.pinned ? 'pin.slash' : 'pin'),
       onPress: () => s?.pinAgent(agent.id, !agent.pinned),
     },
-    ...(isRunning(agent)
-      ? [
-          {
-            type: 'action' as const,
-            label: t('Stop'),
-            icon: sf('stop.circle'),
-            onPress: () => void s?.stopAgent(agent.id),
-          },
-        ]
-      : []),
     {
       type: 'action',
       label: t('Archive agent'),
@@ -235,8 +253,14 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[]): (MenuItem 
     },
   ]
   // Sections, as UIKit draws them: an inline submenu is a group with a divider over it.
-  return [...top, { type: 'submenu', label: '', inline: true, items: manage }]
+  return [
+    ...(head.length ? [{ type: 'submenu' as const, label: '', inline: true, items: head }] : []),
+    ...top,
+    { type: 'submenu', label: '', inline: true, items: manage },
+  ]
 }
+
+const IOS = Platform.OS === 'ios'
 
 export default function Chat() {
   useZh()
@@ -248,6 +272,10 @@ export default function Chat() {
   }, [agentId, draft])
   const agent = useApp((s) => s.agents[agentId])
   const workspace = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId] : undefined))
+  // Its project's pull requests, a git project's alone (one with no GitHub remote says so on their page).
+  const gitRoot = useApp((s) =>
+    workspace && s.projects[workspace.projectId]?.kind === 'git' ? workspace.projectRoot : undefined,
+  )
   const agents = useApp((s) => s.agents)
   const timeline = useApp((s) => s.timelines[agentId])
   const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
@@ -259,11 +287,14 @@ export default function Chat() {
   const [away, setAway] = useState(false)
   const display = useToolDisplay()
   const background = useCSSVariable('--color-background')
+  // iOS: the bar see-through and the conversation under it, as Messages'; the composer floats over its end.
+  const headerHeight = useHeaderHeight()
+  const [composerHeight, setComposerHeight] = useState(0)
   // The list lifts with the keyboard as the composer does (by the keyboard's height less the home indicator's
   // room, the sticky view's offset): the last messages stay above the composer, not under it and the keys.
   const renderScroll = useCallback(
     (props: React.ComponentProps<typeof KeyboardChatScrollView>) => (
-      <KeyboardChatScrollView {...props} inverted offset={insets.bottom} />
+      <KeyboardChatScrollView {...props} inverted offset={restingBottom(insets.bottom) - 6} />
     ),
     [insets.bottom],
   )
@@ -273,6 +304,7 @@ export default function Chat() {
     useCallback(() => {
       useActive.setState({ onScreen: agentId })
       session()?.openAgent(agentId)
+      rememberPlace(session()?.store.getState().agents[agentId]?.workspaceId)
       loadAgentWork(agentId)
       return () => {
         if (useActive.getState().onScreen === agentId) useActive.setState({ onScreen: null })
@@ -294,6 +326,16 @@ export default function Chat() {
     )
   }
   const others = agent.workspaceId ? agentsOfWorkspace(agents, agent.workspaceId).filter((a) => a.id !== agent.id) : []
+  // A new conversation in this one's workspace, at the head of the bar's menu: in this one's place, as
+  // switching to another conversation is, so conversations do not pile up under each other.
+  const newHere = () => {
+    Keyboard.dismiss()
+    router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId! } })
+  }
+  const pulls = () => {
+    if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })
+  }
+  const firsts: Firsts = { newHere: agent.workspaceId ? newHere : undefined, pulls: gitRoot ? pulls : undefined }
   const attach = (text: string) =>
     setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
 
@@ -301,64 +343,51 @@ export default function Chat() {
     <View className="flex-1 bg-background">
       <Stack.Screen
         options={{
-          // A header of its own colour: see-through, the conversation scrolled under the title and the buttons
-          // (the inverted list never tells the header it is scrolled under it, so no blur comes either).
-          headerTransparent: false,
+          // iOS: see-through, the conversation under the title and the buttons, softened by the edge's blur below
+          // (the inverted list never tells the bar it is scrolled under it, so UIKit's own edge does not come).
+          // Elsewhere a bar of its own colour.
+          headerTransparent: IOS,
+          // UIKit's own edge would take the upside-down list's top for the screen's foot: the blur here instead.
+          scrollEdgeEffects: { top: 'hidden', bottom: 'hidden', left: 'hidden', right: 'hidden' },
           headerShadowVisible: false,
-          headerStyle: typeof background === 'string' ? { backgroundColor: background } : undefined,
+          headerStyle: !IOS && typeof background === 'string' ? { backgroundColor: background } : undefined,
           headerTitle: () => (
-            <View className="max-w-[230px] items-center">
-              <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
-                {conversationTitle(agent)}
-              </Text>
-              {!!workspace && (
-                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                  {workspace.name || workspace.projectName}
+            // On a glass capsule of its own, as Messages' name.
+            <Glass
+              style={
+                GLASS ? { height: 44, borderRadius: 22, justifyContent: 'center', paddingHorizontal: 16 } : undefined
+              }
+            >
+              <View className="max-w-[230px] items-center">
+                <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
+                  {conversationTitle(agent)}
                 </Text>
-              )}
-            </View>
+                {!!workspace && (
+                  <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+                    {workspace.name || workspace.projectName}
+                  </Text>
+                )}
+              </View>
+            </Glass>
           ),
           // iOS: the bar's own button and pull-down menu (UIKit's, with icons and sections).
           unstable_headerRightItems: () => [
-            ...(agent.workspaceId
-              ? [
-                  {
-                    type: 'button' as const,
-                    label: t('Changes'),
-                    icon: sf('plusminus'),
-                    onPress: () =>
-                      router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } }),
-                  },
-                ]
-              : []),
             {
               type: 'menu' as const,
               label: t('More'),
               icon: sf('ellipsis'),
-              menu: { items: nativeMenu(agent, others, subs) as never },
+              menu: { items: nativeMenu(agent, others, subs, firsts) as never },
             },
           ],
           headerRight: () => (
-            <View className="flex-row items-center gap-1">
-              {!!agent.workspaceId && (
-                <Pressable
-                  hitSlop={6}
-                  onPress={() =>
-                    router.push({ pathname: '/changes/[workspaceId]', params: { workspaceId: agent.workspaceId! } })
-                  }
-                  className="size-9 items-center justify-center"
-                >
-                  <Icon sf="plusminus" md="difference" size={18} />
-                </Pressable>
-              )}
-              <Pressable
-                hitSlop={6}
-                onPress={() => menu(agent, others, subs)}
-                className="size-9 items-center justify-center"
-              >
-                <Icon sf="ellipsis" md="more-horiz" size={18} />
-              </Pressable>
-            </View>
+            <Pressable
+              hitSlop={6}
+              onPress={() => menu(agent, others, subs, firsts)}
+              accessibilityLabel={t('More')}
+              className="size-9 items-center justify-center"
+            >
+              <Icon sf="ellipsis" md="more-horiz" size={18} />
+            </Pressable>
           ),
         }}
       />
@@ -380,7 +409,9 @@ export default function Chat() {
           keyExtractor={rowKey}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
-          contentContainerClassName="px-4 pt-3 pb-4"
+          contentContainerClassName="px-4"
+          // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
+          contentContainerStyle={{ paddingTop: composerHeight + 12, paddingBottom: (IOS ? headerHeight : 0) + 16 }}
           onEndReached={() => void session()?.loadOlder(agentId)}
           onEndReachedThreshold={0.6}
           ListFooterComponent={
@@ -403,12 +434,19 @@ export default function Chat() {
           )}
         />
       )}
-      <KeyboardStickyView offset={{ opened: insets.bottom }}>
+      {IOS && <EdgeFade edge="top" height={headerHeight + 12} />}
+      {/* Over the conversation's end, not under it; over the keyboard 6 between (the gap at rest, less those 6). */}
+      <KeyboardStickyView
+        offset={{ opened: restingBottom(insets.bottom) - 6 }}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
+        onLayout={(e) => setComposerHeight(e.nativeEvent.layout.height)}
+      >
+        <EdgeFade edge="bottom" height={composerHeight + 24} />
         <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
         {agent.pending[0] && (
           <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
         )}
-        <Composer agent={agent} bottom={insets.bottom + 6} />
+        <Composer agent={agent} bottom={restingBottom(insets.bottom)} />
       </KeyboardStickyView>
     </View>
   )

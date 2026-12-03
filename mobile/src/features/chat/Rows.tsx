@@ -32,7 +32,7 @@ import {
 } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import type { Agent } from '@aries/core/model'
-import { chatTime, tookLabel } from '@aries/core/text'
+import { chatTime, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
@@ -165,14 +165,15 @@ function UserBubble({
           ]}
           onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
         >
-          <View className="rounded-[18px] bg-bubble px-3.5 py-2.5">
-            {/* Room under the last line for a chip's lower edge (it sits 4pt low, centred on the
-                words), which the text's own bounds would clip; given back so the bubble keeps its size. */}
+          <View className="rounded-[18px] bg-bubble px-4 py-2.5">
+            {/* The lines as far apart as the reply's (`Markdown`'s body), a chip among them not pressing on
+                its neighbours. Room under the last line for a chip's lower edge (it sits 4pt low, centred on
+                the words), which the text's own bounds would clip; given back so the bubble keeps its size. */}
             <Text
               className="text-foreground"
               style={{
                 fontSize: 16 * scale,
-                lineHeight: 22 * scale,
+                lineHeight: 24 * scale,
                 paddingBottom: 3 * scale,
                 marginBottom: -3 * scale,
               }}
@@ -205,9 +206,21 @@ function UserBubble({
                   )
                 }
                 const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
-                return (
-                  <SentChip key={i} name={p.chip} thumb={thumb} scale={scale} onOpen={() => thumb && setShown(thumb)} />
-                )
+                // iOS takes a paragraph's line height from its first character: a chip opening one (a view, without
+                // the text's style) would leave its lines at the font's own, closer than 24. A zero-width space
+                // before it carries the style.
+                const prev = parts[i - 1]
+                const opens = !prev || ('text' in prev && prev.text.endsWith('\n'))
+                return [
+                  opens ? '\u200B' : null,
+                  <SentChip
+                    key={i}
+                    name={p.chip}
+                    thumb={thumb}
+                    scale={scale}
+                    onOpen={() => thumb && setShown(thumb)}
+                  />,
+                ]
               })}
             </Text>
           </View>
@@ -291,6 +304,42 @@ function Reply({
       <Markdown text={text} streaming={streaming} menu={menu} agentId={agentId} />
       {!!footer && !streaming && <Text className="mt-1 text-xs text-faint">{footer}</Text>}
     </View>
+  )
+}
+
+/**
+ * A running turn's thinking, folded, where it began: "工作中 12s", counting; the same line becomes
+ * "用时 12s" when the turn ends, so the reply under it does not move.
+ */
+function WorkingLine({
+  items,
+  start,
+  open,
+  onPress,
+}: {
+  items: Item[]
+  start: number
+  open: boolean
+  onPress: () => void
+}) {
+  const [mounted] = useState(() => Date.now())
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const lead = items[start - 1]
+  const label = workingLabel(secondsSince(lead?.kind === 'user' ? lead.at : undefined, mounted), isZh())
+  return (
+    <Pressable onPress={onPress} className="flex-row items-center gap-1.5 py-1.5 active:opacity-60">
+      <Text className="text-sm text-muted-foreground">{label}</Text>
+      <Icon
+        sf={open ? 'chevron.down' : 'chevron.right'}
+        md={open ? 'expand-more' : 'chevron-right'}
+        size={11}
+        color="faint"
+      />
+    </Pressable>
   )
 }
 
@@ -486,6 +535,8 @@ export function RowView({
     case 'live':
       return <LiveLine agent={agent} items={items} />
     case 'elapsed': {
+      if (row.live)
+        return <WorkingLine items={items} start={row.start} open={row.open} onPress={() => onToggle(row.id)} />
       const label = tookLabel(row.took, isZh())
       if (!row.hasThought) {
         return <Text className="py-1.5 text-sm text-muted-foreground">{label}</Text>

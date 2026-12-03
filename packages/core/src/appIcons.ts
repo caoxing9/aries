@@ -1,22 +1,10 @@
 // The app icons one can pick (Settings › Appearance › App icon): the magic
-// circle in other colours, as slime, or as the ram's sign. Ember is the app's own; the others are drawn by
+// circle in other colours, as slime, or the pet as jelly. Ember is the app's own; the others are drawn by
 // `assets/app-icon/gen_icon.py` (its THEMES, the same ids) and built by its
 // `build.sh` into the phone's alternate icons (`mobile/assets/icons`) and
 // the Mac's Dock icons (`desktop/resources/app-icons`).
 
-export type AppIconId =
-  | 'ember'
-  | 'arcane'
-  | 'glacier'
-  | 'verdant'
-  | 'aurum'
-  | 'synthwave'
-  | 'chrome'
-  | 'slime'
-  | 'jelly'
-  | 'ram'
-  | 'nightram'
-  | 'ivory'
+export type AppIconId = 'ember' | 'synthwave' | 'slime' | 'jelly' | 'inky' | 'ivory'
 
 export interface AppIcon {
   id: AppIconId
@@ -28,18 +16,12 @@ export const DEFAULT_APP_ICON: AppIconId = 'ember'
 
 export const APP_ICONS: AppIcon[] = [
   { id: 'ember', name: 'Ember' },
-  { id: 'arcane', name: 'Arcane' },
-  { id: 'glacier', name: 'Glacier' },
-  { id: 'verdant', name: 'Verdant' },
-  { id: 'aurum', name: 'Aurum' },
   { id: 'synthwave', name: 'Synthwave' },
-  { id: 'chrome', name: 'Chrome' },
   // The circle as goo, dripping.
   { id: 'slime', name: 'Slime' },
   { id: 'jelly', name: 'Jelly' },
-  // Aries's sign, the ram's horns, and its stars.
-  { id: 'ram', name: 'Ram' },
-  { id: 'nightram', name: 'Night Ram' },
+  // The pet, as a dark glass jelly in the ember's light.
+  { id: 'inky', name: 'Inky' },
   { id: 'ivory', name: 'Ivory' },
 ]
 

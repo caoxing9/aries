@@ -39,8 +39,16 @@ describe('files a reply names', () => {
     expect(fileOfLink('/Users/me/a.tar.gz')).toBe('/Users/me/a.tar.gz')
     expect(fileOfLink('/Users/me/%E6%8A%A5%E5%91%8A.docx')).toBe('/Users/me/报告.docx')
     expect(fileOfLink('/Users/me/src/a.rs#L12')).toBe('/Users/me/src/a.rs:12')
-    for (const not of ['https://example.com/a/b', 'file:///Users/me/a.txt', '#anchor', 'relative/a', '/single'])
+    expect(fileOfLink('file:///Users/me/%E6%8A%A5%E5%91%8A.html')).toBe('/Users/me/报告.html')
+    expect(fileOfLink('file://localhost/Users/me/a.txt')).toBe('/Users/me/a.txt')
+    for (const not of ['https://example.com/a/b', '#anchor', 'relative/a', '/single', 'mailto:a@b.c'])
       expect(fileOfLink(not)).toBeNull()
+    // Relative, in the folder the agent works in.
+    expect(fileOfLink('Huri-3D%E9%A2%84%E8%A7%88-v3.html', '/Users/me/p')).toBe('/Users/me/p/Huri-3D预览-v3.html')
+    expect(fileOfLink('./out/../a.png', '/Users/me/p/')).toBe('/Users/me/p/a.png')
+    expect(fileOfLink('../b.md#L3', '/Users/me/p')).toBe('/Users/me/b.md:3')
+    for (const not of ['https://example.com/a', '#anchor', 'mailto:a@b.c', '?q=1'])
+      expect(fileOfLink(not, '/Users/me/p')).toBeNull()
   })
   it('knows a path and leaves its line out', () => {
     expect(isPath('/usr')).toBe(false)

@@ -37,7 +37,8 @@ for (const lang of ['en', 'zh']) {
         .getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/)
         .first()
         .waitFor({ timeout: 20_000 })
-      await page.getByText(zh ? '改动了 1 个文件' : 'Changed 1 file').waitFor()
+      // Folded until pressed: then its files.
+      await page.getByText(zh ? '改动了 1 个文件' : 'Changed 1 file').click()
       await page.getByText('report.html').first().waitFor()
       await shot('turn')
     })

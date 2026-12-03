@@ -15,5 +15,8 @@
   "{}% left": "剩余 {}%",
   "Open Settings › Pair a device in Aries on your computer, then scan its code.": "在电脑上的 Aries 里打开「设置 › 配对设备」，然后扫描它的二维码。",
   "Aries needs the camera to scan the pairing code.": "Aries 需要使用相机来扫描配对码。",
-  "No computer with Aries found here": "这里没有找到运行 Aries 的电脑"
+  "No computer with Aries found here": "这里没有找到运行 Aries 的电脑",
+  "Sending…": "提交中…",
+  "Bugs, ideas and questions go to Aries's developers": "缺陷、建议和问题，直接发给 Aries 的开发者",
+  "Another model, by its ID": "其他模型，填写模型 ID"
 }

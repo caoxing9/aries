@@ -445,7 +445,7 @@ function Details({
   const way = signInWay(p, d, config, family)
   const canLogout = family === 'antigravity' && !!d?.login?.signedIn && !!d.login.method?.startsWith('oauth')
   const hasFavorites = settings.favoriteModels.some((k) => k.startsWith(`${p.id}:`))
-  const installableHere = isThisMac() && on && p.status === 'unavailable' && installable(p.id)
+  const installableHere = on && p.status === 'unavailable' && installable(family)
   return (
     <div className="flex flex-col gap-3 pl-10">
       {gateway && nativeClaude(p.id, config) && (

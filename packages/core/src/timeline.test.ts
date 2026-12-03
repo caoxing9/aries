@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { applyLive, COMPACTED, COMPACTING, type Cursor, itemOf, type Item, joinLive, pageOf, settled } from './timeline'
+import {
+  applyLive,
+  COMPACTED,
+  COMPACTING,
+  type Cursor,
+  cutBefore,
+  itemOf,
+  type Item,
+  joinLive,
+  pageOf,
+  settled,
+} from './timeline'
 
 type Json = Record<string, unknown>
 
@@ -255,5 +266,23 @@ describe('joinLive', () => {
     const placeless = stream(page, [say(undefined, '!')])
     expect(placeless.items[1]).toMatchObject({ text: 'Hello world!' })
     expect(placeless.endCursor).toEqual({ epoch: 'a', seq: 4 })
+  })
+})
+
+describe('cutBefore', () => {
+  const rows: Item[] = [
+    { kind: 'user', text: 'first', messageId: 'm1' },
+    { kind: 'assistant', text: 'done' },
+    { kind: 'user', text: 'close it', messageId: 'm2' },
+    { kind: 'assistant', text: 'closing' },
+  ]
+
+  it('leaves what came before the message', () => {
+    expect(cutBefore(rows, 'm2')).toEqual(rows.slice(0, 2))
+    expect(cutBefore(rows, 'm1')).toEqual([])
+  })
+
+  it('leaves the rows as they are when the message is not among them', () => {
+    expect(cutBefore(rows, 'gone')).toBe(rows)
   })
 })

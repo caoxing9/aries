@@ -444,5 +444,6 @@ export function newer(installed: string, latest: string): boolean {
   return false
 }
 
-/** Aries installs these two itself, on this Mac. */
-export const installable = (provider: string): boolean => provider === 'claude' || provider === 'codex'
+/** The CLIs the service installs itself, on its host, each with its own installer. */
+export const installable = (family: string): boolean =>
+  ['claude', 'codex', 'gemini', 'grok', 'antigravity'].includes(family)

@@ -36,6 +36,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t, tf } from '@/i18n'
 import { type Project, projectOf, providerFamily } from '@aries/core/model'
+import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import { groups } from '@aries/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import {
@@ -48,7 +49,9 @@ import {
   showPage,
   useApp,
 } from '@/store/app'
-import { useLayout } from '@/store/layout'
+import { EXPLORER_FITS, useLayout } from '@/store/layout'
+import { useWindowWidth } from './WorkspaceView'
+import { Timeline } from './timeline/Timeline'
 import { Composer, ComposerHint } from './agent/Composer'
 import { DraftPickers, initialChoice } from './agent/pickers'
 import { AdditionalDirsChip } from './agent/WhereChip'
@@ -117,6 +120,8 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Sent and on its way: the conversation shows at once, its message in it, while the workspace is made.
+  const [sending, setSending] = useState<{ text: string; messageId: string } | null>(null)
 
   useEffect(() => {
     if (projectId) setProject(projectId)
@@ -129,6 +134,8 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   }, [providers, lastChoice, choice.provider])
 
   const chosen = project ? projects[project] : undefined
+  // No project yet: the conversation gets a folder of its own in Documents/Aries, made as it is sent.
+  const fresh = !chosen && list.length === 0
   const isGit = chosen?.kind === 'git'
   const asWorktree = worktree && isGit
   const main = useMainBranch(isGit ? chosen?.rootPath : undefined)
@@ -149,7 +156,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       void runNative(command, undefined, chosen?.rootPath, choice)
       return true
     }
-    if (!chosen) {
+    if (!chosen && !fresh) {
       setError(t('Choose a project first: the conversation runs in its folder'))
       return false
     }
@@ -163,11 +170,28 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     if (!first) return false
     setBusy(true)
     setError(null)
+    setSending({ text: first.prompt, messageId: first.messageId })
+    let target = chosen
+    if (!target) {
+      try {
+        target = (await newFolderProject(client, out.message)) ?? undefined
+      } catch (e) {
+        failed(t('Could not make the folder'))(e)
+      }
+      if (!target) {
+        setBusy(false)
+        setSending(null)
+        return false
+      }
+      const made = target
+      useApp.setState((s) => ({ projects: { ...s.projects, [made.id]: made } }))
+      setProject(made.id)
+    }
     rememberChoice(choice)
     const ok = await createWorkspace({
       ...choice,
       ...first,
-      project: chosen,
+      project: target,
       worktree: asWorktree,
       baseBranch: asWorktree ? from : undefined,
     })
@@ -175,11 +199,19 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     if (ok) {
       setDraft('new', '')
       clearAttachments('new')
+      // What was typed meanwhile goes on in the conversation's own box.
+      const typed = useApp.getState().drafts[STARTING_KEY]
+      const view = useApp.getState().view
+      if (typed?.trim() && view.kind === 'workspace' && view.agentId) setDraft(view.agentId, typed)
+      setDraft(STARTING_KEY, '')
+    } else {
+      // Not made: the page as it was, the message still in the box.
+      setSending(null)
     }
     return ok
   }
 
-  const label = chosen?.name ?? t('Choose a project')
+  const label = chosen?.name ?? (fresh ? t('New folder') : t('Choose a project'))
 
   const projectChip = (
     <DropdownMenu>
@@ -264,6 +296,19 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     </div>
   )
 
+  const pickers = <DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />
+
+  // The model and mode as they were chosen, under the box of the conversation being made (not to be changed now).
+  if (sending) {
+    return (
+      <Starting
+        text={sending.text}
+        messageId={sending.messageId}
+        controls={<div className="pointer-events-none flex items-center">{pickers}</div>}
+      />
+    )
+  }
+
   return (
     <div className="flex h-full flex-col" data-testid="new-workspace">
       <div className="drag flex h-10 shrink-0 items-center pr-4 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
@@ -274,11 +319,21 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
         <h1 className="sr-only">{t('What should we work on?')}</h1>
         <div className="w-full max-w-[360px] overflow-hidden rounded-xl border bg-card" data-testid="start-projects">
           {list.length === 0 ? (
-            <StartRow
-              icon={<FolderPlus />}
-              label={t('Choose folder…')}
-              onClick={() => void chooseFolder().then((p) => p && pick(p.id))}
-            />
+            <>
+              <StartRow
+                icon={<FolderPlus />}
+                label={tf('New folder in {}', NEW_FOLDER_PARENT)}
+                title={t('A folder of its own, named from your first message')}
+                checked
+                onClick={() => {}}
+              />
+              <StartRow
+                icon={<FolderOpen />}
+                label={t('Choose folder…')}
+                muted
+                onClick={() => void chooseFolder().then((p) => p && pick(p.id))}
+              />
+            </>
           ) : (
             <>
               {[...(chosen ? [chosen] : []), ...list.filter((p) => p.id !== chosen?.id).slice(0, 3)].map((p) => (
@@ -310,7 +365,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           busy={busy || !choice.provider}
           autoFocus
           left={where}
-          controls={<DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />}
+          controls={pickers}
         />
         <ChipPreview />
         <McpDialog />
@@ -322,12 +377,68 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
 
 const WORKTREE_KEY = 'aries.newWorkspace.worktree'
 
+/** The draft of the box shown while a new conversation is being made. */
+const STARTING_KEY = 'new:starting'
+
+/**
+ * A new conversation while its workspace is made (a worktree takes some
+ * seconds): laid out as the conversation it becomes, the message sent in
+ * it and the box at the foot, so sending goes straight to it.
+ */
+function Starting({ text, messageId, controls }: { text: string; messageId: string; controls: ReactNode }) {
+  const timeline = useMemo(
+    () => ({
+      items: [{ kind: 'user' as const, text, messageId, at: new Date().toISOString() }],
+      hasOlder: false,
+      loading: false,
+      loadingOlder: false,
+    }),
+    [text, messageId],
+  )
+  // The explorer beside it, as the workspace will have it, so the conversation does not move when it comes.
+  const explorer = useLayout((l) => (l.explorerOpen ? l.rightWidth : 0))
+  const fits = useWindowWidth() >= EXPLORER_FITS
+  const title = text
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l)
+  return (
+    <div className="flex h-full min-w-0" data-testid="new-workspace-starting">
+      <div className="flex h-full min-w-0 flex-1 flex-col">
+        <header className="drag flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
+          <span className="min-w-0 truncate text-[14px] font-medium">{title ?? t('New conversation')}</span>
+        </header>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <Timeline agentId={STARTING_KEY} timeline={timeline} running={false} />
+          <div className="rail-gutter-6 relative mx-auto w-full max-w-(--content-width) pb-4">
+            <Composer
+              ctx={{ key: STARTING_KEY }}
+              placeholder={t('Message the agent…')}
+              onSubmit={() => false}
+              busy
+              autoFocus
+              controls={controls}
+            />
+          </div>
+        </div>
+      </div>
+      {fits && explorer > 0 && (
+        <div className="drag h-full shrink-0 border-l border-border/80 bg-background" style={{ width: explorer }} />
+      )}
+    </div>
+  )
+}
+
 /**
  * The repository's main branch, the one a new worktree starts from unless
  * another is picked (most work begins there, as in Claude's): the branch
- * the remote's HEAD names (`origin/main`), as a local branch when there is
- * one; else `main` or `master`; else the one the folder is on. Unknown
- * until git has answered (the folder's own branch is used meanwhile).
+ * the remote's HEAD names (`origin/main`), not the local `main`, which is
+ * behind by whatever was merged since it was last pulled (the service
+ * fetches the remote one as it makes the worktree); else `main` or
+ * `master`; else the one the folder is on. Unknown until git has answered
+ * (the folder's own branch is used meanwhile). Each is looked up by name:
+ * the full list stops at 200, and a repository with many branches (every
+ * worktree adds one) has `main` and `origin/main` past that.
  */
 function useMainBranch(cwd?: string): string | undefined {
   const status = useReview((s) => (cwd ? s.status[cwd] : undefined))
@@ -336,26 +447,26 @@ function useMainBranch(cwd?: string): string | undefined {
     if (!cwd) return
     refreshStatus(cwd)
     let live = true
-    searchBranches(cwd, '')
-      .then((list) => live && setAll({ cwd, list }))
+    Promise.all(['main', 'master'].map((name) => searchBranches(cwd, name)))
+      .then((lists) => live && setAll({ cwd, list: lists.flat() }))
       .catch(() => {})
     return () => {
       live = false
     }
   }, [cwd])
   const list = all && all.cwd === cwd ? all.list : null
-  if (!cwd || !list) return undefined
+  if (!cwd) return undefined
+  // `origin/HEAD` names a branch that is there: no list needed to trust it.
   const remote = status?.baseRef
-  const local = remote?.replace(/^[^/]+\//, '')
-  if (local && list.includes(local)) return local
-  if (remote && list.includes(remote)) return remote
-  return ['main', 'master'].find((b) => list.includes(b)) ?? status?.branch
+  if (remote) return remote
+  if (!list || !status) return undefined
+  return ['main', 'master'].find((b) => list.includes(b)) ?? status.branch
 }
 
 /**
  * The folder's branches, as Claude's (Branch ›): the one a worktree
  * starts from, the main branch unless another is picked, ticked; the main
- * branch first; searched as typed.
+ * branch first, its local copy next; searched as typed.
  */
 function BranchMenu({
   cwd,
@@ -369,6 +480,9 @@ function BranchMenu({
   onPick: (branch: string) => void
 }) {
   const current = useReview((s) => s.status[cwd]?.branch)
+  const remote = useReview((s) => s.status[cwd]?.baseRef)
+  // `main` beside `origin/main`: the local copy of the remote's main branch.
+  const local = main && main === remote ? main.replace(/^[^/]+\//, '') : undefined
   const [query, setQuery] = useState('')
   const [branches, setBranches] = useState<string[] | null>(null)
   useEffect(() => refreshStatus(cwd), [cwd])
@@ -385,10 +499,13 @@ function BranchMenu({
     }
   }, [cwd, query])
   const shown = base ?? current
-  // The main branch first, then the one the folder is on, then the rest as git lists them.
-  const listed = branches && [...branches].sort((a, b) => rank(a) - rank(b))
+  // The main branch first, its local copy, then the one the folder is on, then the rest as git lists them.
+  // Those three are put in when the search would show them but git's list stopped before them.
+  const q = query.trim()
+  const pinned = [main, local, current].filter((b): b is string => !!b && b.includes(q))
+  const listed = branches && [...new Set([...pinned, ...branches])].sort((a, b) => rank(a) - rank(b))
   function rank(b: string): number {
-    return b === main ? 0 : b === current ? 1 : 2
+    return b === main ? 0 : b === local ? 1 : b === current ? 2 : 3
   }
   const field = useRef<HTMLInputElement>(null)
   return (

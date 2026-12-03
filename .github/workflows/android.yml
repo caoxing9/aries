@@ -1,10 +1,8 @@
-# Packages the Android app, by hand only: Actions → Android → Run workflow.
-# The branch is the one picked there ("Use workflow from"), or the branch,
-# tag or commit named in `ref` (to build one that does not have this file).
-# The APK is the run's artifact.
-#
-# A release does not package Android (CI bundles its JavaScript on every
-# pull request); this builds the APK of the Expo app (mobile/) on demand.
+# Packages the Android app (the Expo app, mobile/). Started by Release once
+# the Mac app is out, on the release's tag, alongside the iPhone build; or by
+# hand: Actions → Android → Run workflow. The branch is the one picked there
+# ("Use workflow from"), or the branch, tag or commit named in `ref` (to
+# build one that does not have this file). The APK is the run's artifact.
 name: Android
 
 on:
@@ -34,7 +32,8 @@ jobs:
   # is the debug key, which differs from machine to machine.
   android:
     name: Package Android
-    runs-on: macos-26
+    # Gradle needs no Mac: Linux, leaving the few Macs to CI and releases.
+    runs-on: ubuntu-latest
     env:
       HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
     steps:
@@ -50,6 +49,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # ~/.gradle (wrapper, dependencies, build cache) from one run to the next.
+      - uses: gradle/actions/setup-gradle@v4
       - run: npm ci -w aries-mobile
       # The Expo app (mobile/): its native project from app.config.ts, built
       # for release. The version code, which has to go up for an APK to

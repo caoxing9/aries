@@ -17,7 +17,7 @@ import {
   type Workspace,
   workspaceOf,
 } from './model'
-import { applyLive, type Cursor, type Item, itemOf, joinLive, pageOf } from './timeline'
+import { applyLive, type Cursor, cutBefore, type Item, itemOf, joinLive, pageOf } from './timeline'
 import { messagePictures } from './conversation'
 
 type Json = Record<string, unknown>
@@ -364,6 +364,11 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   // -------------------------------------------------------------------------
   // Timelines
 
+  /** A rewind to before `messageId` done: the message and what followed it gone from the screen at once. */
+  function cutTimeline(agentId: string, messageId: string): void {
+    patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
+  }
+
   async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
     watched.add(agentId)
     if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
@@ -580,6 +585,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     onServiceEvent,
     onConnected,
     loadTimeline,
+    cutTimeline,
     loadOlder,
     openAgent,
     clearAttention,

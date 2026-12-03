@@ -128,7 +128,10 @@ final class AriesComposerView: ExpoView, UITextViewDelegate {
     textView.pasteImage = { [weak self] image in self?.pasted(image) }
     textView.plainText = { [weak self] range in self?.plain(range) ?? "" }
     addSubview(textView)
-    placeholderLabel.numberOfLines = 0
+    // One line, cut at its end: the field is a line tall while empty, and what stands at the pill's end
+    // (the model, the microphone, send) leaves it little room.
+    placeholderLabel.numberOfLines = 1
+    placeholderLabel.lineBreakMode = .byTruncatingTail
     placeholderLabel.isUserInteractionEnabled = false
     addSubview(placeholderLabel)
   }

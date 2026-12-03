@@ -2255,7 +2255,7 @@ fn session_open_params(
 /// the person, as T3 Code's policy answers it: reading, searching and
 /// thinking always; with full access everything; with accepted edits an
 /// edit whose files are all in the workspace (or its additional directories).
-fn answered(mode: &str, call: &Value, cwd: &str, additional_directories: &[String]) -> bool {
+pub(super) fn answered(mode: &str, call: &Value, cwd: &str, additional_directories: &[String]) -> bool {
     let kind = call["kind"].as_str().unwrap_or_default();
     if matches!(kind, "read" | "search" | "think") {
         return true;

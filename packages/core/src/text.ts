@@ -84,9 +84,29 @@ const decode = (s: string): string => {
   }
 }
 
-/** The file a reply's link points to, when it is a path (`#L12` read as `:12`); a `file://` URL is not. */
-export function fileOfLink(url: string): string | null {
-  let path = decode(url.trim())
+/** `a/./b/../c` as `a/c`. */
+function normalize(path: string): string {
+  const out: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '.') continue
+    if (part === '..' && out.length > 1) out.pop()
+    else if (part !== '..') out.push(part)
+  }
+  return out.join('/')
+}
+
+/**
+ * The file a reply's link points to (`#L12` read as `:12`): a path, a
+ * `file://` URL, or, given the folder the agent works in, a relative one
+ * (`report.html`, `./out/a.png`). Null for a web page, an anchor, another scheme.
+ */
+export function fileOfLink(url: string, base?: string): string | null {
+  let path = url.trim()
+  const file = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(path)
+  if (file) path = file[1]
+  else if (base && path && !/^[a-z][a-z0-9+.-]*:|^[#?/~]/i.test(path))
+    path = normalize(`${base.replace(/\/+$/, '')}/${path}`)
+  path = decode(path)
   const at = path.lastIndexOf('#L')
   if (at >= 0) {
     const n = /^\d+/.exec(path.slice(at + 2))?.[0]
@@ -298,6 +318,19 @@ export function elapsed(secs: number): string {
 export function tookLabel(secs: number, zh = isZh()): string {
   const dur = elapsed(secs)
   return zh ? `用时 ${dur}` : `Took ${dur}`
+}
+
+/** A running turn's thinking line, counting ("工作中 12s"): it becomes "用时 12s" in place when the turn ends. */
+export function workingLabel(secs: number, zh = isZh()): string {
+  const dur = secs < 1 ? '0s' : elapsed(secs)
+  return zh ? `工作中 ${dur}` : `Working ${dur}`
+}
+
+/** Seconds since a turn's message was sent (its `at`), counted from `fallback` when it has none. */
+export function secondsSince(at: string | undefined, fallback: number, now = Date.now()): number {
+  const began = Date.parse(at ?? '')
+  const from = Number.isFinite(began) && began <= now ? began : fallback
+  return Math.max(0, Math.floor((now - from) / 1000))
 }
 
 /** How long a turn has run, as the live line says it ("41s", "2m 41s"). */

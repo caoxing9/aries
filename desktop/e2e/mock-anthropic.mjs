@@ -6,8 +6,9 @@
 // The latest message's words choose other turns: "Delegate a survey" starts
 // a sub-agent (a Task call; its own conversation answers "SUBTASK"
 // prompts), "Run the watcher" runs a command in the background, "List the
-// files slowly" one that takes a few seconds, and "long story" is answered
-// with a long reply.
+// files slowly" one that takes a few seconds, "long story" is answered
+// with a long reply, and "Take your time" half a minute later, nothing
+// said before (a turn stopped meanwhile has only its message).
 import { createServer } from 'node:http'
 
 const log = (...a) => {
@@ -170,6 +171,12 @@ function handle(req, res) {
       input = JSON.stringify({ command: 'sleep 6 && ls -la', description: 'List the files slowly' })
     } else if (/long story/.test(latest)) {
       return sse(res, [['message_start', message(id)], ...textBlock(0, STORY), ...end('end_turn')])
+    } else if (/Take your time/.test(latest)) {
+      setTimeout(() => {
+        if (!res.writableEnded && !res.destroyed)
+          sse(res, [['message_start', message(id)], ...textBlock(0, 'Done.'), ...end('end_turn')])
+      }, 30_000)
+      return
     } else {
       const cwd = /working directory: ([^\n"\\]+)/i.exec(body)?.[1]?.trim()
       if (/Read the readme/i.test(said) && cwd && tools.includes('Read')) {

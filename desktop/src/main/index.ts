@@ -185,9 +185,12 @@ function start(): void {
     registerTimeline()
     setUpMenu()
     createMainWindow()
-    // The Dock icon clicked with no window open: open it again.
+    // The Dock icon clicked with no window open, or with it put away
+    // (closed, on macOS): it again. One still loading shows itself.
     app.on('activate', () => {
-      if (!mainWindow()) createMainWindow()
+      const window = mainWindow()
+      if (!window) createMainWindow()
+      else if (!window.isVisible() && !window.webContents.isLoading()) showMainWindow()
     })
   })
 

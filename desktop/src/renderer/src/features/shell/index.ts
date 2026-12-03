@@ -95,11 +95,8 @@ if (bridge?.onMenu) {
     if (useApp.getState().agents[agentId]) openAgent(agentId)
   })
 
-  // The window, the menus and `prefers-color-scheme` follow the setting.
-  bridge.setAppearance(useSettings.getState().appearance)
-  useSettings.subscribe((settings, before) => {
-    if (settings.appearance !== before.appearance) bridge.setAppearance(settings.appearance)
-  })
+  // The window, the menus and `prefers-color-scheme`: `applyLook` (pages/look) sets them,
+  // so a background of one's own and the Theme setting never pull against each other.
   // The Dock's icon too (the main process shows the one kept before this page loads).
   bridge.setAppIcon?.(useSettings.getState().appIcon)
   useSettings.subscribe((settings, before) => {
@@ -112,6 +109,14 @@ if (bridge?.onMenu) {
   // Notifications when an agent finishes or asks for something, unless it
   // is the one in front of you; the Dock's badge counts those that ask.
   let badge = 0
+  // Someone is here: the window in front, and used in the last five
+  // minutes (as the phone's pushes count it); one left in front while
+  // its person is away still notifies.
+  let usedAt = Date.now()
+  for (const event of ['keydown', 'pointerdown', 'pointermove', 'wheel'] as const) {
+    window.addEventListener(event, () => (usedAt = Date.now()), { capture: true, passive: true })
+  }
+  const here = () => document.hasFocus() && Date.now() - usedAt < 5 * 60_000
   useApp.subscribe((state, before) => {
     if (state.agents === before.agents) return
     const waiting = waitingCount(state.agents)
@@ -130,9 +135,12 @@ if (bridge?.onMenu) {
             ? (settings.notifyApproval ?? settings.notifyOnAttention)
             : settings.notifyOnAttention
       if (!wanted) continue
-      // A finished turn, unless always: only while Aries is not in front. An approval: unless it is on screen.
-      if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && document.hasFocus()) continue
-      if (approval && document.hasFocus() && openAgentId() === alert.agent.id) continue
+      // Unless it is the conversation someone is looking at (a finished
+      // turn: unless always): one finished in another tab, or while no one
+      // is here, says so.
+      const onScreen = here() && openAgentId() === alert.agent.id
+      if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && onScreen) continue
+      if (approval && onScreen) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined
       const name = workspace ? placeName(workspace, state.projects) : undefined
       void bridge.notify({

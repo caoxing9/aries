@@ -7,7 +7,7 @@
 import { create } from 'zustand'
 import { t } from '@/i18n'
 import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
-import { openPanel } from '@/store/layout'
+import { EXPLORER_FITS, openPanel } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
 import { messagePictures } from '@aries/core/conversation'
 import { extOf, fileOf, isPicture, nameOf, type Note } from '@aries/core/text'
@@ -65,6 +65,8 @@ interface TimelineUi {
   artifactsKind: string | null
   pickedArtifact: string | null
   viewing: { list: Artifact[]; at: number } | null
+  /** The file a reply named, shown in the right panel's Preview tab. */
+  preview: Artifact | null
   /** A message's pictures found on this Mac, by `messageId|text`. */
   pictures: Record<string, string[]>
   /** The row asked to be gone to (the rail, the outline). */
@@ -84,6 +86,7 @@ export const useTimelineUi = create<TimelineUi>(() => ({
   artifactsKind: null,
   pickedArtifact: null,
   viewing: null,
+  preview: null,
   pictures: {},
   goTo: null,
 }))
@@ -169,22 +172,13 @@ function previewKind(ext: string): string {
   return 'document'
 }
 
-/**
- * Shows `path` (a file a reply names) here, large, over the window (as the
- * artifacts are): a picture, a page, a PDF, a video, Markdown and text;
- * what it cannot show, it offers to open in its app. A folder opens in the
- * Finder. Nothing to go out of Aries for.
- */
-export function previewPath(path: string): void {
+/** A file a reply names, as an artifact to show. */
+function artifactOfPath(path: string): Artifact {
   const file = expandHome(fileOf(path))
-  if (get().stats[fileOf(path)]?.dir || file.endsWith('/')) {
-    openPath(path)
-    return
-  }
   const name = nameOf(file)
   const ext = extOf(name)
   const at = file.lastIndexOf('/')
-  const artifact: Artifact = {
+  return {
     path: file,
     name,
     folder: at > 0 ? nameOf(file.slice(0, at)) : '',
@@ -193,7 +187,40 @@ export function previewPath(path: string): void {
     size: get().stats[fileOf(path)]?.size ?? 0,
     modified: 0,
   }
-  set({ viewing: { list: [artifact], at: 0 } })
+}
+
+const isFolder = (path: string): boolean => !!get().stats[fileOf(path)]?.dir || fileOf(path).endsWith('/')
+
+/**
+ * Shows `path` (a file a reply names) here, large, over the window (as the
+ * artifacts are): a picture, a page, a PDF, a video, Markdown and text;
+ * what it cannot show, it offers to open in its app. A folder opens in the
+ * Finder. Nothing to go out of Aries for.
+ */
+export function previewPath(path: string): void {
+  if (isFolder(path)) {
+    openPath(path)
+    return
+  }
+  set({ viewing: { list: [artifactOfPath(path)], at: 0 } })
+}
+
+/**
+ * A file a reply names, pressed: shown in the right panel's Preview tab (a
+ * page runs as it would in a browser). A folder opens in the Finder; with
+ * no room for the right panel, the file shows large over the window.
+ */
+export function showPathBeside(path: string): void {
+  if (isFolder(path)) {
+    openPath(path)
+    return
+  }
+  if (window.innerWidth < EXPLORER_FITS) {
+    previewPath(path)
+    return
+  }
+  set({ preview: artifactOfPath(path) })
+  openPanel(PREVIEW_PANEL, 'right')
 }
 
 /** Opens `path` (a file a reply names) in its own app; `reveal`: shows it in the Finder. */
@@ -213,6 +240,7 @@ export function openPath(path: string, reveal = false): void {
 
 export const BROWSER_PANEL = 'browser'
 export const ARTIFACTS_PANEL = 'artifacts'
+export const PREVIEW_PANEL = 'preview'
 
 /** A web link pressed in a reply (`system`: ⌘-pressed, the default browser whatever was chosen). */
 export function openWebLink(url: string, system = false): void {

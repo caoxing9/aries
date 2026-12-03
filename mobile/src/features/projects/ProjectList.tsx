@@ -1,7 +1,8 @@
 // The projects, each a folding group. The Projects tab lists every
-// conversation in them, one row each, under its workspace's name when the
-// project has more than one; a workspace with no conversation yet is a row
-// that starts one. A new conversation picks a workspace to start in: there
+// conversation in them newest first, one row each, its workspace's name
+// under its title when the project has more than one; a workspace with no
+// conversation yet is a row that starts one, a worktree with none not shown
+// (one left behind). A new conversation picks a workspace to start in: there
 // a workspace's row has its branch or folder, how many agents it has and
 // when it was last active. A project with no workspace yet offers a new
 // conversation in its own folder.
@@ -21,6 +22,7 @@ import {
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { useLink } from '@/lib/link'
+import type { usePullToSearch } from '@/lib/pullToSearch'
 import { useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { loadFolded, projectGroups, toggleFolded, useFolded } from './store'
@@ -30,8 +32,8 @@ import { StatusGlyph } from '@/components/StatusGlyph'
 type Item =
   | { kind: 'workspace'; workspace: Workspace }
   | { kind: 'start'; project: Project }
-  | { kind: 'label'; workspace: Workspace }
-  | { kind: 'conversation'; agent: Agent }
+  /** `workspace`: the one it runs in, under its title, when its project has more than one. */
+  | { kind: 'conversation'; agent: Agent; workspace?: Workspace }
 
 const itemKey = (item: Item) => {
   switch (item.kind) {
@@ -39,8 +41,6 @@ const itemKey = (item: Item) => {
       return item.workspace.id
     case 'start':
       return `start:${item.project.id}`
-    case 'label':
-      return `label:${item.workspace.id}`
     case 'conversation':
       return `agent:${item.agent.id}`
   }
@@ -56,6 +56,8 @@ interface Section {
   data: Item[]
 }
 
+const openConversation = (agentId: string) => router.push({ pathname: '/chat/[agentId]', params: { agentId } })
+
 export function ProjectList({
   query,
   header,
@@ -64,6 +66,8 @@ export function ProjectList({
   bottomInset = 128,
   underBar = false,
   conversations = false,
+  onConversation = openConversation,
+  scroll,
 }: {
   query: string
   header?: React.ReactElement
@@ -75,6 +79,10 @@ export function ProjectList({
   underBar?: boolean
   /** Each workspace's conversations as rows of their own (the Projects tab), not one row per workspace. */
   conversations?: boolean
+  /** A conversation's row pressed: opened over the list unless the caller goes there another way. */
+  onConversation?: (agentId: string) => void
+  /** The screen's pull-to-search (`usePullToSearch`), when the list has one. */
+  scroll?: ReturnType<typeof usePullToSearch>
 }) {
   useZh()
   const projects = useApp((s) => s.projects)
@@ -100,23 +108,34 @@ export function ProjectList({
             const q = query.trim().toLowerCase()
             const has = (f: string | undefined) => !!f && f.toLowerCase().includes(q)
             const projectHit = !q || has(project.name) || has(project.rootPath)
-            const several = list.length > 1
+            // Those shown: a worktree with no conversation is one left behind (the phone starts none empty).
+            const shownList = list.filter((w) => w.kind !== 'worktree' || workspaceConversations(agents, w.id).length)
+            const several = shownList.length > 1
             items = []
             count = 0
-            for (const w of list) {
+            const found: { agent: Agent; workspace?: Workspace }[] = []
+            const empty: Item[] = []
+            for (const w of shownList) {
               const workspaceHit = projectHit || has(w.name) || has(w.branch) || has(w.directory)
-              const all = workspaceConversations(agents, w.id).sort(newestFirst)
+              const all = workspaceConversations(agents, w.id)
               const shown = workspaceHit ? all : all.filter((a) => has(conversationTitle(a)))
               count += shown.length
               if (!all.length) {
-                if (workspaceHit) items.push({ kind: 'workspace', workspace: w })
+                // A workspace with no conversation (the project's own folder, its conversations all in
+                // worktrees) is a row only when a search names it: else "0 agents", there for nothing.
+                if (q && workspaceHit) empty.push({ kind: 'workspace', workspace: w })
                 continue
               }
-              if (!shown.length) continue
-              if (several) items.push({ kind: 'label', workspace: w })
-              items.push(...shown.map((agent): Item => ({ kind: 'conversation', agent })))
+              found.push(...shown.map((agent) => ({ agent, workspace: several ? w : undefined })))
             }
-            if (!items.length) return []
+            // The project's conversations newest first, whichever workspace each is in; then those with none found.
+            found.sort((a, b) => newestFirst(a.agent, b.agent))
+            items = [...found.map((f): Item => ({ kind: 'conversation', ...f })), ...empty]
+            if (!items.length) {
+              if (q) return []
+              // Only worktrees left behind: the project starts a conversation, as one with no workspace.
+              items = [{ kind: 'start', project }]
+            }
           }
           return [{ key: project.id, project, count, folded: isFolded, data: isFolded ? [] : items }]
         },
@@ -130,6 +149,7 @@ export function ProjectList({
       keyExtractor={itemKey}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
+      {...scroll}
       stickySectionHeadersEnabled={false}
       contentInsetAdjustmentBehavior={underBar ? 'automatic' : 'never'}
       contentContainerStyle={{ paddingBottom: bottomInset }}
@@ -141,14 +161,16 @@ export function ProjectList({
         const last = index === section.data.length - 1
         if (item.kind === 'start')
           return <StartRow project={item.project} first={first} last={last} onPress={() => onProject(item.project)} />
-        if (item.kind === 'label') return <WorkspaceLabel workspace={item.workspace} first={first} last={last} />
-        if (item.kind === 'conversation') {
-          // The divider under a row goes when the next starts another workspace.
-          const next = section.data[index + 1]
+        if (item.kind === 'conversation')
           return (
-            <ConversationRow agent={item.agent} first={first} last={last} divided={next?.kind === 'conversation'} />
+            <ConversationRow
+              agent={item.agent}
+              workspace={item.workspace}
+              first={first}
+              last={last}
+              onPress={() => onConversation(item.agent.id)}
+            />
           )
-        }
         const w = item.workspace
         return (
           <WorkspaceRow
@@ -265,63 +287,57 @@ function WorkspaceRow({
   )
 }
 
-/** A workspace's name over its conversations, when its project has more than one. */
-function WorkspaceLabel({ workspace: w, first, last }: { workspace: Workspace; first: boolean; last: boolean }) {
-  return (
-    <View
-      className={`${cardRow(first, last)} flex-row items-center gap-1.5 px-4 ${first ? 'pt-3' : 'border-t border-border pt-3'} pb-1`}
-    >
-      <Icon
-        sf={w.branch ? 'arrow.triangle.branch' : 'folder'}
-        md={w.branch ? 'call-split' : 'folder'}
-        size={12}
-        color="faint"
-      />
-      <Text className="flex-1 text-xs font-medium text-muted-foreground" numberOfLines={1}>
-        {w.name || w.branch || w.projectName}
-      </Text>
-    </View>
-  )
-}
-
-/** A conversation: its title and, at the right, what it is doing, else how long ago. */
+/**
+ * A conversation, one row the whole of which opens it (as Claude's list): its title, under it the workspace it
+ * runs in (when its project has more than one) and how long ago; at the right, what it is doing.
+ */
 function ConversationRow({
   agent,
+  workspace: w,
   first,
   last,
-  divided,
+  onPress,
 }: {
   agent: Agent
+  workspace?: Workspace
   first: boolean
   last: boolean
-  divided: boolean
+  onPress: () => void
 }) {
   const status = rowStatus(agent)
   return (
-    <Pressable
-      onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
-      className={`${cardRow(first, last)} pl-4 active:bg-accent`}
-    >
-      <View
-        className={`min-h-[48px] flex-row items-center gap-3 py-2.5 pr-4 ${divided ? 'border-b border-border' : ''}`}
-      >
-        <Text className="flex-1 text-base text-foreground" numberOfLines={2}>
-          {agent.pinned && (
-            <>
-              <Icon sf="pin.fill" md="push-pin" size={11} color="muted-foreground" />{' '}
-            </>
-          )}
-          {conversationTitle(agent)}
-        </Text>
-        <View className="min-w-5 items-end justify-center">
-          {status === 'idle' ? (
+    <Pressable onPress={onPress} className={`${cardRow(first, last)} pl-4 active:bg-accent`}>
+      <View className={`min-h-[56px] flex-row items-center gap-3 py-2.5 pr-4 ${last ? '' : 'border-b border-border'}`}>
+        <View className="flex-1 gap-0.5">
+          <Text className="text-base text-foreground" numberOfLines={2}>
+            {agent.pinned && (
+              <>
+                <Icon sf="pin.fill" md="push-pin" size={11} color="muted-foreground" />{' '}
+              </>
+            )}
+            {conversationTitle(agent)}
+          </Text>
+          <View className="flex-row items-center gap-1">
+            {w && (
+              <>
+                <Icon
+                  sf={w.branch ? 'arrow.triangle.branch' : 'folder'}
+                  md={w.branch ? 'call-split' : 'folder'}
+                  size={11}
+                  color="faint"
+                />
+                <Text className="shrink text-[13px] text-muted-foreground" numberOfLines={1}>
+                  {w.name || w.branch || w.projectName}
+                </Text>
+                <Text className="text-[13px] text-faint">·</Text>
+              </>
+            )}
             <Text className="text-[13px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
               {ago(agent.updatedAt || agent.createdAt)}
             </Text>
-          ) : (
-            <StatusGlyph status={status} />
-          )}
+          </View>
         </View>
+        {status !== 'idle' && <StatusGlyph status={status} />}
       </View>
     </Pressable>
   )

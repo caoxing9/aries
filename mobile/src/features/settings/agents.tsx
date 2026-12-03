@@ -1,7 +1,8 @@
 // Settings › Coding agents, read-only on the phone (the Mac app changes
-// them): each provider the computer has, how it stands and what it is
-// signed in with; pressed, its details: the account, where its CLI is, its
-// models. As the Mac app's `SettingsAgents.tsx` shows them.
+// them) but for installing a CLI the computer lacks: each provider the
+// computer has, how it stands and what it is signed in with; pressed, its
+// details: the account, where its CLI is, its models. As the Mac app's
+// `SettingsAgents.tsx` shows them.
 
 import { useEffect, useMemo, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -198,6 +199,46 @@ function AgentRow({
   )
 }
 
+/** The CLIs the service installs on its host, each with its own installer. */
+const INSTALLABLE = ['claude', 'codex', 'gemini', 'grok', 'antigravity']
+
+/** Installs the provider's CLI on the computer; the provider list follows by itself. */
+function InstallButton({ provider }: { provider: string }) {
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const install = () => {
+    const s = session()
+    if (!s || running) return
+    setRunning(true)
+    setError(null)
+    s.client.request('provider.install.request', { provider }, 16 * 60_000).then(
+      () => setRunning(false),
+      (e: Error) => {
+        setRunning(false)
+        setError(e.message)
+      },
+    )
+  }
+  return (
+    <View className="items-start gap-1.5">
+      <Pressable
+        onPress={install}
+        disabled={running}
+        accessibilityRole="button"
+        className="flex-row items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 active:opacity-80 disabled:opacity-60"
+      >
+        {running ? (
+          <WorkingMark size={12} />
+        ) : (
+          <Icon sf="arrow.down.circle" md="download" size={13} color="primary-foreground" />
+        )}
+        <Text className="text-xs font-medium text-primary-foreground">{running ? t('Installing…') : t('Install')}</Text>
+      </Pressable>
+      {!!error && <Text className="text-xs text-destructive">{tf('Could not install it: {}', error)}</Text>}
+    </View>
+  )
+}
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <View className="flex-row gap-3">
@@ -244,6 +285,9 @@ function Details({
   }
   return (
     <View className="gap-2.5 px-4 pt-1 pb-4 pl-[56px]">
+      {p.enabled && p.status === 'unavailable' && INSTALLABLE.includes(p.family ?? '') && (
+        <InstallButton provider={p.id} />
+      )}
       <Field label={t('Account')}>{account}</Field>
       {!!d?.path && (
         <Field label={t('Executable')}>

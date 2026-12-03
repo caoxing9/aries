@@ -15,6 +15,7 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod diff;
 mod acp;
+pub(crate) mod install;
 pub(crate) mod grok;
 
 use serde_json::{Value, json};
@@ -300,6 +301,12 @@ pub(crate) fn binary(provider: &str) -> Option<PathBuf> {
     } else {
         provider
     };
+    on_host(provider)
+}
+
+/// Where `provider` (a program's name) is on this host: on the service's
+/// `PATH`, or where the CLIs and their tools are usually installed.
+pub(crate) fn on_host(provider: &str) -> Option<PathBuf> {
     let mut paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(provider))
@@ -378,8 +385,17 @@ pub fn family(provider: &str, settings: &Value) -> Option<&'static str> {
 /// The modes an agent of `family` can be in, the first the default.
 pub fn modes(family: &str) -> Value {
     if family == "grok" {
-        return json!([{ "id":"default", "label":"Default Permissions",
-            "description":"Use Grok Build’s permission settings and show its requests in Aries." }]);
+        // Grok Build's own: plan is its session mode, auto and bypass the
+        // auto and always-approve permission modes of its sessions
+        // (`grok::permissions`); edits in the workspace are let through
+        // here (`antigravity::answered`).
+        return json!([
+            {"id":"default","label":"Always Ask","description":"Prompts for approval before edits and commands"},
+            {"id":"acceptEdits","label":"Accept File Edits","description":"Approves edits inside the workspace; asks before the rest"},
+            {"id":"plan","label":"Plan Mode","description":"Plans before it changes anything"},
+            {"id":"auto","label":"Auto mode","description":"Grok Build reviews its own permission requests"},
+            {"id":"bypassPermissions","label":"Bypass","description":"Skip all permission prompts (use with caution)"},
+        ]);
     }
     if family == "antigravity" {
         // As T3 Code runs it: Antigravity asks for each tool in its own
@@ -406,6 +422,8 @@ pub fn modes(family: &str) -> Value {
         json!([
             {"id":"auto","label":"Default Permissions","description":"Edit files and run commands with Codex's own approval settings."},
             {"id":"read-only","label":"Read Only","description":"Read files and answer; edits and commands ask first."},
+            {"id":"plan","label":"Plan Mode","description":"Plans before it changes anything"},
+            {"id":"auto-review","label":"Auto mode","description":"A Codex reviewer approves or denies its requests by their risk"},
             {"id":"full-access","label":"Full Access","description":"Edit files, run commands, and access the network without additional prompts."},
         ])
     } else {
@@ -426,8 +444,9 @@ pub fn modes(family: &str) -> Value {
 /// still gets the first, which asks ([`mode`]).
 pub fn offered_mode(family: &str) -> &'static str {
     // Gemini CLI has no mode that reviews its own prompts, and
-    // Antigravity's is not every account's: they ask.
-    if matches!(family, "gemini" | "antigravity" | "grok") {
+    // Antigravity's is not every account's: they ask. Grok Build's auto
+    // mode reviews its own, as Claude Code's does.
+    if matches!(family, "gemini" | "antigravity") {
         "default"
     } else {
         "auto"
@@ -439,7 +458,7 @@ pub fn offered_mode(family: &str) -> &'static str {
 pub fn read_only_mode(family: &str) -> &'static str {
     match family {
         "codex" => "read-only",
-        "claude" | "antigravity" | "gemini" => "plan",
+        "claude" | "antigravity" | "gemini" | "grok" => "plan",
         _ => "default",
     }
 }
@@ -450,6 +469,7 @@ pub fn mode_rank(family: &str, mode_id: &str) -> u8 {
     match (family, mode_id) {
         ("codex", "read-only") => 0,
         ("codex", "auto") => 2,
+        ("codex", "auto-review") => 3,
         ("codex", "full-access") => 4,
         (_, "plan") => 0,
         (_, "default") => 1,
@@ -487,7 +507,7 @@ pub fn capabilities(family: &str) -> Value {
     let ro = read_only_mode(family);
     json!({
         "readOnlyMode": ro,
-        "enforcesReadOnly": matches!(family, "claude" | "codex" | "antigravity" | "gemini"),
+        "enforcesReadOnly": matches!(family, "claude" | "codex" | "antigravity" | "gemini" | "grok"),
         "canSteer": matches!(family, "claude" | "codex" | "antigravity"),
         "canRewindConversation": matches!(family, "claude" | "codex"),
         "canRewindFiles": family == "claude",
@@ -792,7 +812,7 @@ mod tests {
         for entry in snapshot["entries"].as_array().unwrap() {
             let offered = entry["defaultModeId"].as_str().unwrap();
             // These providers start in their own default mode.
-            let wanted = if matches!(entry["provider"].as_str(), Some("gemini" | "antigravity" | "grok")) {
+            let wanted = if matches!(entry["provider"].as_str(), Some("gemini" | "antigravity")) {
                 "default"
             } else {
                 "auto"

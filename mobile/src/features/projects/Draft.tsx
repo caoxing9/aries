@@ -1,36 +1,66 @@
-// A new conversation's draft: where it
-// runs (the computer and the workspace, each a row that opens its
-// choices), then the composer: the message, the agent and model it runs on
-// (with its thinking level and mode) and Send. Sent, the conversation
-// takes this screen's place.
+// A new conversation's draft: where it runs (the workspace, and the
+// computer when more than one is paired: small chips over the composer,
+// each opening its choices), then the composer: the message, the agent and
+// model it runs on (with its thinking level and mode) and Send. Sent, the
+// message shows at once while the agent starts; then the conversation
+// takes this screen's place (failed, the draft is as it was). In a git
+// project it can start in a new worktree instead, from the remote's main
+// branch unless another is picked. With no
+// project on the computer yet, it runs in a folder of its own, made in
+// Documents/Aries as it is sent.
 
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Keyboard, Pressable, Text, View } from 'react-native'
+import { Keyboard, Pressable, Text, View } from 'react-native'
 import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { type Project, type Provider, providerAvailable, type Workspace } from '@aries/core/model'
-import { defaultsFor, modelLabel, thinkingOptions } from '@aries/core/models'
+import { type Project, type Provider, providerFamily, type Workspace } from '@aries/core/model'
+import { modelLabel, thinkingOptions } from '@aries/core/models'
+import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import type { NewAgentChoice } from '@aries/core/session'
 import { ChipInput } from '@/components/ChipInput'
 import { Icon } from '@/components/Icon'
-import { AttachButton, Chips, useCanSend } from '@/features/chat/Composer'
-import { clearAttachments, firstMessage, NEW_DRAFT, setDraft } from '@/features/chat/store'
+import { WorkingMark } from '@/components/WorkingMark'
+import {
+  AttachButton,
+  Chips,
+  ComposerBar,
+  FIELD,
+  ModelChip,
+  restingBottom,
+  SendButton,
+  useCanSend,
+} from '@/features/chat/Composer'
+import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
+import { RecentPhoto } from '@/features/chat/RecentPhoto'
 import { session, useApp } from '@/lib/app'
 import { switchHost, useHosts } from '@/lib/hosts'
-import { t, useZh } from '@/lib/i18n'
-import { createInProject, initialChoice, loadLastChoice, rememberChoice, useLastChoice } from './store'
+import { t, tf, useZh } from '@/lib/i18n'
+import { notify } from '@/lib/notice'
+import {
+  branchesOf,
+  createInProject,
+  initialChoice,
+  loadLastChoice,
+  rememberChoice,
+  rememberPlace,
+  useDraftChoice,
+  useLastChoice,
+} from './store'
 
 export function Draft({
   workspace,
   project,
+  fresh,
   onChangePlace,
   onPickWorkspace,
 }: {
   workspace?: Workspace
   project?: Project
+  /** No project yet: a new folder in Documents/Aries, named from the message. */
+  fresh?: boolean
   /** The whole list of workspaces, to choose another. */
   onChangePlace: () => void
   /** One of the recent workspaces, picked from the row's menu. */
@@ -45,22 +75,68 @@ export function Draft({
   const providers = useApp((s) => s.providers)
   const conn = useApp((s) => s.conn)
   const last = useLastChoice((s) => s.choice)
-  const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, last))
+  const choice = useDraftChoice((s) => s.choice)
+  const touched = useDraftChoice((s) => s.touched)
   const [busy, setBusy] = useState(false)
+  // What was sent, shown while the agent starts.
+  const [pending, setPending] = useState<string | null>(null)
+  const many = useHosts((s) => s.hosts.length > 1)
   useEffect(loadLastChoice, [])
-  // The agents come after the screen (or the last choice is read late): chosen then.
-  const [touched, setTouched] = useState(false)
+  // Each draft starts from the last choice, picked again by hand on the sheet.
   useEffect(() => {
-    if (!touched && providers.length) setChoice(initialChoice(providers, last))
+    useDraftChoice.setState({ choice: initialChoice(providers, last), touched: false })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the draft opens
+  }, [])
+  // The agents come after the screen (or the last choice is read late): chosen then.
+  useEffect(() => {
+    if (!touched && providers.length) useDraftChoice.setState({ choice: initialChoice(providers, last) })
   }, [providers, last, touched])
-  const choose = (next: NewAgentChoice) => {
-    setTouched(true)
-    setChoice(next)
-  }
 
-  const placeName = workspace ? workspace.name || workspace.branch || workspace.projectName : (project?.name ?? '')
-  const projectName = workspace ? workspace.projectName : (project?.rootPath ?? '')
-  const canSend = hasContent && !!choice.provider && !busy && (!!workspace || !!project) && conn.status === 'open'
+  // A new worktree of the workspace's project (or the project's), from `base`, else the remote's main branch.
+  const repo = useApp((s) => (workspace ? s.projects[workspace.projectId] : project))
+  const isGit = repo?.kind === 'git'
+  const [worktree, setWorktree] = useState(false)
+  const [base, setBase] = useState<string | undefined>()
+  const [branches, setBranches] = useState<{ cwd: string; list: string[]; main?: string } | null>(null)
+  const repoRoot = worktree && isGit ? repo.rootPath : undefined
+  useEffect(() => {
+    if (!repoRoot) return
+    let live = true
+    branchesOf(repoRoot)
+      .then((found) => live && setBranches({ cwd: repoRoot, ...found }))
+      .catch(() => live && setBranches({ cwd: repoRoot, list: [] }))
+    return () => {
+      live = false
+    }
+  }, [repoRoot])
+  // Another project: its own branches, its own main one.
+  useEffect(() => {
+    setBase(undefined)
+  }, [repo?.id])
+  const known = branches && branches.cwd === repoRoot ? branches : null
+  const asWorktree = worktree && isGit
+  const from = base ?? known?.main
+
+  const placeName = asWorktree
+    ? t('New worktree')
+    : workspace
+      ? workspace.name || workspace.branch || workspace.projectName
+      : project
+        ? project.name
+        : fresh
+          ? tf('New folder in {}', NEW_FOLDER_PARENT)
+          : ''
+  const projectName = asWorktree
+    ? repo.name
+    : workspace
+      ? workspace.projectName
+      : project
+        ? project.rootPath
+        : fresh
+          ? t('A folder of its own, named from your first message')
+          : ''
+  const canSend =
+    hasContent && !!choice.provider && !busy && (!!workspace || !!project || !!fresh) && conn.status === 'open'
 
   const send = async () => {
     if (!canSend) return
@@ -71,14 +147,24 @@ export function Draft({
       setBusy(false)
       return
     }
+    setPending(useChat.getState().drafts[NEW_DRAFT]?.trim() || first.prompt)
+    Keyboard.dismiss()
     const input = { ...choice, ...first }
-    const id = workspace
-      ? await session()?.createAgent(workspace.id, input)
-      : project
-        ? await createInProject(project, input)
-        : null
+    const id = asWorktree
+      ? await createInProject(repo, input, { base: from })
+      : workspace
+        ? await session()?.createAgent(workspace.id, input)
+        : project
+          ? await createInProject(project, input)
+          : fresh
+            ? await inNewFolder(input)
+            : null
     setBusy(false)
-    if (!id) return
+    if (!id) {
+      setPending(null)
+      return
+    }
+    rememberPlace(session()?.store.getState().agents[id]?.workspaceId)
     setDraft(NEW_DRAFT, '', 0)
     clearAttachments(NEW_DRAFT)
     clearAttachments(contextKey)
@@ -87,68 +173,105 @@ export function Draft({
 
   return (
     <View className="flex-1 bg-background">
-      <Pressable className="flex-1 items-center justify-center px-8" onPress={Keyboard.dismiss} accessible={false}>
-        <Hero>
-          <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
-            {workspace?.branch ? (
-              <Icon sf="arrow.triangle.branch" md="call-split" size={26} color="primary" />
-            ) : (
-              <Icon sf="folder" md="folder" size={26} color="primary" />
-            )}
-          </View>
-          <Text className="text-center text-xl font-semibold text-foreground" numberOfLines={2}>
-            {placeName}
-          </Text>
-          {!!projectName && projectName !== placeName && (
-            <Text className="text-center text-sm text-muted-foreground" numberOfLines={1}>
-              {projectName}
-            </Text>
-          )}
-        </Hero>
-      </Pressable>
-      <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
-        <View className="gap-2 px-3" style={{ paddingBottom: insets.bottom + 8 }}>
-          <ComputerRow />
-          <WorkspaceRow
-            current={workspace?.id}
-            icon={workspace?.branch ? 'branch' : 'folder'}
-            value={placeName}
-            onPick={onPickWorkspace}
-            onMore={onChangePlace}
-          />
-          <View className="gap-2 rounded-3xl border border-border bg-card px-3 pt-2 pb-2">
-            <Chips chatKey={contextKey} />
-            <ChipInput
-              chatKey={NEW_DRAFT}
-              placeholder={t('What should the agent do?')}
-              minHeight={64}
-              maxHeight={192}
-              insetX={4}
-              autoFocus
-            />
-            <View className="flex-row items-center gap-2">
-              <AttachButton chatKey={NEW_DRAFT} />
-              <ModelChip providers={providers} choice={choice} onChange={choose} loading={!providers.length} />
-              <View className="flex-1" />
-              <Pressable
-                onPress={send}
-                disabled={!canSend}
-                accessibilityRole="button"
-                accessibilityLabel={t('Send')}
-                className={`size-8 items-center justify-center rounded-full bg-primary ${canSend || busy ? '' : 'opacity-40'}`}
-              >
-                {busy ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />
-                )}
-              </Pressable>
+      {pending !== null ? (
+        <Sent text={pending} />
+      ) : (
+        <Pressable className="flex-1 items-center justify-center px-8" onPress={Keyboard.dismiss} accessible={false}>
+          <Hero>
+            <View className="size-14 items-center justify-center rounded-2xl bg-primary/15">
+              {asWorktree || workspace?.branch ? (
+                <Icon sf="arrow.triangle.branch" md="call-split" size={26} color="primary" />
+              ) : (
+                <Icon sf="folder" md="folder" size={26} color="primary" />
+              )}
             </View>
+            <Text className="text-center text-xl font-semibold text-foreground" numberOfLines={2}>
+              {placeName}
+            </Text>
+            {!!projectName && projectName !== placeName && (
+              <Text className="text-center text-sm text-muted-foreground" numberOfLines={1}>
+                {projectName}
+              </Text>
+            )}
+          </Hero>
+        </Pressable>
+      )}
+      <KeyboardStickyView offset={{ closed: 0, opened: restingBottom(insets.bottom) - 8 }}>
+        <View
+          className={`gap-2 ${pending !== null ? 'hidden' : ''}`}
+          style={{ paddingBottom: restingBottom(insets.bottom) }}
+        >
+          {/* The pill's edges, 16 in from the screen's: the chips over it line up with them. */}
+          <View className="gap-2 px-4">
+            <View className="flex-row flex-wrap gap-2">
+              <WorkspaceChip
+                current={asWorktree ? undefined : workspace?.id}
+                icon={!asWorktree && workspace?.branch ? 'branch' : 'folder'}
+                // A new worktree: the project's name here, where it branches from beside it.
+                value={asWorktree ? repo.name : placeName}
+                onPick={(id) => {
+                  setWorktree(false)
+                  onPickWorkspace(id)
+                }}
+                onMore={() => {
+                  setWorktree(false)
+                  onChangePlace()
+                }}
+                worktree={isGit ? { on: asWorktree, project: repo.name, onPick: () => setWorktree(true) } : undefined}
+              />
+              {asWorktree && <BranchChip from={from} branches={known?.list} onPick={setBase} />}
+              {many && <ComputerChip />}
+            </View>
+            <Chips chatKey={contextKey} />
           </View>
+          <RecentPhoto chatKey={NEW_DRAFT}>
+            <ComposerBar
+              attach={<AttachButton chatKey={NEW_DRAFT} />}
+              field={
+                <ChipInput
+                  chatKey={NEW_DRAFT}
+                  placeholder={t('What should the agent do?')}
+                  minHeight={FIELD}
+                  maxHeight={192}
+                  insetX={8}
+                  insetY={(FIELD - 22) / 2}
+                  autoFocus
+                />
+              }
+              trailing={
+                <>
+                  <ModelChip
+                    family={providerFamily(choice.provider, providers)}
+                    label={modelChip(providers, choice)}
+                    onPress={() => {
+                      Keyboard.dismiss()
+                      router.push('/new-options')
+                    }}
+                  />
+                  <SendButton onPress={send} enabled={canSend} busy={busy} />
+                </>
+              }
+            />
+          </RecentPhoto>
         </View>
       </KeyboardStickyView>
     </View>
   )
+}
+
+/** A conversation in a new folder in Documents/Aries, added as a project first; the agent's id, or null. */
+async function inNewFolder(input: Parameters<typeof createInProject>[1]): Promise<string | null> {
+  const s = session()
+  if (!s) return null
+  try {
+    const project = await newFolderProject(s.client, input.prompt)
+    if (!project) return null
+    s.store.setState((st) => ({ projects: { ...st.projects, [project.id]: project } }))
+    return await createInProject(project, input)
+  } catch (error) {
+    notify(`Could not make the folder: ${(error as Error).message}`, 'error')
+    return null
+  }
 }
 
 /** Where it runs, large in the middle: it fades as the keyboard comes up and the composer rises over it. */
@@ -165,61 +288,64 @@ function Hero({ children }: { children: React.ReactNode }) {
   )
 }
 
-/** A row that says a choice and opens its options: an icon, the value, and the up-down chevrons iOS gives such rows. */
-function PickerRow({
-  icon,
-  value,
-  label,
-  onPress,
-}: {
-  icon: 'computer' | 'folder' | 'branch'
-  value: string
-  label: string
-  onPress?: () => void
-}) {
-  const glyph =
-    icon === 'computer' ? (
-      <Icon sf="desktopcomputer" md="computer" size={17} color="muted-foreground" />
-    ) : icon === 'branch' ? (
-      <Icon sf="arrow.triangle.branch" md="call-split" size={17} color="muted-foreground" />
-    ) : (
-      <Icon sf="folder" md="folder" size={17} color="muted-foreground" />
-    )
-  const body = (
-    <View className="h-[52px] flex-row items-center gap-3 rounded-2xl bg-secondary px-4">
-      {glyph}
-      <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
-        {value}
-      </Text>
-      <Icon sf="chevron.up.chevron.down" md="unfold-more" size={15} color="faint" />
-    </View>
-  )
-  if (!onPress) return body
+/** A small chip that says a choice and opens its options: an icon, the value, a chevron. */
+function PlaceChip({ icon, value, label }: { icon: 'computer' | 'folder' | 'branch'; value: string; label: string }) {
   return (
-    <Pressable
-      onPress={onPress}
+    <View
+      className="h-8 max-w-[260px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3"
       accessibilityRole="button"
       accessibilityLabel={`${label}: ${value}`}
-      className="active:opacity-70"
     >
-      {body}
-    </Pressable>
+      {icon === 'computer' ? (
+        <Icon sf="desktopcomputer" md="computer" size={13} color="muted-foreground" />
+      ) : icon === 'branch' ? (
+        <Icon sf="arrow.triangle.branch" md="call-split" size={13} color="muted-foreground" />
+      ) : (
+        <Icon sf="folder" md="folder" size={13} color="muted-foreground" />
+      )}
+      <Text className="shrink text-sm font-medium text-foreground" numberOfLines={1}>
+        {value}
+      </Text>
+      <Icon sf="chevron.down" md="expand-more" size={11} color="muted-foreground" weight="semibold" />
+    </View>
   )
 }
 
-/** The workspace it starts in: the recent ones in the row's menu, then all of them (the list). */
-function WorkspaceRow({
+/** What was sent, where the conversation will be, while its agent starts. */
+function Sent({ text }: { text: string }) {
+  return (
+    <View className="flex-1 justify-end gap-3 px-4 pb-6">
+      <View className="max-w-[85%] self-end rounded-[18px] bg-bubble px-3.5 py-2.5">
+        <Text className="text-base leading-[22px] text-foreground" numberOfLines={12}>
+          {text}
+        </Text>
+      </View>
+      <View className="flex-row items-center gap-2">
+        <WorkingMark size={16} />
+        <Text className="text-sm text-muted-foreground">{t('Starting…')}</Text>
+      </View>
+    </View>
+  )
+}
+
+/**
+ * The workspace it starts in: the recent ones in the row's menu, a new
+ * worktree of this project (a git one), then all of them (the list).
+ */
+function WorkspaceChip({
   current,
   icon,
   value,
   onPick,
   onMore,
+  worktree,
 }: {
   current?: string
   icon: 'folder' | 'branch'
   value: string
   onPick: (id: string) => void
   onMore: () => void
+  worktree?: { on: boolean; project: string; onPick: () => void }
 }) {
   const workspaces = useApp((s) => s.workspaces)
   const recent = useMemo(
@@ -237,22 +363,79 @@ function WorkspaceRow({
       image: w.branch ? 'arrow.triangle.branch' : 'folder',
       state: (w.id === current ? 'on' : 'off') as 'on' | 'off',
     })),
-    { id: '__more', title: t('All workspaces…'), image: 'list.bullet' },
+    ...(worktree
+      ? [
+          {
+            id: '__worktree',
+            title: t('New worktree'),
+            subtitle: worktree.project,
+            image: 'plus.square.on.square',
+            state: (worktree.on ? 'on' : 'off') as 'on' | 'off',
+          },
+        ]
+      : []),
+    // None yet (a first conversation, in a new folder): a folder of the computer's instead.
+    recent.length
+      ? { id: '__more', title: t('All workspaces…'), image: 'list.bullet' }
+      : { id: '__more', title: t('Choose folder…'), image: 'folder.badge.plus' },
   ]
   return (
     <MenuView
       title={t('Workspace')}
       preferredMenuElementOrder="fixed"
       actions={actions}
-      onPressAction={({ nativeEvent }) => (nativeEvent.event === '__more' ? onMore() : onPick(nativeEvent.event))}
+      onPressAction={({ nativeEvent }) =>
+        nativeEvent.event === '__more'
+          ? onMore()
+          : nativeEvent.event === '__worktree'
+            ? worktree?.onPick()
+            : onPick(nativeEvent.event)
+      }
     >
-      <PickerRow icon={icon} value={value} label={t('Workspace')} />
+      <PlaceChip icon={icon} value={value} label={t('Workspace')} />
     </MenuView>
   )
 }
 
-/** The computer it runs on; another paired one chosen, the session moves there. */
-function ComputerRow() {
+/** How many branches the menu lists: the main one and those near it come first, so the rest can wait. */
+const BRANCHES_SHOWN = 40
+
+/** The branch a new worktree starts from: the remote's main one unless another is picked from its menu. */
+function BranchChip({
+  from,
+  branches,
+  onPick,
+}: {
+  from?: string
+  branches?: string[]
+  onPick: (branch: string) => void
+}) {
+  const actions: MenuAction[] = !branches
+    ? [{ id: '__loading', title: t('Loading…'), attributes: { disabled: true } }]
+    : branches.length
+      ? branches.slice(0, BRANCHES_SHOWN).map((b) => ({
+          id: b,
+          title: b,
+          image: 'arrow.triangle.branch',
+          state: b === from ? 'on' : 'off',
+        }))
+      : [{ id: '__none', title: t('No branches found'), attributes: { disabled: true } }]
+  return (
+    <MenuView
+      title={t('Branch')}
+      preferredMenuElementOrder="fixed"
+      actions={actions}
+      onPressAction={({ nativeEvent }) => {
+        if (!nativeEvent.event.startsWith('__')) onPick(nativeEvent.event)
+      }}
+    >
+      <PlaceChip icon="branch" value={from ? tf('Worktree from {}', from) : t('Loading…')} label={t('Branch')} />
+    </MenuView>
+  )
+}
+
+/** The computer it runs on, when more than one is paired; another chosen, the session moves there. */
+function ComputerChip() {
   const hosts = useHosts((s) => s.hosts)
   const current = useHosts((s) => s.current)
   const name = hosts.find((h) => h.id === current)?.name ?? ''
@@ -271,113 +454,15 @@ function ComputerRow() {
         if (nativeEvent.event !== current) switchHost(nativeEvent.event)
       }}
     >
-      <PickerRow icon="computer" value={name} label={t('Computer')} />
+      <PlaceChip icon="computer" value={name} label={t('Computer')} />
     </MenuView>
   )
 }
 
-/** The agent and model, the thinking level and the mode: one chip, a menu of each. */
-function ModelChip({
-  providers,
-  choice,
-  onChange,
-  loading,
-}: {
-  providers: Provider[]
-  choice: NewAgentChoice
-  onChange: (c: NewAgentChoice) => void
-  loading: boolean
-}) {
-  const usable = useMemo(() => providers.filter(providerAvailable), [providers])
+/** The agent's model and thinking level, read out by the model chip. */
+function modelChip(providers: Provider[], choice: NewAgentChoice): string {
   const provider = providers.find((p) => p.id === choice.provider)
-  const levels = thinkingOptions(provider, choice.model)
-  const level = levels.find((l) => l.id === choice.thinkingId)
-  const modes = provider?.modes ?? []
-
-  const { actions, handlers } = useMemo(() => {
-    const handlers = new Map<string, () => void>()
-    let n = 0
-    const act = (title: string, run: () => void, extra: Partial<MenuAction> = {}): MenuAction => {
-      const id = `a${n++}`
-      handlers.set(id, run)
-      return { id, title, ...extra }
-    }
-    const withModel = (p: Provider, modelId: string | undefined): NewAgentChoice => {
-      const base = p.id === choice.provider ? choice : defaultsFor(p)
-      const m = p.models.find((x) => x.id === modelId)
-      return {
-        ...base,
-        provider: p.id,
-        model: modelId,
-        thinkingId: m ? (m.defaultThinking ?? m.thinking[0]?.id) : base.thinkingId,
-      }
-    }
-    const agents: MenuAction[] = usable.map((p) =>
-      p.models.length
-        ? {
-            title: p.label,
-            subtitle: p.id === choice.provider ? modelLabel(p, choice.model) : undefined,
-            state: p.id === choice.provider ? 'on' : 'off',
-            subactions: p.models.map((m) =>
-              act(m.label, () => onChange(withModel(p, m.id)), {
-                subtitle: m.description || undefined,
-                state: p.id === choice.provider && m.id === choice.model ? 'on' : 'off',
-              }),
-            ),
-          }
-        : act(p.label, () => onChange(defaultsFor(p)), { state: p.id === choice.provider ? 'on' : 'off' }),
-    )
-    const actions: MenuAction[] = [{ id: 'agents', title: '', displayInline: true, subactions: agents }]
-    if (levels.length > 1) {
-      actions.push({
-        title: t('Thinking'),
-        subtitle: level?.label,
-        image: 'brain',
-        subactions: levels.map((l) =>
-          act(l.label, () => onChange({ ...choice, thinkingId: l.id }), {
-            state: l.id === choice.thinkingId ? 'on' : 'off',
-          }),
-        ),
-      })
-    }
-    if (modes.length > 1) {
-      actions.push({
-        title: t('Mode'),
-        subtitle: modes.find((m) => m.id === choice.modeId)?.label,
-        image: 'lock.shield',
-        subactions: modes.map((m) =>
-          act(m.label, () => onChange({ ...choice, modeId: m.id }), {
-            subtitle: m.description || undefined,
-            state: m.id === choice.modeId ? 'on' : 'off',
-          }),
-        ),
-      })
-    }
-    return { actions, handlers }
-  }, [usable, choice, levels, level, modes, onChange])
-
-  const label = loading ? t('Loading…') : provider ? modelLabel(provider, choice.model) : t('Unavailable')
-  return (
-    <MenuView
-      title={t('Model')}
-      actions={actions}
-      onPressAction={({ nativeEvent }) => handlers.get(nativeEvent.event)?.()}
-    >
-      <View
-        className="h-8 max-w-[240px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3"
-        accessibilityRole="button"
-        accessibilityLabel={t('Model')}
-      >
-        <Text className="shrink text-sm font-medium text-foreground" numberOfLines={1}>
-          {label}
-        </Text>
-        {!!level && levels.length > 1 && (
-          <Text className="text-sm text-muted-foreground" numberOfLines={1}>
-            {level.label}
-          </Text>
-        )}
-        <Icon sf="chevron.down" md="expand-more" size={11} color="muted-foreground" weight="semibold" />
-      </View>
-    </MenuView>
-  )
+  if (!provider) return ''
+  const level = thinkingOptions(provider, choice.model).find((l) => l.id === choice.thinkingId)?.label
+  return [modelLabel(provider, choice.model), level].filter(Boolean).join(' · ')
 }

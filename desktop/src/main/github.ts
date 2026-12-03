@@ -264,6 +264,10 @@ export async function runGithub(op: GithubOp): Promise<Json> {
         repo,
         '--state',
         state,
+        // Asked of GitHub, not picked from the list: one's own may be older than the newest `limit`.
+        ...(op.mine === true ? ['--author', '@me'] : []),
+        // Merged ones are closed too, to `gh`: they would fill the list.
+        ...(state === 'closed' ? ['--search', '-is:merged'] : []),
         '--limit',
         limit,
         '--json',
@@ -289,7 +293,8 @@ export async function runGithub(op: GithubOp): Promise<Json> {
         ]
       })
       items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      return { items, local: { [repo]: op.root } }
+      // `mine` again: how a phone knows this computer's Aries asked for them alone.
+      return { items, local: { [repo]: op.root }, ...(op.mine === true ? { mine: true } : {}) }
     }
     case 'view':
       return view(op.repo, op.number)

@@ -1,11 +1,9 @@
 // The message box at a conversation's foot: what is typed with what it
 // carries (pictures, files, `@` paths) as chips in the text, as the Mac's
 // composer has them; `/` commands and `@` paths as they are typed, the agent's model,
-// how a message goes while the agent works, and send / stop. Over it, the
-// messages queued for the turn's end.
+// and send / stop. Over it, the messages queued for the turn's end.
 
 import { MenuView } from '@react-native-menu/menu'
-import * as Clipboard from 'expo-clipboard'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
 import * as Haptics from 'expo-haptics'
@@ -14,22 +12,21 @@ import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
-import Svg, { Circle } from 'react-native-svg'
 import { applyPick, filterCommands, relativeTo, triggerAt } from '@aries/core/conversation'
 import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { hidden, hint, native, type Native } from '@aries/core/slash'
 import { ChipInput } from '@/components/ChipInput'
+import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
+import { ProviderMark } from '@/components/ProviderMark'
 import { session, useApp } from '@/lib/app'
-import { isZh, t, tf } from '@/lib/i18n'
+import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { useColors } from '@/lib/theme'
 import {
   addFile,
   addImage,
   editQueued,
-  insertText,
   loadCommands,
   messageOf,
   OBJECT,
@@ -37,13 +34,13 @@ import {
   removeAttachment,
   removeFromQueue,
   sendFromComposer,
-  type SendBehavior,
   setDraft,
   setSendNextAs,
   steerNow,
   suggestFiles,
   useChat,
 } from './store'
+import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 
 const NO_LIST: never[] = []
 
@@ -59,7 +56,7 @@ async function pickImages(key: string, camera: boolean): Promise<void> {
   if (camera) {
     const permission = await ImagePicker.requestCameraPermissionsAsync()
     if (!permission.granted) return
-  }
+  } else await askForRecentPhotos()
   const result = camera
     ? await ImagePicker.launchCameraAsync(options)
     : await ImagePicker.launchImageLibraryAsync(options)
@@ -88,20 +85,6 @@ async function pickFiles(key: string): Promise<void> {
       notify(tf('Could not upload “{}”: {}', asset.name, (error as Error).message), 'error')
     }
   }
-}
-
-/** A picture on the clipboard as an attachment, else its text where the caret is. */
-async function paste(key: string): Promise<void> {
-  if (await Clipboard.hasImageAsync()) {
-    const image = await Clipboard.getImageAsync({ format: 'png' })
-    if (image?.data) {
-      const data = image.data.replace(/^data:[^,]*,/, '')
-      addImage(key, { name: 'image.png', mime: 'image/png', data, uri: image.data })
-      return
-    }
-  }
-  const text = await Clipboard.getStringAsync()
-  if (text) insertText(key, text)
 }
 
 /** Whether draft `key` has anything to send: words, a chip, or a fork's conversation. */
@@ -198,13 +181,12 @@ function Queue({ agent }: { agent: Agent }) {
   )
 }
 
-/** "+": a picture from the library or the camera, files, or what is on the clipboard, into composer `chatKey` (the system's menu, from the button). */
+/** The pill's +: a picture from the library or the camera, or files, into composer `chatKey` (the system's menu). */
 export function AttachButton({ chatKey }: { chatKey: string }) {
   const run: Record<string, () => void> = {
     library: () => void pickImages(chatKey, false),
     camera: () => void pickImages(chatKey, true),
     files: () => void pickFiles(chatKey),
-    paste: () => void paste(chatKey),
   }
   return (
     <MenuView
@@ -213,7 +195,6 @@ export function AttachButton({ chatKey }: { chatKey: string }) {
         { id: 'library', title: t('Photo Library'), image: 'photo.on.rectangle' },
         { id: 'camera', title: t('Take Photo'), image: 'camera' },
         { id: 'files', title: t('Choose Files'), image: 'folder' },
-        { id: 'paste', title: t('Paste'), image: 'doc.on.clipboard' },
       ]}
       onPressAction={({ nativeEvent }) => run[nativeEvent.event]?.()}
       onOpenMenu={() => void Haptics.selectionAsync()}
@@ -221,25 +202,35 @@ export function AttachButton({ chatKey }: { chatKey: string }) {
       <View
         accessibilityRole="button"
         accessibilityLabel={t('Attach')}
-        className="size-8 items-center justify-center rounded-full"
+        className="size-10 items-center justify-center rounded-full"
       >
-        <Icon sf="plus" md="add" size={18} color="muted-foreground" />
+        <Icon sf="plus" md="add" size={24} color="foreground" />
       </View>
     </MenuView>
   )
 }
 
-const BEHAVIOR_ICONS: Record<SendBehavior, string> = {
-  steer: 'arrow.turn.down.right',
-  interrupt: 'stop.circle',
-  queue: 'clock',
+/**
+ * The agent's model in the pill: its mark and a chevron, opening the sheet of
+ * model, thinking level and mode. `label` (what is chosen) is read out.
+ */
+export function ModelChip({ family, label, onPress }: { family: string; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={() => {
+        void Haptics.selectionAsync()
+        onPress()
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={label ? `${t('Model')}: ${label}` : t('Model')}
+      hitSlop={4}
+      className="h-9 flex-row items-center gap-1 rounded-full pr-1 pl-1.5 active:bg-accent"
+    >
+      <ProviderMark family={family} size={20} />
+      <Icon sf="chevron.down" md="expand-more" size={12} color="muted-foreground" weight="semibold" />
+    </Pressable>
+  )
 }
-
-const BEHAVIORS: [SendBehavior, string, string][] = [
-  ['steer', 'Steer', 'Into this turn, now'],
-  ['interrupt', 'Interrupt', 'Stop this turn and send'],
-  ['queue', 'Queue', 'After this turn ends'],
-]
 
 async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, providers: readonly Provider[]): Promise<void> {
   switch (cmd.kind) {
@@ -248,7 +239,8 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
       router.push({ pathname: '/agent-options', params: { agentId: agent.id } })
       return
     case 'clear':
-      if (agent.workspaceId) router.push({ pathname: '/new', params: { workspaceId: agent.workspaceId } })
+      // In this conversation's place, as the bar's New conversation.
+      if (agent.workspaceId) router.replace({ pathname: '/new', params: { workspaceId: agent.workspaceId } })
       return
     case 'resume':
       router.navigate('/(tabs)/(chats)')
@@ -294,55 +286,72 @@ async function runNativeOnPhone(cmd: Native, agent: Agent, cwd: string, provider
   }
 }
 
-function shortTokens(n: number): string {
-  if (isZh() && n >= 10_000) {
-    const w = n / 10_000
-    return `${(w >= 100 ? w.toFixed(0) : w.toFixed(1)).replace(/\.0$/, '')}万`
-  }
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K`
-  return String(n)
+/** The pill's height on one line. */
+export const FIELD = 52
+
+/**
+ * A composer's row: one glass pill, the + at its start, the field, then what
+ * goes at its end (the model, the microphone, send / stop), the ends kept at
+ * the last line as the field grows. 16 from each side of the screen.
+ */
+export function ComposerBar({
+  attach,
+  field,
+  trailing,
+}: {
+  attach: React.ReactNode
+  field: React.ReactNode
+  trailing: React.ReactNode
+}) {
+  return (
+    <View className="mx-4">
+      <Glass interactive style={{ minHeight: FIELD, borderRadius: FIELD / 2 }}>
+        <View className="flex-row items-end">
+          <View className="items-center justify-center pl-1.5" style={{ height: FIELD }}>
+            {attach}
+          </View>
+          <View className="flex-1">{field}</View>
+          <View className="flex-row items-center gap-0.5 pr-2" style={{ height: FIELD }}>
+            {trailing}
+          </View>
+        </View>
+      </Glass>
+    </View>
+  )
 }
 
-function ContextMeter({ agent }: { agent: Agent }) {
-  const colors = useColors()
-  if (!agent.contextUsed || !agent.contextMax) return null
-  const pct = Math.min(100, Math.max(0, (agent.contextUsed / agent.contextMax) * 100))
-  const r = 5.5
-  const c = 2 * Math.PI * r
-  const on = (c * pct) / 100
-  const stroke = pct >= 90 ? colors.destructive : pct >= 80 ? colors.warning : colors['muted-foreground']
-  const textTone = pct >= 90 ? 'text-destructive' : pct >= 80 ? 'text-warning' : 'text-muted-foreground'
-  const label = `${pct.toFixed(0)}%`
+export function SendButton({
+  onPress,
+  enabled,
+  busy = false,
+}: {
+  onPress: () => void
+  enabled: boolean
+  busy?: boolean
+}) {
   return (
     <Pressable
-      accessibilityLabel={tf('{}% context used', pct.toFixed(0))}
-      onPress={() =>
-        notify(
-          `${t('Context')} · ${tf('{}% used', pct.toFixed(0))} (${shortTokens(agent.contextUsed!)} / ${shortTokens(agent.contextMax!)})`,
-        )
-      }
-      className="h-8 shrink-0 flex-row items-center gap-1 rounded-full px-1.5 active:bg-accent"
+      onPress={onPress}
+      disabled={!enabled}
+      accessibilityRole="button"
+      accessibilityLabel={t('Send')}
+      className={`size-9 items-center justify-center rounded-full bg-primary ${enabled ? 'active:opacity-80' : busy ? '' : 'opacity-40'}`}
     >
-      <Svg width={14} height={14} viewBox="0 0 16 16">
-        <Circle cx={8} cy={8} r={r} fill="none" stroke={stroke} strokeOpacity={0.22} strokeWidth={2.5} />
-        <Circle
-          cx={8}
-          cy={8}
-          r={r}
-          fill="none"
-          stroke={stroke}
-          strokeWidth={2.5}
-          strokeLinecap="round"
-          strokeDasharray={`${on.toFixed(2)} ${c.toFixed(2)}`}
-          rotation={-90}
-          origin="8, 8"
-        />
-      </Svg>
-      <Text className={`font-mono text-[11px] ${textTone}`}>{label}</Text>
+      {busy ? (
+        <ActivityIndicator size="small" color="#fff" />
+      ) : (
+        <Icon sf="arrow.up" md="arrow-upward" size={18} color="primary-foreground" weight="semibold" />
+      )}
     </Pressable>
   )
 }
+
+/**
+ * The gap under a composer at rest: as Messages' field sits on iOS 26, 6
+ * into the home indicator's band (28 of 34 on an iPhone 17 Pro, the same as
+ * its gap at either side); 8 where there is no band.
+ */
+export const restingBottom = (inset: number): number => Math.max(inset - 6, 8)
 
 export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
   const key = agent.id
@@ -406,10 +415,6 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     }
     if (sendFromComposer(agent)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
   }
-  const sendAs = (b: SendBehavior) => {
-    setSendNextAs(b)
-    send()
-  }
   const thinking = thinkingOptions(provider, agent.model).find((o) => o.id === agent.thinkingId)?.label
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
   const chip = [modelLabel(provider, agent.model), thinking, mode].filter(Boolean).join(' · ')
@@ -419,7 +424,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     <View style={{ paddingBottom: bottom }}>
       <Queue agent={agent} />
       {picks.length > 0 && (
-        <View className="mx-3 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
+        <View className="mx-4 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
           {picks.map((p, i) => (
             <Pressable
               key={p.id}
@@ -455,63 +460,43 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
           ))}
         </View>
       )}
-      <View className="mx-3 gap-1.5 rounded-[22px] border border-border bg-card px-2.5 pt-2 pb-2 shadow-sm">
-        <ChipInput
-          chatKey={key}
-          placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
-          minHeight={36}
-          maxHeight={160}
-          onCaret={setCaret}
+      <RecentPhoto chatKey={key}>
+        <ComposerBar
+          attach={<AttachButton chatKey={key} />}
+          field={
+            <ChipInput
+              chatKey={key}
+              placeholder={running ? t('Working · a message waits for this turn') : t('Message')}
+              minHeight={FIELD}
+              maxHeight={160}
+              insetX={8}
+              insetY={(FIELD - 22) / 2}
+              onCaret={setCaret}
+            />
+          }
+          trailing={
+            <>
+              <ModelChip
+                family={fam}
+                label={chip}
+                onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
+              />
+              {running && !canSend ? (
+                <Pressable
+                  onPress={() => session()?.stopAgent(agent.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Stop')}
+                  className="size-9 items-center justify-center rounded-full bg-foreground active:opacity-70"
+                >
+                  <View className="size-3 rounded-sm bg-background" />
+                </Pressable>
+              ) : (
+                <SendButton onPress={send} enabled={canSend} />
+              )}
+            </>
+          }
         />
-        <View className="flex-row items-center gap-1">
-          <AttachButton chatKey={key} />
-          <Pressable
-            onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
-            className="h-8 max-w-[200px] shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
-          >
-            <Icon sf="sparkles" md="auto-awesome" size={13} color="muted-foreground" />
-            <Text className="shrink text-xs text-muted-foreground" numberOfLines={1}>
-              {chip}
-            </Text>
-          </Pressable>
-          <ContextMeter agent={agent} />
-          <View className="flex-1" />
-          {running && canSend && (
-            <MenuView
-              title={t('Send as')}
-              preferredMenuElementOrder="fixed"
-              actions={BEHAVIORS.map(([b, label, detail]) => ({
-                id: b,
-                title: t(label),
-                subtitle: t(detail),
-                image: BEHAVIOR_ICONS[b],
-              }))}
-              onPressAction={({ nativeEvent }) => sendAs(nativeEvent.event as SendBehavior)}
-            >
-              <View className="h-8 flex-row items-center justify-center gap-1 rounded-full px-2">
-                <Text className="text-xs text-muted-foreground">{t('Send as')}</Text>
-                <Icon sf="chevron.up.chevron.down" md="unfold-more" size={10} color="muted-foreground" />
-              </View>
-            </MenuView>
-          )}
-          {running && !canSend ? (
-            <Pressable
-              onPress={() => session()?.stopAgent(agent.id)}
-              className="size-8 items-center justify-center rounded-full bg-foreground active:opacity-70"
-            >
-              <View className="size-3 rounded-sm bg-background" />
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={send}
-              disabled={!canSend}
-              className={`size-8 items-center justify-center rounded-full bg-primary ${canSend ? 'active:opacity-80' : 'opacity-40'}`}
-            >
-              <Icon sf="arrow.up" md="arrow-upward" size={16} color="primary-foreground" weight="semibold" />
-            </Pressable>
-          )}
-        </View>
-      </View>
+      </RecentPhoto>
     </View>
   )
 }

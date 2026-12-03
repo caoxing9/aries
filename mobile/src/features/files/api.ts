@@ -66,9 +66,21 @@ export interface TextFile {
   size: number
 }
 
+/**
+ * `by`: a conversation whose artifact the file is (`cwd` its folder, `path` its name), for a file that may be in no
+ * workspace: the service reads it when it is among what that conversation made.
+ */
+const asked = (by?: string): Json => (by ? { artifactOf: by } : {})
+
 /** The file's text, read up to 2 MB. */
-export async function readText(cwd: string, path: string): Promise<TextFile> {
-  const p = await client().request('file_explorer_request', { cwd, path, mode: 'file', maxBytes: 2_000_000 })
+export async function readText(cwd: string, path: string, by?: string): Promise<TextFile> {
+  const p = await client().request('file_explorer_request', {
+    cwd,
+    path,
+    mode: 'file',
+    maxBytes: 2_000_000,
+    ...asked(by),
+  })
   const f = (p.file as Json | undefined) ?? {}
   return {
     text: f.encoding === 'utf-8' && typeof f.content === 'string' ? f.content : null,
@@ -231,6 +243,7 @@ export function fetchBytes(
   cwd: string,
   path: string,
   onProgress?: (received: number, size?: number) => void,
+  by?: string,
 ): Promise<Uint8Array> {
   let c: ServiceClient
   try {
@@ -246,6 +259,6 @@ export function fetchBytes(
     pending.set(requestId, d)
     arm(requestId, d)
   })
-  c.send('file_explorer_request', { cwd, path, mode: 'file', acceptBinary: true, requestId })
+  c.send('file_explorer_request', { cwd, path, mode: 'file', acceptBinary: true, requestId, ...asked(by) })
   return done
 }

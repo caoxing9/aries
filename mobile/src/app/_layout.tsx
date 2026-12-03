@@ -16,7 +16,7 @@ import { loadSettings, onPushPrefs, pushPrefs } from '@/features/settings/store'
 import { loadHosts, useHosts } from '@/lib/hosts'
 import { loadPictures } from '@/lib/pictures'
 import { register, setPushPrefs, startPush } from '@/lib/push'
-import { setLang, t, useZh } from '@/lib/i18n'
+import { setLang, useZh } from '@/lib/i18n'
 import { useColors, useNavigationTheme } from '@/lib/theme'
 
 void SplashScreen.preventAutoHideAsync()
@@ -34,6 +34,8 @@ const GROUPED = new Set([
   'files/[workspaceId]',
   'hosts',
   'agent-options',
+  'feedback',
+  'new-options',
 ])
 
 export default function RootLayout() {
@@ -56,7 +58,8 @@ export default function RootLayout() {
   const theme = useNavigationTheme()
   const c = useColors()
   if (!ready) return null
-  const sheet = { presentation: 'formSheet', headerShown: true, sheetGrabberVisible: true } as const
+  // A sheet from the bottom has no title: the grabber, then what it offers.
+  const sheet = { presentation: 'formSheet', headerShown: false, sheetGrabberVisible: true } as const
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>
@@ -79,24 +82,14 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="connect" options={{ headerShown: false, animation: 'fade' }} />
             <Stack.Screen name="chat/[agentId]" options={{ title: '' }} />
-            <Stack.Screen
-              name="pair"
-              options={{ ...sheet, title: t('Pair a computer'), sheetAllowedDetents: [0.6, 1] }}
-            />
+            <Stack.Screen name="pair" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
             <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
-            <Stack.Screen name="tool" options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: '' }} />
-            <Stack.Screen
-              name="agent-options"
-              options={{ ...sheet, sheetAllowedDetents: [0.6, 1], title: t('Model') }}
-            />
-            <Stack.Screen
-              name="hosts"
-              options={{ ...sheet, headerShown: false, title: t('Computers'), sheetAllowedDetents: 'fitToContents' }}
-            />
-            <Stack.Screen
-              name="background"
-              options={{ ...sheet, title: t('Background work'), sheetAllowedDetents: [0.5, 1] }}
-            />
+            <Stack.Screen name="tool" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
+            <Stack.Screen name="agent-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
+            <Stack.Screen name="new-options" options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }} />
+            <Stack.Screen name="hosts" options={{ ...sheet, sheetAllowedDetents: 'fitToContents' }} />
+            <Stack.Screen name="feedback" options={sheet} />
+            <Stack.Screen name="background" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
           </Stack>
         </ThemeProvider>
         <NoticeView />

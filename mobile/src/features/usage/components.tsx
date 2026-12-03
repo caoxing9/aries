@@ -179,11 +179,8 @@ export function HistorySection() {
   const unavailable = useUsage((s) => s.reportUnavailable)
   const stats = report?.[range]
   return (
+    // No title: the page is the computer's usage; a refresh shows as the page's own pull.
     <View className="mb-8 gap-3">
-      <SectionTitle
-        title={t("The computer's sessions")}
-        trailing={reading && report ? <WorkingMark size={16} /> : undefined}
-      />
       <View className="mx-4">
         <Segmented<Range>
           value={range}

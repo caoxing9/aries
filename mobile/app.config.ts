@@ -5,26 +5,20 @@ import type { ExpoConfig } from 'expo/config'
 import pkg from './package.json'
 
 // The icons one can pick in Settings (the magic circle in other colours, as
-// slime or as the ram's sign,
+// slime, or the pet as jelly,
 // `assets/app-icon/build.sh`): iOS's full-bleed one (tinted: the lines in
 // white, as the app's own) and Android's adaptive foreground over its dark.
 // The ids are `@aries/core/appIcons`' (which Expo's config loader cannot
 // import from here), each named in PascalCase as `nativeIconName` gives.
 const ALTERNATE_ICONS: Record<string, string> = {
-  arcane: '#0D0A18',
-  glacier: '#070E16',
-  verdant: '#060F0A',
-  aurum: '#0D0B07',
   synthwave: '#090C1F',
-  chrome: '#0B0C0E',
   slime: '#0A1F17',
   jelly: '#170A24',
-  ram: '#140807',
-  nightram: '#0A1029',
+  inky: '#0D0A0A',
   ivory: '#F4EFE6',
 }
-// A slime's or the ram's tinted icon is its own (`gen_icon.py - - motifs`); the others' is the circle's.
-const OWN_TINTED = new Set(['slime', 'jelly', 'ram', 'nightram'])
+// A slime's or the pet's tinted icon is its own (`gen_icon.py - - motifs`); the others' is the circle's.
+const OWN_TINTED = new Set(['slime', 'jelly', 'inky'])
 const tintedOf = (id: string) =>
   OWN_TINTED.has(id) ? `./assets/icons/${id}-tinted.png` : '../assets/app-icon/icon-tinted-1024.png'
 const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) => ({
@@ -36,6 +30,9 @@ const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) =>
   },
   android: { foregroundImage: `./assets/icons/${id}-android.png`, backgroundColor: background },
 }))
+
+// One string for the library's access, which both the picker and the recent-photo offer ask (iOS keeps one).
+const PHOTOS = 'Aries sends the pictures you pick to your agents, and offers the photo you just took to send.'
 
 const config: ExpoConfig = {
   name: 'Aries',
@@ -82,8 +79,18 @@ const config: ExpoConfig = {
     [
       'expo-image-picker',
       {
-        photosPermission: 'Aries sends the pictures you pick to your agents.',
+        photosPermission: PHOTOS,
         cameraPermission: 'Aries takes the pictures you send to your agents.',
+      },
+    ],
+    // The photo just taken, offered over the message box: read, never saved; pictures only.
+    [
+      'expo-media-library',
+      {
+        photosPermission: PHOTOS,
+        savePhotosPermission: false,
+        granularPermissions: ['photo'],
+        preventAutomaticLimitedAccessAlert: true,
       },
     ],
     ['expo-notifications', { mode: 'production' }],

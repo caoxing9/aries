@@ -2,5 +2,21 @@
   "Switch agent": "切换对话",
   "Latest": "回到最新",
   "All workspaces…": "全部工作区…",
-  "This phone is offline": "手机没有网络"
+  "This phone is offline": "手机没有网络",
+  "Sub-agents": "子 Agent",
+  "Pair a computer": "配对电脑",
+  "Address": "地址",
+  "Pairing link": "配对链接",
+  "Password": "密码",
+  "Allow camera": "允许使用相机",
+  "Point the camera at the code on your computer": "将相机对准电脑上的二维码",
+  "Pair with {}": "与 {} 配对",
+  "Check that {} shows the code {}, and allow it there.": "确认 {} 上显示的配对码是 {}，并在电脑上允许。",
+  "Tasks {} of {}": "任务 {}/{}",
+  "Retrying ({} of {}): {}": "正在重试（第 {}/{} 次）：{}",
+  "Not sent: {}": "未发送：{}",
+  "Use suggestion": "使用建议",
+  "Photo you may want to send": "你可能要发送的照片",
+  "Add the photo just taken": "添加刚拍的照片",
+  "Could not read the photo": "无法读取这张照片"
 }

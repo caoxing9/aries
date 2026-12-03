@@ -1,7 +1,7 @@
-# Builds Aries for macOS (Apple silicon and Intel: the Electron app in desktop/) and,
-# with the signing secrets, the iPhone app (Expo, in mobile/), publishes a GitHub Release with
-# the update manifest the Mac app checks (`latest-mac.yml`), and, when the
-# App Store secrets are set, uploads the iOS build to TestFlight.
+# Builds Aries for macOS (Apple silicon and Intel: the Electron app in desktop/),
+# publishes a GitHub Release with the update manifest the Mac app checks
+# (`latest-mac.yml`), then starts the phone apps' builds of that tag, iOS
+# (ios.yml) and Android (android.yml) at once.
 #
 #   git tag v0.2.0 && git push origin v0.2.0
 name: Release
@@ -26,9 +26,24 @@ jobs:
   # service inside; an installed one updates itself from `latest-mac.yml`.
   # Both architectures come from one run of electron-builder: that is what
   # puts both zips in the one `latest-mac.yml`, of which an app takes its own.
+  #
+  # A newer release cancels this build while it is still building: the Mac
+  # is spent on the newest commit, which has everything this one had. Only
+  # the build, not the publishing (`release`, a minute): a release half
+  # uploaded would be the latest one with files missing.
+  #
+  # On macos-15, not macos-26, as every Mac job here: the newest image has
+  # few machines, and a release waited up to ten minutes for one. macos-15
+  # has Xcode 26 too (the step below picks the newest), and nothing needs
+  # macOS 26 itself: a build here was the same as one there (minimum
+  # system, architectures, signing, notarization; only the SDK's patch
+  # version differs).
   macos:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
+    concurrency:
+      group: release-macos
+      cancel-in-progress: true
     env:
       HAS_MAC_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.ASC_KEY_P8 != '' }}
     steps:
@@ -136,87 +151,13 @@ jobs:
           name: macos
           path: out/*
 
-  ios:
-    runs-on: macos-26
-    env:
-      HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && secrets.IOS_PROFILE != '' }}
-      HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' }}
-    steps:
-      # Without the signing secrets there is nothing to build for a phone:
-      # every step is skipped and the job ends in seconds. (The Simulator
-      # app is CI's to build, on every pull request.)
-      - uses: actions/checkout@v4
-        if: env.HAS_SIGNING == 'true'
-      - name: The newest Xcode (the newest SDKs)
-        if: env.HAS_SIGNING == 'true'
-        run: |
-          X=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -n 1)
-          sudo xcode-select -s "$X"
-          xcodebuild -version
-      - uses: actions/setup-node@v4
-        if: env.HAS_SIGNING == 'true'
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Dependencies
-        if: env.HAS_SIGNING == 'true'
-        run: npm ci -w aries-mobile
-      - name: Version
-        if: env.HAS_SIGNING == 'true'
-        run: scripts/set-version.sh "${{ inputs.version || github.ref_name }}" "${{ github.run_number }}"
-      # Device build and TestFlight: set IOS_CERT_P12 (base64 .p12),
-      # IOS_CERT_PASSWORD, IOS_PROFILE (base64 .mobileprovision) and, for
-      # the upload, ASC_APP_ID, ASC_ISSUER_ID, ASC_KEY_ID, ASC_KEY_P8.
-      - name: Signing identity
-        if: env.HAS_SIGNING == 'true'
-        env:
-          P12: ${{ secrets.IOS_CERT_P12 }}
-          P12_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
-          PROFILE: ${{ secrets.IOS_PROFILE }}
-        run: |
-          KC="$RUNNER_TEMP/sign.keychain-db"
-          security create-keychain -p ci "$KC"
-          security set-keychain-settings -lut 21600 "$KC"
-          security unlock-keychain -p ci "$KC"
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
-          security set-key-partition-list -S apple-tool:,apple: -k ci "$KC" >/dev/null
-          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
-          echo "IDENTITY=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(Apple Distribution[^"]*\)".*/\1/p' | head -n1)" >> "$GITHUB_ENV"
-      # The Expo app (mobile/): its native project from app.config.ts, an
-      # archive signed with the identity and profile above, its .ipa.
-      - name: Device build
-        if: env.HAS_SIGNING == 'true'
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
-        run: mobile/scripts/ios-release.sh "$IDENTITY" "$RUNNER_TEMP/app.mobileprovision"
-      # An upload that fails is reported and does not hold back the release.
-      - name: TestFlight
-        if: env.HAS_SIGNING == 'true' && env.HAS_ASC == 'true'
-        continue-on-error: true
-        env:
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: |
-          export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/asc-keys"
-          mkdir -p "$API_PRIVATE_KEYS_DIR"
-          printf '%s' "$ASC_KEY_P8" > "$API_PRIVATE_KEYS_DIR/AuthKey_$ASC_KEY_ID.p8"
-          xcrun altool --upload-app -f "$(ls mobile/build/*.ipa | head -1)" --type ios \
-            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
-            || { echo "::error::The iOS build was not uploaded to TestFlight"; exit 1; }
-      - uses: actions/upload-artifact@v4
-        if: env.HAS_SIGNING == 'true'
-        with:
-          name: ios
-          if-no-files-found: ignore
-          path: mobile/build/*.ipa
-
+  # Only gh and the files: Linux, not one of the few Macs.
   release:
-    needs: [macos, ios]
-    runs-on: macos-26
+    needs: macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     steps:
       # The commit that was built, as the other jobs have it, not main as it
       # is by now: a merge that landed during the build (one that changed
@@ -248,3 +189,13 @@ jobs:
             cp "dist/Aries-$V-macos-$arch.tar.gz" "dist/Aries-macos-$arch.tar.gz"
           done
           gh release create "v$V" dist/* --title "Aries $V" --generate-notes --target "${{ github.sha }}" || gh release upload "v$V" dist/* --clobber
+      # The phone apps are built from this tag by workflows of their own,
+      # side by side: their 20+ minutes hold back neither this release nor
+      # the next one.
+      - name: The phone apps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(scripts/version.sh)"
+          gh workflow run ios.yml --ref "$TAG"
+          gh workflow run android.yml --ref "$TAG"

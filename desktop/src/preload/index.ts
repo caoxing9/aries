@@ -71,7 +71,6 @@ const settings = {
   clearPictures: call('settings:clearPictures'),
   agentCli: call('settings:agentCli'),
   updateAgent: call('settings:updateAgent'),
-  installAgent: call('settings:installAgent'),
   cliPatch: call('settings:cliPatch'),
 } as SettingsBridge
 
@@ -120,6 +119,7 @@ const bridge: AriesBridge = {
     state: () => ipcRenderer.invoke('updates:state'),
     onState: (listener) => on<UpdateState>('updates:state', listener),
     check: () => ipcRenderer.invoke('updates:check'),
+    setEvery: (minutes) => ipcRenderer.send('updates:every', minutes),
     install: () => ipcRenderer.send('updates:install'),
     changelog: (from, to) => ipcRenderer.invoke('updates:changelog', from, to),
   },

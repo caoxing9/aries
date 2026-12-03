@@ -100,6 +100,11 @@ struct Claude {
     rewinding: Option<(String, String, bool)>,
     /// The request that asks Claude Code what it is (its commands).
     introduced: Option<String>,
+    /// The request for the session's title (Claude Code's own: the name
+    /// it was given, else the title its small model made, kept in the
+    /// session's record), and whether this process asked for it.
+    titling: Option<String>,
+    titled: bool,
     /// Messages whose text came as it was written.
     streamed: HashSet<String>,
     asks: HashMap<String, Ask>,
@@ -148,6 +153,8 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         commands: HashMap::new(),
         listed: Vec::new(),
         introduced: None,
+        titling: None,
+        titled: false,
         rewinding: None,
         streamed: HashSet::new(),
         asks: HashMap::new(),
@@ -166,8 +173,16 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         tokio::select! {
             command = inbox.recv() => {
                 let Some(command) = command else { break };
-                if let Err(error) = claude.command(command).await {
-                    claude.fail(error.to_string());
+                match claude.command(command).await {
+                    // It ended before it read what was written: why it
+                    // ended (its exit, what it said) is the turn's end,
+                    // not the closed pipe.
+                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe && claude.process.is_some() => {
+                        claude.busy = true;
+                        claude.stopped().await;
+                    }
+                    Err(error) => claude.fail(error.to_string()),
+                    Ok(()) => {}
                 }
             }
             line = super::line(&mut claude.process) => match line {
@@ -559,6 +574,7 @@ impl Claude {
             &env,
         )?);
         self.states = false;
+        self.titled = false;
         self.introduced = Some(format!("aries-{}", self.requests + 1));
         // Its guess at the next message, once a turn is over (an option a
         // CLI without it ignores).
@@ -682,7 +698,21 @@ impl Claude {
                 if steering && uuid::Uuid::parse_str(&id).is_ok() {
                     self.unheard.push((id, message.clone()));
                 }
-                self.send(message).await
+                self.send(message).await?;
+                // Its title, asked once a message says enough to name the
+                // conversation by ("hi" does not): one already kept is
+                // answered at once, without the model. Not asked of a CLI
+                // already gone, which says why itself as it ends.
+                if !self.titled && text.trim().chars().count() >= 10 {
+                    self.titled = true;
+                    self.titling = Some(format!("aries-{}", self.requests + 1));
+                    let asked = json!({"subtype":"generate_session_title",
+                        "description":text,"persist":true});
+                    if self.control(asked).await.is_err() {
+                        self.titling = None;
+                    }
+                }
+                Ok(())
             }
             Command::Interrupt => {
                 if !self.busy {
@@ -847,6 +877,15 @@ impl Claude {
                         None => Ok(()),
                     };
                     (self.emit)(Event::Rewound(done));
+                } else if self.titling.is_some() && self.titling.as_deref() == ours {
+                    self.titling = None;
+                    if let Some(title) = response["response"]["title"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|title| !title.is_empty())
+                    {
+                        (self.emit)(Event::Title(title.to_owned()));
+                    }
                 } else if let Some(error) = response["error"].as_str() {
                     eprintln!("claude: control request refused: {error}");
                 } else if self.introduced.as_deref() == response["request_id"].as_str()
@@ -870,6 +909,16 @@ impl Claude {
                     (self.emit)(Event::Session(session.to_owned()));
                 }
                 self.mode(&event["permissionMode"]);
+            }
+            // A name given it (`/rename`, or by another of its clients).
+            Some("session_title_changed") => {
+                if let Some(title) = event["title"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                {
+                    (self.emit)(Event::Title(title.to_owned()));
+                }
             }
             Some("status") => {
                 self.mode(&event["permissionMode"]);

@@ -426,7 +426,21 @@ function HostLine() {
             label={t('Pair a device…')}
             onSelect={() => showPage('settings', { tab: 'connections', pair: String(Date.now()) })}
           />
-          {current?.id && (
+          {/* The space in use, renamed here as in Settings › Connections; its removal stays there, with what it keeps. */}
+          {otherSpaces.length > 0 && (!current || hosts?.spaces.some((s) => s.id === current.id)) && (
+            <MenuRow
+              icon={<Pencil />}
+              label={t('Rename this space…')}
+              onSelect={() =>
+                openFrameDialog({
+                  kind: 'rename-space',
+                  id: current?.id ?? null,
+                  name: current?.name ?? mySpace?.name ?? '',
+                })
+              }
+            />
+          )}
+          {current?.id && !hosts?.spaces.some((s) => s.id === current.id) && (
             <>
               <MenuRow
                 icon={<Pencil />}

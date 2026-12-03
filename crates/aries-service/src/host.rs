@@ -16,6 +16,75 @@ use tokio::sync::{broadcast, mpsc::UnboundedSender};
 
 pub type Shared = Rc<RefCell<Host>>;
 
+/// How long after a turn ended its CLI may still be writing its record:
+/// what it writes then is of that turn.
+const SETTLES: Duration = Duration::from_secs(5);
+
+/// How an agent stands to its CLI's record, before the record is read for
+/// what was said outside Aries (`Host::outside`).
+#[derive(PartialEq)]
+struct Outside {
+    family: &'static str,
+    settings: Value,
+    session: String,
+    /// The byte the record was read to, when it is where the conversation
+    /// here comes from: nothing ran here since. `None` when the last turn
+    /// ran here.
+    read_to: Option<usize>,
+    /// When the last turn here ended.
+    ended: chrono::DateTime<chrono::FixedOffset>,
+    /// The person's messages that are here, by their ids.
+    known: HashSet<String>,
+}
+
+impl Outside {
+    fn record(&self) -> Option<PathBuf> {
+        crate::history::record(self.family, &self.settings, &self.session)
+    }
+
+    /// What the record says after what is here, and where it was read to.
+    fn read(&self, path: &std::path::Path) -> io::Result<(Vec<Value>, usize)> {
+        let (mut said, end) =
+            crate::history::since(self.family, path, self.read_to.unwrap_or(0))?;
+        if self.read_to.is_none() {
+            // What ran here is in the record too, told a little otherwise:
+            // what did not begins with a message later than all of that.
+            let begins = said.iter().position(|item| {
+                item["type"] == "user_message"
+                    && item["messageId"].as_str().is_none_or(|id| !self.known.contains(id))
+                    && item["at"]
+                        .as_str()
+                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                        .is_some_and(|at| at > self.ended)
+            });
+            said = begins.map(|at| said.split_off(at)).unwrap_or_default();
+        }
+        Ok((said, end))
+    }
+}
+
+/// Reads what was said in the agent's conversation outside Aries into it.
+/// A long one's record is tens of megabytes: read off this thread.
+async fn follow(shared: &Shared, agent: &str) -> Result<(), String> {
+    let Some(outside) = shared.borrow_mut().outside(agent) else {
+        return Ok(());
+    };
+    let (outside, read) = tokio::task::spawn_blocking(move || {
+        let read = outside.record().map(|path| outside.read(&path));
+        (outside, read)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let Some(read) = read else { return Ok(()) };
+    let (said, end) = read.map_err(|error| error.to_string())?;
+    let mut host = shared.borrow_mut();
+    // Something happened here meanwhile: it is looked at again next time.
+    if host.outside(agent).as_ref() != Some(&outside) {
+        return Ok(());
+    }
+    host.went_on(agent, said, end)
+}
+
 pub struct Host {
     pub home: PathBuf,
     pub state: State,
@@ -49,6 +118,9 @@ pub struct Host {
     /// ended in them), and those being counted now.
     stale: HashSet<String>,
     counting: HashSet<String>,
+    /// Agents whose conversation went on outside Aries since their process
+    /// here began, which knows nothing of it.
+    behind: HashSet<String>,
     /// Push notifications to paired phones (`push`).
     pub push: crate::push::Pusher,
 }
@@ -111,6 +183,21 @@ pub fn envelope(kind: &str, payload: Value) -> Value {
     json!({"type":"session","message":{"type":kind,"payload":payload}})
 }
 
+/// A read of a file a conversation made, wherever it is (`artifactOf`: the
+/// conversation; `cwd`: the file's folder, `path` its name): one file's
+/// contents, and only when it is among that conversation's artifacts.
+pub fn artifact_read(host: &mut Host, cwd: &str, request: &Value) -> bool {
+    let (Some(agent), Some(name)) = (request["artifactOf"].as_str(), request["path"].as_str()) else {
+        return false;
+    };
+    let dir = std::path::Path::new(cwd);
+    request["type"] == "file_explorer_request"
+        && request["mode"] == "file"
+        && dir.is_absolute()
+        && std::path::Path::new(name).file_name().and_then(|n| n.to_str()) == Some(name)
+        && host.is_artifact(agent, &dir.join(name))
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value[key]
         .as_str()
@@ -120,6 +207,52 @@ fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 
 fn now() -> Value {
     json!(chrono::Utc::now().to_rfc3339())
+}
+
+/// What is told a provider that keeps a list of its own threads
+/// (Codex's app lists them, by name, and hides those archived).
+#[derive(Clone)]
+enum Told {
+    Archived(bool),
+    Named(String),
+}
+
+/// The agents archived, restored or renamed told to their providers,
+/// where those keep such a list: in the background, as what is done here
+/// does not wait on them.
+fn tell_codex(host: &Host, agents: &[String], told: &Told) {
+    let Ok(config) = crate::config::read(&host.home) else { return };
+    for agent in agents.iter().filter_map(|id| host.state.agents.get(id)) {
+        let Some(provider) = agent["provider"].as_str() else { continue };
+        let settings = config["providers"][provider].clone();
+        if provider::family(provider, &settings) != Some("codex") {
+            continue;
+        }
+        let Some(thread) = agent
+            .pointer("/persistence/sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        let told = told.clone();
+        tokio::task::spawn_local(async move {
+            let done = match &told {
+                Told::Archived(archived) => {
+                    provider::codex::archive(&settings, &thread, *archived).await
+                }
+                Told::Named(name) => provider::codex::rename(&settings, &thread, name).await,
+            };
+            if let Err(error) = done {
+                let what = match told {
+                    Told::Archived(true) => "Archiving",
+                    Told::Archived(false) => "Unarchiving",
+                    Told::Named(_) => "Naming",
+                };
+                eprintln!("{what} Codex thread {thread}: {error}");
+            }
+        });
+    }
 }
 
 /// What a workspace's agents add up to, the most pressing first.
@@ -149,7 +282,8 @@ impl Host {
     pub fn new(home: PathBuf, mut state: State) -> io::Result<Self> {
         let config = crate::config::read(&home)?;
         for agent in state.agents.values_mut() {
-            if agent["status"] == "running" || agent["status"] == "initializing" {
+            let cut_short = agent["status"] == "running" || agent["status"] == "initializing";
+            if cut_short {
                 agent["status"] = json!("idle");
             }
             if let Some(lineage) = agent["lineage"].as_object_mut() {
@@ -163,6 +297,12 @@ impl Host {
                     .or(agent.pointer("/config/modeId").and_then(Value::as_str));
                 agent["currentModeId"] = json!(provider::mode(family, wanted));
                 agent["availableModes"] = provider::modes(family);
+                // The turn ended with the service. Codex's record has its
+                // message under an id of its own: only the time says it is
+                // of that turn, and not said outside Aries (`Outside`).
+                if cut_short && family == "codex" {
+                    agent["updatedAt"] = now();
+                }
             }
         }
         let home_for_push = home.clone();
@@ -183,6 +323,7 @@ impl Host {
             counted: HashSet::new(),
             stale: HashSet::new(),
             counting: HashSet::new(),
+            behind: HashSet::new(),
             push: crate::push::Pusher::new(home_for_push),
         };
         // A run the last service left underway ended with it: it would
@@ -283,6 +424,88 @@ impl Host {
         }
     }
 
+    /// What a conversation made (`project_scope`: every conversation of its
+    /// project): the files their records say they wrote or named, that are
+    /// on this computer now, newest first.
+    pub fn artifacts(&mut self, agent: &str, project_scope: bool) -> Result<Vec<Value>, String> {
+        let record = self
+            .state
+            .agents
+            .get(agent)
+            .ok_or("Unknown conversation")?
+            .clone();
+        let project = record["workspaceId"]
+            .as_str()
+            .and_then(|ws| self.state.workspaces.get(ws))
+            .and_then(|ws| ws["projectId"].as_str())
+            .map(str::to_owned);
+        let mut agents: Vec<(String, Value)> =
+            if project_scope && project.is_some() {
+                let workspaces: Vec<String> = self
+                    .state
+                    .workspaces
+                    .iter()
+                    .filter(|(_, ws)| ws["projectId"].as_str() == project.as_deref())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                self.state
+                    .agents
+                    .iter()
+                    .filter(|(_, a)| a["archivedAt"].is_null())
+                    .filter(|(_, a)| {
+                        a["workspaceId"]
+                            .as_str()
+                            .is_some_and(|ws| workspaces.iter().any(|w| w == ws))
+                    })
+                    .map(|(id, a)| (id.clone(), a.clone()))
+                    .collect()
+            } else {
+                vec![(agent.to_owned(), record)]
+            };
+        // The latest conversations of a large project: their records
+        // are read to find them.
+        agents.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
+        agents.truncate(60);
+        let mut artifacts: Vec<Value> = Vec::new();
+        for (id, record) in agents {
+            let Ok(timeline) = self.timeline(&id) else {
+                continue;
+            };
+            let found = crate::artifacts::candidates(timeline.items());
+            let since = record["createdAt"]
+                .as_str()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| at.timestamp_millis());
+            let cwd = record["cwd"].as_str().unwrap_or_default();
+            for artifact in crate::artifacts::existing(&found, cwd, since, &id) {
+                if !artifacts
+                    .iter()
+                    .any(|known| known["path"] == artifact["path"])
+                {
+                    artifacts.push(artifact);
+                }
+            }
+        }
+        artifacts.sort_by_key(|a| std::cmp::Reverse(a["modifiedAt"].as_i64().unwrap_or(0)));
+        artifacts.truncate(300);
+        Ok(artifacts)
+    }
+
+    /// Whether `path` (absolute) is among what conversation `agent`, or its
+    /// project, made: such a file may be read by those who see the
+    /// conversation (the phone, whose reads are else kept to a workspace).
+    pub fn is_artifact(&mut self, agent: &str, path: &std::path::Path) -> bool {
+        let Ok(real) = std::fs::canonicalize(path) else {
+            return false;
+        };
+        [false, true].into_iter().any(|project| {
+            self.artifacts(agent, project).is_ok_and(|list| {
+                list.iter()
+                    .any(|a| a["path"].as_str().map(std::path::Path::new) == Some(real.as_path()))
+            })
+        })
+    }
+
     /// The agent's conversation, read from its log the first time. A
     /// call its log left running is not: nothing ran it past the
     /// service that wrote that.
@@ -313,10 +536,18 @@ impl Host {
                 let config = crate::config::read(&self.home).map_err(|error| error.to_string())?;
                 let settings = &config["providers"][provider];
                 if let Some(family) = provider::family(provider, settings) {
-                    for item in crate::history::read(family, settings, session) {
-                        timeline.push(&item);
+                    let (said, end) = match crate::history::record(family, settings, session) {
+                        Some(path) => crate::history::since(family, &path, 0).unwrap_or_default(),
+                        None => (crate::history::read(family, settings, session), 0),
+                    };
+                    for item in &said {
+                        timeline.push(item);
                     }
                     timeline.save().map_err(|error| error.to_string())?;
+                    if end > 0 && !said.is_empty() {
+                        self.state.agents.get_mut(agent).unwrap()["readTo"] = json!(end);
+                        self.persist().map_err(|error| error.to_string())?;
+                    }
                 }
             }
             if !self.sessions.contains_key(agent) {
@@ -328,6 +559,82 @@ impl Host {
             self.timelines.insert(agent.to_owned(), timeline);
         }
         Ok(self.timelines.get_mut(agent).unwrap())
+    }
+
+    /// How `agent` stands to its CLI's record. `None` when there is nothing
+    /// to read of it: a turn is running here, it has no session yet, its CLI
+    /// keeps no record read here, or it was never opened (its whole record
+    /// is read when it is).
+    fn outside(&mut self, agent: &str) -> Option<Outside> {
+        let record = self.state.agents.get(agent)?;
+        if record["status"] == "running" {
+            return None;
+        }
+        let session = record.pointer("/persistence/sessionId")?.as_str()?.to_owned();
+        let provider = record["provider"].as_str()?;
+        let settings = crate::config::read(&self.home).ok()?["providers"][provider].clone();
+        let family = provider::family(provider, &settings)
+            .filter(|family| matches!(*family, "claude" | "codex"))?;
+        let ended = chrono::DateTime::parse_from_rfc3339(record["updatedAt"].as_str()?).ok()?;
+        let read_to = record["readTo"].as_u64().map(|end| end as usize);
+        if !self.timelines.contains_key(agent)
+            && !self.home.join("timelines").join(format!("{agent}.jsonl")).exists()
+        {
+            return None;
+        }
+        let known = self
+            .timeline(agent)
+            .ok()?
+            .items()
+            .filter(|item| item["type"] == "user_message")
+            .filter_map(|item| item["messageId"].as_str().map(str::to_owned))
+            .collect();
+        Some(Outside { family, settings, session, read_to, ended, known })
+    }
+
+    /// `said` outside Aries, the last of it at byte `end` of the record,
+    /// goes after what is here, and clients are told.
+    fn went_on(&mut self, agent: &str, said: Vec<Value>, end: usize) -> Result<(), String> {
+        if said.is_empty() {
+            return Ok(());
+        }
+        let timeline = self.timeline(agent)?;
+        for item in &said {
+            timeline.push(item);
+        }
+        timeline.save().map_err(|error| error.to_string())?;
+        self.behind.insert(agent.to_owned());
+        let record = self.state.agents.get_mut(agent).ok_or("Unknown agent")?;
+        record["readTo"] = json!(end);
+        record["updatedAt"] = now();
+        record["promptSuggestion"] = Value::Null;
+        self.persist().map_err(|error| error.to_string())?;
+        self.publish("agent.timeline.replacement", json!({"agentId":agent}));
+        Ok(())
+    }
+
+    /// Before a message is sent from here: what was said outside Aries goes
+    /// before it. Read at once, for messages to keep their order, and only
+    /// when the record was written to since the last turn here.
+    fn catch_up(&mut self, agent: &str) -> Result<(), String> {
+        let Some(outside) = self.outside(agent) else {
+            return Ok(());
+        };
+        let Some(path) = outside.record() else {
+            return Ok(());
+        };
+        let meta = std::fs::metadata(&path).map_err(|error| error.to_string())?;
+        let written = match outside.read_to {
+            Some(end) => meta.len() > end as u64,
+            None => meta.modified().is_ok_and(|at| {
+                chrono::DateTime::<chrono::Utc>::from(at) > outside.ended + SETTLES
+            }),
+        };
+        if !written {
+            return Ok(());
+        }
+        let (said, end) = outside.read(&path).map_err(|error| error.to_string())?;
+        self.went_on(agent, said, end)
     }
 
     /// The timeline of an agent that `agent` started.
@@ -752,6 +1059,7 @@ impl Host {
                     return;
                 }
                 record["status"] = json!("running");
+                record["readTo"] = Value::Null;
                 record["requiresAttention"] = json!(false);
                 self.stopping.remove(agent);
                 self.publish(
@@ -760,8 +1068,17 @@ impl Host {
                 );
             }
             // None: its next message begins a session of its own.
-            Event::Session(session) if session.is_empty() => record["persistence"] = Value::Null,
-            Event::Session(session) => record["persistence"] = json!({"sessionId":session}),
+            Event::Session(session) if session.is_empty() => {
+                record["persistence"] = Value::Null;
+                record["readTo"] = Value::Null;
+            }
+            Event::Session(session) => {
+                // Another session's record is another file.
+                if record.pointer("/persistence/sessionId") != Some(&json!(session)) {
+                    record["readTo"] = Value::Null;
+                }
+                record["persistence"] = json!({"sessionId":session});
+            }
             Event::Mode(mode) => {
                 if record["currentModeId"].as_str() == Some(mode.as_str()) {
                     return;
@@ -933,6 +1250,19 @@ fn session(
     host: &mut Host,
     agent_id: &str,
 ) -> Result<UnboundedSender<Command>, String> {
+    // Its process would go on from before what was said outside Aries: a
+    // new one resumes the conversation as it is now. Not while one has work
+    // in the background, which goes with it.
+    if host.behind.contains(agent_id)
+        && host.state.agents.get(agent_id).is_some_and(|agent| agent["status"] != "running")
+        && host
+            .background
+            .get(agent_id)
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+    {
+        host.sessions.remove(agent_id);
+    }
     if let Some(commands) = host
         .sessions
         .get(agent_id)
@@ -999,6 +1329,7 @@ fn session(
         Box::new(move |event| handle_event(&shared, &agent, event)),
     );
     host.sessions.insert(agent_id.to_owned(), commands.clone());
+    host.behind.remove(agent_id);
     Ok(commands)
 }
 
@@ -1040,6 +1371,9 @@ pub(crate) fn send_turn(
     let receipt = |seq: u64| json!({"agentId":agent_id,"messageId":message_id,"seq":seq});
     if let Some(seq) = host.timeline(agent_id)?.sent(&message_id) {
         return Ok(receipt(seq));
+    }
+    if let Err(error) = host.catch_up(agent_id) {
+        eprintln!("Reading what was said outside Aries: {error}");
     }
     let pending_handoff = if source.is_none() {
         crate::orchestration::on_human_message(host, agent_id)
@@ -1091,6 +1425,7 @@ pub(crate) fn send_turn(
         record["title"] = json!(prompt.chars().take(72).collect::<String>());
     }
     record["status"] = json!("running");
+    record["readTo"] = Value::Null;
     record["requiresAttention"] = json!(false);
     record["lastUserMessageAt"] = now();
     record["updatedAt"] = now();
@@ -1428,6 +1763,24 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             Ok(reply(json!({"provider":name})))
         }
         .await,
+        // Installs the CLI a provider runs on this host with its own
+        // installer, then says the providers again.
+        "provider.install.request" => async {
+            let name = text(request, "provider")?;
+            let (_, family) = provider_of(name)?;
+            let family =
+                family.ok_or_else(|| format!("{name} is not a provider this host runs"))?;
+            let program = provider::install::run(family).await?;
+            if let Ok(config) = crate::config::read(&shared.borrow().home) {
+                shared
+                    .borrow()
+                    .publish("providers_snapshot_update", provider::snapshot(&config));
+            }
+            Ok(reply(
+                json!({"provider":name,"path":program.display().to_string()}),
+            ))
+        }
+        .await,
         "provider_diagnostic_request" => async {
             let name = text(request, "provider")?;
             let (settings, _) = provider_of(name)?;
@@ -1671,6 +2024,18 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             }
             .await
         }
+        // The conversation may have gone on outside Aries: its CLI's record
+        // was written to with no turn running here.
+        "refresh_agent_request" => {
+            async {
+                // Brought back from the archive all the same.
+                if let Err(error) = follow(shared, text(request, "agentId")?).await {
+                    eprintln!("Reading what was said outside Aries: {error}");
+                }
+                dispatch(shared, request)
+            }
+            .await
+        }
         // A conversation the CLI already has, taken as one of this
         // service's: by its id, with what was said read from its record
         // (or loaded via ACP `session/load` for Antigravity).
@@ -1839,66 +2204,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // wrote or named, that are on this computer now, newest first.
         "agent.artifacts.request" => {
             let agent = text(request, "agentId")?;
-            let record = host
-                .state
-                .agents
-                .get(agent)
-                .ok_or("Unknown conversation")?
-                .clone();
-            let project = record["workspaceId"]
-                .as_str()
-                .and_then(|ws| host.state.workspaces.get(ws))
-                .and_then(|ws| ws["projectId"].as_str())
-                .map(str::to_owned);
-            let mut agents: Vec<(String, Value)> =
-                if request["scope"] == "project" && project.is_some() {
-                    let workspaces: Vec<String> = host
-                        .state
-                        .workspaces
-                        .iter()
-                        .filter(|(_, ws)| ws["projectId"].as_str() == project.as_deref())
-                        .map(|(id, _)| id.clone())
-                        .collect();
-                    host.state
-                        .agents
-                        .iter()
-                        .filter(|(_, a)| a["archivedAt"].is_null())
-                        .filter(|(_, a)| {
-                            a["workspaceId"]
-                                .as_str()
-                                .is_some_and(|ws| workspaces.iter().any(|w| w == ws))
-                        })
-                        .map(|(id, a)| (id.clone(), a.clone()))
-                        .collect()
-                } else {
-                    vec![(agent.to_owned(), record)]
-                };
-            // The latest conversations of a large project: their records
-            // are read to find them.
-            agents.sort_by(|a, b| b.1["updatedAt"].as_str().cmp(&a.1["updatedAt"].as_str()));
-            agents.truncate(60);
-            let mut artifacts: Vec<Value> = Vec::new();
-            for (id, record) in agents {
-                let Ok(timeline) = host.timeline(&id) else {
-                    continue;
-                };
-                let found = crate::artifacts::candidates(timeline.items());
-                let since = record["createdAt"]
-                    .as_str()
-                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                    .map(|at| at.timestamp_millis());
-                let cwd = record["cwd"].as_str().unwrap_or_default();
-                for artifact in crate::artifacts::existing(&found, cwd, since, &id) {
-                    if !artifacts
-                        .iter()
-                        .any(|known| known["path"] == artifact["path"])
-                    {
-                        artifacts.push(artifact);
-                    }
-                }
-            }
-            artifacts.sort_by_key(|a| std::cmp::Reverse(a["modifiedAt"].as_i64().unwrap_or(0)));
-            artifacts.truncate(300);
+            let artifacts = host.artifacts(agent, request["scope"] == "project")?;
             json!({"agentId":agent,"scope":request["scope"],"artifacts":artifacts})
         }
         "fetch_agent_timeline_request" => {
@@ -2112,13 +2418,6 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             };
             json!({"provider":provider,"features":features})
         }
-        // The app says whether it is in front, every half minute while it
-        // is: a turn's end is not pushed to the phone while someone is
-        // here using it (`push`).
-        "aries.presence.request" => {
-            host.push.presence(request["front"] == true);
-            json!({})
-        }
         // The plan's limit is near: the app watches the plans, the push
         // goes from here.
         "aries.push.usage.request" => {
@@ -2183,6 +2482,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             };
             let mut restored = false;
             let mut archived = false;
+            let mut renamed = None;
             let mut restart_if_idle = false;
             match kind {
                 "archive_agent_request" => {
@@ -2246,6 +2546,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     if let Some(name) = request["name"].as_str() {
                         agent["title"] = json!(name);
                         agent["titleCustom"] = json!(true);
+                        renamed = Some(name.to_owned());
                     }
                     if let Some(labels) = request["labels"].as_object() {
                         if !agent["labels"].is_object() {
@@ -2299,6 +2600,12 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
             }
             host.persist().map_err(|error| error.to_string())?;
+            if kind == "archive_agent_request" || restored {
+                tell_codex(host, &[agent_id.to_owned()], &Told::Archived(!restored));
+            }
+            if let Some(name) = renamed {
+                tell_codex(host, &[agent_id.to_owned()], &Told::Named(name));
+            }
             for (kind, payload) in back {
                 host.publish(kind, payload);
             }
@@ -2397,6 +2704,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
             }
             host.persist().map_err(|error| error.to_string())?;
+            tell_codex(host, &changed, &Told::Archived(!at.is_null()));
             for agent in &changed {
                 host.update_agent(agent);
             }
@@ -2449,7 +2757,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     .projects
                     .values()
                     .any(|project| project["projectRootPath"] == cwd);
-            if known {
+            if known || artifact_read(&mut host, cwd, request) {
                 crate::files::execute(std::path::Path::new(cwd), request).unwrap_or_else(|error| {
                     json!({
                     "cwd":cwd,"path":request["path"],"mode":request["mode"],"error":error.to_string(),

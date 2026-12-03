@@ -1,7 +1,7 @@
 import { Check, Copy, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from 'lucide-react'
 import { createContext, isValidElement, memo, type ReactNode, useContext, useEffect, useState } from 'react'
 import { t } from '@/i18n'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { BundledLanguage, HighlighterGeneric, BundledTheme } from 'shiki'
 import {
@@ -11,9 +11,10 @@ import {
   shortPullRequestLabel,
 } from '@aries/core/github'
 import { cn } from '@/lib/utils'
+import { useApp } from '@/store/app'
 import { type Settings, useSettings } from '@/store/settings'
 import { openPullRequestInApp, useInbox, viewKey } from '../github/store'
-import { openPath, openWebLink, previewPath, statPaths, useTimelineUi } from './store'
+import { openPath, openWebLink, showPathBeside, statPaths, useTimelineUi } from './store'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 
 // One highlighter for the app, loaded on first use; a language is loaded
@@ -127,7 +128,7 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
 /** Inside a link: a path in it is the link's words, not a chip. */
 const InLink = createContext(false)
 
-/** A file a reply names, as a chip a line high: its kind (a picture by itself) and name; a press shows it here, large, ⌘-press in the Finder. */
+/** A file a reply names, as a chip a line high: its kind (a picture by itself) and name; a press shows it in the right panel, ⌘-press in its own app. */
 export function FileChip({ path }: { path: string }) {
   const file = fileOf(path)
   const name = nameOf(file)
@@ -138,9 +139,9 @@ export function FileChip({ path }: { path: string }) {
   return (
     <button
       type="button"
-      title={`${folderOf(file)}  ·  ${t('⌘-click to show in Finder')}`}
+      title={`${folderOf(file)}  ·  ${t('⌘-click to open in its app')}`}
       aria-label={t('Open')}
-      onClick={(e) => (e.metaKey ? openPath(path, true) : previewPath(path))}
+      onClick={(e) => (e.metaKey ? openPath(path) : showPathBeside(path))}
       className="mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-baseline hover:bg-foreground/[0.08]"
     >
       {dir ? (
@@ -298,18 +299,28 @@ function PullRequestLink({ pr, children }: { pr: PullRequestRef; children: React
   )
 }
 
+/** The folder a relative link in a reply is read from: the open conversation's, else its workspace's. */
+function linkBase(): string | undefined {
+  const { view, agents, workspaces } = useApp.getState()
+  if (view.kind !== 'workspace') return undefined
+  return (view.agentId && agents[view.agentId]?.cwd) || workspaces[view.workspaceId]?.directory || undefined
+}
+
+/** A link's address as written, but for unsafe schemes (react-markdown's own rule); a `file://` one kept, it opens here. */
+const keepFileUrls = (url: string): string => (/^file:\/\//i.test(url) ? url : defaultUrlTransform(url))
+
 /**
- * A press on a reply's link: a file's shows here as its chip does (⌘: in
- * the Finder); a GitHub PR link opens in-app PR detail (⌘/Ctrl: default browser);
+ * A press on a reply's link: a file's shows in the right panel as its chip
+ * does (⌘: in its own app, a page in the default browser); a GitHub PR link opens in-app PR detail (⌘/Ctrl: default browser);
  * another web page's where links open (⌘: the default browser);
  * another (`mailto:`…) in its app. A heading's (`#…`) opens nothing.
  */
 export function pressLink(href: string, cmd: boolean): void {
   const url = href.trim()
-  const path = fileOfLink(url)
+  const path = fileOfLink(url, linkBase())
   if (path) {
-    if (cmd) openPath(path, true)
-    else previewPath(path)
+    if (cmd) openPath(path)
+    else showPathBeside(path)
     return
   }
   const pr = parsePullRequestUrl(url)
@@ -375,7 +386,7 @@ export const Markdown = memo(function Markdown({ text, className }: { text: stri
         className,
       )}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={keepFileUrls}>
         {text}
       </ReactMarkdown>
     </div>

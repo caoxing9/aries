@@ -16,7 +16,7 @@ import {
   type Workspace,
   workspaceOf,
 } from '@aries/core/model'
-import { applyLive, type Cursor, type Item, itemOf, joinLive, pageOf, settled } from '@aries/core/timeline'
+import { applyLive, type Cursor, cutBefore, type Item, itemOf, joinLive, pageOf, settled } from '@aries/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
 
 type Json = Record<string, unknown>
@@ -477,6 +477,11 @@ async function fetchTimelineTail(agentId: string): Promise<void> {
   }
 }
 
+/** A rewind to before `messageId` done: the message and what followed it gone from the screen at once. */
+export function cutTimeline(agentId: string, messageId: string): void {
+  patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
+}
+
 export async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
   if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
   syncTimelineSubscription(agentId)
@@ -802,6 +807,7 @@ export async function createAgent(workspaceId: string, input: NewAgent): Promise
     const agent = agentOf(payload.agent)
     if (agent) {
       upsertAgent(agent)
+      seedFirstMessage(agent.id, input)
       openAgent(agent.id)
     }
     return true
@@ -809,6 +815,18 @@ export async function createAgent(workspaceId: string, input: NewAgent): Promise
     failed('Could not start the agent')(error)
     return false
   }
+}
+
+/**
+ * A new conversation opens with its first message already in it, as it was
+ * shown while the agent was being made: not empty, with a spinner, until
+ * the record comes (it keeps the row until the record has it).
+ */
+function seedFirstMessage(agentId: string, input: NewAgent): void {
+  if (get().timelines[agentId]?.items.length || !input.prompt.trim()) return
+  patchTimeline(agentId, () => ({
+    items: [{ kind: 'user', text: input.prompt, messageId: input.messageId, at: new Date().toISOString() }],
+  }))
 }
 
 export interface NewWorkspace extends NewAgent {
@@ -842,6 +860,7 @@ export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
     const agent = agentOf(payload.agent)
     if (agent) {
       upsertAgent(agent)
+      seedFirstMessage(agent.id, input)
       openAgent(agent.id)
     } else if (workspace) {
       openWorkspace(workspace.id)

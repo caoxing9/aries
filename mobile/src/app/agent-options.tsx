@@ -1,53 +1,13 @@
-// A conversation's model, thinking level and mode, each a list to pick in.
+// A conversation's run settings, a row each: its agent (fixed once it has
+// begun), the model (a model the list lacks, by its ID), thinking level, mode.
 
-import * as Haptics from 'expo-haptics'
 import { useLocalSearchParams } from 'expo-router'
-import { Pressable, ScrollView, Text, View } from 'react-native'
-import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
-import { Icon } from '@/components/Icon'
+import { ScrollView } from 'react-native'
+import { modelLabel, modesOf, pickableModels, thinkingOptions } from '@aries/core/models'
+import { OtherModel } from '@/components/OtherModel'
+import { type Setting, SettingRows } from '@/components/SettingRows'
 import { session, useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
-
-function Section({
-  title,
-  options,
-  current,
-  onPick,
-}: {
-  title: string
-  options: { id: string; label: string; description?: string }[]
-  current?: string
-  onPick: (id: string) => void
-}) {
-  if (!options.length) return null
-  return (
-    <View className="gap-1.5">
-      <Text className="px-4 text-xs font-medium text-muted-foreground uppercase">{title}</Text>
-      <View className="overflow-hidden rounded-xl bg-card">
-        {options.map((o, i) => (
-          <Pressable
-            key={o.id}
-            onPress={() => {
-              void Haptics.selectionAsync()
-              onPick(o.id)
-            }}
-            className={`flex-row items-center gap-3 px-4 py-3 active:bg-accent ${i ? 'border-t border-border' : ''}`}
-          >
-            <View className="flex-1 gap-0.5">
-              <Text className="text-base text-foreground">{o.label}</Text>
-              {!!o.description && (
-                <Text className="text-xs text-muted-foreground" numberOfLines={2}>
-                  {o.description}
-                </Text>
-              )}
-            </View>
-            {o.id === current && <Icon sf="checkmark" md="check" size={16} color="primary" />}
-          </Pressable>
-        ))}
-      </View>
-    </View>
-  )
-}
 
 export default function AgentOptions() {
   useZh()
@@ -57,39 +17,72 @@ export default function AgentOptions() {
   if (!agent) return null
   const s = session()
   const patch = (fields: Partial<typeof agent>) => s?.upsertAgent({ ...agent, ...fields })
+  const pickModel = (id: string) => {
+    patch({ model: id })
+    void s?.setAgentModel(agent.id, id)
+  }
+  const levels = thinkingOptions(provider, agent.model)
+  const modes = modesOf(agent, provider)
+  const settings: Setting[] = [
+    {
+      key: 'agent',
+      title: 'Agent',
+      options: [{ id: agent.provider, label: provider?.label ?? agent.provider }],
+      current: agent.provider,
+      onPick: () => {},
+    },
+    {
+      key: 'model',
+      title: t('Model'),
+      options: pickableModels(provider, agent.model).map((m) => ({
+        id: m.id,
+        label: m.label || modelLabel(provider, m.id),
+        description: m.description || undefined,
+      })),
+      current: agent.model,
+      value: modelLabel(provider, agent.model),
+      onPick: pickModel,
+      footer: (close) => (
+        <OtherModel
+          inline
+          onUse={(id) => {
+            pickModel(id)
+            close()
+          }}
+        />
+      ),
+    },
+  ]
+  if (levels.length)
+    settings.push({
+      key: 'thinking',
+      title: t('Thinking'),
+      options: levels,
+      current: agent.thinkingId,
+      onPick: (id) => {
+        patch({ thinkingId: id })
+        void s?.setAgentThinking(agent.id, id)
+      },
+    })
+  if (modes.length)
+    settings.push({
+      key: 'mode',
+      title: t('Mode'),
+      options: modes,
+      current: agent.modeId,
+      onPick: (id) => {
+        patch({ modeId: id })
+        void s?.setAgentMode(agent.id, id)
+      },
+    })
   return (
     <ScrollView
       className="flex-1 bg-grouped"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-6 p-4"
+      contentContainerClassName="px-4 pt-6 pb-4"
+      keyboardShouldPersistTaps="handled"
     >
-      <Section
-        title={t('Model')}
-        current={agent.model}
-        options={(provider?.models ?? []).map((m) => ({ id: m.id, label: m.label || modelLabel(provider, m.id) }))}
-        onPick={(id) => {
-          patch({ model: id })
-          void s?.setAgentModel(agent.id, id)
-        }}
-      />
-      <Section
-        title={t('Thinking')}
-        current={agent.thinkingId}
-        options={thinkingOptions(provider, agent.model)}
-        onPick={(id) => {
-          patch({ thinkingId: id })
-          void s?.setAgentThinking(agent.id, id)
-        }}
-      />
-      <Section
-        title={t('Mode')}
-        current={agent.modeId}
-        options={modesOf(agent, provider)}
-        onPick={(id) => {
-          patch({ modeId: id })
-          void s?.setAgentMode(agent.id, id)
-        }}
-      />
+      <SettingRows settings={settings} />
     </ScrollView>
   )
 }

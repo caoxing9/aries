@@ -77,19 +77,28 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([0-9]*\\).*/\\1/p')
   case "$line" in
     *'"method":"initialize"'*) say "{\\"id\\":$id,\\"result\\":{}}" ;;
-    *'"method":"thread/start"'*) say "{\\"id\\":$id,\\"result\\":{\\"thread\\":{\\"id\\":\\"codex-e2e-1\\"}}}" ;;
+    *'"method":"thread/start"'*)
+      case "$line" in
+        *'"ephemeral":true'*) say "{\\"id\\":$id,\\"result\\":{\\"thread\\":{\\"id\\":\\"codex-e2e-ephemeral\\"}}}" ;;
+        *) say "{\\"id\\":$id,\\"result\\":{\\"thread\\":{\\"id\\":\\"codex-e2e-1\\"}}}" ;;
+      esac ;;
+    *'"method":"thread/name/set"'*) say "{\\"id\\":$id,\\"result\\":{}}" ;;
     *'"method":"skills/list"'*) say "{\\"id\\":$id,\\"result\\":{\\"data\\":[]}}" ;;
     *'"method":"thread/resume"'*) say "{\\"id\\":$id,\\"result\\":{\\"thread\\":{\\"id\\":\\"codex-e2e-1\\"}}}" ;;
     *'"method":"turn/start"'*)
-      reply="Codex picked up the handoff and completed cleanly."
-      if printf '%s' "$line" | grep -q "Edit worker1"; then
-        printf 'from-worker-1\\n' > worker1.txt
-        reply="Implemented worker1.txt in isolated worktree."
-      elif printf '%s' "$line" | grep -q "Edit worker2"; then
-        printf 'from-worker-2\\n' > worker2.txt
-        reply="Implemented worker2.txt in isolated worktree."
-      elif printf '%s' "$line" | grep -q "Cross-Model Review"; then
-        reply="Codex Review: worker1.txt looks good; no blocking issues found."
+      if printf '%s' "$line" | grep -q '"threadId":"codex-e2e-ephemeral"'; then
+        reply="Design the cache layer"
+      else
+        reply="Codex picked up the handoff and completed cleanly."
+        if printf '%s' "$line" | grep -q "Edit worker1"; then
+          printf 'from-worker-1\\n' > worker1.txt
+          reply="Implemented worker1.txt in isolated worktree."
+        elif printf '%s' "$line" | grep -q "Edit worker2"; then
+          printf 'from-worker-2\\n' > worker2.txt
+          reply="Implemented worker2.txt in isolated worktree."
+        elif printf '%s' "$line" | grep -q "Cross-Model Review"; then
+          reply="Codex Review: worker1.txt looks good; no blocking issues found."
+        fi
       fi
       say "{\\"id\\":$id,\\"result\\":{\\"turn\\":{\\"id\\":\\"turn-1\\"}}}"
       say '{"method":"turn/started","params":{"turn":{"id":"turn-1"}}}'

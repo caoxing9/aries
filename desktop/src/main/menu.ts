@@ -85,7 +85,8 @@ function template(): MenuItemConstructorOptions[] {
                 accelerator: 'CmdOrCtrl+Q',
                 // Asked twice, as Chrome does: the page shows "Press ⌘Q again to quit Aries".
                 click: () => {
-                  if (mainWindow()) sendToRenderer('menu', 'app.quit')
+                  // Not with the window put away: nothing would show the hint.
+                  if (mainWindow()?.isVisible()) sendToRenderer('menu', 'app.quit')
                   else app.quit()
                 },
               },

@@ -38,6 +38,7 @@ import {
   type OrchestrationDisplay,
   type SendBehavior,
   type Settings,
+  type UpdateEvery,
   updateSettings,
   useSettings,
 } from '@/store/settings'
@@ -46,7 +47,18 @@ import { Spinner, Switch, Textarea } from '@/components/blocks'
 import { fontFamilies, fontSizeOf } from '../shell/frame'
 import { Actions, Sheet } from './dialogs'
 import { setSidebarWidth, SIDEBAR_MAX, SIDEBAR_MIN, useLayout } from '@/store/layout'
-import { ACCENTS, BACKGROUNDS, hexOf, parseHex, presetOf, resetLook, THEME_PRESETS, widePercentOf } from './look'
+import {
+  ACCENTS,
+  appearanceFor,
+  BACKGROUNDS,
+  hexOf,
+  parseHex,
+  presetOf,
+  resetLook,
+  THEME_PRESETS,
+  themeCss,
+  widePercentOf,
+} from './look'
 import { Markdown } from '../timeline/Markdown'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
@@ -101,10 +113,13 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
   const current = TABS.find((x) => x.id === tab) ?? TABS[0]
   return (
     <div className="flex h-full flex-col">
-      <div className="drag h-10 shrink-0" />
+      {/* The page's name sits in the title bar row itself, beside the traffic
+          lights' toggle when the sidebar is away, so no empty band tops it. */}
+      <div className="drag flex h-10 shrink-0 items-center pl-[calc(var(--titlebar-inset,0px)+1rem)] text-[14px] font-semibold">
+        {t('Settings')}
+      </div>
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-4" aria-label={t('Settings')}>
-          <div className="px-2 pb-3 text-[16px] leading-[27.5px] font-medium">{t('Settings')}</div>
+        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-1" aria-label={t('Settings')}>
           {TABS.map((x) => (
             <button
               key={x.id}
@@ -123,7 +138,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
           ))}
         </nav>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" key={tab}>
-          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-4 pb-8">
+          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-1 pb-8">
             <header className="flex flex-col gap-1.5">
               <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
               <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
@@ -163,11 +178,13 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
 // General
 
 /**
- * Awake with the lid closed while agents run: off, only while plugged in, or always. Turned on, the
- * system asks for the admin password once (what lets the app hold off lid sleep); refused, it stays off.
+ * Awake with the lid closed: off, only while plugged in, or always; and, once on, while agents run or the
+ * whole time. Turned on, the system asks for the admin password once (what lets the app hold off lid
+ * sleep); refused, it stays off.
  */
 function LidRow() {
   const mode = useSettings((s) => s.lidAwake ?? 'off')
+  const when = useSettings((s) => s.lidWhen ?? 'always')
   const [asking, setAsking] = useState(false)
   const choose = async (lidAwake: Settings['lidAwake']) => {
     if (lidAwake === 'off' || !window.aries?.lidSetup) return updateSettings({ lidAwake })
@@ -178,26 +195,44 @@ function LidRow() {
     else notify(t('Not turned on: the Mac did not allow it'), 'error')
   }
   return (
-    <SRow
-      title={t('Lid closed')}
-      hint={t(
-        'Keeps agents running with the lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag',
+    <>
+      <SRow
+        title={t('Lid closed')}
+        hint={t(
+          'The Mac does not sleep with its lid closed. The first time, macOS asks for your password; on battery a closed Mac can get hot in a bag',
+        )}
+      >
+        <div className="flex items-center gap-2">
+          {asking && <Spinner />}
+          <Seg<Settings['lidAwake']>
+            label={t('Lid closed')}
+            value={mode}
+            onChange={(v) => void choose(v)}
+            options={[
+              { id: 'off', label: t('Off') },
+              { id: 'power', label: t('Plugged in') },
+              { id: 'always', label: t('Always') },
+            ]}
+          />
+        </div>
+      </SRow>
+      {mode !== 'off' && (
+        <SRow
+          title={t('Awake with the lid closed')}
+          hint={t('Only while agents run, or the whole time so the phone can reach this Mac')}
+        >
+          <Seg<Settings['lidWhen']>
+            label={t('Awake with the lid closed')}
+            value={when}
+            onChange={(lidWhen) => updateSettings({ lidWhen })}
+            options={[
+              { id: 'running', label: t('While agents run') },
+              { id: 'always', label: t('The whole time') },
+            ]}
+          />
+        </SRow>
       )}
-    >
-      <div className="flex items-center gap-2">
-        {asking && <Spinner />}
-        <Seg<Settings['lidAwake']>
-          label={t('Lid closed')}
-          value={mode}
-          onChange={(v) => void choose(v)}
-          options={[
-            { id: 'off', label: t('Off') },
-            { id: 'power', label: t('Plugged in') },
-            { id: 'always', label: t('Always') },
-          ]}
-        />
-      </div>
-    </SRow>
+    </>
   )
 }
 
@@ -388,8 +423,7 @@ function Notifications() {
   const [permission, setPermission] = useState<Permission>(() =>
     typeof Notification === 'undefined' ? 'unavailable' : Notification.permission,
   )
-  const whenName = (w: NotifyWhen) =>
-    w === 'never' ? t('Never') : w === 'away' ? t('Only when unfocused') : t('Always')
+  const whenName = (w: NotifyWhen) => (w === 'never' ? t('Never') : w === 'away' ? t('Unless on screen') : t('Always'))
   return (
     <SCard>
       <SRow
@@ -462,8 +496,9 @@ function Notifications() {
   )
 }
 
-/** The running version and a check for a newer one now: Aries looks every 5 minutes by itself. */
+/** The running version, a check for a newer one now, and how often Aries looks by itself. */
 function Updates() {
+  const every = useSettings((s) => s.updateEvery)
   const [state, setState] = useState<UpdateState | null>(null)
   const [version, setVersion] = useState('')
   const [checked, setChecked] = useState<string | null>(null)
@@ -495,7 +530,13 @@ function Updates() {
             ? t('This is the newest version')
             : checked
               ? tf('Could not check: {}', checked)
-              : t('Aries looks for a newer version every 5 minutes')
+              : every === 'manual'
+                ? t('Aries looks for a newer version only when you check')
+                : every === 'day'
+                  ? t('Aries looks for a newer version once a day')
+                  : every === 'hour'
+                    ? t('Aries looks for a newer version every hour')
+                    : t('Aries looks for a newer version every 5 minutes')
   return (
     <SSection title={t('Updates')}>
       <SCard>
@@ -509,6 +550,19 @@ function Updates() {
             <RotateCw />
             {t('Check for updates')}
           </Button>
+        </SRow>
+        <SRow title={t('Check automatically')} hint={t('How often Aries looks for a newer version by itself')}>
+          <Seg<UpdateEvery>
+            label={t('Check automatically')}
+            value={every}
+            onChange={(updateEvery) => updateSettings({ updateEvery })}
+            options={[
+              { id: '5m', label: t('Every 5 min') },
+              { id: 'hour', label: t('Hourly') },
+              { id: 'day', label: t('Daily') },
+              { id: 'manual', label: t('Manually') },
+            ]}
+          />
         </SRow>
       </SCard>
     </SSection>
@@ -531,8 +585,16 @@ function Appearance() {
           <SRow title={t('Theme')} hint={t("System follows this device's appearance")}>
             <Seg<Settings['appearance']>
               label={t('Theme')}
-              value={s.appearance}
-              onChange={(appearance) => updateSettings({ appearance })}
+              value={appearanceFor(s)}
+              onChange={(appearance) => {
+                // A background of one's own decides light or dark, so one that says otherwise goes.
+                const scheme = themeCss(theme).scheme
+                updateSettings(
+                  scheme && scheme !== appearance
+                    ? { appearance, colorTheme: { ...theme, background: null } }
+                    : { appearance },
+                )
+              }}
               options={[
                 { id: 'system', label: t('System') },
                 { id: 'light', label: t('Light') },
@@ -550,7 +612,11 @@ function Appearance() {
             <ColorControl
               choices={BACKGROUNDS}
               value={theme.background}
-              onChange={(background) => editTheme({ background })}
+              onChange={(background) => {
+                // ...and the Theme switch shows the side it chose.
+                const scheme = themeCss({ ...theme, background }).scheme
+                updateSettings({ colorTheme: { ...theme, background }, ...(scheme ? { appearance: scheme } : {}) })
+              }}
             />
           </SRow>
           {window.aries?.platform === 'darwin' && (
@@ -705,7 +771,11 @@ function WidePercentControl() {
         max={100}
         step={5}
         value={percent}
-        onChange={(e) => updateSettings({ contentWidthPercent: widePercentOf(Number(e.target.value)) })}
+        onChange={(e) =>
+          updateSettings({
+            contentWidthPercent: widePercentOf(Number(e.target.value)),
+          })
+        }
         aria-label={t('Wide width')}
         className="w-40 accent-primary"
       />
@@ -848,7 +918,14 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                       <ColorControl
                         choices={BACKGROUNDS}
                         value={theme.background}
-                        onChange={(background) => editTheme({ background })}
+                        onChange={(background) => {
+                          // ...and the Theme switch shows the side it chose.
+                          const scheme = themeCss({ ...theme, background }).scheme
+                          updateSettings({
+                            colorTheme: { ...theme, background },
+                            ...(scheme ? { appearance: scheme } : {}),
+                          })
+                        }}
                       />,
                       t('A solid color of your own; light or dark follows it'),
                     )}
@@ -1172,7 +1249,10 @@ function ThemeChip({ preset, size = 18 }: { preset: string; size?: number }) {
 // The Dock's icons, 512 across (`assets/app-icon/build.sh`), by their id.
 const APP_ICON_IMAGES = Object.fromEntries(
   Object.entries(
-    import.meta.glob<string>('../../../../../resources/app-icons/*.png', { eager: true, import: 'default' }),
+    import.meta.glob<string>('../../../../../resources/app-icons/*.png', {
+      eager: true,
+      import: 'default',
+    }),
   ).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1, -'.png'.length), url]),
 ) as Record<AppIconId, string>
 
@@ -1485,7 +1565,11 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
         <Button
           variant="destructive"
           onClick={() => {
-            client.request('restart_server_request', { reason: 'Restarted from Aries' }).catch(() => {})
+            client
+              .request('restart_server_request', {
+                reason: 'Restarted from Aries',
+              })
+              .catch(() => {})
             notify(t('Restarting the service…'))
             onClose()
           }}
@@ -1505,7 +1589,10 @@ const size = (bytes: number): string =>
   bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
 
 function Maintenance() {
-  const [pictures, setPictures] = useState<{ count: number; bytes: number } | null>(null)
+  const [pictures, setPictures] = useState<{
+    count: number
+    bytes: number
+  } | null>(null)
   const read = () => void window.aries.settings?.storage().then(setPictures)
   useEffect(read, [])
   return (
@@ -1564,7 +1651,12 @@ function Maintenance() {
 
 export const openSettings = (tab?: Tab): void => showPage('settings', tab ? { tab } : undefined)
 
-registerPage({ id: 'settings', label: 'Settings', icon: <Settings2 />, component: SettingsPage })
+registerPage({
+  id: 'settings',
+  label: 'Settings',
+  icon: <Settings2 />,
+  component: SettingsPage,
+})
 registerCommands([
   {
     id: 'settings.open',
