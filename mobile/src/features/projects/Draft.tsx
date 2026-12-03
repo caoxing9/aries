@@ -12,7 +12,7 @@
 import { MenuView, type MenuAction } from '@react-native-menu/menu'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
-import { Keyboard, Pressable, Text, View } from 'react-native'
+import { Keyboard, Pressable, ScrollView, Text, View } from 'react-native'
 import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -201,9 +201,16 @@ export function Draft({
           className={`gap-2 ${pending !== null ? 'hidden' : ''}`}
           style={{ paddingBottom: restingBottom(insets.bottom) }}
         >
-          {/* The pill's edges, 16 in from the screen's: the chips over it line up with them. */}
-          <View className="gap-2 px-4">
-            <View className="flex-row flex-wrap gap-2">
+          <View className="gap-2">
+            {/* One row, from the biggest place to the smallest (the computer, the workspace, the branch); what
+                doesn't fit scrolls sideways instead of wrapping. It starts 16 in, at the pill's edge under it. */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
+              contentContainerClassName="gap-2 px-4"
+            >
+              {many && <ComputerChip />}
               <WorkspaceChip
                 current={asWorktree ? undefined : workspace?.id}
                 icon={!asWorktree && workspace?.branch ? 'branch' : 'folder'}
@@ -220,9 +227,8 @@ export function Draft({
                 worktree={isGit ? { on: asWorktree, project: repo.name, onPick: () => setWorktree(true) } : undefined}
               />
               {asWorktree && <BranchChip from={from} branches={known?.list} onPick={setBase} />}
-              {many && <ComputerChip />}
-            </View>
-            <Chips chatKey={contextKey} />
+            </ScrollView>
+            <Chips chatKey={contextKey} className="mx-4" />
           </View>
           <RecentPhoto chatKey={NEW_DRAFT}>
             <ComposerBar
@@ -429,7 +435,8 @@ function BranchChip({
         if (!nativeEvent.event.startsWith('__')) onPick(nativeEvent.event)
       }}
     >
-      <PlaceChip icon="branch" value={from ? tf('Worktree from {}', from) : t('Loading…')} label={t('Branch')} />
+      {/* The branch alone: its icon says it is a new worktree, and so does the title over the composer. */}
+      <PlaceChip icon="branch" value={from ?? t('Loading…')} label={tf('Worktree from {}', from ?? '…')} />
     </MenuView>
   )
 }
