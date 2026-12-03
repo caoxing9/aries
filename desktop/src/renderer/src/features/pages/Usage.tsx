@@ -5,7 +5,7 @@
 // runs out at the pace so far; a provider's banked limit resets, each used
 // after asking.
 
-import { Activity, Info, RotateCw, Ticket } from 'lucide-react'
+import { Activity, Download, Info, RotateCw, Ticket } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,7 @@ import {
 } from '../../../../shared/usage'
 import { useHosts } from '../hosts/store'
 import { type ProviderUsage, type UsageWindow, usageOf } from './records'
+import { loadAgentUpdate, updateAgent, usePages } from './store'
 import { Segmented, Spinner } from '@/components/blocks'
 import { SectionCard, TitledPage, SectionLabel } from './frame'
 import claudeSvg from './icons/claude.svg?raw'
@@ -515,6 +516,35 @@ function ResetLine({
   )
 }
 
+/** Updates a CLI too old to say its limits, the way it was installed, then reads the limits again. */
+function UpdateCli({ program, provider }: { program: string; provider: string }) {
+  const update = usePages((s) => s.agentUpdates[program])
+  useEffect(() => {
+    void loadAgentUpdate(program)
+  }, [program])
+  if (!update?.install) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={update.updating}
+        onClick={() =>
+          void updateAgent(program, [provider]).then(() => {
+            if (!usePages.getState().agentUpdates[program]?.error) void loadLimits()
+          })
+        }
+      >
+        {update.updating ? <Spinner className="size-4" /> : <Download />}
+        {update.updating ? t('Updating…') : update.latest ? tf('Update to {}', update.latest) : t('Update CLI')}
+      </Button>
+      {update.error && (
+        <span className="text-[12px] text-destructive">{tf('Could not update it: {}', update.error)}</span>
+      )}
+    </div>
+  )
+}
+
 function ProviderCard({
   usage,
   remote,
@@ -535,6 +565,7 @@ function ProviderCard({
         <span className="text-[12px] text-muted-foreground">{usage.plan ?? ''}</span>
       </div>
       {usage.error && <span className="text-[12px] text-muted-foreground">{usage.error}</span>}
+      {usage.updateProgram && !remote && <UpdateCli program={usage.updateProgram} provider={usage.id} />}
       {usage.windows.map((w) => (
         <WindowRow key={w.id} w={w} points={history[limitKey(usage, w)] ?? []} />
       ))}

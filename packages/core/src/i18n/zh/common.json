@@ -318,6 +318,7 @@
   "Could not close it there: {}": "没能在那边关掉：{}",
   "Could not download “{}”: {}": "无法下载「{}」：{}",
   "Could not install it: {}": "安装失败：{}",
+  "Could not update it: {}": "更新失败：{}",
   "Could not list {}: {}": "无法列出 {}：{}",
   "Could not load earlier messages: {}": "无法加载更早的消息：{}",
   "Could not load schedules: {}": "无法加载自动化：{}",

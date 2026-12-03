@@ -13,7 +13,8 @@
 //! provider's CLI is asked as it is, with the person's own home: the
 //! keyring is the same for every profile, so another account is not
 //! read that way. An older CLI is asked nothing: its entry says to
-//! update.
+//! update, and names the program (`updateProgram`) for a client on this
+//! computer to update the way it was installed.
 //!
 //! Grok: `grok usage --json`; where that cannot say, its ACP server's
 //! `_x.ai/billing`, as Lody reads it.
@@ -265,7 +266,13 @@ async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Vec<Val
     match said {
         Ok(summary) => antigravity_entries(name, &label, &summary),
         Err(error) => {
-            vec![json!({"providerId":name,"displayName":label,"windows":[],"error":error})]
+            let mut entry =
+                json!({"providerId":name,"displayName":label,"windows":[],"error":error});
+            // Which CLI to update: a client on this computer offers to, the way it was installed.
+            if error == UPDATE {
+                entry["updateProgram"] = json!(agy.display().to_string());
+            }
+            vec![entry]
         }
     }
 }
@@ -781,6 +788,10 @@ mod tests {
         settings["command"] = json!([fake_agy(dir.path(), "1.5.14")]);
         let read = antigravity_usage("antigravity", &settings, &service).await;
         assert_eq!(read[0]["error"], UPDATE);
+        assert_eq!(
+            read[0]["updateProgram"],
+            dir.path().join("agy").display().to_string()
+        );
         assert!(!dir.path().join("seen").exists());
         // Signed out: nothing, and the copy goes.
         let mut settings = signed(&folder, Some("unauthenticated"), true);
