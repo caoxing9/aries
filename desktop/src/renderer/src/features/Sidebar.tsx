@@ -959,14 +959,14 @@ function Row({
           onClick={onOpen}
           className={cn(
             'flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left',
-            status === 'idle' && !badge && 'pr-1',
+            status === 'idle' && !badge && !extra && 'pr-1',
           )}
         >
           {leading}
           <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{title}</span>
-          {extra}
           <NumberBadge n={badge} />
         </button>
+        {extra}
         {!badge && (
           <div
             className={cn(
@@ -1108,10 +1108,11 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
   const colors = useApp((s) => s.labelColors)
   const display = useSettings((s) => s.orchestrationDisplay)
   const [treeExpanded, setTreeExpanded] = useState(true)
-  const selected = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id)
   const title = workspaceTitle(w, agents)
   // The row shows its newest conversation: its pin is that conversation's.
   const shown = workspaceShownAgent(w, agents)
+  const openWorker = useOrchestration((s) => (shown && s.openWorker?.parentId === shown.id ? s.openWorker : null))
+  const selected = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id && !openWorker)
   const row = { agent: shown, workspace: w }
   const workers = useMemo(() => (shown ? supervisedWorkersOf(agents, shown.id) : []), [agents, shown])
   const showTree = display === 'sidebar-tree' && !!shown && workers.length > 0
@@ -1262,11 +1263,11 @@ function FootButton({
 
 function Footer() {
   const page = useApp((s) => (s.view.kind === 'page' ? s.view.page : undefined))
-  const agents = useApp((s) => s.agents)
-  const urgentCount = useMemo(() => {
-    const s = globalAttentionSummary(agents)
-    return s.decisions.length + s.problems.length
-  }, [agents])
+  // Primitive selector so Footer only re-renders when the urgent badge number changes.
+  const urgentCount = useApp((s) => {
+    const summary = globalAttentionSummary(s.agents)
+    return summary.decisions.length + summary.problems.length
+  })
   const pulls = usePageId(PULL_REQUESTS)
   const integrations = usePageId(INTEGRATIONS)
   const plugins = usePageId(PLUGINS)

@@ -8,18 +8,31 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { t, tf, useZh } from '@/i18n'
 import { type Agent, providerAvailable, type Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
-import { openAgentId, useApp } from '@/store/app'
+import { useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
-import { closeReviewDialog, closeSideChatDialog, spawnReviewWorker, spawnSideChat, useOrchestration } from './store'
+import {
+  closeReviewDialog,
+  closeSideChatDialog,
+  type ReviewDialogState,
+  type SideChatDialogState,
+  spawnReviewWorker,
+  spawnSideChat,
+  useOrchestration,
+} from './store'
 
-/** Resolves the active conversation for `workspace` (falling back to its newest conversation). */
-function activeAgentFor(workspace: Workspace): Agent | undefined {
-  const { agents } = useApp.getState()
-  const open = openAgentId()
-  if (open && agents[open]?.workspaceId === workspace.id) return agents[open]
-  return Object.values(agents)
-    .filter((a) => !a.archived && !a.parentId && a.workspaceId === workspace.id)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+/** Reactive selector resolving the active conversation for `workspace` (falling back to newest). */
+function useActiveAgentFor(workspaceId: string, explicit?: Agent): Agent | undefined {
+  return useApp((s) => {
+    if (explicit && !explicit.archived) return explicit
+    const open = s.view.kind === 'workspace' ? s.view.agentId : undefined
+    if (open && s.agents[open]?.workspaceId === workspaceId && !s.agents[open].archived) return s.agents[open]
+    let best: Agent | undefined
+    for (const a of Object.values(s.agents)) {
+      if (a.archived || a.parentId || a.workspaceId !== workspaceId) continue
+      if (!best || a.updatedAt.localeCompare(best.updatedAt) > 0) best = a
+    }
+    return best
+  })
 }
 
 function ProviderChoiceList({
@@ -65,20 +78,24 @@ function ProviderChoiceList({
   )
 }
 
-/** Compact "Review with…" popover button placed in ChangesPanel and DiffPane headers. */
+/** Compact "Review with…" popover button placed in ChangesPanel, DiffPane, and Summary headers. */
 export function ReviewWithButton({
   workspace,
+  agent: explicitAgent,
   paths,
   compact = false,
+  onStarted,
 }: {
   workspace: Workspace
+  agent?: Agent
   paths?: string[]
   compact?: boolean
+  onStarted?: () => void
 }) {
   useZh()
   const [open, setOpen] = useState(false)
   const [focus, setFocus] = useState('')
-  const agent = activeAgentFor(workspace)
+  const agent = useActiveAgentFor(workspace.id, explicitAgent)
   if (!agent) return null
 
   return (
@@ -113,6 +130,7 @@ export function ReviewWithButton({
           currentProvider={agent.provider}
           onPick={(provider, model) => {
             setOpen(false)
+            onStarted?.()
             void spawnReviewWorker(agent, provider, model, focus, paths)
             setFocus('')
           }}
@@ -122,23 +140,10 @@ export function ReviewWithButton({
   )
 }
 
-/** Dialog triggered by `/review-with` slash command. */
-export function ReviewPromptDialog() {
-  useZh()
-  const state = useOrchestration((s) => s.reviewDialog)
-  const [focus, setFocus] = useState('')
-  if (!state) return null
-  const currentFocus = focus || state.focus
+function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
+  const [focus, setFocus] = useState(state.focus)
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) {
-          setFocus('')
-          closeReviewDialog()
-        }
-      }}
-    >
+    <Dialog open onOpenChange={(open) => !open && closeReviewDialog()}>
       <DialogContent className="max-w-[400px] gap-3">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[15px]">
@@ -150,7 +155,7 @@ export function ReviewPromptDialog() {
           </DialogDescription>
         </DialogHeader>
         <input
-          value={currentFocus}
+          value={focus}
           onChange={(e) => setFocus(e.target.value)}
           placeholder={t('Optional focus (e.g. edge cases, security)…')}
           className="h-8 w-full rounded-md border bg-background px-2.5 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
@@ -158,10 +163,8 @@ export function ReviewPromptDialog() {
         <ProviderChoiceList
           currentProvider={state.agent.provider}
           onPick={(provider, model) => {
-            const note = currentFocus
-            setFocus('')
             closeReviewDialog()
-            void spawnReviewWorker(state.agent, provider, model, note)
+            void spawnReviewWorker(state.agent, provider, model, focus)
           }}
         />
       </DialogContent>
@@ -169,38 +172,28 @@ export function ReviewPromptDialog() {
   )
 }
 
-/** Dialog triggered by `/btw` (when called without inline text) or TitleMenu "Side chat". */
-export function SideChatDialog() {
+/** Dialog triggered by `/review-with` slash command. */
+export function ReviewPromptDialog() {
   useZh()
-  const state = useOrchestration((s) => s.sideChatDialog)
-  const providers = useApp((s) => s.providers).filter(providerAvailable)
-  const [prompt, setPrompt] = useState('')
-  const [provider, setProvider] = useState<string | null>(null)
+  const state = useOrchestration((s) => s.reviewDialog)
   if (!state) return null
-  const chosenProvider = provider ?? state.agent.provider
-  const text = prompt || state.prompt
+  return <ReviewPromptDialogBody key={`${state.agent.id}:${state.focus}`} state={state} />
+}
+
+function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
+  const providers = useApp((s) => s.providers).filter(providerAvailable)
+  const [prompt, setPrompt] = useState(state.prompt)
+  const [chosenProvider, setChosenProvider] = useState(state.agent.provider)
 
   const submit = () => {
-    if (!text.trim()) return
-    const q = text.trim()
-    const p = chosenProvider
-    setPrompt('')
-    setProvider(null)
+    const q = prompt.trim()
+    if (!q) return
     closeSideChatDialog()
-    void spawnSideChat(state.agent, q, p)
+    void spawnSideChat(state.agent, q, chosenProvider)
   }
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) {
-          setPrompt('')
-          setProvider(null)
-          closeSideChatDialog()
-        }
-      }}
-    >
+    <Dialog open onOpenChange={(open) => !open && closeSideChatDialog()}>
       <DialogContent className="max-w-[480px] gap-3">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[15px]">
@@ -216,7 +209,7 @@ export function SideChatDialog() {
             <button
               key={p.id}
               type="button"
-              onClick={() => setProvider(p.id)}
+              onClick={() => setChosenProvider(p.id)}
               className={cn(
                 'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
                 chosenProvider === p.id
@@ -232,7 +225,7 @@ export function SideChatDialog() {
         <textarea
           autoFocus
           rows={3}
-          value={text}
+          value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -247,11 +240,19 @@ export function SideChatDialog() {
           <Button variant="secondary" size="sm" onClick={closeSideChatDialog}>
             {t('Cancel')}
           </Button>
-          <Button size="sm" disabled={!text.trim()} onClick={submit}>
+          <Button size="sm" disabled={!prompt.trim()} onClick={submit}>
             {tf('Ask {}', providers.find((p) => p.id === chosenProvider)?.label ?? chosenProvider)}
           </Button>
         </div>
       </DialogContent>
     </Dialog>
   )
+}
+
+/** Dialog triggered by `/btw` (when called without inline text) or TitleMenu "Side chat". */
+export function SideChatDialog() {
+  useZh()
+  const state = useOrchestration((s) => s.sideChatDialog)
+  if (!state) return null
+  return <SideChatDialogBody key={`${state.agent.id}:${state.prompt}`} state={state} />
 }

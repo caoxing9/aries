@@ -47,7 +47,7 @@ export function ProviderStack({
             <Mark provider={trail[0].provider} size={size} />
           </span>
         </TooltipTrigger>
-        <TooltipContent side="right" sideOffset={8} className="text-[11.5px]">
+        <TooltipContent side="top" sideOffset={6} className="text-[11.5px]">
           {labelOf(trail[0])}
         </TooltipContent>
       </Tooltip>
@@ -65,7 +65,7 @@ export function ProviderStack({
     <Tooltip>
       <TooltipTrigger asChild>
         <span
-          className={cn('inline-flex shrink-0 items-center', className)}
+          className={cn('isolate inline-flex shrink-0 items-center', className)}
           style={{ maxWidth }}
           data-testid="provider-stack"
           data-count={trail.length}
@@ -94,7 +94,7 @@ export function ProviderStack({
           })}
         </span>
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8} className="max-w-[300px] p-2">
+      <TooltipContent side="top" sideOffset={6} className="max-w-[300px] p-2">
         <div className="flex flex-col gap-1">
           <span className="text-[10.5px] font-medium opacity-75">{t('Handoff history')}</span>
           <div className="flex flex-wrap items-center gap-1 text-[11.5px]">

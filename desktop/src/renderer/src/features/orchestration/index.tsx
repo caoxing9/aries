@@ -20,11 +20,11 @@ export {
   openReviewDialog,
   openSideChatDialog,
   openWorkerView,
-  promoteWorker,
   resumeCollaboration,
   spawnReviewWorker,
   spawnSideChat,
   useOrchestration,
+  WORKERS_PANEL_ID,
 } from './store'
 
 export function OrchestrationOverlays() {

@@ -1,22 +1,19 @@
 // Live activity & shared 1-second elapsed timer utilities for running supervised
 // orchestration workers (used by SidebarWorkerTree, SessionInspector, and WorkersPanel).
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 
 // Single shared 1-second ticker so many concurrent running workers never spawn N intervals.
-let tickNow = Date.now()
 let tickTimer: ReturnType<typeof setInterval> | null = null
 const tickListeners = new Set<() => void>()
 
 function subscribeTick(cb: () => void): () => void {
   tickListeners.add(cb)
   if (!tickTimer) {
-    tickNow = Date.now()
     tickTimer = setInterval(() => {
-      tickNow = Date.now()
       for (const fn of tickListeners) fn()
     }, 1000)
   }
@@ -41,20 +38,45 @@ export function formatElapsed(ms: number): string {
   return remM > 0 ? `${hrs}h ${remM}m` : `${hrs}h`
 }
 
-/** Subscribes to the shared 1s clock while `active` is true and returns compact elapsed text. */
+/**
+ * Subscribes to the shared 1s clock while `active` is true and returns compact elapsed text.
+ * Anchors cleanly to `sinceIso` (e.g. `lastUserMessageAt || createdAt`) or the instant `active`
+ * became true so mid-run `updatedAt` bumps never reset the timer back to `0s`.
+ */
 export function useElapsed(active: boolean, sinceIso?: string): string {
   const [, bump] = useState(0)
-  const [fallbackStart] = useState(() => Date.now())
+  const startRef = useRef<number | null>(null)
+
+  if (active) {
+    if (startRef.current === null) {
+      const parsed = sinceIso ? Date.parse(sinceIso) : Number.NaN
+      startRef.current = Number.isFinite(parsed) ? parsed : Date.now()
+    }
+  } else if (startRef.current !== null) {
+    startRef.current = null
+  }
 
   useEffect(() => {
     if (!active) return
     return subscribeTick(() => bump((n) => n + 1))
   }, [active])
 
-  if (!active) return ''
-  const parsed = sinceIso ? Date.parse(sinceIso) : Number.NaN
-  const start = Number.isFinite(parsed) ? parsed : fallbackStart
-  return formatElapsed(Math.max(0, tickNow - start))
+  if (!active || startRef.current === null) return ''
+  return formatElapsed(Math.max(0, Date.now() - startRef.current))
+}
+
+/** Extracts the last non-empty line of `text` in O(tail) without splitting the entire string. */
+function lastNonEmptyLine(text: string): string {
+  let end = text.length
+  while (end > 0) {
+    while (end > 0 && text.charCodeAt(end - 1) <= 32) end--
+    if (end === 0) return ''
+    const nl = text.lastIndexOf('\n', end - 1)
+    const line = text.slice(nl + 1, end).trim()
+    if (line) return line
+    end = nl
+  }
+  return ''
 }
 
 /** Extracts a crisp 1-line human-readable description of what a worker is doing right now. */
@@ -72,13 +94,8 @@ export function workerActivitySummary(worker: Agent, items?: readonly Item[]): s
           const line = (it.summary || it.name || '').trim()
           if (line) return line.length > 72 ? `${line.slice(0, 71)}…` : line
         }
-        if (it.kind === 'assistant' && it.text.trim()) {
-          const lastLine = it.text
-            .trim()
-            .split('\n')
-            .map((l) => l.trim())
-            .filter(Boolean)
-            .pop()
+        if (it.kind === 'assistant' && it.text) {
+          const lastLine = lastNonEmptyLine(it.text)
           if (lastLine) return lastLine.length > 72 ? `${lastLine.slice(0, 71)}…` : lastLine
         }
         if (it.kind === 'reasoning' && it.text.trim()) {

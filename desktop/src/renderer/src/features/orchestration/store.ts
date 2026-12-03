@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
 import { type Agent, agentOf, isSupervisedWorker, providerAvailable, providerFamily } from '@aries/core/model'
-import { client, failed, loadTimeline, notify, openAgent, upsertAgent, useApp } from '@/store/app'
+import { client, failed, loadTimeline, notify, openAgent, setPinnedWatchAgent, upsertAgent, useApp } from '@/store/app'
 import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
 import { viewOf } from '../composer/editor'
 import { reloadChanges } from '../review/store'
@@ -57,6 +57,9 @@ export const useOrchestration = create<OrchestrationState>(() => ({
 
 const set = useOrchestration.setState
 const get = useOrchestration.getState
+let handoffPrepareSeq = 0
+const applyingWorkers = new Set<string>()
+const resumingAgents = new Set<string>()
 
 /** Picks a default target provider (preferring a different ready provider from `current`). */
 export function defaultOtherProvider(currentProvider: string): { provider: string; model?: string } | null {
@@ -98,13 +101,14 @@ export function openHandoffDialog(
     },
   })
 
+  const seq = ++handoffPrepareSeq
   if (hasPrefill) return
 
   client
     .request('agent.handoff.prepare.request', { agentId: agent.id }, 30_000)
     .then((p) => {
       const cur = get().handoff
-      if (!cur || cur.agent.id !== agent.id) return
+      if (!cur || cur.agent.id !== agent.id || seq !== handoffPrepareSeq) return
       set({
         handoff: {
           ...cur,
@@ -115,7 +119,7 @@ export function openHandoffDialog(
     })
     .catch((err) => {
       const cur = get().handoff
-      if (!cur || cur.agent.id !== agent.id) return
+      if (!cur || cur.agent.id !== agent.id || seq !== handoffPrepareSeq) return
       set({
         handoff: {
           ...cur,
@@ -131,12 +135,13 @@ export function patchHandoff(patch: Partial<HandoffDraft>): void {
 }
 
 export function closeHandoffDialog(): void {
+  handoffPrepareSeq++
   set({ handoff: null })
 }
 
 export async function submitHandoff(): Promise<boolean> {
   const h = get().handoff
-  if (!h || h.submitting) return false
+  if (!h || h.submitting || h.loading) return false
   patchHandoff({ submitting: true, error: undefined })
   try {
     const payload = await client.request(
@@ -172,6 +177,7 @@ export async function submitHandoff(): Promise<boolean> {
 
 export function openWorkerView(parentId: string, workerId: string): void {
   set({ openWorker: { parentId, workerId } })
+  setPinnedWatchAgent(workerId)
   void loadTimeline(workerId)
   if (canDockWorkerRight()) {
     if (useLayout.getState().rightWidth < 400) useLayout.setState({ rightWidth: 440 })
@@ -179,13 +185,14 @@ export function openWorkerView(parentId: string, workerId: string): void {
   }
 }
 
-export function closeWorkerView(): void {
+export function closeWorkerView(reloadParent = false): void {
   const prev = get().openWorker
   set({ openWorker: null })
+  setPinnedWatchAgent(null)
   if (useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {
     closeExplorerTab(WORKERS_PANEL_ID)
   }
-  if (prev) void loadTimeline(prev.parentId, { quiet: true })
+  if (reloadParent && prev) void loadTimeline(prev.parentId, { quiet: true })
 }
 
 // Keep `openWorker` in sync if the user closes the right-hand Subtask tab with its × button.
@@ -197,6 +204,7 @@ useLayout.subscribe((layout, prev) => {
     canDockWorkerRight()
   ) {
     set({ openWorker: null })
+    setPinnedWatchAgent(null)
   }
 })
 
@@ -311,6 +319,8 @@ export async function spawnSideChat(
 
 /** Applies a worktree worker's changes cleanly back into its parent's workspace directory. */
 export async function applyWorkerChanges(worker: Agent, removeWorktree = false): Promise<boolean> {
+  if (applyingWorkers.has(worker.id)) return false
+  applyingWorkers.add(worker.id)
   try {
     const payload = await client.request('agent.worker.apply.request', { workerId: worker.id, removeWorktree }, 90_000)
     const diff = payload.diffStat as { additions?: number; deletions?: number } | undefined
@@ -324,24 +334,8 @@ export async function applyWorkerChanges(worker: Agent, removeWorktree = false):
   } catch (error) {
     failed(t('Could not apply worker changes'))(error)
     return false
-  }
-}
-
-/** Promotes a supervised worker into an independent top-level sidebar conversation. */
-export async function promoteWorker(workerId: string): Promise<boolean> {
-  try {
-    const payload = await client.request('agent.worker.promote.request', { workerId })
-    const agent = agentOf(payload.agent)
-    if (agent) {
-      upsertAgent(agent)
-      if (get().openWorker?.workerId === workerId) set({ openWorker: null })
-      openAgent(agent.id)
-      notify(t('Promoted to sidebar'))
-    }
-    return true
-  } catch (error) {
-    failed(t('Could not promote worker'))(error)
-    return false
+  } finally {
+    applyingWorkers.delete(worker.id)
   }
 }
 
@@ -360,6 +354,8 @@ export async function cleanupWorker(workerId: string, force = false): Promise<bo
 
 /** Resumes collaboration / clears circuit breaker and flushes waiting inbox deliveries. */
 export async function resumeCollaboration(agentId: string): Promise<boolean> {
+  if (resumingAgents.has(agentId)) return false
+  resumingAgents.add(agentId)
   try {
     await client.request('agent.inbox.resume.request', { agentId })
     notify(t('Collaboration resumed'))
@@ -367,6 +363,8 @@ export async function resumeCollaboration(agentId: string): Promise<boolean> {
   } catch (error) {
     failed(t('Could not resume collaboration'))(error)
     return false
+  } finally {
+    resumingAgents.delete(agentId)
   }
 }
 

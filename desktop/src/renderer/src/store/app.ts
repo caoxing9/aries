@@ -149,26 +149,28 @@ const byId = <T extends { id: string }>(list: T[]): Record<string, T> => Object.
 
 export function upsertAgent(agent: Agent): void {
   const prev = get().agents[agent.id]
-  set((s) => ({ agents: { ...s.agents, [agent.id]: agent } }))
-  if (
-    !agent.archived &&
-    isSupervisedWorker(agent) &&
-    isRunning(agent) &&
-    (!prev || !isRunning(prev)) &&
-    !watchedAgentIds.has(agent.id)
-  ) {
-    watchedAgentIds.add(agent.id)
-    if (client.state.status === 'open') {
-      void client.request('agent.timeline.set_subscription.request', { agentIds: [...watchedAgentIds] }).catch(() => {})
+  set((s) => {
+    const agents = { ...s.agents, [agent.id]: agent }
+    // Evict cached timeline of archived supervised workers (when not currently pinned) to bound memory.
+    if (agent.archived && isSupervisedWorker(agent) && pinnedWatchId !== agent.id && s.timelines[agent.id]) {
+      const { [agent.id]: _evicted, ...timelines } = s.timelines
+      return { agents, timelines }
     }
-  }
+    return { agents }
+  })
+  const runningChanged =
+    isSupervisedWorker(agent) && (!prev || isRunning(prev) !== isRunning(agent) || prev.archived !== agent.archived)
+  if (runningChanged) syncTimelineSubscription()
 }
 
 function removeAgent(id: string): void {
   set((s) => {
     const { [id]: _gone, ...agents } = s.agents
-    return { agents }
+    if (!s.timelines[id]) return { agents }
+    const { [id]: _goneTl, ...timelines } = s.timelines
+    return { agents, timelines }
   })
+  syncTimelineSubscription()
 }
 
 function patchTimeline(agentId: string, patch: (t: Timeline) => Partial<Timeline>): void {
@@ -255,6 +257,7 @@ async function sync(): Promise<void> {
       console.error('connected handler failed', error)
     }
   }
+  lastSubscribedKey = ''
   const agentId = openAgentId()
   if (agentId) void loadTimeline(agentId)
   client
@@ -278,7 +281,15 @@ async function sync(): Promise<void> {
       set({ workspaces: byId(list.map(workspaceOf).filter((x): x is Workspace => !!x)) })
     }),
     client.request('fetch_agents_request', { page: { limit: 500 }, subscribe: {} }).then((p) => {
-      set({ agents: byId(agentsOf(p)) })
+      const loaded = agentsOf(p)
+      set({ agents: byId(loaded) })
+      syncTimelineSubscription()
+      // Quietly fetch tail timelines of already-running supervised workers so live activity tooltips work immediately.
+      for (const a of loaded) {
+        if (!a.archived && isSupervisedWorker(a) && isRunning(a) && !get().timelines[a.id]) {
+          void fetchTimelineTail(a.id)
+        }
+      }
     }),
     client.request('get_providers_snapshot_request').then(setProviders),
   ])
@@ -397,7 +408,9 @@ function onEvent(type: string, payload: Json): void {
       return
     }
     case 'agent.timeline.replacement':
-      if (agentId && openAgentId() === agentId) void loadTimeline(agentId, { quiet: true })
+      if (agentId && (openAgentId() === agentId || watchedAgentIds.has(agentId))) {
+        void loadTimeline(agentId, { quiet: true })
+      }
       return
     case 'agent_permission_request':
     case 'agent_permission_resolved':
@@ -411,26 +424,69 @@ function onEvent(type: string, payload: Json): void {
 // Timelines
 
 const watchedAgentIds = new Set<string>()
+let pinnedWatchId: string | null = null
+let lastSubscribedKey = ''
+
+/** Keeps an auxiliary agent (e.g. the worker open in the right pane) subscribed alongside the active conversation. */
+export function setPinnedWatchAgent(agentId: string | null): void {
+  if (pinnedWatchId === agentId) return
+  pinnedWatchId = agentId
+  syncTimelineSubscription()
+}
+
+function syncTimelineSubscription(extraId?: string): void {
+  const next = new Set<string>()
+  const open = openAgentId()
+  if (open) next.add(open)
+  if (pinnedWatchId) next.add(pinnedWatchId)
+  if (extraId) next.add(extraId)
+  for (const a of Object.values(get().agents)) {
+    if (!a.archived && isSupervisedWorker(a) && isRunning(a)) next.add(a.id)
+  }
+  watchedAgentIds.clear()
+  for (const id of next) watchedAgentIds.add(id)
+  const sorted = [...next].sort()
+  const key = sorted.join(',')
+  if (key === lastSubscribedKey || client.state.status !== 'open') return
+  lastSubscribedKey = key
+  void client.request('agent.timeline.set_subscription.request', { agentIds: sorted }).catch(() => {
+    lastSubscribedKey = ''
+  })
+}
+
+async function fetchTimelineTail(agentId: string): Promise<void> {
+  try {
+    const payload = await client.request('fetch_agent_timeline_request', {
+      agentId,
+      direction: 'tail',
+      limit: TIMELINE_PAGE,
+      projection: 'projected',
+    })
+    const page = pageOf(payload)
+    patchTimeline(agentId, (t) => ({
+      items: keepUnconfirmed(t.items, page.items),
+      hasOlder: page.hasOlder,
+      startCursor: page.startCursor,
+      endCursor: page.endCursor,
+      loading: false,
+    }))
+    const agent = agentOf(payload.agent)
+    if (agent) upsertAgent(agent)
+  } catch {
+    // Background worker tail prefetch is best-effort.
+  }
+}
 
 export async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
   if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
-  const open = openAgentId()
-  watchedAgentIds.clear()
-  if (open) watchedAgentIds.add(open)
-  watchedAgentIds.add(agentId)
-  for (const a of Object.values(get().agents)) {
-    if (!a.archived && isSupervisedWorker(a) && isRunning(a)) watchedAgentIds.add(a.id)
-  }
+  syncTimelineSubscription(agentId)
   try {
-    const [payload] = await Promise.all([
-      client.request('fetch_agent_timeline_request', {
-        agentId,
-        direction: 'tail',
-        limit: TIMELINE_PAGE,
-        projection: 'projected',
-      }),
-      client.request('agent.timeline.set_subscription.request', { agentIds: [...watchedAgentIds] }),
-    ])
+    const payload = await client.request('fetch_agent_timeline_request', {
+      agentId,
+      direction: 'tail',
+      limit: TIMELINE_PAGE,
+      projection: 'projected',
+    })
     const page = pageOf(payload)
     patchTimeline(agentId, (t) => ({
       // Rows sent from here that the record does not have yet stay.

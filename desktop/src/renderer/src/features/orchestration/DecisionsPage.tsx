@@ -32,7 +32,7 @@ function DecisionsPage() {
   )
 
   const jumpTo = (agentId: string, parentId?: string) => {
-    if (parentId && agents[parentId]) {
+    if (parentId && agents[parentId] && !agents[parentId].archived) {
       openAgent(parentId)
       openWorkerView(parentId, agentId)
     } else {
@@ -168,7 +168,7 @@ function DecisionsPage() {
           {(readyWorkers.length > 0 || doneConversations.length > 0) && (
             <section className="flex flex-col gap-2">
               <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-                <span>{t('Ready for review')}</span>
+                <span>{t('Ready to review')}</span>
                 <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10.5px]">
                   {readyWorkers.length + doneConversations.length}
                 </span>

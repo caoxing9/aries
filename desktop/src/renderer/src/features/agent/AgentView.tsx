@@ -12,7 +12,7 @@ import {
   useApp,
 } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import { EXPLORER_FITS } from '@/store/layout'
+import { EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
 import { useWindowWidth } from '../WorkspaceView'
 import { FindBar } from '../conversation/Find'
 import { FIND_EVENT } from '@aries/core/conversation'
@@ -31,12 +31,11 @@ import {
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
 import { BackgroundWorkLine, ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
-import { closeWorkerView, useOrchestration, WorkerView } from '../orchestration'
+import { closeWorkerView, useOrchestration, WORKERS_PANEL_ID, WorkerView } from '../orchestration'
 import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
 import { viewOf } from '../composer/editor'
-import { takeHandoff } from '../composer/handoff'
 import { McpDialog } from '../composer/Mcp'
 import { native } from '@aries/core/slash'
 import { Timeline } from '../timeline/Timeline'
@@ -124,6 +123,12 @@ export function AgentView({ agent }: { agent: Agent }) {
     stopAgent(agent.id)
   }
   const fitsExplorer = useWindowWidth() >= EXPLORER_FITS
+  // If a worker was opened in narrow-window inline mode and the user widens the window, dock it into Explorer.
+  useEffect(() => {
+    if (fitsExplorer && openWorker && !useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {
+      showExplorerTab(WORKERS_PANEL_ID)
+    }
+  }, [fitsExplorer, openWorker])
   const actions = useMemo(
     () => ({ agentId: agent.id, readOnly: false, focusComposer: () => viewOf(agent.id)?.focus() }),
     [agent.id],
@@ -247,9 +252,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const providers = useApp((s) => s.providers)
   const lastChoice = useApp((s) => s.lastChoice)
   const context = useConversation((s) => (s.attachments[key] ?? []).find((a) => a.kind === 'file' && a.context))
-  const [choice, setChoice] = useState<NewAgentChoice>(
-    () => takeHandoff(workspaceId) ?? initialChoice(providers, lastChoice),
-  )
+  const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useZh()
@@ -257,11 +260,6 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   useEffect(() => {
     if (!choice.provider && providers.length) setChoice(initialChoice(providers, lastChoice))
   }, [providers, lastChoice, choice.provider])
-  // A conversation continued here: the agent and model it was handed to.
-  useEffect(() => {
-    const handed = takeHandoff(workspaceId)
-    if (handed) setChoice(handed)
-  }, [workspaceId, context])
 
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (!choice.provider || busy) return false

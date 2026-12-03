@@ -59,14 +59,26 @@ const initial: Layout = {
 
 const derive = (l: Layout): string | null => (l.explorerOpen ? l.explorerTab : null)
 
+/** Ephemeral right-panel ids that should never persist across app restarts. */
+const EPHEMERAL_TABS = new Set(['workers'])
+
+function stripEphemeral(layout: Layout): Layout {
+  const explorerTabs = layout.explorerTabs.filter((id) => !EPHEMERAL_TABS.has(id))
+  const explorerTab =
+    layout.explorerTab && !EPHEMERAL_TABS.has(layout.explorerTab)
+      ? layout.explorerTab
+      : (explorerTabs[explorerTabs.length - 1] ?? null)
+  return { ...layout, explorerTabs, explorerTab }
+}
+
 function load(): Layout {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Layout>
     // Sections, which there were once, are not carried over.
     const { sections: _gone, ...organize } = (saved.organize ?? {}) as Partial<Organize> & { sections?: unknown }
-    const layout = { ...initial, ...saved, organize: { ...DEFAULT_ORGANIZE, ...organize } }
+    const layout = stripEphemeral({ ...initial, ...saved, organize: { ...DEFAULT_ORGANIZE, ...organize } })
     // A layout from before the explorer: its right panel becomes the explorer's tab.
-    if (saved.explorerTabs === undefined && saved.right) {
+    if (saved.explorerTabs === undefined && saved.right && !EPHEMERAL_TABS.has(saved.right)) {
       layout.explorerTabs = [saved.right]
       layout.explorerTab = saved.right
     }
@@ -84,7 +96,7 @@ useLayout.subscribe((layout) => {
     useLayout.setState({ right })
     return
   }
-  if (typeof localStorage !== 'undefined') localStorage.setItem(KEY, JSON.stringify(layout))
+  if (typeof localStorage !== 'undefined') localStorage.setItem(KEY, JSON.stringify(stripEphemeral(layout)))
 })
 
 /** Shows `id` in the explorer: opened as a tab if it was not, and the explorer opened if put away. */

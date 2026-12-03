@@ -9,7 +9,7 @@ import { FIND_EVENT } from '@aries/core/conversation'
  */
 export function AgentTools() {
   return (
-    <div className="no-drag flex min-w-0 items-center gap-2" data-testid="agent-tools">
+    <div className="no-drag flex shrink-0 items-center gap-1" data-testid="agent-tools">
       <button
         type="button"
         aria-label={t('Find in conversation')}

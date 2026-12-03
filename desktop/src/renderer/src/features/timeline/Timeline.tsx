@@ -85,35 +85,34 @@ function MessageTime({ at }: { at?: string }) {
   ) : null
 }
 
-function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>; cwd: string; agentId: string }) {
+function OrchestrationDeliveryRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const [orchOpen, setOrchOpen] = useState(false)
-  if (item.source === 'orchestration') {
-    const firstLine = item.text.split('\n')[0] || t('Worker results delivered')
-    const hasMore = item.text.includes('\n')
-    return (
-      <div className="my-1" data-testid="orchestration-delivery">
-        <button
-          type="button"
-          onClick={() => hasMore && setOrchOpen(!orchOpen)}
-          className={cn(
-            'flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-left text-[12px] text-muted-foreground',
-            hasMore && 'hover:bg-muted/70',
-          )}
-        >
-          <Users className="size-3.5 shrink-0 text-primary" />
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">{firstLine}</span>
-          {hasMore && (
-            <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', orchOpen && 'rotate-180')} />
-          )}
-        </button>
-        {orchOpen && hasMore && (
-          <div className="mt-1 rounded-lg border border-border/50 bg-muted/25 px-3 py-2 text-[12px] whitespace-pre-wrap text-muted-foreground">
-            {item.text}
-          </div>
+  const firstLine = item.text.split('\n')[0] || t('Worker results delivered')
+  const hasMore = item.text.includes('\n')
+  return (
+    <div className="my-1" data-testid="orchestration-delivery">
+      <button
+        type="button"
+        onClick={() => hasMore && setOrchOpen(!orchOpen)}
+        className={cn(
+          'flex w-full items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-left text-[12px] text-muted-foreground',
+          hasMore && 'hover:bg-muted/70',
         )}
-      </div>
-    )
-  }
+      >
+        <Users className="size-3.5 shrink-0 text-primary" />
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">{firstLine}</span>
+        {hasMore && <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', orchOpen && 'rotate-180')} />}
+      </button>
+      {orchOpen && hasMore && (
+        <div className="mt-1 rounded-lg border border-border/50 bg-muted/25 px-3 py-2 text-[12px] whitespace-pre-wrap text-muted-foreground">
+          {item.text}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>; cwd: string; agentId: string }) {
   // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
@@ -347,7 +346,9 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
 function retryLast(agentId: string, items: Item[]): void {
   const last = [...items]
     .reverse()
-    .find((i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && !!i.text.trim())
+    .find(
+      (i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && i.source !== 'orchestration' && !!i.text.trim(),
+    )
   if (!last) return
   const agent = useApp.getState().agents[agentId]
   void deliver(agentId, last.text, [], [], agent && isRunning(agent) ? 'interrupt' : undefined)
@@ -425,7 +426,11 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
   const last = row.index === items.length - 1
   switch (item.kind) {
     case 'user':
-      return <UserRow item={item} cwd={cwd} agentId={agentId} />
+      return item.source === 'orchestration' ? (
+        <OrchestrationDeliveryRow item={item} />
+      ) : (
+        <UserRow item={item} cwd={cwd} agentId={agentId} />
+      )
     case 'assistant': {
       const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
       return (

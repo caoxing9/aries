@@ -23,7 +23,7 @@ import { Spark, StatusMark } from '../shell/StatusMark'
 import { useElapsed, workerActivitySummary } from './activity'
 import { applyWorkerChanges, cleanupWorker, openWorkerView, useOrchestration } from './store'
 
-/** Compact fold toggle shown on the parent conversation row in sidebar-tree mode. */
+/** Compact fold toggle shown beside the parent conversation row in sidebar-tree mode. */
 export function SidebarTreeToggle({
   count,
   runningCount = 0,
@@ -38,24 +38,16 @@ export function SidebarTreeToggle({
   onToggle: () => void
 }) {
   return (
-    <span
-      role="button"
-      tabIndex={0}
+    <button
+      type="button"
       aria-label={t('Subtasks')}
       title={t('Subtasks')}
       onClick={(e) => {
         e.stopPropagation()
         onToggle()
       }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          e.stopPropagation()
-          onToggle()
-        }
-      }}
       className={cn(
-        'flex h-[18px] shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10.5px] font-medium transition-colors',
+        'mr-1 flex h-[18px] shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10.5px] font-medium transition-colors',
         waitingCount > 0
           ? 'bg-(--dot-warning)/15 text-(--dot-warning) hover:bg-(--dot-warning)/22'
           : runningCount > 0
@@ -68,7 +60,7 @@ export function SidebarTreeToggle({
       {runningCount > 0 && <Spark size={10} />}
       <span>{count}</span>
       <ChevronDown className={cn('size-2.5 transition-transform', !expanded && '-rotate-90')} />
-    </span>
+    </button>
   )
 }
 
@@ -186,6 +178,30 @@ function TreeConnector({
   )
 }
 
+/** Subscribes to live timeline activity ONLY while the tooltip is open, avoiding per-token row re-renders. */
+function WorkerTooltipBody({
+  worker,
+  label,
+  activeRun,
+  elapsed,
+}: {
+  worker: Agent
+  label: string
+  activeRun: boolean
+  elapsed: string
+}) {
+  const activity = useApp((s) => workerActivitySummary(worker, s.timelines[worker.id]?.items))
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="font-medium">{label}</span>
+      <span className="opacity-80">
+        {activity}
+        {activeRun && elapsed ? ` · ${elapsed}` : ''}
+      </span>
+    </div>
+  )
+}
+
 function SidebarWorkerRow({
   parentId,
   worker: w,
@@ -202,13 +218,12 @@ function SidebarWorkerRow({
   selected: boolean
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const timeline = useApp((s) => s.timelines[w.id])
   const running = isRunning(w)
   const waiting = w.pending.length > 0
+  const activeRun = running && !waiting
   const failed = w.status === 'error'
   const status = rowStatus(w)
-  const elapsed = useElapsed(running && !waiting, w.updatedAt || w.createdAt)
-  const activity = workerActivitySummary(w, timeline?.items)
+  const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
   const lineage = w.lineage
   const diff = lineage?.diffStat
   const label = lineage?.label || conversationTitle(w)
@@ -223,7 +238,8 @@ function SidebarWorkerRow({
     ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
 
   const open = () => {
-    openAgent(parentId)
+    const view = useApp.getState().view
+    if (!(view.kind === 'workspace' && view.agentId === parentId)) openAgent(parentId)
     openWorkerView(parentId, w.id)
   }
 
@@ -236,7 +252,7 @@ function SidebarWorkerRow({
     >
       <TreeConnector
         isLast={isLast}
-        running={running && !waiting}
+        running={activeRun}
         waiting={waiting}
         failed={failed}
         trunkFlowBelow={trunkFlowBelow}
@@ -260,20 +276,20 @@ function SidebarWorkerRow({
               <span
                 className={cn(
                   'min-w-0 flex-1 truncate text-[12.5px]',
-                  running && !waiting ? 'shimmer-text font-medium' : 'text-foreground/90',
+                  activeRun ? 'shimmer-text font-medium' : 'text-foreground/90',
                 )}
               >
                 {label}
               </span>
-              {running && !waiting && elapsed ? (
+              {activeRun && elapsed ? (
                 <span className="shrink-0 font-mono text-[10px] tabular-nums text-primary/80">{elapsed}</span>
               ) : canApply && diff ? (
                 <span className="shrink-0 font-mono text-[10px] leading-none">
-                  <span className="text-(--diff-add)">+{diff.additions}</span>
-                  {diff.deletions > 0 && <span className="ml-0.5 text-(--diff-del)">−{diff.deletions}</span>}
+                  <span className="text-success">+{diff.additions}</span>
+                  {diff.deletions > 0 && <span className="ml-0.5 text-destructive">−{diff.deletions}</span>}
                 </span>
               ) : lineage?.appliedAt ? (
-                <span className="shrink-0 text-[10px] text-(--diff-add)">✓</span>
+                <span className="shrink-0 text-[10px] text-success">✓</span>
               ) : isWorktree ? (
                 <span className="inline-flex shrink-0 items-center text-muted-foreground/70" title="Worktree">
                   <GitBranch className="size-2.5" />
@@ -286,13 +302,7 @@ function SidebarWorkerRow({
             </button>
           </TooltipTrigger>
           <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-[11.5px]">
-            <div className="flex flex-col gap-0.5">
-              <span className="font-medium">{label}</span>
-              <span className="opacity-80">
-                {activity}
-                {running && !waiting && elapsed ? ` · ${elapsed}` : ''}
-              </span>
-            </div>
+            <WorkerTooltipBody worker={w} label={label} activeRun={activeRun} elapsed={elapsed} />
           </TooltipContent>
         </Tooltip>
 
@@ -311,7 +321,7 @@ function SidebarWorkerRow({
               title={t('Apply changes')}
               aria-label={t('Apply changes')}
               onClick={() => void applyWorkerChanges(w, false)}
-              className="flex size-5 items-center justify-center rounded text-(--diff-add) hover:bg-foreground/[0.08]"
+              className="flex size-5 items-center justify-center rounded text-success hover:bg-foreground/[0.08]"
             >
               <Check className="size-3" />
             </button>

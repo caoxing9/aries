@@ -89,7 +89,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
             <ResizablePanel id="conversation-pane" minSize={360}>
               <div className="flex h-full min-w-0 flex-col">
                 <header
-                  className="drag flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+1rem)]"
+                  className="drag flex h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+1rem)]"
                   data-testid="workspace-header"
                 >
                   <TitleMenu title={title} workspace={workspace} agent={!drafting ? agent : undefined} />

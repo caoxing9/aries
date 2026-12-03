@@ -55,13 +55,14 @@ export function WorkerView({
   const [applying, setApplying] = useState(false)
 
   useEffect(() => {
-    void loadTimeline(workerId)
+    // `openWorkerView` already kicks off `loadTimeline`; only fetch if missing (e.g. direct mount).
+    if (!useApp.getState().timelines[workerId]) void loadTimeline(workerId)
   }, [workerId])
 
   useEffect(() => {
     if (embedded) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) closeWorkerView()
+      if (e.key === 'Escape' && !e.defaultPrevented) closeWorkerView(true)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -69,12 +70,12 @@ export function WorkerView({
 
   const actions = useMemo(() => ({ agentId: workerId, readOnly: false }), [workerId])
 
-  if (!worker) {
+  if (!worker || worker.archived) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground">
         <p className="text-[13px]">{t('Worker no longer exists')}</p>
         {!embedded && (
-          <Button size="sm" variant="secondary" onClick={closeWorkerView}>
+          <Button size="sm" variant="secondary" onClick={() => closeWorkerView(true)}>
             {t('Back')}
           </Button>
         )}
@@ -88,7 +89,8 @@ export function WorkerView({
   const isReadOnly = lineage?.isolation === 'shared-readonly'
   const isWorktree = lineage?.isolation === 'worktree'
   const diff = lineage?.diffStat
-  const canApply = isWorktree && !running && !lineage?.worktreeRemoved && !lineage?.appliedAt
+  const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0 || diff.files.length > 0)
+  const canApply = isWorktree && !running && !lineage?.worktreeRemoved && !lineage?.appliedAt && hasDiff
   const canSendBack =
     !running && (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
 
@@ -112,7 +114,12 @@ export function WorkerView({
       >
         {!embedded && (
           <>
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-muted-foreground" onClick={closeWorkerView}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-muted-foreground"
+              onClick={() => closeWorkerView(true)}
+            >
               <ArrowLeft className="size-3.5" />
               {t('Back')}
             </Button>
@@ -143,10 +150,10 @@ export function WorkerView({
             WT
           </span>
         )}
-        {diff && (diff.additions > 0 || diff.deletions > 0 || diff.files.length > 0) && (
+        {hasDiff && diff && (
           <span className="flex items-center gap-1 font-mono text-[10.5px]">
-            <span className="text-(--diff-add)">+{diff.additions}</span>
-            <span className="text-(--diff-del)">−{diff.deletions}</span>
+            <span className="text-success">+{diff.additions}</span>
+            <span className="text-destructive">−{diff.deletions}</span>
           </span>
         )}
 
@@ -194,7 +201,7 @@ export function WorkerView({
             </Button>
           )}
           {lineage?.appliedAt && (
-            <span className="flex items-center gap-0.5 text-[11px] font-medium text-(--diff-add)">
+            <span className="flex items-center gap-0.5 text-[11px] font-medium text-success">
               <Check className="size-3" />
               {t('Applied')}
             </span>

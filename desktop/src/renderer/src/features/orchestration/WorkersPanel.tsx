@@ -23,7 +23,7 @@ function WorkersTabLabel() {
   useZh()
   const openWorker = useOrchestration((s) => s.openWorker)
   const worker = useApp((s) => (openWorker ? s.agents[openWorker.workerId] : undefined))
-  if (!worker) return <>{t('Subtask')}</>
+  if (!worker || worker.archived) return <>{t('Subtask')}</>
   const activeRun = isRunning(worker) && worker.pending.length === 0
   return (
     <span className="inline-flex max-w-32 items-center gap-1 truncate">
@@ -33,13 +33,22 @@ function WorkersTabLabel() {
   )
 }
 
+/** Mounted only while hovering a sibling tab so token deltas never re-render the tab strip. */
+function SiblingTooltipText({ worker, activeRun, elapsed }: { worker: Agent; activeRun: boolean; elapsed: string }) {
+  const activity = useApp((s) => workerActivitySummary(worker, s.timelines[worker.id]?.items))
+  return (
+    <>
+      {activity}
+      {activeRun && elapsed ? ` · ${elapsed}` : ''}
+    </>
+  )
+}
+
 function SiblingTab({ parentId, worker: w, active }: { parentId: string; worker: Agent; active: boolean }) {
-  const timeline = useApp((s) => s.timelines[w.id])
   const running = isRunning(w)
   const waiting = w.pending.length > 0
   const activeRun = running && !waiting
-  const elapsed = useElapsed(activeRun, w.updatedAt || w.createdAt)
-  const activity = workerActivitySummary(w, timeline?.items)
+  const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
   const label = w.lineage?.label || conversationTitle(w)
   const dot = waiting ? 'needs-you' : running ? 'running' : w.status === 'error' ? 'failed' : 'done'
 
@@ -67,8 +76,7 @@ function SiblingTab({ parentId, worker: w, active }: { parentId: string; worker:
         </button>
       </TooltipTrigger>
       <TooltipContent side="bottom" sideOffset={6} className="max-w-[240px] text-[11.5px]">
-        {activity}
-        {activeRun && elapsed ? ` · ${elapsed}` : ''}
+        <SiblingTooltipText worker={w} activeRun={activeRun} elapsed={elapsed} />
       </TooltipContent>
     </Tooltip>
   )
@@ -79,13 +87,18 @@ function WorkersPanel({ workspace }: { workspace: Workspace }) {
   const agents = useApp((s) => s.agents)
   const openWorker = useOrchestration((s) => s.openWorker)
   const activeAgentId = openAgentId()
-  const parentId =
-    openWorker?.parentId ??
-    (activeAgentId && agents[activeAgentId]?.workspaceId === workspace.id ? activeAgentId : undefined)
+  // Only bind `openWorker` when its parent belongs to this workspace so cross-workspace drafts don't leak workers.
+  const openMatchesWorkspace =
+    !!openWorker && agents[openWorker.parentId]?.workspaceId === workspace.id && !agents[openWorker.parentId]?.archived
+  const parentId = openMatchesWorkspace
+    ? openWorker.parentId
+    : activeAgentId && agents[activeAgentId]?.workspaceId === workspace.id && !agents[activeAgentId]?.archived
+      ? activeAgentId
+      : undefined
 
   const siblings = useMemo(() => (parentId ? supervisedWorkersOf(agents, parentId) : []), [agents, parentId])
   const workerId =
-    openWorker && agents[openWorker.workerId] && !agents[openWorker.workerId].archived
+    openMatchesWorkspace && openWorker && agents[openWorker.workerId] && !agents[openWorker.workerId].archived
       ? openWorker.workerId
       : siblings[0]?.id
 
