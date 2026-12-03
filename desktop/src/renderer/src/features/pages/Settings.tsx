@@ -908,10 +908,13 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                         choices={BACKGROUNDS}
                         value={theme.background}
                         onChange={(background) => {
-                // ...and the Theme switch shows the side it chose.
-                const scheme = themeCss({ ...theme, background }).scheme
-                updateSettings({ colorTheme: { ...theme, background }, ...(scheme ? { appearance: scheme } : {}) })
-              }}
+                          // ...and the Theme switch shows the side it chose.
+                          const scheme = themeCss({ ...theme, background }).scheme
+                          updateSettings({
+                            colorTheme: { ...theme, background },
+                            ...(scheme ? { appearance: scheme } : {}),
+                          })
+                        }}
                       />,
                       t('A solid color of your own; light or dark follows it'),
                     )}
