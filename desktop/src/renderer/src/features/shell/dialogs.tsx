@@ -22,6 +22,8 @@ export type FrameDialog =
   | { kind: 'rename-workspace'; id: string; name: string }
   | { kind: 'rename-project'; id: string; name: string }
   | { kind: 'rename-host'; id: string; name: string }
+  /** A space on this Mac; `id` null: the first one, this Mac's own service. */
+  | { kind: 'rename-space'; id: string | null; name: string }
   | { kind: 'archive-workspace'; id: string; name: string }
   | { kind: 'labels'; workspaceId: string }
   | { kind: 'new-space' }
@@ -66,18 +68,21 @@ export function FrameDialogs() {
     case 'rename-agent':
     case 'rename-workspace':
     case 'rename-project':
-    case 'rename-host': {
+    case 'rename-host':
+    case 'rename-space': {
       const title = {
         'rename-agent': 'Rename agent',
         'rename-workspace': 'Rename workspace',
         'rename-project': 'Rename project',
         'rename-host': 'Rename host',
+        'rename-space': 'Rename space',
       }[dialog.kind]
       const apply = (value: string) => {
         if (dialog.kind === 'rename-agent') renameAgent(dialog.id, value)
         else if (dialog.kind === 'rename-workspace') renameWorkspace(dialog.id, value)
         else if (dialog.kind === 'rename-project') renameProject(dialog.id, value)
-        else void window.aries.hosts.rename(dialog.id, value)
+        else if (dialog.kind === 'rename-space' && dialog.id === null) void window.aries.hosts.renameMySpace(value)
+        else void window.aries.hosts.rename(dialog.id!, value)
       }
       return (
         <PromptDialog

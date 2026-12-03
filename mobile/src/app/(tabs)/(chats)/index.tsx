@@ -56,7 +56,9 @@ export default function Chats() {
   }, [agents, workspaces, query])
 
   return (
-    <View className="flex-1 bg-background">
+    // The list itself the screen's first view, no view around it: UIKit then follows its scrolling, and the
+    // search under the title is out of sight until the list is pulled down.
+    <>
       <Stack.Screen
         options={{
           title: t('Chats'),
@@ -82,6 +84,7 @@ export default function Chats() {
         }}
       />
       <SectionList
+        className="flex-1 bg-background"
         contentInsetAdjustmentBehavior="automatic"
         sections={sections}
         keyExtractor={(a) => a.id}
@@ -125,7 +128,7 @@ export default function Chats() {
           </View>
         }
       />
-    </View>
+    </>
   )
 }
 

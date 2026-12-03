@@ -112,12 +112,14 @@ export function ProjectList({
               const shown = workspaceHit ? all : all.filter((a) => has(conversationTitle(a)))
               count += shown.length
               if (!all.length) {
-                if (workspaceHit) empty.push({ kind: 'workspace', workspace: w })
+                // A workspace with no conversation (the project's own folder, its conversations all in
+                // worktrees) is a row only when a search names it: else "0 agents", there for nothing.
+                if (q && workspaceHit) empty.push({ kind: 'workspace', workspace: w })
                 continue
               }
               found.push(...shown.map((agent) => ({ agent, workspace: several ? w : undefined })))
             }
-            // The project's conversations newest first, whichever workspace each is in; then those with none.
+            // The project's conversations newest first, whichever workspace each is in; then those with none found.
             found.sort((a, b) => newestFirst(a.agent, b.agent))
             items = [...found.map((f): Item => ({ kind: 'conversation', ...f })), ...empty]
             if (!items.length) {

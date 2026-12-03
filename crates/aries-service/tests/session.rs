@@ -3267,6 +3267,32 @@ done
             "{answer}"
         );
     }
+    // What it made is read by its folder and name, as the phone does for a
+    // file that may be outside every workspace; nothing else beside it is.
+    let listed = ask(
+        &mut socket,
+        json!({"type":"agent.artifacts.request","agentId":agent,"scope":"agent"}),
+    )
+    .await;
+    let page = listed["payload"]["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "page.html")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let folder = std::path::Path::new(&page).parent().unwrap();
+    std::fs::write(folder.join("secret.txt"), "no").unwrap();
+    let read = ask(&mut socket, json!({"type":"file_explorer_request","cwd":folder,"path":"page.html",
+        "mode":"file","artifactOf":agent})).await;
+    assert_eq!(read["payload"]["file"]["content"], "<p>hi</p>", "{read}");
+    for (path, by) in [("secret.txt", agent.clone()), ("page.html", json!("someone-else"))] {
+        let refused = ask(&mut socket, json!({"type":"file_explorer_request","cwd":folder,"path":path,
+            "mode":"file","artifactOf":by})).await;
+        assert_eq!(refused["type"], "rpc_error", "{path} → {refused}");
+    }
 }
 
 #[tokio::test]

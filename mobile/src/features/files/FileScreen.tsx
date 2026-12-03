@@ -62,9 +62,27 @@ function cut(text: string, max: number): { text: string; cut: boolean } {
   return { text, cut: false }
 }
 
-export default function FileScreen({ workspaceId, path, size }: { workspaceId: string; path: string; size?: number }) {
+/**
+ * A workspace's file (`workspaceId`, `path` within it), or a conversation's artifact anywhere on the computer
+ * (`artifactOf` the conversation, `dir` its folder, `path` its name).
+ */
+export default function FileScreen({
+  workspaceId,
+  path,
+  size,
+  dir,
+  artifactOf,
+}: {
+  workspaceId?: string
+  path: string
+  size?: number
+  dir?: string
+  artifactOf?: string
+}) {
   useZh()
-  const cwd = useApp((s) => s.workspaces[workspaceId]?.directory)
+  const workspaceDir = useApp((s) => (workspaceId ? s.workspaces[workspaceId]?.directory : undefined))
+  const cwd = artifactOf ? dir : workspaceDir
+  const by = artifactOf
   const open = useApp((s) => s.conn.status === 'open')
   const host = useActive((a) => a.session)
   const kind = kindOf(path)
@@ -78,7 +96,7 @@ export default function FileScreen({ workspaceId, path, size }: { workspaceId: s
     setState({ kind: 'loading' })
     const show = async () => {
       if (kind === 'text' || kind === 'markdown') {
-        const f = await readText(cwd, path)
+        const f = await readText(cwd, path, by)
         if (f.text === null) return { kind: 'none', why: t("This file can't be shown here") } as const
         const shown = cut(f.text, SHOWN_BYTES)
         return {
@@ -94,6 +112,7 @@ export default function FileScreen({ workspaceId, path, size }: { workspaceId: s
         cwd,
         path,
         (received, total) => live && setState({ kind: 'loading', received, size: total }),
+        by,
       )
       const file = cacheCopy(cwd, path, bytes)
       return { kind: kind === 'page' ? 'page' : 'image', file } as const
@@ -105,13 +124,13 @@ export default function FileScreen({ workspaceId, path, size }: { workspaceId: s
     return () => {
       live = false
     }
-  }, [cwd, path, kind, size, open, host, attempt])
+  }, [cwd, path, kind, size, open, host, attempt, by])
 
   const kept = state.kind === 'image' || state.kind === 'page' ? state.file : undefined
   const save = async () => {
     if (!cwd || busy) return
     setBusy(true)
-    await download(cwd, path)
+    await download(cwd, path, by)
     setBusy(false)
   }
   const name = nameOf(path)
@@ -121,7 +140,7 @@ export default function FileScreen({ workspaceId, path, size }: { workspaceId: s
       <Stack.Screen
         options={{
           title: name,
-          headerTitle: () => <TwoLineTitle title={name} subtitle={dirOf(path)} />,
+          headerTitle: () => <TwoLineTitle title={name} subtitle={artifactOf ? dir : dirOf(path)} />,
           headerRight: () => (
             <View className="flex-row items-center gap-2">
               <HeaderButton
@@ -129,7 +148,7 @@ export default function FileScreen({ workspaceId, path, size }: { workspaceId: s
                 md="ios-share"
                 label={t('Share')}
                 disabled={!cwd}
-                onPress={() => cwd && void share(cwd, path, kept)}
+                onPress={() => cwd && void share(cwd, path, kept, by)}
               />
               {busy ? (
                 <ActivityIndicator />

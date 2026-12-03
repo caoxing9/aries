@@ -36,11 +36,11 @@ export function cacheCopy(cwd: string, path: string, bytes: Uint8Array): File {
 }
 
 /** Fetches `path` and keeps it in the app's documents; says where it went. */
-export async function download(cwd: string, path: string): Promise<File | null> {
+export async function download(cwd: string, path: string, by?: string): Promise<File | null> {
   const name = nameOf(path)
   notify(tf('Downloading “{}”…', name))
   try {
-    const bytes = await fetchBytes(cwd, path)
+    const bytes = await fetchBytes(cwd, path, undefined, by)
     const file = freeName(Paths.document, name)
     file.create()
     await file.write(bytes)
@@ -53,10 +53,10 @@ export async function download(cwd: string, path: string): Promise<File | null> 
 }
 
 /** Fetches `path` (or takes the copy already here) and opens the share sheet with it. */
-export async function share(cwd: string, path: string, kept?: File): Promise<void> {
+export async function share(cwd: string, path: string, kept?: File, by?: string): Promise<void> {
   const name = nameOf(path)
   try {
-    const file = kept ?? cacheCopy(cwd, path, await fetchBytes(cwd, path))
+    const file = kept ?? cacheCopy(cwd, path, await fetchBytes(cwd, path, undefined, by))
     if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available')
     await Sharing.shareAsync(file.uri, { mimeType: mimeOf(path), dialogTitle: name })
   } catch (error) {

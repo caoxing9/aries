@@ -117,7 +117,7 @@ export function RecentPhoto({ chatKey }: { chatKey: string }) {
 
   if (!offer) return null
   return (
-    <View className="mx-7 mb-2 flex-row">
+    <View className="mx-4 mb-2 flex-row">
       <View className="gap-1.5 rounded-2xl border border-border bg-card p-2 shadow-sm">
         <View className="flex-row items-center gap-2 pl-1">
           <Text className="text-xs font-medium text-muted-foreground">{t('Photo you may want to send')}</Text>
