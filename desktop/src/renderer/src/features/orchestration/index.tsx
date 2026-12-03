@@ -8,7 +8,16 @@ import { ReviewPromptDialog, SideChatDialog } from './ReviewWithMenu'
 
 export { ProviderStack } from './ProviderStack'
 export { ReviewWithButton } from './ReviewWithMenu'
-export { SessionInspector, SUMMARY_PANEL_ID } from './SessionInspector'
+export { SessionInspectorCard, SessionInspectorTrigger } from './SessionInspector'
+export {
+  dismissSummaryOutside,
+  resetSummaryPeek,
+  SUMMARY_PIN_RESERVE,
+  summaryDisplayMode,
+  syncSummaryPaneWidth,
+  toggleSummary,
+  useSummaryLayout,
+} from './summaryLayout'
 export { SidebarTreeToggle, SidebarWorkerTree } from './SidebarWorkers'
 export { WorkerView } from './WorkerView'
 export {

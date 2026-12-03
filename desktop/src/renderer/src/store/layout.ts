@@ -59,8 +59,8 @@ const initial: Layout = {
 
 const derive = (l: Layout): string | null => (l.explorerOpen ? l.explorerTab : null)
 
-/** Ephemeral right-panel ids that should never persist across app restarts. */
-const EPHEMERAL_TABS = new Set(['workers'])
+/** Right-panel ids that should never persist across app restarts (including retired tabs). */
+const EPHEMERAL_TABS = new Set(['workers', 'summary'])
 
 function stripEphemeral(layout: Layout): Layout {
   const explorerTabs = layout.explorerTabs.filter((id) => !EPHEMERAL_TABS.has(id))
@@ -100,35 +100,12 @@ useLayout.subscribe((layout) => {
 })
 
 /** Shows `id` in the explorer: opened as a tab if it was not, and the explorer opened if put away. */
-export function showExplorerTab(id: string, options?: { prepend?: boolean }): void {
+export function showExplorerTab(id: string): void {
   useLayout.setState((l) => ({
     explorerOpen: true,
-    explorerTabs: l.explorerTabs.includes(id)
-      ? l.explorerTabs
-      : options?.prepend
-        ? [id, ...l.explorerTabs]
-        : [...l.explorerTabs, id],
+    explorerTabs: l.explorerTabs.includes(id) ? l.explorerTabs : [...l.explorerTabs, id],
     explorerTab: id,
   }))
-}
-
-/**
- * Shows `id` in the explorer, or closes it when it is currently shown.
- * With `collapseWhenEmpty`, closing the only open tab also collapses the explorer
- * instead of leaving the empty launcher behind.
- */
-export function toggleExplorerTab(id: string, options?: { prepend?: boolean; collapseWhenEmpty?: boolean }): void {
-  const l = useLayout.getState()
-  if (l.explorerOpen && l.explorerTab === id) {
-    const remaining = l.explorerTabs.filter((t) => t !== id)
-    if (options?.collapseWhenEmpty && remaining.length === 0) {
-      useLayout.setState({ explorerOpen: false, explorerTabs: [], explorerTab: null })
-    } else {
-      closeExplorerTab(id)
-    }
-  } else {
-    showExplorerTab(id, options)
-  }
 }
 
 /** Closes a panel's tab; the one shown, its neighbour shows (none left, the launcher). */

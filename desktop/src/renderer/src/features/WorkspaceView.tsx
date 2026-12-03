@@ -5,7 +5,7 @@
 // rows of the sidebar, not tabs.
 
 import { PanelBottom, PanelRight } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { OpenPane, settlePanes, SplitHandle } from '@/components/split-handle'
 import { ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { t } from '@/i18n'
@@ -17,7 +17,17 @@ import { EXPLORER_FITS, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } f
 import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
-import { SessionInspector } from './orchestration'
+import {
+  dismissSummaryOutside,
+  resetSummaryPeek,
+  SessionInspectorCard,
+  SessionInspectorTrigger,
+  SUMMARY_PIN_RESERVE,
+  summaryDisplayMode,
+  syncSummaryPaneWidth,
+  toggleSummary,
+  useSummaryLayout,
+} from './orchestration'
 import { TabStrip, useHasTabs, useWorkspacePane } from './tabs'
 import { TitleMenu } from './TitleMenu'
 import { UsageSummary } from './UsageSummary'
@@ -74,11 +84,32 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
   // A file or a diff, as tabs beside the conversation (`features/tabs`).
   const pane = useWorkspacePane(workspace)
   const hasTabs = useHasTabs(workspace)
+  const conversationPaneRef = useRef<HTMLDivElement>(null)
+  const summaryTriggerRef = useRef<HTMLButtonElement>(null)
+  const summaryMode = useSummaryLayout(summaryDisplayMode)
+  const hasWorkspace = !!workspace
+
+  useLayoutEffect(() => {
+    if (!hasWorkspace) return
+    const el = conversationPaneRef.current
+    if (!el) return
+    const measure = () => syncSummaryPaneWidth(el.getBoundingClientRect().width)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasWorkspace])
+
+  useEffect(() => {
+    resetSummaryPeek()
+    return () => resetSummaryPeek()
+  }, [workspaceId, agentId])
 
   if (!workspace) return null
   // The open conversation's name, as its row in the sidebar has it; the workspace's while none is open (or a file or diff shows).
   const title =
     !drafting && agent && !pane ? conversationTitle(agent) : workspace.name || workspace.branch || workspace.projectName
+  const activeAgent = !drafting ? agent : undefined
 
   return (
     <div className="flex h-full min-w-0 flex-col" data-testid="workspace">
@@ -87,19 +118,24 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
         <ResizablePanel id="workspace-pane" minSize={200}>
           <ResizablePanelGroup orientation="horizontal" onLayoutChanged={settlePanes}>
             <ResizablePanel id="conversation-pane" minSize={360}>
-              <div className="flex h-full min-w-0 flex-col">
+              <div ref={conversationPaneRef} className="flex h-full min-w-0 flex-col">
                 <header
                   className="drag flex h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+1rem)]"
                   data-testid="workspace-header"
                 >
-                  <TitleMenu title={title} workspace={workspace} agent={!drafting ? agent : undefined} />
+                  <TitleMenu title={title} workspace={workspace} agent={activeAgent} />
                   <HeaderItems workspace={workspace} slot="branch" />
                   <div className="flex-1" />
                   {/* What is left of each agent's plan this week, at the top right. */}
                   {fits && <UsageSummary />}
                   {/* The open conversation's state and actions. */}
                   {agent && !drafting && <AgentTools />}
-                  <SessionInspector workspace={workspace} agent={!drafting ? agent : undefined} fits={fits} />
+                  <SessionInspectorTrigger
+                    agent={activeAgent}
+                    open={summaryMode !== 'hidden'}
+                    onToggle={toggleSummary}
+                    triggerRef={summaryTriggerRef}
+                  />
                   <div className="no-drag flex items-center gap-1 empty:hidden">
                     <HeaderItems workspace={workspace} slot="actions" />
                   </div>
@@ -114,14 +150,26 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                     </HeaderButton>
                   )}
                 </header>
-                <div className="flex min-h-0 flex-1 flex-col">
-                  {hasTabs && <TabStrip workspace={workspace} agentId={agentId} drafting={drafting} />}
-                  {pane ??
-                    (drafting || !agent ? (
-                      <DraftAgentView workspaceId={workspaceId} />
-                    ) : (
-                      <AgentView key={agent.id} agent={agent} />
-                    ))}
+                {hasTabs && <TabStrip workspace={workspace} agentId={agentId} drafting={drafting} />}
+                <div className="relative flex min-h-0 flex-1 flex-col">
+                  <div
+                    className="flex min-h-0 flex-1 flex-col transition-[padding-right] duration-150 ease-out"
+                    style={summaryMode === 'pinned' ? { paddingRight: SUMMARY_PIN_RESERVE } : undefined}
+                  >
+                    {pane ??
+                      (drafting || !agent ? (
+                        <DraftAgentView workspaceId={workspaceId} />
+                      ) : (
+                        <AgentView key={agent.id} agent={agent} />
+                      ))}
+                  </div>
+                  <SessionInspectorCard
+                    workspace={workspace}
+                    agent={activeAgent}
+                    mode={summaryMode}
+                    triggerRef={summaryTriggerRef}
+                    onDismissOutside={dismissSummaryOutside}
+                  />
                 </div>
               </div>
             </ResizablePanel>

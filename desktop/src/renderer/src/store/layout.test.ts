@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { showExplorerTab, toggleExplorerTab, useLayout } from './layout'
+import { closeExplorerTab, showExplorerTab, useLayout } from './layout'
 
-describe('layout explorer summary tab helpers', () => {
+describe('layout explorer tabs', () => {
   beforeEach(() => {
     useLayout.setState({
       explorerOpen: false,
@@ -11,43 +11,19 @@ describe('layout explorer summary tab helpers', () => {
     })
   })
 
-  it('prepends Summary when opened alongside existing tabs and switches cleanly', () => {
+  it('opens tabs in order, avoids duplicates, and reveals neighbour on close', () => {
     showExplorerTab('changes')
     showExplorerTab('files')
+    expect(useLayout.getState().explorerOpen).toBe(true)
     expect(useLayout.getState().explorerTabs).toEqual(['changes', 'files'])
     expect(useLayout.getState().explorerTab).toBe('files')
 
-    toggleExplorerTab('summary', { prepend: true, collapseWhenEmpty: true })
-    expect(useLayout.getState().explorerOpen).toBe(true)
-    expect(useLayout.getState().explorerTabs).toEqual(['summary', 'changes', 'files'])
-    expect(useLayout.getState().explorerTab).toBe('summary')
-
-    // Switching to another tab keeps Summary open in the strip.
     showExplorerTab('changes')
-    expect(useLayout.getState().explorerTabs).toEqual(['summary', 'changes', 'files'])
-    expect(useLayout.getState().explorerTab).toBe('changes')
-
-    // Toggling Summary while on another tab focuses Summary without duplicating it.
-    toggleExplorerTab('summary', { prepend: true, collapseWhenEmpty: true })
-    expect(useLayout.getState().explorerTabs).toEqual(['summary', 'changes', 'files'])
-    expect(useLayout.getState().explorerTab).toBe('summary')
-
-    // Toggling Summary while active closes it and reveals the neighbour, keeping Explorer open.
-    toggleExplorerTab('summary', { prepend: true, collapseWhenEmpty: true })
-    expect(useLayout.getState().explorerOpen).toBe(true)
     expect(useLayout.getState().explorerTabs).toEqual(['changes', 'files'])
     expect(useLayout.getState().explorerTab).toBe('changes')
-  })
 
-  it('collapses Explorer when closing Summary if it was the only open tab', () => {
-    toggleExplorerTab('summary', { prepend: true, collapseWhenEmpty: true })
-    expect(useLayout.getState().explorerOpen).toBe(true)
-    expect(useLayout.getState().explorerTabs).toEqual(['summary'])
-    expect(useLayout.getState().explorerTab).toBe('summary')
-
-    toggleExplorerTab('summary', { prepend: true, collapseWhenEmpty: true })
-    expect(useLayout.getState().explorerOpen).toBe(false)
-    expect(useLayout.getState().explorerTabs).toEqual([])
-    expect(useLayout.getState().explorerTab).toBeNull()
+    closeExplorerTab('changes')
+    expect(useLayout.getState().explorerTabs).toEqual(['files'])
+    expect(useLayout.getState().explorerTab).toBe('files')
   })
 })
