@@ -112,7 +112,6 @@ export interface SettingsBridge {
   agentCli(path: string): Promise<{ install: CliInstall | null; command: string | null; latest: string | null }>
   updateAgent(path: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** Claude Code's or Codex's own installer. */
-  installAgent(provider: string): Promise<{ ok: true } | { ok: false; error: string }>
   /** The config patch that points the service at a CLI it does not find (`unavailable`), or follows a desktop app's CLI; `null`: nothing to change. */
   cliPatch(
     provider: string,

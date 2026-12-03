@@ -15,6 +15,7 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod diff;
 mod acp;
+pub(crate) mod install;
 pub(crate) mod grok;
 
 use serde_json::{Value, json};
@@ -300,6 +301,12 @@ pub(crate) fn binary(provider: &str) -> Option<PathBuf> {
     } else {
         provider
     };
+    on_host(provider)
+}
+
+/// Where `provider` (a program's name) is on this host: on the service's
+/// `PATH`, or where the CLIs and their tools are usually installed.
+pub(crate) fn on_host(provider: &str) -> Option<PathBuf> {
     let mut paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(provider))

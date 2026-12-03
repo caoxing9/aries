@@ -1,8 +1,8 @@
 // What Settings asks of the main process: Aries's folder and the
 // service's log, the settings file (`settings.json`: the look's keys, see
 // `SETTINGS_KEYS`; watched, so an edit there shows at once), the pictures of sent messages kept for phones,
-// the agents' CLIs (how each was installed, its newest version, updating
-// and installing it), and the CLIs the service does not find.
+// the agents' CLIs (how each was installed, its newest version, updating it),
+// and the CLIs the service does not find.
 
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs'
@@ -292,37 +292,6 @@ async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; e
   }
 }
 
-/** The agents' own installers, each into `~/.local/bin`. */
-async function installAgent(provider: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
-  const home = homedir()
-  const bin = join(home, '.local/bin')
-  let script: string
-  let program = provider
-  if (provider === 'claude') script = 'curl -fsSL --retry 3 https://claude.ai/install.sh | bash'
-  else if (provider === 'grok') script = 'curl -fsSL --retry 3 https://x.ai/cli/unified/install.sh | bash'
-  else if (provider === 'antigravity') {
-    script = 'curl -fsSL --retry 3 https://antigravity.google/cli/install.sh | bash'
-    program = 'agy'
-  } else if (provider === 'codex') {
-    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
-    script =
-      `set -e; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; ` +
-      `curl -fsSL --retry 3 -o "$T/codex.tar.gz" https://github.com/openai/codex/releases/latest/download/codex-${arch}-apple-darwin.tar.gz; ` +
-      `tar -xzf "$T/codex.tar.gz" -C "$T"; ` +
-      `F=$(find "$T" -type f -name 'codex*' ! -name '*.tar.gz' | head -n 1); [ -n "$F" ]; ` +
-      `mkdir -p "${bin}"; install -m 755 "$F" "${bin}/codex"`
-  } else return { ok: false, error: 'Aries does not install this agent' }
-  try {
-    // Its own shell, for an installer that puts `~/.local/bin` on its `PATH`.
-    const shell = process.env.SHELL ?? '/bin/zsh'
-    await run('/bin/bash', ['-c', script], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, SHELL: shell })
-  } catch (error) {
-    return { ok: false, error: (error as Error).message }
-  }
-  if (!existsSync(join(bin, String(program)))) return { ok: false, error: `the installer left no ${program} in ${bin}` }
-  return { ok: true }
-}
-
 // ---------------------------------------------------------------------------
 // The CLIs the service does not find
 
@@ -488,7 +457,6 @@ export function registerSettings(): void {
   ipcMain.handle('settings:clearPictures', () => rmSync(dataPath('sent-pictures'), { recursive: true, force: true }))
   ipcMain.handle('settings:agentCli', (_event, path: unknown) => agentCli(path))
   ipcMain.handle('settings:updateAgent', (_event, path: unknown) => updateAgent(path))
-  ipcMain.handle('settings:installAgent', (_event, provider: unknown) => installAgent(provider))
   ipcMain.handle('settings:cliPatch', (_event, provider: unknown, unavailable: unknown, command: unknown) =>
     typeof provider === 'string' ? cliPatch(provider, unavailable === true, command) : null,
   )

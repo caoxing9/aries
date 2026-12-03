@@ -1429,6 +1429,24 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             Ok(reply(json!({"provider":name})))
         }
         .await,
+        // Installs the CLI a provider runs on this host with its own
+        // installer, then says the providers again.
+        "provider.install.request" => async {
+            let name = text(request, "provider")?;
+            let (_, family) = provider_of(name)?;
+            let family =
+                family.ok_or_else(|| format!("{name} is not a provider this host runs"))?;
+            let program = provider::install::run(family).await?;
+            if let Ok(config) = crate::config::read(&shared.borrow().home) {
+                shared
+                    .borrow()
+                    .publish("providers_snapshot_update", provider::snapshot(&config));
+            }
+            Ok(reply(
+                json!({"provider":name,"path":program.display().to_string()}),
+            ))
+        }
+        .await,
         "provider_diagnostic_request" => async {
             let name = text(request, "provider")?;
             let (settings, _) = provider_of(name)?;

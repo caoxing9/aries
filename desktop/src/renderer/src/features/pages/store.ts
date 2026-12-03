@@ -296,11 +296,15 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
 export async function installAgent(provider: string): Promise<void> {
   if (usePages.getState().agentInstalls[provider]?.running) return
   set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: true } } }))
-  const r = await window.aries.settings.installAgent(provider)
-  set((st) => ({
-    agentInstalls: { ...st.agentInstalls, [provider]: r.ok ? { running: false } : { running: false, error: r.error } },
-  }))
-  if (r.ok) refreshProviders([provider])
+  let error: string | undefined
+  try {
+    // On the host the provider runs on, by its own installer: minutes on a slow line.
+    await client.request('provider.install.request', { provider }, 16 * 60_000)
+  } catch (e) {
+    error = (e as Error).message
+  }
+  set((st) => ({ agentInstalls: { ...st.agentInstalls, [provider]: { running: false, error } } }))
+  if (!error) refreshProviders([provider])
 }
 
 const bundledSent = new Set<string>()
