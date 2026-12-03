@@ -13,7 +13,7 @@
 |---|---|---|
 | `github` | 集成 | 用本机 `gh` 的登录。提供触发器「有人请求我 review」「仓库里有新 issue」（每 5 分钟看一次，自动化页的「处理新 issue」用的就是它） |
 | `feishu` | 集成 | 用你本人的飞书身份登录一次，供自动化按名字找同事、给同事发消息 |
-| `agent-usage` | 集成（可选） | 「Antigravity 与 Grok 用量」：把这两个 Agent 的套餐余量加进用量（右上角的余量、用量页、额度提醒）。默认不在，在「集成」页的「Aries 自带」里点一下才加上，加上后可以关掉。Antigravity 用 `agy usage --json`（1.5.22 起，给它一个自己的 HOME 和一份令牌副本；更早的 CLI 没有这条命令，改用它的登录向 Google 查询），Grok 用 `grok usage --json`，说不出时问它 ACP 的 `_x.ai/billing` |
+| `agent-usage` | 集成（可选） | 「Antigravity 与 Grok 用量」：把这两个 Agent 的套餐余量加进用量（右上角的余量、用量页、额度提醒）。默认不在，在「集成」页的「Aries 自带」里点一下才加上，加上后可以关掉。Antigravity 用 `agy usage --json`（1.5.22 起，给它一个自己的 HOME 和一份令牌副本；更早的 CLI 没有这条命令，条目里提示升级），Grok 用 `grok usage --json`，说不出时问它 ACP 的 `_x.ai/billing` |
 | `github-pr-watch` | 插件 | 「GitHub PR 值守」：有人请求你 review 时，在飞书告诉请求的人你在 review，替你 review：问题按级别写在对应的代码行上、整体给出评级，并在飞书通知作者。依赖上面两个集成 |
 
 清单的写法见 [服务指南](../docs/native-service.md#集成与插件)。在「集成」页里安装一个同 id 的包会替换这里自带的那个。
