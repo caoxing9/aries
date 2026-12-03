@@ -138,10 +138,16 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
                 }
                 read
             };
-            // And what the integrations there read (`usage` in a manifest).
-            let (mut providers, codex, more) =
-                tokio::join!(claude, codex_usage(), crate::plugin::usage(home));
+            // Antigravity's and Grok's, where they are there; and what the
+            // integrations there read (`usage` in a manifest).
+            let (mut providers, codex, agents, more) = tokio::join!(
+                claude,
+                codex_usage(),
+                crate::agent_usage::read(&config, home),
+                crate::plugin::usage(home)
+            );
             providers.extend(codex);
+            providers.extend(agents);
             // An agent the service reads itself is not read twice.
             for entry in more {
                 if !providers.iter().any(|known| known["providerId"] == entry["providerId"]) {
