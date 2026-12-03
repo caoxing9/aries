@@ -408,11 +408,175 @@ html.vibrant body {
     --mark-runes: #ffd2b4;
   }
 }
+/* Another icon picked (Settings › App icon): the mark in its colours, set by WorkingMark (--look-*);
+ * on a dark ground its neon. */
+.mark-working[data-look] {
+  --mark-0: var(--look-0);
+  --mark-1: var(--look-1);
+  --mark-2: var(--look-2);
+  --mark-runes: var(--look-runes);
+}
+@media (prefers-color-scheme: dark) {
+  .mark-working[data-look] {
+    --mark-0: var(--look-dark-0);
+    --mark-1: var(--look-dark-1);
+    --mark-2: var(--look-dark-2);
+    --mark-runes: var(--look-dark-runes);
+  }
+}
+/* The slime icons' mark, the circle as goo: it wobbles (@aries/core/mark's wobbleAt), the star is cast,
+ * each drip stretches from its top, lets its drop go and springs back (dripAt, DRIP), the drop falling
+ * DROP_FALL and fading. Each drip's delay is its phase. */
+.mark-goo {
+  transform-box: view-box;
+  transform-origin: 512px 512px;
+  animation: mark-goo-wobble 1.8s ease-in-out infinite;
+}
+.mark-goo-star {
+  stroke-dasharray: var(--star);
+  stroke-dashoffset: var(--star);
+  animation: mark-working-cast 3.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+.mark-goo-tongue,
+.mark-goo-drop {
+  transform-box: fill-box;
+  animation: mark-goo-tongue 2.6s linear infinite;
+}
+.mark-goo-tongue {
+  transform-origin: 50% 0;
+}
+.mark-goo-drop {
+  transform-origin: 50% 50%;
+  animation-name: mark-goo-drop;
+}
+@keyframes mark-goo-wobble {
+  0%,
+  50%,
+  100% {
+    transform: scale(1, 1);
+  }
+  25% {
+    transform: scale(1.025, 0.975);
+  }
+  75% {
+    transform: scale(0.975, 1.025);
+  }
+}
+@keyframes mark-goo-tongue {
+  0% {
+    transform: scaleY(0.35);
+    animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+  }
+  60% {
+    transform: scaleY(1);
+    animation-timing-function: cubic-bezier(0.5, 1, 0.89, 1);
+  }
+  75%,
+  100% {
+    transform: scaleY(0.35);
+  }
+}
+@keyframes mark-goo-drop {
+  0% {
+    transform: translateY(var(--rise)) scale(0);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+  }
+  60% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  92%,
+  100% {
+    transform: translateY(70px) scale(0.8);
+    opacity: 0;
+  }
+}
+/* Inky's mark, the pet hopping (@aries/core/mark's HOP, from its footprint at JELLY_FOOT), its shadow
+ * shrinking as it rises, the sparks twinkling. */
+.mark-jelly-hop,
+.mark-jelly-shadow {
+  transform-box: view-box;
+  transform-origin: 512px 895px;
+  animation: mark-jelly-hop 1.5s infinite;
+  animation-timing-function: ease-in-out;
+}
+.mark-jelly-shadow {
+  transform-origin: 512px 901px;
+  animation-name: mark-jelly-shadow;
+}
+.mark-jelly-sparks {
+  animation: mark-jelly-twinkle 1.2s ease-in-out infinite;
+}
+@keyframes mark-jelly-hop {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.08, 0.9);
+  }
+  18% {
+    transform: translateY(-40px) scale(0.94, 1.08);
+  }
+  45% {
+    transform: translateY(-120px) scale(1, 1);
+  }
+  70% {
+    transform: translateY(-40px) scale(0.95, 1.06);
+  }
+  80% {
+    transform: translateY(0) scale(1.1, 0.88);
+  }
+  90% {
+    transform: translateY(0) scale(0.98, 1.03);
+  }
+}
+@keyframes mark-jelly-shadow {
+  0%,
+  80%,
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  18%,
+  70% {
+    transform: scaleX(0.87);
+    opacity: 0.8;
+  }
+  45% {
+    transform: scaleX(0.6);
+    opacity: 0.4;
+  }
+}
+@keyframes mark-jelly-twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* Drawn as the icon, still (the mark on its backdrop, not loading). */
+.mark-still,
+.mark-still * {
+  animation: none !important;
+}
+.mark-still .mark-working-star,
+.mark-still .mark-goo-star {
+  stroke-dashoffset: 0;
+}
 @media (prefers-reduced-motion: reduce) {
   .mark-working-rings,
   .mark-working-runes,
   .mark-working-dashed,
-  .mark-working-star {
+  .mark-working-star,
+  .mark-goo,
+  .mark-goo-star,
+  .mark-goo-tongue,
+  .mark-goo-drop,
+  .mark-jelly-hop,
+  .mark-jelly-shadow,
+  .mark-jelly-sparks {
     animation: none;
     stroke-dashoffset: 0;
   }
@@ -426,6 +590,11 @@ html.vibrant body {
   }
 }
 
+/* There the stars are drawn, not left at the start of their cast. */
+html[data-motion='reduced'] .mark-working-star,
+html[data-motion='reduced'] .mark-goo-star {
+  stroke-dashoffset: 0;
+}
 /* Settings › Appearance › Customize › Effects › Animation: reduced, as macOS's "Reduce motion" does. */
 html[data-motion='reduced'] *,
 html[data-motion='reduced'] ::before,
