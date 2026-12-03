@@ -430,11 +430,9 @@ let fileRead = false
 
 function startLook(): void {
   if (typeof window === 'undefined' || !window.aries) return
-  // After the shell's own start, which sets the appearance too.
   setTimeout(() => applyLook(useSettings.getState()), 0)
   useSettings.subscribe((s, before) => {
     if (!FILE_SETTINGS.some((k) => s[k] !== before[k])) return
-    // After every other listener (the shell sets the appearance too).
     queueMicrotask(() => applyLook(useSettings.getState()))
     if (fileRead) void window.aries.settings?.writeFile(toFile(s))
   })

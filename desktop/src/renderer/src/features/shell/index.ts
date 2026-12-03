@@ -95,11 +95,8 @@ if (bridge?.onMenu) {
     if (useApp.getState().agents[agentId]) openAgent(agentId)
   })
 
-  // The window, the menus and `prefers-color-scheme` follow the setting.
-  bridge.setAppearance(useSettings.getState().appearance)
-  useSettings.subscribe((settings, before) => {
-    if (settings.appearance !== before.appearance) bridge.setAppearance(settings.appearance)
-  })
+  // The window, the menus and `prefers-color-scheme`: `applyLook` (pages/look) sets them,
+  // so a background of one's own and the Theme setting never pull against each other.
   // The Dock's icon too (the main process shows the one kept before this page loads).
   bridge.setAppIcon?.(useSettings.getState().appIcon)
   useSettings.subscribe((settings, before) => {
