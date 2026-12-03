@@ -16,6 +16,8 @@ target/debug/aries-service daemon stop
 
 每个 Agent 是一个比进程活得久的会话。服务按需启动宿主机自己的 CLI，用 CLI 保存的会话 ID 续聊；进程空闲 15 分钟后退出，下一条消息到来时再拉起。
 
+Claude Code 和 Codex 的会话也可以在终端里接着聊（`claude --resume <会话ID>`）。Mac 应用发现 CLI 的会话文件在没有回合运行时变了，等它停写 6 秒后请服务重读（`refresh_agent_request`，同一会话至少间隔 30 秒），服务把终端里新增的消息和处理过程补进时间线。从 Aries 发消息前也会先补一次，再用新进程续聊，让模型知道终端里说过的话；旧进程里还有后台任务时不换。不要两边同时发消息，对话会分叉。
+
 - **Claude Code**：`claude -p` 的双向 stream-json。回复和思考按增量推送，工具调用带输入、输出和 diff；需要授权时，CLI 的 `can_use_tool` 请求变成客户端的审批卡（工具、计划、提问三种）。模式切换、换模型和中断都通过控制请求作用于正在运行的进程，回合进行中发来的消息会并入当前回合。
 - **Codex**：`codex app-server` 的 JSON-RPC。一个线程对应一个会话，一条消息对应一个回合；命令执行、文件修改和提问的审批同样变成审批卡。默认模式沿用 `~/.codex/config.toml` 里的审批与沙箱设置，`read-only` 和 `full-access` 模式会覆盖它。
 - **Antigravity**：Google 的 Antigravity CLI（`agy acp`，取代个人账号已停用的 Gemini CLI），走 Agent Client Protocol，启动和授权方式照 T3 Code 的做法：
@@ -77,7 +79,7 @@ target/debug/aries-service daemon start
 | 会话 | Claude Code 和 Codex 的流式回复、工具调用、审批卡（含“始终允许”）、权限模式、换模型与思考强度、用量、回合中追加消息、中断、重启后续聊、时间线分页 |
 | 回退与分叉 | 回到某条消息之前：Claude Code 可回退文件、对话或两者；Codex 只能回退对话。把一段对话作为上下文带进新会话 |
 | 后台任务 | 列出并停止 Claude Code 在后台运行的命令和子 Agent |
-| 导入会话 | 列出 CLI 里尚未加入 Aries 的会话，按需逐个导入 |
+| 导入会话 | 列出 CLI 里尚未加入 Aries 的会话，按需逐个导入；之后在终端里继续的内容会补进来 |
 | 子 Agent | Agent 派出的子 Agent 列表、状态，以及各自独立的时间线 |
 | 斜杠命令 | Claude Code 在该目录下可用的命令、技能和插件命令；Codex 是 Aries 代做的命令加上它的技能（`skills/list`），`/技能名` 按 Codex 的 `$技能名` 发出。列表在服务端最多保留 5 分钟；Codex 没列出技能（报错或超时）的那次不保留，下次打开列表重新问，原因写进服务日志 |
 | 项目与工作区 | 注册已有目录、创建本地工作区或 Git worktree、创建 Agent、重命名工作区、置顶、归档与恢复、清除提醒、找回丢失的工作区目录、Agent 归档与历史搜索 |
