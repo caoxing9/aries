@@ -91,7 +91,7 @@ export function BackgroundWorkSheet({ agentId }: { agentId: string }) {
     )
   }
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-6 px-5 pt-2 pb-10">
+    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-6 px-5 pt-6 pb-10">
       {work.pieces.map((p) => (
         <View key={p.id} className="gap-2">
           <View className="flex-row items-baseline gap-3">

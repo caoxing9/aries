@@ -117,7 +117,7 @@ export default function Feedback() {
     <KeyboardAwareScrollView
       contentInsetAdjustmentBehavior="automatic"
       className="flex-1 bg-grouped"
-      contentContainerClassName="gap-4 p-4 pb-10"
+      contentContainerClassName="gap-4 px-4 pt-6 pb-10"
       keyboardShouldPersistTaps="handled"
       bottomOffset={16}
     >

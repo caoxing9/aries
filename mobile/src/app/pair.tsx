@@ -38,7 +38,7 @@ export default function Pair() {
     <ScrollView
       className="flex-1 bg-background"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 p-5"
+      contentContainerClassName="gap-4 px-5 pt-6 pb-5"
       keyboardShouldPersistTaps="handled"
     >
       <Field label={direct ? t('Address') : t('Pairing link')}>
