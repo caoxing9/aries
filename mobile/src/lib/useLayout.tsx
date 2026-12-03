@@ -2,7 +2,8 @@
 // and the window's size, turned into `Layout` (lib/layout.ts); and the
 // sidebar's state, which outlives a fold.
 
-import { createContext, use, useState, type ReactNode } from 'react'
+import * as SecureStore from 'expo-secure-store'
+import { createContext, use, useEffect, useState, type ReactNode } from 'react'
 import { Platform, StyleSheet, useWindowDimensions } from 'react-native'
 import { create } from 'zustand'
 import { nativeLayoutMetricsView } from '../../modules/aries-layout'
@@ -28,7 +29,9 @@ export function LayoutProvider({ children }: { children: ReactNode }) {
   const [metrics, setMetrics] = useState<LayoutMetrics | null>(null)
   // Pairing (no computer yet) is one screen, whatever the window.
   const paired = useHosts((s) => s.current !== null)
-  const layout = paired ? deriveLayout({ width, height, isPad: IS_PAD, metrics }) : PHONE
+  const preferredWidth = useSidebar((s) => s.width)
+  useEffect(loadSidebar, [])
+  const layout = paired ? deriveLayout({ width, height, isPad: IS_PAD, metrics, preferredWidth }) : PHONE
   const value: WindowLayout = { ...layout, device: deviceType(IS_PAD, metrics), metrics }
   return (
     <Context value={value}>
@@ -51,11 +54,46 @@ export function useLayout(): WindowLayout {
 /**
  * The sidebar. `hidden`: put away beside the conversation (split), the conversation the window's
  * width until it is shown again. `open`: floating over it (overlay), until a conversation is picked.
+ * `width`: as last dragged, null for the window's own. `hidden` and `width` are kept across launches
+ * (as Lody keeps its sidebar's).
  */
-export const useSidebar = create<{ hidden: boolean; open: boolean }>(() => ({ hidden: false, open: false }))
+export const useSidebar = create<{ hidden: boolean; open: boolean; width: number | null }>(() => ({
+  hidden: false,
+  open: false,
+  width: null,
+}))
+
+const KEY = 'aries.sidebar'
+
+function loadSidebar() {
+  SecureStore.getItemAsync(KEY)
+    .then((text) => {
+      if (!text) return
+      const saved = JSON.parse(text) as { hidden?: unknown; width?: unknown }
+      useSidebar.setState({
+        hidden: saved.hidden === true,
+        width: typeof saved.width === 'number' ? saved.width : null,
+      })
+    })
+    .catch(() => {})
+}
+
+function saveSidebar() {
+  const { hidden, width } = useSidebar.getState()
+  SecureStore.setItemAsync(KEY, JSON.stringify({ hidden, width })).catch(() => {})
+}
 
 /** Shows or puts away the sidebar, as the layout has it. */
 export function toggleSidebar(mode: Layout['mode']) {
   if (mode === 'overlay') useSidebar.setState((s) => ({ open: !s.open }))
-  else useSidebar.setState((s) => ({ hidden: !s.hidden }))
+  else {
+    useSidebar.setState((s) => ({ hidden: !s.hidden }))
+    saveSidebar()
+  }
+}
+
+/** The sidebar's width as dragged to; null: the window's own again. */
+export function setSidebarWidth(width: number | null) {
+  useSidebar.setState({ width: width === null ? null : Math.round(width) })
+  saveSidebar()
 }

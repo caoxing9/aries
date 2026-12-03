@@ -30,7 +30,7 @@ describe('deriveLayout', () => {
 
   it('splits an iPad wide enough, by its width alone', () => {
     const l = deriveLayout({ width: 834, height: 1194, isPad: true, metrics: null })
-    expect(l).toEqual({ mode: 'split', sidebarWidth: 280, gap: 0, atFold: false })
+    expect(l).toEqual({ mode: 'split', sidebarWidth: 280, gap: 0, atFold: false, minWidth: 240, maxWidth: 420 })
     expect(deriveLayout({ width: 1194, height: 834, isPad: true, metrics: null }).sidebarWidth).toBe(380)
     // Slide Over, a third of Split View: a phone's.
     expect(deriveLayout({ width: 320, height: 1194, isPad: true, metrics: null }).mode).toBe('phone')
@@ -52,6 +52,8 @@ describe('deriveLayout', () => {
       sidebarWidth: 430,
       gap: 12,
       atFold: true,
+      minWidth: 430,
+      maxWidth: 430,
     })
   })
 
@@ -82,6 +84,31 @@ describe('deriveLayout', () => {
       reservedRegions: [{ kind: 'division', x: 470, y: 0, width: 12, height: 700 }],
     })
     expect(deriveLayout({ width: 951, height: 700, isPad: false, metrics: m }).atFold).toBe(false)
+  })
+})
+
+describe('a dragged sidebar', () => {
+  it('keeps the width last dragged, within what the window allows', () => {
+    const at = (preferredWidth: number | null, width = 1194) =>
+      deriveLayout({ width, height: 834, isPad: true, metrics: null, preferredWidth }).sidebarWidth
+    expect(at(null)).toBe(380)
+    expect(at(300)).toBe(300)
+    expect(at(100)).toBe(240)
+    expect(at(900)).toBe(420)
+    // A narrower window keeps the conversation its least.
+    expect(at(420, 700)).toBe(380)
+  })
+
+  it('cannot be dragged off a fold', () => {
+    const m = metrics({
+      width: 951,
+      height: 700,
+      hasHinge: true,
+      horizontalSizeClass: 'regular',
+      reservedRegions: [{ kind: 'division', x: 470, y: 0, width: 12, height: 700 }],
+    })
+    const l = deriveLayout({ width: 951, height: 700, isPad: false, metrics: m, preferredWidth: 260 })
+    expect([l.sidebarWidth, l.minWidth, l.maxWidth]).toEqual([470, 470, 470])
   })
 })
 
