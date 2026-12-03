@@ -732,7 +732,9 @@ pub fn activity_state(summary: &Summary, wants: &Wants) -> Value {
         .map(|r| {
             let title = if wants.hide || r.title.trim().is_empty() { untitled(zh).to_owned() } else { clip(&r.title, 60) };
             let detail = if wants.hide || !r.stage.waiting() { String::new() } else { clip(&r.detail, 120) };
-            json!({ "id": r.agent, "stage": r.stage.key(), "label": r.stage.words(zh), "title": title, "mark": mark(&r.provider), "detail": detail, "at": r.at })
+            // An approval's id: the Live Activity answers it (allow, deny).
+            let permission = if r.stage == Stage::Permission { r.permission.clone().unwrap_or_default() } else { String::new() };
+            json!({ "id": r.agent, "stage": r.stage.key(), "label": r.stage.words(zh), "title": title, "mark": mark(&r.provider), "detail": detail, "permission": permission, "at": r.at })
         })
         .collect();
     json!({

@@ -101,7 +101,9 @@ fn the_live_activity_shows_what_waits_first_then_what_runs() {
     assert!(!Summary::new(vec![row("d", Stage::Done, 1), row("f", Stage::Failed, 2)]).active());
     let state = activity_state(&s, &wants("zh"));
     assert_eq!((state["waiting"].as_u64(), state["running"].as_u64(), state["done"].as_u64()), (Some(2), Some(2), Some(1)));
-    assert_eq!(state["rows"][0], json!({ "id": "q", "stage": "question", "label": "需要回答", "title": "对话 q", "mark": "CC", "detail": "npm test", "at": 2 }));
+    assert_eq!(state["rows"][0], json!({ "id": "q", "stage": "question", "label": "需要回答", "title": "对话 q", "mark": "CC", "detail": "npm test", "permission": "", "at": 2 }));
+    let asking = Summary::new(vec![Row { permission: Some("p1".into()), ..row("p", Stage::Permission, 1) }]);
+    assert_eq!(activity_state(&asking, &wants("en"))["rows"][0]["permission"], "p1", "an approval is answered from it");
     // Only what waits says what it waits on.
     assert_eq!(state["rows"][2]["detail"], "");
     let hidden = activity_state(&s, &Wants { hide: true, ..wants("en") });

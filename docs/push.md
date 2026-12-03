@@ -71,6 +71,17 @@ ended; one that waits says on what (the command, the question). A tap
 opens the conversation (`aries://chat/<agent>?host=<computer id>`).
 "Hide content" leaves the titles and commands out.
 
+An approval it shows is answered on it, as Lody's is: **Allow** (after
+Face ID, as on a notification) and **Deny** under the first one on the
+Lock Screen, and under the most pressing one in the expanded Dynamic
+Island (iOS 17+). The buttons run App Intents in the app's process
+(`mobile/targets/live-activity/_shared/AnswerIntent.swift`, in both the
+widget and the app), which hand the answer to the app's JavaScript; it
+sends it as a notification's Allow and Deny are sent (over the session, or
+sealed through the gateway), and the Live Activity's next update shows it
+answered. One not sent within ten minutes is dropped (the computer would
+refuse it).
+
 One per computer (space) on a phone (iOS 17.2+, Settings › Live Activity):
 
 - **Start:** the phone registers the token that starts one
@@ -100,10 +111,11 @@ computer's id at the gateway), its `ContentState`:
 ```json
 { "waiting": 1, "running": 2, "done": 0,
   "rows": [{ "id": "<agent>", "stage": "permission", "label": "需要授权", "title": "修登录页",
-             "mark": "CC", "detail": "npm test", "at": 1796283600 }] }
+             "mark": "CC", "detail": "npm test", "permission": "<its id>", "at": 1796283600 }] }
 ```
 
-`stage` is `question`, `permission`, `running`, `failed` or `done`; `label`
+`permission` is the approval a `permission` row waits for (empty
+otherwise); `stage` is `question`, `permission`, `running`, `failed` or `done`; `label`
 is it in the phone's language; `at` (Unix seconds) the turn's start, or
 its end for one that ended. The same type is in the widget
 (`mobile/targets/live-activity`), the app's module

@@ -126,10 +126,38 @@ struct RowView: View {
   }
 }
 
+/// Allow and Deny for an approval the row waits for (iOS 17+), answered in
+/// the app's process (`_shared/AnswerIntent.swift`).
+struct Answer: View {
+  let row: Row
+  let host: String
+  var body: some View {
+    if #available(iOS 17.0, *), row.stage == "permission", let permission = row.permission, !permission.isEmpty {
+      HStack(spacing: 8) {
+        Button(intent: DenyIntent(host: host, agent: row.id, permission: permission)) {
+          Text(zh ? "拒绝" : "Deny").frame(maxWidth: .infinity)
+        }
+        .tint(.gray)
+        Button(intent: AllowIntent(host: host, agent: row.id, permission: permission)) {
+          Text(zh ? "允许" : "Allow").frame(maxWidth: .infinity)
+        }
+        .tint(stageColor("permission"))
+      }
+      .font(.subheadline.weight(.semibold))
+      .buttonStyle(.borderedProminent)
+      .buttonBorderShape(.capsule)
+    }
+  }
+}
+
 struct LockScreen: View {
   let shown: Shown
   let host: String
   let stale: Bool
+  /// The first approval it shows, answered here.
+  var asking: String? {
+    shown.rows.prefix(3).first { $0.stage == "permission" && !($0.permission ?? "").isEmpty }?.id
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
@@ -141,8 +169,13 @@ struct LockScreen: View {
         Spacer()
         Counts(shown: shown)
       }
-      ForEach(shown.rows.prefix(4), id: \.id) { row in
+      // The Lock Screen gives it 160 points: a row fewer with the buttons.
+      ForEach(shown.rows.prefix(asking == nil ? 4 : 3), id: \.id) { row in
         RowView(row: row, host: host)
+        // The first approval is answered here.
+        if row.id == asking {
+          Answer(row: row, host: host)
+        }
       }
       if shown.rows.isEmpty {
         Text(zh ? "都完成了" : "All done").font(.subheadline).foregroundStyle(.secondary)
@@ -191,6 +224,9 @@ struct AriesLiveActivity: Widget {
             if let top, !top.detail.isEmpty {
               Text(top.detail).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let top {
+              Answer(row: top, host: host)
             }
             ForEach(shown.rows.dropFirst().prefix(2), id: \.id) { row in
               RowView(row: row, host: host)

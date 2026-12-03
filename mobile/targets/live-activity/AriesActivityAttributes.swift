@@ -18,6 +18,9 @@ public struct AriesActivityAttributes: ActivityAttributes {
     public var mark: String
     /// What it waits on: the command, the question.
     public var detail: String
+    /// The approval it waits for, answered from the Live Activity (absent
+    /// from an older computer's).
+    public var permission: String?
     /// When its turn began (running, waiting) or ended (Unix seconds).
     public var at: Double
   }

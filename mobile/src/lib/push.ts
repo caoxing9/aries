@@ -27,9 +27,12 @@ import { type Host, useHosts } from './hosts'
 import { isZh, t } from './i18n'
 import { movedEarlier } from './earlier'
 import {
+  answeredLive,
   endActivities,
   liveActivitySupported,
+  liveAnswers,
   onActivity,
+  onLiveAnswer,
   onStartToken,
   type Showing,
   showing,
@@ -277,6 +280,23 @@ async function tellActivity(a: Showing): Promise<void> {
   await act(g, cred.key, { token: cred.token, at: Math.floor(Date.now() / 1000), kind: 'activity', live: a.token })
 }
 
+/** Approvals answered on the Live Activity: each sent as a notification's Allow or Deny, then off the list; one older than ten minutes (the computer refuses it) dropped. */
+let sendingLive = false
+async function sendLiveAnswers(): Promise<void> {
+  if (sendingLive) return
+  sendingLive = true
+  try {
+    for (const a of liveAnswers()) {
+      const host = hostOfGateway(a.host)
+      if (host && Date.now() / 1000 - a.at < 600)
+        await answer(host, { agent: a.agent, permission: a.permission }, a.allow ? 'allow' : 'deny')
+      answeredLive(a.id)
+    }
+  } finally {
+    sendingLive = false
+  }
+}
+
 /** A computer forgotten here: it is told to stop pushing to this phone, now and at each launch until it hears. */
 export function forgetPushes(host: Host): void {
   const g = gateways[host.id]
@@ -334,8 +354,11 @@ export async function startPush(): Promise<void> {
   // The Live Activity's tokens, as Apple gives them.
   onStartToken(() => void register())
   onActivity((a) => void tellActivity(a))
+  onLiveAnswer(() => void sendLiveAnswers())
   Notifications.addNotificationResponseReceivedListener((r) => void onResponse(r))
   const last = await Notifications.getLastNotificationResponseAsync()
   if (last) void onResponse(last)
   void retryForgotten()
+  // Answered on the Live Activity before this started (the app woken for it).
+  void sendLiveAnswers()
 }

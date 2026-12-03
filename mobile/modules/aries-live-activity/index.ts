@@ -12,13 +12,28 @@ export interface Showing {
   token: string
 }
 
+/** An approval answered on the Live Activity (Allow, Deny). */
+export interface LiveAnswer {
+  id: string
+  /** The computer's id at the push gateway. */
+  host: string
+  agent: string
+  permission: string
+  allow: boolean
+  /** When (Unix seconds). */
+  at: number
+}
+
 interface Native {
   supported(): boolean
   startToken(): string
   activities(): Showing[]
   end(host: string | null): Promise<void>
+  answers(): LiveAnswer[]
+  answered(id: string): void
   addListener(event: 'onStartToken', listener: (e: { token: string }) => void): EventSubscription
   addListener(event: 'onActivity', listener: (e: Showing) => void): EventSubscription
+  addListener(event: 'onAnswer', listener: () => void): EventSubscription
 }
 
 const native = requireOptionalNativeModule<Native>('AriesLiveActivity')
@@ -36,5 +51,15 @@ export function onStartToken(listener: (token: string) => void): () => void {
 /** A Live Activity's token, or its end (`token` empty). */
 export function onActivity(listener: (a: Showing) => void): () => void {
   const sub = native?.addListener('onActivity', listener)
+  return () => sub?.remove()
+}
+
+/** The approvals answered on the Live Activity and not yet sent. */
+export const liveAnswers = (): LiveAnswer[] => native?.answers() ?? []
+export const answeredLive = (id: string): void => native?.answered(id)
+
+/** An approval was answered on the Live Activity: read them with `liveAnswers`. */
+export function onLiveAnswer(listener: () => void): () => void {
+  const sub = native?.addListener('onAnswer', listener)
   return () => sub?.remove()
 }

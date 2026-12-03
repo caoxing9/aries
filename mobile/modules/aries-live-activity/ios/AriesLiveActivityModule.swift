@@ -6,8 +6,14 @@ import ExpoModulesCore
 /// it with that activity's own token. This hears both as Apple gives them
 /// (also when a push started one while the app was not open: Apple wakes
 /// the app for its token), keeps one activity per computer, and ends them
-/// when asked.
+/// when asked. An approval answered on it (Allow, Deny: `AnswerIntent` in
+/// the widget's `_shared`) is handed to JavaScript to send.
 public final class AriesLiveActivityModule: Module {
+  /// As `LiveAnswers` in the widget's `_shared/AnswerIntent.swift` has them.
+  private static let answersKey = "aries.liveActivity.answers"
+  private static let answerPosted = Notification.Name("AriesLiveActivityAnswer")
+  private var answerObserver: NSObjectProtocol?
+
   private let lock = NSLock()
   private var startToken = ""
   /// The activities showing, by id: their computer and token.
@@ -18,14 +24,35 @@ public final class AriesLiveActivityModule: Module {
   public func definition() -> ModuleDefinition {
     Name("AriesLiveActivity")
 
-    Events("onStartToken", "onActivity")
+    Events("onStartToken", "onActivity", "onAnswer")
 
     OnCreate {
       self.watch()
+      self.answerObserver = NotificationCenter.default.addObserver(
+        forName: Self.answerPosted, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.sendEvent("onAnswer", [:])
+      }
     }
 
     OnDestroy {
       self.tasks.forEach { $0.cancel() }
+      if let observer = self.answerObserver {
+        NotificationCenter.default.removeObserver(observer)
+      }
+    }
+
+    /// The approvals answered on the Live Activity, not yet sent:
+    /// `{ id, host, agent, permission, allow, at }`.
+    Function("answers") { () -> [[String: Any]] in
+      UserDefaults.standard.array(forKey: Self.answersKey) as? [[String: Any]] ?? []
+    }
+
+    /// An answer sent (or too old to send): off the list.
+    Function("answered") { (id: String) in
+      let defaults = UserDefaults.standard
+      let left = (defaults.array(forKey: Self.answersKey) as? [[String: Any]] ?? []).filter { $0["id"] as? String != id }
+      defaults.set(left, forKey: Self.answersKey)
     }
 
     /// Live Activities can be started by push here, and are allowed.
