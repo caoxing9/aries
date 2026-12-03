@@ -25,6 +25,8 @@ import android.util.Base64
 import android.util.LruCache
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
@@ -37,6 +39,7 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -237,6 +240,40 @@ class ChipSpan(val spec: ChipSpec, private val owner: AriesComposerView) : Repla
 /** The text field itself: pastes text plainly (a picture, as a picture), copies chips as what they stand for. */
 @SuppressLint("ViewConstructor")
 class ComposerEditText(context: Context, private val owner: AriesComposerView) : EditText(context) {
+  /** The chip a touch went down on: lifted on it again, without moving or holding, it is a tap that opens it. */
+  private var downChip: ChipSpec? = null
+  private var downX = 0f
+  private var downY = 0f
+  private var downAt = 0L
+
+  @SuppressLint("ClickableViewAccessibility")
+  override fun onTouchEvent(e: MotionEvent): Boolean {
+    when (e.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        downChip = owner.chipAt(e.x, e.y)
+        downX = e.x
+        downY = e.y
+        downAt = e.eventTime
+      }
+      MotionEvent.ACTION_MOVE ->
+        if (downChip != null && hypot(e.x - downX, e.y - downY) > ViewConfiguration.get(context).scaledTouchSlop) downChip = null
+      MotionEvent.ACTION_CANCEL -> downChip = null
+      MotionEvent.ACTION_UP -> {
+        val chip = downChip
+        downChip = null
+        if (chip != null && e.eventTime - downAt < ViewConfiguration.getLongPressTimeout() && owner.chipAt(e.x, e.y)?.key == chip.key) {
+          // the editor lets go of the touch (no caret put there, no keyboard), and the chip is opened
+          val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+          super.onTouchEvent(cancel)
+          cancel.recycle()
+          owner.pressChip(chip)
+          return true
+        }
+      }
+    }
+    return super.onTouchEvent(e)
+  }
+
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
     super.onSelectionChanged(selStart, selEnd)
     @Suppress("SENSELESS_COMPARISON")
@@ -274,6 +311,7 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
   private val onSelectRange by EventDispatcher()
   private val onHeight by EventDispatcher()
   private val onPasteImage by EventDispatcher()
+  private val onPressChip by EventDispatcher()
 
   var fontSize = 16f
   var lineHeight = 22f
@@ -297,6 +335,30 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
 
   companion object {
     private val thumbs = LruCache<String, Bitmap>(48)
+  }
+
+  /** The chip under a point of the editor (its own coordinates), if any. */
+  fun chipAt(x: Float, y: Float): ChipSpec? {
+    val layout = editor.layout ?: return null
+    val s = editor.text ?: return null
+    val lx = x - editor.totalPaddingLeft + editor.scrollX
+    val ly = (y - editor.totalPaddingTop + editor.scrollY).toInt()
+    val line = layout.getLineForVertical(ly)
+    if (ly < layout.getLineTop(line) || ly > layout.getLineBottom(line)) return null
+    val at = layout.getOffsetForHorizontal(line, lx)
+    // the nearest offset is on either side of the chip's character
+    for (i in listOf(at, at - 1)) {
+      if (i < 0 || i >= s.length || layout.getLineForOffset(i) != line) continue
+      val span = s.getSpans(i, i + 1, ChipSpan::class.java).firstOrNull { s.getSpanStart(it) == i } ?: continue
+      val left = layout.getPrimaryHorizontal(i)
+      val right = if (i + 1 < layout.getLineEnd(line)) layout.getPrimaryHorizontal(i + 1) else layout.getLineRight(line)
+      if (lx >= min(left, right) && lx <= max(left, right)) return span.spec
+    }
+    return null
+  }
+
+  fun pressChip(spec: ChipSpec) {
+    onPressChip(mapOf("key" to spec.key))
   }
 
   init {

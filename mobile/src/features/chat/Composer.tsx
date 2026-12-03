@@ -98,12 +98,17 @@ export const useCanSend = (key: string, contextKey?: string) =>
   )
 
 /** What stands beside the draft rather than in it: a fork's conversation, given to the new agent to read. */
-export function Chips({ chatKey }: { chatKey: string }) {
+export function Chips({ chatKey, className }: { chatKey: string; className?: string }) {
   const all = useChat((s) => s.attachments[chatKey] ?? NO_LIST)
   const list = useMemo(() => all.filter((a) => a.kind === 'file' && a.context), [all])
   if (!list.length) return null
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-1 pb-1">
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      className={className}
+      contentContainerClassName="gap-2 px-1 pb-1"
+    >
       {list.map((a) => (
         <View
           key={a.id}
@@ -472,6 +477,8 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
               insetX={8}
               insetY={(FIELD - 22) / 2}
               onCaret={setCaret}
+              workspaceId={agent.workspaceId}
+              cwd={cwd}
             />
           }
           trailing={

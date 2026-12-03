@@ -26,6 +26,7 @@ export type ChangeEvent = { nativeEvent: { text: string; keys: string[]; count: 
 export type SelectEvent = { nativeEvent: { start: number; end: number } }
 export type HeightEvent = { nativeEvent: { height: number } }
 export type PasteImageEvent = { nativeEvent: { uri: string; data: string; mime: string; name: string } }
+export type PressChipEvent = { nativeEvent: { key: string } }
 
 export interface NativeComposerProps extends ViewProps {
   /** JSON of `{ text, chips, count, caret? }`. */
@@ -45,6 +46,8 @@ export interface NativeComposerProps extends ViewProps {
   onSelectRange?: (e: SelectEvent) => void
   onHeight?: (e: HeightEvent) => void
   onPasteImage?: (e: PasteImageEvent) => void
+  /** A chip tapped: what it stands for, to open. */
+  onPressChip?: (e: PressChipEvent) => void
 }
 
 export interface NativeComposerRef {

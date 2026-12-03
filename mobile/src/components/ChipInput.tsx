@@ -1,11 +1,24 @@
 // The message box of a composer: what is typed, with its pictures, files
 // and `@` paths as chips in the text where they were put, as the Mac's
 // composer has them. Drawn natively (modules/aries-composer); the draft and
-// its chips are the chat store's (`drafts`, `chips`).
+// its chips are the chat store's (`drafts`, `chips`). A chip tapped opens
+// what it stands for: a picture full screen, an `@` file or folder in the
+// workspace's files (an uploaded file has nothing here to open yet).
 
 import { File, Paths } from 'expo-file-system'
+import { router } from 'expo-router'
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { type Attachment, addImage, chipOf, draftTyped, bracketName, noteCaret, useChat } from '@/features/chat/store'
+import { PictureViewer } from '@/components/PictureViewer'
+import {
+  type Attachment,
+  addImage,
+  bracketName,
+  chipOf,
+  draftTyped,
+  mentionPath,
+  noteCaret,
+  useChat,
+} from '@/features/chat/store'
 import { useColors } from '@/lib/theme'
 import { type ChipSpec, NativeComposer, type NativeComposerRef } from '../../modules/aries-composer'
 
@@ -79,8 +92,14 @@ export const ChipInput = forwardRef<
     autoFocus?: boolean
     /** Where the caret is, as it moves. */
     onCaret?: (at: number) => void
+    /** The workspace an `@` chip's path is in, and its folder: tapped, the chip opens there. */
+    workspaceId?: string
+    cwd?: string
   }
->(function ChipInput({ chatKey, placeholder, minHeight, maxHeight, insetX = 6, insetY = 6, autoFocus, onCaret }, ref) {
+>(function ChipInput(
+  { chatKey, placeholder, minHeight, maxHeight, insetX = 6, insetY = 6, autoFocus, onCaret, workspaceId, cwd },
+  ref,
+) {
   const text = useChat((s) => s.drafts[chatKey] ?? '')
   const keys = useChat((s) => s.chips[chatKey] ?? NO_KEYS)
   const caret = useChat((s) => s.carets[chatKey])
@@ -90,6 +109,7 @@ export const ChipInput = forwardRef<
   // The native box's edits, counted: what is sent back older than its last edit, it leaves alone.
   const count = useRef(0)
   const [height, setHeight] = useState(minHeight)
+  const [picture, setPicture] = useState<string | null>(null)
 
   useImperativeHandle(ref, () => ({
     focus: () => void native.current?.focus(),
@@ -101,40 +121,62 @@ export const ChipInput = forwardRef<
     return keys.map((k) => specOf(k, byId))
   }, [keys, attachments])
 
+  // The keyboard goes down first: it would stay over the picture, and over the screen pushed.
+  const open = (key: string) => {
+    const chip = chipOf(key)
+    if (chip?.kind === 'mention') {
+      if (!workspaceId) return
+      void native.current?.blur()
+      const path = mentionPath(cwd, chip.path)
+      if (chip.dir) router.push({ pathname: '/files/[workspaceId]', params: { workspaceId, dir: path } })
+      else router.push({ pathname: '/file', params: { workspaceId, path } })
+      return
+    }
+    const a = chip ? attachments.find((x) => x.id === chip.id) : undefined
+    const uri = a?.kind === 'image' ? thumbOf(a) : undefined
+    if (!uri) return
+    void native.current?.blur()
+    setPicture(uri)
+  }
+
   return (
-    <NativeComposer
-      // @ts-expect-error The native view's functions, on its ref.
-      ref={native}
-      style={{ height: Math.min(Math.max(height, minHeight), maxHeight) }}
-      content={JSON.stringify({ text, chips, count: count.current, caret })}
-      placeholder={placeholder}
-      fontSize={16}
-      lineHeight={22}
-      insetX={insetX}
-      insetY={insetY}
-      textColor={c.foreground}
-      placeholderColor={c.faint}
-      primaryColor={c.primary}
-      mutedColor={c['muted-foreground']}
-      destructiveColor={c.destructive}
-      autoFocus={autoFocus}
-      onChangeContent={(e) => {
-        count.current = e.nativeEvent.count
-        draftTyped(chatKey, e.nativeEvent.text, e.nativeEvent.keys)
-      }}
-      onSelectRange={(e) => {
-        noteCaret(chatKey, e.nativeEvent.end)
-        onCaret?.(e.nativeEvent.end)
-      }}
-      onHeight={(e) => setHeight(e.nativeEvent.height)}
-      onPasteImage={(e) =>
-        addImage(chatKey, {
-          name: e.nativeEvent.name,
-          mime: e.nativeEvent.mime,
-          data: e.nativeEvent.data,
-          uri: e.nativeEvent.uri,
-        })
-      }
-    />
+    <>
+      <NativeComposer
+        // @ts-expect-error The native view's functions, on its ref.
+        ref={native}
+        style={{ height: Math.min(Math.max(height, minHeight), maxHeight) }}
+        content={JSON.stringify({ text, chips, count: count.current, caret })}
+        placeholder={placeholder}
+        fontSize={16}
+        lineHeight={22}
+        insetX={insetX}
+        insetY={insetY}
+        textColor={c.foreground}
+        placeholderColor={c.faint}
+        primaryColor={c.primary}
+        mutedColor={c['muted-foreground']}
+        destructiveColor={c.destructive}
+        autoFocus={autoFocus}
+        onChangeContent={(e) => {
+          count.current = e.nativeEvent.count
+          draftTyped(chatKey, e.nativeEvent.text, e.nativeEvent.keys)
+        }}
+        onSelectRange={(e) => {
+          noteCaret(chatKey, e.nativeEvent.end)
+          onCaret?.(e.nativeEvent.end)
+        }}
+        onHeight={(e) => setHeight(e.nativeEvent.height)}
+        onPasteImage={(e) =>
+          addImage(chatKey, {
+            name: e.nativeEvent.name,
+            mime: e.nativeEvent.mime,
+            data: e.nativeEvent.data,
+            uri: e.nativeEvent.uri,
+          })
+        }
+        onPressChip={(e) => open(e.nativeEvent.key)}
+      />
+      <PictureViewer uri={picture} onClose={() => setPicture(null)} />
+    </>
   )
 })
