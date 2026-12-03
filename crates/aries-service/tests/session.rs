@@ -4232,9 +4232,23 @@ async fn antigravity_runs_as_t3_code_runs_it_and_asks_only_what_its_mode_does_no
     assert!(!calls.contains("new"), "{calls}");
 
     // Signed in (by its own `--login`, which writes `antigravity-oauth-token`):
-    // a reading goes through, a command is asked.
+    // opening the session broadcasts `providers_snapshot_update` with the offered
+    // models, a reading goes through, and a command is asked.
     fs::write(folder.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
     ask(&mut socket, json!({"type":"send_agent_message_request","agentId":agent["id"],"text":"go"})).await;
+    let snapshot = loop {
+        let frame = read(&mut socket).await;
+        if frame["message"]["type"] == "providers_snapshot_update" {
+            break frame["message"]["payload"].clone();
+        }
+    };
+    let agy_entry = snapshot["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == "antigravity")
+        .unwrap();
+    assert_eq!(agy_entry["models"][1]["id"], "claude-sonnet", "{agy_entry}");
     let asked = until(&mut socket, "permission_requested").await;
     assert_eq!(asked["request"]["name"], "ls", "{asked}");
     let waiting = ask(&mut socket, json!({"type":"fetch_agent_request","agentId":agent["id"]})).await;
