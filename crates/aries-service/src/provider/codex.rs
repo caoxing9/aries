@@ -5,7 +5,7 @@
 //! to say (`~/.codex`), unless the provider's settings name an endpoint
 //! or the agent's mode asks for more or less than Codex's defaults.
 
-use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, diff, tool};
+use super::{Command, Emit, Event, FailureKind, IDLE, Outcome, Process, Start, diff, tool};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -52,7 +52,7 @@ struct Codex {
     streamed: HashSet<String>,
     spoke: bool,
     fresh: bool,
-    retried: bool,
+    retries: u32,
     /// The images of the turn underway, kept as files while it runs.
     images: Vec<tempfile::NamedTempFile>,
     /// The skills Codex has where the agent runs, by name: their files.
@@ -93,7 +93,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         streamed: HashSet::new(),
         spoke: false,
         fresh: false,
-        retried: false,
+        retries: 0,
         images: Vec::new(),
         skills: HashMap::new(),
         model: None,
@@ -742,7 +742,7 @@ impl Codex {
             streamed: HashSet::new(),
             spoke: false,
             fresh: false,
-            retried: false,
+            retries: 0,
             images: Vec::new(),
             skills: HashMap::new(),
             model: None,
@@ -1014,7 +1014,7 @@ impl Codex {
         self.busy = true;
         self.stopping = false;
         self.outcome = Outcome::Completed;
-        self.retried = false;
+        self.retries = 0;
         (self.emit)(Event::Busy);
     }
 
@@ -1060,7 +1060,7 @@ impl Codex {
     fn fail(&mut self, error: String) {
         self.close();
         self.busy = true;
-        self.outcome = Outcome::Failed(error);
+        self.outcome = Outcome::failed(error);
         self.idle();
     }
 
@@ -1074,7 +1074,7 @@ impl Codex {
             self.outcome = if self.stopping {
                 Outcome::Canceled
             } else {
-                Outcome::Failed(format!("Codex stopped ({why})"))
+                Outcome::failed(format!("Codex stopped ({why})"))
             };
             self.idle();
         }
@@ -1350,7 +1350,7 @@ impl Codex {
                 let error = message["error"]["message"].as_str();
                 match (sent, error) {
                     (Sent::Turn, Some(error)) => {
-                        self.outcome = Outcome::Failed(error.to_owned());
+                        self.outcome = Outcome::failed(error.to_owned());
                         self.idle();
                         Ok(())
                     }
@@ -1545,12 +1545,12 @@ impl Codex {
                 match turn["status"].as_str() {
                     Some("interrupted") => self.outcome = Outcome::Canceled,
                     Some("failed") => {
-                        if !matches!(self.outcome, Outcome::Failed(_)) {
-                            self.outcome = Outcome::Failed(
+                        if !matches!(self.outcome, Outcome::Failed { .. }) {
+                            self.outcome = codex_failure(
+                                &turn["error"],
                                 turn["error"]["message"]
                                     .as_str()
-                                    .unwrap_or("Codex could not finish this turn")
-                                    .to_owned(),
+                                    .unwrap_or("Codex could not finish this turn"),
                             );
                         }
                     }
@@ -1563,10 +1563,19 @@ impl Codex {
                     .as_str()
                     .unwrap_or("Codex reported an error");
                 if params["willRetry"] != true {
-                    self.outcome = Outcome::Failed(said.to_owned());
-                } else if !self.retried {
-                    self.retried = true;
-                    self.item(json!({"type":"notification","message":format!("{said} Codex is retrying.")}));
+                    self.outcome = codex_failure(&params["error"], said);
+                } else {
+                    self.retries = self.retries.saturating_add(1);
+                    let status = params["error"]["httpStatusCode"].as_u64();
+                    self.item(super::retry_item(
+                        self.retries,
+                        0,
+                        status,
+                        said,
+                        0,
+                        "codex",
+                        false,
+                    ));
                 }
             }
             "item/started" if kind == Some("agentMessage") => self.fresh = true,
@@ -1678,6 +1687,34 @@ impl Codex {
         }
         Ok(())
     }
+}
+
+/// Classifies a Codex error object using structured `codexErrorInfo` / HTTP status
+/// when available, falling back to `provider::classify_failure`.
+fn codex_failure(error: &Value, message: &str) -> Outcome {
+    let status = error["httpStatusCode"]
+        .as_u64()
+        .or_else(|| error["codexErrorInfo"]["httpConnectionFailed"]["httpStatusCode"].as_u64());
+    let info_tag = error["codexErrorInfo"]
+        .as_str()
+        .or_else(|| {
+            error["codexErrorInfo"]
+                .as_object()
+                .and_then(|map| map.keys().next().map(String::as_str))
+        })
+        .unwrap_or("");
+    let kind = match info_tag {
+        "unauthorized" => FailureKind::Auth,
+        "usageLimitExceeded" | "rateLimitExceeded" => FailureKind::RateLimited,
+        "httpConnectionFailed"
+        | "responseStreamDisconnected"
+        | "responseStreamConnectionFailed"
+        | "internalServerError"
+        | "serverOverloaded" => FailureKind::TransientNetwork,
+        "contextWindowExceeded" | "sandboxError" | "badRequest" => FailureKind::Fatal,
+        _ => super::classify_failure(status, message),
+    };
+    Outcome::failed_with(kind, message)
 }
 
 /// Builds the shared `thread/start` / `thread/resume` / `thread/fork` parameter

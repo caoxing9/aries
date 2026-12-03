@@ -9,6 +9,66 @@ export interface TodoLine {
   doing?: string
 }
 
+/** Whether a task list has items and every item is completed. */
+export function isTodoComplete(lines: TodoLine[]): boolean {
+  return lines.length > 0 && lines.every((l) => l.done)
+}
+
+/**
+ * The conversation's single active (incomplete) task list: the latest `todo` item
+ * when it still has unfinished entries, else `null`. All underlying providers
+ * maintain a single session-scoped checklist, so this projection is authoritative
+ * across turns, interruptions, and continuations.
+ */
+export function activeTodos(items: Item[] | undefined): TodoLine[] | null {
+  if (!items) return null
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'todo') {
+      return it.lines.length > 0 && !isTodoComplete(it.lines) ? it.lines : null
+    }
+  }
+  return null
+}
+
+function todoSignature(lines: TodoLine[]): string {
+  return lines.map((l) => l.text.trim()).join('\0')
+}
+
+/**
+ * Indices of `todo` items that should render inline in the timeline:
+ * - Completed checklists render once as settled milestone cards (deduplicating
+ *   consecutive identical completed snapshots across turns).
+ * - Incomplete checklists never render inline when `docked` is true (the single
+ *   active checklist lives pinned above the composer); in undocked views (e.g.
+ *   read-only sub-agent logs), only the latest incomplete checklist renders.
+ */
+export function visibleInlineTodos(items: Item[], docked: boolean): Set<number> {
+  const visible = new Set<number>()
+  let lastTodoIdx = -1
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].kind === 'todo') {
+      lastTodoIdx = i
+      break
+    }
+  }
+  let lastCompletedSig: string | null = null
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (it.kind !== 'todo' || it.lines.length === 0) continue
+    if (isTodoComplete(it.lines)) {
+      const sig = todoSignature(it.lines)
+      if (sig !== lastCompletedSig) {
+        visible.add(i)
+        lastCompletedSig = sig
+      }
+    } else if (!docked && i === lastTodoIdx) {
+      visible.add(i)
+    }
+  }
+  return visible
+}
+
 export type Item =
   /** `images`: the names of the pictures it was sent with; their bytes are asked for (`messagePictures`). */
   | { kind: 'user'; text: string; messageId?: string; at?: string; images?: string[]; source?: string }
@@ -30,7 +90,20 @@ export type Item =
   | { kind: 'todo'; lines: TodoLine[]; live: boolean }
   | { kind: 'error'; message: string }
   | { kind: 'notice'; message: string }
-  | { kind: 'retry'; attempt: number; max: number; status?: number; error: string; delayMs: number }
+  | {
+      kind: 'retry'
+      attempt: number
+      max: number
+      status?: number
+      error: string
+      delayMs: number
+      /** `'aries'` for host-level network recovery, or provider family (`'claude'`, `'codex'`, `'gemini'`). */
+      source?: string
+      /** True while host recovery is waiting for network connectivity before dispatching the next attempt. */
+      waitingForNetwork?: boolean
+      /** True once host recovery has dispatched the resume/retry attempt and is waiting on the provider. */
+      resuming?: boolean
+    }
   | {
       kind: 'handoff'
       fromProvider: string
@@ -162,6 +235,26 @@ export function itemOf(v: unknown): Item | null {
     }
     case 'error':
       return { kind: 'error', message: str(v, 'message') ?? '' }
+    case 'retry': {
+      const rec = v as Json
+      const num = (k: string) =>
+        typeof rec[k] === 'number' && Number.isFinite(rec[k]) ? (rec[k] as number) : undefined
+      const status = num('status')
+      const source = str(v, 'source')
+      const waitingForNetwork = rec.waitingForNetwork === true ? true : undefined
+      const resuming = rec.resuming === true ? true : undefined
+      return {
+        kind: 'retry',
+        attempt: num('attempt') ?? 1,
+        max: num('max') ?? 0,
+        status,
+        error: str(v, 'error') ?? '',
+        delayMs: num('delayMs') ?? 0,
+        ...(source ? { source } : {}),
+        ...(waitingForNetwork ? { waitingForNetwork } : {}),
+        ...(resuming ? { resuming } : {}),
+      }
+    }
     case 'notification': {
       const message = str(v, 'message') ?? ''
       return retryOf(message) ?? { kind: 'notice', message }
@@ -299,11 +392,15 @@ export function joinLive(
   return { items: applyLive(rows.items, item), endCursor: at ?? rows.endCursor }
 }
 
-/** A page of the service's rows, each compaction and turn's task list as its one row. */
+/** A page of the service's rows, each compaction, retry run and turn's task list as its one row. */
 export function settled(rows: Item[]): Item[] {
   let items: Item[] = []
   for (const row of rows) {
-    if ((row.kind === 'notice' && (row.message === COMPACTING || row.message === COMPACTED)) || row.kind === 'todo') {
+    if (
+      (row.kind === 'notice' && (row.message === COMPACTING || row.message === COMPACTED)) ||
+      row.kind === 'todo' ||
+      row.kind === 'retry'
+    ) {
       items = applyLive(items, row)
     } else {
       items.push(row)

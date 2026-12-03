@@ -1,5 +1,5 @@
 use crate::{
-    provider::{self, Command, Event, Outcome},
+    provider::{self, Command, Event, FailureKind, Outcome},
     state::{State, id},
     timeline::Timeline,
 };
@@ -12,13 +12,45 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use tokio::sync::{broadcast, mpsc::UnboundedSender};
+use tokio::sync::{Notify, broadcast, mpsc::UnboundedSender};
 
 pub type Shared = Rc<RefCell<Host>>;
 
 /// How long after a turn ended its CLI may still be writing its record:
 /// what it writes then is of that turn.
 const SETTLES: Duration = Duration::from_secs(5);
+
+/// Continuation instruction sent on the same native provider session when a
+/// turn fails mid-flight (after tool calls or output) due to a transient
+/// network error. Never appended as a user message in the timeline.
+const RECOVERY_CONTINUE_PROMPT: &str = "The previous turn was interrupted by a transient network issue before completion. Continue seamlessly from where you left off without repeating work you already completed.";
+
+const DEFAULT_RECOVERY_MAX_ATTEMPTS: u32 = 3;
+const DEFAULT_RECOVERY_BASE_MS: u64 = 3_000;
+const DEFAULT_RECOVERY_MAX_DELAY_MS: u64 = 30_000;
+const DEFAULT_RECOVERY_WINDOW_MS: u64 = 5 * 60 * 1_000;
+const DEFAULT_RECOVERY_PROBE_MS: u64 = 4_000;
+
+/// Per-agent state of the turn currently underway, used by the host-level
+/// transient network recovery state machine.
+struct ActiveTurn {
+    message_id: String,
+    provider_prompt: String,
+    images: Vec<Value>,
+    /// True once this turn has executed a tool call or emitted non-empty
+    /// assistant text, meaning the provider session already holds partial work.
+    progressed: bool,
+    /// Host-initiated recovery attempts already dispatched without fresh progress.
+    recovery_attempts: u32,
+    /// When the current recovery episode started (bounds total offline wait).
+    recovery_started: Option<Instant>,
+    /// Generation counter for cancelling pending async recovery tasks.
+    recovery_gen: u64,
+    /// True while a recovery task is waiting on backoff or network reachability.
+    recovering: bool,
+    /// Optional wake handle for immediate manual retry (`retry_agent_request`).
+    wake: Option<Rc<Notify>>,
+}
 
 /// How an agent stands to its CLI's record, before the record is read for
 /// what was said outside Aries (`Host::outside`).
@@ -121,6 +153,8 @@ pub struct Host {
     /// Agents whose conversation went on outside Aries since their process
     /// here began, which knows nothing of it.
     behind: HashSet<String>,
+    /// In-flight turn metadata and transient network recovery state per agent.
+    active_turns: HashMap<String, ActiveTurn>,
     /// Push notifications to paired phones (`push`).
     pub push: crate::push::Pusher,
     /// Exponential backoff for retrying failed orchestration inbox deliveries:
@@ -393,6 +427,7 @@ impl Host {
             stale: HashSet::new(),
             counting: HashSet::new(),
             behind: HashSet::new(),
+            active_turns: HashMap::new(),
             push: crate::push::Pusher::new(home_for_push),
             inbox_retry: HashMap::new(),
             last_keepalive: Instant::now(),
@@ -471,6 +506,11 @@ impl Host {
 
     pub(crate) fn drop_session(&mut self, agent: &str) {
         self.sessions.remove(agent);
+        if let Some(active) = self.active_turns.remove(agent)
+            && let Some(wake) = active.wake
+        {
+            wake.notify_one();
+        }
     }
 
     pub(crate) fn mark_workspace_stale(&mut self, workspace: &str) {
@@ -481,6 +521,19 @@ impl Host {
     /// synchronously (so the caller should invoke `orchestration::on_finished`
     /// once the `Host` borrow is released).
     pub(crate) fn cancel_single(&mut self, agent: &str) -> bool {
+        if self
+            .active_turns
+            .get(agent)
+            .is_some_and(|active| active.recovering)
+        {
+            if let Some(active) = self.active_turns.remove(agent)
+                && let Some(wake) = active.wake
+            {
+                wake.notify_one();
+            }
+            self.finished(agent, &Outcome::Canceled);
+            return true;
+        }
         if self.state.agents.get(agent).is_some_and(|record| {
             matches!(record["status"].as_str(), Some("running" | "initializing"))
         }) {
@@ -968,10 +1021,11 @@ impl Host {
             return None;
         }
         self.stopping.remove(agent);
+        self.active_turns.remove(agent);
         let (event, ended) = match outcome {
             Outcome::Completed => ("turn_completed", "completed"),
             Outcome::Canceled => ("turn_canceled", "canceled"),
-            Outcome::Failed(_) => ("turn_failed", "failed"),
+            Outcome::Failed { .. } => ("turn_failed", "failed"),
         };
         let mut left = Vec::new();
         if let Ok(timeline) = self.timeline(agent) {
@@ -979,7 +1033,7 @@ impl Host {
                 left = timeline.unfinished(ended);
             }
         }
-        if let Outcome::Failed(message) = outcome {
+        if let Some(message) = outcome.failure_message() {
             left.push(json!({"type":"error","message":message}));
         }
         // The agents it started end with a turn that did not finish;
@@ -1041,7 +1095,7 @@ impl Host {
                 aries_push::Kind::Finished,
                 aries_push::excerpt(reply.as_deref().unwrap_or_default()),
             )),
-            Outcome::Failed(message) => Some((aries_push::Kind::Failed, message.clone())),
+            Outcome::Failed { message, .. } => Some((aries_push::Kind::Failed, message.clone())),
             _ => None,
         };
         if let Some((kind, words)) = told
@@ -1068,7 +1122,7 @@ impl Host {
             run["endedAt"] = now();
             run["status"] = json!(ended);
             run["output"] = json!(reply.clone().unwrap_or_default());
-            if let Outcome::Failed(message) = outcome {
+            if let Some(message) = outcome.failure_message() {
                 run["error"] = json!(message);
             }
             if first {
@@ -1096,6 +1150,16 @@ impl Host {
         };
         match event {
             Event::Item(item) => {
+                let made_progress = item["type"] == "tool_call"
+                    || (item["type"] == "assistant_message"
+                        && !item["text"].as_str().unwrap_or_default().trim().is_empty());
+                if made_progress && let Some(active) = self.active_turns.get_mut(agent) {
+                    active.progressed = true;
+                    if !active.recovering && active.recovery_attempts > 0 {
+                        active.recovery_attempts = 0;
+                        active.recovery_started = None;
+                    }
+                }
                 if let Err(error) = self.append(agent, item) {
                     eprintln!("Saving a timeline item: {error}");
                 }
@@ -1413,6 +1477,9 @@ fn handle_event(shared: &Shared, agent: &str, event: Event) {
             shared.borrow_mut().heard(agent, Event::Asked(request));
         }
         Event::Idle(outcome) => {
+            if schedule_recovery(shared, agent, &outcome) {
+                return;
+            }
             let reply = shared.borrow_mut().finished(agent, &outcome);
             if let Some(reply) = reply {
                 crate::orchestration::on_finished(shared, agent, &outcome, reply.as_deref());
@@ -1634,6 +1701,31 @@ pub(crate) fn send_turn(
     }
     let seq = host.append(agent_id, said)?;
     host.stopping.remove(agent_id);
+    // Track this turn for transient network recovery; any prior waiting recovery
+    // is cancelled cleanly by bumping `recovery_gen` and waking its timer.
+    let (prev_gen, prev_progressed, was_recovering) = match host.active_turns.remove(agent_id) {
+        Some(prev) => {
+            if let Some(wake) = prev.wake {
+                wake.notify_one();
+            }
+            (prev.recovery_gen, prev.progressed, prev.recovering)
+        }
+        None => (0, false, false),
+    };
+    host.active_turns.insert(
+        agent_id.to_owned(),
+        ActiveTurn {
+            message_id: message_id.clone(),
+            provider_prompt: provider_prompt.clone(),
+            images: images.clone(),
+            progressed: running && !was_recovering && prev_progressed,
+            recovery_attempts: 0,
+            recovery_started: None,
+            recovery_gen: prev_gen.wrapping_add(1),
+            recovering: false,
+            wake: None,
+        },
+    );
     // The last turn's end is no news now.
     host.push.began(agent_id);
     let record = host.state.agents.get_mut(agent_id).unwrap();
@@ -1661,16 +1753,14 @@ pub(crate) fn send_turn(
         images,
     };
     if let Err(err) = commands.send(cmd) {
-        // The cached session exited right as we wrote to it; respawn once and retry.
-        host.drop_session(agent_id);
+        // The cached session exited right as we wrote to it; respawn once and retry
+        // without clearing the newly recorded `active_turns` state.
+        host.sessions.remove(agent_id);
         let resent = session(shared, host, agent_id)
             .ok()
             .is_some_and(|fresh| fresh.send(err.0).is_ok());
         if !resent {
-            host.finished(
-                agent_id,
-                &Outcome::Failed("The agent's session ended".into()),
-            );
+            host.finished(agent_id, &Outcome::failed("The agent's session ended"));
             return Err("The agent's session ended".into());
         }
     }
@@ -3372,6 +3462,19 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             host.update_agent(&agent);
             json!({"agentId":agent})
         }
+        "retry_agent_request" => {
+            let agent = text(request, "agentId")?.to_owned();
+            let woken = host
+                .active_turns
+                .get(&agent)
+                .filter(|active| active.recovering)
+                .and_then(|active| active.wake.as_ref())
+                .is_some_and(|wake| {
+                    wake.notify_one();
+                    true
+                });
+            json!({"agentId":agent,"woken":woken})
+        }
         _ => return Err(format!("Unsupported service request: {kind}")),
     };
     drop(host);
@@ -3384,4 +3487,435 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
     }
     payload["requestId"] = request["requestId"].clone();
     Ok(envelope(&response, payload))
+}
+
+fn recovery_env_u64(key: &str, default: u64) -> u64 {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(default)
+}
+
+fn auto_retry_enabled() -> bool {
+    std::env::var("ARIES_AUTO_RETRY")
+        .ok()
+        .is_none_or(|v| !matches!(v.trim(), "0" | "false" | "off" | "no"))
+}
+
+fn recovery_max_attempts() -> u32 {
+    u32::try_from(recovery_env_u64(
+        "ARIES_RECOVERY_MAX_ATTEMPTS",
+        u64::from(DEFAULT_RECOVERY_MAX_ATTEMPTS),
+    ))
+    .unwrap_or(DEFAULT_RECOVERY_MAX_ATTEMPTS)
+}
+
+fn recovery_delay(attempt: u32) -> Duration {
+    let base = recovery_env_u64("ARIES_RECOVERY_BASE_MS", DEFAULT_RECOVERY_BASE_MS);
+    let shift = attempt.saturating_sub(1).min(5);
+    let ms = base
+        .saturating_mul(1u64 << shift)
+        .min(DEFAULT_RECOVERY_MAX_DELAY_MS.max(base));
+    Duration::from_millis(ms)
+}
+
+fn recovery_window() -> Duration {
+    Duration::from_millis(recovery_env_u64(
+        "ARIES_RECOVERY_WINDOW_MS",
+        DEFAULT_RECOVERY_WINDOW_MS,
+    ))
+}
+
+fn recovery_probe_interval(offline_checks: u32) -> Duration {
+    let base = recovery_env_u64("ARIES_RECOVERY_PROBE_MS", DEFAULT_RECOVERY_PROBE_MS);
+    let shift = offline_checks.min(2);
+    let ms = base.saturating_mul(1u64 << shift).min(10_000.max(base));
+    Duration::from_millis(ms)
+}
+
+/// Extracts `host:port` from an HTTP/HTTPS/SOCKS URL (stripping optional credentials
+/// and path), defaulting port to 443 for `https://` and 80 for `http://`.
+fn host_port_of_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (scheme, rest) = match trimmed.split_once("://") {
+        Some((s, r)) => (s.to_ascii_lowercase(), r),
+        None => ("https".to_owned(), trimmed),
+    };
+    let authority = rest.split(['/', '?', '#']).next()?.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, hp)| hp)
+        .trim();
+    if host_port.is_empty() {
+        return None;
+    }
+    let default_port = match scheme.as_str() {
+        "http" => 80u16,
+        "socks5" | "socks5h" | "socks4" => 1080u16,
+        _ => 443u16,
+    };
+    if let Some(rest_v6) = host_port.strip_prefix('[') {
+        let (addr, tail) = rest_v6.split_once(']')?;
+        if addr.is_empty() {
+            return None;
+        }
+        if let Some(port) = tail.strip_prefix(':')
+            && port.parse::<u16>().is_ok()
+        {
+            return Some(format!("[{addr}]:{port}"));
+        }
+        return Some(format!("[{addr}]:{default_port}"));
+    }
+    if let Some((host, port)) = host_port.rsplit_once(':')
+        && !host.is_empty()
+        && port.parse::<u16>().is_ok()
+    {
+        return Some(format!("{host}:{port}"));
+    }
+    Some(format!("{host_port}:{default_port}"))
+}
+
+enum ProbeTarget {
+    Skip,
+    Fail,
+    Tcp(String),
+}
+
+fn env_setting(settings: &Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(val) = settings["env"][*key]
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            return Some(val.to_owned());
+        }
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn probe_target_for(family: &str, settings: &Value) -> ProbeTarget {
+    if let Ok(override_addr) = std::env::var("ARIES_RECOVERY_PROBE_ADDR") {
+        let trimmed = override_addr.trim();
+        if trimmed.eq_ignore_ascii_case("skip") {
+            return ProbeTarget::Skip;
+        }
+        if trimmed.eq_ignore_ascii_case("fail") {
+            return ProbeTarget::Fail;
+        }
+        if !trimmed.is_empty() {
+            return ProbeTarget::Tcp(
+                host_port_of_url(trimmed).unwrap_or_else(|| trimmed.to_owned()),
+            );
+        }
+    }
+    // Respect configured proxy first (direct TCP to upstream fails when behind a proxy).
+    if let Some(proxy) = env_setting(
+        settings,
+        &["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"],
+    ) && let Some(addr) = host_port_of_url(&proxy)
+    {
+        return ProbeTarget::Tcp(addr);
+    }
+    let custom_keys: &[&str] = match family {
+        "claude" => &["ANTHROPIC_BASE_URL"],
+        "codex" => &["OPENAI_BASE_URL"],
+        "gemini" => &["GEMINI_API_BASE_URL"],
+        "grok" => &["XAI_BASE_URL"],
+        _ => &[],
+    };
+    if let Some(url) = env_setting(settings, custom_keys)
+        && let Some(addr) = host_port_of_url(&url)
+    {
+        return ProbeTarget::Tcp(addr);
+    }
+    let default_host = match family {
+        "claude" => "api.anthropic.com:443",
+        "codex" => "api.openai.com:443",
+        "gemini" => "generativelanguage.googleapis.com:443",
+        "grok" => "api.x.ai:443",
+        "antigravity" => "accounts.google.com:443",
+        _ => "accounts.google.com:443",
+    };
+    ProbeTarget::Tcp(default_host.to_owned())
+}
+
+async fn probe_reachable(target: &ProbeTarget) -> bool {
+    match target {
+        ProbeTarget::Skip => true,
+        ProbeTarget::Fail => false,
+        ProbeTarget::Tcp(addr) => tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::net::TcpStream::connect(addr.as_str()),
+        )
+        .await
+        .is_ok_and(|res| res.is_ok()),
+    }
+}
+
+fn fail_recovery(shared: &Shared, agent: &str, expected_gen: u64, message: String) {
+    let outcome = Outcome::failed_with(FailureKind::TransientNetwork, message);
+    let reply = {
+        let mut host = shared.borrow_mut();
+        let still_ours = host
+            .active_turns
+            .get(agent)
+            .is_some_and(|active| active.recovery_gen == expected_gen);
+        if !still_ours {
+            return;
+        }
+        host.finished(agent, &outcome)
+    };
+    if let Some(reply) = reply {
+        crate::orchestration::on_finished(shared, agent, &outcome, reply.as_deref());
+    }
+}
+
+/// Intercepts a transient network failure on an active turn and schedules an
+/// online-gated recovery (idempotent resend if zero progress, or seamless
+/// internal session continuation if work already progressed). Returns `true`
+/// when recovery owns the turn (caller must NOT finish/fail the turn yet).
+fn schedule_recovery(shared: &Shared, agent: &str, outcome: &Outcome) -> bool {
+    if !outcome.is_transient_network() || !auto_retry_enabled() {
+        return false;
+    }
+    let max_attempts = recovery_max_attempts();
+    if max_attempts == 0 {
+        return false;
+    }
+    let max_window = recovery_window();
+    let message = outcome
+        .failure_message()
+        .unwrap_or("Network connection interrupted")
+        .to_owned();
+
+    let (generation, attempt, delay, started, wake, probe_target) = {
+        let mut host = shared.borrow_mut();
+        if host.stopping.contains(agent) {
+            return false;
+        }
+        let Some(provider_name) = host
+            .state
+            .agents
+            .get(agent)
+            .filter(|record| record["status"] == "running")
+            .and_then(|record| record["provider"].as_str())
+            .map(str::to_owned)
+        else {
+            return false;
+        };
+        let Some(active) = host.active_turns.get_mut(agent) else {
+            return false;
+        };
+        if active.recovering || active.recovery_attempts >= max_attempts {
+            return false;
+        }
+        let started = *active.recovery_started.get_or_insert_with(Instant::now);
+        if started.elapsed() >= max_window {
+            return false;
+        }
+        let attempt = active.recovery_attempts + 1;
+        let delay = recovery_delay(attempt);
+        active.recovering = true;
+        active.recovery_gen = active.recovery_gen.wrapping_add(1);
+        let generation = active.recovery_gen;
+        let wake = Rc::new(Notify::new());
+        active.wake = Some(wake.clone());
+
+        // Settle any unfinished running tool calls before restarting the turn so
+        // no stale spinner lingers if the underlying process crashed mid-tool.
+        let unfinished = host
+            .timeline(agent)
+            .map(|timeline| timeline.unfinished("failed"))
+            .unwrap_or_default();
+        for item in unfinished {
+            let _ = host.append(agent, item);
+        }
+        let _ = host.append(
+            agent,
+            provider::retry_item(
+                attempt,
+                max_attempts,
+                None,
+                &message,
+                delay.as_millis() as u64,
+                "aries",
+                false,
+            ),
+        );
+        let config = crate::config::read(&host.home).unwrap_or_else(|_| json!({}));
+        let settings = &config["providers"][&provider_name];
+        let family = provider::family(&provider_name, settings).unwrap_or("claude");
+        let probe_target = probe_target_for(family, settings);
+        (generation, attempt, delay, started, wake, probe_target)
+    };
+
+    let shared = shared.clone();
+    let agent_id = agent.to_owned();
+    tokio::task::spawn_local(async move {
+        if !delay.is_zero() {
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {}
+                _ = wake.notified() => {}
+            }
+        }
+        let mut offline_checks: u32 = 0;
+        loop {
+            let still_active = {
+                let host = shared.borrow();
+                host.state
+                    .agents
+                    .get(&agent_id)
+                    .is_some_and(|record| record["status"] == "running")
+                    && !host.stopping.contains(&agent_id)
+                    && host
+                        .active_turns
+                        .get(&agent_id)
+                        .is_some_and(|active| active.recovering && active.recovery_gen == generation)
+            };
+            if !still_active {
+                return;
+            }
+            if probe_reachable(&probe_target).await {
+                break;
+            }
+            if started.elapsed() >= max_window {
+                fail_recovery(&shared, &agent_id, generation, message);
+                return;
+            }
+            let wait = recovery_probe_interval(offline_checks);
+            offline_checks = offline_checks.saturating_add(1);
+            {
+                let mut host = shared.borrow_mut();
+                let still_ours = host
+                    .active_turns
+                    .get(&agent_id)
+                    .is_some_and(|active| active.recovering && active.recovery_gen == generation);
+                if !still_ours {
+                    return;
+                }
+                let _ = host.append(
+                    &agent_id,
+                    provider::retry_item(
+                        attempt,
+                        max_attempts,
+                        None,
+                        &message,
+                        wait.as_millis() as u64,
+                        "aries",
+                        true,
+                    ),
+                );
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = wake.notified() => {}
+            }
+        }
+
+        // Dispatch recovery attempt on the same native provider session without
+        // appending a synthetic user_message to the timeline.
+        let dispatch_err: Option<String> = {
+            let mut host = shared.borrow_mut();
+            let valid = host
+                .state
+                .agents
+                .get(&agent_id)
+                .is_some_and(|record| record["status"] == "running")
+                && !host.stopping.contains(&agent_id)
+                && host
+                    .active_turns
+                    .get(&agent_id)
+                    .is_some_and(|active| active.recovering && active.recovery_gen == generation);
+            if !valid {
+                return;
+            }
+            let (cmd_id, text, images) = {
+                let active = host.active_turns.get_mut(&agent_id).unwrap();
+                active.recovery_attempts = attempt;
+                active.recovering = false;
+                active.wake = None;
+                if active.progressed {
+                    (id(), RECOVERY_CONTINUE_PROMPT.to_owned(), Vec::new())
+                } else {
+                    (
+                        active.message_id.clone(),
+                        active.provider_prompt.clone(),
+                        active.images.clone(),
+                    )
+                }
+            };
+            let _ = host.append(
+                &agent_id,
+                provider::resuming_item(attempt, max_attempts, &message),
+            );
+            match session(&shared, &mut host, &agent_id) {
+                Ok(commands) => {
+                    if commands
+                        .send(Command::Prompt {
+                            id: cmd_id,
+                            text,
+                            images,
+                        })
+                        .is_err()
+                    {
+                        Some("The agent's session ended".to_owned())
+                    } else {
+                        None
+                    }
+                }
+                Err(err) => Some(err),
+            }
+        };
+        if let Some(err) = dispatch_err {
+            fail_recovery(&shared, &agent_id, generation, err);
+        }
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_port_of_url_parses_schemes_proxies_and_ipv6() {
+        assert_eq!(
+            host_port_of_url("https://api.anthropic.com/v1").as_deref(),
+            Some("api.anthropic.com:443")
+        );
+        assert_eq!(
+            host_port_of_url("http://127.0.0.1:7890").as_deref(),
+            Some("127.0.0.1:7890")
+        );
+        assert_eq!(
+            host_port_of_url("http://user:pass@proxy.corp.local:8080/").as_deref(),
+            Some("proxy.corp.local:8080")
+        );
+        assert_eq!(
+            host_port_of_url("socks5://127.0.0.1:1080").as_deref(),
+            Some("127.0.0.1:1080")
+        );
+        assert_eq!(
+            host_port_of_url("http://[::1]:8443/api").as_deref(),
+            Some("[::1]:8443")
+        );
+        assert_eq!(
+            host_port_of_url("https://example.org").as_deref(),
+            Some("example.org:443")
+        );
+        assert_eq!(host_port_of_url(""), None);
+    }
 }

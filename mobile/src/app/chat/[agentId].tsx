@@ -28,6 +28,7 @@ import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer, restingBottom } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
+import { TaskDock } from '@/features/chat/TaskDock'
 import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
 import { rememberPlace } from '@/features/projects/store'
 import { session, useActive, useApp } from '@/lib/app'
@@ -320,7 +321,7 @@ export default function Chat() {
   )
 
   const rows = useMemo(() => {
-    const folded = foldAs(items, running, open, display)
+    const folded = foldAs(items, running, open, display, { dockedTodos: true })
     if (running) folded.push({ kind: 'live' })
     return folded.reverse()
   }, [items, running, open, display])
@@ -457,6 +458,7 @@ export default function Chat() {
         <EdgeFade edge="bottom" height={composerHeight + 24} />
         <View style={{ paddingHorizontal: side - 16 }}>
           <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
+          <TaskDock agentId={agent.id} items={items} running={running} />
           {agent.pending[0] && (
             <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
           )}

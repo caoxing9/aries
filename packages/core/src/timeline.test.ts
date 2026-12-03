@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
+  activeTodos,
   applyLive,
   COMPACTED,
   COMPACTING,
   type Cursor,
   cutBefore,
+  isTodoComplete,
   itemOf,
   type Item,
   joinLive,
   pageOf,
   settled,
+  visibleInlineTodos,
 } from './timeline'
 
 type Json = Record<string, unknown>
@@ -284,5 +287,89 @@ describe('cutBefore', () => {
 
   it('leaves the rows as they are when the message is not among them', () => {
     expect(cutBefore(rows, 'gone')).toBe(rows)
+  })
+})
+
+describe('structured retry items', () => {
+  it('reads structured retry items and folds consecutive retries in settled()', () => {
+    const first = itemOf({
+      type: 'retry',
+      attempt: 1,
+      max: 3,
+      error: 'There was a network issue',
+      delayMs: 3000,
+      source: 'aries',
+    })
+    const offline = itemOf({
+      type: 'retry',
+      attempt: 1,
+      max: 3,
+      error: 'There was a network issue',
+      delayMs: 4000,
+      source: 'aries',
+      waitingForNetwork: true,
+    })
+    expect(first).toEqual({
+      kind: 'retry',
+      attempt: 1,
+      max: 3,
+      status: undefined,
+      error: 'There was a network issue',
+      delayMs: 3000,
+      source: 'aries',
+    })
+    expect(offline).toMatchObject({ kind: 'retry', source: 'aries', waitingForNetwork: true })
+    expect(settled([first!, offline!])).toEqual([offline])
+  })
+})
+
+describe('session-scoped todo projection', () => {
+  const step = (text: string, done: boolean, doing?: string) => ({ text, done, doing })
+
+  it('projects a single active incomplete checklist across turns and clears once completed', () => {
+    const items: Item[] = [
+      { kind: 'user', text: 'build it' },
+      { kind: 'todo', live: true, lines: [step('step 1', true), step('step 2', false, 'step 2')] },
+      { kind: 'assistant', text: 'interrupted' },
+      { kind: 'user', text: '继续' },
+      {
+        kind: 'todo',
+        live: true,
+        lines: [step('step 1', true), step('step 2', true), step('step 3', false, 'step 3')],
+      },
+    ]
+    expect(activeTodos(items)).toEqual([step('step 1', true), step('step 2', true), step('step 3', false, 'step 3')])
+    // Docked view: zero incomplete cards inline; undocked view: only the latest incomplete card inline.
+    expect([...visibleInlineTodos(items, true)]).toEqual([])
+    expect([...visibleInlineTodos(items, false)]).toEqual([4])
+
+    const finished: Item[] = [
+      ...items,
+      { kind: 'todo', live: true, lines: [step('step 1', true), step('step 2', true), step('step 3', true)] },
+    ]
+    expect(isTodoComplete(finished[5].kind === 'todo' ? finished[5].lines : [])).toBe(true)
+    expect(activeTodos(finished)).toBeNull()
+    // Once completed, the settled milestone archives inline once (old incomplete card stays hidden).
+    expect([...visibleInlineTodos(finished, true)]).toEqual([5])
+    expect([...visibleInlineTodos(finished, false)]).toEqual([5])
+  })
+
+  it('keeps an earlier completed milestone archived while a new task list is active', () => {
+    const items: Item[] = [
+      { kind: 'user', text: 'task A' },
+      { kind: 'todo', live: true, lines: [step('A1', true), step('A2', true)] },
+      { kind: 'assistant', text: 'finished A' },
+      { kind: 'user', text: 'task B' },
+      { kind: 'todo', live: true, lines: [step('B1', false, 'B1'), step('B2', false)] },
+    ]
+    expect(activeTodos(items)).toEqual([step('B1', false, 'B1'), step('B2', false)])
+    expect([...visibleInlineTodos(items, true)]).toEqual([1])
+    expect([...visibleInlineTodos(items, false)]).toEqual([1, 4])
+  })
+
+  it('deduplicates consecutive identical completed milestones across turns', () => {
+    const done = { kind: 'todo' as const, live: true, lines: [step('A1', true)] }
+    const items: Item[] = [{ kind: 'user', text: 't1' }, done, { kind: 'user', text: 't2' }, done]
+    expect([...visibleInlineTodos(items, true)]).toEqual([1])
   })
 })

@@ -8,7 +8,7 @@
 //! in this mode, are handed to it, and the way of signing in its
 //! settings name is the one asked for.
 
-use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, diff, grok, tool};
+use super::{Command, Emit, Event, FailureKind, IDLE, Outcome, Process, Start, diff, grok, tool};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -45,7 +45,7 @@ struct Acp {
     message: Option<String>,
     spoke: bool,
     fresh: bool,
-    retried: bool,
+    retries: u32,
     /// The modes the session has, by id.
     modes: Vec<String>,
     grok_options: Value,
@@ -76,7 +76,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         message: None,
         spoke: false,
         fresh: false,
-        retried: false,
+        retries: 0,
         modes: Vec::new(),
         grok_options: Value::Null,
         grok_client: format!("aries:{}", crate::state::id()),
@@ -977,7 +977,7 @@ impl Acp {
         self.busy = true;
         self.stopping = false;
         self.outcome = Outcome::Completed;
-        self.retried = false;
+        self.retries = 0;
         self.message = None;
         (self.emit)(Event::Busy);
     }
@@ -1004,7 +1004,7 @@ impl Acp {
         self.close();
         self.held.clear();
         self.busy = true;
-        self.outcome = Outcome::Failed(error);
+        self.outcome = Outcome::failed(error);
         self.idle();
     }
 
@@ -1019,7 +1019,7 @@ impl Acp {
             self.outcome = if self.stopping {
                 Outcome::Canceled
             } else {
-                Outcome::Failed(format!("{} stopped ({why})", self.cli_name()))
+                Outcome::failed(format!("{} stopped ({why})", self.cli_name()))
             };
             self.idle();
         }
@@ -1206,12 +1206,17 @@ impl Acp {
                     .as_str()
                     .filter(|said| !said.trim().is_empty())
                     .or_else(|| message["error"]["message"].as_str());
+                let code = message["error"]["code"].as_i64().unwrap_or_default();
                 self.outcome = match (error, message["result"]["stopReason"].as_str()) {
-                    (Some(error), _) => Outcome::Failed(error.to_owned()),
-                    (None, Some("cancelled")) => Outcome::Canceled,
-                    (None, Some("refusal")) => {
-                        Outcome::Failed(format!("{} refused to go on", self.cli_name()))
+                    (Some(error), _) if self.start.family == "grok" && code == -32000 => {
+                        Outcome::failed_with(FailureKind::Auth, error)
                     }
+                    (Some(error), _) => Outcome::failed(error),
+                    (None, Some("cancelled")) => Outcome::Canceled,
+                    (None, Some("refusal")) => Outcome::failed_with(
+                        FailureKind::RateLimited,
+                        format!("{} refused to go on", self.cli_name()),
+                    ),
                     _ if self.stopping => Outcome::Canceled,
                     _ => std::mem::replace(&mut self.outcome, Outcome::Completed),
                 };
@@ -1355,15 +1360,21 @@ impl Acp {
                 else {
                     return;
                 };
-                // Its retries are said as thoughts: said once a turn, as a
-                // retry, not as its thinking.
+                // Its retries are said as thoughts: normalize into a structured
+                // retry row instead of showing as reasoning.
                 if self.start.family == "gemini" && text.starts_with("[Retry ") {
-                    if !self.retried {
-                        self.retried = true;
-                        let why = text.split_once("] ").map_or(text, |(_, rest)| rest);
-                        self.item(json!({"type":"notification",
-                            "message":format!("The model endpoint is not answering. Gemini CLI is retrying: {why}")}));
-                    }
+                    self.retries = self.retries.saturating_add(1);
+                    let (header, why) = text
+                        .strip_prefix("[Retry ")
+                        .and_then(|rest| rest.split_once("] "))
+                        .unwrap_or(("", text));
+                    let (attempt, max) = header
+                        .split_once('/')
+                        .and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?)))
+                        .unwrap_or((self.retries, 0));
+                    self.item(super::retry_item(
+                        attempt, max, None, why, 0, "gemini", false,
+                    ));
                     return;
                 }
                 self.fresh = true;

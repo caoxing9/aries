@@ -13,7 +13,7 @@
 //! keyring entry, signing in through `agy acp --login` (paste-code flow)
 //! and signing out through ACP's native `logout` RPC.
 
-use super::{Command, Emit, Event, IDLE, Outcome, Process, Start, acp::row};
+use super::{Command, Emit, Event, FailureKind, IDLE, Outcome, Process, Start, acp::row};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -3187,6 +3187,11 @@ struct Antigravity {
     /// The last checklist sent in this turn, so `tool_call` and
     /// `tool_call_update` for the same `update_steps` call emit it once.
     last_todo: Option<Value>,
+    /// Short leading `⚠ ...` assistant text held until the message completes so
+    /// synthetic transient network errors emitted as text (rather than JSON-RPC
+    /// errors) are normalized into `Outcome::Failed(TransientNetwork)` instead of
+    /// polluting the timeline as a normal reply.
+    pending_warning: Option<String>,
     message: Option<String>,
     spoke: bool,
     fresh: bool,
@@ -3232,6 +3237,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         conv_to_subagent: HashMap::new(),
         pending_question_call: None,
         last_todo: None,
+        pending_warning: None,
         message: None,
         spoke: false,
         fresh: false,
@@ -3315,6 +3321,29 @@ impl Antigravity {
         self.fresh = false;
         self.spoke = true;
         self.item(json!({"type":"assistant_message","text":text}));
+    }
+
+    fn flush_pending_warning(&mut self) {
+        if let Some(text) = self.pending_warning.take() {
+            self.reply(&text);
+        }
+    }
+
+    /// Resolves any buffered leading `⚠ ...` line at turn completion: if it is a
+    /// synthetic transient network error, converts the turn outcome to a typed
+    /// network failure without emitting a fake reply; otherwise flushes it as text.
+    fn resolve_pending_warning(&mut self) {
+        let Some(text) = self.pending_warning.take() else {
+            return;
+        };
+        if !self.stopping
+            && matches!(self.outcome, Outcome::Completed)
+            && let Some(err) = super::synthetic_network_warning(&text)
+        {
+            self.outcome = Outcome::failed_with(FailureKind::TransientNetwork, err);
+            return;
+        }
+        self.reply(&text);
     }
 
     async fn send(&mut self, message: Value) -> io::Result<()> {
@@ -4009,6 +4038,7 @@ impl Antigravity {
         self.conv_to_subagent.clear();
         self.pending_question_call = None;
         self.last_todo = None;
+        self.pending_warning = None;
         self.prompts = 0;
         self.restart = false;
         self.stop_by = None;
@@ -4395,6 +4425,7 @@ impl Antigravity {
         self.message = None;
         self.pending_question_call = None;
         self.last_todo = None;
+        self.pending_warning = None;
         (self.emit)(Event::Busy);
     }
 
@@ -4402,6 +4433,7 @@ impl Antigravity {
         if !self.busy {
             return;
         }
+        self.resolve_pending_warning();
         self.busy = false;
         self.detached = false;
         self.detached_idle = None;
@@ -4415,7 +4447,7 @@ impl Antigravity {
         let ended = match &outcome {
             Outcome::Completed => "completed",
             Outcome::Canceled => "canceled",
-            Outcome::Failed(_) => "failed",
+            Outcome::Failed { .. } => "failed",
         };
         self.settle_subagents(ended);
         if !matches!(outcome, Outcome::Completed) {
@@ -4431,7 +4463,7 @@ impl Antigravity {
     fn fail(&mut self, error: String) {
         self.close();
         self.busy = true;
-        self.outcome = Outcome::Failed(error);
+        self.outcome = Outcome::failed(error);
         self.idle();
     }
 
@@ -4445,9 +4477,9 @@ impl Antigravity {
             self.outcome = if self.stopping {
                 Outcome::Canceled
             } else if why.contains(LINK_MARK) {
-                Outcome::Failed(NOT_SIGNED_IN.to_owned())
+                Outcome::failed_with(FailureKind::Auth, NOT_SIGNED_IN)
             } else {
-                Outcome::Failed(format!("Antigravity stopped ({why})"))
+                Outcome::failed(format!("Antigravity stopped ({why})"))
             };
             self.idle();
         }
@@ -4686,13 +4718,14 @@ impl Antigravity {
                 let code = message["error"]["code"].as_i64().unwrap_or_default();
                 match (error, message["result"]["stopReason"].as_str()) {
                     (Some(error), _) if needs_sign_in(code, error) => {
-                        self.outcome = Outcome::Failed(NOT_SIGNED_IN.to_owned());
+                        self.outcome = Outcome::failed_with(FailureKind::Auth, NOT_SIGNED_IN);
                     }
-                    (Some(error), _) => self.outcome = Outcome::Failed(error.to_owned()),
+                    (Some(error), _) => self.outcome = Outcome::failed(error),
                     (None, Some("cancelled")) => self.outcome = Outcome::Canceled,
                     (None, Some("refusal")) => {
-                        self.outcome = Outcome::Failed(
-                            "Antigravity did not go on: the account's quota may be used up".into(),
+                        self.outcome = Outcome::failed_with(
+                            FailureKind::RateLimited,
+                            "Antigravity did not go on: the account's quota may be used up",
                         );
                     }
                     _ if self.stopping => self.outcome = Outcome::Canceled,
@@ -4700,6 +4733,7 @@ impl Antigravity {
                 }
                 // A prompt sent into this turn is still underway.
                 if self.prompts == 0 {
+                    self.resolve_pending_warning();
                     if !self.stopping && matches!(self.outcome, Outcome::Completed) {
                         // Any execute/schedule call still open outlives this prompt
                         // (e.g. a daemon dev server or scheduled timer): surface it
@@ -4948,6 +4982,7 @@ impl Antigravity {
             Some("agent_message_chunk") => {
                 let message = update["messageId"].as_str().map(str::to_owned);
                 if message.is_some() && message != self.message {
+                    self.flush_pending_warning();
                     self.fresh = true;
                     self.message = message;
                 }
@@ -4960,7 +4995,21 @@ impl Antigravity {
                     // `in_progress` means that call was moved to the background and
                     // unblocked the planner (e.g. `run_command` past `WaitMsBeforeAsync`).
                     self.promote_running_background(false);
-                    self.reply(text);
+                    if let Some(buf) = self.pending_warning.as_mut() {
+                        buf.push_str(text);
+                        if buf.contains('\n') || buf.chars().count() > 300 {
+                            self.flush_pending_warning();
+                        }
+                    } else if ((self.fresh || !self.spoke)
+                        && text.trim_start().starts_with('⚠')
+                        && !text.contains('\n')
+                        && text.chars().count() <= 300)
+                        || super::synthetic_network_warning(text).is_some()
+                    {
+                        self.pending_warning = Some(text.to_owned());
+                    } else {
+                        self.reply(text);
+                    }
                     self.schedule_detached_idle(DETACHED_QUIET);
                 }
             }
@@ -4971,6 +5020,7 @@ impl Antigravity {
                 else {
                     return;
                 };
+                self.flush_pending_warning();
                 self.wake_if_detached();
                 self.promote_running_background(false);
                 self.fresh = true;
@@ -4981,6 +5031,7 @@ impl Antigravity {
                 let Some(id) = update["toolCallId"].as_str().map(str::to_owned) else {
                     return;
                 };
+                self.flush_pending_warning();
                 let is_new = kind == "tool_call" && !self.calls.contains_key(&id);
                 if is_new {
                     self.wake_if_detached();
@@ -5555,6 +5606,7 @@ mod tests {
             conv_to_subagent: HashMap::new(),
             pending_question_call: None,
             last_todo: None,
+            pending_warning: None,
             message: None,
             spoke: false,
             fresh: false,
@@ -5565,6 +5617,55 @@ mod tests {
             agent_mode: String::new(),
             pending_context_prefix: None,
         }
+    }
+
+    #[test]
+    fn synthetic_network_warning_reply_becomes_transient_network_failure() {
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Event>::new()));
+        let sink = events.clone();
+        let mut agent = test_agent(Box::new(move |event| sink.borrow_mut().push(event)));
+        agent.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m1",
+            "content": {"type": "text", "text": "⚠ There was a network issue "}
+        }));
+        agent.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m1",
+            "content": {"type": "text", "text": "connecting to the server, please try again."}
+        }));
+        // Still buffered — no synthetic assistant_message emitted.
+        assert!(events.borrow().is_empty());
+        agent.idle();
+        let captured = events.borrow();
+        assert_eq!(captured.len(), 1);
+        match &captured[0] {
+            Event::Idle(Outcome::Failed { kind, message }) => {
+                assert_eq!(*kind, FailureKind::TransientNetwork);
+                assert_eq!(
+                    message,
+                    "There was a network issue connecting to the server, please try again."
+                );
+            }
+            other => panic!("expected transient network Idle failure, got {:?}", std::mem::discriminant(other)),
+        }
+    }
+
+    #[test]
+    fn normal_warning_reply_is_flushed_as_assistant_message() {
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Event>::new()));
+        let sink = events.clone();
+        let mut agent = test_agent(Box::new(move |event| sink.borrow_mut().push(event)));
+        agent.update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "m1",
+            "content": {"type": "text", "text": "⚠ Note: check your migration before deploying."}
+        }));
+        agent.idle();
+        let captured = events.borrow();
+        assert_eq!(captured.len(), 2);
+        assert!(matches!(&captured[0], Event::Item(item) if item["type"] == "assistant_message"));
+        assert!(matches!(&captured[1], Event::Idle(Outcome::Completed)));
     }
 
     #[test]

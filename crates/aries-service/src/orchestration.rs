@@ -1164,12 +1164,9 @@ pub(crate) fn on_finished(
         let status = match outcome {
             Outcome::Completed => "completed",
             Outcome::Canceled => "canceled",
-            Outcome::Failed(_) => "failed",
+            Outcome::Failed { .. } => "failed",
         };
-        let error = match outcome {
-            Outcome::Failed(msg) => Some(msg.clone()),
-            _ => None,
-        };
+        let error = outcome.failure_message().map(str::to_owned);
         let summary = json!({
             "id": id(),
             "workerId": agent_id,

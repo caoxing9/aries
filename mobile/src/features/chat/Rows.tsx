@@ -31,8 +31,8 @@ import {
   workChanges,
 } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
-import type { Agent } from '@aries/core/model'
-import { chatTime, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
+import { type Agent, isRunning } from '@aries/core/model'
+import { chatTime, retryWords, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
@@ -668,9 +668,12 @@ export function RowView({
           return <Text className="py-1.5 text-center text-xs text-muted-foreground">{t(item.message)}</Text>
         case 'retry':
           return (
-            <Text className="py-1 text-xs text-warning">
-              {tf('Retrying ({} of {}): {}', item.attempt, item.max, item.error)}
-            </Text>
+            <View className="my-1 flex-row items-center gap-2 rounded-xl bg-warning/10 px-3 py-2">
+              <Icon sf="arrow.clockwise" md="refresh" size={14} color="warning" />
+              <Text className="flex-1 text-xs text-warning">
+                {retryWords(item, isRunning(agent) && row.index === items.length - 1)}
+              </Text>
+            </View>
           )
         case 'handoff':
           return (

@@ -337,4 +337,53 @@ describe('fold', () => {
     const rows = foldAs(items, false, {}, 'quiet')
     expect(rows.some((r) => r.kind === 'artifacts')).toBe(true)
   })
+
+  it('omits docked incomplete todos without fracturing quiet/stream tool groups and keeps completed milestones', () => {
+    const tool = (id: string): Item => ({
+      kind: 'tool',
+      callId: id,
+      name: 'Bash',
+      detailType: 'shell',
+      status: 'completed',
+      summary: `cmd ${id}`,
+      detail: { type: 'shell', command: `cmd ${id}` },
+    })
+    const items: Item[] = [
+      { kind: 'user', text: 'start' },
+      tool('c1'),
+      {
+        kind: 'todo',
+        live: true,
+        lines: [
+          { done: true, text: 'a' },
+          { done: false, text: 'b', doing: 'b' },
+        ],
+      },
+      tool('c2'),
+      tool('c3'),
+      { kind: 'assistant', text: 'paused' },
+      { kind: 'user', text: 'continue' },
+      {
+        kind: 'todo',
+        live: true,
+        lines: [
+          { done: true, text: 'a' },
+          { done: true, text: 'b' },
+        ],
+      },
+      { kind: 'assistant', text: 'done' },
+    ]
+    const quietDocked = foldAs(items, false, {}, 'quiet', { dockedTodos: true })
+    // Turn 1's tools c1..c3 stay merged in ONE group because the docked incomplete todo between them is omitted.
+    const turn1Groups = quietDocked.filter((r) => r.kind === 'group')
+    expect(turn1Groups).toHaveLength(1)
+    // Only Turn 2's completed milestone todo (index 7) appears inline.
+    const todoRows = quietDocked.filter((r) => r.kind === 'item' && items[r.index]?.kind === 'todo')
+    expect(todoRows.map((r) => (r.kind === 'item' ? r.index : -1))).toEqual([7])
+
+    // Stream mode with dockedTodos also merges c1..c3 into a single group when live.
+    const streamLive = foldAs(items.slice(0, 5), true, {}, 'stream', { dockedTodos: true })
+    expect(streamLive.filter((r) => r.kind === 'group')).toHaveLength(1)
+    expect(streamLive.some((r) => r.kind === 'item' && items[r.index]?.kind === 'todo')).toBe(false)
+  })
 })

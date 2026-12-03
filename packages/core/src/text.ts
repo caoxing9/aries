@@ -345,18 +345,37 @@ export function runTime(secs: number, zh = isZh()): string {
   return `${Math.floor(secs / 3600)}h ${Math.floor(secs / 60) % 60}m`
 }
 
-/** What a retry row says: while Claude Code waits, the attempt, of how many, and why; afterwards, how many it took. */
+/** What a retry row says while waiting (host network recovery or provider retry) and once settled. */
 export function retryWords(item: Extract<Item, { kind: 'retry' }>, waiting: boolean): string {
   const why = (item.status !== undefined ? `${item.status} ${item.error}` : item.error).trim()
-  if (waiting)
-    return tf(
-      'Request failed ({}) · retrying {}/{} in {} s',
-      why,
-      item.attempt,
-      item.max,
-      Math.max(1, Math.ceil(item.delayMs / 1000)),
-    )
-  return tf('Request retried {} times ({})', item.attempt, why)
+  const secs = Math.max(1, Math.ceil(item.delayMs / 1000))
+  if (waiting) {
+    if (item.resuming) {
+      return item.max > 0
+        ? tf('Network interrupted · resuming ({}/{})…', item.attempt, item.max)
+        : t('Network interrupted · resuming…')
+    }
+    if (item.waitingForNetwork) {
+      return item.max > 0
+        ? tf('Waiting for network · retry {}/{}', item.attempt, item.max)
+        : t('Waiting for network · will resume automatically')
+    }
+    if (item.source === 'aries' && item.max > 0) {
+      return tf('Network interrupted · auto-resuming {}/{} in {} s', item.attempt, item.max, secs)
+    }
+    if (item.max > 0 && item.delayMs > 0) {
+      return tf('Request failed ({}) · retrying {}/{} in {} s', why, item.attempt, item.max, secs)
+    }
+    return why
+      ? tf('Request failed ({}) · retrying ({})', why, item.attempt)
+      : tf('Request failed · retrying ({})', item.attempt)
+  }
+  if (item.source === 'aries') {
+    return item.attempt === 1
+      ? t('Network interrupted · retried 1 time')
+      : tf('Network interrupted · retried {} times', item.attempt)
+  }
+  return why ? tf('Request retried {} times ({})', item.attempt, why) : tf('Request retried {} times', item.attempt)
 }
 
 /** A line of a thought: its first (or, while it is thought, its latest), short. */

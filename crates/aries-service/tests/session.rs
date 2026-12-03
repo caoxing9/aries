@@ -5644,3 +5644,226 @@ async fn startup_reconciles_active_conversations_under_archived_project() {
 
     service.cli("stop");
 }
+
+#[tokio::test]
+async fn antigravity_mid_turn_synthetic_network_warning_auto_resumes_in_same_turn() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let home = service.0.path().join("agy-home");
+    fs::create_dir_all(home.join("antigravity-acp")).unwrap();
+    fs::write(home.join("antigravity-acp/antigravity-oauth-token"), "{}").unwrap();
+    fs::write(service.0.path().join("agy-version"), "1.5.14").unwrap();
+    install(
+        service.0.path(),
+        "agy",
+        r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agy-rec\",\"update\":$1}}"; }
+opened='{"sessionId":"agy-rec","modes":{"availableModes":[{"id":"default","name":"Default"}],"currentModeId":"default"},"configOptions":[{"id":"model","category":"model","type":"select","currentValue":"gemini-3-pro","options":[{"value":"gemini-3-pro","name":"Gemini 3 Pro"}]}]}'
+prompts=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"name\":\"Antigravity ACP Server\",\"version\":\"1.5.14\"},\"authMethods\":[{\"id\":\"oauth-personal\",\"name\":\"Google\"}],\"agentCapabilities\":{\"loadSession\":true}}}" ;;
+        *'"method":"authenticate"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+        *'"method":"session/new"'*)
+            say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$opened}" ;;
+        *'"method":"session/prompt"'*)
+            prompts=$((prompts + 1))
+            printf '%s\n' "$line" >> agy-prompts
+            if [ "$prompts" = 1 ]; then
+                update '{"sessionUpdate":"tool_call","toolCallId":"u1","title":"update_steps","kind":"other","status":"completed","rawInput":{"steps":[{"title":"Step 1","status":"done"},{"title":"Step 2","status":"in_progress"}]}}'
+                update '{"sessionUpdate":"tool_call","toolCallId":"c1","title":"ls","kind":"execute","status":"completed","rawInput":{"command":"ls"}}'
+                update '{"sessionUpdate":"agent_message_chunk","messageId":"m-warn","content":{"type":"text","text":"⚠ There was a network issue connecting to the server, please try again."}}'
+                say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+            else
+                update '{"sessionUpdate":"tool_call","toolCallId":"u2","title":"update_steps","kind":"other","status":"completed","rawInput":{"steps":[{"title":"Step 1","status":"done"},{"title":"Step 2","status":"done"}]}}'
+                update '{"sessionUpdate":"agent_message_chunk","messageId":"m-ok","content":{"type":"text","text":"All finished!"}}'
+                say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}"
+            fi ;;
+    esac
+done
+"#,
+    );
+    fs::write(
+        service.0.path().join("config.json"),
+        json!({"providers":{"antigravity":{"env":{"GEMINI_HOME":home}}}}).to_string(),
+    )
+    .unwrap();
+    service.cli_with_env(
+        "start",
+        &[
+            ("ARIES_RECOVERY_BASE_MS", "20"),
+            ("ARIES_RECOVERY_PROBE_ADDR", "skip"),
+        ],
+    );
+    let mut socket = service.connect(true).await;
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"antigravity"},"initialPrompt":"ship feature"}}),
+    )
+    .await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    finished(&mut socket).await;
+
+    let logged = fs::read_to_string(service.0.path().join("agy-prompts")).unwrap();
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines.len(), 2, "{logged}");
+    assert!(lines[0].contains("ship feature"), "{logged}");
+    assert!(lines[1].contains("Continue seamlessly from where you left off"), "{logged}");
+
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
+    let items: Vec<&Value> = timeline["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["item"])
+        .collect();
+    assert_eq!(
+        items.iter().filter(|i| i["type"] == "user_message").count(),
+        1,
+        "{items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i["type"] == "retry" && i["source"] == "aries" && i["attempt"] == 1),
+        "{items:?}"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|i| i["type"] == "assistant_message" && i["text"].as_str().unwrap_or("").contains("network issue")),
+        "synthetic warning leaked as assistant_message: {items:?}"
+    );
+    let todos: Vec<&&Value> = items.iter().filter(|i| i["type"] == "todo").collect();
+    assert_eq!(todos.len(), 1, "todo updated in place within the single recovered turn: {items:?}");
+    assert_eq!(todos[0]["items"][1]["completed"], true);
+    assert_eq!(items.last().unwrap()["text"], "All finished!");
+
+    service.cli("stop");
+}
+
+#[tokio::test]
+async fn claude_zero_progress_network_failure_resends_original_prompt_and_respects_max_attempts() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "claude",
+        r#"#!/bin/sh
+count=0
+while IFS= read -r line; do
+    case "$line" in *'"type":"user"'*)
+        count=$((count + 1))
+        printf '%s\n' "$line" >> claude-prompts
+        if [ "$count" = 1 ]; then
+            echo '{"type":"result","is_error":true,"result":"stream disconnected (ECONNRESET)"}'
+        elif [ "$count" = 2 ]; then
+            echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"hi back"}]}}'
+            echo '{"type":"result","is_error":false}'
+        else
+            echo '{"type":"result","is_error":true,"result":"network error: ECONNRESET"}'
+        fi ;;
+    esac
+done
+"#,
+    );
+    service.cli_with_env(
+        "start",
+        &[
+            ("ARIES_RECOVERY_BASE_MS", "20"),
+            ("ARIES_RECOVERY_MAX_ATTEMPTS", "2"),
+            ("ARIES_RECOVERY_PROBE_ADDR", "skip"),
+        ],
+    );
+    let mut socket = service.connect(true).await;
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"claude"},"initialPrompt":"hello world"}}),
+    )
+    .await;
+    let agent = created["payload"]["agent"]["id"].clone();
+    finished(&mut socket).await;
+
+    let logged = fs::read_to_string(service.0.path().join("claude-prompts")).unwrap();
+    let first_two: Vec<&str> = logged.lines().collect();
+    assert_eq!(first_two.len(), 2, "{logged}");
+    assert!(first_two[0].contains("hello world"));
+    assert!(first_two[1].contains("hello world"), "zero-progress recovery must resend original prompt: {logged}");
+
+    // Persistent failure exhausts ARIES_RECOVERY_MAX_ATTEMPTS=2 (initial + 2 retries = 3 calls) and fails cleanly.
+    ask(
+        &mut socket,
+        json!({"type":"send_agent_message_request","agentId":agent,"text":"second try"}),
+    )
+    .await;
+    let why = failed(&mut socket, &agent).await;
+    assert!(why.contains("ECONNRESET"), "{why}");
+    let logged_after = fs::read_to_string(service.0.path().join("claude-prompts")).unwrap();
+    assert_eq!(logged_after.lines().count(), 5, "{logged_after}");
+
+    service.cli("stop");
+}
+
+#[tokio::test]
+async fn network_recovery_waits_while_offline_and_cancels_immediately_on_stop() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "claude",
+        r#"#!/bin/sh
+while IFS= read -r line; do
+    case "$line" in *'"type":"user"'*)
+        echo '{"type":"result","is_error":true,"result":"network error: offline"}' ;;
+    esac
+done
+"#,
+    );
+    service.cli_with_env(
+        "start",
+        &[
+            ("ARIES_RECOVERY_BASE_MS", "20"),
+            ("ARIES_RECOVERY_PROBE_MS", "50"),
+            ("ARIES_RECOVERY_WINDOW_MS", "15000"),
+            ("ARIES_RECOVERY_PROBE_ADDR", "fail"),
+        ],
+    );
+    let mut socket = service.connect(true).await;
+    let created = ask(
+        &mut socket,
+        json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},
+        "agent":{"config":{"provider":"claude"},"initialPrompt":"wait offline"}}),
+    )
+    .await;
+    let agent = created["payload"]["agent"]["id"].clone();
+
+    // Wait for the offline probe retry item (`waitingForNetwork: true`).
+    loop {
+        let frame = read(&mut socket).await;
+        let item = &frame["message"]["payload"]["event"]["item"];
+        if item["type"] == "retry" && item["waitingForNetwork"] == true {
+            break;
+        }
+        assert_ne!(frame["message"]["payload"]["event"]["type"], "turn_failed", "{frame}");
+    }
+
+    // Stopping cancels recovery immediately.
+    ask(
+        &mut socket,
+        json!({"type":"cancel_agent_request","agentId":agent}),
+    )
+    .await;
+    until(&mut socket, "turn_canceled").await;
+
+    service.cli("stop");
+}

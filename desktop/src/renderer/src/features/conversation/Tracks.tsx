@@ -4,11 +4,13 @@ import {
   ArrowUpRight,
   Check,
   CircleDashed,
+  CircleDot,
   Clock,
   ChevronDown,
   ChevronRight,
   GitBranch,
   ListTodo,
+  LoaderCircle,
   Play,
   ShieldCheck,
   Square,
@@ -22,7 +24,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { t, tf, useZh } from '@/i18n'
 import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
-import type { Item, TodoLine } from '@aries/core/timeline'
+import { activeTodos, type TodoLine } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { stopAgent, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
@@ -45,40 +47,36 @@ const TODO_SHOWN = 3
 
 type Part = 'todo' | 'swarm' | 'workers'
 
-/** The latest task list in the conversation. */
-function latestTodos(items: Item[] | undefined): TodoLine[] | null {
-  if (!items) return null
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]
-    if (it.kind === 'todo') return it.lines
-  }
-  return null
-}
-
 /**
- * The agent's todo list and read-only Swarm board over the composer:
- * - Tasks once a turn ends with items left ("Tasks · 3/7 done")
+ * The agent's single active task list and read-only Swarm board pinned over the composer:
+ * - Tasks whenever an incomplete task list exists (both while running and when paused/interrupted)
  * - Swarm workers whenever the conversation has an Antigravity Swarm (live or completed, read-only)
  */
 export function WorkTracks({ agent }: { agent: Agent }) {
   useZh()
   const agents = useApp((s) => s.agents)
-  const todos = useApp((s) => latestTodos(s.timelines[agent.id]?.items))
+  const todos = useApp((s) => activeTodos(s.timelines[agent.id]?.items))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
   const swarmWorkers = useMemo(() => sortSubagents(subs.filter((s) => s.swarm)), [subs])
   const managedWorkers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const [chosen, setChosen] = useState<Part | null | undefined>(undefined)
   const [allTodos, setAllTodos] = useState(false)
+  useEffect(() => {
+    setChosen(undefined)
+    setAllTodos(false)
+  }, [agent.id])
+  const running = isRunning(agent)
   const display = useSettings((s) => s.orchestrationDisplay)
   const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
   const pendingInbox = agent.pendingInboxCount ?? 0
   const parts: Part[] = []
-  // While the agent works, the conversation shows the list itself, ticked off in place: here once the turn is over and some are left.
-  if (!isRunning(agent) && todos?.length && !todos.every((l) => l.done)) parts.push('todo')
+  // One authoritative active checklist pinned over the composer (while running and while paused mid-way).
+  if (todos) parts.push('todo')
   if (managedWorkers.length > 0 && display === 'inline') parts.push('workers')
   if (swarmWorkers.length > 0) parts.push('swarm')
   if (!parts.length && !paused) return null
-  const want = chosen === undefined ? null : chosen
+  // Default open to the compact 3-row task preview while running so live steps stay visible without scrolling.
+  const want = chosen === undefined ? (running && parts.includes('todo') ? 'todo' : null) : chosen
   const open = want && parts.includes(want) ? want : null
   const toggle = (part: Part) => setChosen(open === part ? null : part)
   const swarmTitle = swarmWorkers.find((w) => w.swarmTitle)?.swarmTitle
@@ -169,7 +167,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
       {open && (
         <div className="scroll-thin mt-0.5 max-h-[200px] overflow-y-auto rounded-xl border bg-card p-1 shadow-sm">
           {open === 'todo' && todos && (
-            <TodoRows lines={todos} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />
+            <TodoRows lines={todos} running={running} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />
           )}
           {open === 'workers' && <ManagedWorkersBoard parentId={agent.id} workers={managedWorkers} />}
           {open === 'swarm' && <SwarmBoard agentId={agent.id} workers={swarmWorkers} />}
@@ -574,7 +572,17 @@ const NO_SUBS: Subagent[] = []
 const NO_WORK: BackgroundItem[] = []
 
 /** A todo list as Claude Code shows it: three at most when folded (under way first, then to do, then done), the rest one line. */
-function TodoRows({ lines, all, onToggle }: { lines: TodoLine[]; all: boolean; onToggle: () => void }) {
+function TodoRows({
+  lines,
+  running,
+  all,
+  onToggle,
+}: {
+  lines: TodoLine[]
+  running: boolean
+  all: boolean
+  onToggle: () => void
+}) {
   const idx = lines.map((_, i) => i)
   const rank = [
     ...idx.filter((i) => lines[i].doing),
@@ -604,16 +612,20 @@ function TodoRows({ lines, all, onToggle }: { lines: TodoLine[]; all: boolean; o
           <div key={i} className="flex h-[26px] items-center gap-2 px-2">
             {l.done ? (
               <Check className="size-[13px] shrink-0 text-(--dot-ok)" />
+            ) : l.doing && running ? (
+              <LoaderCircle className="size-[13px] shrink-0 animate-spin text-primary" />
+            ) : l.doing ? (
+              <CircleDot className="size-[13px] shrink-0 text-primary" />
             ) : (
-              <Square className={cn('size-[13px] shrink-0', l.doing ? 'text-primary' : 'text-(--fg-faint)')} />
+              <CircleDashed className="size-[13px] shrink-0 text-(--fg-faint)" />
             )}
             <span
               className={cn(
                 'min-w-0 flex-1 truncate text-[12px]',
-                l.doing ? 'font-semibold text-foreground' : 'text-muted-foreground',
+                l.doing ? 'font-semibold text-foreground' : l.done ? 'text-muted-foreground' : 'text-foreground/85',
               )}
             >
-              {l.text}
+              {l.doing && running ? l.doing : l.text}
             </span>
           </div>
         )

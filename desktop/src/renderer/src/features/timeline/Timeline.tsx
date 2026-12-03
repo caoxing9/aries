@@ -4,7 +4,7 @@ import { isZh, t, tf } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
-import { loadOlder, notify, type Timeline as TimelineState, useApp } from '@/store/app'
+import { loadOlder, notify, retryRecovery, stopAgent, type Timeline as TimelineState, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { ReplyActions, TimelineActionsContext, UserActions } from '../conversation/MessageActions'
@@ -407,29 +407,44 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   )
 }
 
-/** Sends the conversation's last message again (after its turn failed, or while Claude Code waits to retry). */
-function retryLast(agentId: string, items: Item[]): void {
+/** Whether the turn containing the latest error already executed tools or produced partial text. */
+function turnHasProgress(items: Item[]): boolean {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'user') return false
+    if (it.kind === 'tool' || (it.kind === 'assistant' && it.text.trim())) return true
+  }
+  return false
+}
+
+/** Sends the conversation's last message again, or continues seamlessly if the turn already made progress. */
+function retryOrContinue(agentId: string, items: Item[]): void {
+  const agent = useApp.getState().agents[agentId]
+  const behavior = agent && isRunning(agent) ? 'interrupt' : undefined
+  if (turnHasProgress(items)) {
+    void deliver(agentId, t('Continue'), [], [], behavior)
+    return
+  }
   const last = [...items]
     .reverse()
     .find(
       (i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && i.source !== 'orchestration' && !!i.text.trim(),
     )
   if (!last) return
-  const agent = useApp.getState().agents[agentId]
-  void deliver(agentId, last.text, [], [], agent && isRunning(agent) ? 'interrupt' : undefined)
+  void deliver(agentId, last.text, [], [], behavior)
 }
 
-function RetryButton({ tone, onClick }: { tone: string; onClick: () => void }) {
+function RetryButton({ tone, label = t('Retry'), onClick }: { tone: string; label?: string; onClick: () => void }) {
   return (
     <button
       type="button"
-      aria-label={t('Retry')}
+      aria-label={label}
       onClick={onClick}
       className="flex h-6 shrink-0 items-center gap-1 rounded-full px-2 active:opacity-60"
       style={{ background: `color-mix(in oklab, ${tone} 12%, transparent)`, color: tone }}
     >
       <RotateCw className="size-3" />
-      <span className="text-[12px] font-semibold">{t('Retry')}</span>
+      <span className="text-[12px] font-semibold">{label}</span>
     </button>
   )
 }
@@ -516,8 +531,10 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
       return <ReasoningRow item={item} live={running && last} />
     case 'tool':
       return <ToolRow tool={item} />
-    case 'todo':
-      return <TodoCard lines={item.lines} running={running} />
+    case 'todo': {
+      const turnLive = running && !items.slice(row.index + 1).some((i) => i.kind === 'user')
+      return <TodoCard lines={item.lines} running={turnLive} />
+    }
     case 'error':
       // A line where the reply would be: the mark says it failed, the words say why, quietly.
       return (
@@ -527,18 +544,47 @@ const RowView = memo(function RowView({ row, items, agentId, agent, running, cwd
             {item.message}
           </span>
           {last && !running && !readOnly && (
-            <RetryButton tone="var(--danger)" onClick={() => retryLast(agentId, items)} />
+            <RetryButton
+              tone="var(--danger)"
+              label={turnHasProgress(items) ? t('Continue') : t('Retry')}
+              onClick={() => retryOrContinue(agentId, items)}
+            />
           )}
         </div>
       )
-    case 'retry':
+    case 'retry': {
+      const hostActive = running && last && item.source === 'aries'
+      const hostWaiting = hostActive && !item.resuming
       return (
         <div className="flex min-h-[34px] items-center gap-2 rounded-lg bg-(--warn)/8 px-3 py-1 select-none">
-          <RotateCw className="size-3.5 shrink-0 text-(--warn)" />
+          <RotateCw className={cn('size-3.5 shrink-0 text-(--warn)', running && last && 'animate-spin')} />
           <span className="flex-1 text-[12px] text-(--warn)">{retryWords(item, running && last)}</span>
-          {last && !readOnly && <RetryButton tone="var(--warn)" onClick={() => retryLast(agentId, items)} />}
+          {last && !readOnly && hostActive && (
+            <>
+              {hostWaiting && (
+                <RetryButton
+                  tone="var(--warn)"
+                  label={t('Retry now')}
+                  onClick={() => {
+                    void retryRecovery(agentId)
+                  }}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => stopAgent(agentId)}
+                className="flex h-6 shrink-0 items-center rounded-full px-2 text-[12px] font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
+              >
+                {t('Stop')}
+              </button>
+            </>
+          )}
+          {last && !readOnly && !hostActive && (
+            <RetryButton tone="var(--warn)" onClick={() => retryOrContinue(agentId, items)} />
+          )}
         </div>
       )
+    }
     case 'notice':
       return <p className="text-center text-[12px] text-(--fg-faint) select-none">{t(item.message)}</p>
     case 'handoff':
@@ -561,6 +607,7 @@ export function Timeline({
   scrollRef,
   onFarFromEnd,
   readOnly = false,
+  dockedTodos = false,
 }: {
   agentId: string
   timeline: TimelineState | undefined
@@ -572,6 +619,8 @@ export function Timeline({
   onFarFromEnd?: (far: boolean) => void
   /** A sub-agent's: older rows are not paged in, nothing is said live. */
   readOnly?: boolean
+  /** True when the active (incomplete) task list is pinned above the composer. */
+  dockedTodos?: boolean
 }) {
   const own = useRef<HTMLDivElement>(null)
   const scroller = scrollRef ?? own
@@ -604,14 +653,14 @@ export function Timeline({
   }, [running])
 
   const rows = useMemo(() => {
-    const list = foldAs(items, running || settling, folds, display)
+    const list = foldAs(items, running || settling, folds, display, { dockedTodos })
     // The live line under the turn's last words stands in their actions' row (see AssistantRow), not a row of its
     // own: when the turn ends the actions take its place, and nothing under the reply goes away.
     const tail = list[list.length - 1]
     const inReply = tail?.kind === 'item' && tail.turnEnd && items[tail.index]?.kind === 'assistant'
     if (running && !readOnly && !inReply) list.push({ kind: 'live' })
     return list
-  }, [items, running, settling, folds, display, readOnly])
+  }, [items, running, settling, folds, display, readOnly, dockedTodos])
 
   useLayoutEffect(() => {
     const el = scroller.current

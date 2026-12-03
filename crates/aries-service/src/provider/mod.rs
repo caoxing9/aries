@@ -112,10 +112,220 @@ pub enum Event {
     Idle(Outcome),
 }
 
+/// Semantic classification of a failed turn, normalized by each provider adapter
+/// from protocol error codes, HTTP status, or transport diagnostics so the host's
+/// generic recovery state machine can decide whether automatic recovery is safe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureKind {
+    /// Transient transport/network/upstream availability failure (offline, DNS,
+    /// connection reset, SSE/WebSocket drop, HTTP 5xx/529, gateway timeout).
+    TransientNetwork,
+    /// Quota or rate limit (429, quota exhausted, plan limit).
+    RateLimited,
+    /// Authentication / sign-in required. Never auto-retried.
+    Auth,
+    /// Non-recoverable request/tool/context/runtime failure. Never auto-retried.
+    Fatal,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Completed,
     Canceled,
-    Failed(String),
+    Failed { kind: FailureKind, message: String },
+}
+
+impl Outcome {
+    pub fn failed(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let kind = classify_failure(None, &message);
+        Self::Failed { kind, message }
+    }
+
+    pub fn failed_with(kind: FailureKind, message: impl Into<String>) -> Self {
+        Self::Failed {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn failure_message(&self) -> Option<&str> {
+        match self {
+            Self::Failed { message, .. } => Some(message.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn is_transient_network(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed {
+                kind: FailureKind::TransientNetwork,
+                ..
+            }
+        )
+    }
+}
+
+/// Classifies a turn failure into a normalized `FailureKind` from an optional HTTP
+/// status code and error message. Auth and quota errors take precedence so they are
+/// never misclassified as transient network failures.
+pub fn classify_failure(status: Option<u64>, message: &str) -> FailureKind {
+    let lower = message.to_ascii_lowercase();
+    if matches!(status, Some(401 | 403))
+        || [
+            "not signed in",
+            "sign in",
+            "unauthorized",
+            "invalid api key",
+            "authentication",
+            "token expired",
+            "login required",
+            "grok login",
+            "claude login",
+            "codex login",
+            "access denied",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        return FailureKind::Auth;
+    }
+    if status == Some(429)
+        || [
+            "rate limit",
+            "too many requests",
+            "quota",
+            "credit",
+            "billing",
+            "usage limit",
+            "weekly usage",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        return FailureKind::RateLimited;
+    }
+    // Local CLI startup timeouts are not remote network disconnects.
+    if lower.contains("did not start in time") || lower.contains("did not report its version in time")
+    {
+        return FailureKind::Fatal;
+    }
+    if matches!(status, Some(408 | 500 | 502 | 503 | 504 | 520..=529))
+        || [
+            "network issue",
+            "network error",
+            "network is unreachable",
+            "no internet",
+            "offline",
+            "econnreset",
+            "econnrefused",
+            "etimedout",
+            "enotfound",
+            "eai_again",
+            "ehostunreach",
+            "enetunreach",
+            "econnaborted",
+            "connection reset",
+            "connection refused",
+            "connection closed",
+            "connection lost",
+            "connection error",
+            "connection timed out",
+            "failed to connect",
+            "could not connect",
+            "unable to connect",
+            "socket hang up",
+            "unexpected eof",
+            "broken pipe",
+            "stream disconnected",
+            "stream ended unexpectedly",
+            "stream interrupted",
+            "fetch failed",
+            "dns",
+            "timed out",
+            "timeout",
+            "tls handshake",
+            "ssl handshake",
+            "bad gateway",
+            "service unavailable",
+            "gateway timeout",
+            "temporarily unavailable",
+            "overloaded_error",
+            "http 500",
+            "http 502",
+            "http 503",
+            "http 504",
+            "http 529",
+            "status 502",
+            "status 503",
+            "status 504",
+            "status 529",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        return FailureKind::TransientNetwork;
+    }
+    FailureKind::Fatal
+}
+
+/// Detects a synthetic warning message emitted as assistant text when a provider
+/// CLI reports a transient network failure without returning a protocol error
+/// (e.g. `⚠ There was a network issue connecting to the server, please try again.`).
+/// Returns the cleaned error message if it is a synthetic transient network warning.
+pub fn synthetic_network_warning(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let rest = trimmed
+        .strip_prefix("⚠\u{fe0f}")
+        .or_else(|| trimmed.strip_prefix('⚠'))?
+        .trim();
+    if rest.is_empty() || rest.contains('\n') || rest.chars().count() > 300 {
+        return None;
+    }
+    (classify_failure(None, rest) == FailureKind::TransientNetwork).then(|| rest.to_owned())
+}
+
+/// Builds a structured `retry` timeline item shared by provider-native retries
+/// and host-level network recovery.
+pub fn retry_item(
+    attempt: u32,
+    max: u32,
+    status: Option<u64>,
+    error: &str,
+    delay_ms: u64,
+    source: &str,
+    waiting_for_network: bool,
+) -> Value {
+    let mut item = json!({
+        "type": "retry",
+        "attempt": attempt,
+        "max": max,
+        "error": error,
+        "delayMs": delay_ms,
+        "source": source,
+    });
+    if let Some(code) = status {
+        item["status"] = json!(code);
+    }
+    if waiting_for_network {
+        item["waitingForNetwork"] = json!(true);
+    }
+    item
+}
+
+/// Builds a structured `retry` timeline item indicating that host recovery has
+/// dispatched the retry/continuation and is waiting for the provider's response.
+pub fn resuming_item(attempt: u32, max: u32, error: &str) -> Value {
+    json!({
+        "type": "retry",
+        "attempt": attempt,
+        "max": max,
+        "error": error,
+        "delayMs": 0,
+        "source": "aries",
+        "resuming": true,
+    })
 }
 
 /// What an agent starts as: its record's settings and its provider's.
@@ -1061,5 +1271,67 @@ mod tests {
             "claude",
             &json!({"env":{"CLAUDE_CONFIG_DIR":dir.path().join("empty"),"ANTHROPIC_BASE_URL":"https://example.test"}})
         ));
+    }
+
+    #[test]
+    fn classify_failure_distinguishes_network_auth_quota_and_fatal() {
+        assert_eq!(
+            classify_failure(
+                None,
+                "There was a network issue connecting to the server, please try again."
+            ),
+            FailureKind::TransientNetwork
+        );
+        assert_eq!(
+            classify_failure(Some(503), "Service Unavailable"),
+            FailureKind::TransientNetwork
+        );
+        assert_eq!(
+            classify_failure(None, "stream disconnected before completion (ECONNRESET)"),
+            FailureKind::TransientNetwork
+        );
+        assert_eq!(
+            classify_failure(Some(401), "network error: unauthorized"),
+            FailureKind::Auth
+        );
+        assert_eq!(
+            classify_failure(None, "Claude Code stopped (not signed in)"),
+            FailureKind::Auth
+        );
+        assert_eq!(
+            classify_failure(Some(429), "rate limit exceeded"),
+            FailureKind::RateLimited
+        );
+        assert_eq!(
+            classify_failure(None, "Antigravity did not go on: the account's quota may be used up"),
+            FailureKind::RateLimited
+        );
+        assert_eq!(
+            classify_failure(None, "Antigravity did not start in time"),
+            FailureKind::Fatal
+        );
+        assert_eq!(
+            classify_failure(None, "invalid_request_error: context length exceeded"),
+            FailureKind::Fatal
+        );
+    }
+
+    #[test]
+    fn synthetic_network_warning_matches_only_single_line_network_alerts() {
+        assert_eq!(
+            synthetic_network_warning(
+                "⚠ There was a network issue connecting to the server, please try again."
+            )
+            .as_deref(),
+            Some("There was a network issue connecting to the server, please try again.")
+        );
+        assert_eq!(
+            synthetic_network_warning("⚠ Be careful with database migrations."),
+            None
+        );
+        assert_eq!(
+            synthetic_network_warning("⚠ Network issue\n\nHere is my full analysis."),
+            None
+        );
     }
 }

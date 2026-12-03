@@ -154,6 +154,7 @@ export function AgentView({ agent }: { agent: Agent }) {
             running={running}
             scrollRef={scroller}
             onFarFromEnd={setFar}
+            dockedTodos
             footer={<BackgroundWorkLine agent={agent} />}
           />
           <FindBar

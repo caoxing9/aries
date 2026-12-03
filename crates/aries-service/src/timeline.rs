@@ -196,6 +196,15 @@ impl Timeline {
             self.unsaved.insert(row.start);
             return seq;
         }
+        if kind == Some("retry")
+            && let Some(last) = self.rows.last_mut()
+            && last.item["type"] == "retry"
+        {
+            last.item = item.clone();
+            last.end = seq;
+            self.unsaved.insert(last.start);
+            return seq;
+        }
         self.rows.push(Row {
             start: seq,
             end: seq,
@@ -481,5 +490,18 @@ mod tests {
         assert_eq!(page["entries"][1]["item"]["items"][0]["completed"], true);
         assert_eq!(page["entries"][4]["item"]["items"][0]["text"], "b");
         assert_eq!(page["entries"][4]["item"]["items"][0]["completed"], true);
+    }
+
+    #[test]
+    fn consecutive_retry_rows_update_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = timeline(&dir);
+        rows.push(&json!({"type":"user_message","text":"go"}));
+        rows.push(&json!({"type":"retry","attempt":1,"max":3,"error":"net","delayMs":3000,"source":"aries"}));
+        rows.push(&json!({"type":"retry","attempt":1,"max":3,"error":"net","delayMs":4000,"source":"aries","waitingForNetwork":true}));
+        rows.push(&json!({"type":"assistant_message","text":"recovered"}));
+        let page = rows.page("a", &json!({}));
+        assert_eq!(starts(&page), [(1, 1), (2, 3), (4, 4)]);
+        assert_eq!(page["entries"][1]["item"]["waitingForNetwork"], true);
     }
 }

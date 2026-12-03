@@ -9,6 +9,7 @@ import {
   messageWords,
   middleCut,
   quotePieces,
+  retryWords,
   splitNotes,
   tookLabel,
   withNotes,
@@ -111,5 +112,37 @@ describe('chat timestamps and elapsed duration', () => {
     expect(elapsed(3600 + 5 * 60 + 40)).toBe('1h 5m')
     expect(tookLabel(46 * 60 + 11, true)).toBe('用时 46m 11s')
     expect(tookLabel(46 * 60 + 11, false)).toBe('Took 46m 11s')
+  })
+
+  it('formats host recovery and provider retry statuses', () => {
+    expect(
+      retryWords({ kind: 'retry', attempt: 1, max: 3, error: 'network issue', delayMs: 3000, source: 'aries' }, true),
+    ).toBe('Network interrupted · auto-resuming 1/3 in 3 s')
+    expect(
+      retryWords(
+        {
+          kind: 'retry',
+          attempt: 1,
+          max: 3,
+          error: 'network issue',
+          delayMs: 4000,
+          source: 'aries',
+          waitingForNetwork: true,
+        },
+        true,
+      ),
+    ).toBe('Waiting for network · retry 1/3')
+    expect(
+      retryWords(
+        { kind: 'retry', attempt: 1, max: 3, error: 'network issue', delayMs: 0, source: 'aries', resuming: true },
+        true,
+      ),
+    ).toBe('Network interrupted · resuming (1/3)…')
+    expect(
+      retryWords({ kind: 'retry', attempt: 1, max: 3, error: 'network issue', delayMs: 3000, source: 'aries' }, false),
+    ).toBe('Network interrupted · retried 1 time')
+    expect(
+      retryWords({ kind: 'retry', attempt: 2, max: 0, error: 'stream dropped', delayMs: 0, source: 'codex' }, true),
+    ).toBe('Request failed (stream dropped) · retrying (2)')
   })
 })
