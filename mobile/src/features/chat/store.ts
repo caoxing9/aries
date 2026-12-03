@@ -575,6 +575,9 @@ export function suggestFiles(cwd: string, query: string): void {
 export async function rewind(agentId: string, messageId: string, mode: RewindMode): Promise<boolean> {
   try {
     await session?.client.request('agent.rewind.request', { agentId, messageId, mode }, 120_000)
+    // Gone from the screen now: the record fetched again after it no longer has the message, and the last
+    // message on the screen not in the record would be kept as one sent from here that is still on its way.
+    if (mode !== 'files') session?.cutTimeline(agentId, messageId)
     notify(mode === 'files' ? 'Files rewound' : 'Rewound')
     return true
   } catch (error) {

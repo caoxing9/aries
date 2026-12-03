@@ -14,7 +14,7 @@ import {
   type Workspace,
   workspaceOf,
 } from '@aries/core/model'
-import { applyLive, type Cursor, type Item, itemOf, joinLive, pageOf, settled } from '@aries/core/timeline'
+import { applyLive, type Cursor, cutBefore, type Item, itemOf, joinLive, pageOf, settled } from '@aries/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
 
 type Json = Record<string, unknown>
@@ -392,6 +392,11 @@ function onEvent(type: string, payload: Json): void {
 
 // ---------------------------------------------------------------------------
 // Timelines
+
+/** A rewind to before `messageId` done: the message and what followed it gone from the screen at once. */
+export function cutTimeline(agentId: string, messageId: string): void {
+  patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
+}
 
 export async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
   if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))

@@ -163,6 +163,18 @@ export function itemOf(v: unknown): Item | null {
 }
 
 /**
+ * The rows before the message sent as `messageId`: what a rewind of the
+ * conversation to before it leaves. Shown at once, so the message is gone
+ * from the screen before the record is fetched again (and is not taken then
+ * for one sent from here that the record does not have yet). The rows as
+ * they are when it is not among them.
+ */
+export function cutBefore(items: Item[], messageId: string): Item[] {
+  const at = items.findIndex((i) => i.kind === 'user' && i.messageId === messageId)
+  return at < 0 ? items : items.slice(0, at)
+}
+
+/**
  * Joins a live item onto the rows, as the service's own client does:
  * assistant and reasoning text come as deltas appended to the row being
  * written; a tool call replaces its earlier state by `callId`; a user
