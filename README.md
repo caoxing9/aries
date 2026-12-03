@@ -72,8 +72,12 @@ The Mac running `aries-service` keeps the projects, workspaces and conversation 
 
 ```sh
 brew tap caoxing9/aries https://github.com/caoxing9/aries
+brew trust --cask caoxing9/aries/aries
 brew install --cask aries
 ```
+
+Homebrew loads a cask from a tap that is not its own only once you trust it: that is the second line. If it does not
+know `trust`, run `brew update` first.
 
 **One line**
 

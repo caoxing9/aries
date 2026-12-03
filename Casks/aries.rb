@@ -14,14 +14,9 @@ cask "aries" do
 
   # The app updates itself (sidebar → Update).
   auto_updates true
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Aries.app"
-
-  # Signed ad hoc, not notarized yet: let Gatekeeper open it.
-  postflight do
-    system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/Aries.app"]
-  end
 
   zap trash: ["~/.aries", "~/Library/Application Support/dev.aries.desktop"]
 end
