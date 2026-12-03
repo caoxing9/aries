@@ -211,20 +211,27 @@ try {
     await shot('timeline-after-handoff')
   })
 
-  await step('top-right SessionInspector card + sidebar tree toggle', async () => {
+  await step('top-right SessionInspector persistent panel + sidebar tree toggle', async () => {
     await page.getByTestId('session-inspector-trigger').click()
     const inspector = page.getByTestId('session-inspector')
     await inspector.waitFor({ timeout: 10_000 })
     await inspector.getByTestId('inspector-workers').waitFor({ timeout: 10_000 })
     await shot('session-inspector-card')
+    // Pressing Escape or clicking elsewhere keeps the persistent Summary panel open.
     await page.keyboard.press('Escape')
+    await inspector.waitFor({ state: 'visible', timeout: 3_000 })
 
-    // Switch subtasks display to Sidebar tree via Organize menu
+    // Switch subtasks display to Sidebar tree via Organize menu (Summary stays open)
     await page.getByRole('button', { name: 'Organize sidebar' }).click()
     await page.getByRole('menuitem', { name: 'Subtasks' }).hover()
     await page.getByRole('menuitem', { name: 'Sidebar tree' }).click()
     await page.getByTestId('sidebar-worker-tree').first().waitFor({ timeout: 10_000 })
+    await inspector.waitFor({ state: 'visible', timeout: 3_000 })
     await shot('sidebar-tree-mode')
+
+    // Clicking the trigger again closes the Summary tab.
+    await page.getByTestId('session-inspector-trigger').click()
+    await inspector.waitFor({ state: 'hidden', timeout: 5_000 })
   })
 
   await step('Needs you (Decisions) global inbox page', async () => {

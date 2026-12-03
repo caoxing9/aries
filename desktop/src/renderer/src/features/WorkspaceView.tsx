@@ -19,7 +19,7 @@ import { AgentView, DraftAgentView } from './agent/AgentView'
 import { Explorer } from './Explorer'
 import { SessionInspector } from './orchestration'
 import { TabStrip, useHasTabs, useWorkspacePane } from './tabs'
-import { ChangesChip, TitleMenu } from './TitleMenu'
+import { TitleMenu } from './TitleMenu'
 import { UsageSummary } from './UsageSummary'
 
 /** What feature modules put in the header (`registerHeaderItem`). */
@@ -95,12 +95,11 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   <TitleMenu title={title} workspace={workspace} agent={!drafting ? agent : undefined} />
                   <HeaderItems workspace={workspace} slot="branch" />
                   <div className="flex-1" />
-                  <ChangesChip workspace={workspace} />
                   {/* What is left of each agent's plan this week, at the top right. */}
                   {fits && <UsageSummary />}
                   {/* The open conversation's state and actions. */}
                   {agent && !drafting && <AgentTools />}
-                  <SessionInspector workspace={workspace} agent={!drafting ? agent : undefined} />
+                  <SessionInspector workspace={workspace} agent={!drafting ? agent : undefined} fits={fits} />
                   <div className="no-drag flex items-center gap-1 empty:hidden">
                     <HeaderItems workspace={workspace} slot="actions" />
                   </div>
