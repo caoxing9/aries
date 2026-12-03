@@ -40,6 +40,9 @@ pub struct State {
     /// The agents each agent has started, as its provider told of them.
     #[serde(default)]
     pub subagents: BTreeMap<String, Vec<Value>>,
+    /// Coalesced worker completion deliveries waiting for their parent agent.
+    #[serde(default)]
+    pub inbox: BTreeMap<String, Vec<Value>>,
 }
 
 impl State {

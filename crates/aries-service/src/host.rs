@@ -152,6 +152,9 @@ impl Host {
             if agent["status"] == "running" || agent["status"] == "initializing" {
                 agent["status"] = json!("idle");
             }
+            if let Some(lineage) = agent["lineage"].as_object_mut() {
+                lineage.remove("settling");
+            }
             agent["pendingPermissions"] = json!([]);
             let provider = agent["provider"].as_str().unwrap_or_default();
             if let Some(family) = provider::family(provider, &config["providers"][provider]) {
@@ -246,18 +249,47 @@ impl Host {
         Ok(host)
     }
 
-    fn persist(&self) -> io::Result<()> {
+    pub(crate) fn persist(&self) -> io::Result<()> {
         self.state.save(&self.home)
     }
 
-    fn publish(&self, kind: &str, payload: Value) {
+    pub(crate) fn publish(&self, kind: &str, payload: Value) {
         let _ = self.events.send(envelope(kind, payload));
+    }
+
+    pub(crate) fn drop_session(&mut self, agent: &str) {
+        self.sessions.remove(agent);
+    }
+
+    pub(crate) fn mark_workspace_stale(&mut self, workspace: &str) {
+        self.stale.insert(workspace.to_owned());
+    }
+
+    pub(crate) fn cancel_single(&mut self, agent: &str) {
+        if self
+            .state
+            .agents
+            .get(agent)
+            .is_some_and(|record| record["status"] == "running")
+        {
+            let told = !self.stopping.contains(agent)
+                && self
+                    .sessions
+                    .get(agent)
+                    .is_some_and(|commands| commands.send(Command::Interrupt).is_ok());
+            if told {
+                self.stopping.insert(agent.to_owned());
+            } else {
+                self.sessions.remove(agent);
+                self.finished(agent, &Outcome::Canceled);
+            }
+        }
     }
 
     /// The agent's conversation, read from its log the first time. A
     /// call its log left running is not: nothing ran it past the
     /// service that wrote that.
-    fn timeline(&mut self, agent: &str) -> Result<&mut Timeline, String> {
+    pub(crate) fn timeline(&mut self, agent: &str) -> Result<&mut Timeline, String> {
         if !self.state.agents.contains_key(agent) {
             return Err("Unknown conversation".into());
         }
@@ -410,7 +442,7 @@ impl Host {
 
     /// Tells clients the agent as it is now, and its workspace if what
     /// its agents add up to changed with it.
-    fn update_agent(&mut self, agent: &str) {
+    pub(crate) fn update_agent(&mut self, agent: &str) {
         let Some(record) = self.state.agents.get(agent) else {
             return;
         };
@@ -440,7 +472,7 @@ impl Host {
     /// Adds an item to the agent's conversation and its stream. What a
     /// reply is made of is saved with what follows it; anything else
     /// (a message sent, a call made) now.
-    fn append(&mut self, agent: &str, mut item: Value) -> Result<u64, String> {
+    pub(crate) fn append(&mut self, agent: &str, mut item: Value) -> Result<u64, String> {
         // When a reply or call finished: each chunk carries the current
         // time so the row keeps its latest timestamp as words join it.
         if matches!(item["type"].as_str(), Some("assistant_message" | "tool_call"))
@@ -481,18 +513,19 @@ impl Host {
         }
     }
 
-    /// The turn the agent was in is over.
-    fn finished(&mut self, agent: &str, outcome: Outcome) {
+    /// The turn the agent was in is over. Returns `Some(reply)` when the agent
+    /// actually transitioned out of `running`.
+    fn finished(&mut self, agent: &str, outcome: &Outcome) -> Option<Option<String>> {
         if self
             .state
             .agents
             .get(agent)
             .is_none_or(|record| record["status"] != "running")
         {
-            return;
+            return None;
         }
         self.stopping.remove(agent);
-        let (event, ended) = match &outcome {
+        let (event, ended) = match outcome {
             Outcome::Completed => ("turn_completed", "completed"),
             Outcome::Canceled => ("turn_canceled", "canceled"),
             Outcome::Failed(_) => ("turn_failed", "failed"),
@@ -503,7 +536,7 @@ impl Host {
                 left = timeline.unfinished(ended);
             }
         }
-        if let Outcome::Failed(message) = &outcome {
+        if let Outcome::Failed(message) = outcome {
             left.push(json!({"type":"error","message":message}));
         }
         // The agents it started end with a turn that did not finish;
@@ -537,6 +570,7 @@ impl Host {
             timeline.last_reply().map(str::to_owned)
         });
         let record = self.state.agents.get_mut(agent).unwrap();
+        let quiet_worker_done = crate::orchestration::is_notifying_worker(record);
         record["status"] = json!(if ended == "failed" { "error" } else { "idle" });
         record["pendingPermissions"] = json!([]);
         record["updatedAt"] = now();
@@ -549,11 +583,15 @@ impl Host {
             });
         }
         // The owner's phone hears of it after a moment (`push`): not of a
-        // turn stopped, nor one a follow-up comes after.
-        let told = match &outcome {
-            Outcome::Completed => Some((aries_push::Kind::Finished, aries_push::excerpt(reply.as_deref().unwrap_or_default()))),
+        // turn stopped, nor one a follow-up comes after, nor an intermediate
+        // delegated worker that automatically wakes its parent.
+        let told = match outcome {
+            Outcome::Completed if !quiet_worker_done => Some((
+                aries_push::Kind::Finished,
+                aries_push::excerpt(reply.as_deref().unwrap_or_default()),
+            )),
             Outcome::Failed(message) => Some((aries_push::Kind::Failed, message.clone())),
-            Outcome::Canceled => None,
+            _ => None,
         };
         if let Some((kind, words)) = told
             && !crate::push::quiet(record, kind)
@@ -578,8 +616,8 @@ impl Host {
             let first = run["status"] == "running";
             run["endedAt"] = now();
             run["status"] = json!(ended);
-            run["output"] = json!(reply.unwrap_or_default());
-            if let Outcome::Failed(message) = &outcome {
+            run["output"] = json!(reply.clone().unwrap_or_default());
+            if let Outcome::Failed(message) = outcome {
                 run["error"] = json!(message);
             }
             if first {
@@ -597,6 +635,7 @@ impl Host {
             "agent_stream",
             json!({"agentId":agent,"event":{"type":event}}),
         );
+        Some(reply)
     }
 
     /// What the agent's session said happened.
@@ -611,7 +650,10 @@ impl Host {
                 }
                 return;
             }
-            Event::Idle(outcome) => return self.finished(agent, outcome),
+            Event::Idle(outcome) => {
+                self.finished(agent, &outcome);
+                return;
+            }
             Event::Background(tasks) => {
                 let items: Vec<Value> = tasks
                     .as_array()
@@ -819,7 +861,7 @@ fn normalize_dirs(value: &Value, cwd: &str) -> Vec<String> {
     out
 }
 
-fn provider_features(
+pub(crate) fn provider_features(
     home: &std::path::Path,
     provider: &str,
     cwd: Option<&str>,
@@ -852,6 +894,7 @@ fn feature_values_of(agent: &Value) -> Value {
 
 fn enrich_agent(home: &std::path::Path, agent: &Value) -> Value {
     let mut out = agent.clone();
+    crate::orchestration::strip_internal_fields(&mut out);
     if let Some(provider) = out["provider"].as_str().map(str::to_owned) {
         let cwd = out["cwd"].as_str().map(str::to_owned);
         let values = feature_values_of(&out);
@@ -861,6 +904,30 @@ fn enrich_agent(home: &std::path::Path, agent: &Value) -> Value {
         }
     }
     out
+}
+
+pub(crate) fn enrich(home: &std::path::Path, agent: &Value) -> Value {
+    enrich_agent(home, agent)
+}
+
+/// Dispatches provider session events into `Host`, then invokes orchestration hooks
+/// outside the mutable `Host` borrow so async worktree/inbox tasks can spawn cleanly.
+fn handle_event(shared: &Shared, agent: &str, event: Event) {
+    match event {
+        Event::Idle(outcome) => {
+            let reply = shared.borrow_mut().finished(agent, &outcome);
+            if let Some(reply) = reply {
+                crate::orchestration::on_finished(shared, agent, &outcome, reply.as_deref());
+            }
+        }
+        Event::Settled(permission) => {
+            shared.borrow_mut().heard(agent, Event::Settled(permission));
+            crate::orchestration::on_permission_settled(shared, agent);
+        }
+        other => {
+            shared.borrow_mut().heard(agent, other);
+        }
+    }
 }
 
 /// The agent's session, started if it has none (or its last one ended).
@@ -876,6 +943,10 @@ fn session(
     {
         return Ok(commands.clone());
     }
+    if !host.state.agents.contains_key(agent_id) {
+        return Err("Unknown agent".into());
+    }
+    let env = crate::orchestration::environment(host, agent_id);
     let agent = host.state.agents.get(agent_id).ok_or("Unknown agent")?;
     let provider = text(agent, "provider")?;
     let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
@@ -906,7 +977,7 @@ fn session(
             .pointer("/lastUsage/totalCostUsd")
             .and_then(Value::as_f64)
             .unwrap_or(0.0),
-        env: crate::schedule::environment(host, agent),
+        env,
         plugins: if family == "claude" {
             crate::schedule::brought(host, agent)
         } else {
@@ -928,7 +999,7 @@ fn session(
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let commands = provider::start(
         start,
-        Box::new(move |event| shared.borrow_mut().heard(&agent, event)),
+        Box::new(move |event| handle_event(&shared, &agent, event)),
     );
     host.sessions.insert(agent_id.to_owned(), commands.clone());
     Ok(commands)
@@ -947,6 +1018,22 @@ fn turn(
     message: &Value,
     input: &Value,
 ) -> Result<Value, String> {
+    send_turn(shared, host, agent_id, prompt, None, None, message, input)
+}
+
+/// Sends a turn, optionally separating the visible `prompt` recorded in the
+/// timeline from `provider_prompt_override` (used by handoffs and coalesced
+/// worker deliveries) and tagging `source` (`"orchestration"`).
+pub(crate) fn send_turn(
+    shared: &Shared,
+    host: &mut Host,
+    agent_id: &str,
+    prompt: &str,
+    provider_prompt_override: Option<String>,
+    source: Option<&str>,
+    message: &Value,
+    input: &Value,
+) -> Result<Value, String> {
     let message_id = message
         .as_str()
         .map(str::trim)
@@ -957,7 +1044,16 @@ fn turn(
     if let Some(seq) = host.timeline(agent_id)?.sent(&message_id) {
         return Ok(receipt(seq));
     }
-    let mut provider_prompt = prompt.to_owned();
+    let pending_handoff = if source.is_none() {
+        crate::orchestration::on_human_message(host, agent_id)
+    } else {
+        None
+    };
+    let mut provider_prompt = match (provider_prompt_override, pending_handoff) {
+        (Some(explicit), _) => explicit,
+        (None, Some(handoff)) => format!("{handoff}\n\n{prompt}"),
+        (None, None) => prompt.to_owned(),
+    };
     for attachment in input["attachments"].as_array().into_iter().flatten() {
         let path =
             std::fs::canonicalize(text(attachment, "path")?).map_err(|error| error.to_string())?;
@@ -981,6 +1077,9 @@ fn turn(
     // Kept here, the pictures show on every client, not only the one that sent them.
     let pictures = crate::pictures::keep(&host.home, agent_id, &message_id, &images);
     let mut said = json!({"type":"user_message","text":prompt,"messageId":message_id,"at":now()});
+    if let Some(src) = source {
+        said["source"] = json!(src);
+    }
     if !pictures.is_empty() {
         said["images"] = json!(pictures);
     }
@@ -1016,7 +1115,7 @@ fn turn(
     {
         host.finished(
             agent_id,
-            Outcome::Failed("The agent's session ended".into()),
+            &Outcome::Failed("The agent's session ended".into()),
         );
     }
     Ok(receipt(seq))
@@ -1672,6 +1771,9 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
 }
 
 pub fn dispatch(shared: &Shared, request: &Value) -> Result<Value, String> {
+    if let Some(res) = crate::orchestration::handle_sync(shared, request) {
+        return res;
+    }
     answer(shared, request, None)
 }
 
@@ -1806,7 +1908,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let agent = text(request, "agentId")?;
             let epoch = host.epoch(agent);
             let mut page = host.timeline(agent)?.page(&epoch, request);
-            page["agent"] = host.state.agents[agent].clone();
+            page["agent"] = enrich_agent(&host.home, &host.state.agents[agent]);
             page
         }
         // A message's pictures: kept here when it was sent, else in
@@ -2050,7 +2152,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             entries.sort_by(|left, right| {
                 right["updatedAt"].as_str().cmp(&left["updatedAt"].as_str())
             });
-            json!({"entries":entries})
+            let enriched: Vec<Value> = entries
+                .into_iter()
+                .map(|agent| enrich_agent(&host.home, agent))
+                .collect();
+            json!({"entries":enriched})
         }
         "update_agent_request"
         | "set_agent_model_request"
@@ -2079,6 +2185,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     .map(str::to_owned)
             };
             let mut restored = false;
+            let mut archived = false;
             let mut restart_if_idle = false;
             match kind {
                 "archive_agent_request" => {
@@ -2086,6 +2193,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     agent["status"] = json!("idle");
                     agent["pendingPermissions"] = json!([]);
                     host.sessions.remove(agent_id);
+                    archived = true;
                 }
                 "set_agent_model_request" => {
                     agent["model"] = request["modelId"].clone();
@@ -2158,6 +2266,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     }
                 }
             }
+            if archived {
+                crate::orchestration::on_parent_archive(host, agent_id);
+            }
             if restart_if_idle && host.state.agents[agent_id]["status"] != "running" {
                 host.sessions.remove(agent_id);
             }
@@ -2201,18 +2312,23 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // when it is settled; with no session left to tell (the service
         // started again since), it is settled here.
         "agent_permission_response" => {
-            let agent_id = text(request, "agentId")?;
-            let permission = text(request, "requestId")?;
-            let told = host.sessions.get(agent_id).is_some_and(|commands| {
+            let agent_id = text(request, "agentId")?.to_owned();
+            let permission = text(request, "requestId")?.to_owned();
+            let told = host.sessions.get(&agent_id).is_some_and(|commands| {
                 commands
                     .send(Command::Answer {
-                        id: permission.to_owned(),
+                        id: permission.clone(),
                         response: request["response"].clone(),
                     })
                     .is_ok()
             });
             if !told {
-                host.heard(agent_id, Event::Settled(permission.to_owned()));
+                host.heard(&agent_id, Event::Settled(permission.clone()));
+                let shared_cb = shared.clone();
+                let agent_cb = agent_id.clone();
+                tokio::task::spawn_local(async move {
+                    crate::orchestration::on_permission_settled(&shared_cb, &agent_cb);
+                });
             }
             return Ok(envelope(
                 "agent_permission_resolved",
@@ -2470,7 +2586,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     .and_then(|id| host.state.workspaces.get(id));
                 return Ok(envelope(
                     &response,
-                    json!({"requestId":request["requestId"],"agent":agent,"workspace":workspace}),
+                    json!({"requestId":request["requestId"],"agent":enrich_agent(&host.home, agent),"workspace":workspace}),
                 ));
             }
             let input = request.get("agent").unwrap_or(request);
@@ -2582,25 +2698,11 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // Asked again before it has, or with no session to tell, its
         // process goes and the turn is over as of now.
         "cancel_agent_request" => {
-            let agent = text(request, "agentId")?;
-            if host
-                .state
-                .agents
-                .get(agent)
-                .is_some_and(|record| record["status"] == "running")
-            {
-                let told = !host.stopping.contains(agent)
-                    && host
-                        .sessions
-                        .get(agent)
-                        .is_some_and(|commands| commands.send(Command::Interrupt).is_ok());
-                if told {
-                    host.stopping.insert(agent.to_owned());
-                } else {
-                    host.sessions.remove(agent);
-                    host.finished(agent, Outcome::Canceled);
-                }
-            }
+            let agent = text(request, "agentId")?.to_owned();
+            host.cancel_single(&agent);
+            crate::orchestration::on_parent_cancel(&mut host, &agent);
+            let _ = host.persist();
+            host.update_agent(&agent);
             json!({"agentId":agent})
         }
         _ => return Err(format!("Unsupported service request: {kind}")),
