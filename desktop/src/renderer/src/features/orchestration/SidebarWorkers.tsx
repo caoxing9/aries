@@ -1,6 +1,7 @@
 // Tree-view rendering of supervised orchestration child workers underneath
 // their parent conversation in the sidebar (active when `orchestrationDisplay`
-// is `'sidebar-tree'`).
+// is `'sidebar-tree'`), with live flowing SVG branch connectors, Aries Spark
+// indicators, real-time elapsed timers, and hover activity tooltips.
 
 import { Archive, Check, ChevronDown, Ellipsis, GitBranch, ShieldCheck, Square } from 'lucide-react'
 import { useState } from 'react'
@@ -11,22 +12,28 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
 import { conversationTitle, rowStatus } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { openAgent, stopAgent, useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
-import { StatusMark } from '../shell/StatusMark'
+import { Spark, StatusMark } from '../shell/StatusMark'
+import { useElapsed, workerActivitySummary } from './activity'
 import { applyWorkerChanges, cleanupWorker, openWorkerView, useOrchestration } from './store'
 
 /** Compact fold toggle shown on the parent conversation row in sidebar-tree mode. */
 export function SidebarTreeToggle({
   count,
+  runningCount = 0,
+  waitingCount = 0,
   expanded,
   onToggle,
 }: {
   count: number
+  runningCount?: number
+  waitingCount?: number
   expanded: boolean
   onToggle: () => void
 }) {
@@ -47,9 +54,18 @@ export function SidebarTreeToggle({
           onToggle()
         }
       }}
-      className="flex h-[18px] shrink-0 items-center gap-0.5 rounded-full bg-foreground/[0.06] px-1.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.12] hover:text-foreground"
+      className={cn(
+        'flex h-[18px] shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10.5px] font-medium transition-colors',
+        waitingCount > 0
+          ? 'bg-(--dot-warning)/15 text-(--dot-warning) hover:bg-(--dot-warning)/22'
+          : runningCount > 0
+            ? 'bg-primary/12 text-primary hover:bg-primary/20'
+            : 'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.12] hover:text-foreground',
+      )}
       data-testid="sidebar-tree-toggle"
+      data-running={runningCount > 0 || undefined}
     >
+      {runningCount > 0 && <Spark size={10} />}
       <span>{count}</span>
       <ChevronDown className={cn('size-2.5 transition-transform', !expanded && '-rotate-90')} />
     </span>
@@ -62,6 +78,14 @@ export function SidebarWorkerTree({ parentId, workers }: { parentId: string; wor
   const parentOpen = useApp((s) => s.view.kind === 'workspace' && s.view.agentId === parentId)
   if (!workers.length) return null
 
+  // Index of the last running (or waiting) child so the vertical trunk glows continuously down to it.
+  let lastRunningIdx = -1
+  let lastWaitingIdx = -1
+  workers.forEach((w, i) => {
+    if (w.pending.length > 0) lastWaitingIdx = i
+    else if (isRunning(w)) lastRunningIdx = i
+  })
+
   return (
     <div className="relative mx-2 mb-1 pl-4" data-testid="sidebar-worker-tree">
       {workers.map((w, idx) => (
@@ -70,6 +94,8 @@ export function SidebarWorkerTree({ parentId, workers }: { parentId: string; wor
           parentId={parentId}
           worker={w}
           isLast={idx === workers.length - 1}
+          trunkFlowBelow={idx < lastRunningIdx}
+          trunkWarnBelow={idx < lastWaitingIdx && idx >= lastRunningIdx}
           selected={parentOpen && openWorker?.workerId === w.id}
         />
       ))}
@@ -77,20 +103,112 @@ export function SidebarWorkerTree({ parentId, workers }: { parentId: string; wor
   )
 }
 
+/** Animated SVG tree branch: flows continuously from parent into active running workers. */
+function TreeConnector({
+  isLast,
+  running,
+  waiting,
+  failed,
+  trunkFlowBelow,
+  trunkWarnBelow,
+}: {
+  isLast: boolean
+  running: boolean
+  waiting: boolean
+  failed: boolean
+  trunkFlowBelow: boolean
+  trunkWarnBelow: boolean
+}) {
+  const curvePath = 'M 1.5 0 V 9 Q 1.5 14 6.5 14 H 12'
+  const trunkPath = 'M 1.5 0 V 28'
+
+  const branchStroke = waiting
+    ? 'var(--dot-warning)'
+    : running
+      ? 'color-mix(in srgb, var(--primary) 34%, transparent)'
+      : failed
+        ? 'color-mix(in srgb, var(--dot-danger) 55%, transparent)'
+        : 'color-mix(in srgb, var(--border) 95%, transparent)'
+
+  const lowerTrunkStroke = trunkFlowBelow
+    ? 'color-mix(in srgb, var(--primary) 34%, transparent)'
+    : trunkWarnBelow
+      ? 'var(--dot-warning)'
+      : 'color-mix(in srgb, var(--border) 95%, transparent)'
+
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 12 28"
+      width="12"
+      height="28"
+      fill="none"
+      className="pointer-events-none absolute top-0 -left-3 h-[28px] w-3 overflow-visible"
+    >
+      {/* Lower vertical trunk continuing to siblings below */}
+      {!isLast && (
+        <path
+          d={trunkPath}
+          stroke={lowerTrunkStroke}
+          strokeWidth={trunkFlowBelow || trunkWarnBelow ? 1.25 : 1}
+          strokeLinecap="round"
+        />
+      )}
+      {!isLast && trunkFlowBelow && (
+        <path
+          d={trunkPath}
+          stroke="var(--primary)"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          className="tree-flow-stroke"
+        />
+      )}
+
+      {/* Curved L-branch entering this child row */}
+      <path
+        d={curvePath}
+        stroke={branchStroke}
+        strokeWidth={running || waiting ? 1.25 : 1}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {running && (
+        <path
+          d={curvePath}
+          stroke="var(--primary)"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="tree-flow-stroke"
+        />
+      )}
+    </svg>
+  )
+}
+
 function SidebarWorkerRow({
   parentId,
   worker: w,
   isLast,
+  trunkFlowBelow,
+  trunkWarnBelow,
   selected,
 }: {
   parentId: string
   worker: Agent
   isLast: boolean
+  trunkFlowBelow: boolean
+  trunkWarnBelow: boolean
   selected: boolean
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const timeline = useApp((s) => s.timelines[w.id])
   const running = isRunning(w)
+  const waiting = w.pending.length > 0
+  const failed = w.status === 'error'
   const status = rowStatus(w)
+  const elapsed = useElapsed(running && !waiting, w.updatedAt || w.createdAt)
+  const activity = workerActivitySummary(w, timeline?.items)
   const lineage = w.lineage
   const diff = lineage?.diffStat
   const label = lineage?.label || conversationTitle(w)
@@ -110,18 +228,20 @@ function SidebarWorkerRow({
   }
 
   return (
-    <div className="relative flex items-center" data-testid="sidebar-worker-row" data-selected={selected || undefined}>
-      {/* Tree trunk & curved branch connector */}
-      <span
-        aria-hidden
-        className={cn(
-          'pointer-events-none absolute -left-2.5 w-2.5 border-l border-border/75',
-          isLast ? 'top-0 h-[15px] rounded-bl-[5px] border-b' : 'top-0 bottom-0',
-        )}
+    <div
+      className="relative flex items-center"
+      data-testid="sidebar-worker-row"
+      data-status={status}
+      data-selected={selected || undefined}
+    >
+      <TreeConnector
+        isLast={isLast}
+        running={running && !waiting}
+        waiting={waiting}
+        failed={failed}
+        trunkFlowBelow={trunkFlowBelow}
+        trunkWarnBelow={trunkWarnBelow}
       />
-      {!isLast && (
-        <span aria-hidden className="pointer-events-none absolute top-[14px] -left-2.5 h-px w-2.5 bg-border/75" />
-      )}
 
       <div
         className={cn(
@@ -129,30 +249,52 @@ function SidebarWorkerRow({
           selected && 'bg-sidebar-accent',
         )}
       >
-        <button
-          type="button"
-          onClick={open}
-          className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-1.5 text-left"
-        >
-          <Mark provider={w.provider} size={13} />
-          <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/90">{label}</span>
-          {canApply && diff ? (
-            <span className="shrink-0 font-mono text-[10px] leading-none">
-              <span className="text-(--diff-add)">+{diff.additions}</span>
-              {diff.deletions > 0 && <span className="ml-0.5 text-(--diff-del)">−{diff.deletions}</span>}
-            </span>
-          ) : lineage?.appliedAt ? (
-            <span className="shrink-0 text-[10px] text-(--diff-add)">✓</span>
-          ) : isWorktree ? (
-            <span className="inline-flex shrink-0 items-center text-muted-foreground/70" title="Worktree">
-              <GitBranch className="size-2.5" />
-            </span>
-          ) : isReadOnly ? (
-            <span className="inline-flex shrink-0 items-center text-primary/70" title={t('Read-only')}>
-              <ShieldCheck className="size-2.5" />
-            </span>
-          ) : null}
-        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={open}
+              className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-1.5 text-left"
+            >
+              <Mark provider={w.provider} size={13} />
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate text-[12.5px]',
+                  running && !waiting ? 'shimmer-text font-medium' : 'text-foreground/90',
+                )}
+              >
+                {label}
+              </span>
+              {running && !waiting && elapsed ? (
+                <span className="shrink-0 font-mono text-[10px] tabular-nums text-primary/80">{elapsed}</span>
+              ) : canApply && diff ? (
+                <span className="shrink-0 font-mono text-[10px] leading-none">
+                  <span className="text-(--diff-add)">+{diff.additions}</span>
+                  {diff.deletions > 0 && <span className="ml-0.5 text-(--diff-del)">−{diff.deletions}</span>}
+                </span>
+              ) : lineage?.appliedAt ? (
+                <span className="shrink-0 text-[10px] text-(--diff-add)">✓</span>
+              ) : isWorktree ? (
+                <span className="inline-flex shrink-0 items-center text-muted-foreground/70" title="Worktree">
+                  <GitBranch className="size-2.5" />
+                </span>
+              ) : isReadOnly ? (
+                <span className="inline-flex shrink-0 items-center text-primary/70" title={t('Read-only')}>
+                  <ShieldCheck className="size-2.5" />
+                </span>
+              ) : null}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-[11.5px]">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-medium">{label}</span>
+              <span className="opacity-80">
+                {activity}
+                {running && !waiting && elapsed ? ` · ${elapsed}` : ''}
+              </span>
+            </div>
+          </TooltipContent>
+        </Tooltip>
 
         {/* Hover quick actions + menu */}
         <div
@@ -206,7 +348,7 @@ function SidebarWorkerRow({
           </DropdownMenu>
         </div>
 
-        {/* Status dot when not hovering */}
+        {/* Status mark (Spark when running, waving Hand when waiting, dot when unread/failed) */}
         {status !== 'idle' && (
           <span
             className={cn(
@@ -214,7 +356,7 @@ function SidebarWorkerRow({
               menuOpen ? 'max-w-0 opacity-0' : 'max-w-[18px]',
             )}
           >
-            <StatusMark status={status} className="mr-1" />
+            <StatusMark status={status} className="mr-0.5" />
           </span>
         )}
       </div>

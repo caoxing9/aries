@@ -54,6 +54,8 @@ import { openDialog, refreshGit, runGit, useReview } from '../review/store'
 import { openInBrowser } from '../timeline/store'
 import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
+import { useElapsed, workerActivitySummary } from './activity'
+import { Spark } from '../shell/StatusMark'
 import { applyWorkerChanges, openHandoffDialog, openSideChatDialog, openWorkerView } from './store'
 
 const EDITOR_LABELS: Record<PreferredEditor, string> = {
@@ -101,6 +103,114 @@ function runScript(workspaceId: string, name: string, start: boolean) {
       scriptName: name,
     })
     .catch(failed(start ? tf('Could not start {}', name) : tf('Could not stop {}', name)))
+}
+
+/** One supervised child worker row inside the Summary popover's Session relationships block. */
+function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string; worker: Agent; onOpen: () => void }) {
+  const timeline = useApp((s) => s.timelines[w.id])
+  const running = isRunning(w)
+  const waiting = w.pending.length > 0
+  const failedRun = w.status === 'error'
+  const activeRun = running && !waiting
+  const elapsed = useElapsed(activeRun, w.updatedAt || w.createdAt)
+  const activity = activeRun || waiting ? workerActivitySummary(w, timeline?.items) : ''
+  const lineage = w.lineage
+  const diff = lineage?.diffStat
+  const isWt = lineage?.isolation === 'worktree'
+  const isRo = lineage?.isolation === 'shared-readonly' || lineage?.role === 'reviewer' || lineage?.role === 'side'
+  const canApply =
+    isWt &&
+    !running &&
+    !lineage?.appliedAt &&
+    !lineage?.worktreeRemoved &&
+    ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
+  const statusWord = waiting
+    ? t('Waiting approval')
+    : activeRun
+      ? elapsed
+        ? `${t('Working')} · ${elapsed}`
+        : t('Working')
+      : failedRun
+        ? t('Failed')
+        : lineage?.appliedAt
+          ? t('Applied')
+          : t('Completed')
+
+  return (
+    <div className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70">
+      <button
+        type="button"
+        onClick={() => {
+          onOpen()
+          openWorkerView(parentId, w.id)
+        }}
+        className="flex min-w-0 flex-1 items-start gap-2 text-left"
+      >
+        <span className="relative mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+          {activeRun ? (
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden>
+              <path
+                d="M 4 2 V 9 Q 4 12 7 12 H 14"
+                stroke="color-mix(in srgb, var(--primary) 32%, transparent)"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 4 2 V 9 Q 4 12 7 12 H 14"
+                stroke="var(--primary)"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                className="tree-flow-stroke"
+              />
+            </svg>
+          ) : (
+            <>
+              <CornerDownRight className={cn('size-3.5', waiting && 'text-(--dot-warning)')} />
+              <span
+                className={cn(
+                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px] ring-popover',
+                  waiting ? 'bg-(--dot-warning)' : failedRun ? 'bg-(--danger)' : 'bg-(--diff-add)',
+                )}
+              />
+            </>
+          )}
+        </span>
+        <span className="mt-0.5 shrink-0">
+          <Mark provider={w.provider} size={13} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className={cn('truncate text-[13px] font-medium', activeRun ? 'shimmer-text' : 'text-foreground')}>
+            {lineage?.label || conversationTitle(w)}
+          </span>
+          {activity && <span className="truncate text-[11px] text-muted-foreground">{activity}</span>}
+        </span>
+        <span className="mt-0.5 flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+          {activeRun && <Spark size={11} />}
+          {!activeRun && isWt && <GitBranch className="size-3 opacity-75" />}
+          {!activeRun && isRo && <ShieldCheck className="size-3 text-primary/75" />}
+          <span
+            className={cn(
+              'tabular-nums',
+              activeRun && 'font-medium text-primary',
+              waiting && 'font-medium text-(--warn)',
+              failedRun && 'text-(--danger)',
+            )}
+          >
+            {statusWord}
+          </span>
+        </span>
+      </button>
+      {canApply && (
+        <button
+          type="button"
+          onClick={() => void applyWorkerChanges(w, false)}
+          className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+        >
+          {t('Apply')}
+        </button>
+      )}
+    </div>
+  )
 }
 
 export function SessionInspector({ workspace, agent }: { workspace: Workspace; agent?: Agent }) {
@@ -525,82 +635,9 @@ export function SessionInspector({ workspace, agent }: { workspace: Workspace; a
             {/* Supervised orchestration child workers */}
             {workers.length > 0 && (
               <div className="-mx-1.5 flex flex-col gap-0.5" data-testid="inspector-workers">
-                {workers.map((w) => {
-                  const running = isRunning(w)
-                  const waiting = w.pending.length > 0
-                  const failedRun = w.status === 'error'
-                  const lineage = w.lineage
-                  const diff = lineage?.diffStat
-                  const isWt = lineage?.isolation === 'worktree'
-                  const isRo =
-                    lineage?.isolation === 'shared-readonly' || lineage?.role === 'reviewer' || lineage?.role === 'side'
-                  const canApply =
-                    isWt &&
-                    !running &&
-                    !lineage?.appliedAt &&
-                    !lineage?.worktreeRemoved &&
-                    ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
-                  const statusWord = waiting
-                    ? t('Waiting approval')
-                    : running
-                      ? t('Working')
-                      : failedRun
-                        ? t('Failed')
-                        : lineage?.appliedAt
-                          ? t('Applied')
-                          : t('Completed')
-                  return (
-                    <div
-                      key={w.id}
-                      className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpen(false)
-                          openWorkerView(agent.id, w.id)
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                      >
-                        <span className="relative flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-                          <CornerDownRight className="size-3.5" />
-                          <span
-                            className={cn(
-                              'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px] ring-popover',
-                              waiting
-                                ? 'bg-(--dot-warn)'
-                                : running
-                                  ? 'animate-pulse bg-primary'
-                                  : failedRun
-                                    ? 'bg-(--danger)'
-                                    : 'bg-(--diff-add)',
-                            )}
-                          />
-                        </span>
-                        <Mark provider={w.provider} size={13} />
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
-                          {lineage?.label || conversationTitle(w)}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
-                          {isWt && <GitBranch className="size-3 opacity-75" />}
-                          {isRo && <ShieldCheck className="size-3 text-primary/75" />}
-                          <span className={cn(waiting && 'font-medium text-(--warn)', failedRun && 'text-(--danger)')}>
-                            {statusWord}
-                          </span>
-                        </span>
-                      </button>
-                      {canApply && (
-                        <button
-                          type="button"
-                          onClick={() => void applyWorkerChanges(w, false)}
-                          className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
-                        >
-                          {t('Apply')}
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
+                {workers.map((w) => (
+                  <InspectorWorkerRow key={w.id} parentId={agent.id} worker={w} onOpen={() => setOpen(false)} />
+                ))}
               </div>
             )}
 

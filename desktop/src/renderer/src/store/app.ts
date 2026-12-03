@@ -7,6 +7,7 @@ import {
   type Agent,
   agentOf,
   agentsOf,
+  isRunning,
   isSupervisedWorker,
   type Project,
   projectOf,
@@ -147,7 +148,20 @@ export const failed = (what: string) => (error: unknown) => notify(`${what}: ${(
 const byId = <T extends { id: string }>(list: T[]): Record<string, T> => Object.fromEntries(list.map((x) => [x.id, x]))
 
 export function upsertAgent(agent: Agent): void {
+  const prev = get().agents[agent.id]
   set((s) => ({ agents: { ...s.agents, [agent.id]: agent } }))
+  if (
+    !agent.archived &&
+    isSupervisedWorker(agent) &&
+    isRunning(agent) &&
+    (!prev || !isRunning(prev)) &&
+    !watchedAgentIds.has(agent.id)
+  ) {
+    watchedAgentIds.add(agent.id)
+    if (client.state.status === 'open') {
+      void client.request('agent.timeline.set_subscription.request', { agentIds: [...watchedAgentIds] }).catch(() => {})
+    }
+  }
 }
 
 function removeAgent(id: string): void {
@@ -356,7 +370,9 @@ function onEvent(type: string, payload: Json): void {
       switch (event.type) {
         case 'timeline': {
           const item = itemOf(event.item)
-          const t = get().timelines[agentId]
+          const t =
+            get().timelines[agentId] ??
+            (watchedAgentIds.has(agentId) ? { items: [], hasOlder: false, loading: false } : undefined)
           const next = item && t ? joinLive(t, item, payload) : null
           if (next) patchTimeline(agentId, () => next)
           return
@@ -402,6 +418,9 @@ export async function loadTimeline(agentId: string, { quiet = false } = {}): Pro
   watchedAgentIds.clear()
   if (open) watchedAgentIds.add(open)
   watchedAgentIds.add(agentId)
+  for (const a of Object.values(get().agents)) {
+    if (!a.archived && isSupervisedWorker(a) && isRunning(a)) watchedAgentIds.add(a.id)
+  }
   try {
     const [payload] = await Promise.all([
       client.request('fetch_agent_timeline_request', {

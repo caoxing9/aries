@@ -73,7 +73,7 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, tf } from '@/i18n'
-import { type Agent, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import { type Agent, isRunning, type Project, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { useRegistry } from '@/lib/registry'
 import {
   CONVERSATIONS_SHOWN,
@@ -1068,6 +1068,8 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
           showTree ? (
             <SidebarTreeToggle
               count={workers.length}
+              runningCount={workers.filter((w) => isRunning(w) && w.pending.length === 0).length}
+              waitingCount={workers.filter((w) => w.pending.length > 0).length}
               expanded={treeExpanded}
               onToggle={() => setTreeExpanded((v) => !v)}
             />
@@ -1149,6 +1151,8 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
             {showTree && (
               <SidebarTreeToggle
                 count={workers.length}
+                runningCount={workers.filter((w) => isRunning(w) && w.pending.length === 0).length}
+                waitingCount={workers.filter((w) => w.pending.length > 0).length}
                 expanded={treeExpanded}
                 onToggle={() => setTreeExpanded((v) => !v)}
               />

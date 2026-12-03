@@ -245,6 +245,30 @@ html.vibrant body {
   animation: shimmer 2.4s linear infinite;
 }
 
+/* Flowing signal pulse along active parent -> child branches in the orchestration tree. */
+@keyframes tree-flow {
+  from {
+    stroke-dashoffset: 18;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.tree-flow-stroke {
+  stroke-dasharray: 5 13;
+  animation: tree-flow 0.95s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tree-flow-stroke {
+    stroke-dasharray: none;
+    animation: none;
+  }
+}
+html[data-motion='reduced'] .tree-flow-stroke {
+  stroke-dasharray: none;
+  animation: none;
+}
+
 /* "Reduce motion" in macOS: menus, dialogs and toasts appear at once, and
    the shimmer and pulsing dots hold still. */
 @media (prefers-reduced-motion: reduce) {
