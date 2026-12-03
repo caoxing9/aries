@@ -480,12 +480,8 @@ pub fn mode_rank(family: &str, mode_id: &str) -> u8 {
     }
 }
 
-/// Resolves `wanted` for `family`, clamping down to at most `max_rank`.
-pub fn cap_mode(family: &str, wanted: Option<&str>, max_rank: u8) -> String {
-    let resolved = mode(family, wanted);
-    if mode_rank(family, &resolved) <= max_rank {
-        return resolved;
-    }
+/// Highest mode of `family` whose permission rank is at most `max_rank`.
+pub fn mode_for_rank(family: &str, max_rank: u8) -> String {
     let list = modes(family);
     let mut best: Option<(u8, String)> = None;
     for entry in list.as_array().into_iter().flatten() {
@@ -499,6 +495,15 @@ pub fn cap_mode(family: &str, wanted: Option<&str>, max_rank: u8) -> String {
     }
     best.map(|(_, id)| id)
         .unwrap_or_else(|| read_only_mode(family).to_owned())
+}
+
+/// Resolves `wanted` for `family`, clamping down to at most `max_rank`.
+pub fn cap_mode(family: &str, wanted: Option<&str>, max_rank: u8) -> String {
+    let resolved = mode(family, wanted);
+    if mode_rank(family, &resolved) <= max_rank {
+        return resolved;
+    }
+    mode_for_rank(family, max_rank)
 }
 
 /// Honest provider capabilities exposed to orchestration and clients so they
@@ -533,6 +538,102 @@ pub fn mode(family: &str, wanted: Option<&str>) -> String {
         .to_owned()
 }
 
+fn non_empty_env(settings: &Value, key: &str) -> bool {
+    settings
+        .pointer(&format!("/env/{key}"))
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.trim().is_empty())
+        || env::var(key).is_ok_and(|v| !v.trim().is_empty())
+}
+
+fn truthy_env(settings: &Value, key: &str) -> bool {
+    let is_on = |v: &str| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+    settings
+        .pointer(&format!("/env/{key}"))
+        .and_then(Value::as_str)
+        .is_some_and(is_on)
+        || env::var(key).is_ok_and(|v| is_on(&v))
+}
+
+fn non_empty_file(path: &std::path::Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+fn claude_json_has_oauth(path: &std::path::Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .is_some_and(|v| v["oauthAccount"].is_object())
+}
+
+/// Fast, purely local (zero-subprocess) check of whether a provider appears
+/// configured and signed in on this host. Used by multi-provider onboarding UI
+/// so hints appear only when ≥2 providers are actually ready to use.
+pub(crate) fn local_signed_in(family: &str, settings: &Value) -> bool {
+    match family {
+        "claude" => {
+            if non_empty_env(settings, "ANTHROPIC_API_KEY")
+                || non_empty_env(settings, "ANTHROPIC_AUTH_TOKEN")
+                || non_empty_env(settings, "ANTHROPIC_BASE_URL")
+                || truthy_env(settings, "CLAUDE_CODE_USE_BEDROCK")
+                || truthy_env(settings, "CLAUDE_CODE_USE_VERTEX")
+            {
+                return true;
+            }
+            let dir = crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
+            if non_empty_file(&dir.join(".credentials.json"))
+                || claude_json_has_oauth(&dir.join(".claude.json"))
+            {
+                return true;
+            }
+            let custom_dir = settings
+                .pointer("/env/CLAUDE_CONFIG_DIR")
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.trim().is_empty())
+                || env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty());
+            if !custom_dir
+                && let Some(home) = env::var_os("HOME").map(PathBuf::from)
+                && claude_json_has_oauth(&home.join(".claude.json"))
+            {
+                return true;
+            }
+            false
+        }
+        "codex" => {
+            if non_empty_env(settings, "OPENAI_API_KEY")
+                || non_empty_env(settings, "OPENAI_BASE_URL")
+            {
+                return true;
+            }
+            let dir = crate::models::kept(settings, "CODEX_HOME", ".codex");
+            non_empty_file(&dir.join("auth.json"))
+                || non_empty_file(&dir.join("models_cache.json"))
+                || non_empty_file(&dir.join(".codex-global-state.json"))
+        }
+        "antigravity" => antigravity::auth_status(settings)["loggedIn"] == true,
+        "gemini" => {
+            if non_empty_env(settings, "GEMINI_API_KEY")
+                || non_empty_env(settings, "GOOGLE_API_KEY")
+            {
+                return true;
+            }
+            let dir = crate::models::kept(settings, "GEMINI_CLI_HOME", ".gemini");
+            non_empty_file(&dir.join("oauth_creds.json"))
+                || non_empty_file(&dir.join("google_accounts.json"))
+        }
+        "grok" => {
+            if non_empty_env(settings, "XAI_API_KEY") || grok::models(settings).len() > 1 {
+                return true;
+            }
+            let dir = crate::models::kept(settings, "GROK_HOME", ".grok");
+            non_empty_file(&dir.join("auth.json")) || non_empty_file(&dir.join("credentials.json"))
+        }
+        _ => false,
+    }
+}
+
 pub fn snapshot(config: &Value) -> Value {
     let mut providers =
         std::collections::BTreeSet::from(["codex", "claude", "antigravity", "grok"]);
@@ -545,6 +646,7 @@ pub fn snapshot(config: &Value) -> Value {
             let settings = &config["providers"][provider];
             let family = family(provider, settings);
             let ready = family.is_some_and(|family| executable(family, settings).is_some());
+            let signed_in = ready && family.is_some_and(|family| local_signed_in(family, settings));
             let modes = family.map(modes).unwrap_or_else(|| json!([]));
             // The models its settings list, if they list any (a
             // provider set up for another endpoint names its own);
@@ -560,6 +662,7 @@ pub fn snapshot(config: &Value) -> Value {
                 "enabled":settings["enabled"].as_bool().unwrap_or(true),"models":models,
                 "defaultModeId":family.map(offered_mode),"modes":modes,
                 "capabilities":caps,
+                "signedIn":signed_in,
                 "status":if ready {"ready"} else {"unavailable"}})
         })
         .collect();
@@ -830,5 +933,44 @@ mod tests {
         }
         // A request that names no mode is still given the one that asks.
         assert_eq!(mode("claude", None), "default");
+    }
+
+    #[test]
+    fn local_signed_in_detects_isolated_credentials_without_subprocesses() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude_dir = dir.path().join("claude");
+        let codex_dir = dir.path().join("codex");
+        let gemini_dir = dir.path().join("gemini");
+        std::fs::create_dir_all(&claude_dir).unwrap();
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        std::fs::create_dir_all(&gemini_dir).unwrap();
+
+        let claude_cfg = json!({"env":{"CLAUDE_CONFIG_DIR":claude_dir}});
+        let codex_cfg = json!({"env":{"CODEX_HOME":codex_dir}});
+        let gemini_cfg = json!({"env":{"GEMINI_CLI_HOME":gemini_dir}});
+
+        // Empty isolated config dirs report signed out (unless host env overrides API keys).
+        if env::var("ANTHROPIC_API_KEY").is_err() {
+            assert!(!local_signed_in("claude", &claude_cfg));
+        }
+        if env::var("OPENAI_API_KEY").is_err() {
+            assert!(!local_signed_in("codex", &codex_cfg));
+        }
+        if env::var("GEMINI_API_KEY").is_err() && env::var("GOOGLE_API_KEY").is_err() {
+            assert!(!local_signed_in("gemini", &gemini_cfg));
+        }
+
+        // Adding local credentials flips signed-in to true.
+        std::fs::write(claude_dir.join(".credentials.json"), "{\"claudeAiOauth\":{}}").unwrap();
+        std::fs::write(codex_dir.join("auth.json"), "{\"tokens\":{}}").unwrap();
+        std::fs::write(gemini_dir.join("oauth_creds.json"), "{}").unwrap();
+        assert!(local_signed_in("claude", &claude_cfg));
+        assert!(local_signed_in("codex", &codex_cfg));
+        assert!(local_signed_in("gemini", &gemini_cfg));
+        // Custom API endpoint also counts as configured/signed-in.
+        assert!(local_signed_in(
+            "claude",
+            &json!({"env":{"CLAUDE_CONFIG_DIR":dir.path().join("empty"),"ANTHROPIC_BASE_URL":"https://example.test"}})
+        ));
     }
 }

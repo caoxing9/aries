@@ -20,7 +20,13 @@ import { CONVERSATION, isImageName, type Part, prependPartsSpec, segments, setTe
 import { edit, stateOf, viewOf } from './editor'
 import { OPEN_MODE_MENU, OPEN_MODEL_PICKER } from './ModelPicker'
 import { type Native, terminalLine } from '@aries/core/slash'
-import { openHandoffDialog, openReviewDialog, openSideChatDialog, spawnSideChat } from '../orchestration'
+import {
+  openDelegateDialog,
+  openHandoffDialog,
+  openReviewDialog,
+  openSideChatDialog,
+  spawnSideChat,
+} from '../orchestration'
 import { openMcp } from './Mcp'
 
 // ---------------------------------------------------------------------------
@@ -111,6 +117,13 @@ export async function runNative(
         return
       }
       openHandoffDialog(agent)
+      return
+    case 'delegate':
+      if (!agent) {
+        notify(t('Start a conversation first to delegate a subtask'))
+        return
+      }
+      openDelegateDialog(agent, n.prompt ?? '')
       return
     case 'review-with':
       if (!agent) {

@@ -138,8 +138,16 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
                 }
                 read
             };
-            let (mut providers, codex) = tokio::join!(claude, codex_usage());
+            // And what the integrations there read (`usage` in a manifest).
+            let (mut providers, codex, more) =
+                tokio::join!(claude, codex_usage(), crate::plugin::usage(home));
             providers.extend(codex);
+            // An agent the service reads itself is not read twice.
+            for entry in more {
+                if !providers.iter().any(|known| known["providerId"] == entry["providerId"]) {
+                    providers.push(entry);
+                }
+            }
             Ok(json!({"providers":providers}))
         }
         Some("provider.credits.list.request") => {

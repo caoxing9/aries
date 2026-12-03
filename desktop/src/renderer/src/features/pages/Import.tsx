@@ -2,7 +2,7 @@
 // not have yet, one at a time or by project, each as a conversation in its
 // folder's project.
 
-import { Check, Download, FolderGit2, Folder, MessageSquare, Minus } from 'lucide-react'
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, FolderGit2, Folder, MessageSquare } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
@@ -13,6 +13,7 @@ import { plural, t, tf } from '@/i18n'
 import { client, failed, goBack, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
 import { openImportProjects } from './dialogStore'
 import { type ImportProject, importDefaults, importProjectsOf, type RecentSession, sessionOf } from './records'
+import { Tick, usePicked } from './pick'
 import { Mark } from '../composer/marks'
 import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
 
@@ -106,9 +107,9 @@ function SessionsTab() {
   const [sessions, setSessions] = useState<RecentSession[] | null>(null)
   const [error, setError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
-  // The sessions ticked, by handle; a press with ⇧ ticks every one since the last ticked.
-  const [picked, setPicked] = useState<Set<string>>(new Set())
-  const last = useRef<string | null>(null)
+  // The folders folded away, and those of what a search found: each search shows all it finds at first.
+  const [folded, setFolded] = useState<Set<string>>(new Set())
+  const [foundFolded, setFoundFolded] = useState<Set<string>>(new Set())
   const busy = useImporting((s) => s.busy)
   const done = useImporting((s) => s.done)
   const progress = useImporting((s) => s.progress)
@@ -141,29 +142,17 @@ function SessionsTab() {
   const shown = useMemo(() => sessions?.filter((s) => !done.has(s.handle)) ?? null, [sessions, done])
   const importable = useMemo(() => shown?.filter((s) => s.cwd) ?? [], [shown])
   const groups = useMemo(() => byFolder(shown ?? []), [shown])
+  const searching = !!query.trim()
+  const hidden = searching ? foundFolded : folded
+  const setHidden = searching ? setFoundFolded : setFolded
+  const allHidden = groups.every((g) => hidden.has(g.cwd))
+  // As shown: a ⇧ press ticks nothing in a folder folded away.
+  const order = useMemo(
+    () => groups.filter((g) => !hidden.has(g.cwd)).flatMap((g) => g.sessions.filter((s) => s.cwd).map((s) => s.handle)),
+    [groups, hidden],
+  )
+  const { picked, tick, tickOne, state, clear } = usePicked(order)
   const chosen = importable.filter((s) => picked.has(s.handle))
-  const order = useMemo(() => groups.flatMap((g) => g.sessions.filter((s) => s.cwd).map((s) => s.handle)), [groups])
-
-  const tick = (handles: string[], on: boolean) =>
-    setPicked((prev) => {
-      const next = new Set(prev)
-      for (const h of handles) {
-        if (on) next.add(h)
-        else next.delete(h)
-      }
-      return next
-    })
-  const tickOne = (handle: string, on: boolean, range: boolean) => {
-    const from = last.current ? order.indexOf(last.current) : -1
-    const to = order.indexOf(handle)
-    if (range && from >= 0 && to >= 0) tick(order.slice(Math.min(from, to), Math.max(from, to) + 1), on)
-    else tick([handle], on)
-    last.current = handle
-  }
-  const state = (handles: string[]): boolean | 'mixed' => {
-    const on = handles.filter((h) => picked.has(h)).length
-    return on === 0 ? false : on === handles.length ? true : 'mixed'
-  }
   const all = importable.map((s) => s.handle)
 
   return (
@@ -171,7 +160,10 @@ function SessionsTab() {
       <SearchField
         autoFocus
         value={query}
-        onChange={setQuery}
+        onChange={(q) => {
+          setQuery(q)
+          setFoundFolded(new Set())
+        }}
         placeholder={t('Search sessions by what was said')}
         className="mb-4"
       />
@@ -206,15 +198,26 @@ function SessionsTab() {
                 : plural(shown.length, '1 session', '{} sessions')}
             </span>
             <div className="flex-1" />
+            {groups.length > 1 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground"
+                onClick={() => setHidden(allHidden ? new Set() : new Set(groups.map((g) => g.cwd)))}
+              >
+                {allHidden ? <ChevronsUpDown /> : <ChevronsDownUp />}
+                {allHidden ? t('Expand all') : t('Collapse all')}
+              </Button>
+            )}
             {chosen.length > 0 && !progress && (
-              <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())}>
+              <Button variant="ghost" size="sm" onClick={clear}>
                 {t('Clear')}
               </Button>
             )}
             <Button
               size="sm"
               disabled={!chosen.length || !!progress}
-              onClick={() => void importSessions(chosen).then(() => setPicked(new Set()))}
+              onClick={() => void importSessions(chosen).then(clear)}
             >
               {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
               {progress
@@ -224,27 +227,53 @@ function SessionsTab() {
                   : t('Import')}
             </Button>
           </div>
-          <div className="overflow-hidden rounded-xl border bg-card">
+          {/* Clipped, not hidden: a folder's row stays in sight under the bar while its sessions pass. */}
+          <div className="overflow-clip rounded-xl border bg-card">
             {groups.map((g) => {
               const handles = g.sessions.filter((s) => s.cwd).map((s) => s.handle)
+              const open = !hidden.has(g.cwd)
               return (
-                <div key={g.cwd || 'none'} className="border-t first:border-t-0" data-testid="import-folder">
-                  <div className="flex h-9 items-center gap-3 bg-muted/40 px-3 text-[12px] font-medium text-muted-foreground">
-                    <Tick
-                      on={state(handles)}
-                      onChange={(on) => tick(handles, on)}
-                      label={tf('Select every session in {}', folderName(g.cwd) || t('No folder'))}
-                      disabled={!handles.length}
-                    />
-                    <Folder className="size-3.5 shrink-0" />
-                    <span className="min-w-0 truncate" title={g.cwd}>
-                      {g.cwd ? tildify(g.cwd) : t('No folder')}
-                    </span>
-                    <span className="shrink-0 font-normal">
-                      · {plural(g.sessions.length, '1 session', '{} sessions')}
-                    </span>
+                <div
+                  key={g.cwd || 'none'}
+                  className="scroll-mt-10 border-t first:border-t-0"
+                  data-testid="import-folder"
+                >
+                  <div className="sticky top-10 z-[5] bg-card">
+                    <div className="flex h-9 items-center gap-3 bg-muted/40 px-3 text-[12px] font-medium text-muted-foreground">
+                      <Tick
+                        on={state(handles)}
+                        onChange={(on) => tick(handles, on)}
+                        label={tf('Select every session in {}', folderName(g.cwd) || t('No folder'))}
+                        disabled={!handles.length}
+                      />
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        onClick={(e) => {
+                          const folder = e.currentTarget.closest('[data-testid=import-folder]')
+                          setHidden((prev) => {
+                            const next = new Set(prev)
+                            if (open) next.add(g.cwd)
+                            else next.delete(g.cwd)
+                            return next
+                          })
+                          // Folded from its middle, its row is where the eye was, not far above.
+                          if (open) requestAnimationFrame(() => folder?.scrollIntoView({ block: 'nearest' }))
+                        }}
+                        className="flex h-full min-w-0 flex-1 items-center gap-2 text-left outline-none hover:text-foreground focus-visible:text-foreground"
+                      >
+                        <ChevronRight className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')} />
+                        <Folder className="size-3.5 shrink-0" />
+                        <span className="min-w-0 truncate" title={g.cwd}>
+                          {g.cwd ? tildify(g.cwd) : t('No folder')}
+                        </span>
+                        <span className="shrink-0 font-normal">
+                          · {plural(g.sessions.length, '1 session', '{} sessions')}
+                        </span>
+                      </button>
+                    </div>
                   </div>
-                  {g.sessions.map((s) => (
+                  {(open ? g.sessions : []).map((s) => (
                     <div
                       key={s.handle}
                       className={cn(
@@ -417,40 +446,6 @@ function ProjectsTab() {
         ))}
       </div>
     </>
-  )
-}
-
-function Tick({
-  on,
-  onChange,
-  label,
-  disabled,
-}: {
-  on: boolean | 'mixed'
-  onChange: (on: boolean, range: boolean) => void
-  label?: string
-  disabled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={(e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        onChange(on !== true, e.shiftKey)
-      }}
-      className={cn(
-        'flex size-4 shrink-0 items-center justify-center rounded-[4px] border outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-40',
-        on ? 'border-primary bg-primary text-primary-foreground' : 'bg-background',
-      )}
-    >
-      {on === true && <Check className="size-3" strokeWidth={3} />}
-      {on === 'mixed' && <Minus className="size-3" strokeWidth={3} />}
-    </button>
   )
 }
 

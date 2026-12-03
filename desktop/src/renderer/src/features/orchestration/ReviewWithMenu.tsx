@@ -43,9 +43,10 @@ function ProviderChoiceList({
   onPick: (provider: string, model?: string) => void
 }) {
   const providers = useApp((s) => s.providers).filter(providerAvailable)
-  // Put different providers first for independent second-opinion reviews.
+  // Put different signed-in providers first for independent second-opinion reviews.
   const ordered = [
-    ...providers.filter((p) => p.id !== currentProvider),
+    ...providers.filter((p) => p.id !== currentProvider && p.signedIn),
+    ...providers.filter((p) => p.id !== currentProvider && !p.signedIn),
     ...providers.filter((p) => p.id === currentProvider),
   ]
   if (!ordered.length) {

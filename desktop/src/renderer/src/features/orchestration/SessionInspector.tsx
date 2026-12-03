@@ -21,6 +21,7 @@ import {
   FileDiff,
   Folder,
   GitBranch,
+  GitFork,
   GitPullRequest,
   Globe,
   Laptop,
@@ -58,7 +59,7 @@ import { openInBrowser } from '../timeline/store'
 import { useElapsed, workerActivitySummary } from './activity'
 import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
-import { applyWorkerChanges, openHandoffDialog, openSideChatDialog, openWorkerView } from './store'
+import { applyWorkerChanges, openDelegateDialog, openHandoffDialog, openSideChatDialog, openWorkerView } from './store'
 import { type SummaryDisplayMode } from './summaryLayout'
 
 const EDITOR_LABELS: Record<PreferredEditor, string> = {
@@ -525,6 +526,18 @@ function SessionInspectorBody({
               </button>
               <button
                 type="button"
+                title={t('Delegate subtask (/delegate)')}
+                aria-label={t('Delegate subtask (/delegate)')}
+                onClick={() => {
+                  openDelegateDialog(agent)
+                  onOverlayNavigate?.()
+                }}
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <GitFork className="size-3.5" />
+              </button>
+              <button
+                type="button"
                 title={t('Side chat (/btw)')}
                 aria-label={t('Side chat (/btw)')}
                 onClick={() => {
@@ -587,8 +600,19 @@ function SessionInspectorBody({
                 }}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
               >
-                <ArrowRightLeft className="size-3.5 text-muted-foreground" />
+                <ArrowRightLeft className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate">{t('Handoff to another model…')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openDelegateDialog(agent)
+                  onOverlayNavigate?.()
+                }}
+                className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
+              >
+                <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{t('Delegate subtask…')}</span>
               </button>
             </div>
           )}

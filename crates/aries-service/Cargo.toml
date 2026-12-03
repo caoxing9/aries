@@ -1,6 +1,6 @@
 [package]
 name = "aries-service"
-version = "0.2.143"
+version = "0.2.145"
 edition = "2024"
 publish = false
 

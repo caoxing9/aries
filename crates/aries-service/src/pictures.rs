@@ -6,10 +6,10 @@
 
 use base64::Engine;
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{fs, io, path::Path};
 
 /// Ids that name files here: what the service and its clients make, not paths.
-fn named(id: &str) -> bool {
+pub fn named(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 80
         && id
@@ -81,6 +81,17 @@ pub fn keep(home: &Path, agent: &str, message: &str, images: &[Value]) -> Vec<St
         }
     }
     names
+}
+
+/// Deletes every picture kept of `agent`'s conversation.
+pub fn remove(home: &Path, agent: &str) -> io::Result<()> {
+    if !named(agent) {
+        return Ok(());
+    }
+    match fs::remove_dir_all(home.join("pictures").join(agent)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
 }
 
 /// The pictures kept of `message`, in order, as `{mimeType, data}`.

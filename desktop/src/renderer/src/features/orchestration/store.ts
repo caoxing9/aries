@@ -41,11 +41,17 @@ export interface SideChatDialogState {
   prompt: string
 }
 
+export interface DelegateDialogState {
+  agent: Agent
+  prompt: string
+}
+
 interface OrchestrationState {
   handoff: HandoffDraft | null
   openWorker: { parentId: string; workerId: string } | null
   reviewDialog: ReviewDialogState | null
   sideChatDialog: SideChatDialogState | null
+  delegateDialog: DelegateDialogState | null
 }
 
 export const useOrchestration = create<OrchestrationState>(() => ({
@@ -53,6 +59,7 @@ export const useOrchestration = create<OrchestrationState>(() => ({
   openWorker: null,
   reviewDialog: null,
   sideChatDialog: null,
+  delegateDialog: null,
 }))
 
 const set = useOrchestration.setState
@@ -61,10 +68,14 @@ let handoffPrepareSeq = 0
 const applyingWorkers = new Set<string>()
 const resumingAgents = new Set<string>()
 
-/** Picks a default target provider (preferring a different ready provider from `current`). */
+/** Picks a default target provider (preferring a different signed-in provider from `current`). */
 export function defaultOtherProvider(currentProvider: string): { provider: string; model?: string } | null {
   const ready = useApp.getState().providers.filter(providerAvailable)
-  const picked = ready.find((p) => p.id !== currentProvider) ?? ready[0]
+  const picked =
+    ready.find((p) => p.id !== currentProvider && p.signedIn) ??
+    ready.find((p) => p.id !== currentProvider) ??
+    ready.find((p) => p.signedIn) ??
+    ready[0]
   if (!picked) return null
   const def = picked.models.find((m) => m.isDefault) ?? picked.models[0]
   return { provider: picked.id, model: def?.id }
@@ -222,6 +233,55 @@ export function openSideChatDialog(agent: Agent, prompt = ''): void {
 
 export function closeSideChatDialog(): void {
   set({ sideChatDialog: null })
+}
+
+export function openDelegateDialog(agent: Agent, prompt = ''): void {
+  set({ delegateDialog: { agent, prompt } })
+}
+
+export function closeDelegateDialog(): void {
+  set({ delegateDialog: null })
+}
+
+/** Spawns a supervised parallel worker (isolated worktree or read-only) docked beside the main thread. */
+export async function spawnDelegatedWorker(
+  parent: Agent,
+  opts: {
+    provider: string
+    model?: string
+    prompt: string
+    label?: string
+    isolation: 'worktree' | 'readonly'
+  },
+): Promise<Agent | null> {
+  const trimmed = opts.prompt.trim()
+  if (!trimmed) return null
+  const pLabel = useApp.getState().providers.find((p) => p.id === opts.provider)?.label ?? opts.provider
+  try {
+    const payload = await client.request(
+      'agent.worker.spawn.request',
+      {
+        parentAgentId: parent.id,
+        to: opts.model ? `${opts.provider}:${opts.model}` : opts.provider,
+        role: 'worker',
+        isolation: opts.isolation === 'readonly' ? 'shared-readonly' : 'worktree',
+        notifyParent: true,
+        label: opts.label?.trim() || trimmed.slice(0, 42),
+        prompt: trimmed,
+      },
+      60_000,
+    )
+    const worker = agentOf(payload.agent)
+    if (worker) {
+      upsertAgent(worker)
+      openWorkerView(parent.id, worker.id)
+      notify(tf('Delegated to {}', pLabel))
+    }
+    return worker
+  } catch (error) {
+    failed(t('Could not delegate subtask'))(error)
+    return null
+  }
 }
 
 /** Spawns a read-only cross-model reviewer on the same workspace (sees uncommitted diffs). */

@@ -18,6 +18,7 @@ import {
   MessageSquareDashed,
   Monitor,
   Pencil,
+  Users,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import {
@@ -37,7 +38,7 @@ import { tildify } from '@/lib/utils'
 import { archiveAgent, renameAgent, useApp } from '@/store/app'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { fork, openSubagent, useConversation } from './conversation/store'
-import { openHandoffDialog, openSideChatDialog } from './orchestration'
+import { openDelegateDialog, openHandoffDialog, openSideChatDialog } from './orchestration'
 import { StatusDot } from './StatusDot'
 import { useHosts } from './hosts/store'
 
@@ -137,6 +138,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
     ? {
         r: () => (renameNext.current = true),
         h: () => openHandoffDialog(agent),
+        d: () => openDelegateDialog(agent),
         s: () => openSideChatDialog(agent),
         f: () => void fork(agent),
         a: () => archiveAgent(agent.id),
@@ -261,6 +263,12 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
                 label={t('Handoff to another model…')}
                 letter="H"
                 onSelect={() => openHandoffDialog(agent)}
+              />
+              <Lettered
+                icon={<Users />}
+                label={t('Delegate subtask…')}
+                letter="D"
+                onSelect={() => openDelegateDialog(agent)}
               />
               <Lettered
                 icon={<MessageSquareDashed />}
