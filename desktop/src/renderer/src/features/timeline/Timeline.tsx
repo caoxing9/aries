@@ -241,7 +241,6 @@ function AssistantRow({
           ) : (
             <ReplyActions text={item.text} at={item.at} shown={!streaming} root={me} />
           )}
-          <span className="flex-1" />
           {!turnLive && <TurnStats items={items} reply={index} showDuration={turnTook !== undefined} />}
         </div>
       )}
