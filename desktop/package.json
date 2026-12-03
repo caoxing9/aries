@@ -1,7 +1,7 @@
 {
   "name": "aries-desktop",
   "private": true,
-  "version": "0.2.133",
+  "version": "0.2.134",
   "description": "Aries desktop: an Electron client for aries-service",
   "author": "Aries contributors",
   "main": "out/main/index.js",
