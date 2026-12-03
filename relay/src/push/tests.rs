@@ -329,6 +329,55 @@ async fn a_sealed_push_becomes_the_apns_request() {
 }
 
 #[tokio::test]
+async fn a_live_activity_s_push_goes_to_its_own_topic() {
+    let mock = Mock::start().await;
+    let (apns, _) = test_apns(&mock.base, &mock.base);
+    let addr = gateway_with(Some(apns)).await;
+    let (mut ws, key) = computer(&addr).await;
+    let state = json!({ "waiting": 1, "running": 0, "done": 0, "rows": [] });
+
+    // A start: its type, attributes and word; at once.
+    let start = json!({ "token": TOKEN, "env": "production", "activity": {
+        "event": "start", "state": state, "type": "AriesActivityAttributes", "attributes": { "host": COMPUTER },
+        "alert": { "title": "Aries", "body": "1 waiting for you" }, "stale": 2000 } });
+    push(&mut ws, &key, 1, &start).await;
+    assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 1, "ok": true }));
+    let request = mock.seen().last().unwrap().clone();
+    assert_eq!(request.headers["apns-topic"], "dev.aries.test.push-type.liveactivity");
+    assert_eq!(request.headers["apns-push-type"], "liveactivity");
+    assert_eq!(request.headers["apns-priority"], "10");
+    let aps = &request.body["aps"];
+    assert!(aps["timestamp"].as_u64().unwrap() > 1_700_000_000);
+    assert_eq!((aps["event"].as_str(), aps["attributes-type"].as_str()), (Some("start"), Some("AriesActivityAttributes")));
+    assert_eq!((aps["content-state"].clone(), aps["attributes"].clone()), (state.clone(), json!({ "host": COMPUTER })));
+    assert_eq!((aps["alert"]["body"].as_str(), aps["stale-date"].as_u64()), (Some("1 waiting for you"), Some(2000)));
+
+    // An update without a word waits for the phone's time; an end stays a while.
+    let update = json!({ "token": TOKEN, "env": "production", "activity": { "event": "update", "state": state } });
+    push(&mut ws, &key, 2, &update).await;
+    assert_eq!(next_json(&mut ws).await["ok"], true);
+    let request = mock.seen().last().unwrap().clone();
+    assert_eq!(request.headers["apns-priority"], "5");
+    assert!(request.body["aps"].get("alert").is_none() && request.body["aps"].get("attributes-type").is_none());
+    let end = json!({ "token": TOKEN, "env": "production", "activity": { "event": "end", "state": state, "dismissal": 3000 } });
+    push(&mut ws, &key, 3, &end).await;
+    assert_eq!(next_json(&mut ws).await["ok"], true);
+    let request = mock.seen().last().unwrap().clone();
+    assert_eq!((request.headers["apns-priority"].as_str(), request.body["aps"]["dismissal-date"].as_u64()), ("10", Some(3000)));
+
+    // A start that says nothing, or names no type, is refused.
+    for bad in [
+        json!({ "event": "start", "state": state, "type": "AriesActivityAttributes", "attributes": {} }),
+        json!({ "event": "start", "state": state, "attributes": {}, "alert": { "title": "a", "body": "b" } }),
+        json!({ "event": "pause", "state": state }),
+        json!({ "event": "update", "state": "no" }),
+    ] {
+        push(&mut ws, &key, 4, &json!({ "token": TOKEN, "env": "production", "activity": bad })).await;
+        assert_eq!(next_json(&mut ws).await, json!({ "type": "pushed", "ref": 4, "ok": false, "reason": "BadRequest" }));
+    }
+}
+
+#[tokio::test]
 async fn the_reason_of_apns_is_the_reason_of_pushed() {
     let mock = Mock::start().await;
     // Nothing listens on the discard port: the development environment is unreachable.

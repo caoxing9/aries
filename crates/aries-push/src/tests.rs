@@ -1,7 +1,7 @@
 use super::*;
 
 fn note(kind: Kind, detail: &str) -> Note {
-    Note { kind, agent: "a1".into(), title: "修登录页".into(), project: "aries".into(), detail: detail.into(), permission: None }
+    Note { kind, agent: "a1".into(), title: "修登录页".into(), project: "aries".into(), detail: detail.into(), permission: None, schedule: None }
 }
 
 fn wants(lang: &str) -> Wants {
@@ -21,33 +21,48 @@ fn what_is_sealed_opens_only_with_the_receiver_s_secret() {
 
 #[test]
 fn a_finished_turn_says_its_project_and_its_reply_s_first_words() {
+    // As Lody's: the conversation, then the project, then what it said; a
+    // turn that finished says no state of its own.
     let p = note_push("mac1", &note(Kind::Finished, "The tests pass now.\nI fixed the redirect."), &wants("zh"));
     assert_eq!(p["title"], "修登录页");
-    assert_eq!(p["body"], "已完成 · aries\nThe tests pass now. I fixed the redirect.");
+    assert_eq!(p["body"], "aries\nThe tests pass now. I fixed the redirect.");
     assert_eq!((p["category"].as_str(), p["thread"].as_str()), (Some("FINISHED"), Some("a1")));
     assert_eq!(p["data"], json!({ "host": "mac1", "agent": "a1" }));
     let failed = note_push("mac1", &note(Kind::Failed, "exit code 101"), &wants("en"));
-    assert_eq!((failed["body"].as_str(), failed["category"].as_str()), (Some("Failed · aries\nexit code 101"), Some("ATTENTION")));
-    // Nothing more to say: the state and the project.
-    assert_eq!(note_push("m", &note(Kind::Finished, ""), &wants("en"))["body"], "Done · aries");
+    assert_eq!((failed["body"].as_str(), failed["category"].as_str()), (Some("Execution failed · aries\nexit code 101"), Some("ATTENTION")));
+    assert_eq!(note_push("m", &note(Kind::Failed, ""), &wants("zh"))["body"], "执行失败 · aries");
+    // Nothing at all to say: where to see it.
+    let bare = Note { project: String::new(), title: " ".into(), ..note(Kind::Finished, "") };
+    let p = note_push("m", &bare, &wants("zh"));
+    assert_eq!((p["title"].as_str(), p["body"].as_str()), (Some("未命名对话"), Some("打开对话查看详情。")));
+}
+
+#[test]
+fn an_automation_s_run_says_it_is_one_and_names_it() {
+    let run = Note { schedule: Some("GitHub PR 值守".into()), ..note(Kind::Failed, "boom") };
+    assert_eq!(note_push("m", &run, &wants("zh"))["body"], "自动化执行失败 · aries · GitHub PR 值守\nboom");
+    // Named as its conversation is: once.
+    let same = Note { schedule: Some("修登录页".into()), ..note(Kind::Permission, "npm test") };
+    assert_eq!(note_push("m", &same, &wants("en"))["body"], "Automation needs approval · aries\nnpm test");
 }
 
 #[test]
 fn an_approval_names_its_command_and_keeps_its_id_for_the_actions() {
     let asking = Note { permission: Some("p1".into()), ..note(Kind::Permission, "npm  test\n--watch") };
     let p = note_push("mac1", &asking, &wants("zh-Hans"));
-    assert_eq!(p["body"], "等待你的确认：npm test --watch · aries");
+    assert_eq!(p["body"], "需要授权 · aries\nnpm test --watch");
     assert_eq!(p["category"], "PERMISSION");
     assert_eq!(p["data"], json!({ "host": "mac1", "agent": "a1", "permission": "p1" }));
     let q = note_push("mac1", &note(Kind::Question, "Which branch?"), &wants("en"));
-    assert_eq!((q["body"].as_str(), q["category"].as_str()), (Some("Waiting for your answer: Which branch? · aries"), Some("ATTENTION")));
+    assert_eq!((q["body"].as_str(), q["category"].as_str()), (Some("Answer needed · aries\nWhich branch?"), Some("ATTENTION")));
 }
 
 #[test]
 fn a_hidden_push_says_nothing_of_the_work() {
     let asking = Note { permission: Some("p1".into()), ..note(Kind::Permission, "rm -rf build") };
     let p = note_push("mac1", &asking, &Wants { hide: true, ..wants("en") });
-    assert_eq!((p["title"].as_str(), p["body"].as_str()), (Some("Aries"), Some("Waiting for your approval")));
+    assert_eq!((p["title"].as_str(), p["body"].as_str()), (Some("Aries"), Some("Approval needed")));
+    assert_eq!(note_push("m", &note(Kind::Finished, "secret"), &Wants { hide: true, ..wants("zh") })["body"], "已完成");
     // The action still finds its permission.
     assert_eq!(p["data"]["permission"], "p1");
     let many = notes_push("m", &[note(Kind::Finished, "secret"), note(Kind::Finished, "x")], &Wants { hide: true, ..wants("en") }).unwrap();
@@ -59,7 +74,7 @@ fn agents_done_at_once_are_one_push() {
     let other = Note { agent: "a2".into(), title: "写周报".into(), ..note(Kind::Failed, "boom") };
     let p = notes_push("mac1", &[note(Kind::Finished, "ok"), other], &wants("zh")).unwrap();
     assert_eq!(p["title"], "2 个 agent 有了结果");
-    assert_eq!(p["body"], "修登录页\n写周报（出错）");
+    assert_eq!(p["body"], "修登录页\n写周报（执行失败）");
     assert_eq!((p["category"].as_str(), p["collapse"].as_str()), (Some("ATTENTION"), Some("finished")));
     // One alone is its own push; none, none.
     assert_eq!(notes_push("mac1", &[note(Kind::Finished, "ok")], &wants("zh")).unwrap()["thread"], "a1");
@@ -71,7 +86,59 @@ fn a_long_body_is_cut() {
     let p = note_push("m", &note(Kind::Permission, &"x".repeat(600)), &wants("en"));
     let body = p["body"].as_str().unwrap();
     assert!(body.chars().count() <= 240);
-    assert!(body.contains('…') && body.ends_with("· aries"), "the command cut, the project kept");
+    assert!(body.starts_with("Approval needed · aries\n") && body.ends_with('…'), "the project kept, the command cut");
+}
+
+fn row(agent: &str, stage: Stage, at: i64) -> Row {
+    Row { agent: agent.into(), stage, title: format!("对话 {agent}"), provider: "claude".into(), detail: "npm test".into(), permission: None, at }
+}
+
+#[test]
+fn the_live_activity_shows_what_waits_first_then_what_runs() {
+    let s = Summary::new(vec![row("done", Stage::Done, 50), row("r-old", Stage::Running, 10), row("p", Stage::Permission, 1), row("r-new", Stage::Running, 20), row("q", Stage::Question, 2)]);
+    assert_eq!(s.rows.iter().map(|r| r.agent.as_str()).collect::<Vec<_>>(), ["q", "p", "r-new", "r-old", "done"]);
+    assert!(s.active());
+    assert!(!Summary::new(vec![row("d", Stage::Done, 1), row("f", Stage::Failed, 2)]).active());
+    let state = activity_state(&s, &wants("zh"));
+    assert_eq!((state["waiting"].as_u64(), state["running"].as_u64(), state["done"].as_u64()), (Some(2), Some(2), Some(1)));
+    assert_eq!(state["rows"][0], json!({ "id": "q", "stage": "question", "label": "需要回答", "title": "对话 q", "mark": "CC", "detail": "npm test", "permission": "", "at": 2 }));
+    let asking = Summary::new(vec![Row { permission: Some("p1".into()), ..row("p", Stage::Permission, 1) }]);
+    assert_eq!(activity_state(&asking, &wants("en"))["rows"][0]["permission"], "p1", "an approval is answered from it");
+    // Only what waits says what it waits on.
+    assert_eq!(state["rows"][2]["detail"], "");
+    let hidden = activity_state(&s, &Wants { hide: true, ..wants("en") });
+    assert!(!hidden.to_string().contains("对话 q") && !hidden.to_string().contains("npm test"));
+}
+
+#[test]
+fn a_live_activity_starts_with_its_type_and_a_word_and_ends_to_stay_a_while() {
+    let s = Summary::new(vec![row("a", Stage::Running, 1)]);
+    let start = activity_push("mac1", "abcd", ActivityEvent::Start, &s, &wants("zh"), None, 1000);
+    assert_eq!(start["token"], "abcd");
+    let a = &start["activity"];
+    assert_eq!((a["event"].as_str(), a["type"].as_str()), (Some("start"), Some(ACTIVITY_TYPE)));
+    assert_eq!(a["attributes"], json!({ "host": "mac1" }));
+    assert_eq!(a["alert"], json!({ "title": "Aries", "body": "1 个对话运行中" }));
+    assert_eq!(a["stale"], 1000 + 1800);
+    let update = activity_push("mac1", "ef", ActivityEvent::Update, &s, &wants("en"), None, 1000);
+    assert!(update["activity"].get("alert").is_none() && update["activity"].get("type").is_none());
+    let end = activity_push("mac1", "ef", ActivityEvent::End, &s, &wants("en"), None, 1000);
+    assert_eq!((end["activity"]["event"].as_str(), end["activity"]["dismissal"].as_i64()), (Some("end"), Some(1000 + 900)));
+    let asked = Row { permission: Some("p1".into()), ..row("p", Stage::Permission, 1) };
+    assert_eq!(activity_alert(&asked, true), ("对话 p".to_owned(), "需要授权：npm test".to_owned()));
+    assert_eq!(Summary::new(vec![asked, row("q", Stage::Question, 2)]).asking(), ["q", "p1"]);
+}
+
+#[test]
+fn a_device_reports_its_live_activity_by_a_sealed_action() {
+    let (secret, public) = keypair();
+    let tokens = vec!["tok-phone".to_owned()];
+    let sealed = |act: &Act| seal(&public, act_json("tok-phone", 1000, act).to_string().as_bytes());
+    let live = Act::Activity { live: "abcdef01".into() };
+    assert_eq!(check_act(&secret, &sealed(&live), &tokens, 1000), Ok(("tok-phone".into(), live)));
+    let ended = Act::Activity { live: String::new() };
+    assert_eq!(check_act(&secret, &sealed(&ended), &tokens, 1000), Ok(("tok-phone".into(), ended)));
+    assert_eq!(check_act(&secret, &sealed(&Act::Activity { live: "../x".into() }), &tokens, 1000), Err("incomplete action"));
 }
 
 #[test]
@@ -145,7 +212,8 @@ fn an_action_counts_only_from_a_paired_device_and_while_fresh() {
 #[test]
 fn the_record_keeps_who_wants_notifications_and_the_gateway_s_first_key() {
     let mut r = Record { id: "mac1".into(), ..Default::default() };
-    let w = Wants { token: "ab".into(), env: "development".into(), lang: "zh".into(), hide: true, pairing: "tok".into(), space: Some("/s/lin".into()), events: Events { finished: false, ..Events::default() } };
+    let activity = ActivityTokens { start: "aa11".into(), live: "bb22".into() };
+    let w = Wants { token: "ab".into(), env: "development".into(), lang: "zh".into(), hide: true, pairing: "tok".into(), space: Some("/s/lin".into()), events: Events { finished: false, ..Events::default() }, activity };
     assert!(r.register("dev1", w.clone()));
     assert!(!r.register("dev1", w.clone()));
     assert_eq!(Record::from_json(&r.to_json()), r);

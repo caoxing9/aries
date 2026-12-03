@@ -1,26 +1,47 @@
 #!/bin/sh
 # Builds the iPhone app for the App Store / TestFlight: the native project
 # from app.config.ts, its pods, an archive signed with the identity and
-# provisioning profile given, and its .ipa in mobile/build/.
-#   ios-release.sh "<Apple Distribution: … (TEAM)>" path/to/app.mobileprovision
+# provisioning profiles given, and its .ipa in mobile/build/.
+#   ios-release.sh "<Apple Distribution: … (TEAM)>" path/to/app.mobileprovision [path/to/live-activity.mobileprovision]
+# The Live Activity's extension (targets/live-activity) has a bundle id and
+# a profile of its own; without that profile the app is built without it.
 set -eu
 IDENTITY="$1"
 PROFILE="$2"
+WIDGET_PROFILE="${3:-}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$HERE"
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 
-# What the profile is: its UUID, name and team.
-PLIST="$(mktemp)"
-security cms -D -i "$PROFILE" > "$PLIST"
-UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PLIST")
-NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PLIST")
-TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PLIST")
+# What a profile is (its name and team), installed where Xcode looks.
 mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-cp "$PROFILE" ~/Library/MobileDevice/Provisioning\ Profiles/"$UUID".mobileprovision
+install_profile() {
+  PLIST="$(mktemp)"
+  security cms -D -i "$1" > "$PLIST"
+  UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PLIST")
+  cp "$1" ~/Library/MobileDevice/Provisioning\ Profiles/"$UUID".mobileprovision
+  /usr/libexec/PlistBuddy -c "Print :$2" "$PLIST"
+}
+NAME=$(install_profile "$PROFILE" Name)
+TEAM=$(install_profile "$PROFILE" TeamIdentifier:0)
+WIDGET_NAME=""
+if [ -n "$WIDGET_PROFILE" ] && [ -s "$WIDGET_PROFILE" ]; then
+  WIDGET_NAME=$(install_profile "$WIDGET_PROFILE" Name)
+else
+  echo "No profile for the Live Activity: the app is built without it"
+  export ARIES_LIVE_ACTIVITY=0
+fi
+export APPLE_TEAM_ID="$TEAM"
 
 CI=1 npx expo prebuild -p ios --clean --no-install
 (cd ios && pod install)
+
+# Each target signs with its own profile (one given on the command line
+# would be every target's): named in each of its configurations.
+PROFILE_NAME="$NAME" WIDGET_PROFILE_NAME="$WIDGET_NAME" perl -0pi -e '
+  s/(PRODUCT_BUNDLE_IDENTIFIER = "?dev\.sophon\.app"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{PROFILE_NAME}";/g;
+  s/(PRODUCT_BUNDLE_IDENTIFIER = "?dev\.sophon\.app\.LiveActivity"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{WIDGET_PROFILE_NAME}";/g if $ENV{WIDGET_PROFILE_NAME};
+' ios/*.xcodeproj/project.pbxproj
 
 rm -rf build && mkdir -p build
 # Prebuild names the workspace and its scheme after the app (app.config.ts `name`).
@@ -29,9 +50,11 @@ SCHEME=$(basename "$WORKSPACE" .xcworkspace)
 xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' -archivePath build/App.xcarchive \
   CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_IDENTITY="$IDENTITY" \
-  PROVISIONING_PROFILE_SPECIFIER="$NAME" CURRENT_PROJECT_VERSION="${BUILD_NUMBER:-1}" \
+  CURRENT_PROJECT_VERSION="${BUILD_NUMBER:-1}" \
   archive
 
+WIDGET_ENTRY=""
+[ -n "$WIDGET_NAME" ] && WIDGET_ENTRY="<key>dev.sophon.app.LiveActivity</key><string>$WIDGET_NAME</string>"
 cat > build/ExportOptions.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -40,7 +63,7 @@ cat > build/ExportOptions.plist <<PLIST
   <key>teamID</key><string>$TEAM</string>
   <key>signingStyle</key><string>manual</string>
   <key>signingCertificate</key><string>$IDENTITY</string>
-  <key>provisioningProfiles</key><dict><key>dev.sophon.app</key><string>$NAME</string></dict>
+  <key>provisioningProfiles</key><dict><key>dev.sophon.app</key><string>$NAME</string>$WIDGET_ENTRY</dict>
   <key>uploadSymbols</key><true/>
 </dict></plist>
 PLIST

@@ -33,6 +33,8 @@ export interface PushPrefs {
   on: boolean
   /** They say only that something needs you, not what. */
   hide: boolean
+  /** The agents' work on the Lock Screen and in the Dynamic Island (iOS 17.2+). */
+  live: boolean
   events: PushEvents
 }
 
@@ -59,7 +61,12 @@ const DEFAULTS: Settings = {
   toolDisplay: 'quiet',
   sendBehavior: 'queue',
   quietAsClaude: true,
-  push: { on: true, hide: false, events: { finished: true, permission: true, attention: true, usage: true } },
+  push: {
+    on: true,
+    hide: false,
+    live: true,
+    events: { finished: true, permission: true, attention: true, usage: true },
+  },
 }
 
 interface SettingsState extends Settings {
@@ -96,6 +103,7 @@ function parse(v: unknown): Settings {
     push: {
       on: bool(push.on, d.push.on),
       hide: bool(push.hide, d.push.hide),
+      live: bool(push.live, d.push.live),
       events: {
         finished: bool(events.finished, d.push.events.finished),
         permission: bool(events.permission, d.push.events.permission),

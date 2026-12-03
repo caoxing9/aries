@@ -38,6 +38,7 @@ import {
 import { useLink } from '@/lib/link'
 import { currentHost, removeHost, renameHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
+import { liveActivitySupported } from '../../../../modules/aries-live-activity'
 import { notify } from '@/lib/notice'
 
 export default function Settings() {
@@ -209,6 +210,15 @@ function NotificationsSection() {
         onChange={(hide) => setPush({ hide })}
         disabled={off}
       />
+      {liveActivitySupported() ? (
+        <SwitchRow
+          title={t('Live Activity')}
+          hint={t('What your agents are doing, on the Lock Screen and in the Dynamic Island')}
+          value={push.live}
+          onChange={(live) => setPush({ live })}
+          disabled={off}
+        />
+      ) : null}
       <SwitchRow
         title={t('Turn finished')}
         hint={t('An agent finished its turn while you were away from the computer')}

@@ -28,13 +28,22 @@ Aries service (each space's) ──ws──▶ push gateway (aries-relay /push) 
 
 ## When, and what it says
 
-- An approval or a question: at once. Title: the conversation. Body: the
-  state, what it asks (the command, the file, the question) and the
-  project: `等待你的确认：npm test · aries`.
+Worded as Lody's: the title is the conversation ("未命名对话" / "Untitled
+conversation" when it has no name); the body's first line is the state,
+the project and, for an automation's run, the automation (`需要授权 ·
+aries`), the second what it is about. A turn that finished says no state:
+its reply says it.
+
+- An approval or a question: at once. `需要授权 · aries⏎npm test`,
+  `需要回答 · aries⏎Which branch?`.
 - A turn that finished or failed: five seconds after it ended, unless a
   turn of that agent began meanwhile (a follow-up), with the reply's first
   words (Markdown's marks and headings left out, 200 characters at most)
-  or the error: `已完成 · aries⏎All 42 tests pass now.`
+  or the error: `aries⏎All 42 tests pass now.`, `执行失败 · aries⏎exit code 101`.
+- An automation's run says so: `自动化执行失败 · aries · GitHub PR 值守⏎…`
+  (`自动化需要授权`, `自动化需要回答`; its name left out when it is the
+  conversation's).
+- Nothing at all to say: `打开对话查看详情。`.
 - Turns done within the same second are one push ("3 agents finished",
   their names under it; `thread`/`collapse` `finished`).
 - Nothing for a turn the user stopped, an agent another started, an
@@ -48,6 +57,71 @@ Aries service (each space's) ──ws──▶ push gateway (aries-relay /push) 
 - Each kind can be turned off on the phone (Turn finished, Approvals,
   Questions and errors, Plan limits): `events` in its registration.
 
+## The Live Activity
+
+The Dynamic Island and the Lock Screen show, as Lody's do, what a
+computer's agents are doing: the conversations that wait for their owner
+(an approval, a question), run, or ended within the hour and are not read
+yet, most pressing first (waiting, running, ended; newest first within
+each), at most five; with how many there are of each. Not an agent another
+started, nor an automation's run unless it waits or failed. Each row: the
+agent's mark (`CC`, `CX`…), the conversation, its state, and how long it
+has run or waited (a timer the phone counts itself) or how long ago it
+ended; one that waits says on what (the command, the question). A tap
+opens the conversation (`aries://chat/<agent>?host=<computer id>`).
+"Hide content" leaves the titles and commands out.
+
+An approval it shows is answered on it, as Lody's is: **Allow** (after
+Face ID, as on a notification) and **Deny** under the first one on the
+Lock Screen, and under the most pressing one in the expanded Dynamic
+Island (iOS 17+). The buttons run App Intents in the app's process
+(`mobile/targets/live-activity/_shared/AnswerIntent.swift`, in both the
+widget and the app), which hand the answer to the app's JavaScript; it
+sends it as a notification's Allow and Deny are sent (over the session, or
+sealed through the gateway), and the Live Activity's next update shows it
+answered. One not sent within ten minutes is dropped (the computer would
+refuse it).
+
+One per computer (space) on a phone (iOS 17.2+, Settings › Live Activity):
+
+- **Start:** the phone registers the token that starts one
+  (`activity.start`); when something begins to run or wait and none shows,
+  the service pushes a `start`. Apple wakes the app for the new activity's
+  token, which it tells the computer: over the session when connected,
+  else as a sealed `activity` action through the gateway. A start whose
+  token is never heard of is tried again after ten minutes (the phone ends
+  the older one itself: one per computer).
+- **Update:** each second the service works out what it shows; when that
+  changed (at most every three seconds; at once for a new approval or
+  question, which is said aloud with an alert and lights up the Dynamic
+  Island), or every ten minutes regardless, it pushes an `update`. Each
+  says it is stale after half an hour unheard (the Mac asleep).
+- **End:** nothing left running or waiting: an `end` with the last state,
+  which stays on the Lock Screen for fifteen minutes. One that has shown
+  for seven and a half hours is ended and a new one started (Apple ends
+  them at eight).
+- The phone registers the one showing now (`activity.live`) with every
+  registration: one ended on the phone (swiped away) is no longer updated,
+  and a new one can start. The service keeps the tokens in
+  `push-activity.json` in its home.
+
+The type is `AriesActivityAttributes` (attributes `{ host }`: the
+computer's id at the gateway), its `ContentState`:
+
+```json
+{ "waiting": 1, "running": 2, "done": 0,
+  "rows": [{ "id": "<agent>", "stage": "permission", "label": "需要授权", "title": "修登录页",
+             "mark": "CC", "detail": "npm test", "permission": "<its id>", "at": 1796283600 }] }
+```
+
+`permission` is the approval a `permission` row waits for (empty
+otherwise); `stage` is `question`, `permission`, `running`, `failed` or `done`; `label`
+is it in the phone's language; `at` (Unix seconds) the turn's start, or
+its end for one that ended. The same type is in the widget
+(`mobile/targets/live-activity`), the app's module
+(`mobile/modules/aries-live-activity`) and `crates/aries-push`
+(`activity_state`): change them together.
+
 ## The service's `push.json`
 
 Written by the app into each service home that has devices (removed when
@@ -57,7 +131,8 @@ none is left), the user's alone (0600):
 { "id": "<this space's id at the gateway>", "gateway": "host:port", "tls": false,
   "devices": [{ "token": "…", "env": "production", "lang": "zh", "hide": false,
                 "pairing": "<token>", "space": null,
-                "events": { "finished": true, "permission": true, "attention": true, "usage": true } }],
+                "events": { "finished": true, "permission": true, "attention": true, "usage": true },
+                "activity": { "start": "<push-to-start token, hex>", "live": "<the one showing, hex>" } }],
   "secret": "<the bridge's secret key, base64>", "tokens": ["<pairing tokens good now>"] }
 ```
 
@@ -112,14 +187,34 @@ Computer → gateway:
 {
   "token": "<APNs device token, hex>",
   "env": "production" | "development",
-  "title": "aries · main",
-  "body": "Waiting for your approval: npm test",
+  "title": "修登录页",
+  "body": "需要授权 · aries\nnpm test",
   "category": "PERMISSION" | "FINISHED" | "ATTENTION" | "USAGE",
   "thread": "<agent id, groups them>",
   "collapse": "<replaces an earlier one with the same id, optional>",
   "data": { "...": "the app's own fields, copied into the payload under `aries`" }
 }
 ```
+
+A Live Activity's push, sealed the same way, has `activity` instead of
+the notification's fields (`token` is the push-to-start token for a
+`start`, the activity's own token else):
+
+```json
+{
+  "token": "<hex>", "env": "production",
+  "activity": {
+    "event": "start" | "update" | "end",
+    "state": { "...": "the ContentState" },
+    "type": "AriesActivityAttributes", "attributes": { "host": "<computer id>" },
+    "alert": { "title": "…", "body": "…" },
+    "stale": 1796285400, "dismissal": 1796284500
+  }
+}
+```
+
+`type` and `attributes` are a start's (and needed by it), and so is
+`alert` (Apple asks a start to say something); `dismissal` an end's.
 
 Gateway → computer: `{ "type": "pushed", "ref": 7, "ok": true }` or
 `{ ..., "ok": false, "reason": "BadDeviceToken" }` (APNs' reason, or
@@ -138,6 +233,19 @@ The APNs request: `POST https://api.push.apple.com/3/device/<token>`
 ```
 
 `interruption-level` is `time-sensitive` for `PERMISSION` only.
+
+A Live Activity's: `apns-topic: dev.sophon.app.push-type.liveactivity`,
+`apns-push-type: liveactivity`, `apns-priority: 10` for a start, an end or
+one said aloud and `5` for a mere update (Apple keeps a budget of the
+others), body:
+
+```json
+{ "aps": { "timestamp": 1796283600, "event": "update", "content-state": { "…": "…" },
+           "attributes-type": "AriesActivityAttributes", "attributes": { "host": "…" },
+           "alert": { "title": "…", "body": "…" }, "stale-date": 1796285400, "dismissal-date": 1796284500 } }
+```
+
+`timestamp` is the gateway's clock.
 
 Device → gateway (`to=`): `{ "type": "act", "ref": 1, "sealed": "<sealed to the computer>" }`.
 The gateway passes it to the computer's socket as
@@ -158,8 +266,9 @@ on the first start).
 
 Over the bridge (already encrypted), after the device authenticated:
 
-- Device → computer: `{ "type": "aries_push_register", "device": "<its own id>", "token": "<hex>", "env": "production", "lang": "zh", "hide": false, "events": { "finished": true, "permission": true, "attention": true, "usage": true } }`
-  (no `events`, an older app: all of them)
+- Device → computer: `{ "type": "aries_push_register", "device": "<its own id>", "token": "<hex>", "env": "production", "lang": "zh", "hide": false, "events": { "finished": true, "permission": true, "attention": true, "usage": true }, "activity": { "start": "<hex>", "live": "<hex>" } }`
+  (no `events`, an older app: all of them; no `activity`, or empty
+  tokens: no Live Activity)
   (an empty token: it no longer wants any).
 - Computer → device: `{ "type": "aries_push_info", "gateway": "host:port", "id": "<computer id>" }`,
   which the device keeps to send actions.
@@ -171,6 +280,7 @@ An action, sealed to the computer:
   "kind": "permission", "agent": "<id>", "permission": "<id>", "allow": true }
 { "token": "…", "at": 1794450000, "kind": "reply", "agent": "<id>", "text": "run the tests" }
 { "token": "…", "at": 1794450000, "kind": "forget", "device": "<the id it registered with>" }
+{ "token": "…", "at": 1794450000, "kind": "activity", "live": "<its Live Activity's token, hex; empty: it ended>" }
 ```
 
 `at` (seconds) older than ten minutes is refused.

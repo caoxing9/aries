@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest'
+import { activityFrom, PushRecord } from './push'
+
+describe("a device's Live Activity tokens", () => {
+  it('keeps only hex tokens, and none for an older app', () => {
+    expect(activityFrom({ start: 'ab12', live: 'CD34' })).toEqual({ start: 'ab12', live: 'CD34' })
+    expect(activityFrom({ start: '../x', live: 7 })).toEqual({ start: '', live: '' })
+    expect(activityFrom(undefined)).toEqual({ start: '', live: '' })
+  })
+
+  it('are kept with its registration, as the service reads them', () => {
+    const r = new PushRecord()
+    r.id = 'mac1'
+    const events = { finished: true, permission: true, attention: true, usage: true }
+    const activity = { start: 'aa11', live: 'bb22' }
+    r.register('phone', {
+      token: 'ff',
+      env: 'production',
+      lang: 'zh',
+      hide: false,
+      pairing: 'tok',
+      space: null,
+      events,
+      activity,
+    })
+    const again = PushRecord.fromJson(r.toJson())
+    expect(again.wanting(null)[0]?.activity).toEqual(activity)
+    expect(JSON.stringify(r.toJson())).toContain('"activity":{"start":"aa11","live":"bb22"}')
+  })
+})
