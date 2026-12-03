@@ -301,7 +301,7 @@ export async function spawnReviewWorker(
       : ''
   const focusNote = focus?.trim() ? `\nExtra review focus: ${focus.trim()}` : ''
   const prompt = [
-    'Review the current uncommitted changes in this workspace (`git status` and `git diff`).',
+    'Review the current uncommitted changes in this workspace.',
     'Focus on real bugs, logic regressions, edge cases, missing error handling, and security/performance issues.',
     'Skip nitpicks. Group findings by severity with concrete file paths, line numbers, and concise fix suggestions.',
     scopeNote,

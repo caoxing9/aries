@@ -97,6 +97,10 @@ pub enum Event {
     /// What the user will likely say next, as the CLI guesses it once a
     /// turn is over (Claude Code's prompt suggestions).
     Suggestion(String),
+    /// Resolved parent-context inheritance mode for a supervised child session
+    /// (`"fork"` when native session/thread forking succeeded, `"brief"` when
+    /// portable context fallback was used).
+    ContextMode(String),
     /// A turn is underway.
     Busy,
     /// Nothing is; how what was underway ended.
@@ -107,6 +111,22 @@ pub enum Outcome {
     Completed,
     Canceled,
     Failed(String),
+}
+
+/// Native execution/isolation policy translated by each provider adapter into
+/// its own deterministic enforcement mechanism (tool restriction or OS sandbox)
+/// rather than relying on host-side shell command regexes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccessPolicy {
+    /// Ordinary interactive session governed by `Start.mode`.
+    #[default]
+    Standard,
+    /// Supervised read-only worker (`/btw` side chat, cross-model reviewer,
+    /// read-only delegate):
+    /// - Claude: strips write/shell/plan-exit tools via `--disallowedTools` (keeps read/search tools).
+    /// - Codex: kernel-enforced `sandbox = "read-only"` + `approvalPolicy = "never"`.
+    /// - ACP (Antigravity / Gemini / Grok): read-only mode + deterministic denial of write/plan-exit tools.
+    ReadOnly,
 }
 
 /// What an agent starts as: its record's settings and its provider's.
@@ -134,6 +154,29 @@ pub struct Start {
     pub additional_directories: Vec<String>,
     /// Provider-specific feature values (e.g. Antigravity `sandbox`, `agent`).
     pub features: Value,
+    /// Parent provider session / thread ID to natively fork on initial open
+    /// (Claude `--resume <id> --fork-session`, Codex `thread/fork`, ACP `session/fork`).
+    /// Consumed once: after the child obtains its own session ID, subsequent restarts
+    /// resume `Start.session` directly.
+    pub fork_from: Option<String>,
+    /// Portable parent context brief injected automatically when native forking
+    /// is unsupported or fails at runtime (or for cross-provider side chats / reviews).
+    pub fork_fallback_context: Option<String>,
+    /// Native execution isolation policy enforced by the provider adapter.
+    pub access_policy: AccessPolicy,
+}
+
+/// Combines two optional instruction fragments cleanly with a blank line separator.
+pub(crate) fn join_instructions(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    match (
+        a.map(str::trim).filter(|s| !s.is_empty()),
+        b.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(x), Some(y)) => Some(format!("{x}\n\n{y}")),
+        (Some(x), None) => Some(x.to_owned()),
+        (None, Some(y)) => Some(y.to_owned()),
+        (None, None) => None,
+    }
 }
 
 /// What was said in a conversation before its last message, from the
@@ -518,6 +561,9 @@ pub fn capabilities(family: &str) -> Value {
         "canRewindFiles": family == "claude",
         "supportsSubagents": matches!(family, "claude" | "codex" | "antigravity"),
         "supportsMcp": matches!(family, "claude" | "antigravity" | "codex"),
+        "supportsNativeFork": matches!(family, "claude" | "codex"),
+        "hasReadOnlySandbox": family == "codex",
+        "hasNativeToolRestriction": family == "claude",
     })
 }
 

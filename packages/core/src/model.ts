@@ -163,6 +163,9 @@ export interface ProviderCapabilities {
   canRewindFiles?: boolean
   supportsSubagents?: boolean
   supportsMcp?: boolean
+  supportsNativeFork?: boolean
+  hasReadOnlySandbox?: boolean
+  hasNativeToolRestriction?: boolean
 }
 
 export interface Provider {
@@ -193,6 +196,9 @@ function capabilitiesOf(v: unknown): ProviderCapabilities | undefined {
     canRewindFiles: bool(c, 'canRewindFiles'),
     supportsSubagents: bool(c, 'supportsSubagents'),
     supportsMcp: bool(c, 'supportsMcp'),
+    supportsNativeFork: bool(c, 'supportsNativeFork'),
+    hasReadOnlySandbox: bool(c, 'hasReadOnlySandbox'),
+    hasNativeToolRestriction: bool(c, 'hasNativeToolRestriction'),
   }
 }
 
@@ -386,6 +392,8 @@ export interface AgentLineage {
   appliedAt?: string
   worktreeRemoved?: boolean
   diffStat?: WorkerDiffStat
+  /** How parent context was inherited for side chats: `'fork'` (native) | `'brief'` (portable). */
+  contextMode?: string
 }
 
 export interface AgentSegment {
@@ -467,6 +475,7 @@ function lineageOf(v: unknown): AgentLineage | undefined {
     baseSha: str(l, 'baseSha'),
     appliedAt: str(l, 'appliedAt'),
     worktreeRemoved: bool(l, 'worktreeRemoved'),
+    contextMode: str(l, 'contextMode'),
     ...(diffStat ? { diffStat } : {}),
   }
 }
@@ -554,10 +563,15 @@ export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: str
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
-/** Pending permissions for `agentId` plus any bubbled up from its supervised child workers. */
+/**
+ * Pending permissions for `agentId` plus any bubbled up from its supervised child workers.
+ * Pass `excludeWorkerId` when that worker is already visibly docked beside the main thread
+ * so the same permission card is never rendered twice side-by-side.
+ */
 export function bubbledPendingOf(
   agents: Record<string, Agent>,
   agentId: string,
+  excludeWorkerId?: string,
 ): { agent: Agent; permission: Permission; fromWorker: boolean }[] {
   const out: { agent: Agent; permission: Permission; fromWorker: boolean }[] = []
   const self = agents[agentId]
@@ -566,6 +580,7 @@ export function bubbledPendingOf(
   }
   for (const child of supervisedWorkersOf(agents, agentId)) {
     if (!isSupervisedWorker(child)) continue
+    if (excludeWorkerId && child.id === excludeWorkerId) continue
     for (const permission of child.pending) out.push({ agent: child, permission, fromWorker: true })
   }
   return out

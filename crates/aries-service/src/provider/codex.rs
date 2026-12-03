@@ -719,6 +719,9 @@ impl Codex {
             append_system_prompt: None,
             additional_directories: Vec::new(),
             features: Value::Null,
+            fork_from: None,
+            fork_fallback_context: None,
+            access_policy: super::AccessPolicy::Standard,
         };
         let process = spawn(settings, cwd, args, env)?;
         Ok(Codex {
@@ -880,61 +883,71 @@ impl Codex {
             )
             .await?;
             self.send(json!({"method":"initialized"})).await?;
-            let mut params = json!({"cwd":self.start.cwd,"model":self.start.model});
-            if let Some(extra) = &self.start.append_system_prompt {
-                params["developerInstructions"] = json!(extra);
-            }
-            // The default mode is Codex's own settings, said by saying
-            // nothing; the others say what they are.
-            match self.start.mode.as_str() {
-                "read-only" => {
-                    params["approvalPolicy"] = json!("on-request");
-                    params["sandbox"] = json!("read-only");
-                }
-                "full-access" => {
-                    params["approvalPolicy"] = json!("never");
-                    params["sandbox"] = json!("danger-full-access");
-                }
-                // Its requests reviewed by a Codex reviewer, not asked.
-                "auto-review" => {
-                    params["approvalPolicy"] = json!("on-request");
-                    params["sandbox"] = json!("workspace-write");
-                    params["approvalsReviewer"] = json!("auto_review");
-                }
-                // Planning reads; what it would change waits for the plan.
-                "plan" => {
-                    params["approvalPolicy"] = json!("on-request");
-                    params["sandbox"] = json!("read-only");
-                }
-                _ => {}
-            }
-            let opened = match self.start.session.clone() {
-                Some(thread) => {
-                    params["threadId"] = json!(thread);
-                    match self.call("thread/resume", params.clone()).await {
-                        Ok(opened) => opened,
-                        // Archived in Codex (by its own app, or by Aries
-                        // before the conversation was restored and the
-                        // taking out has not landed yet): a conversation
-                        // carried on is not archived.
-                        Err(error) => {
-                            if self
-                                .call("thread/unarchive", json!({"threadId":thread}))
-                                .await
-                                .is_err()
-                            {
-                                return Err(error);
+            let mut params = thread_base_params(&self.start);
+            let mut effective_instructions = self.start.append_system_prompt.clone();
+            let (opened, context_mode) =
+                match (self.start.session.clone(), self.start.fork_from.clone()) {
+                    (Some(thread), _) => {
+                        params["threadId"] = json!(thread);
+                        let resumed = match self.call("thread/resume", params.clone()).await {
+                            Ok(opened) => opened,
+                            // Archived in Codex (by its own app, or by Aries
+                            // before the conversation was restored and the
+                            // taking out has not landed yet): a conversation
+                            // carried on is not archived.
+                            Err(error) => {
+                                if self
+                                    .call("thread/unarchive", json!({"threadId":thread}))
+                                    .await
+                                    .is_err()
+                                {
+                                    return Err(error);
+                                }
+                                self.call("thread/resume", params).await?
                             }
-                            self.call("thread/resume", params).await?
+                        };
+                        (resumed, None)
+                    }
+                    (None, Some(parent_thread)) => {
+                        let mut fork_params = params.clone();
+                        fork_params["threadId"] = json!(parent_thread);
+                        fork_params["excludeTurns"] = json!(true);
+                        match self.call("thread/fork", fork_params).await {
+                            Ok(opened) => (opened, Some("fork")),
+                            Err(error) => {
+                                eprintln!(
+                                    "codex: thread/fork from {parent_thread} failed ({error}); falling back to portable context"
+                                );
+                                if let Some(combined) = super::join_instructions(
+                                    self.start.append_system_prompt.as_deref(),
+                                    self.start.fork_fallback_context.as_deref(),
+                                ) {
+                                    params["developerInstructions"] = json!(combined);
+                                    effective_instructions = Some(combined);
+                                }
+                                let opened = self.call("thread/start", params).await?;
+                                (opened, Some("brief"))
+                            }
                         }
                     }
-                }
-                None => self.call("thread/start", params).await?,
-            };
+                    (None, None) => {
+                        let has_brief = self.start.fork_fallback_context.is_some();
+                        if let Some(combined) = super::join_instructions(
+                            self.start.append_system_prompt.as_deref(),
+                            self.start.fork_fallback_context.as_deref(),
+                        ) {
+                            params["developerInstructions"] = json!(combined);
+                            effective_instructions = Some(combined);
+                        }
+                        let opened = self.call("thread/start", params).await?;
+                        (opened, has_brief.then_some("brief"))
+                    }
+                };
             let model = opened["model"].as_str().map(str::to_owned);
             // A name it has (given in Codex's own app, say) is the
-            // conversation's title too.
-            if let Some(name) = opened["thread"]["name"].as_str().map(str::trim)
+            // conversation's title too. Skip on native fork so we keep the side chat's own title.
+            if context_mode != Some("fork")
+                && let Some(name) = opened["thread"]["name"].as_str().map(str::trim)
                 && !name.is_empty()
             {
                 self.named = true;
@@ -949,13 +962,20 @@ impl Codex {
             }
             opened["thread"]["id"]
                 .as_str()
-                .map(|thread| (thread.to_owned(), model))
+                .map(|thread| (thread.to_owned(), model, context_mode, effective_instructions))
                 .ok_or_else(|| io::Error::other("Codex opened no thread"))
         };
-        let (thread, model) = tokio::time::timeout(Duration::from_secs(45), opening)
-            .await
-            .map_err(|_| io::Error::other("Codex did not start in time"))??;
+        let (thread, model, context_mode, effective_instructions) =
+            tokio::time::timeout(Duration::from_secs(45), opening)
+                .await
+                .map_err(|_| io::Error::other("Codex did not start in time"))??;
         self.model = model;
+        self.start.append_system_prompt = effective_instructions;
+        self.start.fork_from = None;
+        self.start.fork_fallback_context = None;
+        if let Some(mode) = context_mode {
+            (self.emit)(Event::ContextMode(mode.to_owned()));
+        }
         if self.start.session.as_deref() != Some(thread.as_str()) {
             self.start.session = Some(thread.clone());
             (self.emit)(Event::Session(thread.clone()));
@@ -1639,6 +1659,46 @@ impl Codex {
     }
 }
 
+/// Builds the shared `thread/start` / `thread/resume` / `thread/fork` parameter
+/// object from `Start`, translating `AccessPolicy::ReadOnly` into Codex's
+/// kernel-enforced read-only sandbox with `approvalPolicy = "never"`.
+fn thread_base_params(start: &Start) -> Value {
+    let mut params = json!({"cwd": start.cwd, "model": start.model});
+    if let Some(extra) = &start.append_system_prompt {
+        params["developerInstructions"] = json!(extra);
+    }
+    if start.access_policy == super::AccessPolicy::ReadOnly {
+        params["approvalPolicy"] = json!("never");
+        params["sandbox"] = json!("read-only");
+        return params;
+    }
+    // The default mode is Codex's own settings, said by saying
+    // nothing; the others say what they are.
+    match start.mode.as_str() {
+        "read-only" => {
+            params["approvalPolicy"] = json!("on-request");
+            params["sandbox"] = json!("read-only");
+        }
+        "full-access" => {
+            params["approvalPolicy"] = json!("never");
+            params["sandbox"] = json!("danger-full-access");
+        }
+        // Its requests reviewed by a Codex reviewer, not asked.
+        "auto-review" => {
+            params["approvalPolicy"] = json!("on-request");
+            params["sandbox"] = json!("workspace-write");
+            params["approvalsReviewer"] = json!("auto_review");
+        }
+        // Planning reads; what it would change waits for the plan.
+        "plan" => {
+            params["approvalPolicy"] = json!("on-request");
+            params["sandbox"] = json!("read-only");
+        }
+        _ => {}
+    }
+    params
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1786,5 +1846,38 @@ mod tests {
             )
         );
         assert!(rows(&json!({"type":"userMessage","id":"u"})).is_empty());
+    }
+
+    #[test]
+    fn readonly_access_policy_uses_kernel_readonly_sandbox_without_approval_prompts() {
+        let mut start = Start {
+            family: "codex",
+            cwd: "/repo".into(),
+            settings: json!({}),
+            session: None,
+            model: Some("gpt-5.4".into()),
+            thinking: None,
+            mode: "read-only".into(),
+            cost: 0.0,
+            env: Vec::new(),
+            plugins: Vec::new(),
+            record: None,
+            append_system_prompt: Some("Stay concise.".into()),
+            additional_directories: Vec::new(),
+            features: Value::Null,
+            fork_from: Some("thr_parent".into()),
+            fork_fallback_context: None,
+            access_policy: super::super::AccessPolicy::ReadOnly,
+        };
+        let ro_params = thread_base_params(&start);
+        assert_eq!(ro_params["sandbox"], "read-only");
+        assert_eq!(ro_params["approvalPolicy"], "never");
+        assert_eq!(ro_params["developerInstructions"], "Stay concise.");
+
+        // Ordinary interactive user selecting "read-only" mode still asks on request.
+        start.access_policy = super::super::AccessPolicy::Standard;
+        let interactive_params = thread_base_params(&start);
+        assert_eq!(interactive_params["sandbox"], "read-only");
+        assert_eq!(interactive_params["approvalPolicy"], "on-request");
     }
 }

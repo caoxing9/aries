@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
-import { type Agent, bubbledPendingOf, isRunning, providerFamily } from '@aries/core/model'
+import { type Agent, bubbledPendingOf, isRunning, providerFamily, supervisedWorkersOf } from '@aries/core/model'
 import {
   createAgent,
   type NewAgentChoice,
@@ -51,7 +51,14 @@ export function AgentView({ agent }: { agent: Agent }) {
   const cwd = useApp((s) => (agent.workspaceId ? s.workspaces[agent.workspaceId]?.directory : undefined)) ?? agent.cwd
   const openSub = useConversation((s) => (s.openSub?.parentId === agent.id ? s.openSub : null))
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
-  const bubbled = useMemo(() => bubbledPendingOf(agents, agent.id), [agents, agent.id])
+  const explorerRight = useLayout((s) => s.right)
+  const fitsExplorer = useWindowWidth() >= EXPLORER_FITS
+  const dockedWorkerId = useMemo(() => {
+    if (!fitsExplorer || explorerRight !== WORKERS_PANEL_ID) return undefined
+    if (openWorker && agents[openWorker.workerId] && !agents[openWorker.workerId].archived) return openWorker.workerId
+    return supervisedWorkersOf(agents, agent.id)[0]?.id
+  }, [fitsExplorer, explorerRight, openWorker, agents, agent.id])
+  const bubbled = useMemo(() => bubbledPendingOf(agents, agent.id, dockedWorkerId), [agents, agent.id, dockedWorkerId])
   const queued = useConversation((s) => s.queues[agent.id]?.length ?? 0)
   const running = isRunning(agent)
   const scroller = useRef<HTMLDivElement>(null)
@@ -122,7 +129,6 @@ export function AgentView({ agent }: { agent: Agent }) {
     if (queued) holdQueue(agent.id, true)
     stopAgent(agent.id)
   }
-  const fitsExplorer = useWindowWidth() >= EXPLORER_FITS
   // If a worker was opened in narrow-window inline mode and the user widens the window, dock it into Explorer.
   useEffect(() => {
     if (fitsExplorer && openWorker && !useLayout.getState().explorerTabs.includes(WORKERS_PANEL_ID)) {

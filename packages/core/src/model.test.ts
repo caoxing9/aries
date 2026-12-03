@@ -142,6 +142,8 @@ describe('agentOf', () => {
     expect(bubbledPendingOf(map, 'p1')).toMatchObject([
       { agent: { id: 'w1' }, permission: { id: 'perm-1' }, fromWorker: true },
     ])
+    // Excluding the worker currently visible in the docked right pane prevents duplicate cards.
+    expect(bubbledPendingOf(map, 'p1', 'w1')).toEqual([])
     expect(providerTrailOf(parent)).toEqual([
       { provider: 'claude', model: 'claude-opus-4-6' },
       { provider: 'codex', model: undefined },

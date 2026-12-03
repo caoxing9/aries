@@ -53,6 +53,9 @@ struct Acp {
     grok_client: String,
     /// The session mode Grok Build is in (`default`, `plan`…).
     grok_mode: String,
+    /// Portable parent context prepended once on the first prompt when the ACP
+    /// server lacks both `session/fork` and system-prompt append support (e.g. Gemini CLI).
+    pending_context_prefix: Option<String>,
 }
 
 pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit) {
@@ -78,6 +81,7 @@ pub async fn run(start: Start, mut inbox: UnboundedReceiver<Command>, emit: Emit
         grok_options: Value::Null,
         grok_client: format!("aries:{}", crate::state::id()),
         grok_mode: String::new(),
+        pending_context_prefix: None,
     };
     loop {
         tokio::select! {
@@ -595,6 +599,20 @@ impl Acp {
                 .filter_map(|method| method["id"].as_str().map(str::to_owned))
                 .collect();
             let loads = started["agentCapabilities"]["loadSession"] == true;
+            let supports_fork = started
+                .pointer("/agentCapabilities/sessionCapabilities/fork")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+            let fallback_context = self.start.fork_fallback_context.clone();
+            let gemini_prefix = if self.start.access_policy == super::AccessPolicy::ReadOnly
+                || fallback_context.is_some()
+            {
+                super::join_instructions(
+                    self.start.append_system_prompt.as_deref(),
+                    fallback_context.as_deref(),
+                )
+            } else {
+                None
+            };
             let mut signed = false;
             loop {
                 let opened = match wanted.as_deref().filter(|_| loads) {
@@ -608,7 +626,7 @@ impl Acp {
                         // A session Gemini no longer has: a new one, which
                         // goes on from here without what was said.
                         match loaded {
-                            Ok(result) => Ok((session.to_owned(), result)),
+                            Ok(result) => Ok((session.to_owned(), result, None, None)),
                             Err((code, said)) if code != -32000 => {
                                 eprintln!(
                                     "gemini: session {session} could not be loaded ({said}): a new one"
@@ -622,21 +640,64 @@ impl Acp {
                                                 .unwrap_or_default()
                                                 .to_owned(),
                                             result,
+                                            None,
+                                            None,
                                         )
                                     })
                             }
                             Err(error) => Err(error),
                         }
                     }
-                    None => self
-                        .call("session/new", json!({"cwd":cwd,"mcpServers":[]}))
-                        .await?
-                        .map(|result| {
-                            (
-                                result["sessionId"].as_str().unwrap_or_default().to_owned(),
-                                result,
-                            )
-                        }),
+                    None => {
+                        if let Some(parent) = self.start.fork_from.clone().filter(|_| supports_fork) {
+                            match self
+                                .call(
+                                    "session/fork",
+                                    json!({"sessionId":parent,"cwd":cwd,"mcpServers":[]}),
+                                )
+                                .await?
+                            {
+                                Ok(result) => Ok((
+                                    result["sessionId"].as_str().unwrap_or_default().to_owned(),
+                                    result,
+                                    Some("fork"),
+                                    None,
+                                )),
+                                Err((code, said)) if code != -32000 => {
+                                    eprintln!(
+                                        "gemini: session/fork from {parent} failed ({said}); falling back to portable context"
+                                    );
+                                    let mode = fallback_context.is_some().then_some("brief");
+                                    self.call("session/new", json!({"cwd":cwd,"mcpServers":[]}))
+                                        .await?
+                                        .map(|result| {
+                                            (
+                                                result["sessionId"]
+                                                    .as_str()
+                                                    .unwrap_or_default()
+                                                    .to_owned(),
+                                                result,
+                                                mode,
+                                                gemini_prefix.clone(),
+                                            )
+                                        })
+                                }
+                                Err(error) => Err(error),
+                            }
+                        } else {
+                            let mode = fallback_context.is_some().then_some("brief");
+                            self.call("session/new", json!({"cwd":cwd,"mcpServers":[]}))
+                                .await?
+                                .map(|result| {
+                                    (
+                                        result["sessionId"].as_str().unwrap_or_default().to_owned(),
+                                        result,
+                                        mode,
+                                        gemini_prefix.clone(),
+                                    )
+                                })
+                        }
+                    }
                 };
                 match opened {
                     Ok(opened) => return Ok(opened),
@@ -655,11 +716,18 @@ impl Acp {
                 }
             }
         };
-        let (session, opened) = tokio::time::timeout(Duration::from_secs(60), opening)
-            .await
-            .map_err(|_| io::Error::other("Gemini CLI did not start in time"))??;
+        let (session, opened, context_mode, pending_prefix) =
+            tokio::time::timeout(Duration::from_secs(60), opening)
+                .await
+                .map_err(|_| io::Error::other("Gemini CLI did not start in time"))??;
         if session.is_empty() {
             return Err(io::Error::other("Gemini CLI opened no session"));
+        }
+        self.start.fork_from = None;
+        self.start.fork_fallback_context = None;
+        self.pending_context_prefix = pending_prefix;
+        if let Some(mode) = context_mode {
+            (self.emit)(Event::ContextMode(mode.to_owned()));
         }
         self.modes = opened["modes"]["availableModes"]
             .as_array()
@@ -701,9 +769,12 @@ impl Acp {
         let cwd = self.start.cwd.clone();
         let opening = async {
             let initialized = self.grok_call("initialize", grok::initialize()).await?;
+            let supports_fork = initialized
+                .pointer("/agentCapabilities/sessionCapabilities/fork")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
             let mut params = json!({"cwd":cwd,"mcpServers":[],
                 "_meta":grok::session_meta(&self.grok_client, &self.start.mode)});
-            let (session, opened) = if let Some(session) = self.session.clone() {
+            let (session, opened, context_mode) = if let Some(session) = self.session.clone() {
                 if initialized["agentCapabilities"]["loadSession"] != true {
                     return Err(io::Error::other(
                         "This Grok Build CLI cannot reload the conversation",
@@ -711,9 +782,43 @@ impl Acp {
                 }
                 params["sessionId"] = json!(session);
                 let opened = self.grok_call("session/load", params).await?;
-                (session, opened)
+                (session, opened, None)
+            } else if let Some(parent) = self.start.fork_from.clone().filter(|_| supports_fork) {
+                let mut fork_params = params.clone();
+                fork_params["sessionId"] = json!(parent);
+                match self.grok_call("session/fork", fork_params).await {
+                    Ok(opened) => {
+                        let session = opened["sessionId"]
+                            .as_str()
+                            .filter(|id| !id.is_empty())
+                            .ok_or_else(|| io::Error::other("Grok Build opened no session"))?;
+                        (session.to_owned(), opened, Some("fork"))
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "grok: session/fork from {parent} failed ({error}); falling back to portable context"
+                        );
+                        let has_brief = self.start.fork_fallback_context.is_some();
+                        if let Some(rules) = super::join_instructions(
+                            self.start.append_system_prompt.as_deref(),
+                            self.start.fork_fallback_context.as_deref(),
+                        ) {
+                            params["_meta"]["rules"] = json!(rules);
+                        }
+                        let opened = self.grok_call("session/new", params).await?;
+                        let session = opened["sessionId"]
+                            .as_str()
+                            .filter(|id| !id.is_empty())
+                            .ok_or_else(|| io::Error::other("Grok Build opened no session"))?;
+                        (session.to_owned(), opened, has_brief.then_some("brief"))
+                    }
+                }
             } else {
-                if let Some(rules) = &self.start.append_system_prompt {
+                let has_brief = self.start.fork_fallback_context.is_some();
+                if let Some(rules) = super::join_instructions(
+                    self.start.append_system_prompt.as_deref(),
+                    self.start.fork_fallback_context.as_deref(),
+                ) {
                     params["_meta"]["rules"] = json!(rules);
                 }
                 let opened = self.grok_call("session/new", params).await?;
@@ -721,14 +826,19 @@ impl Acp {
                     .as_str()
                     .filter(|id| !id.is_empty())
                     .ok_or_else(|| io::Error::other("Grok Build opened no session"))?;
-                (session.to_owned(), opened)
+                (session.to_owned(), opened, has_brief.then_some("brief"))
             };
             self.grok_options = opened;
-            Ok::<_, io::Error>(session)
+            Ok::<_, io::Error>((session, context_mode))
         };
-        let session = tokio::time::timeout(Duration::from_secs(45), opening)
+        let (session, context_mode) = tokio::time::timeout(Duration::from_secs(45), opening)
             .await
             .map_err(|_| io::Error::other("Grok Build did not start in time"))??;
+        self.start.fork_from = None;
+        self.start.fork_fallback_context = None;
+        if let Some(mode) = context_mode {
+            (self.emit)(Event::ContextMode(mode.to_owned()));
+        }
         if self.start.session.as_deref() != Some(&session) {
             self.start.session = Some(session.clone());
             (self.emit)(Event::Session(session.clone()));
@@ -897,8 +1007,13 @@ impl Acp {
     }
 
     /// A turn of its own for `prompt`.
-    async fn prompt(&mut self, prompt: Value) -> io::Result<()> {
+    async fn prompt(&mut self, mut prompt: Value) -> io::Result<()> {
         self.open().await?;
+        if let Some(prefix) = self.pending_context_prefix.take()
+            && let Some(parts) = prompt.as_array_mut()
+        {
+            parts.insert(0, json!({"type": "text", "text": prefix}));
+        }
         if self.start.family == "grok" {
             tokio::time::timeout(Duration::from_secs(20), self.apply_grok_options())
                 .await
