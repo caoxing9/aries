@@ -1556,12 +1556,21 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
     // asked again next time; till then what it last said them all as
     // stands, else what it could say (Codex's own commands without its
     // skills), else none.
+    let before_models = (family == "antigravity").then(|| provider::antigravity::models(&settings));
     match provider::commands(family, &settings, &place.1).await {
         Ok((list, true)) if list.is_array() => {
             shared
                 .borrow_mut()
                 .commands
                 .insert(place, (Instant::now(), list.clone()));
+            if let Some(before) = before_models
+                && provider::antigravity::models(&settings) != before
+                && let Ok(config) = crate::config::read(&shared.borrow().home)
+            {
+                shared
+                    .borrow()
+                    .publish("providers_snapshot_update", provider::snapshot(&config));
+            }
             Ok(reply(&list))
         }
         Ok((list, false)) if list.is_array() => Ok(reply(&kept.unwrap_or(list))),
