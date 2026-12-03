@@ -1,5 +1,7 @@
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleDot,
   ExternalLink,
   FileText,
@@ -28,18 +30,22 @@ export interface PermissionSource {
 
 const BIG = 'h-[34px] px-3.5 text-[14px]'
 
-/** A card over the composer: its glyph and title, then what it asks. */
+/** A card over the composer: its glyph and title, then what it asks; with `onToggle`, the title folds it down to that one row. */
 function Card({
   icon,
   title,
   warning,
   source,
+  collapsed,
+  onToggle,
   children,
 }: {
   icon: React.ReactNode
   title: string
   warning?: boolean
   source?: PermissionSource
+  collapsed?: boolean
+  onToggle?: () => void
   children: React.ReactNode
 }) {
   return (
@@ -60,8 +66,22 @@ function Card({
       <div className="flex items-center gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
         {icon}
         <span className="flex-1 text-[14px] font-medium">{title}</span>
+        {onToggle && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-my-1 -mr-1.5 size-7 text-muted-foreground"
+            aria-label={collapsed ? t('Expand') : t('Collapse')}
+            aria-expanded={!collapsed}
+            title={collapsed ? t('Expand') : t('Collapse')}
+            data-testid="permission-card-toggle"
+            onClick={onToggle}
+          >
+            {collapsed ? <ChevronUp /> : <ChevronDown />}
+          </Button>
+        )}
       </div>
-      {children}
+      {!collapsed && children}
     </div>
   )
 }
@@ -171,6 +191,8 @@ function Questions({
     }),
   )
   const answered = questions.every((q, i) => q.required === false || chosen[i].length > 0 || other[i].trim())
+  // Folded away to read the conversation behind it; still waiting, and what's picked so far stays.
+  const [collapsed, setCollapsed] = useState(false)
 
   const pick = (q: number, label: string, multi: boolean) => {
     setChosen((c) =>
@@ -201,7 +223,13 @@ function Questions({
   }
 
   return (
-    <Card icon={<CircleDot className="text-primary" />} title={t(permission.title)} source={source}>
+    <Card
+      icon={<CircleDot className="text-primary" />}
+      title={t(permission.title)}
+      source={source}
+      collapsed={collapsed}
+      onToggle={() => setCollapsed((c) => !c)}
+    >
       <div className="scroll-thin flex max-h-[480px] flex-col gap-4 overflow-y-auto">
         {questions.map((q, qi) => (
           <div key={qi} className="flex flex-col gap-2">
