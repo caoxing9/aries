@@ -3,13 +3,13 @@
 // commands and keys, the dialogs its rows open, and the watch on
 // conversations that go on outside Aries.
 
-import { Globe, Layers } from 'lucide-react'
+import { FileText, Globe, Layers } from 'lucide-react'
 import { registerCommands, registerHeaderItem, registerPanel } from '@/lib/registry'
 import { openAgentId, useApp } from '@/store/app'
 import { togglePanel } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
-import { ArtifactsPanel, ArtifactsViewer, BrowserPanel, LinkDialog } from './Panels'
-import { ARTIFACTS_PANEL, BROWSER_PANEL, startFollowing } from './store'
+import { ArtifactsPanel, ArtifactsViewer, BrowserPanel, LinkDialog, PreviewPanel } from './Panels'
+import { ARTIFACTS_PANEL, BROWSER_PANEL, PREVIEW_PANEL, startFollowing } from './store'
 import './timeline.css'
 
 registerPanel({
@@ -19,6 +19,17 @@ registerPanel({
   placement: 'right',
   order: 5,
   component: ArtifactsPanel,
+})
+
+// A file a reply names, pressed: a tab only while there is one.
+registerPanel({
+  id: PREVIEW_PANEL,
+  label: 'Preview',
+  icon: <FileText className="size-4" />,
+  placement: 'right',
+  order: 10,
+  component: PreviewPanel,
+  ephemeral: true,
 })
 
 registerPanel({
