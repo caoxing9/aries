@@ -1,6 +1,6 @@
 // A tool call opened: what it was and what came of it.
 
-import { Stack, useLocalSearchParams } from 'expo-router'
+import { useLocalSearchParams } from 'expo-router'
 import { ScrollView, Text, View } from 'react-native'
 import { targetShown } from '@aries/core/fold'
 import { toolVerb } from '@aries/core/tools'
@@ -24,11 +24,11 @@ export default function ToolSheet() {
     <ScrollView
       className="flex-1 bg-background"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerClassName="gap-4 p-4"
+      contentContainerClassName="gap-4 px-4 pt-6 pb-4"
     >
-      <Stack.Screen options={{ title: toolVerb(item.detailType, item.name) }} />
       <View className="flex-row items-center gap-2">
         <ToolGlyph kind={item.detailType} name={item.name} size={16} />
+        <Text className="text-sm font-semibold text-foreground">{toolVerb(item.detailType, item.name)}</Text>
         <Text selectable className="flex-1 font-mono text-sm text-foreground">
           {item.summary.trim() ? targetShown(item.detailType, item.summary) : item.name}
         </Text>
