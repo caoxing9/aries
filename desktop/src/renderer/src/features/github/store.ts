@@ -89,6 +89,8 @@ interface InboxState {
   limits: Record<string, number>
   /** `repo#number` → its `updatedAt` when last seen: one updated since is new again. */
   seen: Record<string, string>
+  /** The right explorer's list shows only the pull requests the user opened. */
+  mine: boolean
   /** The pull request currently shown in the right explorer panel. */
   panelPr: OpenPrTarget | null
   /** Previous PRs viewed in the right explorer panel (for PR-to-PR back navigation). */
@@ -97,6 +99,7 @@ interface InboxState {
 
 const CACHE = 'aries.github-inbox'
 const SEEN = 'aries.github-seen'
+const MINE = 'aries.github-mine'
 const MAX_HISTORY = 20
 
 const read = <T>(key: string, fallback: T): T => {
@@ -122,6 +125,7 @@ export const useInbox = create<InboxState>(() => ({
   selected: null,
   limits: {},
   seen: read<Record<string, string>>(SEEN, {}),
+  mine: read<boolean>(MINE, false) === true,
   panelPr: null,
   panelHistory: [],
 }))
@@ -133,11 +137,12 @@ export const keyOf = (op: GithubOp): string =>
   op.op === 'inbox'
     ? `inbox:${op.state}`
     : op.op === 'repo'
-      ? repoKey(op.root, op.state)
+      ? repoKey(op.root, op.state, op.mine)
       : `${op.op === 'act' || op.op === 'comment' ? 'view' : op.op}:${op.repo}#${op.number}`
 
-/** A project folder's own pull requests, in one state (`open`, `merged`, `closed`, `all`). */
-export const repoKey = (root: string, state: string): string => `repo:${root}#${state}`
+/** A project folder's own pull requests, in one state (`open`, `merged`, `closed`, `all`); `mine`: the user's of them. */
+export const repoKey = (root: string, state: string, mine = false): string =>
+  `repo:${root}#${state}${mine ? ':mine' : ''}`
 export const viewKey = (repo: string, number: number): string => `view:${repo}#${number}`
 export const checksKey = (repo: string, number: number): string => `checks:${repo}#${number}`
 export const diffKey = (repo: string, number: number): string => `diff:${repo}#${number}`
@@ -459,8 +464,14 @@ export function dockPrToPanel(
 }
 
 /** Refreshes the pull requests of the GitHub repository project folder `root` pushes to. */
-export function refreshRepoPrs(root: string, state: string): void {
-  void fetchOp({ op: 'repo', root, state, limit: INBOX_PAGE }, { keepOnError: true })
+export function refreshRepoPrs(root: string, state: string, mine = false): void {
+  void fetchOp({ op: 'repo', root, state, limit: INBOX_PAGE, mine }, { keepOnError: true })
+}
+
+/** Whether the right Explorer lists only the user's own pull requests; kept for every folder and the next launch. */
+export function setMine(mine: boolean): void {
+  set({ mine })
+  write(MINE, mine)
 }
 
 /** Shows pull request `repo#number` in the right Explorer panel, picked from its list. */

@@ -3,7 +3,7 @@
 // beside the conversation) and the full-width PR pane (opened as a workspace
 // tab when promoted or on narrow windows).
 
-import { GitPullRequest, RotateCw } from 'lucide-react'
+import { GitPullRequest, RotateCw, User } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Spinner } from '@/components/blocks'
 import { t } from '@/i18n'
@@ -24,6 +24,7 @@ import {
   promotePrToTab,
   refreshRepoPrs,
   repoKey,
+  setMine,
   showPrInPanel,
   useInbox,
 } from './store'
@@ -82,14 +83,15 @@ function PrRow({ item, onOpen }: { item: InboxItem; onOpen: () => void }) {
 function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentId?: string }) {
   const root = workspace.directory
   const [state, setState] = useState<(typeof STATE_TABS)[number][0]>('open')
-  const key = repoKey(root, state)
+  const mine = useInbox((st) => st.mine)
+  const key = repoKey(root, state, mine)
   const answer = useInbox((st) => st.data[key])
   const loading = useInbox((st) => !!st.loading[key])
   const visible = useLayout((l) => l.explorerTab === PR_PANEL)
 
   useEffect(() => {
-    if (visible) refreshRepoPrs(root, state)
-  }, [root, state, visible])
+    if (visible) refreshRepoPrs(root, state, mine)
+  }, [root, state, mine, visible])
 
   const value = answer?.ok ? inboxOf(answer.value) : null
   const items = value?.items ?? []
@@ -104,7 +106,11 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
     )
   else if (!answer.ok) body = <p className="px-3 py-2 text-[13px] text-muted-foreground">{t(answer.error)}</p>
   else if (!items.length)
-    body = <p className="px-3 py-2 text-[13px] text-muted-foreground">{t('No pull requests here')}</p>
+    body = (
+      <p className="px-3 py-2 text-[13px] text-muted-foreground">
+        {t(mine ? 'No pull requests of yours here' : 'No pull requests here')}
+      </p>
+    )
   else
     body = (
       <div className="flex flex-col gap-0.5 p-1.5">
@@ -134,13 +140,13 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
           type="button"
           aria-label={t('Refresh')}
           title={t('Refresh')}
-          onClick={() => refreshRepoPrs(root, state)}
+          onClick={() => refreshRepoPrs(root, state, mine)}
           className="flex size-[26px] items-center justify-center rounded-md hover:bg-accent"
         >
           {loading ? <Spinner className="size-[13px]" /> : <RotateCw className="size-[13px] text-muted-foreground" />}
         </button>
       </div>
-      <div className="flex shrink-0 gap-1 px-2 pt-2">
+      <div className="flex shrink-0 flex-wrap gap-1 px-2 pt-2">
         {STATE_TABS.map(([id, label]) => (
           <button
             key={id}
@@ -154,6 +160,20 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
             {t(label)}
           </button>
         ))}
+        <button
+          type="button"
+          aria-pressed={mine}
+          title={t('Only pull requests you opened')}
+          onClick={() => setMine(!mine)}
+          className={cn(
+            'ml-auto flex h-6 items-center gap-1 rounded-md px-2 text-[12px] transition-colors hover:bg-accent',
+            mine ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground',
+          )}
+          data-testid="repo-prs-mine"
+        >
+          <User className="size-3" />
+          {t('Mine')}
+        </button>
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">{body}</div>
     </div>

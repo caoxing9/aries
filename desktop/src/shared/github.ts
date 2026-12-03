@@ -3,8 +3,8 @@
 
 export type GithubOp =
   | { op: 'inbox'; roots: string[]; state: string; limit: number }
-  /** The pull requests of the GitHub repository a project folder pushes to (`origin`). */
-  | { op: 'repo'; root: string; state: string; limit: number }
+  /** The pull requests of the GitHub repository a project folder pushes to (`origin`); `mine`: those the user opened. */
+  | { op: 'repo'; root: string; state: string; limit: number; mine?: boolean }
   | { op: 'view'; repo: string; number: number }
   | { op: 'diff'; repo: string; number: number }
   | { op: 'checks'; repo: string; number: number }
