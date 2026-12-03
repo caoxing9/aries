@@ -720,6 +720,7 @@ export async function createAgent(workspaceId: string, input: NewAgent): Promise
     const agent = agentOf(payload.agent)
     if (agent) {
       upsertAgent(agent)
+      seedFirstMessage(agent.id, input)
       openAgent(agent.id)
     }
     return true
@@ -727,6 +728,18 @@ export async function createAgent(workspaceId: string, input: NewAgent): Promise
     failed('Could not start the agent')(error)
     return false
   }
+}
+
+/**
+ * A new conversation opens with its first message already in it, as it was
+ * shown while the agent was being made: not empty, with a spinner, until
+ * the record comes (it keeps the row until the record has it).
+ */
+function seedFirstMessage(agentId: string, input: NewAgent): void {
+  if (get().timelines[agentId]?.items.length || !input.prompt.trim()) return
+  patchTimeline(agentId, () => ({
+    items: [{ kind: 'user', text: input.prompt, messageId: input.messageId, at: new Date().toISOString() }],
+  }))
 }
 
 export interface NewWorkspace extends NewAgent {
@@ -760,6 +773,7 @@ export async function createWorkspace(input: NewWorkspace): Promise<boolean> {
     const agent = agentOf(payload.agent)
     if (agent) {
       upsertAgent(agent)
+      seedFirstMessage(agent.id, input)
       openAgent(agent.id)
     } else if (workspace) {
       openWorkspace(workspace.id)

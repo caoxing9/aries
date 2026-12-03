@@ -30,8 +30,20 @@ export type Row =
   | { kind: 'time'; at: string; id: string }
   /** `grouped`: under an open group's line, indented. `turnEnd`: nothing of the agent's follows it in the turn. */
   | { kind: 'item'; index: number; grouped: boolean; turnEnd: boolean; turnTook?: number }
-  /** A done turn's elapsed header ("用时 12s >") when it has no single work/group row above its reply. */
-  | { kind: 'elapsed'; start: number; end: number; id: string; took: number; open: boolean; hasThought: boolean }
+  /**
+   * A turn's thinking, folded, where it began (as Lody's and T3 Code's): "工作中 12s" while the turn runs, the
+   * same line "用时 12s >" once it is done, so nothing comes in above the reply when it ends. `took` is 0 while live.
+   */
+  | {
+      kind: 'elapsed'
+      start: number
+      end: number
+      id: string
+      took: number
+      open: boolean
+      hasThought: boolean
+      live?: boolean
+    }
   | { kind: 'group'; group: Group }
   | { kind: 'work'; group: Group }
   | { kind: 'changes'; start: number; end: number; id: string }
@@ -142,36 +154,28 @@ function turn(
   if (display === 'quiet') {
     const before = rows.length
     quietRange(items, body, end, running, choice, rows)
-    if (!live && took !== undefined && rows.length > before) {
-      const added = rows.slice(before)
-      const groups = added.filter((r): r is Extract<Row, { kind: 'group' }> => r.kind === 'group')
-      if (groups.length === 1 && added[0].kind === 'group') {
-        added[0].group.took = took
-      } else if (groups.length === 0) {
-        const thoughts: number[] = []
-        for (let i = body; i < end; i++) {
-          const it = items[i]
-          if (it.kind === 'reasoning' && it.text.trim()) thoughts.push(i)
-        }
-        const id = elapsedId(items, start)
-        const open = thoughts.length > 0 && (choice[id] ?? false)
-        const extra: Row[] = [{ kind: 'elapsed', start: body, end, id, took, open, hasThought: thoughts.length > 0 }]
-        if (open) {
-          for (const index of thoughts) extra.push({ kind: 'item', index, grouped: true, turnEnd: false })
-        }
-        rows.splice(before, 0, ...extra)
-      } else {
-        let attached = false
-        for (let i = rows.length - 1; i >= before; i--) {
-          const r = rows[i]
-          if (r.kind === 'item' && r.turnEnd) {
-            r.turnTook = took
-            attached = true
-            break
-          }
-        }
-        if (!attached && groups.length > 0) groups[groups.length - 1].group.took = took
-      }
+    const added = rows.slice(before)
+    const groups = added.filter((r): r is Extract<Row, { kind: 'group' }> => r.kind === 'group')
+    const thoughts: number[] = []
+    for (let i = body; i < end; i++) {
+      const it = items[i]
+      if (it.kind === 'reasoning' && it.text.trim()) thoughts.push(i)
+    }
+    if (groups.length === 0 && thoughts.length > 0 && (live || took !== undefined)) {
+      // Thinking alone: its line from the moment it begins, where it begins, counting while the turn runs.
+      const id = elapsedId(items, start)
+      const open = choice[id] ?? false
+      const extra: Row[] = [
+        { kind: 'elapsed', start: body, end, id, took: took ?? 0, open, hasThought: true, ...(live ? { live } : {}) },
+      ]
+      if (open) for (const index of thoughts) extra.push({ kind: 'item', index, grouped: true, turnEnd: false })
+      let at = rows.findIndex((r, k) => k >= before && r.kind === 'item' && r.index > thoughts[0])
+      if (at < 0) at = rows.length
+      rows.splice(at, 0, ...extra)
+    } else if (!live && took !== undefined && added.length > 0) {
+      if (groups.length === 1 && added[0].kind === 'group') added[0].group.took = took
+      // Words alone, or steps between words: the time under the reply, with its actions (nothing comes in above it).
+      else if (!tookUnderReply(rows, before, took) && groups.length > 0) groups[groups.length - 1].group.took = took
     }
     if (!live) cards(items, body, end, rows)
     return
@@ -193,11 +197,10 @@ function turn(
     }
   }
   if (first < 0) {
-    if (!live && took !== undefined && body < end) {
-      const id = elapsedId(items, start)
-      rows.push({ kind: 'elapsed', start: body, end, id, took, open: false, hasThought: false })
-    }
+    // Words alone: the time under the reply, with its actions.
+    const before = rows.length
     foldRange(items, body, end, running, choice, rows)
+    if (!live && took !== undefined) tookUnderReply(rows, before, took)
     return
   }
   const firstItem = items[first]
@@ -235,6 +238,18 @@ function turn(
     }
   }
   if (!live) cards(items, body, end, rows)
+}
+
+/** Puts a done turn's time on its last words' row (shown under them, with their actions); false when it has none. */
+function tookUnderReply(rows: Row[], from: number, took: number): boolean {
+  for (let i = rows.length - 1; i >= from; i--) {
+    const r = rows[i]
+    if (r.kind === 'item' && r.turnEnd) {
+      r.turnTook = took
+      return true
+    }
+  }
+  return false
 }
 
 const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoning'

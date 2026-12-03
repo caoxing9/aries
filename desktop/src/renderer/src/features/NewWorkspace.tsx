@@ -49,7 +49,9 @@ import {
   showPage,
   useApp,
 } from '@/store/app'
-import { useLayout } from '@/store/layout'
+import { EXPLORER_FITS, useLayout } from '@/store/layout'
+import { useWindowWidth } from './WorkspaceView'
+import { Timeline } from './timeline/Timeline'
 import { Composer, ComposerHint } from './agent/Composer'
 import { DraftPickers, initialChoice } from './agent/pickers'
 import { AdditionalDirsChip } from './agent/WhereChip'
@@ -118,6 +120,8 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Sent and on its way: the conversation shows at once, its message in it, while the workspace is made.
+  const [sending, setSending] = useState<{ text: string; messageId: string } | null>(null)
 
   useEffect(() => {
     if (projectId) setProject(projectId)
@@ -166,6 +170,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     if (!first) return false
     setBusy(true)
     setError(null)
+    setSending({ text: first.prompt, messageId: first.messageId })
     let target = chosen
     if (!target) {
       try {
@@ -175,6 +180,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       }
       if (!target) {
         setBusy(false)
+        setSending(null)
         return false
       }
       const made = target
@@ -193,6 +199,14 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     if (ok) {
       setDraft('new', '')
       clearAttachments('new')
+      // What was typed meanwhile goes on in the conversation's own box.
+      const typed = useApp.getState().drafts[STARTING_KEY]
+      const view = useApp.getState().view
+      if (typed?.trim() && view.kind === 'workspace' && view.agentId) setDraft(view.agentId, typed)
+      setDraft(STARTING_KEY, '')
+    } else {
+      // Not made: the page as it was, the message still in the box.
+      setSending(null)
     }
     return ok
   }
@@ -282,6 +296,19 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     </div>
   )
 
+  const pickers = <DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />
+
+  // The model and mode as they were chosen, under the box of the conversation being made (not to be changed now).
+  if (sending) {
+    return (
+      <Starting
+        text={sending.text}
+        messageId={sending.messageId}
+        controls={<div className="pointer-events-none flex items-center">{pickers}</div>}
+      />
+    )
+  }
+
   return (
     <div className="flex h-full flex-col" data-testid="new-workspace">
       <div className="drag flex h-10 shrink-0 items-center pr-4 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
@@ -338,7 +365,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
           busy={busy || !choice.provider}
           autoFocus
           left={where}
-          controls={<DraftPickers value={choice} onChange={setChoice} cwd={chosen?.rootPath} />}
+          controls={pickers}
         />
         <ChipPreview />
         <McpDialog />
@@ -349,6 +376,58 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
 }
 
 const WORKTREE_KEY = 'aries.newWorkspace.worktree'
+
+/** The draft of the box shown while a new conversation is being made. */
+const STARTING_KEY = 'new:starting'
+
+/**
+ * A new conversation while its workspace is made (a worktree takes some
+ * seconds): laid out as the conversation it becomes, the message sent in
+ * it and the box at the foot, so sending goes straight to it.
+ */
+function Starting({ text, messageId, controls }: { text: string; messageId: string; controls: ReactNode }) {
+  const timeline = useMemo(
+    () => ({
+      items: [{ kind: 'user' as const, text, messageId, at: new Date().toISOString() }],
+      hasOlder: false,
+      loading: false,
+      loadingOlder: false,
+    }),
+    [text, messageId],
+  )
+  // The explorer beside it, as the workspace will have it, so the conversation does not move when it comes.
+  const explorer = useLayout((l) => (l.explorerOpen ? l.rightWidth : 0))
+  const fits = useWindowWidth() >= EXPLORER_FITS
+  const title = text
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l)
+  return (
+    <div className="flex h-full min-w-0" data-testid="new-workspace-starting">
+      <div className="flex h-full min-w-0 flex-1 flex-col">
+        <header className="drag flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
+          <span className="min-w-0 truncate text-[14px] font-medium">{title ?? t('New conversation')}</span>
+        </header>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <Timeline agentId={STARTING_KEY} timeline={timeline} running={false} />
+          <div className="rail-gutter-6 relative mx-auto w-full max-w-(--content-width) pb-4">
+            <Composer
+              ctx={{ key: STARTING_KEY }}
+              placeholder={t('Message the agent…')}
+              onSubmit={() => false}
+              busy
+              autoFocus
+              controls={controls}
+            />
+          </div>
+        </div>
+      </div>
+      {fits && explorer > 0 && (
+        <div className="drag h-full shrink-0 border-l border-border/80 bg-background" style={{ width: explorer }} />
+      )}
+    </div>
+  )
+}
 
 /**
  * The repository's main branch, the one a new worktree starts from unless
