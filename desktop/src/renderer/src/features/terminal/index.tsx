@@ -8,7 +8,7 @@ import { type ComponentType, lazy, Suspense } from 'react'
 import type { Workspace } from '@aries/core/model'
 import { registerCommands, registerPanel } from '@/lib/registry'
 import { useApp } from '@/store/app'
-import { closeExplorerTab, EXPLORER_FITS, openPanel, togglePanel, useLayout } from '@/store/layout'
+import { closeExplorerTab, EXPLORER_FITS, openPanel, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 import { closeArtifacts, useTimelineUi } from '../timeline/store'
 import { closePane, usePanes } from '../tabs/store'
 import { closeFile, FILES_PANEL, fileKey, isDirty, saveShownFile, shownFile, useFiles } from './files'
@@ -102,7 +102,7 @@ registerCommands([
   },
 ])
 
-/** ⌘W: the artifact shown large, the terminal the keyboard is in, else the file or diff shown, else the explorer's tab. False when there is none: the window closes. */
+/** ⌘W: the artifact shown large, the terminal the keyboard is in, else the file or diff shown, else the explorer's tab, else the empty explorer itself. False when there is none: the window closes. */
 function closeShown(): boolean {
   const workspace = openWorkspace()
   if (!workspace) return false
@@ -129,11 +129,12 @@ function closeShown(): boolean {
   return true
 }
 
-/** The explorer's tab shown, when the explorer is on screen. */
+/** The explorer's tab shown, when the explorer is on screen; with no tab (its launcher), the explorer is put away. */
 function closeExplorerShown(): boolean {
   const { explorerOpen, explorerTab } = useLayout.getState()
-  if (!explorerOpen || !explorerTab || window.innerWidth < EXPLORER_FITS) return false
-  closeExplorerTab(explorerTab)
+  if (!explorerOpen || window.innerWidth < EXPLORER_FITS) return false
+  if (explorerTab) closeExplorerTab(explorerTab)
+  else toggleExplorer()
   return true
 }
 
