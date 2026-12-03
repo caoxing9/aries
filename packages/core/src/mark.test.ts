@@ -1,5 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { castAt, ease, HALO, INNER_R, OUTER_R, RUNES_R, STAR, STAR_LENGTH, WIDTHS, weightAt } from './mark'
+import { APP_ICONS } from './appIcons'
+import {
+  castAt,
+  DRIP,
+  DRIPS,
+  DROP_FALL,
+  dripAt,
+  dripTop,
+  dropR,
+  ease,
+  HALO,
+  HOP_TOP,
+  hopAt,
+  INNER_R,
+  JELLY_FIT,
+  JELLY_FOOT,
+  MARK_LOOKS,
+  MARK_VIEW,
+  OUTER_R,
+  RUNES_R,
+  STAR,
+  STAR_LENGTH,
+  WIDTHS,
+  weightAt,
+} from './mark'
 
 describe('the mark', () => {
   it('eases as cubic-bezier(.65, 0, .35, 1)', () => {
@@ -33,5 +57,40 @@ describe('the mark', () => {
     for (const w of [1, 2.4]) expect(OUTER_R + (WIDTHS.outer * w + HALO.extra) / 2).toBeLessThanOrEqual(512)
     expect(STAR.startsWith(`M512.0,${(512 - INNER_R).toFixed(1)}`)).toBe(true)
     expect(STAR_LENGTH).toBeGreaterThan(5500)
+  })
+})
+
+describe("each icon's mark", () => {
+  it('has a look for every icon, the slime ones as goo and Inky as the pet', () => {
+    for (const icon of APP_ICONS) expect(MARK_LOOKS[icon.id]).toBeDefined()
+    expect(MARK_LOOKS.ember.light).toBeNull()
+    expect(MARK_LOOKS.slime.motif).toBe('goo')
+    expect(MARK_LOOKS.jelly.motif).toBe('goo')
+    expect(MARK_LOOKS.inky.motif).toBe('jelly')
+    expect(MARK_LOOKS.synthwave.motif).toBe('circle')
+  })
+
+  it('drips: stretches, lets a drop go, springs back, the drop gone by its end', () => {
+    expect(dripAt(0)).toEqual({ stretch: DRIP.rest, drop: 0, fall: 0, opacity: 1 })
+    expect(dripAt(DRIP.letGo - 1e-9).stretch).toBeCloseTo(1, 5)
+    expect(dripAt(DRIP.back).stretch).toBeCloseTo(DRIP.rest, 5)
+    expect(dripAt(DRIP.gone).opacity).toBeCloseTo(0, 5)
+    expect(dripAt(1)).toMatchObject({ stretch: DRIP.rest, opacity: 0 })
+  })
+
+  it('keeps what drips inside the square', () => {
+    for (const d of DRIPS) {
+      const [, top] = dripTop(d)
+      expect(top + d.length + 10 + dropR(d) * 2 + DROP_FALL).toBeLessThan(MARK_VIEW)
+    }
+  })
+
+  it('hops: crouched at both ends, up at the top, the jelly inside the square', () => {
+    expect(hopAt(0)).toEqual(hopAt(1))
+    expect(hopAt(0.45).rise).toBe(HOP_TOP)
+    expect(hopAt(0.8)).toMatchObject({ rise: 0, y: 0.88 })
+    expect(JELLY_FOOT).toBeLessThan(MARK_VIEW)
+    const top = JELLY_FIT.cy + 40 + (290 - 540) * JELLY_FIT.scale
+    expect(top - HOP_TOP).toBeGreaterThan(0)
   })
 })

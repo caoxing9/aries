@@ -1,7 +1,9 @@
 // The Home Screen icon: the app's own or one of its alternates (the magic
 // circle in other colours, slime, the pet; `app.config.ts`'s expo-alternate-app-icons). The
-// system keeps the choice, so there is nothing of ours to store.
+// system keeps the choice, so there is nothing of ours to save; `useAppIcon`
+// holds it while the app runs, so the mark that waits (WorkingMark) is the icon's.
 
+import { create } from 'zustand'
 import { getAppIconName, setAlternateAppIcon, supportsAlternateIcons } from 'expo-alternate-app-icons'
 import { type AppIconId, appIconOfNative, nativeIconName } from '@aries/core/appIcons'
 
@@ -27,7 +29,12 @@ export function currentAppIcon(): AppIconId {
   }
 }
 
+/** The icon in use, as the app last set it. */
+export const useAppIcon = create<{ id: AppIconId }>(() => ({ id: currentAppIcon() }))
+
 /** Changes the icon; iOS says so in an alert of its own. */
 export async function changeAppIcon(id: AppIconId): Promise<AppIconId> {
-  return appIconOfNative(await setAlternateAppIcon(nativeIconName(id)))
+  const now = appIconOfNative(await setAlternateAppIcon(nativeIconName(id)))
+  useAppIcon.setState({ id: now })
+  return now
 }

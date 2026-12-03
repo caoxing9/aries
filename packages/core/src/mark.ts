@@ -8,6 +8,8 @@
 // stays a drawing at 16px. The Mac app draws it in SVG with CSS, the phone
 // in react-native-svg with Reanimated, from these paths and timings.
 
+import { type AppIconId, DEFAULT_APP_ICON } from './appIcons'
+
 /** The drawing's square side (viewBox 0 0 1024 1024). */
 export const MARK_VIEW = 1024
 const C = MARK_VIEW / 2
@@ -113,4 +115,211 @@ export function castAt(p: number): { drawn: number; opacity: number } {
   const drawn = p < CAST.drawn ? ease(p / CAST.drawn) : 1
   const opacity = p <= CAST.held ? 1 : 1 - ease((p - CAST.held) / (1 - CAST.held))
   return { drawn, opacity }
+}
+
+// ---- Each app icon its own mark ----
+// Whoever picks an icon (Settings › App icon) sees its mark wait for them too:
+// the circle in that icon's colours, as goo dripping for the slime ones, the
+// pet hopping for Inky. The icon's colours are gen_icon.py's THEMES.
+
+/** What the mark is drawn as: the circle, the circle as goo (dripping), or the pet as jelly (hopping). */
+export type MarkMotif = 'circle' | 'goo' | 'jelly'
+
+/** Its lines' gradient (top left to bottom right) and the runes' ink. */
+export interface MarkPalette {
+  lines: readonly [string, string, string]
+  runes: string
+}
+
+export interface MarkLook {
+  motif: MarkMotif
+  /** On a light ground; `null` the accent (the app's own icon, as it always was). */
+  light: MarkPalette | null
+  /** On a dark ground: the icon's own neon. */
+  dark: MarkPalette
+  /** The icon's backdrop (its radial gradient: centre, middle, edge), for the mark drawn as the icon. */
+  tile: readonly [string, string, string]
+}
+
+const EMBER: MarkPalette = { lines: NEON, runes: NEON_RUNES }
+const EMBER_TILE = ['#1d1514', '#0d0a0a', '#050404'] as const
+
+/** Each icon's mark. On a light ground the neon's palest stop would vanish, so it is the deeper ones there. */
+export const MARK_LOOKS: Record<AppIconId, MarkLook> = {
+  ember: { motif: 'circle', light: null, dark: EMBER, tile: EMBER_TILE },
+  synthwave: {
+    motif: 'circle',
+    light: { lines: ['#ff3fb4', '#c04fe0', '#14a9d6'], runes: '#7c4ee0' },
+    dark: { lines: ['#ff4fc8', '#ff6fae', '#38e1ff'], runes: '#9ff0ff' },
+    tile: ['#121838', '#090c1f', '#04050d'],
+  },
+  slime: {
+    motif: 'goo',
+    light: { lines: ['#8ad83c', '#3cb44a', '#1f8a43'], runes: '#3cb44a' },
+    dark: { lines: ['#eaffb0', '#8cf04a', '#2fbf5a'], runes: '#d8ff9e' },
+    tile: ['#123a2a', '#0a1f17', '#04100b'],
+  },
+  jelly: {
+    motif: 'goo',
+    light: { lines: ['#ff6fc8', '#d46be6', '#9a55f5'], runes: '#d46be6' },
+    dark: { lines: ['#ffd6f4', '#ff7ad0', '#a05cff'], runes: '#ffc6ee' },
+    tile: ['#2c1240', '#170a24', '#0a0412'],
+  },
+  // The pet is drawn in its own colours (dark glass) on either ground; its sparks in the runes' ink.
+  inky: { motif: 'jelly', light: { lines: NEON, runes: '#e06a40' }, dark: EMBER, tile: EMBER_TILE },
+  ivory: {
+    motif: 'circle',
+    light: { lines: ['#5a3a2c', '#3a2620', '#1c1310'], runes: '#5e4a40' },
+    // On a dark ground the ivory itself, the ink on the icon turned light.
+    dark: { lines: ['#fffdf8', '#f4efe6', '#d9cdbb'], runes: '#e6ddcf' },
+    tile: ['#fffdf8', '#f4efe6', '#e6ddcf'],
+  },
+}
+
+export const markLook = (icon: AppIconId): MarkLook => MARK_LOOKS[icon] ?? MARK_LOOKS[DEFAULT_APP_ICON]
+
+/** Whether the icon's backdrop is dark (its mark drawn on it in its dark palette). */
+export const tileIsDark = (icon: AppIconId) => icon !== 'ivory'
+
+/** A smoothstep, for the goo and the hop (a worklet). */
+function smooth(x: number): number {
+  'worklet'
+  const t = Math.min(1, Math.max(0, x))
+  return t * t * (3 - 2 * t)
+}
+
+// The goo: the circle drawn smaller and higher than the mark's, its lines fat,
+// so what drips from it stays in the square.
+
+/** The goo's centre (x is the square's). */
+export const GOO_CY = 430
+export const GOO_OUTER_R = 330
+export const GOO_INNER_R = 160
+const GOO_STAR_R = 280
+const gooAt = (r: number, deg: number): [number, number] => {
+  const a = (deg * Math.PI) / 180
+  return [C + r * Math.cos(a), GOO_CY + r * Math.sin(a)]
+}
+const GOO_POINTS = Array.from({ length: 8 }, (_, i) => gooAt(GOO_STAR_R, -90 + i * 45))
+export const GOO_STAR = 'M' + Array.from({ length: 9 }, (_, i) => at(GOO_POINTS[(i * 3) % 8])).join(' L')
+export const GOO_STAR_LENGTH = Math.ceil(8 * 2 * GOO_STAR_R * Math.sin((67.5 * Math.PI) / 180))
+/** A circle around the goo's centre, as a path. */
+export const gooCircle = (r: number) => `M${C - r},${GOO_CY} a${r},${r} 0 1,1 ${2 * r},0 a${r},${r} 0 1,1 ${-2 * r},0`
+export const GOO_WIDTHS = { outer: 52, inner: 24, star: 24 } as const
+/** The goo's gloss: light on its top left, as the icon's. */
+export const GOO_GLOSS = (() => {
+  const [x0, y0] = gooAt(GOO_OUTER_R - 4, 192)
+  const [x1, y1] = gooAt(GOO_OUTER_R - 4, 248)
+  return `M${x0.toFixed(1)},${y0.toFixed(1)} A${GOO_OUTER_R - 4},${GOO_OUTER_R - 4} 0 0,1 ${x1.toFixed(1)},${y1.toFixed(1)}`
+})()
+
+export interface Drip {
+  /** Where on the outer ring it hangs from (degrees, 90 straight down). */
+  angle: number
+  /** Its tongue's length, stretched full. */
+  length: number
+  /** Its tongue's half width where it leaves the ring. */
+  width: number
+  /** Where in the cycle it starts (0..1), so the three do not drip together. */
+  phase: number
+}
+/** Three drips on the underside, as the icon's. */
+export const DRIPS: Drip[] = [
+  { angle: 66, length: 105, width: 30, phase: 0.55 },
+  { angle: 96, length: 145, width: 36, phase: 0 },
+  { angle: 124, length: 90, width: 28, phase: 0.3 },
+]
+/** How far a drop falls (view units) before it is gone. */
+export const DROP_FALL = 70
+/** Where a drip leaves the ring: its top (the tongue is scaled from there). */
+export const dripTop = (d: Drip): [number, number] => {
+  const [x, y] = gooAt(GOO_OUTER_R, d.angle)
+  return [x, y - 10]
+}
+/** The tongue at `stretch` (0..1 of its length), as a path, from its top. */
+export function dripPath(d: Drip, stretch: number): string {
+  'worklet'
+  const a = (d.angle * Math.PI) / 180
+  const x = C + GOO_OUTER_R * Math.cos(a)
+  const top = GOO_CY + GOO_OUTER_R * Math.sin(a) - 10
+  const h = (d.length + 10) * stretch
+  const w = d.width
+  return `M${(x - w).toFixed(1)},${top.toFixed(1)} Q${(x - w * 0.7).toFixed(1)},${(top + h * 0.6).toFixed(1)} ${x.toFixed(1)},${(top + h).toFixed(1)} Q${(x + w * 0.7).toFixed(1)},${(top + h * 0.6).toFixed(1)} ${(x + w).toFixed(1)},${top.toFixed(1)} Z`
+}
+/** The drop's radius, full grown. */
+export const dropR = (d: Drip) => d.width * 0.6
+
+/** How long a drip takes (ms): it stretches, lets a drop go, springs back. The goo wobbles meanwhile. */
+export const GOO_TIMING = { drip: 2600, wobble: 1800 } as const
+/** The drip's cycle as fractions: stretched by `LET_GO` (the drop formed under it), back by `BACK`. */
+export const DRIP = { rest: 0.35, letGo: 0.6, back: 0.75, gone: 0.92 } as const
+
+/**
+ * A drip at `p` (0..1 of its cycle): the tongue's stretch, the drop's scale,
+ * how far it has fallen (0..1 of `DROP_FALL`) and how much it shows.
+ */
+export function dripAt(p: number): { stretch: number; drop: number; fall: number; opacity: number } {
+  'worklet'
+  if (p < DRIP.letGo) {
+    const k = ease(p / DRIP.letGo)
+    return { stretch: DRIP.rest + (1 - DRIP.rest) * k, drop: k, fall: 0, opacity: 1 }
+  }
+  const after = (p - DRIP.letGo) / (DRIP.gone - DRIP.letGo)
+  const back = Math.min(1, (p - DRIP.letGo) / (DRIP.back - DRIP.letGo))
+  const stretch = 1 - (1 - DRIP.rest) * (1 - (1 - back) * (1 - back))
+  const f = Math.min(1, after)
+  return { stretch, drop: 1 - 0.2 * f, fall: f * f, opacity: 1 - f }
+}
+
+/** The goo's wobble at `p` (0..1): its scale across and up, the one growing as the other shrinks. */
+export function wobbleAt(p: number): { x: number; y: number } {
+  'worklet'
+  const s = Math.sin(p * 2 * Math.PI) * 0.025
+  return { x: 1 + s, y: 1 - s }
+}
+
+// The jelly: the pet (gen_icon.py's jelly_art), hopping in place.
+
+/** Its body: round shoulders, a belly sagging onto a flat footprint (gen_icon.py's JELLY). */
+export const JELLY =
+  'M512,290 C682,290 802,410 814,570 C824,700 762,782 662,790 L362,790 C262,782 200,700 210,570 C222,410 342,290 512,290 Z'
+/** Its eyes, smiling shut, and its mouth. */
+export const JELLY_FACE = 'M392,590 Q425,550 458,590 M566,590 Q599,550 632,590 M486,640 Q512,664 538,640'
+/** The window's light on its shoulder. */
+export const JELLY_SPEC = 'M297,520 C297,410 362,335 452,318'
+export const JELLY_SPARKS =
+  'M790,300 l8,22 22,8 -22,8 -8,22 -8,-22 -22,-8 22,-8z M230,380 l5,14 14,5 -14,5 -5,14 -5,-14 -14,-5 14,-5z'
+/** The icon's drawing as the mark draws it: grown about its middle, set down so it can hop. */
+export const JELLY_FIT = { scale: 1.18, cx: 512, cy: 560 } as const
+export const JELLY_TRANSFORM = `translate(${JELLY_FIT.cx} ${JELLY_FIT.cy + 40}) scale(${JELLY_FIT.scale}) translate(-512 -540)`
+/** Where its footprint is, in the square (it squashes onto it). */
+export const JELLY_FOOT = JELLY_FIT.cy + 40 + (790 - 540) * JELLY_FIT.scale
+
+/** How long a hop takes (ms); the sparks twinkle meanwhile. */
+export const JELLY_TIMING = { hop: 1500, twinkle: 1200 } as const
+/** The hop's keys: [at, rise (view units up), scale across, scale up]. Crouch, off, the top, down, landed, settle. */
+export const HOP: readonly (readonly [number, number, number, number])[] = [
+  [0, 0, 1.08, 0.9],
+  [0.18, 40, 0.94, 1.08],
+  [0.45, 120, 1, 1],
+  [0.7, 40, 0.95, 1.06],
+  [0.8, 0, 1.1, 0.88],
+  [0.9, 0, 0.98, 1.03],
+  [1, 0, 1.08, 0.9],
+]
+/** The highest it goes. */
+export const HOP_TOP = 120
+
+/** The hop at `p` (0..1): how high, and its squash. Each stretch between keys eased. */
+export function hopAt(p: number): { rise: number; x: number; y: number } {
+  'worklet'
+  for (let i = 1; i < HOP.length; i++) {
+    const b = HOP[i]
+    if (p <= b[0]) {
+      const a = HOP[i - 1]
+      const k = smooth((p - a[0]) / (b[0] - a[0]))
+      return { rise: a[1] + (b[1] - a[1]) * k, x: a[2] + (b[2] - a[2]) * k, y: a[3] + (b[3] - a[3]) * k }
+    }
+  }
+  return { rise: 0, x: HOP[0][2], y: HOP[0][3] }
 }
