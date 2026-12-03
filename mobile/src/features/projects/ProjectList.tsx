@@ -22,6 +22,7 @@ import {
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
 import { useLink } from '@/lib/link'
+import type { usePullToSearch } from '@/lib/pullToSearch'
 import { useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { loadFolded, projectGroups, toggleFolded, useFolded } from './store'
@@ -55,6 +56,8 @@ interface Section {
   data: Item[]
 }
 
+const openConversation = (agentId: string) => router.push({ pathname: '/chat/[agentId]', params: { agentId } })
+
 export function ProjectList({
   query,
   header,
@@ -63,6 +66,8 @@ export function ProjectList({
   bottomInset = 128,
   underBar = false,
   conversations = false,
+  onConversation = openConversation,
+  scroll,
 }: {
   query: string
   header?: React.ReactElement
@@ -74,6 +79,10 @@ export function ProjectList({
   underBar?: boolean
   /** Each workspace's conversations as rows of their own (the Projects tab), not one row per workspace. */
   conversations?: boolean
+  /** A conversation's row pressed: opened over the list unless the caller goes there another way. */
+  onConversation?: (agentId: string) => void
+  /** The screen's pull-to-search (`usePullToSearch`), when the list has one. */
+  scroll?: ReturnType<typeof usePullToSearch>
 }) {
   useZh()
   const projects = useApp((s) => s.projects)
@@ -140,6 +149,7 @@ export function ProjectList({
       keyExtractor={itemKey}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
+      {...scroll}
       stickySectionHeadersEnabled={false}
       contentInsetAdjustmentBehavior={underBar ? 'automatic' : 'never'}
       contentContainerStyle={{ paddingBottom: bottomInset }}
@@ -152,7 +162,15 @@ export function ProjectList({
         if (item.kind === 'start')
           return <StartRow project={item.project} first={first} last={last} onPress={() => onProject(item.project)} />
         if (item.kind === 'conversation')
-          return <ConversationRow agent={item.agent} workspace={item.workspace} first={first} last={last} />
+          return (
+            <ConversationRow
+              agent={item.agent}
+              workspace={item.workspace}
+              first={first}
+              last={last}
+              onPress={() => onConversation(item.agent.id)}
+            />
+          )
         const w = item.workspace
         return (
           <WorkspaceRow
@@ -278,18 +296,17 @@ function ConversationRow({
   workspace: w,
   first,
   last,
+  onPress,
 }: {
   agent: Agent
   workspace?: Workspace
   first: boolean
   last: boolean
+  onPress: () => void
 }) {
   const status = rowStatus(agent)
   return (
-    <Pressable
-      onPress={() => router.push({ pathname: '/chat/[agentId]', params: { agentId: agent.id } })}
-      className={`${cardRow(first, last)} pl-4 active:bg-accent`}
-    >
+    <Pressable onPress={onPress} className={`${cardRow(first, last)} pl-4 active:bg-accent`}>
       <View className={`min-h-[56px] flex-row items-center gap-3 py-2.5 pr-4 ${last ? '' : 'border-b border-border'}`}>
         <View className="flex-1 gap-0.5">
           <Text className="text-base text-foreground" numberOfLines={2}>

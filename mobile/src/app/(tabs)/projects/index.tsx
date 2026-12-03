@@ -10,12 +10,14 @@ import { HostChip } from '@/components/HostChip'
 import { hostFirst } from '@/components/TabStack'
 import { Icon } from '@/components/Icon'
 import { t, useZh } from '@/lib/i18n'
+import { usePullToSearch } from '@/lib/pullToSearch'
 import { ProjectList } from '@/features/projects/ProjectList'
 import { newInProject, openWorkspace } from '@/features/projects/store'
 
 export default function Projects() {
   useZh()
   const [query, setQuery] = useState('')
+  const pull = usePullToSearch('projects')
   return (
     // The list the screen's first view (no view around it): UIKit follows its scrolling and keeps the search
     // out of sight until it is pulled down. The stack draws the grouped backdrop.
@@ -34,19 +36,22 @@ export default function Projects() {
               },
             ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
-          headerSearchBarOptions: {
-            placeholder: t('Search projects'),
-            placement: 'stacked',
-            hideWhenScrolling: true,
-            onChangeText: (e) => setQuery(e.nativeEvent.text),
-            onCancelButtonPress: () => setQuery(''),
-          },
+          // iOS: none taking room under the title; a pull on the list opens the search over it. Android: in the bar.
+          headerSearchBarOptions:
+            Platform.OS === 'ios'
+              ? undefined
+              : {
+                  placeholder: t('Search projects'),
+                  onChangeText: (e) => setQuery(e.nativeEvent.text),
+                  onCancelButtonPress: () => setQuery(''),
+                },
         }}
       />
       <ProjectList
         query={query}
         underBar
         conversations
+        scroll={pull}
         onWorkspace={(w) => openWorkspace(w.id)}
         onProject={(p) => newInProject(p.id)}
       />

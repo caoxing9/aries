@@ -15,6 +15,7 @@ import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { session, useApp } from '@/lib/app'
 import { useLink } from '@/lib/link'
+import { usePullToSearch } from '@/lib/pullToSearch'
 import { SwipeRow } from '@/components/SwipeRow'
 import { archiveWithUndo } from '@/features/chat/store'
 import { t, useZh } from '@/lib/i18n'
@@ -32,6 +33,7 @@ export default function Chats() {
   const link = useLink()
   const loaded = useApp((s) => s.loaded)
   const [query, setQuery] = useState('')
+  const pull = usePullToSearch('chats')
   const sections = useMemo(() => {
     const all = Object.values(agents)
     const hidden = hiddenRuns(all)
@@ -56,8 +58,8 @@ export default function Chats() {
   }, [agents, workspaces, query])
 
   return (
-    // The list itself the screen's first view, no view around it: UIKit then follows its scrolling, and the
-    // search under the title is out of sight until the list is pulled down.
+    // The list itself the screen's first view, no view around it: UIKit then follows its scrolling, and a pull
+    // past its top opens the search.
     <>
       <Stack.Screen
         options={{
@@ -73,14 +75,15 @@ export default function Chats() {
               },
             ]),
           headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
-          // Under the title, out of sight until the list is pulled down (Messages'): no button in the bar.
-          headerSearchBarOptions: {
-            placeholder: t('Search'),
-            placement: 'stacked',
-            hideWhenScrolling: true,
-            onChangeText: (e) => setQuery(e.nativeEvent.text),
-            onCancelButtonPress: () => setQuery(''),
-          },
+          // iOS: none taking room under the title; a pull on the list opens the search over it. Android: in the bar.
+          headerSearchBarOptions:
+            Platform.OS === 'ios'
+              ? undefined
+              : {
+                  placeholder: t('Search'),
+                  onChangeText: (e) => setQuery(e.nativeEvent.text),
+                  onCancelButtonPress: () => setQuery(''),
+                },
         }}
       />
       <SectionList
@@ -89,6 +92,7 @@ export default function Chats() {
         sections={sections}
         keyExtractor={(a) => a.id}
         keyboardDismissMode="on-drag"
+        {...pull}
         stickySectionHeadersEnabled={false}
         contentContainerClassName="pb-8"
         renderSectionHeader={({ section }) =>
