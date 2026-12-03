@@ -84,9 +84,29 @@ const decode = (s: string): string => {
   }
 }
 
-/** The file a reply's link points to, when it is a path (`#L12` read as `:12`); a `file://` URL is not. */
-export function fileOfLink(url: string): string | null {
-  let path = decode(url.trim())
+/** `a/./b/../c` as `a/c`. */
+function normalize(path: string): string {
+  const out: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '.') continue
+    if (part === '..' && out.length > 1) out.pop()
+    else if (part !== '..') out.push(part)
+  }
+  return out.join('/')
+}
+
+/**
+ * The file a reply's link points to (`#L12` read as `:12`): a path, a
+ * `file://` URL, or, given the folder the agent works in, a relative one
+ * (`report.html`, `./out/a.png`). Null for a web page, an anchor, another scheme.
+ */
+export function fileOfLink(url: string, base?: string): string | null {
+  let path = url.trim()
+  const file = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(path)
+  if (file) path = file[1]
+  else if (base && path && !/^[a-z][a-z0-9+.-]*:|^[#?/~]/i.test(path))
+    path = normalize(`${base.replace(/\/+$/, '')}/${path}`)
+  path = decode(path)
   const at = path.lastIndexOf('#L')
   if (at >= 0) {
     const n = /^\d+/.exec(path.slice(at + 2))?.[0]

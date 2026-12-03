@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  FileText,
   FolderOpen,
   Globe,
   Info,
@@ -516,7 +517,10 @@ export function ArtifactsPanel() {
                 <button
                   type="button"
                   aria-label={a.name}
-                  onClick={() => pickArtifact(a.path)}
+                  onClick={() => {
+                    pickArtifact(a.path)
+                    viewArtifacts(list, a.path)
+                  }}
                   className={cn(
                     'flex items-center gap-2 rounded-lg px-1 py-[5px] text-left hover:bg-(--hl)',
                     card?.path === a.path && picked && 'bg-(--hl)',
@@ -547,14 +551,19 @@ export function ArtifactsPanel() {
 }
 
 /** An artifact as it is: a picture, a page (scripts off), a PDF, a video; anything else its kind and its app. */
-function Shown({ artifact }: { artifact: Artifact }) {
+function Shown({ artifact, scripts = false }: { artifact: Artifact; scripts?: boolean }) {
   const ext = extOf(artifact.name || artifact.path) || artifact.extension.replace(/^\./, '').toLowerCase()
   if (artifact.kind === 'image')
     return <img src={fileUrl(artifact.path)} alt={artifact.name} className="max-h-full max-w-full object-contain" />
   let inner: React.ReactNode
   if (artifact.kind === 'page' || ext === 'html' || ext === 'htm')
     inner = (
-      <iframe title={artifact.name} src={fileUrl(artifact.path)} sandbox="" className="size-full border-0 bg-white" />
+      <iframe
+        title={artifact.name}
+        src={fileUrl(artifact.path)}
+        sandbox={scripts ? 'allow-scripts' : ''}
+        className="size-full border-0 bg-white"
+      />
     )
   else if (ext === 'pdf')
     inner = <iframe title={artifact.name} src={fileUrl(artifact.path)} className="size-full border-0" />
@@ -591,6 +600,49 @@ function TextShown({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 
       ) : (
         <pre className="selectable px-6 py-5 font-mono text-[12.5px] leading-[19px] whitespace-pre-wrap">{text}</pre>
       )}
+    </div>
+  )
+}
+
+/** The right panel's Preview tab: the file a reply named, pressed; a page runs its scripts (in a sandbox of its own), as a browser would. */
+export function PreviewPanel() {
+  const artifact = useTimelineUi((s) => s.preview)
+  if (!artifact)
+    return (
+      <EmptyState
+        icon={<FileText />}
+        title={t('Preview')}
+        detail={t('Press a file named in a reply to show it here')}
+      />
+    )
+  return (
+    <div className="flex h-full flex-col" data-testid="preview-panel">
+      <div className="flex h-8 shrink-0 items-center gap-1 pr-2 pl-4">
+        <span className="min-w-0 flex-1 truncate text-[12px] font-medium" title={artifact.path}>
+          {artifact.name}
+        </span>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t('Open in its app')}
+          title={t('Open in its app')}
+          onClick={() => openPath(artifact.path)}
+        >
+          <ExternalLink className="size-3.5" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t('Show in Finder')}
+          title={t('Show in Finder')}
+          onClick={() => openPath(artifact.path, true)}
+        >
+          <FolderOpen className="size-3.5" />
+        </Button>
+      </div>
+      <div className={cn('min-h-0 flex-1', artifact.kind === 'image' && 'flex items-center justify-center p-3')}>
+        <Shown key={artifact.path} artifact={artifact} scripts />
+      </div>
     </div>
   )
 }
