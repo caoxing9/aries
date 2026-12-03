@@ -39,7 +39,7 @@ const JWT_LIFE: Duration = Duration::from_secs(50 * 60);
 const APNS_PRODUCTION: &str = "https://api.push.apple.com";
 const APNS_DEVELOPMENT: &str = "https://api.sandbox.push.apple.com";
 const DEFAULT_TOPIC: &str = "dev.sophon.app";
-const DEFAULT_STATE_DIR: &str = "/var/lib/aries-relay";
+pub(crate) const DEFAULT_STATE_DIR: &str = "/var/lib/aries-relay";
 
 // ---------------------------------------------------------------- the URL
 

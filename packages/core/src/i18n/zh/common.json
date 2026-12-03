@@ -1677,5 +1677,15 @@
   "ran {} workflows": "运行了 {} 个工作流",
   "{} working": "{} 工作中",
   "A folder of its own, named from your first message": "单独一个文件夹，名字取自你的第一条消息",
-  "New folder in {}": "在 {} 里新建文件夹"
+  "New folder in {}": "在 {} 里新建文件夹",
+  "Attach screenshots or files": "附上截图或文件",
+  "or paste or drop them here": "也可以直接粘贴或拖进来",
+  "Add screenshots": "添加截图",
+  "{} is larger than {}": "{} 超过了 {}",
+  "At most {} files": "最多 {} 个文件",
+  "At most {} of files together": "文件合计最多 {}",
+  "{} cannot be attached: only images, videos and text": "{} 不能附上：只支持图片、视频和文本",
+  "Remove {}": "移除 {}",
+  "The files did not go with it: add them on the issue’s page": "附件没有一起提交上去，可以在 issue 页面里补上",
+  "Open in GitHub leaves the files behind: drop them on its page again": "「在 GitHub 打开」带不上附件，需要在打开的页面里再拖进去"
 }

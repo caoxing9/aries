@@ -120,16 +120,25 @@ export interface IssueReport {
   title: string
   body: string
   label: string
+  /** Files sent after the report, each in a binary frame of its own. */
+  attachments?: { name: string; bytes: Uint8Array }[]
 }
 
-/** Files the issue through the relay: its page on GitHub, or why not (`NotConfigured`, `BadRequest`, `RateLimited`, `Unreachable`). */
-export function fileIssue(
-  report: IssueReport,
-  url = process.env.ARIES_FEEDBACK_URL || FILER,
-): Promise<{ ok: true; url: string } | { ok: false; reason: string }> {
+export type Filed = { ok: true; url: string; withoutAttachments?: boolean } | { ok: false; reason: string }
+
+/**
+ * Files the issue through the relay: its page on GitHub, or why not
+ * (`NotConfigured`, `BadRequest`, `RateLimited`, `Unreachable`).
+ * `withoutAttachments`: filed, but by a relay too old to take files.
+ */
+export function fileIssue(report: IssueReport, url = process.env.ARIES_FEEDBACK_URL || FILER): Promise<Filed> {
+  const files = report.attachments ?? []
+  const bytes = files.reduce((n, f) => n + f.bytes.byteLength, 0)
+  // Uploads are slow from some places: a minute a megabyte or so beyond the report's time, at most five.
+  const wait = Math.min(25_000 + bytes / 20, 300_000)
   return new Promise((resolve) => {
     let done = false
-    const finish = (result: { ok: true; url: string } | { ok: false; reason: string }) => {
+    const finish = (result: Filed) => {
       if (done) return
       done = true
       clearTimeout(timer)
@@ -138,7 +147,7 @@ export function fileIssue(
       } catch {}
       resolve(result)
     }
-    const timer = setTimeout(() => finish({ ok: false, reason: 'Unreachable' }), 25_000)
+    const timer = setTimeout(() => finish({ ok: false, reason: 'Unreachable' }), wait)
     let ws: WebSocket
     try {
       ws = new WebSocket(url)
@@ -147,14 +156,36 @@ export function fileIssue(
       resolve({ ok: false, reason: 'Unreachable' })
       return
     }
-    ws.onopen = () =>
-      ws.send(JSON.stringify({ type: 'report', title: report.title, body: report.body, label: report.label }))
+    ws.binaryType = 'arraybuffer'
+    ws.onopen = () => {
+      ws.send(
+        JSON.stringify({
+          type: 'report',
+          title: report.title,
+          body: report.body,
+          label: report.label,
+          ...(files.length ? { attachments: files.map((f) => ({ name: f.name, size: f.bytes.byteLength })) } : {}),
+        }),
+      )
+      for (const f of files) ws.send(f.bytes)
+    }
     ws.onmessage = (event) => {
       if (typeof event.data !== 'string') return
       try {
-        const v = JSON.parse(event.data) as { type?: string; ok?: boolean; url?: string; reason?: string }
+        const v = JSON.parse(event.data) as {
+          type?: string
+          ok?: boolean
+          url?: string
+          reason?: string
+          attachments?: number
+        }
         if (v.type !== 'filed') return
-        if (v.ok && v.url) finish({ ok: true, url: v.url })
+        if (v.ok && v.url)
+          finish(
+            files.length && !v.attachments
+              ? { ok: true, url: v.url, withoutAttachments: true }
+              : { ok: true, url: v.url },
+          )
         else finish({ ok: false, reason: v.reason || 'Unreachable' })
       } catch {}
     }
@@ -174,7 +205,12 @@ export function setUpFrame(): void {
   ipcMain.handle('feedback:file', (_event, report: IssueReport) => {
     if (!report || typeof report.title !== 'string' || typeof report.body !== 'string')
       return { ok: false, reason: 'BadRequest' }
-    return fileIssue({ title: report.title, body: report.body, label: String(report.label ?? '') })
+    const attachments = Array.isArray(report.attachments)
+      ? report.attachments
+          .filter((a) => a && typeof a.name === 'string' && a.bytes instanceof Uint8Array)
+          .map((a) => ({ name: a.name, bytes: a.bytes }))
+      : []
+    return fileIssue({ title: report.title, body: report.body, label: String(report.label ?? ''), attachments })
   })
   ipcMain.on('app:quit', () => app.quit())
   // For the e2e tests: whether the Mac is held awake now.

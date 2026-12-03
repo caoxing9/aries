@@ -60,3 +60,40 @@ export function issueUrl(kind: Kind, r: Report): string {
 }
 
 export const issueLabel = (kind: Kind): string => TAG[kind][1]
+
+// ---------------------------------------------------------------------------
+// Attachments: screenshots, screen recordings and logs, sent to the relay
+// beside the report, which keeps them and links them from the issue
+// (`relay/src/feedback.rs`, whose limits these are; it checks the bytes too).
+
+/** Files with one report. */
+export const ATTACHMENTS_MAX = 5
+/** Bytes in one file. */
+export const ATTACHMENT_MAX = 10 * 1024 * 1024
+/** Bytes in a report's files together. */
+export const ATTACHMENTS_TOTAL = 20 * 1024 * 1024
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+const VIDEO_TYPES = ['video/mp4', 'video/quicktime']
+const TEXT_NAMES = /\.(txt|log|json|md|csv|ya?ml|toml|xml|ini|conf)$/i
+
+/** What the relay takes a file as, by its type and name: `null` when it takes none of it. */
+export function attachmentKind(name: string, type: string): 'image' | 'video' | 'text' | null {
+  const t = type.toLowerCase()
+  if (IMAGE_TYPES.includes(t) || (!t && /\.(png|jpe?g|gif|webp)$/i.test(name))) return 'image'
+  if (VIDEO_TYPES.includes(t) || (!t && /\.(mp4|mov)$/i.test(name))) return 'video'
+  if (t.startsWith('text/') || TEXT_NAMES.test(name)) return 'text'
+  return null
+}
+
+/** Why `adding` (sizes) cannot join `kept`, or `null` when it can. */
+export function attachmentRefusal(
+  kept: { size: number }[],
+  adding: { name: string; type: string; size: number },
+): 'kind' | 'size' | 'count' | 'total' | null {
+  if (!attachmentKind(adding.name, adding.type)) return 'kind'
+  if (adding.size <= 0 || adding.size > ATTACHMENT_MAX) return 'size'
+  if (kept.length >= ATTACHMENTS_MAX) return 'count'
+  if (kept.reduce((n, a) => n + a.size, 0) + adding.size > ATTACHMENTS_TOTAL) return 'total'
+  return null
+}
