@@ -22,6 +22,7 @@ import { EdgeFade, Glass, GLASS } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { useHeaderHeight } from 'expo-router/react-navigation'
 import { ToLatest } from '@/features/chat/ToLatest'
+import { useTapToDismiss } from '@/features/chat/tapToDismiss'
 import { useToolDisplay } from '@/features/settings/store'
 import { BackgroundWorkLine } from '@/features/chat/BackgroundWork'
 import { Composer, restingBottom } from '@/features/chat/Composer'
@@ -287,6 +288,7 @@ export default function Chat() {
   // Scrolled back into the conversation (the list is upside down: its start is the latest): a way back down.
   const [away, setAway] = useState(false)
   const display = useToolDisplay()
+  const tapToDismiss = useTapToDismiss()
   const background = useCSSVariable('--color-background')
   // iOS: the bar see-through and the conversation under it, as Messages'; the composer floats over its end.
   const headerHeight = useHeaderHeight()
@@ -396,52 +398,55 @@ export default function Chat() {
           ),
         }}
       />
-      {timeline?.loading && items.length === 0 ? (
-        <View className="flex-1 items-center justify-center">
-          <WorkingMark size={24} />
-        </View>
-      ) : (
-        <FlatList
-          ref={list}
-          inverted
-          renderScrollComponent={renderScroll}
-          onScroll={(e) => {
-            const far = e.nativeEvent.contentOffset.y > 600
-            if (far !== away) setAway(far)
-          }}
-          scrollEventThrottle={64}
-          data={rows}
-          keyExtractor={rowKey}
-          keyboardDismissMode="interactive"
-          keyboardShouldPersistTaps="handled"
-          // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
-          contentContainerStyle={{
-            paddingTop: composerHeight + 12,
-            paddingBottom: (IOS ? headerHeight : 0) + 16,
-            paddingHorizontal: side,
-          }}
-          onEndReached={() => void session()?.loadOlder(agentId)}
-          onEndReachedThreshold={0.6}
-          ListFooterComponent={
-            timeline?.loadingOlder ? (
-              <View className="items-center py-4">
-                <WorkingMark size={22} />
-              </View>
-            ) : undefined
-          }
-          // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
-          ListHeaderComponent={<BackgroundWorkLine agent={agent} />}
-          renderItem={({ item }) => (
-            <RowView
-              row={item}
-              items={items}
-              agent={agent}
-              onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))}
-              onAttach={attach}
-            />
-          )}
-        />
-      )}
+      {/* A tap on the conversation, anywhere above the composer, puts the keyboard away (as Feishu's). */}
+      <View className="flex-1" {...tapToDismiss}>
+        {timeline?.loading && items.length === 0 ? (
+          <View className="flex-1 items-center justify-center">
+            <WorkingMark size={24} />
+          </View>
+        ) : (
+          <FlatList
+            ref={list}
+            inverted
+            renderScrollComponent={renderScroll}
+            onScroll={(e) => {
+              const far = e.nativeEvent.contentOffset.y > 600
+              if (far !== away) setAway(far)
+            }}
+            scrollEventThrottle={64}
+            data={rows}
+            keyExtractor={rowKey}
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled"
+            // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
+            contentContainerStyle={{
+              paddingTop: composerHeight + 12,
+              paddingBottom: (IOS ? headerHeight : 0) + 16,
+              paddingHorizontal: side,
+            }}
+            onEndReached={() => void session()?.loadOlder(agentId)}
+            onEndReachedThreshold={0.6}
+            ListFooterComponent={
+              timeline?.loadingOlder ? (
+                <View className="items-center py-4">
+                  <WorkingMark size={22} />
+                </View>
+              ) : undefined
+            }
+            // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
+            ListHeaderComponent={<BackgroundWorkLine agent={agent} />}
+            renderItem={({ item }) => (
+              <RowView
+                row={item}
+                items={items}
+                agent={agent}
+                onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))}
+                onAttach={attach}
+              />
+            )}
+          />
+        )}
+      </View>
       {IOS && <EdgeFade edge="top" height={headerHeight + 12} />}
       {/* Over the conversation's end, not under it; over the keyboard 6 between (the gap at rest, less those 6). */}
       <KeyboardStickyView
