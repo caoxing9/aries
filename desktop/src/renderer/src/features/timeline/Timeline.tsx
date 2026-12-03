@@ -236,9 +236,11 @@ function AssistantRow({
       {turnEnd ? (
         // A turn's last reply: its time (when times are shown) with what the
         // turn took beside it (pressed, its trace); below, the actions under
-        // the pointer, or the live line while the turn runs.
+        // the pointer, or the live line while the turn runs. The first line
+        // holds its height while the turn runs (what it took comes at its
+        // end), so nothing moves then (#257).
         <div className="select-none" data-find-skip="">
-          <div className="flex items-center gap-2">
+          <div className="flex min-h-[22px] items-center gap-2">
             <MessageTime at={item.at} />
             {!turnLive && <TurnStats items={items} reply={index} showDuration={turnTook !== undefined} />}
           </div>
