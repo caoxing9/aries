@@ -38,6 +38,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { isZh, plural, t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
@@ -387,7 +388,7 @@ function Actions({
   workspaceId?: string
 }) {
   const [confirm, setConfirm] = useState<string | null>(null)
-  const [way, setWay] = useState<'merge' | 'squash' | 'rebase'>('merge')
+  const [way, setWay] = useState<'merge' | 'squash' | 'rebase'>('squash')
   useEffect(() => {
     setConfirm(null)
   }, [repo, d.number])
@@ -421,149 +422,163 @@ function Actions({
   const ask = () =>
     sendPrPromptToAgent(tf('About pull request {} ({}): ', externalUrl, d.title), repo, { agentId, workspaceId })
 
+  const asked = confirm ? actionCopy(confirm, d.base, d.head) : null
+  const tone =
+    confirm === 'close'
+      ? 'bg-destructive/18 text-destructive hover:bg-destructive/28'
+      : confirm && ['merge', 'squash', 'rebase'].includes(confirm)
+        ? 'bg-success/18 text-success hover:bg-success/28'
+        : 'bg-foreground/18 text-foreground hover:bg-foreground/28'
+
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {open && !d.draft && (
-          <div className="flex h-7 overflow-hidden rounded-md bg-foreground text-background">
-            <button
-              type="button"
-              onClick={() => setConfirm(way)}
-              className={cn(
-                'flex items-center gap-1.5 font-medium hover:opacity-85',
-                compact ? 'px-2.5 text-[12.5px]' : 'px-3 text-[13px]',
-              )}
-            >
-              <GitMerge className="size-3.5" />
-              {wayWord}
-            </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+      {/* The question before an action floats under the buttons, nothing below it moving. */}
+      <Popover open={!!confirm} onOpenChange={(next) => !next && setConfirm(null)}>
+        <PopoverAnchor asChild>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {open && !d.draft && (
+              <div className="flex h-7 overflow-hidden rounded-md bg-foreground text-background">
                 <button
                   type="button"
-                  aria-label={t('Merge options')}
-                  className="flex w-6 items-center justify-center border-l border-background/25"
+                  onClick={() => setConfirm(way)}
+                  className={cn(
+                    'flex items-center gap-1.5 font-medium hover:opacity-85',
+                    compact ? 'px-2.5 text-[12.5px]' : 'px-3 text-[13px]',
+                  )}
                 >
-                  <ChevronDown className="size-3" />
+                  <GitMerge className="size-3.5" />
+                  {wayWord}
                 </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-72">
-                {picks.map(([w, label, detail]) => (
-                  <DropdownMenuItem key={w} onSelect={() => setWay(w)} className="items-start">
-                    <Check className={cn('mt-0.5', way !== w && 'opacity-0')} />
-                    <span className="flex flex-col gap-0.5">
-                      <span className="text-[13px]">{label}</span>
-                      <span className="text-[12px] text-muted-foreground">{detail}</span>
-                    </span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={t('Merge options')}
+                      className="flex w-6 items-center justify-center border-l border-background/25"
+                    >
+                      <ChevronDown className="size-3" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-72">
+                    {picks.map(([w, label, detail]) => (
+                      <DropdownMenuItem key={w} onSelect={() => setWay(w)} className="items-start">
+                        <Check className={cn('mt-0.5', way !== w && 'opacity-0')} />
+                        <span className="flex flex-col gap-0.5">
+                          <span className="text-[13px]">{label}</span>
+                          <span className="text-[12px] text-muted-foreground">{detail}</span>
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
+            {!compact &&
+              open &&
+              (d.draft ? (
+                <Outline label={t('Ready for review')} icon={<GitPullRequest />} onClick={() => setConfirm('ready')} />
+              ) : (
+                <Outline
+                  label={t('Convert to draft')}
+                  icon={<GitPullRequestDraft />}
+                  onClick={() => setConfirm('draft')}
+                />
+              ))}
+            {!compact && open && (
+              <Outline
+                label={t('Close pull request')}
+                icon={<GitPullRequestClosed />}
+                danger
+                onClick={() => setConfirm('close')}
+              />
+            )}
+            {!compact && !open && !merged && (
+              <Outline
+                label={t('Reopen pull request')}
+                icon={<GitPullRequest />}
+                onClick={() => setConfirm('reopen')}
+              />
+            )}
+            <Outline label={t('Ask')} icon={<MessageSquare />} onClick={ask} />
+            {compact ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={t('More')}
+                    title={t('More')}
+                    className="flex size-7 items-center justify-center rounded-md border border-foreground/15 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <MoreHorizontal className="size-3.5" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-48">
+                  {open &&
+                    (d.draft ? (
+                      <DropdownMenuItem onSelect={() => setConfirm('ready')}>
+                        <GitPullRequest />
+                        {t('Ready for review')}
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem onSelect={() => setConfirm('draft')}>
+                        <GitPullRequestDraft />
+                        {t('Convert to draft')}
+                      </DropdownMenuItem>
+                    ))}
+                  {d.head && (
+                    <DropdownMenuItem
+                      onSelect={() => void navigator.clipboard.writeText(d.head).then(() => notify(t('Copied')))}
+                    >
+                      <Copy />
+                      {t('Copy branch name')}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => void window.aries.openExternal(externalUrl)}>
+                    <ExternalLink />
+                    {t('Review on GitHub')}
                   </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
-        {!compact &&
-          open &&
-          (d.draft ? (
-            <Outline label={t('Ready for review')} icon={<GitPullRequest />} onClick={() => setConfirm('ready')} />
-          ) : (
-            <Outline label={t('Convert to draft')} icon={<GitPullRequestDraft />} onClick={() => setConfirm('draft')} />
-          ))}
-        {!compact && open && (
-          <Outline
-            label={t('Close pull request')}
-            icon={<GitPullRequestClosed />}
-            danger
-            onClick={() => setConfirm('close')}
-          />
-        )}
-        {!compact && !open && !merged && (
-          <Outline label={t('Reopen pull request')} icon={<GitPullRequest />} onClick={() => setConfirm('reopen')} />
-        )}
-        <Outline label={t('Ask')} icon={<MessageSquare />} onClick={ask} />
-        {compact ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+                  {open && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onSelect={() => setConfirm('close')}>
+                        <GitPullRequestClosed />
+                        {t('Close pull request')}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                  {!open && !merged && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => setConfirm('reopen')}>
+                        <GitPullRequest />
+                        {t('Reopen pull request')}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
               <button
                 type="button"
-                aria-label={t('More')}
-                title={t('More')}
-                className="flex size-7 items-center justify-center rounded-md border border-foreground/15 text-muted-foreground hover:bg-accent hover:text-foreground"
+                onClick={() => void window.aries.openExternal(externalUrl)}
+                className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-accent"
               >
-                <MoreHorizontal className="size-3.5" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-48">
-              {open &&
-                (d.draft ? (
-                  <DropdownMenuItem onSelect={() => setConfirm('ready')}>
-                    <GitPullRequest />
-                    {t('Ready for review')}
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem onSelect={() => setConfirm('draft')}>
-                    <GitPullRequestDraft />
-                    {t('Convert to draft')}
-                  </DropdownMenuItem>
-                ))}
-              {d.head && (
-                <DropdownMenuItem
-                  onSelect={() => void navigator.clipboard.writeText(d.head).then(() => notify(t('Copied')))}
-                >
-                  <Copy />
-                  {t('Copy branch name')}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={() => void window.aries.openExternal(externalUrl)}>
-                <ExternalLink />
+                <ExternalLink className="size-3.5" />
                 {t('Review on GitHub')}
-              </DropdownMenuItem>
-              {open && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onSelect={() => setConfirm('close')}>
-                    <GitPullRequestClosed />
-                    {t('Close pull request')}
-                  </DropdownMenuItem>
-                </>
-              )}
-              {!open && !merged && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => setConfirm('reopen')}>
-                    <GitPullRequest />
-                    {t('Reopen pull request')}
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void window.aries.openExternal(externalUrl)}
-            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-accent"
-          >
-            <ExternalLink className="size-3.5" />
-            {t('Review on GitHub')}
-          </button>
-        )}
-      </div>
-      {conflicting && (
-        <p className="text-[12.5px] text-warning">{t('This branch has conflicts: resolve them before merging')}</p>
-      )}
-      {confirm &&
-        (() => {
-          const [title, detail, word] = actionCopy(confirm, d.base, d.head)
-          const tone =
-            confirm === 'close'
-              ? 'bg-destructive/18 text-destructive hover:bg-destructive/28'
-              : ['merge', 'squash', 'rebase'].includes(confirm)
-                ? 'bg-success/18 text-success hover:bg-success/28'
-                : 'bg-foreground/18 text-foreground hover:bg-foreground/28'
-          return (
-            <div className="flex max-w-[380px] flex-col gap-1 rounded-lg border border-foreground/15 bg-popover p-3">
-              <span className="text-[13px] font-medium">{title}</span>
-              <span className="text-[12.5px] text-muted-foreground">{detail}</span>
+              </button>
+            )}
+          </div>
+        </PopoverAnchor>
+        <PopoverContent
+          align="start"
+          className="flex w-[340px] flex-col gap-1 p-3"
+          // A menu closing hands its focus back to its button: not a reason to close the question it opened.
+          onFocusOutside={(e) => e.preventDefault()}
+        >
+          {asked && (
+            <>
+              <span className="text-[13px] font-medium">{asked[0]}</span>
+              <span className="text-[12.5px] text-muted-foreground">{asked[1]}</span>
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="ghost" size="sm" onClick={() => setConfirm(null)}>
                   {t('Cancel')}
@@ -571,17 +586,22 @@ function Actions({
                 <button
                   type="button"
                   onClick={() => {
+                    if (!confirm) return
                     setConfirm(null)
                     act(repo, d.number, confirm)
                   }}
                   className={cn('h-7 rounded-md px-3 text-[13px] font-medium', tone)}
                 >
-                  {word}
+                  {asked[2]}
                 </button>
               </div>
-            </div>
-          )
-        })()}
+            </>
+          )}
+        </PopoverContent>
+      </Popover>
+      {conflicting && (
+        <p className="text-[12.5px] text-warning">{t('This branch has conflicts: resolve them before merging')}</p>
+      )}
     </div>
   )
 }

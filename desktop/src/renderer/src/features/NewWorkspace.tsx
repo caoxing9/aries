@@ -503,8 +503,7 @@ function BranchMenu({
   // Those three are put in when the search would show them but git's list stopped before them.
   const q = query.trim()
   const pinned = [main, local, current].filter((b): b is string => !!b && b.includes(q))
-  const listed =
-    branches && [...new Set([...pinned, ...branches])].sort((a, b) => rank(a) - rank(b))
+  const listed = branches && [...new Set([...pinned, ...branches])].sort((a, b) => rank(a) - rank(b))
   function rank(b: string): number {
     return b === main ? 0 : b === local ? 1 : b === current ? 2 : 3
   }
