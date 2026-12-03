@@ -230,6 +230,15 @@ try {
   await main.getByRole('button', { name: 'Switch', exact: true }).first().click()
   await page.locator('aside').getByText('proj-a').first().waitFor({ timeout: 30_000 })
 
+  // The space in use renamed from the host line's menu: this Mac's first space, beside Lin.
+  await page.getByTestId('host-line').click()
+  await page.getByRole('menuitem', { name: 'Rename this space…' }).waitFor()
+  await t.shot('hosts-8-space-menu')
+  await page.getByRole('menuitem', { name: 'Rename this space…' }).click()
+  await dialog.getByRole('textbox').fill('Home')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByTestId('host-line').getByText('Home', { exact: true }).waitFor({ timeout: 10_000 })
+
   const errors = t.errors.filter((e) => !/Failed to load resource/.test(e))
   if (errors.length) throw new Error(`Errors in the page:\n${errors.join('\n')}`)
   console.log('hosts: ok')
