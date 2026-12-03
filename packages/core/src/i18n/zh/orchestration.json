@@ -28,6 +28,7 @@
   "Could not apply worker changes": "无法合入子任务更改",
   "Could not clean up worker": "无法清理子任务",
   "Could not delegate subtask": "无法派发子任务",
+  "Could not hand off": "无法交接",
   "Could not open folder": "无法打开文件夹",
   "Could not open in {}": "无法在 {} 中打开",
   "Could not resume collaboration": "无法恢复协作",

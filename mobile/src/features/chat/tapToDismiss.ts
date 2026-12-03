@@ -4,9 +4,14 @@
 // row takes). Only a tap: a drag scrolls (and pulls the keyboard down with
 // it, the list's interactive dismissal), a long press selects or opens a
 // line's menu, a second finger zooms; none of those put it away.
+//
+// Put away natively (keyboard-controller resigns whatever holds the keys):
+// the composer is a native view, not React Native's `TextInput`, so
+// `Keyboard.dismiss()`, which blurs only the latter, leaves it up.
 
 import { useMemo, useRef } from 'react'
-import { type GestureResponderEvent, Keyboard } from 'react-native'
+import type { GestureResponderEvent } from 'react-native'
+import { KeyboardController } from 'react-native-keyboard-controller'
 
 /** Further than this and it was a drag, not a tap. */
 const SLOP = 10
@@ -32,7 +37,7 @@ export function useTapToDismiss() {
         if (!s || s.id !== String(identifier)) return
         if (Math.abs(pageX - s.x) > SLOP || Math.abs(pageY - s.y) > SLOP) return
         if (Date.now() - s.at >= LONG_PRESS_MS) return
-        if (Keyboard.isVisible()) Keyboard.dismiss()
+        if (KeyboardController.isVisible()) void KeyboardController.dismiss()
       },
       onTouchCancel: () => {
         start.current = null
