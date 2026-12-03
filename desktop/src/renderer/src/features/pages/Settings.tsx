@@ -33,7 +33,14 @@ import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, notify, showPage } from '@/store/app'
-import { type NotifyWhen, type SendBehavior, type Settings, updateSettings, useSettings } from '@/store/settings'
+import {
+  type NotifyWhen,
+  type SendBehavior,
+  type Settings,
+  type UpdateEvery,
+  updateSettings,
+  useSettings,
+} from '@/store/settings'
 import type { UpdateState } from '../../../../shared/bridge'
 import { Spinner, Switch, Textarea } from '@/components/blocks'
 import { fontFamilies, fontSizeOf } from '../shell/frame'
@@ -94,10 +101,13 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
   const current = TABS.find((x) => x.id === tab) ?? TABS[0]
   return (
     <div className="flex h-full flex-col">
-      <div className="drag h-10 shrink-0" />
+      {/* The page's name sits in the title bar row itself, beside the traffic
+          lights' toggle when the sidebar is away, so no empty band tops it. */}
+      <div className="drag flex h-10 shrink-0 items-center pl-[calc(var(--titlebar-inset,0px)+1rem)] text-[14px] font-semibold">
+        {t('Settings')}
+      </div>
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-4" aria-label={t('Settings')}>
-          <div className="px-2 pb-3 text-[16px] leading-[27.5px] font-medium">{t('Settings')}</div>
+        <nav className="flex w-[220px] shrink-0 flex-col gap-0.5 px-2 pt-1" aria-label={t('Settings')}>
           {TABS.map((x) => (
             <button
               key={x.id}
@@ -116,7 +126,7 @@ function SettingsPage({ params }: { params?: Record<string, string> }) {
           ))}
         </nav>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" key={tab}>
-          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-4 pb-8">
+          <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-1 pb-8">
             <header className="flex flex-col gap-1.5">
               <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
               <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
@@ -464,8 +474,9 @@ function Notifications() {
   )
 }
 
-/** The running version and a check for a newer one now: Aries looks every 5 minutes by itself. */
+/** The running version, a check for a newer one now, and how often Aries looks by itself. */
 function Updates() {
+  const every = useSettings((s) => s.updateEvery)
   const [state, setState] = useState<UpdateState | null>(null)
   const [version, setVersion] = useState('')
   const [checked, setChecked] = useState<string | null>(null)
@@ -497,7 +508,13 @@ function Updates() {
             ? t('This is the newest version')
             : checked
               ? tf('Could not check: {}', checked)
-              : t('Aries looks for a newer version every 5 minutes')
+              : every === 'manual'
+                ? t('Aries looks for a newer version only when you check')
+                : every === 'day'
+                  ? t('Aries looks for a newer version once a day')
+                  : every === 'hour'
+                    ? t('Aries looks for a newer version every hour')
+                    : t('Aries looks for a newer version every 5 minutes')
   return (
     <SSection title={t('Updates')}>
       <SCard>
@@ -511,6 +528,19 @@ function Updates() {
             <RotateCw />
             {t('Check for updates')}
           </Button>
+        </SRow>
+        <SRow title={t('Check automatically')} hint={t('How often Aries looks for a newer version by itself')}>
+          <Seg<UpdateEvery>
+            label={t('Check automatically')}
+            value={every}
+            onChange={(updateEvery) => updateSettings({ updateEvery })}
+            options={[
+              { id: '5m', label: t('Every 5 min') },
+              { id: 'hour', label: t('Hourly') },
+              { id: 'day', label: t('Daily') },
+              { id: 'manual', label: t('Manually') },
+            ]}
+          />
         </SRow>
       </SCard>
     </SSection>

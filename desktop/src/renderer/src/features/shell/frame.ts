@@ -338,6 +338,12 @@ function start(): void {
   }
   useApp.subscribe((s, b) => s.agents !== b.agents && awake())
   useSettings.subscribe(awake)
+
+  // How often the app looks for an update of itself, as the settings say.
+  const updateMinutes = { '5m': 5, hour: 60, day: 24 * 60, manual: 0 } as const
+  const tellEvery = () => bridge?.updates?.setEvery?.(updateMinutes[useSettings.getState().updateEvery ?? '5m'])
+  tellEvery()
+  useSettings.subscribe((s, b) => s.updateEvery !== b.updateEvery && tellEvery())
   awake()
 
   applyFonts()

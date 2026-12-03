@@ -118,6 +118,7 @@ const bridge: AriesBridge = {
     state: () => ipcRenderer.invoke('updates:state'),
     onState: (listener) => on<UpdateState>('updates:state', listener),
     check: () => ipcRenderer.invoke('updates:check'),
+    setEvery: (minutes) => ipcRenderer.send('updates:every', minutes),
     install: () => ipcRenderer.send('updates:install'),
     changelog: (from, to) => ipcRenderer.invoke('updates:changelog', from, to),
   },

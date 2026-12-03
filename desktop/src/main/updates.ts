@@ -13,8 +13,19 @@ import { changesOf, compareVersions, releasesOfFeed } from './releaseNotes'
 import { mainWindow, sendToRenderer } from './window'
 
 const FIRST_CHECK_AFTER = 15_000
-/** How often it looks again (a release reaches a running app within minutes). */
+/** How often it looks again until the settings say (a release reaches a running app within minutes). */
 const CHECK_EVERY = 5 * 60 * 1000
+
+/** How often it looks, as the settings say; 0, only when asked. */
+let every = CHECK_EVERY
+let scheduled = false
+let timer: ReturnType<typeof setInterval> | undefined
+
+/** Looks every `every` from now on (none while it is 0). */
+function schedule(): void {
+  if (timer) clearInterval(timer)
+  timer = every > 0 ? setInterval(() => void checkForUpdates(), every) : undefined
+}
 
 let state: UpdateState = { status: 'idle' }
 const listeners = new Set<(state: UpdateState) => void>()
@@ -174,6 +185,13 @@ export function setUpUpdates(): void {
   ipcMain.handle('updates:check', () => checkForUpdates())
   ipcMain.on('updates:install', () => installUpdate())
   ipcMain.handle('updates:changelog', (_e, from: string, to: string) => changelog(from, to))
+  ipcMain.on('updates:every', (_e, minutes: unknown) => {
+    if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes < 0) return
+    const next = minutes === 0 ? 0 : Math.max(1, minutes) * 60 * 1000
+    if (next === every) return
+    every = next
+    if (scheduled) schedule()
+  })
 
   const reason = unsupportedReason()
   if (reason) {
@@ -222,7 +240,9 @@ export function setUpUpdates(): void {
       })
       return
     }
-    setTimeout(() => void checkForUpdates(), FIRST_CHECK_AFTER)
-    setInterval(() => void checkForUpdates(), CHECK_EVERY)
+    // The first look soon after opening, unless updates are looked for only when asked.
+    setTimeout(() => every > 0 && void checkForUpdates(), FIRST_CHECK_AFTER)
+    scheduled = true
+    schedule()
   })
 }

@@ -294,56 +294,84 @@ function Counts({ added, removed }: { added: number; removed: number }) {
   )
 }
 
-/** What a finished turn changed, under its reply: each file with the lines it gained and lost; the changes a press away. */
+/**
+ * What a finished turn changed, under its reply: folded, one line saying how
+ * many files and lines; opened, each file with the lines it gained and lost
+ * (the first few), and the rest a press away in the changes panel.
+ */
 export function ChangesCard({ items, start, end }: { items: Item[]; start: number; end: number }) {
   const list = workChanges(items.slice(start, end))
+  const [open, setOpen] = useState(false)
   const added = list.reduce((a, f) => a + f.added, 0)
   const removed = list.reduce((a, f) => a + f.removed, 0)
+  const more = list.length - CHANGES_SHOWN
   return (
     <div
       data-find-skip=""
-      className="mb-1 flex flex-col gap-0.5 rounded-xl bg-background px-3 py-2 shadow-sm ring-1 ring-black/[0.03] select-none dark:ring-white/5"
+      className="mb-1 flex flex-col rounded-2xl bg-background p-1 shadow-sm ring-1 ring-black/[0.04] select-none dark:ring-white/5"
     >
-      <div className="flex h-7 items-center gap-2">
-        <FileDiff className="size-3.5 text-muted-foreground" />
-        <span className="text-[12px] font-semibold text-foreground">
-          {plural(list.length, 'Changed 1 file', 'Changed {} files')}
-        </span>
-        <span className="flex-1" />
-        <Counts added={added} removed={removed} />
-      </div>
-      {list.slice(0, CHANGES_SHOWN).map((f) => {
-        const pressable = f.path.startsWith('/') || f.path.startsWith('~/')
-        return (
-          <button
-            key={f.path}
-            type="button"
-            onClick={() => pressable && previewPath(f.path)}
-            className={cn(
-              '-mx-1 flex h-[26px] min-w-0 items-center gap-2 rounded-md px-1 text-left',
-              pressable && 'hover:bg-(--hl)',
-            )}
-          >
-            <FileText className="size-3.5 shrink-0 text-(--fg-faint)" />
-            <span className="max-w-[60%] shrink truncate text-[12px] text-foreground">{nameOf(f.path)}</span>
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-(--fg-faint)">{shortDir(f.path)}</span>
-            <Counts added={f.added} removed={f.removed} />
-          </button>
-        )
-      })}
-      {list.length > CHANGES_SHOWN && (
-        <span className="flex h-[22px] items-center px-1 text-[11px] text-(--fg-faint)">
-          {tf('{} more', list.length - CHANGES_SHOWN)}
-        </span>
-      )}
       <button
         type="button"
-        onClick={() => openPanel('changes', 'right')}
-        className="flex h-7 items-center gap-1 self-start text-[12px] font-medium text-primary hover:opacity-70"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="group/changes flex h-10 w-full items-center gap-2.5 rounded-xl pr-3 pl-1.5 text-left transition-colors hover:bg-(--hl) active:scale-[0.995]"
       >
-        {t('View changes')}
-        <ChevronRight className="size-[13px]" />
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground transition-colors group-hover/changes:text-foreground">
+          <FileDiff className="size-3.5" />
+        </span>
+        <span className="text-[13px] font-medium text-foreground">
+          {plural(list.length, 'Changed 1 file', 'Changed {} files')}
+        </span>
+        <Counts added={added} removed={removed} />
+        <span className="flex-1" />
+        <ChevronDown
+          className={cn(
+            'size-4 shrink-0 text-(--fg-faint) transition-transform duration-200 group-hover/changes:text-muted-foreground',
+            open && 'rotate-180',
+          )}
+        />
       </button>
+      <div
+        className={cn(
+          'grid transition-[grid-template-rows,opacity] duration-200 ease-out',
+          open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+        )}
+      >
+        <div className="min-h-0 overflow-hidden" inert={!open}>
+          <div className="mx-1.5 mt-1 mb-0.5 h-px bg-border/70" />
+          <div className="flex flex-col gap-px pt-0.5">
+            {list.slice(0, CHANGES_SHOWN).map((f) => {
+              const pressable = f.path.startsWith('/') || f.path.startsWith('~/')
+              return (
+                <button
+                  key={f.path}
+                  type="button"
+                  onClick={() => pressable && previewPath(f.path)}
+                  className={cn(
+                    'flex h-8 min-w-0 items-center gap-2.5 rounded-xl pr-3 pl-2.5 text-left transition-colors',
+                    pressable && 'hover:bg-(--hl)',
+                  )}
+                >
+                  <FileText className="size-3.5 shrink-0 text-(--fg-faint)" />
+                  <span className="max-w-[60%] shrink truncate text-[12.5px] text-foreground">{nameOf(f.path)}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-(--fg-faint)">
+                    {shortDir(f.path)}
+                  </span>
+                  <Counts added={f.added} removed={f.removed} />
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              onClick={() => openPanel('changes', 'right')}
+              className="group/view flex h-8 items-center gap-1 self-start rounded-xl px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-primary/[0.08]"
+            >
+              {more > 0 ? tf('View the other {} files', more) : t('View changes')}
+              <ChevronRight className="size-[13px] transition-transform group-hover/view:translate-x-0.5" />
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

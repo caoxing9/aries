@@ -398,14 +398,18 @@ export function Modal({
         className={cn('flex max-h-[76vh] flex-col gap-0 p-0 sm:max-w-none', className)}
         style={{ width: `min(${width}px, calc(100vw - 48px))` }}
       >
-        <DialogHeader className="px-6 pt-6">
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className={about ? 'text-[12.5px] leading-relaxed' : 'sr-only'}>
+        <DialogHeader className="gap-1.5 px-6 pt-5">
+          <DialogTitle className="text-[15px] leading-snug">{title}</DialogTitle>
+          <DialogDescription className={about ? 'text-[13px] leading-relaxed' : 'sr-only'}>
             {about ?? title}
           </DialogDescription>
         </DialogHeader>
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-1">{children}</div>
-        {footer && <DialogFooter className="px-6 pt-4 pb-6">{footer}</DialogFooter>}
+        {children ? (
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-1">{children}</div>
+        ) : (
+          <div className="h-1" />
+        )}
+        {footer && <DialogFooter className="px-6 pt-5 pb-5 [&_button]:rounded-lg">{footer}</DialogFooter>}
       </DialogContent>
     </Dialog>
   )
