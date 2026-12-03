@@ -1,7 +1,10 @@
-// Top-right floating "Summary" (摘要) inspector popover:
-// Split into a lightweight trigger (subscribing only to a primitive badge state)
-// and a lazily mounted body (mounted only while open) so header updates never
-// cause unnecessary re-renders across workspaces.
+// Workspace & session "Summary" (摘要) inspector:
+// - Docks persistently in the right-hand Explorer panel on standard windows
+//   (toggled from the top-right header trigger without auto-closing on clicks).
+// - Falls back to a persistent floating popover on narrow windows where the
+//   Explorer does not fit.
+// Split into a lightweight trigger (subscribing only to primitive badge/open
+// state) and a lazily mounted body so header updates stay cheap across workspaces.
 
 import {
   ArrowRightLeft,
@@ -38,9 +41,10 @@ import { t, tf, useZh } from '@/i18n'
 import { parsePullRequestUrl } from '@aries/core/github'
 import { type Agent, isRunning, providerTrailOf, supervisedWorkersOf, type Workspace } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
+import { registerPanel } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, openAgent, useApp } from '@/store/app'
-import { showExplorerTab } from '@/store/layout'
+import { showExplorerTab, toggleExplorerTab, useLayout } from '@/store/layout'
 import { type PreferredEditor, updateSettings, useSettings } from '@/store/settings'
 import { useHosts } from '../hosts/store'
 import { Mark } from '../composer/marks'
@@ -54,6 +58,8 @@ import { useElapsed, workerActivitySummary } from './activity'
 import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
 import { applyWorkerChanges, openHandoffDialog, openSideChatDialog, openWorkerView } from './store'
+
+export const SUMMARY_PANEL_ID = 'summary'
 
 const EDITOR_LABELS: Record<PreferredEditor, string> = {
   cursor: 'Cursor',
@@ -112,8 +118,8 @@ function runScript(workspaceId: string, name: string, start: boolean) {
     .catch(failed(start ? tf('Could not start {}', name) : tf('Could not stop {}', name)))
 }
 
-/** One supervised child worker row inside the Summary popover's Session relationships block. */
-function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string; worker: Agent; onOpen: () => void }) {
+/** One supervised child worker row inside the Summary panel's Session relationships block. */
+function InspectorWorkerRow({ parentId, worker: w, docked }: { parentId: string; worker: Agent; docked: boolean }) {
   const running = isRunning(w)
   const waiting = w.pending.length > 0
   const failedRun = w.status === 'error'
@@ -147,10 +153,7 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
     <div className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70">
       <button
         type="button"
-        onClick={() => {
-          onOpen()
-          openWorkerView(parentId, w.id)
-        }}
+        onClick={() => openWorkerView(parentId, w.id)}
         className="flex min-w-0 flex-1 items-start gap-2 text-left"
       >
         <span className="relative mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">
@@ -175,7 +178,8 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
               <CornerDownRight className={cn('size-3.5', waiting && 'text-(--dot-warning)')} />
               <span
                 className={cn(
-                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px] ring-popover',
+                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px]',
+                  docked ? 'ring-background' : 'ring-popover',
                   waiting ? 'bg-(--dot-warning)' : failedRun ? 'bg-(--danger)' : 'bg-(--dot-success)',
                 )}
               />
@@ -223,11 +227,11 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
 function SessionInspectorBody({
   workspace,
   agent,
-  onClose,
+  docked = false,
 }: {
   workspace: Workspace
   agent?: Agent
-  onClose: () => void
+  docked?: boolean
 }) {
   const [editors, setEditors] = useState<PreferredEditor[]>(() => editorsCache ?? ['cursor', 'vscode', 'zed'])
   const preferredEditor = useSettings((s) => s.preferredEditor)
@@ -299,7 +303,6 @@ function SessionInspectorBody({
 
   const openPr = () => {
     if (!pr?.url) return
-    onClose()
     const parsed = parsePullRequestUrl(pr.url)
     if (parsed) openPullRequestInApp(parsed)
     else void window.aries?.openExternal(pr.url)
@@ -310,14 +313,6 @@ function SessionInspectorBody({
 
   return (
     <>
-      {/* Card header */}
-      <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2">
-        <span className="text-[12.5px] font-semibold text-foreground">{t('Summary')}</span>
-        {agent && (
-          <span className="max-w-44 truncate text-[11.5px] text-muted-foreground">{providerLabel(agent.provider)}</span>
-        )}
-      </div>
-
       {/* 1. Environment, Editor & Configured Project Scripts */}
       <div
         className={cn('flex flex-col gap-0.5 px-2.5 py-2', (showGitSection || agent) && 'border-b border-border/70')}
@@ -400,10 +395,7 @@ function SessionInspectorBody({
               <button
                 type="button"
                 title={tf('Open {}', s.url)}
-                onClick={() => {
-                  onClose()
-                  openInBrowser(s.url as string)
-                }}
+                onClick={() => openInBrowser(s.url as string)}
                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
               >
                 <Globe className="size-3.5" />
@@ -419,10 +411,7 @@ function SessionInspectorBody({
           {branch && (
             <button
               type="button"
-              onClick={() => {
-                onClose()
-                openDialog({ kind: 'branch', cwd })
-              }}
+              onClick={() => openDialog({ kind: 'branch', cwd })}
               className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-left text-[13px] text-foreground hover:bg-accent/60"
             >
               <GitBranch className="size-4 shrink-0 text-muted-foreground" />
@@ -458,10 +447,7 @@ function SessionInspectorBody({
                   <button
                     type="button"
                     disabled={!!busy}
-                    onClick={() => {
-                      onClose()
-                      void runGit(cwd, { kind: 'merge-pr', method: 'squash' })
-                    }}
+                    onClick={() => void runGit(cwd, { kind: 'merge-pr', method: 'squash' })}
                     className="rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
                   >
                     {t('Merge')}
@@ -482,10 +468,7 @@ function SessionInspectorBody({
           <div className="flex h-8 items-center gap-1 rounded-lg px-2 hover:bg-accent/60">
             <button
               type="button"
-              onClick={() => {
-                onClose()
-                showExplorerTab('changes')
-              }}
+              onClick={() => showExplorerTab('changes')}
               className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-[13px]"
             >
               <FileDiff className="size-4 shrink-0 text-muted-foreground" />
@@ -505,7 +488,7 @@ function SessionInspectorBody({
                 <span className="shrink-0 text-[12px] text-muted-foreground">0</span>
               )}
             </button>
-            {hasDiff && <ReviewWithButton workspace={workspace} agent={agent} compact onStarted={onClose} />}
+            {hasDiff && <ReviewWithButton workspace={workspace} agent={agent} compact />}
           </div>
         </div>
       )}
@@ -520,10 +503,7 @@ function SessionInspectorBody({
                 type="button"
                 title={t('Handoff to another model…')}
                 aria-label={t('Handoff to another model…')}
-                onClick={() => {
-                  onClose()
-                  openHandoffDialog(agent)
-                }}
+                onClick={() => openHandoffDialog(agent)}
                 className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <ArrowRightLeft className="size-3.5" />
@@ -532,10 +512,7 @@ function SessionInspectorBody({
                 type="button"
                 title={t('Side chat (/btw)')}
                 aria-label={t('Side chat (/btw)')}
-                onClick={() => {
-                  onClose()
-                  openSideChatDialog(agent)
-                }}
+                onClick={() => openSideChatDialog(agent)}
                 className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <MessageSquareDashed className="size-3.5" />
@@ -547,10 +524,7 @@ function SessionInspectorBody({
           {parentAgent && !parentAgent.archived && (
             <button
               type="button"
-              onClick={() => {
-                onClose()
-                openAgent(parentAgent.id)
-              }}
+              onClick={() => openAgent(parentAgent.id)}
               className="-mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-accent/70"
             >
               <CornerUpLeft className="size-3.5 shrink-0 text-muted-foreground" />
@@ -576,7 +550,7 @@ function SessionInspectorBody({
           {workers.length > 0 && (
             <div className="-mx-1.5 flex flex-col gap-0.5" data-testid="inspector-workers">
               {workers.map((w) => (
-                <InspectorWorkerRow key={w.id} parentId={agent.id} worker={w} onOpen={onClose} />
+                <InspectorWorkerRow key={w.id} parentId={agent.id} worker={w} docked={docked} />
               ))}
             </div>
           )}
@@ -586,10 +560,7 @@ function SessionInspectorBody({
             <div className="flex items-center gap-1.5 pt-0.5">
               <button
                 type="button"
-                onClick={() => {
-                  onClose()
-                  openHandoffDialog(agent)
-                }}
+                onClick={() => openHandoffDialog(agent)}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
               >
                 <ArrowRightLeft className="size-3.5 text-muted-foreground" />
@@ -603,11 +574,60 @@ function SessionInspectorBody({
   )
 }
 
-export function SessionInspector({ workspace, agent }: { workspace: Workspace; agent?: Agent }) {
+/** Right-hand Explorer panel displaying the persistent Summary inspector. */
+function SummaryPanel({ workspace }: { workspace: Workspace }) {
   useZh()
-  const [open, setOpen] = useState(false)
+  const visible = useLayout((l) => l.explorerOpen && l.explorerTab === SUMMARY_PANEL_ID)
+  const agent = useApp((s) => {
+    if (!visible || s.drafting === workspace.id) return undefined
+    const id = s.view.kind === 'workspace' && s.view.workspaceId === workspace.id ? s.view.agentId : undefined
+    return id ? s.agents[id] : undefined
+  })
+  if (!visible) return null
+  return (
+    <div
+      className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto"
+      data-panel-page={SUMMARY_PANEL_ID}
+      data-testid="session-inspector"
+    >
+      <SessionInspectorBody workspace={workspace} agent={agent} docked />
+    </div>
+  )
+}
+
+registerPanel({
+  id: SUMMARY_PANEL_ID,
+  label: 'Summary',
+  icon: <InspectorGlyph />,
+  placement: 'right',
+  order: 1,
+  component: SummaryPanel,
+})
+
+export function SessionInspector({
+  workspace,
+  agent,
+  fits = true,
+}: {
+  workspace: Workspace
+  agent?: Agent
+  fits?: boolean
+}) {
+  useZh()
+  const [narrowOpen, setNarrowOpen] = useState(false)
+  const dockedOpen = useLayout((l) => l.explorerOpen && l.explorerTab === SUMMARY_PANEL_ID)
   const agentId = agent?.id
-  // Primitive badge selector: closed trigger only re-renders if its badge tone actually flips.
+
+  // When a narrow window widens enough to fit the right Explorer, hand off an open
+  // floating summary into the docked Explorer tab instead of leaving it floating.
+  useEffect(() => {
+    if (fits && narrowOpen) {
+      setNarrowOpen(false)
+      showExplorerTab(SUMMARY_PANEL_ID, { prepend: true })
+    }
+  }, [fits, narrowOpen])
+
+  // Primitive badge selector: trigger only re-renders if its badge tone actually flips.
   const badge = useApp((s): 'warn' | 'run' | 'ready' | null => {
     if (!agentId) return null
     let hasRun = false
@@ -629,41 +649,57 @@ export function SessionInspector({ workspace, agent }: { workspace: Workspace; a
     return hasRun ? 'run' : hasReady ? 'ready' : null
   })
 
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('Summary')}
-          title={t('Summary')}
-          data-testid="session-inspector-trigger"
+  const open = fits ? dockedOpen : narrowOpen
+  const trigger = (
+    <button
+      type="button"
+      aria-label={t('Summary')}
+      title={t('Summary')}
+      aria-pressed={open}
+      data-testid="session-inspector-trigger"
+      onClick={() => {
+        if (fits) toggleExplorerTab(SUMMARY_PANEL_ID, { prepend: true, collapseWhenEmpty: true })
+        else setNarrowOpen((was) => !was)
+      }}
+      className={cn(
+        'no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+        open && 'bg-accent text-foreground',
+      )}
+    >
+      <InspectorGlyph className="size-[17px]" />
+      {badge && (
+        <span
           className={cn(
-            'no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-            open && 'bg-accent text-foreground',
+            'pointer-events-none absolute top-1 right-1 size-1.5 rounded-full ring-2 ring-background',
+            badge === 'warn'
+              ? 'bg-(--dot-warning)'
+              : badge === 'run'
+                ? 'animate-pulse bg-primary'
+                : 'bg-(--dot-success)',
           )}
-        >
-          <InspectorGlyph className="size-[17px]" />
-          {badge && (
-            <span
-              className={cn(
-                'pointer-events-none absolute top-1 right-1 size-1.5 rounded-full ring-2 ring-background',
-                badge === 'warn'
-                  ? 'bg-(--dot-warning)'
-                  : badge === 'run'
-                    ? 'animate-pulse bg-primary'
-                    : 'bg-(--dot-success)',
-              )}
-            />
-          )}
-        </button>
-      </PopoverTrigger>
+        />
+      )}
+    </button>
+  )
+
+  if (fits) return trigger
+
+  return (
+    <Popover open={narrowOpen} modal={false}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align="end"
         sideOffset={8}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        onPointerDownOutside={(e) => e.preventDefault()}
+        onFocusOutside={(e) => e.preventDefault()}
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
         className="scroll-thin max-h-[min(80vh,560px)] w-[324px] overflow-y-auto rounded-2xl border border-border/80 bg-popover p-0 shadow-lg"
         data-testid="session-inspector"
       >
-        {open && <SessionInspectorBody workspace={workspace} agent={agent} onClose={() => setOpen(false)} />}
+        {narrowOpen && <SessionInspectorBody workspace={workspace} agent={agent} />}
       </PopoverContent>
     </Popover>
   )

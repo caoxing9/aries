@@ -39,7 +39,6 @@ import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { fork, openSubagent, useConversation } from './conversation/store'
 import { openHandoffDialog, openSideChatDialog } from './orchestration'
 import { StatusDot } from './StatusDot'
-import { openPanel } from '@/store/layout'
 import { useHosts } from './hosts/store'
 
 /** The computer it works on: the host's name, as the hosts list has it, or the service's. */
@@ -318,23 +317,5 @@ function Subagents({ agent }: { agent: Agent }) {
         ))}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
-  )
-}
-
-export function ChangesChip({ workspace }: { workspace: Workspace }) {
-  useZh()
-  if (workspace.additions + workspace.deletions <= 0) return null
-  return (
-    <button
-      type="button"
-      aria-label={t('Show changes')}
-      title={t('Show changes')}
-      onClick={() => openPanel('changes', 'right')}
-      className="no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 font-mono text-[12.5px] hover:bg-accent"
-      data-testid="changes-chip"
-    >
-      <span className="text-success">+{workspace.additions}</span>
-      <span className="text-destructive">−{workspace.deletions}</span>
-    </button>
   )
 }
