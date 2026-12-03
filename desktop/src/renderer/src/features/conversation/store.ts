@@ -11,7 +11,7 @@ import { applyLive, type Item, settled, itemOf } from '@aries/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { notesOf, takeNotes } from '../timeline/store'
 import { withNotes } from '@aries/core/text'
-import { client, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
+import { client, cutTimeline, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
 import {
   backgroundOf,
   type BackgroundItem,
@@ -577,6 +577,9 @@ export function suggestFiles(cwd: string, query: string): void {
 export async function rewind(agentId: string, messageId: string, mode: RewindMode): Promise<boolean> {
   try {
     await client.request('agent.rewind.request', { agentId, messageId, mode }, 120_000)
+    // Gone from the screen now: the record fetched again after it no longer has the message, and the last
+    // message on the screen not in the record would be kept as one sent from here that is still on its way.
+    if (mode !== 'files') cutTimeline(agentId, messageId)
     notify(mode === 'files' ? t('Files rewound') : t('Rewound'))
     return true
   } catch (error) {
