@@ -12,5 +12,18 @@
   "1 session selected": "已选 1 个会话",
   "{} sessions selected": "已选 {} 个会话",
   "Import 1 session": "导入 1 个会话",
-  "Select every session in {}": "选中 {} 里的全部会话"
+  "Select every session in {}": "选中 {} 里的全部会话",
+  "Collapse all": "全部收起",
+  "Expand all": "全部展开",
+  "Delete permanently": "永久删除",
+  "Delete “{}” permanently?": "永久删除「{}」？",
+  "Delete {} conversations permanently?": "永久删除 {} 个对话？",
+  "Aries's own copy is deleted and cannot be brought back. Your files and the session in Claude Code's, Codex's, or Antigravity's own history are not touched: while that session is there, it can be imported again.": "Aries 里的这份对话记录会被删除，无法恢复。你的文件，以及 Claude Code、Codex、Antigravity 自己历史里的会话都不受影响：只要那个会话还在，就可以从「导入」里再次导入。",
+  "Deleted 1 conversation": "已删除 1 个对话",
+  "Deleted {} conversations": "已删除 {} 个对话",
+  "1 conversation selected": "已选 1 个对话",
+  "{} conversations selected": "已选 {} 个对话",
+  "Could not delete": "无法删除",
+  "Only an archived conversation can be deleted": "只有已归档的对话可以删除",
+  "No archived conversations": "没有已归档的对话"
 }

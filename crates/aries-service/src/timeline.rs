@@ -19,7 +19,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 pub struct Row {
@@ -41,6 +41,20 @@ fn text_row(item: &Value) -> bool {
         item["type"].as_str(),
         Some("assistant_message" | "reasoning")
     )
+}
+
+/// Deletes the log of `agent` under `home`, and those of the agents it started.
+pub fn remove(home: &Path, agent: &str) -> io::Result<()> {
+    if !crate::pictures::named(agent) {
+        return Ok(());
+    }
+    let dir = home.join("timelines");
+    let there = |done: io::Result<()>| match done {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    };
+    there(fs::remove_file(dir.join(format!("{agent}.jsonl"))))?;
+    there(fs::remove_dir_all(dir.join(format!("{agent}.subs"))))
 }
 
 impl Timeline {

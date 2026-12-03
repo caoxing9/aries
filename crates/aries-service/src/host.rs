@@ -222,6 +222,7 @@ enum Told {
 /// does not wait on them.
 fn tell_codex(host: &Host, agents: &[String], told: &Told) {
     let Ok(config) = crate::config::read(&host.home) else { return };
+    let mut threads = Vec::new();
     for agent in agents.iter().filter_map(|id| host.state.agents.get(id)) {
         let Some(provider) = agent["provider"].as_str() else { continue };
         let settings = config["providers"][provider].clone();
@@ -235,8 +236,15 @@ fn tell_codex(host: &Host, agents: &[String], told: &Told) {
         else {
             continue;
         };
-        let told = told.clone();
-        tokio::task::spawn_local(async move {
+        threads.push((settings, thread));
+    }
+    if threads.is_empty() {
+        return;
+    }
+    let told = told.clone();
+    // One after another: each starts a Codex to tell, and there may be many.
+    tokio::task::spawn_local(async move {
+        for (settings, thread) in threads {
             let done = match &told {
                 Told::Archived(archived) => {
                     provider::codex::archive(&settings, &thread, *archived).await
@@ -251,8 +259,8 @@ fn tell_codex(host: &Host, agents: &[String], told: &Told) {
                 };
                 eprintln!("{what} Codex thread {thread}: {error}");
             }
-        });
-    }
+        }
+    });
 }
 
 /// What a workspace's agents add up to, the most pressing first.
@@ -661,6 +669,42 @@ impl Host {
             );
         }
         Ok(self.timelines.get_mut(&key).unwrap())
+    }
+
+    /// Lets go of `agents` and all that is kept of them here. Their CLIs'
+    /// own records of them are not Aries's, and stay: with no conversation
+    /// of it left, such a session is one to import again.
+    fn forget(&mut self, agents: &[String]) -> io::Result<()> {
+        for agent in agents {
+            let started = format!("{agent}/");
+            self.state.agents.remove(agent);
+            self.state.subagents.remove(agent);
+            self.state.inbox.remove(agent);
+            self.sessions.remove(agent);
+            self.stopping.remove(agent);
+            self.background.remove(agent);
+            self.rewinds.remove(agent);
+            self.behind.remove(agent);
+            self.timelines
+                .retain(|key, _| key != agent && !key.starts_with(&started));
+        }
+        self.state
+            .creations
+            .retain(|_, agent| !agents.contains(agent));
+        // The files once nothing on record names them: cut short between
+        // the two, what is left over is only files.
+        self.persist()?;
+        for agent in agents {
+            for gone in [
+                crate::timeline::remove(&self.home, agent),
+                crate::pictures::remove(&self.home, agent),
+            ] {
+                if let Err(error) = gone {
+                    eprintln!("Deleting what was kept of {agent}: {error}");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// What an agent that `agent` started said and did, read from its CLI's own
@@ -2620,6 +2664,34 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             }
             host.update_agent(agent_id);
             json!({"agent":enrich_agent(&host.home, &host.state.agents[agent_id])})
+        }
+        // Conversations deleted for good, out of the archive: all of them
+        // or, when one is not in it (restored meanwhile), none.
+        "delete_agents_request" => {
+            let mut gone: Vec<String> = Vec::new();
+            for id in request["agentIds"].as_array().ok_or("Missing agentIds")? {
+                let id = id.as_str().ok_or("Invalid agentIds")?;
+                // One deleted already, from another client, is as asked.
+                let Some(agent) = host.state.agents.get(id) else { continue };
+                if agent["archivedAt"].is_null() {
+                    return Err("Only an archived conversation can be deleted".into());
+                }
+                for id in std::iter::once(id.to_owned())
+                    .chain(crate::orchestration::workers_under(&host.state, id))
+                {
+                    if !gone.contains(&id) {
+                        gone.push(id);
+                    }
+                }
+            }
+            // Archived in Codex with its conversation, a thread would be in
+            // neither: listed by Codex no more, and not to be imported.
+            tell_codex(&host, &gone, &Told::Archived(false));
+            host.forget(&gone).map_err(|error| error.to_string())?;
+            for agent in &gone {
+                host.publish("agent_update", json!({"kind":"remove","agentId":agent}));
+            }
+            json!({"agentIds":gone})
         }
         // The client's answer to what an agent asked. The session says
         // when it is settled; with no session left to tell (the service
