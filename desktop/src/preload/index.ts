@@ -71,7 +71,6 @@ const settings = {
   clearPictures: call('settings:clearPictures'),
   agentCli: call('settings:agentCli'),
   updateAgent: call('settings:updateAgent'),
-  installAgent: call('settings:installAgent'),
   cliPatch: call('settings:cliPatch'),
 } as SettingsBridge
 
