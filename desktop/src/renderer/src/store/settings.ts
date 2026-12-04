@@ -151,6 +151,7 @@ export interface Settings {
 const KEY = 'aries.settings'
 const QUIET_KEY = 'aries.quiet-as-claude'
 const SYNTHWAVE_KEY = 'aries.synthwave-default'
+const USAGE_ON_KEY = 'aries.usage-summary-default-on'
 
 export const defaultSettings: Settings = {
   // A message written while the agent works waits its turn.
@@ -178,7 +179,7 @@ export const defaultSettings: Settings = {
   bubbleSide: 'right',
   bubbleRadius: 18,
   tableZebra: false,
-  usageSummary: false,
+  usageSummary: true,
   timestamps: false,
   radius: 8,
   composerShape: 'round',
@@ -245,6 +246,14 @@ function load(): Settings {
         localStorage.setItem(KEY, JSON.stringify(saved))
       }
       localStorage.setItem(SYNTHWAVE_KEY, '1')
+    }
+    // The usage chip was off by default for a while, and every save then kept that off: it comes back, once.
+    if (localStorage.getItem(USAGE_ON_KEY) !== '1') {
+      if (saved.usageSummary === false) {
+        delete saved.usageSummary
+        localStorage.setItem(KEY, JSON.stringify(saved))
+      }
+      localStorage.setItem(USAGE_ON_KEY, '1')
     }
     // The island was on or off before it followed the notch: on was only the default (then on without a notch too),
     // so it follows the notch now; off stays off.
