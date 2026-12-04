@@ -190,7 +190,7 @@ beforeAll(async () => {
   await serviceRequest('project.add.request', { cwd: project })
   realProject = realpathSync(project)
 
-  bridge = new Bridge({ host: '127.0.0.1', bonjour: false, pushEvery: 300, silenceMs: 4000 })
+  bridge = new Bridge({ host: '127.0.0.1', bonjour: false, pushEvery: 300, silenceMs: 4000, refusedMs: 1500 })
   // Each event with the connections as they were then.
   bridge.on('event', (e) => events.push({ ...e, connections: bridge.connections() } as never))
   await bridge.start()
@@ -339,6 +339,40 @@ describe('a phone (Rust) through this bridge', () => {
     expect(gone.lines.some((l) => l.event === 'projects')).toBe(false)
   })
 
+  it('a device with no pairing here is told so and kept waiting, not dropped at once', async () => {
+    const said: string[] = []
+    const warn = console.warn
+    console.warn = (...args: unknown[]) => void said.push(args.join(' '))
+    // A token that opens nothing; and the right one in a frame from before Aries.
+    for (const auth of [
+      { type: 'aries_bridge_auth', token: 'revoked-long-ago', device: 'Stale Phone' },
+      { type: 'sophon_bridge_auth', token: bridgeFile().token, device: 'Earlier Phone' },
+    ]) {
+      const socket = await Socket.connect(`ws://127.0.0.1:${bridge.port}/ws`, 3000)
+      const channel = await handshake(socket, bridge.publicKey)
+      const at = Date.now()
+      socket.send(channel.sender.seal(JSON.stringify(auth)))
+      // Its hello, as it says it without waiting: dropped.
+      socket.send(channel.sender.seal(JSON.stringify({ type: 'hello', protocolVersion: 1 })))
+      const told = JSON.parse(String(channel.receiver.open((await socket.recv(3000))!)))
+      expect(told).toMatchObject({ type: 'hello.rejected', reason: expect.stringMatching(/not paired/) })
+      expect(bridge.connections().some((c) => c.device === auth.device)).toBe(false)
+      // Nothing more comes, and it is let go only after the wait.
+      expect(await socket.recv(5000)).toBeNull()
+      expect(Date.now() - at).toBeGreaterThanOrEqual(1400)
+    }
+    // One that leaves first is not waited for.
+    const socket = await Socket.connect(`ws://127.0.0.1:${bridge.port}/ws`, 3000)
+    const channel = await handshake(socket, bridge.publicKey)
+    socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: 'no', device: 'Gone' })))
+    await socket.recv(3000)
+    socket.close()
+    console.warn = warn
+    // Named in the log, each once: which device it is.
+    expect(said.filter((l) => l.includes('"Stale Phone" (aries_bridge_auth)'))).toHaveLength(1)
+    expect(said.filter((l) => l.includes('"Earlier Phone" (sophon_bridge_auth)'))).toHaveLength(1)
+  })
+
   it('a phone gone silent is let go', async () => {
     // The handshake and the token, then nothing: no ping.
     const socket = await Socket.connect(`ws://127.0.0.1:${bridge.port}/ws`, 3000)
@@ -351,6 +385,52 @@ describe('a phone (Rust) through this bridge', () => {
     await until(() => bridge.connections().some((c) => c.device === 'Quiet Phone'))
     await until(() => !bridge.connections().some((c) => c.device === 'Quiet Phone'), 10_000)
     socket.close()
+  })
+})
+
+describe('this app (TypeScript) through this bridge', () => {
+  it('through the relay, both ends deflate what is long; on the LAN neither does', async () => {
+    const offer = formatRelayOffer(bridgeFile().relayId, bridge.publicKey, `127.0.0.1:${relayPort}`, false)
+    const token = bridgeFile().token as string
+    const list = (pad: string) =>
+      JSON.stringify({ type: 'session', message: { type: 'project.list.request', requestId: `z-${pad.length}`, pad } })
+    const projects = (upstream: { onFrame(l: (f: unknown) => void): void }, id: string) =>
+      new Promise<Record<string, any>>((resolve) => {
+        upstream.onFrame((f) => {
+          const v = JSON.parse(String(f))
+          if (v.message?.payload?.requestId === id) resolve(v.message.payload)
+        })
+      })
+
+    // As a phone away from home: no LAN address answers, so its place at the relay.
+    const away = formatPairingLink({ addrs: '127.0.0.1:1', key: bridge.publicKey, token }, offer, 'Mac')
+    const upstream = await connectHost(away, { bonjour: false })
+    expect(upstream.via).toBe('relay')
+    upstream.send(JSON.stringify({ type: 'hello', protocolVersion: 1 }))
+    // A request long enough to be deflated: the bridge reads it as it was written.
+    const pad = 'the same words again and again. '.repeat(400)
+    const got = projects(upstream, `z-${pad.length}`)
+    upstream.send(list(pad))
+    expect((await got).projects.map((p: { projectRootPath: string }) => p.projectRootPath)).toEqual([realProject])
+    upstream.close()
+
+    // What the relay carries of it: binary, and a fraction of the words.
+    const wire = async (url: string, deflate: boolean) => {
+      const socket = await Socket.connect(url, 3000)
+      const channel = await handshake(socket, bridge.publicKey, 10_000, { deflate })
+      socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token, device: 'Wire' })))
+      const sealed = channel.sender.seal(list(pad))
+      socket.close()
+      return sealed
+    }
+    const relayUrl = `ws://127.0.0.1:${relayPort}/ws?serverId=${bridgeFile().relayId}&role=client&v=2`
+    const deflated = await wire(relayUrl, true)
+    expect(deflated).toBeInstanceOf(Uint8Array)
+    expect((deflated as Uint8Array).length).toBeLessThan(pad.length / 10)
+    // The bridge on the LAN takes no deflated records, whatever is offered.
+    const plain = await wire(`ws://127.0.0.1:${bridge.port}/ws`, true)
+    expect(typeof plain).toBe('string')
+    expect((plain as string).length).toBeGreaterThan(pad.length)
   })
 })
 

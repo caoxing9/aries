@@ -303,7 +303,14 @@ space's monthly cap (`~/.aries/space-limits.json`) is measured there too:
 the bridge refuses a capped space's new messages from its devices.
 
 No peer to peer (iroh): a phone away from home comes through the relay (an
-old phone's first connection waits up to 8 s for its peer to peer try). A phone's GitHub (its pull requests) is this Mac's `gh`
+old phone's first connection waits up to 8 s for its peer to peer try).
+Through the relay, a session's long text is deflated before it is sealed and
+every record travels as binary, when both ends offer it in the handshake
+(`@aries/bridge/channel`); on the LAN, and with an app not updated yet, records
+are as they were. A device the bridge refuses (a revoked token, an app from
+before Aries) is told so (`hello.rejected`) and kept waiting a minute before
+it is let go, so that one which tries again at once does not come twice a
+second; `aries.log` names it, once an hour. A phone's GitHub (its pull requests) is this Mac's `gh`
 (`aries_github_request`, `src/main/github.ts`).
 
 ### Phones and hosts, tested against the earlier phone app's code

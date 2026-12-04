@@ -91,7 +91,14 @@ export interface BridgeOptions {
   pushEvery?: number
   /** How long a connected device may stay silent (it pings every 10 s). */
   silenceMs?: number
+  /** How long a refused device is kept waiting before it is let go. */
+  refusedMs?: number
 }
+
+/** What a refused device is told. */
+const NOT_PAIRED = 'This device is not paired with this computer. Pair it again.'
+/** The refused devices kept waiting at once; one more is let go at once. */
+const REFUSED_AT_ONCE = 32
 
 /** The bridge's own file (`bridge.json`). */
 interface State {
@@ -195,11 +202,17 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   private pushTimer: ReturnType<typeof setInterval> | null = null
   private readonly pushWritten = new Set<string>()
   private readonly silenceMs: number
+  private readonly refusedMs: number
+  /** The refused devices kept waiting now. */
+  private refused = 0
+  /** When each refused device was last named in the log. */
+  private readonly refusedSaid = new Map<string, number>()
 
   constructor(private readonly options: BridgeOptions = {}) {
     super()
     this.state = loadState()
     this.silenceMs = options.silenceMs ?? 35_000
+    this.refusedMs = options.refusedMs ?? 60_000
   }
 
   /** Starts listening (the saved port, else any), advertised on the LAN. */
@@ -559,7 +572,8 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       if (frame === null) return
       if (typeof frame !== 'string') continue
       try {
-        channel = respond(this.state.privateKey, frame)
+        // Through the relay, where bytes are what is short, records are deflated.
+        channel = respond(this.state.privateKey, frame, { deflate: relayed })
       } catch {}
     }
     const { ready, sender, receiver } = channel
@@ -590,9 +604,9 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       phone.send(sender.seal(reply))
       return
     }
-    if (first.type !== 'aries_bridge_auth' && first.type !== 'victor_bridge_auth') throw new Error('no pairing token')
-    const who = this.authorize(pairing, said)
-    if (!who) throw new Error('wrong pairing token')
+    const who =
+      first.type === 'aries_bridge_auth' || first.type === 'victor_bridge_auth' ? this.authorize(pairing, said) : null
+    if (!who) return this.refuse(phone, sender, `"${said}" (${str(first.type) ?? 'no type'})`, relayed)
     // A device asking how it reaches the bridge peer to peer is told
     // nothing: this bridge has no peer to peer endpoint (yet); it keeps the
     // LAN and the relay.
@@ -613,6 +627,39 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       this.conns.delete(conn)
       this.emitEvent({ type: 'disconnected', conn })
     }
+  }
+
+  /**
+   * A device whose token opens nothing here (revoked), or which says
+   * something else than a token (an app from before Aries, whose frames had
+   * other names): told so, as the service tells a client it refuses, and
+   * then kept waiting before it is let go. Dropped at once, such an app is
+   * back within half a second, for as long as it runs: twice a second
+   * through the relay, each time a socket there and a handshake here.
+   */
+  private async refuse(phone: Socket, sender: Sender, who: string, relayed: boolean): Promise<void> {
+    phone.send(sender.seal(JSON.stringify({ type: 'hello.rejected', reason: NOT_PAIRED })))
+    // In the log once an hour for each: which device it is, for whoever looks for it.
+    const name = who.replace(/[^\x20-\x7e\u00a0-\uffff]/g, '').slice(0, 120)
+    if (Date.now() - (this.refusedSaid.get(name) ?? 0) > 3_600_000) {
+      if (this.refusedSaid.size >= 64) this.refusedSaid.clear()
+      this.refusedSaid.set(name, Date.now())
+      console.warn(
+        `the bridge refused a device with no pairing here, ${relayed ? 'through the relay' : 'on the LAN'}: ${name}`,
+      )
+    }
+    if (this.refused >= REFUSED_AT_ONCE) return
+    this.refused += 1
+    // What it sends meanwhile is read and dropped; its leaving ends the wait.
+    phone.onFrame(() => {})
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, this.refusedMs)
+      void phone.closed.then(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+    this.refused -= 1
   }
 
   /** Asks the app whether `device` may pair, and answers the phone: a link with a token of its own, or a refusal. */
