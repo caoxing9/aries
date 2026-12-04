@@ -5,7 +5,7 @@
 // Tailscale, a tunnel) with the service's password. The Mac app uses it to
 // reach another computer, the phone app to reach every one.
 
-import { b64, type Channel, type Frame, Handshake } from './channel'
+import { b64, type Channel, type ChannelOptions, type Frame, Handshake } from './channel'
 import { offerUrl, parsePairingLink, type RelayOffer } from './links'
 import { Socket, type WebSocketFactory } from './socket'
 
@@ -45,8 +45,13 @@ export function wsUrl(url: string): string {
  * The end-to-end handshake as a phone runs it: the hello every second
  * until the other end is ready (the relay may not have it yet).
  */
-export async function handshake(socket: Socket, daemonKey: Uint8Array, ms = 20_000): Promise<Channel> {
-  const hs = new Handshake(daemonKey)
+export async function handshake(
+  socket: Socket,
+  daemonKey: Uint8Array,
+  ms = 20_000,
+  options: ChannelOptions = {},
+): Promise<Channel> {
+  const hs = new Handshake(daemonKey, options)
   const deadline = Date.now() + ms
   socket.send(hs.hello)
   let lastHello = Date.now()
@@ -100,7 +105,11 @@ async function viaBridge(
 ): Promise<Upstream> {
   const socket = await Socket.connect(env.webSocket, url, connectMs)
   try {
-    const channel = await handshake(socket, key, via === 'lan' ? 10_000 : 20_000)
+    // Through the relay, where bytes are what is short, records are deflated.
+    // Offered to Aries's own bridge alone (the one a token is for): how
+    // another daemon takes a flag it does not know is not ours to say.
+    const deflate = via === 'relay' && token !== null
+    const channel = await handshake(socket, key, via === 'lan' ? 10_000 : 20_000, { deflate })
     if (token)
       socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token, device: env.deviceName() })))
     return sealed(socket, channel, via)
