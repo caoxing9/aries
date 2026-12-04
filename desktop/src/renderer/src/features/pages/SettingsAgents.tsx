@@ -104,45 +104,9 @@ import {
   updateAgent,
   usePages,
 } from './store'
-import antigravitySvg from './icons/antigravity.svg?raw'
-import claudeSvg from './icons/claude.svg?raw'
-import codexSvg from './icons/codex.svg?raw'
-import geminiSvg from './icons/gemini.svg?raw'
-import grokSvg from '../composer/marks/grok.svg?raw'
+import { ProviderMark } from '../ProviderMark'
 
 type Json = Record<string, unknown>
-
-// ---------------------------------------------------------------------------
-// Marks
-
-// Without their `<title>`s and comments: the row's own words name it.
-const bare = (svg: string) => svg.replace(/<!--[\s\S]*?-->/g, '').replace(/<title>[\s\S]*?<\/title>/g, '')
-const MARKS: Record<string, string> = {
-  claude: bare(claudeSvg),
-  codex: bare(codexSvg),
-  antigravity: bare(antigravitySvg),
-  gemini: bare(geminiSvg),
-  grok: bare(grokSvg),
-}
-
-/** An agent's mark (the model picker's): Claude's, Codex's, Antigravity's, Gemini's, Grok's; a chip for others. */
-export function ProviderMark({ family, size = 16 }: { family: string; size?: number }) {
-  const svg = MARKS[family]
-  if (!svg) return <Cpu className="text-muted-foreground" style={{ width: size, height: size }} />
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'inline-flex shrink-0 [&>svg]:size-full',
-        (family === 'codex' || family === 'grok') && 'text-foreground',
-        family === 'gemini' && 'text-primary',
-        family === 'claude' && 'text-[#d97757]',
-      )}
-      style={{ width: size, height: size }}
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
-  )
-}
 
 // ---------------------------------------------------------------------------
 // Where a provider stands
