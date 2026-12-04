@@ -319,34 +319,60 @@ struct LockScreen: View {
   let shown: Shown
   let host: String
   let stale: Bool
-  /// The first approval it shows, answered here.
+  /// The first approval among the rows it can show with the buttons (two), answered here.
   var asking: String? {
-    shown.rows.prefix(3).first { $0.stage == "permission" && !($0.permission ?? "").isEmpty }?.id
+    shown.rows.prefix(2).first { $0.stage == "permission" && !($0.permission ?? "").isEmpty }?.id
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        MagicCircle(size: 18)
-        Text("Aries").font(.headline)
-        if stale {
-          Text(zh ? "· 可能不是最新" : "· may be out of date").font(.caption).foregroundStyle(.secondary)
-        }
-        Spacer()
-        Counts(shown: shown)
+    // The Lock Screen gives it 160 points and cuts off what is over, top and
+    // bottom alike: three rows at most (two with the buttons), and fewer
+    // where those would not fit (a larger text size), the header's counts
+    // telling the rest; at the largest sizes, one row without its buttons.
+    let most = asking == nil ? 3 : 2
+    ViewThatFits(in: .vertical) {
+      ForEach((1...most).reversed(), id: \.self) { rows in
+        Content(shown: shown, host: host, stale: stale, asking: asking, rows: rows)
       }
-      // The Lock Screen gives it 160 points: a row fewer with the buttons.
-      ForEach(shown.rows.prefix(asking == nil ? 4 : 3), id: \.id) { row in
-        RowView(row: row, host: host)
-        // The first approval is answered here.
-        if row.id == asking {
-          Answer(row: row, host: host)
-        }
-      }
-      if shown.rows.isEmpty {
-        Text(zh ? "都完成了" : "All done").font(.subheadline).foregroundStyle(.secondary)
+      if asking != nil {
+        Content(shown: shown, host: host, stale: stale, asking: nil, rows: 1)
       }
     }
-    .padding(14)
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
+  }
+
+  /// The header and the first `rows` rows.
+  struct Content: View {
+    let shown: Shown
+    let host: String
+    let stale: Bool
+    let asking: String?
+    let rows: Int
+    var body: some View {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          MagicCircle(size: 18)
+          Text("Aries").font(.headline)
+          if stale {
+            Text(zh ? "· 可能不是最新" : "· may be out of date").font(.caption).foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+          Spacer()
+          Counts(shown: shown)
+        }
+        ForEach(shown.rows.prefix(rows), id: \.id) { row in
+          RowView(row: row, host: host)
+          // The first approval is answered here.
+          if row.id == asking {
+            Answer(row: row, host: host)
+          }
+        }
+        if shown.rows.isEmpty {
+          Text(zh ? "都完成了" : "All done").font(.subheadline).foregroundStyle(.secondary)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
   }
 }
 

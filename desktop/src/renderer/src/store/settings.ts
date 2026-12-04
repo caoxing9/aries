@@ -132,6 +132,8 @@ export interface Settings {
   orchestrationDisplay: OrchestrationDisplay
   /** Preferred external code editor for "Open in …". */
   preferredEditor: PreferredEditor
+  /** The plans left out of the usage pill at the top right (their ids): they keep a line in its card, to bring back. */
+  hiddenUsage: string[]
 }
 
 const KEY = 'aries.settings'
@@ -192,6 +194,7 @@ export const defaultSettings: Settings = {
   fontSize: 14,
   orchestrationDisplay: 'inline',
   preferredEditor: 'cursor',
+  hiddenUsage: [],
 }
 
 function load(): Settings {

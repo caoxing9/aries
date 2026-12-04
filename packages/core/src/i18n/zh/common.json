@@ -1269,6 +1269,8 @@
   "This uses 1 of your {} {} reset credits ({}). It cannot be undone.": "将使用你 {} 次 {} 重置额度中的 1 次（{}），无法撤销。",
   "This week": "本周",
   "This week left": "本周剩余",
+  "Show in top bar": "在顶栏显示",
+  "Hide from top bar": "从顶栏隐藏",
   "This {} file can't be shown as text": "这个 {} 文件无法以文本显示",
   "Through Magpie": "经 Magpie",
   "Through a gateway": "经由网关",

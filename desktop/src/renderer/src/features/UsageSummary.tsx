@@ -4,14 +4,16 @@
 // 5-hour one). Green while there is plenty, amber under 25%, red under 10%.
 // The pointer resting on it opens each one's windows and when they start
 // again (and stays open while the pointer is in it); a press on the
-// readings opens the usage page.
+// readings opens the usage page. The eye beside each name in the card takes
+// it out of the pill (and folds it to its name in the card) or brings it back.
 
-import { Activity, RotateCw } from 'lucide-react'
+import { Activity, Eye, EyeOff, RotateCw } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
 import { t, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { showPage } from '@/store/app'
+import { updateSettings, useSettings } from '@/store/settings'
 import { limitWindow, Ring, useLimits } from './composer/bars'
 
 const WEEK = 7 * 86_400
@@ -64,10 +66,18 @@ function useReadings() {
   })
 }
 
+/** Takes a plan out of the pill, or brings it back. */
+function toggleShown(id: string) {
+  const hidden = useSettings.getState().hiddenUsage
+  updateSettings({ hiddenUsage: hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id] })
+}
+
 export function UsageSummary() {
   useZh()
   const list = useReadings()
+  const hidden = useSettings((s) => s.hiddenUsage)
   if (!list.length) return null
+  const shown = list.filter((u) => !hidden.includes(u.id))
   return (
     <HoverCard.Root openDelay={120} closeDelay={180}>
       <HoverCard.Trigger asChild>
@@ -81,8 +91,16 @@ export function UsageSummary() {
             onClick={() => showPage('usage')}
             className="flex h-full min-w-0 items-center gap-2.5 overflow-hidden rounded-full pr-3 pl-3 hover:bg-accent/60"
           >
-            <span className="shrink-0 text-[11px] text-(--fg-faint)">{t('This week left')}</span>
-            {list.map((u) => (
+            {shown.length ? (
+              <span className="shrink-0 text-[11px] text-(--fg-faint)">{t('This week left')}</span>
+            ) : (
+              // Every plan taken out: the pill stays, as a way back to them.
+              <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground [&_svg]:size-3.5">
+                <Activity />
+                {t('Usage')}
+              </span>
+            )}
+            {shown.map((u) => (
               <span key={u.id} className="flex shrink-0 items-center gap-[5px]">
                 <Ring pct={u.left} className={tone(u.left)} />
                 <span className="max-w-28 truncate text-[12.5px] font-medium">{u.name}</span>
@@ -99,25 +117,52 @@ export function UsageSummary() {
           className="z-50 flex w-[300px] flex-col rounded-xl border bg-popover p-2 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
           data-testid="usage-details"
         >
-          {list.map((u) => (
-            <div key={u.id} className="flex flex-col gap-1.5 px-2 py-2">
-              <span className="text-[13px] font-semibold">{u.name}</span>
-              {u.windows.map((w) => (
-                <div key={w.word} className="flex items-center gap-2">
-                  <span className="w-[42px] text-[11.5px] text-muted-foreground">{t(w.word)}</span>
-                  <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-muted">
-                    <span className={cn('block h-full rounded-full', fill(w.left))} style={{ width: `${w.left}%` }} />
+          {list.map((u) => {
+            const off = hidden.includes(u.id)
+            return (
+              <div key={u.id} className={cn('flex flex-col gap-1.5 px-2', off ? 'py-1' : 'py-2')}>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      'min-w-0 flex-1 truncate text-[13px] font-semibold',
+                      off && 'font-normal text-(--fg-faint)',
+                    )}
+                  >
+                    {u.name}
                   </span>
-                  <span className={cn('w-9 text-right font-mono text-[11.5px]', tone(w.left))}>
-                    {Math.round(w.left)}%
-                  </span>
-                  <span className="w-[54px] text-right font-mono text-[11.5px] text-(--fg-faint)">
-                    {w.resetsIn ? timeLeft(w.resetsIn) : ''}
-                  </span>
+                  <button
+                    type="button"
+                    aria-label={off ? t('Show in top bar') : t('Hide from top bar')}
+                    title={off ? t('Show in top bar') : t('Hide from top bar')}
+                    aria-pressed={!off}
+                    onClick={() => toggleShown(u.id)}
+                    data-testid="usage-toggle"
+                    className="flex size-6 shrink-0 cursor-default items-center justify-center rounded-md text-(--fg-faint) outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent [&_svg]:size-3.5"
+                  >
+                    {off ? <EyeOff /> : <Eye />}
+                  </button>
                 </div>
-              ))}
-            </div>
-          ))}
+                {!off &&
+                  u.windows.map((w) => (
+                    <div key={w.word} className="flex items-center gap-2">
+                      <span className="w-[42px] text-[11.5px] text-muted-foreground">{t(w.word)}</span>
+                      <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className={cn('block h-full rounded-full', fill(w.left))}
+                          style={{ width: `${w.left}%` }}
+                        />
+                      </span>
+                      <span className={cn('w-9 text-right font-mono text-[11.5px]', tone(w.left))}>
+                        {Math.round(w.left)}%
+                      </span>
+                      <span className="w-[54px] text-right font-mono text-[11.5px] text-(--fg-faint)">
+                        {w.resetsIn ? timeLeft(w.resetsIn) : ''}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )
+          })}
           <div className="mx-1 my-1.5 h-px bg-border" />
           <Action icon={<Activity />} label={t('Open usage')} onClick={() => showPage('usage')} />
           <Action icon={<RotateCw />} label={t('Refresh')} onClick={() => useLimits.refresh()} />

@@ -12,11 +12,12 @@ import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
-import { applyPick, filterCommands, relativeTo, triggerAt } from '@aries/core/conversation'
+import { applyPick, filterCommands, type Queued, relativeTo, sentSegments, triggerAt } from '@aries/core/conversation'
 import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { hidden, hint, native, type Native } from '@aries/core/slash'
 import { ChipInput } from '@/components/ChipInput'
+import { PictureViewer } from '@/components/PictureViewer'
 import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
@@ -26,6 +27,7 @@ import { notify } from '@/lib/notice'
 import {
   addFile,
   addImage,
+  bracketName,
   editQueued,
   loadCommands,
   messageOf,
@@ -41,6 +43,7 @@ import {
   useChat,
 } from './store'
 import { planPicked } from './picked'
+import { SentChip } from './Rows'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 import { newConversationPlace } from '@/features/projects/newPlace'
 
@@ -157,6 +160,7 @@ export function Chips({ chatKey, className }: { chatKey: string; className?: str
 /** The messages queued for the turn's end, each to edit, steer now or take back. */
 function Queue({ agent }: { agent: Agent }) {
   const queue = useChat((s) => s.queues[agent.id] ?? NO_LIST)
+  const [shown, setShown] = useState<string | null>(null)
   if (!queue.length) return null
   return (
     <View className="mx-3 mb-2 rounded-2xl border border-border bg-card px-3 pt-2 pb-1">
@@ -170,9 +174,7 @@ function Queue({ agent }: { agent: Agent }) {
       </View>
       {queue.map((q) => (
         <View key={q.id} className="min-h-9 flex-row items-center gap-1">
-          <Text className="flex-1 text-sm text-muted-foreground" numberOfLines={1}>
-            {q.text || (q.images.length ? `[${q.images[0].name}]` : '')}
-          </Text>
+          <QueuedLine item={q} onOpen={setShown} />
           <Pressable
             hitSlop={6}
             onPress={() => editQueued(agent.id, q.id)}
@@ -192,7 +194,42 @@ function Queue({ agent }: { agent: Agent }) {
           </Pressable>
         </View>
       ))}
+      <PictureViewer uri={shown} onClose={() => setShown(null)} />
     </View>
+  )
+}
+
+/**
+ * A queued message on one line, as it was typed: its pictures and files the
+ * chips they were in the composer (as a sent message's), a picture's opening
+ * large; the pictures its words do not name, at its end.
+ */
+function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => void }) {
+  const pictures = useMemo(
+    () => item.images.map((i) => ({ name: bracketName(i.name), uri: `data:${i.mime};base64,${i.data}` })),
+    [item.images],
+  )
+  const free = [...pictures]
+  const parts = sentSegments(item.text.replace(/\n/g, ' '))
+  const chip = (name: string, key: string | number) => {
+    const at = free.findIndex((p) => p.name === name)
+    const thumb = at >= 0 ? free.splice(at, 1)[0].uri : undefined
+    return <SentChip key={key} name={name} thumb={thumb} scale={1} onOpen={() => thumb && onOpen(thumb)} />
+  }
+  const line = parts.map((p, i) => ('text' in p ? p.text : chip(p.chip, i)))
+  const rest = [...free].map((p) => chip(p.name, `rest-${p.name}`))
+  return (
+    // A chip opening the line: a zero-width space before it carries the text's line height (as a sent bubble's).
+    <Text
+      className="flex-1 text-sm text-muted-foreground"
+      style={{ lineHeight: 24, paddingBottom: 3, marginBottom: -3 }}
+      numberOfLines={1}
+    >
+      {parts[0] && 'chip' in parts[0] ? '\u200B' : null}
+      {!parts.length && rest.length ? '\u200B' : null}
+      {line}
+      {rest}
+    </Text>
   )
 }
 
