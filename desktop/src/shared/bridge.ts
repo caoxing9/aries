@@ -230,6 +230,11 @@ export interface AriesBridge {
     push(state: IslandState): void
     /** Shows the island, or takes it away (Settings › Notch). */
     setEnabled(on: boolean): void
+    /** Shows Aries's mark in the menu bar (the island's popover under it), or takes it away (Settings › Notch). */
+    setMenuBar(on: boolean): void
+    /** A screen with a notch among this Mac's, and when that changes (a lid opened or closed): the island's default. */
+    hasNotch(): Promise<boolean>
+    onNotch(listener: (notch: boolean) => void): () => void
     onAsk(listener: (ask: IslandAsk) => void): () => void
   }
   /** This computer's session logs, and the spaces' monthly caps. */

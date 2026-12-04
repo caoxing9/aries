@@ -4,7 +4,8 @@
 // has run) at its right; nothing at all while nothing runs or waits. With
 // the pointer on it, it opens down into the conversations, each to open in
 // Aries, an approval to answer where it is. Without a notch, a pill under
-// the menu bar.
+// the menu bar; or, under Aries's mark in the menu bar, the island open in
+// a popover of its own (`MenuBarPanel`).
 
 import { Check, Hand, MessageCircleQuestion, Plus, TriangleAlert } from 'lucide-react'
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -167,6 +168,39 @@ function RestRight({ state }: { state: IslandState }) {
   return <span className={cn('font-mono text-[12px] font-semibold tabular-nums', tone)}>{count}</span>
 }
 
+/** Under Aries's mark in the menu bar: the island open, as wide as its window, which follows its height. */
+function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }) {
+  const panel = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = panel.current
+    if (!el) return
+    const measure = () => bridge.setSize(el.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const zh = state?.zh ?? false
+  const rows = state?.rows ?? []
+  const top = rows[0]
+  return (
+    <div ref={panel} className="overflow-hidden rounded-[14px] bg-black text-white">
+      <div className="flex h-10 items-center justify-between px-4">
+        <span className="flex items-center gap-2">
+          {top ? <StageIcon stage={top.stage} /> : <WorkingMark className="size-4" ground="dark" still />}
+          <span className="text-[12.5px] font-semibold">Aries</span>
+        </span>
+        {top && <RestRight state={state!} />}
+      </div>
+      <div className="flex max-h-[520px] flex-col overflow-y-auto px-2 pb-2.5">
+        {rows.length ? rows.map((row) => <Row key={row.id} row={row} zh={zh} now={now} />) : <Quiet zh={zh} />}
+        <Usage usage={state?.usage ?? []} zh={zh} />
+      </div>
+    </div>
+  )
+}
+
 function Island() {
   const [state, setState] = useState<IslandState | null>(null)
   const [place, setPlace] = useState<IslandPlace | null>(null)
@@ -212,6 +246,7 @@ function Island() {
   }, [open, state])
 
   if (!place) return null
+  if (place.menuBar) return <MenuBarPanel state={state} now={now} />
   const zh = state?.zh ?? false
   const rows = state?.rows ?? []
   const active = rows.length > 0

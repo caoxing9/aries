@@ -22,7 +22,7 @@ directories:
 files:
   - out/**/*
   - package.json
-  - "!**/node_modules/**/*"
+  - '!**/node_modules/**/*'
 asar: true
 
 # The service and its plugins: `scripts/stage-service.sh` puts them here.
@@ -32,6 +32,9 @@ extraResources:
   # The Dock's icons one can pick (Settings › Appearance; `src/main/appIcon.ts`).
   - from: resources/app-icons
     to: app-icons
+  # Aries's mark in the menu bar, where there is no notch (`src/main/island.ts`).
+  - from: resources/tray
+    to: tray
   # The name people read, in each language the bundle has (see extendInfo).
   - from: build/lproj/en.lproj
     to: en.lproj
@@ -52,7 +55,7 @@ mac:
   artifactName: Aries-${version}-mac-${arch}.${ext}
   icon: ../assets/app-icon/AppIcon.icns
   category: public.app-category.developer-tools
-  minimumSystemVersion: "14.0"
+  minimumSystemVersion: '14.0'
   darkModeSupport: true
   # Signing: a Developer ID Application identity from the keychain, or the
   # certificate in CSC_LINK (base64 .p12) and CSC_KEY_PASSWORD. Without one

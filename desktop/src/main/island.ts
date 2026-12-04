@@ -4,14 +4,18 @@
 // sides, and with the pointer on it, the conversations that wait, run or
 // just ended, each to open or answer. Without a notch, it hangs under the
 // menu bar of the main screen. It never takes the keyboard (a non-activating
-// panel) and lets the pointer through except where it draws. Turned off
-// in Settings › Notch.
+// panel) and lets the pointer through except where it draws. Settings ›
+// Notch: on by itself where there is a notch, else only when turned on.
+//
+// Where there is no notch, Aries's mark in the menu bar (with how many wait
+// or run beside it) does the island's work instead: pressed, it drops the
+// island's page, open, under it (`menuBar`).
 //
 // What it shows is the app's page's to say (`island:push`, from its agents);
 // what is pressed on it goes back to that page (`island:ask`).
 
 import { join } from 'node:path'
-import { app, BrowserWindow, type Display, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, type Display, ipcMain, nativeImage, screen, Tray } from 'electron'
 import type { IslandAsk, IslandPlace, IslandState } from '../shared/island'
 import { mainWindow, showMainWindow } from './window'
 
@@ -70,10 +74,28 @@ let island: BrowserWindow | null = null
 let state: IslandState | null = null
 let place: IslandPlace | null = null
 
-/** A display's notch (a built-in screen whose menu bar is the notch's height) and menu bar. */
+/** The mark in the menu bar, and the island's page dropped under it. */
+let tray: Tray | null = null
+let popover: BrowserWindow | null = null
+/** When the popover last went away by itself (the press on the mark that took the keyboard from it, not to reopen it). */
+let popoverHiddenAt = 0
+const POPOVER_WIDTH = 400
+/** Where the popover's page draws: open, as wide as its window. */
+const POPOVER_PLACE: IslandPlace = { notch: false, notchWidth: 0, barHeight: 0, menuBar: true }
+
+/**
+ * A notched screen is a 16:10 one with the strip beside the notch added above it (1512×982, 1728×1117, 1470×956,
+ * 1710×1112 at their default sizes, ≈1.54): squarer than any screen without one (16:10, 1.6; an iMac's 16:9). So a
+ * screen with a notch is built in, its menu bar the notch's height and its shape that one; the menu bar's height
+ * alone takes some screens without a notch for one.
+ */
+const NOTCHED_RATIO = 1.58
+
+/** A display's notch and menu bar. */
 function placeOf(display: Display): IslandPlace {
   const bar = display.workArea.y - display.bounds.y
-  const notch = display.internal && bar >= 30
+  const { width, height } = display.bounds
+  const notch = display.internal && bar >= 30 && width / height < NOTCHED_RATIO
   // The notch is a point shorter than the work area's top says (32 and 33 on a 14" MacBook Pro, NSScreen's
   // safe area against Electron's): the island no lower than the notch.
   return { notch, notchWidth: notch ? NOTCH_WIDTH : 0, barHeight: bar > 0 ? (notch ? bar - 1 : bar) : 24 }
@@ -84,8 +106,43 @@ function displayOf(): Display {
   return screen.getAllDisplays().find((d) => placeOf(d).notch) ?? screen.getPrimaryDisplay()
 }
 
+/** A screen with a notch among this Mac's (its own, unless its lid is closed). */
+function hasNotch(): boolean {
+  return screen.getAllDisplays().some((d) => placeOf(d).notch)
+}
+
+/** The app's pages, told when a screen with a notch comes or goes (the island's and the mark's defaults follow it). */
+function sendNotch(): void {
+  const notch = hasNotch()
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window !== island && window !== popover && !window.isDestroyed()) window.webContents.send('island:notch', notch)
+  }
+}
+
 function send(channel: string, value: unknown): void {
   if (island && !island.isDestroyed()) island.webContents.send(channel, value)
+}
+
+/** To the island and the popover alike. */
+function sendBoth(channel: string, value: unknown): void {
+  send(channel, value)
+  if (popover && !popover.isDestroyed()) popover.webContents.send(channel, value)
+}
+
+function loadIslandPage(window: BrowserWindow): void {
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
+    void window.loadURL(`${process.env.ELECTRON_RENDERER_URL}/island.html`)
+  } else {
+    void window.loadFile(join(__dirname, '../renderer/island.html'))
+  }
+}
+
+const islandPreferences = {
+  preload: join(__dirname, '../preload/island.js'),
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  spellcheck: false,
 }
 
 /** At the top of the screen with the notch, centred on it. */
@@ -117,13 +174,7 @@ function createIsland(): void {
     type: 'panel',
     alwaysOnTop: true,
     enableLargerThanScreen: true,
-    webPreferences: {
-      preload: join(__dirname, '../preload/island.js'),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      spellcheck: false,
-    },
+    webPreferences: islandPreferences,
   })
   // Over the menu bar and full-screen apps, on every desktop.
   island.setAlwaysOnTop(true, 'screen-saver')
@@ -131,12 +182,7 @@ function createIsland(): void {
   // The pointer goes through until it is on what the page draws (`island:interactive`).
   island.setIgnoreMouseEvents(true, { forward: true })
   position()
-
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    void island.loadURL(`${process.env.ELECTRON_RENDERER_URL}/island.html`)
-  } else {
-    void island.loadFile(join(__dirname, '../renderer/island.html'))
-  }
+  loadIslandPage(island)
   island.once('ready-to-show', () => island?.showInactive())
   island.on('closed', () => {
     island = null
@@ -146,9 +192,17 @@ function createIsland(): void {
 export function setUpIsland(): void {
   if (process.platform !== 'darwin' || process.env.ARIES_E2E) return
 
-  ipcMain.on('island:ready', () => {
-    if (place) send('island:place', place)
-    if (state) send('island:state', state)
+  ipcMain.on('island:ready', (event) => {
+    const where = popover && event.sender === popover.webContents ? POPOVER_PLACE : place
+    if (where) event.sender.send('island:place', where)
+    if (state) event.sender.send('island:state', state)
+  })
+  // The popover's page, as tall as what it holds.
+  ipcMain.on('island:size', (event, height: number) => {
+    if (!popover || event.sender !== popover.webContents) return
+    const bounds = popover.getBounds()
+    popover.setBounds({ ...bounds, height: Math.ceil(height) })
+    popover.invalidateShadow()
   })
   ipcMain.on('island:interactive', (_event, interactive: boolean) => {
     island?.setIgnoreMouseEvents(!interactive, { forward: true })
@@ -157,6 +211,7 @@ export function setUpIsland(): void {
     if (DEMO) return void console.info('island ask', ask)
     // Opening a conversation (or a new one) brings Aries forward; an answer is given where it is.
     if (ask.kind === 'open' || ask.kind === 'new') {
+      popover?.hide()
       showMainWindow()
       app.focus({ steal: true })
     }
@@ -167,15 +222,22 @@ export function setUpIsland(): void {
   ipcMain.on('island:push', (_event, next: IslandState) => {
     if (DEMO) return
     state = next
-    send('island:state', next)
+    sendBoth('island:state', next)
+    trayTitle()
   })
 
-  // Made once the page says it is on (Settings › Notch, on by default); the demo always on.
+  // Made once the page says it is on (Settings › Notch: on where there is a notch, unless turned off); the demo always on.
   ipcMain.on('island:enabled', (_event, on: boolean) => setEnabled(on || DEMO))
+  ipcMain.handle('island:hasNotch', () => hasNotch())
+  // The mark in the menu bar (Settings › Notch: on where there is no notch, unless turned off).
+  ipcMain.on('island:menuBar', (_event, on: boolean) => setMenuBar(on))
   app.whenReady().then(() => {
     if (DEMO) setEnabled(true)
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const) {
-      screen.on(event as 'display-added', position)
+      screen.on(event as 'display-added', () => {
+        position()
+        sendNotch()
+      })
     }
   })
 }
@@ -183,4 +245,86 @@ export function setUpIsland(): void {
 function setEnabled(on: boolean): void {
   if (on && !island) createIsland()
   else if (!on && island && !island.isDestroyed()) island.destroy()
+}
+
+/** Aries's mark as a template image (the menu bar's colour): `resources/tray` here, `Contents/Resources/tray` packaged. */
+function trayImage(): Electron.NativeImage {
+  const dir = app.isPackaged ? join(process.resourcesPath, 'tray') : join(app.getAppPath(), 'resources', 'tray')
+  // Its @2x beside it is found by its name.
+  const image = nativeImage.createFromPath(join(dir, 'trayTemplate.png'))
+  image.setTemplateImage(true)
+  return image
+}
+
+/** Beside the mark: how many wait, else how many run; nothing while nothing does. */
+function trayTitle(): void {
+  if (!tray) return
+  const count = state ? state.waiting || state.running : 0
+  tray.setTitle(count ? String(count) : '', { fontType: 'monospacedDigit' })
+}
+
+function createPopover(): BrowserWindow {
+  const window = new BrowserWindow({
+    width: POPOVER_WIDTH,
+    height: 120,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    // A non-activating panel: it takes the keyboard (so a press elsewhere takes it away) without bringing Aries forward.
+    type: 'panel',
+    alwaysOnTop: true,
+    webPreferences: islandPreferences,
+  })
+  window.setAlwaysOnTop(true, 'pop-up-menu')
+  window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  loadIslandPage(window)
+  // A press anywhere else puts it away, as a menu's.
+  window.on('blur', () => {
+    popoverHiddenAt = Date.now()
+    window.hide()
+  })
+  window.on('closed', () => {
+    if (popover === window) popover = null
+  })
+  return window
+}
+
+/** Pressed: the popover under the mark, or away again. */
+function togglePopover(): void {
+  if (!tray) return
+  popover ??= createPopover()
+  if (popover.isVisible()) return void popover.hide()
+  // The press on the mark that just took the keyboard from it (and so put it away) is not one to open it again.
+  if (Date.now() - popoverHiddenAt < 300) return
+  const at = tray.getBounds()
+  const area = screen.getDisplayMatching(at).workArea
+  const x = Math.round(
+    Math.min(Math.max(at.x + at.width / 2 - POPOVER_WIDTH / 2, area.x + 8), area.x + area.width - POPOVER_WIDTH - 8),
+  )
+  popover.setBounds({ x, y: area.y + 4, width: POPOVER_WIDTH, height: popover.getBounds().height })
+  popover.show()
+}
+
+function setMenuBar(on: boolean): void {
+  if (on && !tray) {
+    tray = new Tray(trayImage())
+    tray.setToolTip('Aries')
+    tray.on('click', togglePopover)
+    tray.on('right-click', togglePopover)
+    trayTitle()
+    // Made now, so it is drawn by the time it is first pressed.
+    popover ??= createPopover()
+  } else if (!on && tray) {
+    tray.destroy()
+    tray = null
+    if (popover && !popover.isDestroyed()) popover.destroy()
+    popover = null
+  }
 }

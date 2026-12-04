@@ -40,6 +40,8 @@ import {
   type SendBehavior,
   type Settings,
   type UpdateEvery,
+  menuBarIconOn,
+  notchIslandOn,
   updateSettings,
   useSettings,
 } from '@/store/settings'
@@ -62,6 +64,7 @@ import {
 } from './look'
 import { Markdown } from '../timeline/Markdown'
 import { MultiProviderReadyCard } from '../orchestration'
+import { useHasNotch } from '../island'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
 import { SBlock, SCard, Select, SelectTrigger, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
@@ -263,6 +266,9 @@ function OrchestrationSettingsCard() {
 
 function General() {
   const s = useSettings()
+  const hasNotch = useHasNotch((n) => n.notch)
+  const notchOn = notchIslandOn(s.notchIsland, hasNotch)
+  const menuBarOn = menuBarIconOn(s.menuBarIcon, hasNotch)
   return (
     <>
       <SSection title={t('Sending')}>
@@ -299,22 +305,37 @@ function General() {
         <Notifications />
       </SSection>
       {window.aries?.platform === 'darwin' && (
-        <SSection title={t('Notch')}>
+        <SSection title={t('Notch and menu bar')}>
           <SCard>
             <SRow
               title={t('Show agents at the notch')}
-              hint={t('Hover the notch for the conversations that run or wait for you')}
+              hint={
+                hasNotch
+                  ? t('Hover the notch for the conversations that run or wait for you')
+                  : t('This Mac has no notch: while agents run, a pill under the menu bar')
+              }
             >
               <Switch
-                checked={s.notchIsland}
-                onCheckedChange={(notchIsland) => updateSettings({ notchIsland })}
+                checked={notchOn}
+                // Turned back to what this Mac does by itself, it follows the notch again (a lid closed or opened).
+                onCheckedChange={(on) => updateSettings({ notchIsland: on === hasNotch ? 'auto' : on ? 'on' : 'off' })}
                 aria-label={t('Show agents at the notch')}
+              />
+            </SRow>
+            <SRow
+              title={t('Show agents in the menu bar')}
+              hint={t('Aries in the menu bar: click it for the conversations that run or wait for you')}
+            >
+              <Switch
+                checked={menuBarOn}
+                onCheckedChange={(on) => updateSettings({ menuBarIcon: on === !hasNotch ? 'auto' : on ? 'on' : 'off' })}
+                aria-label={t('Show agents in the menu bar')}
               />
             </SRow>
             <SRow title={t('Sounds')} hint={t('A short 8-bit sound when an agent waits for you, finishes or fails')}>
               <Switch
                 checked={s.notchSound}
-                disabled={!s.notchIsland}
+                disabled={!notchOn && !menuBarOn}
                 onCheckedChange={(notchSound) => {
                   updateSettings({ notchSound })
                   // Turned on: what it sounds like.
