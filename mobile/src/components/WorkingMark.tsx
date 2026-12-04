@@ -3,7 +3,8 @@
 // the Home Screen icon's own (Settings › App icon): the magic circle, its
 // rings turning, the runes between them and the dashed ring the other way,
 // the star cast in its one stroke, held, let go, again; for the slime icons
-// the circle as goo, wobbling, dripping; for Inky the pet, hopping. In the
+// the circle as goo, wobbling, dripping; for Inky the pet, hopping; for the
+// lotus its rings of petals, growing from the heart out and drawn back in again. In the
 // accent for the app's own icon, otherwise in that icon's colours; on a dark
 // ground each icon's neon. Its lines thicker the smaller it is. Still when
 // the system asks for less motion. Paths and timings: @aries/core/mark.
@@ -69,6 +70,8 @@ export function WorkingMark({ size = 16 }: { size?: number }) {
         <GooMark size={size} paint={paint} still={still} />
       ) : look.motif === 'jelly' ? (
         <JellyMark size={size} sparks={paint.runes} still={still} />
+      ) : look.motif === 'lotus' ? (
+        <LotusMark size={size} still={still} dark={theme === 'dark'} />
       ) : (
         <CircleMark size={size} paint={paint} still={still} />
       )}
@@ -399,5 +402,174 @@ function JellyMark({ size, sparks: spark, still }: { size: number; sparks: strin
         </Svg>
       </Animated.View>
     </>
+  )
+}
+
+/**
+ * The lotus, growing: the coral heart stays; each ring of petals comes out from under the ring inside it, a
+ * step after it, the light behind growing with them; held; then drawn back under, the outermost first; again
+ * (lotusRingAt, lotusLightAt). The heart beats. Still, it is full grown. A ring grows here as one (from its
+ * `tuck`), not petal by petal as on the Mac: at these sizes the same to the eye, and one view to move.
+ */
+function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
+  const look = mark.lotusPalette(dark)
+  const flower = mark.lotusAt(size)
+  const tiny = size < mark.LOTUS_SMALL_BELOW
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const { growing } = flower
+  const times = mark.lotusTimes(growing)
+  // The time into the cycle, ms.
+  const at = useLoop(times.cycle, still, times.held, times.cycle)
+  const beat = useLoop(mark.LOTUS_BEAT, still, 0)
+  const lightStyle = useAnimatedStyle(() => {
+    const g = still ? 1 : mark.lotusLightAt(growing, at.value)
+    const L = mark.LOTUS_LIGHT
+    return { opacity: L.dim + (1 - L.dim) * g, transform: [{ scale: L.small + (1 - L.small) * g }] }
+  })
+  const heartStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.1 * Math.sin(beat.value * Math.PI) }] }))
+  const layer = { position: 'absolute' as const, width: size, height: size }
+  const svg = { width: size, height: size, viewBox: `0 0 ${V} ${V}` }
+  return (
+    <>
+      <Animated.View style={[layer, lightStyle]}>
+        <Svg {...svg}>
+          <LotusDefs id={id} look={look} only={LOTUS_LIGHTS} />
+          <Circle cx={C} cy={C} r={mark.LOTUS_HAZE_R.far} fill={`url(#${id}-haze)`} />
+          <Circle cx={C} cy={C} r={mark.LOTUS_HAZE_R.near} fill={`url(#${id}-haze2)`} />
+        </Svg>
+      </Animated.View>
+      {flower.rings.map((ring) => (
+        <LotusRing
+          key={ring.index}
+          id={`${id}-r${ring.index}`}
+          ring={ring}
+          look={look}
+          size={size}
+          tiny={tiny}
+          growing={growing}
+          at={at}
+          still={still}
+        />
+      ))}
+      <Animated.View style={[layer, heartStyle]}>
+        <Svg {...svg}>
+          <LotusDefs id={id} look={look} only={LOTUS_LIGHTS} />
+          <Circle cx={C} cy={C} r={mark.LOTUS_HEART_R[tiny ? 'small' : 'full']} fill={`url(#${id}-heart)`} />
+        </Svg>
+      </Animated.View>
+    </>
+  )
+}
+
+/** The gradients a drawing needs, of the lotus's (each Svg has its own): the lights', a petal's. */
+const LOTUS_LIGHTS = /^(haze|haze2|heart)$/
+const LOTUS_PETAL = /^(pearl|edge|core|glass|glass-edge|gold|occl|fold|tip|[xy]\d+)$/
+
+function LotusDefs({ id, look, only }: { id: string; look: mark.LotusPalette; only: RegExp }) {
+  return (
+    <Defs>
+      {mark
+        .lotusGradients(look)
+        .filter((g) => only.test(g.id))
+        .map((g) => {
+          const stops = g.stops.map(([o, color, a], i) => <Stop key={i} offset={o} stopColor={color} stopOpacity={a} />)
+          return g.line ? (
+            <LinearGradient key={g.id} id={`${id}-${g.id}`} x1={g.line[0]} y1={g.line[1]} x2={g.line[2]} y2={g.line[3]}>
+              {stops}
+            </LinearGradient>
+          ) : (
+            <RadialGradient key={g.id} id={`${id}-${g.id}`} cx={g.disc?.[0]} cy={g.disc?.[1]} r={g.disc?.[2]}>
+              {stops}
+            </RadialGradient>
+          )
+        })}
+    </Defs>
+  )
+}
+
+/**
+ * One ring of the lotus's petals: pearl under two sheens of its own, gold at its middle under a milky veil,
+ * shaded where the ring inside lies over its root, creased, lit at its tip, edged; the outermost glass, the
+ * heart's coral. Coming out from under the ring inside it in its step (the heart's stay).
+ */
+function LotusRing({
+  id,
+  ring,
+  look,
+  size,
+  tiny,
+  growing,
+  at,
+  still,
+}: {
+  id: string
+  ring: mark.LotusRing
+  look: mark.LotusPalette
+  size: number
+  tiny: boolean
+  growing: number
+  at: SharedValue<number>
+  still: boolean
+}) {
+  const { step, tuck, kind } = ring
+  const style = useAnimatedStyle(() => {
+    if (still || !step) return { opacity: 1, transform: [{ rotate: '0deg' }, { scale: 1 }] }
+    const r = mark.lotusRingAt(growing, step, at.value)
+    return {
+      opacity: r.opacity,
+      transform: [{ rotate: `${mark.LOTUS_TUCK.lean * (1 - r.out)}deg` }, { scale: tuck + (1 - tuck) * r.out }],
+    }
+  })
+  const fill = (g: string) => `url(#${id}-${g})`
+  const sheen = kind === 'glass' ? 0.6 : 1
+  return (
+    <Animated.View style={[{ position: 'absolute', width: size, height: size }, style]}>
+      <Svg width={size} height={size} viewBox={`0 0 ${V} ${V}`}>
+        <LotusDefs id={id} look={look} only={LOTUS_PETAL} />
+        {ring.petals.map((petal, i) => (
+          <G
+            key={i}
+            transform={`translate(${C} ${C}) rotate(${petal.angle.toFixed(2)}) translate(0 ${-ring.base}) rotate(${petal.lean.toFixed(2)}) scale(${petal.sx.toFixed(3)} ${petal.sy.toFixed(3)})`}
+          >
+            {kind === 'core' ? (
+              <>
+                <Path d={ring.path} fill={fill('core')} />
+                <Path d={ring.path} fill={fill('fold')} />
+                <Path
+                  d={ring.path}
+                  fill="none"
+                  stroke={look.coreEdge}
+                  strokeWidth={tiny ? 6 : 2.4}
+                  strokeLinejoin="round"
+                />
+              </>
+            ) : (
+              <>
+                <Path
+                  d={ring.path}
+                  fill={fill(kind === 'glass' ? 'glass' : 'pearl')}
+                  opacity={kind === 'half' ? 0.82 : 1}
+                />
+                <Path d={ring.path} fill={fill(`x${petal.sheen[0]}`)} opacity={sheen} />
+                <Path d={ring.path} fill={fill(`y${petal.sheen[1]}`)} opacity={sheen} />
+                {kind !== 'glass' && <Path d={ring.path} fill={fill('gold')} />}
+                <Path d={ring.path} fill="#fff" opacity={kind === 'glass' ? 0.1 : 0.16} />
+                {kind !== 'glass' && <Path d={ring.path} fill={fill('occl')} />}
+                <Path d={ring.path} fill={fill('fold')} opacity={kind === 'glass' ? 0.55 : 0.8} />
+                <Path d={ring.path} fill={fill('tip')} opacity={kind === 'glass' ? 0.7 : 1} />
+                <Path
+                  d={ring.path}
+                  fill="none"
+                  stroke={fill(kind === 'glass' ? 'glass-edge' : 'edge')}
+                  strokeWidth={kind === 'glass' ? 6 : tiny ? 9 : 7}
+                  strokeLinejoin="round"
+                  opacity={kind === 'glass' ? 0.9 : 1}
+                />
+              </>
+            )}
+          </G>
+        ))}
+      </Svg>
+    </Animated.View>
   )
 }
