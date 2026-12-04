@@ -4607,3 +4607,1093 @@ async fn automation_cancel_and_timeout_tear_down_running_workers_without_orphans
         );
     }
 }
+
+#[tokio::test]
+async fn automation_async_spawn_serializes_max_workers_and_aborts_cleanly_on_cancel() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = svc.0.path().join("auto-toctou");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+
+    // Deterministic barrier inside `aries.json` `worktreeSetup` so Step 2
+    // pauses strictly across `.await` while we race a second spawn or cancel the run.
+    let entered = svc.0.path().join("setup.entered");
+    let release = svc.0.path().join("setup.release");
+    let wt_path_file = svc.0.path().join("setup.wt_path");
+    fs::write(
+        repo.join("aries.json"),
+        json!({
+            "worktreeSetup": format!(
+                "printf '%s' \"$ARIES_WORKTREE_DIR\" > \"{}\"; touch \"{}\"; i=0; while [ ! -f \"{}\" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done",
+                wt_path_file.display(),
+                entered.display(),
+                release.display()
+            )
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // Commit `aries.json` so every worker worktree sees it.
+    let git_add = Command::new("git")
+        .current_dir(&repo)
+        .args(["add", "aries.json"])
+        .output()
+        .unwrap();
+    assert!(git_add.status.success());
+    let git_commit = Command::new("git")
+        .current_dir(&repo)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "add worktree setup barrier",
+        ])
+        .output()
+        .unwrap();
+    assert!(git_commit.status.success());
+
+    let root_release = svc.0.path().join("root.release");
+    let codex_log = svc.0.path().join("codex-toctou.log");
+    install_mock_codex(svc.0.path(), &codex_log);
+    install(
+        svc.0.path(),
+        "claude",
+        &format!(
+            r#"#!/bin/sh
+RELEASE="{release}"
+say() {{ printf '%s\n' "$1"; }}
+say '{{"type":"system","subtype":"init","session_id":"c-toctou"}}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"control_request"'*)
+            rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{{}}}}}}"
+            ;;
+        *'"type":"user"'*)
+            if printf '%s' "$line" | grep -q "HOLD_ROOT"; then
+                i=0
+                while [ ! -f "$RELEASE" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done
+            fi
+            say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Root finished."}}]}}}}'
+            say '{{"type":"result","subtype":"success","session_id":"c-toctou"}}'
+            ;;
+    esac
+done
+"#,
+            release = root_release.display(),
+        ),
+    );
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": { "enabled": true, "command": svc.0.path().join("claude") },
+                "codex": { "enabled": true, "command": svc.0.path().join("codex") }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock1 = svc.connect().await;
+    let mut sock2 = svc.connect().await;
+
+    // Part A: Concurrent async spawns racing `maxWorkers: 1` — at most 1 succeeds.
+    let created = ask(
+        &mut sock1,
+        json!({
+            "type": "schedule/create",
+            "name": "Race MaxWorkers",
+            "prompt": "HOLD_ROOT",
+            "orchestration": { "allowOrchestration": true, "maxWorkers": 1, "maxDepth": 2 },
+            "target": {
+                "type": "new-agent",
+                "config": { "provider": "claude", "cwd": repo, "isolation": "directory" }
+            }
+        }),
+    )
+    .await;
+    let sched_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let _ = ask(
+        &mut sock1,
+        json!({ "type": "schedule/run-once", "scheduleId": sched_id }),
+    )
+    .await;
+
+    // Wait for root agent & its token to be persisted while the run is actively running.
+    let (root_id, root_token) = loop {
+        let state: Value =
+            serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap())
+                .unwrap_or_default();
+        if let Some(run) = state["runs"][&sched_id].as_array().and_then(|a| a.first())
+            && run["status"] == "running"
+            && let Some(aid) = run["agentId"].as_str()
+            && let Some(tok) = state["agents"][aid]["agentToken"].as_str()
+        {
+            break (aid.to_owned(), tok.to_owned());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    // Launch Spawn A on sock1; it pauses inside Step 2 (`worktreeSetup`).
+    let tok_a = root_token.clone();
+    let req_a = json!({
+        "type": "agent.worker.spawn.request",
+        "token": tok_a,
+        "to": "codex",
+        "isolation": "worktree",
+        "notifyParent": true,
+        "label": "race-a",
+        "prompt": "Edit worker1"
+    });
+    let spawn_a = tokio::spawn(async move {
+        let res = ask(&mut sock1, req_a).await;
+        (sock1, res)
+    });
+
+    // Wait until Spawn A is definitely suspended inside Step 2 `.await`.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !entered.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for Spawn A to enter worktreeSetup"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // While Spawn A is mid-Step 2, fire Spawn B concurrently on sock2!
+    let res_b = ask(
+        &mut sock2,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": root_token,
+            "to": "codex",
+            "isolation": "worktree",
+            "notifyParent": true,
+            "label": "race-b",
+            "prompt": "Edit worker2"
+        }),
+    )
+    .await;
+    assert_eq!(
+        res_b["type"], "rpc_error",
+        "concurrent Spawn B must be rejected by pending reservation for maxWorkers=1: {res_b}"
+    );
+    assert!(
+        res_b["payload"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("maximum worker limit (1)"),
+        "expected maxWorkers limit error, got: {res_b}"
+    );
+
+    // Release Spawn A & root so run 1 completes cleanly.
+    fs::write(&release, "go").unwrap();
+    fs::write(&root_release, "go").unwrap();
+    let (mut sock1, res_a) = spawn_a.await.unwrap();
+    assert_eq!(
+        res_a["type"], "agent.worker.spawn.response",
+        "Spawn A should succeed: {res_a}"
+    );
+    let listed = ask(
+        &mut sock1,
+        json!({ "type": "agent.worker.list.request", "parentAgentId": root_id }),
+    )
+    .await;
+    assert_eq!(
+        listed["payload"]["workers"].as_array().unwrap().len(),
+        1,
+        "at most 1 worker may exist under maxWorkers=1: {listed}"
+    );
+
+    // Part B: Canceling an automation run mid-async-setup leaves ZERO workers and removes the worktree.
+    let _ = fs::remove_file(&entered);
+    let _ = fs::remove_file(&release);
+    let _ = fs::remove_file(&wt_path_file);
+    let _ = fs::remove_file(&root_release);
+
+    let created_c = ask(
+        &mut sock1,
+        json!({
+            "type": "schedule/create",
+            "name": "Cancel Mid Setup",
+            "prompt": "HOLD_ROOT",
+            "orchestration": { "allowOrchestration": true, "maxWorkers": 2, "maxDepth": 2 },
+            "target": {
+                "type": "new-agent",
+                "config": { "provider": "claude", "cwd": repo, "isolation": "directory" }
+            }
+        }),
+    )
+    .await;
+    let sched_c = created_c["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let _ = ask(
+        &mut sock1,
+        json!({ "type": "schedule/run-once", "scheduleId": sched_c }),
+    )
+    .await;
+
+    let (root_c, token_c) = loop {
+        let state: Value =
+            serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap())
+                .unwrap_or_default();
+        if let Some(run) = state["runs"][&sched_c].as_array().and_then(|a| a.first())
+            && run["status"] == "running"
+            && let Some(aid) = run["agentId"].as_str()
+            && let Some(tok) = state["agents"][aid]["agentToken"].as_str()
+        {
+            break (aid.to_owned(), tok.to_owned());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    let req_c = json!({
+        "type": "agent.worker.spawn.request",
+        "token": token_c,
+        "to": "codex",
+        "isolation": "worktree",
+        "notifyParent": true,
+        "label": "cancel-mid-setup",
+        "prompt": "Edit worker1"
+    });
+    let spawn_c = tokio::spawn(async move {
+        let res = ask(&mut sock1, req_c).await;
+        (sock1, res)
+    });
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !entered.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for Spawn C to enter worktreeSetup"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let created_wt_dir = fs::read_to_string(&wt_path_file).unwrap_or_default();
+    assert!(
+        !created_wt_dir.is_empty() && Path::new(&created_wt_dir).exists(),
+        "expected worktree dir to exist during Step 2: {created_wt_dir}"
+    );
+
+    // Cancel the automation root while Spawn C is still in Step 2!
+    let _ = ask(
+        &mut sock2,
+        json!({ "type": "cancel_agent_request", "agentId": root_c }),
+    )
+    .await;
+    let logs_c = ask(
+        &mut sock2,
+        json!({ "type": "schedule/logs", "scheduleId": sched_c }),
+    )
+    .await;
+    assert_eq!(logs_c["payload"]["runs"][0]["status"], "canceled", "{logs_c}");
+
+    // Now unblock Step 2; Step 3 must abort and roll back the newly created worktree.
+    fs::write(&release, "go").unwrap();
+    let (_sock1, res_c) = spawn_c.await.unwrap();
+    assert_eq!(
+        res_c["type"], "rpc_error",
+        "spawn finishing Step 2 after automation cancel must abort: {res_c}"
+    );
+    let workers_c = ask(
+        &mut sock2,
+        json!({ "type": "agent.worker.list.request", "parentAgentId": root_c }),
+    )
+    .await;
+    assert_eq!(
+        workers_c["payload"]["workers"].as_array().unwrap().len(),
+        0,
+        "canceled automation must leave ZERO workers: {workers_c}"
+    );
+    assert!(
+        !Path::new(&created_wt_dir).exists(),
+        "rolled-back worktree directory must be removed cleanly: {created_wt_dir}"
+    );
+}
+
+#[tokio::test]
+async fn automation_nested_notifying_subtree_completes_after_grandchild_synthesis() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = svc.0.path().join("auto-nested");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+
+    let leaf_started = svc.0.path().join("leaf.started");
+    let leaf_release = svc.0.path().join("leaf.release");
+    let root_turns = svc.0.path().join("root.turns");
+    let mid_turns = svc.0.path().join("mid.turns");
+
+    install(
+        svc.0.path(),
+        "claude",
+        &format!(
+            r#"#!/bin/sh
+ROOT_TURNS="{root_turns}"
+say() {{ printf '%s\n' "$1"; }}
+say '{{"type":"system","subtype":"init","session_id":"c-nested"}}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"control_request"'*)
+            rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{{}}}}}}"
+            ;;
+        *'"type":"user"'*)
+            if printf '%s' "$line" | grep -q "NESTED_AUTO_ROOT"; then
+                printf 'ROOT_TURN_1\n' >> "$ROOT_TURNS"
+                aries delegate --to codex --isolation worktree --label mid-worker "NESTED_MID_WORKER" >/dev/null
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Root dispatched mid-worker."}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"c-nested"}}'
+            elif printf '%s' "$line" | grep -q "MID_SYNTH_42"; then
+                printf 'ROOT_SYNTH\n' >> "$ROOT_TURNS"
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"ROOT_FINAL_SYNTH_42"}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"c-nested"}}'
+            else
+                printf 'ROOT_UNEXPECTED:%s\n' "$line" >> "$ROOT_TURNS"
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"UNEXPECTED_ROOT_WAKE"}}]}}}}'
+                say '{{"type":"result","subtype":"success","session_id":"c-nested"}}'
+            fi
+            ;;
+    esac
+done
+"#,
+            root_turns = root_turns.display(),
+        ),
+    );
+    install(
+        svc.0.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LEAF_STARTED="{leaf_started}"
+LEAF_RELEASE="{leaf_release}"
+MID_TURNS="{mid_turns}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            case "$line" in
+                *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
+                *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-nested\"}}}}}}" ;;
+            esac ;;
+        *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-nested\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/interrupt"'*)
+            say "{{\"id\":$id,\"result\":{{}}}}"
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"interrupted"}}}}}}' ;;
+        *'"method":"turn/start"'*)
+            if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
+                reply="Mock Title"
+            elif printf '%s' "$line" | grep -q "NESTED_MID_WORKER"; then
+                printf 'MID_TURN_1\n' >> "$MID_TURNS"
+                aries delegate --to codex --isolation readonly --label leaf-grandchild "NESTED_LEAF_GRANDCHILD" >/dev/null
+                reply="Mid dispatched leaf-grandchild."
+            elif printf '%s' "$line" | grep -q "NESTED_LEAF_GRANDCHILD"; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+                touch "$LEAF_STARTED"
+                i=0
+                while [ ! -f "$LEAF_RELEASE" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+                say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"LEAF_FINDING_42"}}}}}}'
+                say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
+                continue
+            elif printf '%s' "$line" | grep -q "LEAF_FINDING_42"; then
+                printf 'MID_SYNTH\n' >> "$MID_TURNS"
+                reply="MID_SYNTH_42"
+            else
+                reply="Codex fallback"
+            fi
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say "{{\"method\":\"item/completed\",\"params\":{{\"item\":{{\"type\":\"agentMessage\",\"id\":\"m1\",\"text\":\"$reply\"}}}}}}"
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            leaf_started = leaf_started.display(),
+            leaf_release = leaf_release.display(),
+            mid_turns = mid_turns.display(),
+        ),
+    );
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": { "enabled": true, "command": svc.0.path().join("claude") },
+                "codex": { "enabled": true, "command": svc.0.path().join("codex") }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "schedule/create",
+            "name": "Nested Subtree Automation",
+            "prompt": "NESTED_AUTO_ROOT",
+            "orchestration": { "allowOrchestration": true, "maxDepth": 2, "maxWorkers": 4 },
+            "target": {
+                "type": "new-agent",
+                "config": { "provider": "claude", "cwd": repo, "isolation": "directory" }
+            }
+        }),
+    )
+    .await;
+    let sched_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let _ = ask(
+        &mut sock,
+        json!({ "type": "schedule/run-once", "scheduleId": sched_id }),
+    )
+    .await;
+
+    // Wait until `leaf-grandchild` is running AND BOTH `root` and `mid-worker` have finished
+    // turn 1 and settled idle waiting on the nested subtree.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let leaf_id = loop {
+        if leaf_started.exists() {
+            let logs = ask(
+                &mut sock,
+                json!({ "type": "schedule/logs", "scheduleId": sched_id }),
+            )
+            .await;
+            if let Some(run) = logs["payload"]["runs"].as_array().and_then(|a| a.first())
+                && let Some(aid) = run["agentId"].as_str()
+            {
+                let root_state = ask(
+                    &mut sock,
+                    json!({ "type": "fetch_agent_request", "agentId": aid }),
+                )
+                .await;
+                let workers = ask(
+                    &mut sock,
+                    json!({ "type": "agent.worker.list.request", "parentAgentId": aid }),
+                )
+                .await;
+                let list = workers["payload"]["workers"].as_array().cloned().unwrap_or_default();
+                let mid = list.iter().find(|w| w["lineage"]["label"] == "mid-worker");
+                if let Some(mid) = mid
+                    && let Some(mid_id) = mid["id"].as_str()
+                {
+                    let grandchildren = ask(
+                        &mut sock,
+                        json!({ "type": "agent.worker.list.request", "parentAgentId": mid_id }),
+                    )
+                    .await;
+                    let leaf = grandchildren["payload"]["workers"]
+                        .as_array()
+                        .and_then(|arr| arr.iter().find(|w| w["lineage"]["label"] == "leaf-grandchild"));
+                    if let Some(leaf) = leaf
+                        && root_state["payload"]["agent"]["status"] == "idle"
+                        && mid["status"] == "idle"
+                        && leaf["status"] == "running"
+                    {
+                        assert_eq!(
+                            run["status"], "running",
+                            "automation run must stay open while nested grandchild is still running: {run}"
+                        );
+                        break leaf["id"].as_str().unwrap().to_owned();
+                    }
+                }
+            }
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for root & mid-worker to go idle while leaf-grandchild runs"
+        );
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    };
+
+    // Verify `mid-worker` did NOT prematurely wake `root` with its intermediate turn!
+    let turns_before = fs::read_to_string(&root_turns).unwrap_or_default();
+    assert_eq!(
+        turns_before.lines().collect::<Vec<_>>(),
+        vec!["ROOT_TURN_1"],
+        "mid-worker must defer notifying root until leaf-grandchild settles: {turns_before}"
+    );
+    let leaf_live = ask(
+        &mut sock,
+        json!({ "type": "fetch_agent_request", "agentId": leaf_id }),
+    )
+    .await;
+    assert_eq!(
+        leaf_live["payload"]["agent"]["status"], "running",
+        "leaf-grandchild must NOT be killed prematurely: {leaf_live}"
+    );
+
+    // Release leaf-grandchild -> cascades leaf -> mid synthesis -> root synthesis -> run completed!
+    fs::write(&leaf_release, "go").unwrap();
+    let mut final_run = Value::Null;
+    for _ in 0..150 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": sched_id }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"].as_array().and_then(|a| a.first()) {
+            final_run = run.clone();
+            if run["status"] == "completed" {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        final_run["status"], "completed",
+        "nested automation should complete cleanly after synthesis: {final_run}"
+    );
+    assert_eq!(
+        final_run["output"], "ROOT_FINAL_SYNTH_42",
+        "final automation output should be root's synthesized reply: {final_run}"
+    );
+    assert_eq!(
+        fs::read_to_string(&mid_turns)
+            .unwrap_or_default()
+            .lines()
+            .collect::<Vec<_>>(),
+        vec!["MID_TURN_1", "MID_SYNTH"]
+    );
+    assert_eq!(
+        fs::read_to_string(&root_turns)
+            .unwrap_or_default()
+            .lines()
+            .collect::<Vec<_>>(),
+        vec!["ROOT_TURN_1", "ROOT_SYNTH"]
+    );
+}
+
+#[tokio::test]
+async fn plugin_automation_preserves_orchestration_opt_out_end_to_end() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = svc.0.path().join("plugin-auto");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+
+    // Install a plugin with an automation manifest explicitly disabling orchestration.
+    let plugin_dir = svc.0.path().join("plugins/safe-plug");
+    fs::create_dir_all(plugin_dir.join(".aries-plugin")).unwrap();
+    fs::create_dir_all(plugin_dir.join("automations/quiet")).unwrap();
+    fs::write(
+        plugin_dir.join(".aries-plugin/plugin.json"),
+        r#"{"id":"safe-plug","name":"Safe Plugin"}"#,
+    )
+    .unwrap();
+    fs::write(
+        plugin_dir.join("automations/quiet/automation.json"),
+        json!({
+            "name": "Quiet Plugin Automation",
+            "prompt": "Run safely without orchestration.",
+            "orchestration": { "allowOrchestration": false }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let claude_log = svc.0.path().join("claude-plug.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": { "enabled": true, "command": svc.0.path().join("claude") }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // Create schedule referencing the plugin template WITHOUT passing `orchestration` explicitly.
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "schedule/create",
+            "plugin": "safe-plug",
+            "template": "quiet",
+            "target": {
+                "type": "new-agent",
+                "config": { "provider": "claude", "cwd": repo, "isolation": "directory" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(created["type"], "schedule/create/response", "{created}");
+    assert_eq!(
+        created["payload"]["schedule"]["orchestration"]["allowOrchestration"],
+        json!(false),
+        "plugin manifest orchestration opt-out must survive plugin loader into schedule/create: {created}"
+    );
+    let schedule_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let _ = ask(
+        &mut sock,
+        json!({ "type": "schedule/run-once", "scheduleId": schedule_id }),
+    )
+    .await;
+
+    let mut agent_id = String::new();
+    for _ in 0..80 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": schedule_id }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"].as_array().and_then(|a| a.first()) {
+            if let Some(aid) = run["agentId"].as_str() {
+                agent_id = aid.to_owned();
+            }
+            if run["status"] == "completed" {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    assert!(!agent_id.is_empty());
+
+    let args_log = fs::read_to_string(format!("{}.args", claude_log.display())).unwrap_or_default();
+    assert!(
+        !args_log.contains("orchestration-plugin"),
+        "plugin allowOrchestration=false must suppress orchestration-plugin injection: {args_log}"
+    );
+    let state: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    assert!(
+        state["agents"][&agent_id]["agentToken"].is_null(),
+        "plugin allowOrchestration=false must not mint an agentToken"
+    );
+}
+
+#[tokio::test]
+async fn automation_circuit_breaker_stops_active_root_and_preserves_terminal_failed_status() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = svc.0.path().join("auto-breaker");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+
+    let root_release = svc.0.path().join("breaker-root.release");
+    install(
+        svc.0.path(),
+        "claude",
+        &format!(
+            r#"#!/bin/sh
+RELEASE="{release}"
+say() {{ printf '%s\n' "$1"; }}
+say '{{"type":"system","subtype":"init","session_id":"c-breaker"}}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"control_request"'*)
+            rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{{}}}}}}"
+            ;;
+        *'"type":"user"'*)
+            if printf '%s' "$line" | grep -q "HOLD_ACTIVE_ROOT"; then
+                i=0
+                while [ ! -f "$RELEASE" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Late root completion"}}]}} }}'
+                say '{{"type":"result","subtype":"success","session_id":"c-breaker"}}'
+            else
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Human follow-up done"}}]}} }}'
+                say '{{"type":"result","subtype":"success","session_id":"c-breaker"}}'
+            fi
+            ;;
+    esac
+done
+"#,
+            release = root_release.display(),
+        ),
+    );
+    install(
+        svc.0.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"codex-fail\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t1\"}}}"
+            say '{"method":"turn/started","params":{"turn":{"id":"t1"}}}'
+            say '{"method":"turn/completed","params":{"turn":{"id":"t1","status":"failed","error":{"message":"simulated fatal failure","codexErrorInfo":"badRequest"}}}}' ;;
+    esac
+done
+"#,
+    );
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": { "enabled": true, "command": svc.0.path().join("claude") },
+                "codex": { "enabled": true, "command": svc.0.path().join("codex") }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "schedule/create",
+            "name": "Breaker Automation",
+            "prompt": "HOLD_ACTIVE_ROOT",
+            "orchestration": { "allowOrchestration": true, "maxWorkers": 5, "maxDepth": 2 },
+            "target": {
+                "type": "new-agent",
+                "config": { "provider": "claude", "cwd": repo, "isolation": "directory" }
+            }
+        }),
+    )
+    .await;
+    let sched_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let _ = ask(
+        &mut sock,
+        json!({ "type": "schedule/run-once", "scheduleId": sched_id }),
+    )
+    .await;
+
+    // Wait until root is actively `running` with an agent token.
+    let (root_id, root_token) = loop {
+        let state: Value =
+            serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap())
+                .unwrap_or_default();
+        if let Some(run) = state["runs"][&sched_id].as_array().and_then(|a| a.first())
+            && run["status"] == "running"
+            && let Some(aid) = run["agentId"].as_str()
+            && state["agents"][aid]["status"] == "running"
+            && let Some(tok) = state["agents"][aid]["agentToken"].as_str()
+        {
+            break (aid.to_owned(), tok.to_owned());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    // Spawn 3 failing notifying workers while the automation root is actively running.
+    for i in 1..=3 {
+        let spawned = ask(
+            &mut sock,
+            json!({
+                "type": "agent.worker.spawn.request",
+                "token": root_token,
+                "to": "codex",
+                "isolation": "readonly",
+                "notifyParent": true,
+                "label": format!("fail-{i}"),
+                "prompt": "FAIL_NOW"
+            }),
+        )
+        .await;
+        assert_eq!(spawned["type"], "agent.worker.spawn.response", "{spawned}");
+    }
+
+    // Wait for circuit breaker to stop the active root and fail the run.
+    let mut failed_run = Value::Null;
+    for _ in 0..100 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": sched_id }),
+        )
+        .await;
+        let root_now = ask(
+            &mut sock,
+            json!({ "type": "fetch_agent_request", "agentId": root_id }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"].as_array().and_then(|a| a.first())
+            && run["status"] == "failed"
+            && root_now["payload"]["agent"]["status"] == "error"
+        {
+            failed_run = run.clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    assert_eq!(
+        failed_run["status"], "failed",
+        "circuit breaker must transition automation run to failed: {failed_run}"
+    );
+    assert!(
+        failed_run["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("circuit breaker"),
+        "expected circuit breaker error: {failed_run}"
+    );
+    let root_after = ask(
+        &mut sock,
+        json!({ "type": "fetch_agent_request", "agentId": root_id }),
+    )
+    .await;
+    assert_eq!(
+        root_after["payload"]["agent"]["status"], "error",
+        "circuit breaker must stop active automation root immediately: {root_after}"
+    );
+
+    // Even if the user later sends a follow-up turn that completes cleanly, `Host::finished`
+    // MUST NOT overwrite the terminal `"failed"` run status with `"completed"`.
+    fs::write(&root_release, "go").unwrap();
+    let follow = ask(
+        &mut sock,
+        json!({
+            "type": "send_agent_message_request",
+            "agentId": root_id,
+            "text": "Post-mortem check"
+        }),
+    )
+    .await;
+    assert_eq!(follow["type"], "send_agent_message_response", "{follow}");
+    wait_turn_done(&mut sock, &root_id).await;
+
+    let logs_after = ask(
+        &mut sock,
+        json!({ "type": "schedule/logs", "scheduleId": sched_id }),
+    )
+    .await;
+    assert_eq!(
+        logs_after["payload"]["runs"][0]["status"], "failed",
+        "terminal failed run status must NEVER be overwritten to completed: {logs_after}"
+    );
+    assert!(
+        logs_after["payload"]["runs"][0]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("circuit breaker"),
+        "terminal run error must be preserved: {logs_after}"
+    );
+}
+
+#[tokio::test]
+async fn threaded_automation_followup_run_gets_fresh_max_workers_quota() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = svc.0.path().join("auto-threaded");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+
+    let codex_log = svc.0.path().join("codex-thread.log");
+    install_mock_codex(svc.0.path(), &codex_log);
+    install(
+        svc.0.path(),
+        "claude",
+        r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+say '{"type":"system","subtype":"init","session_id":"c-thread"}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"control_request"'*)
+            rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{}}}"
+            ;;
+        *'"type":"user"'*)
+            if printf '%s' "$line" | grep -q "THREAD_STEP_1"; then
+                aries delegate --to codex --isolation readonly --label step1-worker "Step 1 check" >/dev/null
+                say '{"type":"assistant","message":{"content":[{"type":"text","text":"Dispatched step 1 worker."}]}}'
+                say '{"type":"result","subtype":"success","session_id":"c-thread"}'
+            elif printf '%s' "$line" | grep -q "THREAD_STEP_2"; then
+                aries delegate --to codex --isolation readonly --label step2-worker "Step 2 check" >/dev/null
+                say '{"type":"assistant","message":{"content":[{"type":"text","text":"Dispatched step 2 worker."}]}}'
+                say '{"type":"result","subtype":"success","session_id":"c-thread"}'
+            elif printf '%s' "$line" | grep -q "Aries Worker Results"; then
+                say '{"type":"assistant","message":{"content":[{"type":"text","text":"Synthesized thread step."}]}}'
+                say '{"type":"result","subtype":"success","session_id":"c-thread"}'
+            else
+                say '{"type":"assistant","message":{"content":[{"type":"text","text":"Fallback reply."}]}}'
+                say '{"type":"result","subtype":"success","session_id":"c-thread"}'
+            fi
+            ;;
+    esac
+done
+"#,
+    );
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": { "enabled": true, "command": svc.0.path().join("claude") },
+                "codex": { "enabled": true, "command": svc.0.path().join("codex") }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "schedule/create",
+            "name": "Threaded Quota Automation",
+            "prompt": "THREAD_STEP_{{step}}",
+            "orchestration": { "allowOrchestration": true, "maxWorkers": 1, "maxDepth": 1 },
+            "target": {
+                "type": "new-agent",
+                "config": { "provider": "claude", "cwd": repo, "isolation": "directory" }
+            }
+        }),
+    )
+    .await;
+    let sched_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+
+    // Run 1 on thread `pr-42`: spawns 1 worker, exhausting `maxWorkers: 1` for run 1.
+    let trig1 = ask(
+        &mut sock,
+        json!({
+            "type": "automation/trigger",
+            "automation": sched_id,
+            "event": { "id": "ev-1", "thread": "pr-42", "vars": { "step": "1" } }
+        }),
+    )
+    .await;
+    assert_eq!(trig1["type"], "automation/trigger/response", "{trig1}");
+    let run1_id = trig1["payload"]["runId"].as_str().unwrap().to_owned();
+
+    let mut root_id = String::new();
+    for _ in 0..150 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": sched_id }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|r| r["id"] == run1_id))
+            && run["status"] == "completed"
+        {
+            root_id = run["agentId"].as_str().unwrap().to_owned();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    assert!(!root_id.is_empty(), "run 1 should complete");
+
+    let state: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let root_token = state["agents"][&root_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Spawning a 2nd worker under run 1 must still be rejected by `maxWorkers: 1`.
+    let over_run1 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": root_token,
+            "to": "codex",
+            "isolation": "readonly",
+            "prompt": "Over run 1 quota"
+        }),
+    )
+    .await;
+    assert_eq!(over_run1["type"], "rpc_error", "{over_run1}");
+    assert!(
+        over_run1["payload"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("maximum worker limit (1)"),
+        "{over_run1}"
+    );
+
+    // Run 2 on the SAME thread `pr-42`: reuses `root_id` with a fresh `aries.run-id`
+    // and gets a fresh `maxWorkers: 1` budget!
+    let trig2 = ask(
+        &mut sock,
+        json!({
+            "type": "automation/trigger",
+            "automation": sched_id,
+            "event": { "id": "ev-2", "thread": "pr-42", "vars": { "step": "2" } }
+        }),
+    )
+    .await;
+    assert_eq!(trig2["type"], "automation/trigger/response", "{trig2}");
+    let run2_id = trig2["payload"]["runId"].as_str().unwrap().to_owned();
+    assert_ne!(run1_id, run2_id);
+
+    let mut run2_final = Value::Null;
+    for _ in 0..150 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": sched_id }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|r| r["id"] == run2_id))
+            && run["status"] == "completed"
+        {
+            run2_final = run.clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    assert_eq!(
+        run2_final["status"], "completed",
+        "threaded follow-up run 2 should complete cleanly: {run2_final}"
+    );
+    assert_eq!(
+        run2_final["agentId"],
+        json!(root_id),
+        "follow-up run must reuse the same threaded root conversation"
+    );
+    assert_eq!(
+        run2_final["output"], "Synthesized thread step.",
+        "run 2 should have delegated and synthesized its fresh worker: {run2_final}"
+    );
+
+    let workers = ask(
+        &mut sock,
+        json!({ "type": "agent.worker.list.request", "parentAgentId": root_id }),
+    )
+    .await;
+    let list = workers["payload"]["workers"].as_array().unwrap();
+    assert_eq!(list.len(), 2, "expected 1 worker from run 1 + 1 worker from run 2: {workers}");
+    assert!(
+        list.iter()
+            .any(|w| w["lineage"]["label"] == "step1-worker" && w["lineage"]["automationRunId"] == run1_id),
+        "run 1 worker should carry run1 automationRunId: {workers}"
+    );
+    assert!(
+        list.iter()
+            .any(|w| w["lineage"]["label"] == "step2-worker" && w["lineage"]["automationRunId"] == run2_id),
+        "run 2 worker should carry run2 automationRunId: {workers}"
+    );
+
+    // Run 2's fresh `maxWorkers: 1` budget is now exhausted too.
+    let over_run2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": root_token,
+            "to": "codex",
+            "isolation": "readonly",
+            "prompt": "Over run 2 quota"
+        }),
+    )
+    .await;
+    assert_eq!(over_run2["type"], "rpc_error", "{over_run2}");
+    assert!(
+        over_run2["payload"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("maximum worker limit (1)"),
+        "{over_run2}"
+    );
+}

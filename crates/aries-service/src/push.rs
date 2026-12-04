@@ -429,9 +429,7 @@ pub fn summary(state: &crate::state::State, now: i64) -> Summary {
                 });
             }
 
-            let waiting_on_workers = !crate::orchestration::is_collaboration_stopped(state, id)
-                && record["consecutiveWorkerFailures"].as_u64().unwrap_or(0) < crate::orchestration::MAX_CONSECUTIVE_FAILURES
-                && (crate::orchestration::active_notifying_workers(state, id) > 0 || state.inbox.get(id).is_some_and(|q| !q.is_empty()));
+            let waiting_on_workers = crate::orchestration::has_active_notifying_subtree(state, id);
             let stage = match asked {
                 Some(request) if request["kind"] == "question" => Stage::Question,
                 Some(_) => Stage::Permission,

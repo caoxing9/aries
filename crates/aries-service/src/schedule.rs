@@ -78,8 +78,9 @@ impl Default for AutomationOrchPolicy {
     }
 }
 
-/// Parses and validates an optional `orchestration` policy JSON value on a schedule.
-fn validate_orchestration_policy(val: &Value) -> Result<Value, String> {
+/// Parses and validates an optional `orchestration` policy JSON value on a schedule
+/// or plugin automation manifest.
+pub(crate) fn validate_orchestration_policy(val: &Value) -> Result<Value, String> {
     if val.is_null() {
         return Ok(Value::Null);
     }
@@ -154,8 +155,11 @@ fn parse_orchestration_policy(val: Option<&Value>) -> AutomationOrchPolicy {
 
 /// Resolves the effective [`AutomationOrchPolicy`] if `agent_id` (or its root)
 /// belongs to a scheduled/event automation. Returns `None` for ordinary
-/// user-started conversations.
-pub(crate) fn orchestration_policy(
+/// user-started conversations. When `home` is provided and a plugin-backed
+/// schedule has no explicit `orchestration` override saved, falls back to the
+/// plugin manifest's `automation.json` policy.
+pub(crate) fn orchestration_policy_in(
+    home: Option<&std::path::Path>,
     state: &crate::state::State,
     agent_id: &str,
 ) -> Option<AutomationOrchPolicy> {
@@ -165,33 +169,96 @@ pub(crate) fn orchestration_policy(
         .pointer("/labels/aries.schedule-id")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())?;
-    let raw = state
-        .schedules
-        .get(schedule_id)
+    let schedule = state.schedules.get(schedule_id);
+    let explicit = schedule
         .and_then(|s| s.get("orchestration"))
         .filter(|v| v.is_object());
-    Some(parse_orchestration_policy(raw))
+    if explicit.is_some() {
+        return Some(parse_orchestration_policy(explicit));
+    }
+    if let (Some(home), Some(schedule)) = (home, schedule)
+        && set(schedule, "plugin").is_some()
+    {
+        let view = plugged(home, schedule);
+        let from_plugin = view.get("orchestration").filter(|v| v.is_object());
+        return Some(parse_orchestration_policy(from_plugin));
+    }
+    Some(parse_orchestration_policy(None))
+}
+
+fn find_run<'a>(runs: &'a [Value], agent_id: &str, run_id: Option<&str>) -> Option<&'a Value> {
+    if let Some(rid) = run_id
+        && let Some(found) = runs.iter().rev().find(|run| run["id"] == rid)
+    {
+        return Some(found);
+    }
+    runs.iter().rev().find(|run| run["agentId"] == agent_id)
+}
+
+fn find_run_mut<'a>(
+    runs: &'a mut [Value],
+    agent_id: &str,
+    run_id: Option<&str>,
+) -> Option<&'a mut Value> {
+    let idx = run_id
+        .and_then(|rid| runs.iter().rposition(|run| run["id"] == rid))
+        .or_else(|| runs.iter().rposition(|run| run["agentId"] == agent_id))?;
+    runs.get_mut(idx)
+}
+
+/// Returns the status string (`"running" | "completed" | "failed" | "canceled"`)
+/// of the automation run associated with `root_agent_id` (matching `run_id` first,
+/// else latest run for `root_agent_id`), or `None` if no matching run exists.
+pub(crate) fn run_status(
+    state: &crate::state::State,
+    root_agent_id: &str,
+    run_id: Option<&str>,
+) -> Option<String> {
+    let root = state.agents.get(root_agent_id)?;
+    let schedule_id = root
+        .pointer("/labels/aries.schedule-id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let runs = state.runs.get(schedule_id)?;
+    find_run(runs, root_agent_id, run_id)
+        .and_then(|r| r["status"].as_str())
+        .map(str::to_owned)
+}
+
+/// Returns `true` when `root_agent_id`'s automation run still has `status == "running"`.
+pub(crate) fn is_run_running(
+    state: &crate::state::State,
+    root_agent_id: &str,
+    run_id: Option<&str>,
+) -> bool {
+    run_status(state, root_agent_id, run_id).as_deref() == Some("running")
 }
 
 /// Marks a still-running automation run for `agent_id` as `"canceled"` (for
 /// example when the user cancels the automation conversation while it is idle
-/// waiting on delegated workers).
+/// waiting on delegated workers). Never overwrites a terminal status.
 pub(crate) fn cancel_run(host: &mut Host, agent_id: &str) {
-    let Some(schedule_id) = host
-        .state
-        .agents
-        .get(agent_id)
-        .and_then(|a| a.pointer("/labels/aries.schedule-id"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
+    let (Some(schedule_id), run_id_label) = (
+        host.state
+            .agents
+            .get(agent_id)
+            .and_then(|a| a.pointer("/labels/aries.schedule-id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        host.state
+            .agents
+            .get(agent_id)
+            .and_then(|a| a.pointer("/labels/aries.run-id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    ) else {
         return;
     };
     if let Some(run) = host
         .state
         .runs
         .get_mut(&schedule_id)
-        .and_then(|runs| runs.iter_mut().rev().find(|run| run["agentId"] == agent_id))
+        .and_then(|runs| find_run_mut(runs, agent_id, run_id_label.as_deref()))
         && run["status"] == "running"
     {
         run["status"] = json!("canceled");
@@ -201,23 +268,29 @@ pub(crate) fn cancel_run(host: &mut Host, agent_id: &str) {
 
 /// Marks a still-running automation run for `agent_id` as `"failed"` and fires
 /// its reply script (`failed` action), e.g. when a worker circuit breaker trips
-/// or an automation run timeout expires.
+/// or an automation run timeout expires. Never overwrites a terminal status.
 pub(crate) fn fail_run(host: &mut Host, agent_id: &str, error: &str) {
-    let Some(schedule_id) = host
-        .state
-        .agents
-        .get(agent_id)
-        .and_then(|a| a.pointer("/labels/aries.schedule-id"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
+    let (Some(schedule_id), run_id_label) = (
+        host.state
+            .agents
+            .get(agent_id)
+            .and_then(|a| a.pointer("/labels/aries.schedule-id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        host.state
+            .agents
+            .get(agent_id)
+            .and_then(|a| a.pointer("/labels/aries.run-id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    ) else {
         return;
     };
     let closed = if let Some(run) = host
         .state
         .runs
         .get_mut(&schedule_id)
-        .and_then(|runs| runs.iter_mut().rev().find(|run| run["agentId"] == agent_id))
+        .and_then(|runs| find_run_mut(runs, agent_id, run_id_label.as_deref()))
         && run["status"] == "running"
     {
         run["status"] = json!("failed");
@@ -244,7 +317,14 @@ pub(crate) fn enforce_run_timeouts(shared: &Shared) {
             let Some(schedule) = host.state.schedules.get(schedule_id) else {
                 continue;
             };
-            let policy = parse_orchestration_policy(schedule.get("orchestration"));
+            let raw_orch = if schedule["orchestration"].is_object() {
+                schedule.get("orchestration").cloned()
+            } else if set(schedule, "plugin").is_some() {
+                plugged(&host.home, schedule).get("orchestration").cloned()
+            } else {
+                None
+            };
+            let policy = parse_orchestration_policy(raw_orch.as_ref());
             let Some(limit_secs) = policy.run_timeout_secs else {
                 continue;
             };
@@ -598,7 +678,9 @@ fn thread_agent(host: &Host, schedule_id: &str, thread: &str) -> Option<(String,
     if record["archived"] == true || record["archivedAt"].is_string() {
         return None;
     }
-    Some((agent.to_owned(), record["status"] == "running"))
+    let busy = record["status"] == "running"
+        || crate::orchestration::has_active_notifying_subtree(&host.state, agent);
+    Some((agent.to_owned(), busy))
 }
 
 /// The events a probe wrote, a line each. A line that is not one is the
@@ -1023,6 +1105,7 @@ fn run(
                 .runs
                 .get_mut(&schedule_id)
                 .and_then(|runs| runs.iter_mut().rev().find(|run| run["id"] == started.as_str()))
+                && record["status"] == "running"
             {
                 record["status"] = json!("failed");
                 record["error"] = json!(error);
@@ -1055,7 +1138,7 @@ fn run(
                 runs.iter_mut()
                     .rev()
                     .find(|run| run["id"] == started.as_str())
-            }) {
+            }) && record["status"] == "running" {
                 match result {
                     Ok(wrote) => {
                         // The end of it: where a command says how it went.
@@ -1096,12 +1179,7 @@ fn run(
             Ok(payload) => {
                 let aid = payload["agent"]["id"].as_str().unwrap_or_default();
                 let waiting_workers = !aid.is_empty()
-                    && (crate::orchestration::active_notifying_workers(&host.state, aid) > 0
-                        || host
-                            .state
-                            .inbox
-                            .get(aid)
-                            .is_some_and(|q| !q.is_empty()));
+                    && crate::orchestration::has_active_notifying_subtree(&host.state, aid);
                 match host.state.agents.get(aid) {
                     Some(agent) if agent["status"] == "running" || waiting_workers => None,
                     Some(agent) if agent["status"] == "error" => Some("failed"),
@@ -2122,5 +2200,84 @@ mod tests {
         );
         // Once: there is nothing left to carry over.
         assert!(!adopt(home.path(), &mut schedules));
+    }
+
+    #[test]
+    fn plugin_manifest_preserves_and_validates_orchestration_policy() {
+        let home = tempfile::tempdir().unwrap();
+        let put = |package: &str, inside: &str, words: &str| {
+            let file = home.path().join("plugins").join(package).join(inside);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, words).unwrap();
+        };
+        put(
+            "quiet-plug",
+            crate::plugin::PLUGIN,
+            r#"{"id":"quiet-plug","name":"Quiet Plugin"}"#,
+        );
+        put(
+            "quiet-plug",
+            &format!("automations/triage/{}", crate::plugin::AUTOMATION),
+            r#"{"prompt":"Triage safely.","orchestration":{"allowOrchestration":false,"maxDepth":1,"maxWorkers":3}}"#,
+        );
+        let found = crate::plugin::find(home.path(), "quiet-plug").expect("plugin loaded");
+        assert!(found["error"].is_null(), "{found}");
+        let auto = &found["automations"][0];
+        assert_eq!(
+            auto["orchestration"],
+            json!({"allowOrchestration": false, "maxDepth": 1, "maxWorkers": 3})
+        );
+
+        // `plugged()` carries the plugin's orchestration policy when the schedule omitted it,
+        // and honors an explicit schedule override when present.
+        let view = plugged(
+            home.path(),
+            &json!({"id":"s1","plugin":"quiet-plug","template":"triage"}),
+        );
+        assert_eq!(view["orchestration"]["allowOrchestration"], json!(false));
+        let overridden = plugged(
+            home.path(),
+            &json!({"id":"s1","plugin":"quiet-plug","template":"triage","orchestration":{"allowOrchestration":true,"maxWorkers":1}}),
+        );
+        assert_eq!(
+            overridden["orchestration"],
+            json!({"allowOrchestration": true, "maxWorkers": 1})
+        );
+
+        // `orchestration_policy_in` resolves the plugin opt-out even for saved schedules without an explicit copy.
+        let mut state = crate::state::State::default();
+        state.schedules.insert(
+            "s1".into(),
+            json!({"id":"s1","plugin":"quiet-plug","template":"triage"}),
+        );
+        state.agents.insert(
+            "root".into(),
+            json!({"id":"root","labels":{"aries.schedule-id":"s1"}}),
+        );
+        let policy = super::orchestration_policy_in(Some(home.path()), &state, "root")
+            .expect("automation policy");
+        assert!(!policy.allow_orchestration);
+        assert_eq!(policy.max_depth, 1);
+        assert_eq!(policy.max_workers, 3);
+
+        // Invalid `orchestration` in a plugin manifest is surfaced as a manifest error.
+        put(
+            "bad-plug",
+            crate::plugin::PLUGIN,
+            r#"{"id":"bad-plug","name":"Bad Plugin"}"#,
+        );
+        put(
+            "bad-plug",
+            &format!("automations/broken/{}", crate::plugin::AUTOMATION),
+            r#"{"prompt":"Broken.","orchestration":{"maxDepth":99}}"#,
+        );
+        let bad = crate::plugin::find(home.path(), "bad-plug").expect("bad plugin entry");
+        assert!(
+            bad["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Invalid orchestration.maxDepth"),
+            "expected invalid orchestration error, got: {bad}"
+        );
     }
 }
