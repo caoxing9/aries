@@ -17,8 +17,12 @@ import './island.css'
 
 const bridge = window.island!
 
-/** Each side of the notch the island takes at rest, and its width open. */
-const WING = 20
+/**
+ * Each side of the notch the island takes at rest. Wide enough that a
+ * semicircular end (half the band) still holds the mark, centred, clear of
+ * the curve. Open, the island is `OPEN_WIDTH`.
+ */
+const WING = 36
 const OPEN_WIDTH = 440
 
 const WORDS = {
@@ -268,6 +272,9 @@ function Island() {
   const width = open ? OPEN_WIDTH : restWidth
   const height = open ? band + bodyHeight : band
   const top = rows[0]
+  // At rest beside the notch: ends are semicircles, and the mark and the count
+  // each sit in the middle of their wing, inboard of the curve.
+  const compact = !open && place.notch
 
   return (
     <div className="flex h-full w-full justify-center" style={{ paddingTop: place.notch ? 0 : place.barHeight + 6 }}>
@@ -282,21 +289,27 @@ function Island() {
         style={{
           width,
           height,
-          borderRadius: place.notch ? `0 0 ${open ? 22 : 10}px ${open ? 22 : 10}px` : open ? 20 : 15,
+          borderRadius: place.notch ? `0 0 ${open ? 22 : band / 2}px ${open ? 22 : band / 2}px` : open ? 20 : 15,
         }}
       >
         {/* The band: the notch's height, its sides beside it. */}
-        <div
-          className={cn('flex items-center justify-between', open || !place.notch ? 'px-3' : 'px-[3px]')}
-          style={{ height: band }}
-        >
+        <div className={cn('flex items-center justify-between', !compact && 'px-3')} style={{ height: band }}>
           {active && top ? (
             <>
-              <span className="flex items-center gap-2">
-                <StageIcon stage={top.stage} className={open || !place.notch ? undefined : 'size-3.5'} />
-                {(open || !place.notch) && <span className="text-[12.5px] font-semibold">Aries</span>}
+              <span
+                className={cn('flex items-center', compact ? 'justify-center' : 'gap-2')}
+                style={compact ? { width: WING } : undefined}
+              >
+                <StageIcon stage={top.stage} className={compact ? 'size-3.5' : undefined} />
+                {!compact && <span className="text-[12.5px] font-semibold">Aries</span>}
               </span>
-              <RestRight state={state!} />
+              {compact ? (
+                <span className="flex items-center justify-center" style={{ width: WING }}>
+                  <RestRight state={state!} />
+                </span>
+              ) : (
+                <RestRight state={state!} />
+              )}
             </>
           ) : open ? (
             // Opened with nothing at work: Aries's mark, still.
