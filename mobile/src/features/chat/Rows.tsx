@@ -230,8 +230,18 @@ function UserBubble({
   )
 }
 
-/** An attachment named in a sent message, in its words: its thumbnail (a file's glyph) and its name; a picture's opens large. */
-function SentChip({ name, thumb, scale, onOpen }: { name: string; thumb?: string; scale: number; onOpen: () => void }) {
+/** An attachment named in a sent (or queued) message, in its words: its thumbnail (a file's glyph) and its name; a picture's opens large. */
+export function SentChip({
+  name,
+  thumb,
+  scale,
+  onOpen,
+}: {
+  name: string
+  thumb?: string
+  scale: number
+  onOpen: () => void
+}) {
   const chip = (
     <View
       className="flex-row items-center rounded-md border border-primary/35 bg-background"
