@@ -70,6 +70,9 @@ jobs:
     env:
       HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && secrets.IOS_PROFILE != '' }}
       HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' }}
+    outputs:
+      # The build number, when the build is on TestFlight.
+      uploaded: ${{ steps.testflight.outputs.build }}
     steps:
       # Without the signing secrets there is nothing to build for a phone:
       # every step is skipped and the job ends in seconds.
@@ -151,6 +154,7 @@ jobs:
           mobile/scripts/ios-release.sh "$IDENTITY" "$RUNNER_TEMP/app.mobileprovision" "$RUNNER_TEMP/live-activity.mobileprovision"
       # An upload that fails is reported and does not hold back the release.
       - name: TestFlight
+        id: testflight
         if: env.HAS_SIGNING == 'true' && env.HAS_ASC == 'true'
         continue-on-error: true
         env:
@@ -164,9 +168,33 @@ jobs:
           xcrun altool --upload-app -f "$(ls mobile/build/*.ipa | head -1)" --type ios \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
             || { echo "::error::The iOS build was not uploaded to TestFlight"; exit 1; }
+          echo "build=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
       # The .ipa on the release it was built for.
       - name: On the release
         if: env.HAS_SIGNING == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" mobile/build/*.ipa --clobber
+
+  # No email and no notification from TestFlight for the build: the testers
+  # get it all the same, in TestFlight and by its automatic updates. Set
+  # while the build is still processing, which is when TestFlight would tell
+  # them. A job of its own, so that the wait is not a Mac's; one that fails
+  # says so and leaves the run (and the build) as it was.
+  quiet:
+    needs: build
+    if: needs.build.outputs.uploaded != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: mobile/scripts
+      - name: Not announced by TestFlight
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILD: ${{ needs.build.outputs.uploaded }}
+        run: node mobile/scripts/asc-quiet-build.mjs dev.sophon.app "$BUILD"
