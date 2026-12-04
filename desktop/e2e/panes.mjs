@@ -103,6 +103,15 @@ try {
   await details.getByText('80%').waitFor()
   check((await details.innerText()).includes('58%'), 'the 5 hours and the week, each with what is left')
   await t.shot('panes-usage')
+  // Its eye takes Codex out of the pill (the card keeps its name, folded), and brings it back.
+  await details.getByRole('button', { name: 'Hide from top bar' }).click()
+  await usage.getByText('Usage').waitFor()
+  check(!(await usage.innerText()).includes('Codex'), 'Codex taken out of the pill: it reads Usage')
+  check(!(await details.innerText()).includes('58%'), 'and folds to its name in the card')
+  await t.shot('panes-usage-hidden')
+  await details.getByRole('button', { name: 'Show in top bar' }).click()
+  await usage.getByText('Codex').waitFor()
+  check((await usage.innerText()).includes('58%'), 'Codex back in the pill')
   // The pointer gone, the card goes.
   await page.mouse.move(0, 400)
   await details.waitFor({ state: 'detached' })
