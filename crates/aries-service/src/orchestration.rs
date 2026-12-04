@@ -3943,7 +3943,20 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
             ) = {
                 let mut host = shared.borrow_mut();
                 let parent_id = match &from_token {
-                    Some(tok) => agent_by_token(&host.state, tok)?,
+                    Some(tok) => {
+                        let caller = agent_by_token(&host.state, tok)?;
+                        if let Some(explicit) = request["parentAgentId"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            && explicit != caller
+                        {
+                            return Err(
+                                "parentAgentId does not match authenticated agent token".into(),
+                            );
+                        }
+                        caller
+                    }
                     None => text(request, "parentAgentId")?.to_owned(),
                 };
                 let parent = host
@@ -4023,12 +4036,17 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                         raw_route,
                         crate::account::cached_quota,
                     )?;
-                let explicit_model = request["model"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .or(resolved_model);
+                let explicit_model = if used_fallback {
+                    // Never leak a failed primary target's explicit `model` onto a fallback provider.
+                    resolved_model
+                } else {
+                    request["model"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .or(resolved_model)
+                };
                 let parent_family =
                     provider::family(parent_prov, &config["providers"][parent_prov])
                         .unwrap_or("claude");
@@ -4093,16 +4111,24 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     explicit_model,
                     route_reason,
                     used_fallback,
-                    request["thinkingOptionId"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                    request["modeId"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
+                    if used_fallback {
+                        None
+                    } else {
+                        request["thinkingOptionId"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                    },
+                    if used_fallback {
+                        None
+                    } else {
+                        request["modeId"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                    },
                     resolved_attachments,
                 )
             };
@@ -5160,6 +5186,15 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 .filter(|s| !s.is_empty())
             {
                 let caller_id = agent_by_token(&host.state, tok)?;
+                if let Some(explicit) = request["agentId"]
+                    .as_str()
+                    .or_else(|| request["parentAgentId"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && explicit != caller_id
+                {
+                    return Err("agentId does not match authenticated agent token".into());
+                }
                 host.state
                     .agents
                     .get(&caller_id)
@@ -5218,8 +5253,21 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
 
         "agent.worker.list.request" => (|| {
             let host = shared.borrow();
-            let parent_id = if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
-                agent_by_token(&host.state, tok)?
+            let parent_id = if let Some(tok) = request["token"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let caller = agent_by_token(&host.state, tok)?;
+                if let Some(explicit) = request["parentAgentId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && explicit != caller
+                {
+                    return Err("parentAgentId does not match authenticated agent token".into());
+                }
+                caller
             } else {
                 text(request, "parentAgentId")?.to_owned()
             };
@@ -5424,7 +5472,18 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             }
             let board_id = if let Some(tok) = from_token {
                 let caller = agent_by_token(&host.state, tok)?;
-                root_of(&host.state, &caller)
+                let caller_root = root_of(&host.state, &caller);
+                if let Some(aid) = explicit_agent
+                    && aid != caller
+                {
+                    return Err("agentId does not match authenticated agent token".into());
+                }
+                if let Some(bid) = explicit_board
+                    && bid != caller_root
+                {
+                    return Err("Cannot list a board outside this orchestration tree".into());
+                }
+                caller_root
             } else if let Some(bid) = explicit_board {
                 if !is_safe_id(bid) {
                     return Err("Invalid boardId".into());
@@ -5472,6 +5531,14 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             {
                 let caller = agent_by_token(&host.state, tok)?;
                 let caller_root = root_of(&host.state, &caller);
+                if let Some(aid) = request["agentId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && aid != caller
+                {
+                    return Err("agentId does not match authenticated agent token".into());
+                }
                 if let Some(bid) = request["boardId"]
                     .as_str()
                     .map(str::trim)
@@ -5562,7 +5629,16 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                agent_by_token(&host.state, tok)?
+                let caller = agent_by_token(&host.state, tok)?;
+                if let Some(explicit) = request["agentId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && explicit != caller
+                {
+                    return Err("agentId does not match authenticated agent token".into());
+                }
+                caller
             } else {
                 text(request, "agentId")?.to_owned()
             };

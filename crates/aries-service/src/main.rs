@@ -1103,11 +1103,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     let prompt = read_cli_prompt(prompt_file.as_deref(), &words)?;
-    let token = if parent.is_some() {
-        None
-    } else {
-        environment::var("ARIES_AGENT_TOKEN").ok()
-    };
+    let token = environment::var("ARIES_AGENT_TOKEN").ok();
     if token.is_none() && parent.is_none() {
         return Err(
             "ARIES_AGENT_TOKEN is not set (run inside an Aries agent session or pass --parent AGENT_ID)"

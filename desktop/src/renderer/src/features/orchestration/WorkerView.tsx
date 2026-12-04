@@ -353,6 +353,14 @@ export function WorkerView({
   }, [embedded])
 
   const actions = useMemo(() => ({ agentId: workerId, readOnly: false }), [workerId])
+  const latestReply = useMemo(() => {
+    const items = timeline?.items ?? []
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.kind === 'assistant' && it.text.trim()) return it.text.trim()
+    }
+    return ''
+  }, [timeline?.items])
 
   if (!worker || worker.archived) {
     return (
@@ -382,14 +390,6 @@ export function WorkerView({
   const canApply = isWorktree && !running && !lineage?.worktreeRemoved && !lineage?.appliedAt && hasDiff
   const canSendBack =
     !running && (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
-  const latestReply = useMemo(() => {
-    const items = timeline?.items ?? []
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i]
-      if (it.kind === 'assistant' && it.text.trim()) return it.text.trim()
-    }
-    return ''
-  }, [timeline?.items])
   const canForward = !running && !!parent && (!!latestReply || (isIsolatedDir && artifacts.length > 0))
   const canPublish = !running && !!latestReply
 
