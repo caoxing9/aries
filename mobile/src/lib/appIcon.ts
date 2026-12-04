@@ -1,5 +1,5 @@
 // The Home Screen icon: the app's own or one of its alternates (the magic
-// circle in other colours, slime, the pet; `app.config.ts`'s expo-alternate-app-icons). The
+// circle in other colours, slime, the pet, the lotus; `app.config.ts`'s expo-alternate-app-icons). The
 // system keeps the choice, so there is nothing of ours to save; `useAppIcon`
 // holds it while the app runs, so the mark that waits (WorkingMark) is the icon's.
 
@@ -16,6 +16,7 @@ export const APP_ICON_THUMBS: Record<AppIconId, number> = {
   slime: require('../../assets/icons/thumbs/slime.png'),
   jelly: require('../../assets/icons/thumbs/jelly.png'),
   inky: require('../../assets/icons/thumbs/inky.png'),
+  lotus: require('../../assets/icons/thumbs/lotus.png'),
   ivory: require('../../assets/icons/thumbs/ivory.png'),
 }
 

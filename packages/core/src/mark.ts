@@ -122,8 +122,8 @@ export function castAt(p: number): { drawn: number; opacity: number } {
 // the circle in that icon's colours, as goo dripping for the slime ones, the
 // pet hopping for Inky. The icon's colours are gen_icon.py's THEMES.
 
-/** What the mark is drawn as: the circle, the circle as goo (dripping), or the pet as jelly (hopping). */
-export type MarkMotif = 'circle' | 'goo' | 'jelly'
+/** What the mark is drawn as: the circle, the circle as goo (dripping), the pet as jelly (hopping), or the lotus (growing). */
+export type MarkMotif = 'circle' | 'goo' | 'jelly' | 'lotus'
 
 /** Its lines' gradient (top left to bottom right) and the runes' ink. */
 export interface MarkPalette {
@@ -167,6 +167,13 @@ export const MARK_LOOKS: Record<AppIconId, MarkLook> = {
   },
   // The pet is drawn in its own colours (dark glass) on either ground; its sparks in the runes' ink.
   inky: { motif: 'jelly', light: { lines: NEON, runes: '#e06a40' }, dark: EMBER, tile: EMBER_TILE },
+  // The lotus is drawn in its own colours on either ground (LOTUS_GLOW, LOTUS_INK).
+  lotus: {
+    motif: 'lotus',
+    light: { lines: ['#f0a04a', '#8a6be0', '#3f86d8'], runes: '#4a78f0' },
+    dark: { lines: ['#ffe9c0', '#e6dcff', '#a9e6ff'], runes: '#ffc45e' },
+    tile: ['#0a1130', '#050819', '#010207'],
+  },
   ivory: {
     motif: 'circle',
     light: { lines: ['#5a3a2c', '#3a2620', '#1c1310'], runes: '#5e4a40' },
@@ -322,4 +329,430 @@ export function hopAt(p: number): { rise: number; x: number; y: number } {
     }
   }
   return { rise: 0, x: HOP[0][2], y: HOP[0][3] }
+}
+
+// The lotus (gen_icon.py's lotus_art, the same geometry and colours): seen from above, rings of pearly
+// petals, each with a sheen of its own (no two neighbours shine alike), creased down the middle and lit on
+// one side, round a coral heart; the ring before the last half clear, the last one glass; behind it a
+// haze of blue light. Grown, not ruled: every ring and petal sits a little off its place. Waiting, it
+// grows: the heart stays, each ring slides out from under the one inside it, a step after it, the light
+// behind growing with it; held; then drawn back under, outermost first; a breath; again.
+
+/** A petal ring's kind: pearl; pearl half clear; glass (the outermost); the heart's coral. */
+export type LotusKind = 'petal' | 'half' | 'glass' | 'core'
+/** A ring: petals, its roots' distance from the heart, length, half-width, turned (degrees), kind. */
+type LotusSpec = readonly [number, number, number, number, number, LotusKind]
+
+/** The rings, outer to inner (the order they are drawn in). */
+export const LOTUS_FULL: readonly LotusSpec[] = [
+  [20, 252, 208, 52, 0, 'glass'],
+  [20, 204, 184, 47, 9, 'half'],
+  [20, 156, 168, 42, 0, 'petal'],
+  [16, 110, 150, 42, 11.25, 'petal'],
+  [16, 68, 130, 34, 0, 'petal'],
+  [12, 30, 112, 31, 15, 'petal'],
+  [12, 0, 94, 22, 0, 'core'],
+  [8, 0, 60, 19, 22.5, 'core'],
+]
+/** Drawn small (under LOTUS_SMALL_BELOW px): fewer, larger petals, so it stays a flower and not a smudge. */
+export const LOTUS_SMALL: readonly LotusSpec[] = [
+  [12, 200, 290, 84, 0, 'petal'],
+  [12, 96, 250, 72, 15, 'petal'],
+  [8, 0, 190, 56, 0, 'core'],
+]
+export const LOTUS_SMALL_BELOW = 40
+
+const f1 = (v: number) => v.toFixed(1)
+
+/** A petal on (0, 0), its point `length` up: a teardrop, full below its middle, drawn in to a point. */
+export function lotusPetal(length: number, width: number): string {
+  const [L, w] = [length, width]
+  return (
+    `M0,0 C${f1(0.55 * w)},${f1(-0.02 * L)} ${f1(1.08 * w)},${f1(-0.2 * L)} ${f1(w)},${f1(-0.44 * L)} ` +
+    `C${f1(0.94 * w)},${f1(-0.68 * L)} ${f1(0.3 * w)},${f1(-0.8 * L)} 0,${f1(-L)} ` +
+    `C${f1(-0.3 * w)},${f1(-0.8 * L)} ${f1(-0.94 * w)},${f1(-0.68 * L)} ${f1(-w)},${f1(-0.44 * L)} ` +
+    `C${f1(-1.08 * w)},${f1(-0.2 * L)} ${f1(-0.55 * w)},${f1(-0.02 * L)} 0,0 Z`
+  )
+}
+
+/** The same numbers every time (Lehmer's), so the flower is one flower: the icon's, the Mac's, the phone's. */
+function lehmer(seed: number): () => number {
+  let s = seed
+  return () => (s = (s * 16807) % 2147483647) / 2147483647
+}
+const LOTUS_SEED = 7
+/** How many sheens there are to take from. */
+export const LOTUS_SHEENS = 7
+
+export interface LotusPetal {
+  /** Where it points (degrees, 0 up), its ring's turn and its own drift in it. */
+  angle: number
+  /** About its own root: how it leans (degrees), how much wider and longer it is. */
+  lean: number
+  sx: number
+  sy: number
+  /** Its two sheens (lotusGradients' `x…` and `y…`). */
+  sheen: readonly [number, number]
+}
+export interface LotusRing {
+  /** Its place in the drawing order (0 the outermost). */
+  index: number
+  kind: LotusKind
+  base: number
+  length: number
+  width: number
+  path: string
+  /** Its step in the growing: 1 the first ring outside the heart; 0 the heart's own, which stay. */
+  step: number
+  /** Its size tucked under the ring inside it, of its full size (for a ring grown as one, the phone's); 1 the heart's. */
+  tuck: number
+  petals: LotusPetal[]
+}
+export interface LotusFlower {
+  rings: LotusRing[]
+  /** How many rings grow (all but the heart's). */
+  growing: number
+}
+
+/** Tucked under the ring inside it: slid in by this much of its length, this small, leaning this far (degrees). */
+export const LOTUS_TUCK = { slide: 0.9, scale: 0.72, lean: -5 } as const
+
+function lotusFlower(specs: readonly LotusSpec[]): LotusFlower {
+  const rnd = lehmer(LOTUS_SEED)
+  // The sheens' own numbers come first (lotusGradients).
+  for (let i = 0; i < LOTUS_SHEENS * 2; i++) rnd()
+  const drift = (by: number) => (rnd() - 0.5) * 2 * by
+  const growing = specs.filter((s) => s[5] !== 'core').length
+  const rings = specs.map(([n, base, length, width, turn, kind], index): LotusRing => {
+    const k = kind === 'core' ? 0.5 : 1
+    const off = kind === 'core' ? drift(2) : drift(360 / n / 8)
+    const petals = Array.from({ length: n }, (_, i): LotusPetal => {
+      const angle = turn + off + (i * 360) / n + drift((26 / n) * k)
+      const lean = drift(2.4 * k)
+      const sx = 1 + drift(0.04 * k)
+      const sy = 1 + drift(0.045 * k)
+      const sheen = [Math.floor(rnd() * LOTUS_SHEENS), Math.floor(rnd() * LOTUS_SHEENS)] as const
+      return { angle, lean, sx, sy, sheen }
+    })
+    return {
+      index,
+      kind,
+      base,
+      length,
+      width,
+      path: lotusPetal(length, width),
+      step: kind === 'core' ? 0 : growing - index,
+      tuck: kind === 'core' ? 1 : (base - (LOTUS_TUCK.slide - LOTUS_TUCK.scale) * length) / (base + length),
+      petals,
+    }
+  })
+  return { rings, growing }
+}
+
+/** The flower, drawn large and drawn small. */
+export const LOTUS = { full: lotusFlower(LOTUS_FULL), small: lotusFlower(LOTUS_SMALL) } as const
+export const lotusAt = (px: number): LotusFlower => (px < LOTUS_SMALL_BELOW ? LOTUS.small : LOTUS.full)
+
+/** A gradient's stop: offset, colour, opacity. */
+export type LotusStop = readonly [number, string, number]
+
+/** The lotus's colours on a ground. */
+export interface LotusPalette {
+  /** A petal, root to tip. */
+  pearl: readonly LotusStop[]
+  /** Its edge, root to tip. */
+  edge: readonly [string, string, string]
+  /** What the sheens are made of, and how strong they are. */
+  rainbow: readonly string[]
+  sheen: number
+  /** The gold at a petal's middle (a radial). */
+  gold: readonly LotusStop[]
+  /** The glass ring, root to tip, and its rim. */
+  glass: readonly LotusStop[]
+  glassEdge: readonly [string, string, string]
+  /** The heart's petals, root to tip, and their rim. */
+  core: readonly LotusStop[]
+  coreEdge: string
+  /** The light behind: far and near. */
+  haze: string
+  haze2: string
+  /** Under a ring; round a petal; where the ring inside lies over it; its shaded side. */
+  shadow: string
+  contour: string
+  occl: string
+  shade: string
+}
+/** On a dark ground (its own tile, a dark window): pearl, rose gold, a rainbow of pastels. */
+export const LOTUS_GLOW: LotusPalette = {
+  pearl: [
+    [0, '#f2cf9c', 1],
+    [0.22, '#fff3de', 1],
+    [0.55, '#ffffff', 1],
+    [1, '#f3eeff', 1],
+  ],
+  edge: ['#8a4a2a', '#d8975a', '#ffe9c0'],
+  rainbow: ['#5fe6ff', '#a488ff', '#ff86cc', '#ffe45e', '#84ffc4', '#74a2ff', '#ffa870'],
+  sheen: 1,
+  gold: [
+    [0, '#ffc45e', 0.75],
+    [0.45, '#ffdc9a', 0.45],
+    [1, '#ffffff', 0],
+  ],
+  glass: [
+    [0, '#7f6dff', 0.6],
+    [0.45, '#8fbcff', 0.34],
+    [1, '#e4f4ff', 0.2],
+  ],
+  glassEdge: ['#a493ff', '#cfe0ff', '#ffffff'],
+  core: [
+    [0, '#ff5630', 1],
+    [0.6, '#ff8a62', 1],
+    [1, '#ffc8ac', 1],
+  ],
+  coreEdge: '#ffe6d2',
+  haze: '#2a47d8',
+  haze2: '#5a7cff',
+  shadow: 'rgba(3,2,20,.8)',
+  contour: '#1c0f3a',
+  occl: '#5a2a9a',
+  shade: '#4530c8',
+}
+/** In ink, for a light ground (a light window), where pearl would vanish: deeper, its rim dark. */
+export const LOTUS_INK: LotusPalette = {
+  pearl: [
+    [0, '#f0a04a', 1],
+    [0.35, '#f7c9a0', 1],
+    [0.7, '#c9b2f2', 1],
+    [1, '#8cc4f0', 1],
+  ],
+  edge: ['#7a4410', '#9a5e18', '#b07a26'],
+  rainbow: ['#1fb4e6', '#7a55e0', '#f04e98', '#f0b020', '#2cc48c', '#4a78f0', '#f08040'],
+  sheen: 0.7,
+  gold: [
+    [0, '#f0a030', 0.7],
+    [0.45, '#f6c070', 0.4],
+    [1, '#ffffff', 0],
+  ],
+  glass: [
+    [0, '#6a55d8', 0.62],
+    [0.45, '#5a9ae8', 0.45],
+    [1, '#8ac8f0', 0.34],
+  ],
+  glassEdge: ['#4a3ab0', '#5a78d0', '#6a9ae0'],
+  core: [
+    [0, '#f0431c', 1],
+    [0.6, '#ff7a4e', 1],
+    [1, '#ffb090', 1],
+  ],
+  coreEdge: '#c2401a',
+  haze: '#9fb2ff',
+  haze2: '#b9c8ff',
+  shadow: 'rgba(50,30,90,.45)',
+  contour: '#4a2a12',
+  occl: '#4a2a8a',
+  shade: '#3a2080',
+}
+/** Its palette on a ground. */
+export const lotusPalette = (dark: boolean): LotusPalette => (dark ? LOTUS_GLOW : LOTUS_INK)
+
+/** One of the lotus's gradients, of the box of what it fills: along a line (x1, y1, x2, y2) or a disc (cx, cy, r). */
+export interface LotusGradient {
+  id: string
+  line?: readonly [number, number, number, number]
+  disc?: readonly [number, number, number]
+  stops: readonly LotusStop[]
+}
+const UP = [0, 1, 0, 0] as const
+const ACROSS = [0, 0, 1, 0] as const
+const DISC = [0.5, 0.5, 0.5] as const
+/** How strong a sheen's bands are, in turn. */
+const BANDS = [0.9, 0.3, 0.8, 0.15, 0.85, 0.45] as const
+const r3 = (v: number) => Math.round(v * 1000) / 1000
+
+/**
+ * Every gradient the drawing fills with, by id: `pearl`, `edge`, `core`, `glass`, `glass-edge` (root to
+ * tip); `gold` (a petal's middle); `occl` (the shade of the ring lying over its root); `fold` (across: its
+ * crease, one side lit, one shaded); `tip`, `rim` (light toward the tip); `gloss` (the soft light on its
+ * lit side); `x0…`, `y0…` (the sheens: bands at an angle, and a pool of colour); `haze`, `haze2`, `heart`.
+ */
+export function lotusGradients(p: LotusPalette): LotusGradient[] {
+  const thirds = (c: readonly string[]) => c.map((color, i): LotusStop => [i / 2, color, 1])
+  const white = (stops: readonly (readonly [number, number])[]) => stops.map(([o, a]): LotusStop => [o, '#ffffff', a])
+  const out: LotusGradient[] = [
+    { id: 'pearl', line: UP, stops: p.pearl },
+    { id: 'edge', line: UP, stops: thirds(p.edge) },
+    { id: 'core', line: UP, stops: p.core },
+    { id: 'glass', line: UP, stops: p.glass },
+    { id: 'glass-edge', line: UP, stops: thirds(p.glassEdge) },
+    { id: 'gold', disc: [0.5, 0.6, 0.5], stops: p.gold },
+    {
+      id: 'occl',
+      line: UP,
+      stops: [
+        [0, p.occl, 0.5],
+        [0.4, p.occl, 0.22],
+        [0.7, p.occl, 0],
+      ],
+    },
+    {
+      id: 'fold',
+      line: ACROSS,
+      stops: [
+        [0, p.shade, 0.26],
+        [0.16, p.shade, 0],
+        [0.3, '#ffffff', 0],
+        [0.485, '#ffffff', 0.55],
+        [0.5, '#ffffff', 0.1],
+        [0.515, p.shade, 0.24],
+        [0.8, p.shade, 0.07],
+        [1, p.shade, 0.32],
+      ],
+    },
+    {
+      id: 'tip',
+      line: UP,
+      stops: white([
+        [0, 0],
+        [0.6, 0],
+        [1, 0.55],
+      ]),
+    },
+    {
+      id: 'rim',
+      line: UP,
+      stops: white([
+        [0, 0],
+        [0.5, 0.3],
+        [1, 0.9],
+      ]),
+    },
+    {
+      id: 'gloss',
+      disc: DISC,
+      stops: white([
+        [0, 0.5],
+        [1, 0],
+      ]),
+    },
+    {
+      id: 'haze',
+      disc: DISC,
+      stops: [
+        [0, p.haze, 0.75],
+        [0.62, p.haze, 0.5],
+        [1, p.haze, 0],
+      ],
+    },
+    {
+      id: 'haze2',
+      disc: DISC,
+      stops: [
+        [0, p.haze2, 0.85],
+        [0.6, p.haze2, 0.4],
+        [1, p.haze2, 0],
+      ],
+    },
+    {
+      id: 'heart',
+      disc: DISC,
+      stops: [
+        [0, '#ffffff', 1],
+        [0.3, '#fffbe8', 1],
+        [0.6, '#ffe2a8', 0.85],
+        [1, '#ffb070', 0],
+      ],
+    },
+  ]
+  const rnd = lehmer(LOTUS_SEED)
+  for (let k = 0; k < LOTUS_SHEENS; k++) {
+    const color = (m: number) => p.rainbow[(k * 3 + m) % p.rainbow.length]
+    const at = ((k * 47 + 20) * Math.PI) / 180
+    const [dx, dy] = [0.5 * Math.cos(at), 0.5 * Math.sin(at)]
+    out.push({
+      id: `x${k}`,
+      line: [r3(0.5 - dx), r3(0.5 - dy), r3(0.5 + dx), r3(0.5 + dy)],
+      stops: [0, 0.2, 0.4, 0.6, 0.8, 1].map((o, m): LotusStop => [
+        o,
+        color(m),
+        r3(BANDS[(m + k) % BANDS.length] * p.sheen),
+      ]),
+    })
+    out.push({
+      id: `y${k}`,
+      disc: [r3(0.15 + 0.7 * rnd()), r3(0.12 + 0.55 * rnd()), 0.6],
+      stops: [
+        [0, color(4), r3(0.85 * p.sheen)],
+        [0.45, color(6), r3(0.5 * p.sheen)],
+        [1, color(1), 0],
+      ],
+    })
+  }
+  return out
+}
+
+/** The light behind (its far and near discs' radii) and the heart's (drawn large, drawn small). */
+export const LOTUS_HAZE_R = { far: 500, near: 470 } as const
+export const LOTUS_HEART_R = { full: 64, small: 120 } as const
+/** The light before anything has grown: this dim, this small; with every ring out, `grown` of its full. */
+export const LOTUS_LIGHT = { dim: 0.06, small: 0.42, grown: 0.8 } as const
+
+/**
+ * The growing (ms): after `first` each ring takes `grow` to slide out, a `step` after the one inside it
+ * (overshooting by LOTUS_OVERSHOOT, settling); grown, `hold`; then each takes `retract` to be drawn back,
+ * the outermost first, the next `back` after it; `rest`; again. The heart beats meanwhile.
+ */
+export const LOTUS_GROW = { first: 250, step: 300, grow: 620, hold: 1100, back: 200, retract: 450, rest: 250 } as const
+export const LOTUS_OVERSHOOT = 1.4
+export const LOTUS_BEAT = 1200
+/** A ring shows over the first `in` of its growing, and is gone over what follows `out` of its retracting. */
+export const LOTUS_FADE = { in: 0.08, out: 0.8 } as const
+
+/** When (ms into the cycle) every ring is out, when they start back, when the last is gone, and the cycle's length. */
+export function lotusTimes(growing: number): { grown: number; held: number; gone: number; cycle: number } {
+  'worklet'
+  const grown = LOTUS_GROW.first + (growing - 1) * LOTUS_GROW.step + LOTUS_GROW.grow
+  const held = grown + LOTUS_GROW.hold
+  const gone = held + (growing - 1) * LOTUS_GROW.back + LOTUS_GROW.retract
+  return { grown, held, gone, cycle: gone + LOTUS_GROW.rest }
+}
+
+/** A ring's own times (ms): it starts out at `from`, is out by `out`, starts back at `back`, is gone by `gone`. */
+export function lotusRingTimes(
+  growing: number,
+  step: number,
+): { from: number; out: number; back: number; gone: number } {
+  'worklet'
+  const from = LOTUS_GROW.first + (step - 1) * LOTUS_GROW.step
+  const back = lotusTimes(growing).held + (growing - step) * LOTUS_GROW.back
+  return { from, out: from + LOTUS_GROW.grow, back, gone: back + LOTUS_GROW.retract }
+}
+
+/** Out past its place and settling back: cubic-bezier(1/3, (c + 3)/3, 2/3, 1), c LOTUS_OVERSHOOT. */
+function overshoot(x: number): number {
+  'worklet'
+  const t = Math.min(1, Math.max(0, x)) - 1
+  return 1 + (LOTUS_OVERSHOOT + 1) * t * t * t + LOTUS_OVERSHOOT * t * t
+}
+
+/** A ring at `t` ms of the cycle: how far out it is (0 tucked, 1 in its place, a little over as it arrives) and how much it shows. */
+export function lotusRingAt(growing: number, step: number, t: number): { out: number; opacity: number } {
+  'worklet'
+  const at = lotusRingTimes(growing, step)
+  if (t <= at.from || t >= at.gone) return { out: 0, opacity: 0 }
+  if (t < at.back) {
+    const x = (t - at.from) / LOTUS_GROW.grow
+    return { out: overshoot(x), opacity: Math.min(1, x / LOTUS_FADE.in) }
+  }
+  const x = (t - at.back) / LOTUS_GROW.retract
+  return { out: 1 - ease(x), opacity: Math.min(1, (1 - x) / (1 - LOTUS_FADE.out)) }
+}
+
+/** The light behind at `t` ms (0..1): growing with the rings, a little more while they are held, gone as they go. */
+export function lotusLightAt(growing: number, t: number): number {
+  'worklet'
+  const at = lotusTimes(growing)
+  if (t <= LOTUS_GROW.first || t >= at.gone) return 0
+  if (t < at.grown) return (LOTUS_LIGHT.grown * (t - LOTUS_GROW.first)) / (at.grown - LOTUS_GROW.first)
+  if (t < at.held) return LOTUS_LIGHT.grown + ((1 - LOTUS_LIGHT.grown) * (t - at.grown)) / LOTUS_GROW.hold
+  return 1 - ease((t - at.held) / (at.gone - at.held))
 }

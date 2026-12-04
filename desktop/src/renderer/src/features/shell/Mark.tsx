@@ -6,11 +6,12 @@
 // another icon picked (Settings › App icon) it is that icon's mark, on its
 // backdrop: WorkingMark's drawing of it.
 
-import { type CSSProperties, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AppIconId } from '@aries/core/appIcons'
 import * as small from '@aries/core/mark'
 import { cn } from '@/lib/utils'
 import { useSettings } from '@/store/settings'
+import { darkQuery } from '@/features/terminal/xtermTheme'
 
 const C = 512
 const pol = (r: number, deg: number): [number, number] => {
@@ -159,7 +160,7 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
  * (Settings › App icon): the magic circle, the rings turning, the runes
  * between them the other way, the star cast in its one stroke, held, let go,
  * again; for the slime icons the circle as goo, wobbling, dripping; for Inky
- * the pet, hopping. In the accent for the app's own icon, otherwise in that
+ * the pet, hopping; for the lotus its rings of petals, growing from the heart. In the accent for the app's own icon, otherwise in that
  * icon's colours; on a dark ground each icon's neon. A colour in `className`
  * paints it the circle in that colour. Sized by `className` (16px by
  * default), its lines thicker the smaller it is. Still where motion is
@@ -185,6 +186,7 @@ export function WorkingMark({
   const ref = useRef<SVGSVGElement>(null)
   const [px, setPx] = useState(16)
   const inUse = useSettings((s) => s.appIcon)
+  const prefersDark = useSyncExternalStore(subscribeDark, () => darkQuery.matches)
   useLayoutEffect(() => {
     const w = ref.current?.getBoundingClientRect().width
     if (w) setPx(w)
@@ -246,6 +248,8 @@ export function WorkingMark({
         <GooDrawing paint={paint} m={m} />
       ) : motif === 'jelly' ? (
         <JellyDrawing id={id} m={m} />
+      ) : motif === 'lotus' ? (
+        <LotusDrawing id={id} px={px} dark={ground ? ground === 'dark' : prefersDark} />
       ) : (
         <CircleDrawing id={id} paint={paint} m={m} />
       )}
@@ -389,6 +393,244 @@ function JellyDrawing({ id, m }: { id: string; m: number }) {
       </g>
       <g className="mark-jelly-sparks" transform={small.JELLY_TRANSFORM}>
         <path d={small.JELLY_SPARKS} style={{ fill: 'var(--mark-runes, currentColor)' }} />
+      </g>
+    </>
+  )
+}
+
+/** Whether the window is dark (the lotus is drawn in ink on a light one). */
+const subscribeDark = (onChange: () => void) => {
+  darkQuery.addEventListener('change', onChange)
+  return () => darkQuery.removeEventListener('change', onChange)
+}
+
+/** The growing's two easings: out past its place and settling (lotusRingAt's overshoot), and back in. */
+const LOTUS_OUT = `cubic-bezier(0.3333, ${((small.LOTUS_OVERSHOOT + 3) / 3).toFixed(4)}, 0.6667, 1)`
+const LOTUS_BACK = 'cubic-bezier(0.65, 0, 0.35, 1)'
+
+/**
+ * The growing as CSS, from @aries/core/mark's times: each ring's petals sliding out from under the ring
+ * inside it (`…-slide`), the ring leaning into place and showing (`…-lean`), the light behind growing
+ * with them (`…-light`). Only where motion is not reduced; still, everything is in its place.
+ */
+function lotusCss(tier: 'small' | 'full'): string {
+  const flower = small.LOTUS[tier]
+  const times = small.lotusTimes(flower.growing)
+  const at = (ms: number) => `${((ms / times.cycle) * 100).toFixed(3)}%`
+  const run = (name: string) => `animation:${name} ${times.cycle}ms linear infinite`
+  const T = small.LOTUS_TUCK
+  let css = ''
+  for (const ring of flower.rings) {
+    if (!ring.step) continue
+    const name = `mark-lotus-${tier}-${ring.step}`
+    const t = small.lotusRingTimes(flower.growing, ring.step)
+    const tucked = `transform:translateY(${(T.slide * ring.length - (1 - T.scale) * ring.base).toFixed(1)}px) scale(${T.scale})`
+    const placed = 'transform:translateY(0) scale(1)'
+    css +=
+      `@keyframes ${name}-slide{0%,${at(t.from)}{${tucked};animation-timing-function:${LOTUS_OUT}}` +
+      `${at(t.out)}{${placed}}${at(t.back)}{${placed};animation-timing-function:${LOTUS_BACK}}` +
+      `${at(t.gone)},100%{${tucked}}}`
+    const shown = at(t.from + small.LOTUS_FADE.in * small.LOTUS_GROW.grow)
+    const going = at(t.back + small.LOTUS_FADE.out * small.LOTUS_GROW.retract)
+    css +=
+      `@keyframes ${name}-lean{0%,${at(t.from)}{transform:rotate(${T.lean}deg);opacity:0;animation-timing-function:${LOTUS_OUT}}` +
+      `${shown}{opacity:1}${at(t.out)}{transform:rotate(0deg)}` +
+      `${at(t.back)}{transform:rotate(0deg);opacity:1;animation-timing-function:${LOTUS_BACK}}` +
+      `${going}{opacity:1;animation-timing-function:linear}` +
+      `${at(t.gone)},100%{transform:rotate(${T.lean}deg);opacity:0}}`
+    css += `.${name}{${run(`${name}-lean`)}}.${name} .mark-lotus-petal{${run(`${name}-slide`)}}`
+  }
+  const L = small.LOTUS_LIGHT
+  const light = (g: number) =>
+    `opacity:${(L.dim + (1 - L.dim) * g).toFixed(3)};transform:scale(${(L.small + (1 - L.small) * g).toFixed(3)})`
+  const name = `mark-lotus-${tier}-light`
+  css +=
+    `@keyframes ${name}{0%,${at(small.LOTUS_GROW.first)}{${light(0)}}${at(times.grown)}{${light(L.grown)}}` +
+    `${at(times.held)}{${light(1)};animation-timing-function:${LOTUS_BACK}}${at(times.gone)},100%{${light(0)}}}` +
+    `.${name}{${run(name)}}`
+  return `@media (prefers-reduced-motion:no-preference){${css}}`
+}
+
+/** The growing's CSS, in the page once (its keyframes are worked out from the shared times, not written by hand). */
+let lotusStyled = false
+function useLotusStyles() {
+  useLayoutEffect(() => {
+    if (lotusStyled) return
+    lotusStyled = true
+    const style = document.createElement('style')
+    style.dataset.mark = 'lotus'
+    style.textContent = lotusCss('small') + lotusCss('full')
+    document.head.append(style)
+  }, [])
+}
+
+/**
+ * The lotus, growing: the coral heart stays; each ring of petals slides out from under the ring inside
+ * it, a step after it, the light behind growing with them; held; then drawn back under, the outermost
+ * first; again (@aries/core/mark's lotusRingAt, lotusLightAt). The heart beats. Still, it is full grown.
+ * Drawn small (under LOTUS_SMALL_BELOW px) it is fewer, larger petals, without the finer light.
+ */
+function LotusDrawing({ id, px, dark }: { id: string; px: number; dark: boolean }) {
+  useLotusStyles()
+  const c = small.MARK_VIEW / 2
+  const tier = px < small.LOTUS_SMALL_BELOW ? 'small' : 'full'
+  const tiny = tier === 'small'
+  const flower = small.LOTUS[tier]
+  const look = small.lotusPalette(dark)
+  const paint = (g: string) => `url(#${id}-${g})`
+  return (
+    <>
+      <defs>
+        {small.lotusGradients(look).map((g) => {
+          const stops = g.stops.map(([o, color, a], i) => <stop key={i} offset={o} stopColor={color} stopOpacity={a} />)
+          return g.line ? (
+            <linearGradient key={g.id} id={`${id}-${g.id}`} x1={g.line[0]} y1={g.line[1]} x2={g.line[2]} y2={g.line[3]}>
+              {stops}
+            </linearGradient>
+          ) : (
+            <radialGradient key={g.id} id={`${id}-${g.id}`} cx={g.disc?.[0]} cy={g.disc?.[1]} r={g.disc?.[2]}>
+              {stops}
+            </radialGradient>
+          )
+        })}
+        {flower.rings.map((ring) => (
+          <LotusPetalArt key={ring.index} id={id} ring={ring} look={look} tiny={tiny} />
+        ))}
+      </defs>
+      <g className={`mark-lotus-light mark-lotus-${tier}-light`}>
+        <circle cx={c} cy={c} r={small.LOTUS_HAZE_R.far} fill={paint('haze')} />
+        <circle cx={c} cy={c} r={small.LOTUS_HAZE_R.near} fill={paint('haze2')} />
+      </g>
+      {flower.rings.map((ring) => {
+        const shape = `#${id}-d${ring.index}`
+        const sheen = ring.kind === 'glass' ? 0.6 : undefined
+        return (
+          <g key={ring.index} className={cn('mark-lotus-ring', ring.step > 0 && `mark-lotus-${tier}-${ring.step}`)}>
+            <g
+              style={tiny || ring.kind === 'glass' ? undefined : { filter: `drop-shadow(0 16px 16px ${look.shadow})` }}
+            >
+              {ring.petals.map((petal, i) => (
+                <g key={i} transform={`translate(${c} ${c}) rotate(${petal.angle.toFixed(2)})`}>
+                  <g className="mark-lotus-petal">
+                    <g
+                      transform={`translate(0 ${-ring.base}) rotate(${petal.lean.toFixed(2)}) scale(${petal.sx.toFixed(3)} ${petal.sy.toFixed(3)})`}
+                    >
+                      <use href={`#${id}-u${ring.index}`} />
+                      {ring.kind !== 'core' && (
+                        <>
+                          <use href={shape} fill={paint(`x${petal.sheen[0]}`)} opacity={sheen} />
+                          <use href={shape} fill={paint(`y${petal.sheen[1]}`)} opacity={sheen} />
+                        </>
+                      )}
+                      <use href={`#${id}-o${ring.index}`} />
+                    </g>
+                  </g>
+                </g>
+              ))}
+            </g>
+          </g>
+        )
+      })}
+      <g className="mark-lotus-heart">
+        <circle cx={c} cy={c} r={small.LOTUS_HEART_R[tier]} fill={paint('heart')} />
+      </g>
+    </>
+  )
+}
+
+/** How wide the light inside a petal's rim is (of its half-width), and how strong, from the widest in. */
+const LOTUS_LIT = [
+  [0.8, 0.08],
+  [0.56, 0.1],
+  [0.34, 0.13],
+  [0.18, 0.17],
+] as const
+
+/**
+ * One ring's petal, for its petals to use: its shape (`-d`), what is under its sheens (`-u`: its dark
+ * contour, its pearl) and what is over them (`-o`: the gold at its middle, a milky veil, the shade of the
+ * ring lying over its root, its crease, the light at its tip, the light inside its rim and a soft gloss
+ * (frosted glass), its edge). The glass ring keeps only a sheen and a pale rim; the heart's are coral.
+ */
+function LotusPetalArt({
+  id,
+  ring,
+  look,
+  tiny,
+}: {
+  id: string
+  ring: small.LotusRing
+  look: small.LotusPalette
+  tiny: boolean
+}) {
+  const shape = `#${id}-d${ring.index}`
+  const fill = (g: string, opacity?: number) => <use href={shape} fill={`url(#${id}-${g})`} opacity={opacity} />
+  const line = (stroke: string, width: number, opacity?: number) => (
+    <use href={shape} fill="none" stroke={stroke} strokeWidth={width} strokeLinejoin="round" opacity={opacity} />
+  )
+  const veil = (opacity: number) => <use href={shape} fill="#fff" opacity={opacity} />
+  const { kind, length: L, width: w } = ring
+  const contour = !tiny && kind !== 'glass' && line(look.contour, 16, kind === 'core' ? 0.45 : 0.8)
+  const lit = (k: number) =>
+    !tiny && (
+      <g clipPath={`url(#${id}-c${ring.index})`}>
+        {LOTUS_LIT.map(([width, a]) => (
+          <use
+            key={width}
+            href={shape}
+            fill="none"
+            stroke="#fff"
+            strokeWidth={width * w}
+            strokeLinejoin="round"
+            opacity={a * k}
+          />
+        ))}
+      </g>
+    )
+  const gloss = !tiny && <ellipse cx={-0.4 * w} cy={-0.5 * L} rx={0.34 * w} ry={0.25 * L} fill={`url(#${id}-gloss)`} />
+  return (
+    <>
+      <path id={`${id}-d${ring.index}`} d={ring.path} />
+      {!tiny && (
+        <clipPath id={`${id}-c${ring.index}`}>
+          <use href={shape} />
+        </clipPath>
+      )}
+      <g id={`${id}-u${ring.index}`}>
+        {contour}
+        {kind === 'core'
+          ? fill('core')
+          : kind === 'glass'
+            ? fill('glass')
+            : fill('pearl', kind === 'half' ? 0.82 : undefined)}
+      </g>
+      <g id={`${id}-o${ring.index}`}>
+        {kind === 'core' ? (
+          <>
+            {fill('fold')}
+            {line(look.coreEdge, tiny ? 6 : 2.4)}
+          </>
+        ) : kind === 'glass' ? (
+          <>
+            {veil(0.1)}
+            {fill('fold', 0.55)}
+            {fill('tip', 0.7)}
+            {lit(1.3)}
+            {gloss}
+            {line(`url(#${id}-glass-edge)`, 6, 0.9)}
+          </>
+        ) : (
+          <>
+            {fill('gold')}
+            {veil(0.16)}
+            {fill('occl')}
+            {fill('fold', 0.8)}
+            {fill('tip')}
+            {lit(1)}
+            {gloss}
+            {line(`url(#${id}-edge)`, tiny ? 9 : 7)}
+          </>
+        )}
       </g>
     </>
   )

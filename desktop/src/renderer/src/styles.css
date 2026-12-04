@@ -517,6 +517,28 @@ html[data-motion='reduced'] .tree-flow-stroke {
     opacity: 0;
   }
 }
+/* The lotus's mark, growing: each ring's petals slide out from under the ring inside it, the ring leaning
+ * into place, the light behind growing with them; held; drawn back under, the outermost first. Those
+ * keyframes are worked out from @aries/core/mark's times (shell/Mark.tsx's lotusCss puts them in the
+ * page); here only what they turn about, and the heart's beat (LOTUS_BEAT). Still (or reduced), full grown. */
+.mark-lotus-ring,
+.mark-lotus-light,
+.mark-lotus-heart {
+  transform-box: view-box;
+  transform-origin: 512px 512px;
+}
+.mark-lotus-heart {
+  animation: mark-lotus-beat 1.2s ease-in-out infinite;
+}
+@keyframes mark-lotus-beat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
+  }
+}
 /* Inky's mark, the pet hopping (@aries/core/mark's HOP, from its footprint at JELLY_FOOT), its shadow
  * shrinking as it rises, the sparks twinkling. */
 .mark-jelly-hop,
@@ -600,7 +622,8 @@ html[data-motion='reduced'] .tree-flow-stroke {
   .mark-goo-drop,
   .mark-jelly-hop,
   .mark-jelly-shadow,
-  .mark-jelly-sparks {
+  .mark-jelly-sparks,
+  .mark-lotus-heart {
     animation: none;
     stroke-dashoffset: 0;
   }
