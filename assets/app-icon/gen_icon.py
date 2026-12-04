@@ -34,6 +34,9 @@ THEMES = {
     "jelly": dict(bg=("#2c1240", "#170a24", "#0a0412"), neon=("#ffd6f4", "#ff7ad0", "#a05cff"), rune="#ffc6ee", glow="#ff5ec8", motif="slime"),
     # Inky: the pet (assets/pet) as a dark glass jelly, the ember's light behind it.
     "inky": dict(bg=("#1d1514", "#0d0a0a", "#050404"), neon=("#ffe6d3", "#f6a073", "#e06a40"), rune="#ffd2b4", glow="#e2683f", motif="jelly"),
+    # Lotus: a lotus seen from above, rings of pearly iridescent petals round a coral heart, the outermost glass, a haze
+    # of blue light behind. It fills more of the square than the circle does, so Android's foreground is drawn smaller.
+    "lotus": dict(bg=("#0a1130", "#050819", "#010207"), neon=("#ffe9c0", "#e6dcff", "#a9e6ff"), rune="#ffc45e", glow="#2a47d8", motif="lotus", android=0.7),
     "ivory": dict(bg=("#fffdf8", "#f4efe6", "#e6ddcf"), neon=("#5a3a2c", "#3a2620", "#1c1310"), rune="#5e4a40", glow="#c9b8a4", light=True),
 }
 
@@ -156,6 +159,171 @@ def jelly_art(theme, mono=False):
 <path d="{SPARKS}" fill="{theme["rune"]}"/>"""
 
 
+# The lotus, seen from above: rings of pearly petals, each with a sheen of its own (no two neighbours shine
+# alike), gold at its middle under a milky veil, creased and lit on one side, its rim lit from within
+# (frosted glass), edged in rose gold over a dark contour; round a coral heart; the ring before the last
+# half clear, the last one glass; behind it a haze of blue light. Grown, not ruled: every ring and petal a
+# little off its place. The same geometry, numbers and colours as @aries/core/mark's LOTUS_* (LOTUS_FULL,
+# LOTUS_GLOW, lotusGradients, lotusFlower), which draws it growing.
+# Each ring, outer to inner: petals, its roots' distance from the heart, length, half-width, turned, kind.
+LOTUS_RINGS = (
+    (20, 252, 208, 52, 0, "glass"), (20, 204, 184, 47, 9, "half"), (20, 156, 168, 42, 0, "petal"),
+    (16, 110, 150, 42, 11.25, "petal"), (16, 68, 130, 34, 0, "petal"), (12, 30, 112, 31, 15, "petal"),
+    (12, 0, 94, 22, 0, "core"), (8, 0, 60, 19, 22.5, "core"),
+)
+LOTUS_SEED = 7
+LOTUS_SHEENS = 7
+LOTUS = dict(
+    pearl=((0, "#f2cf9c", 1), (.22, "#fff3de", 1), (.55, "#ffffff", 1), (1, "#f3eeff", 1)),
+    edge=("#8a4a2a", "#d8975a", "#ffe9c0"), edge2="#fff6dc", inlay=("#c7b0ff", "#9fefff"), inlay_line="#b5742c",
+    rainbow=("#5fe6ff", "#a488ff", "#ff86cc", "#ffe45e", "#84ffc4", "#74a2ff", "#ffa870"),
+    gold=((0, "#ffc45e", .75), (.45, "#ffdc9a", .45), (1, "#ffffff", 0)),
+    glass=((0, "#7f6dff", .6), (.45, "#8fbcff", .34), (1, "#e4f4ff", .2)), glass_edge=("#a493ff", "#cfe0ff", "#ffffff"),
+    core=((0, "#ff5630", 1), (.6, "#ff8a62", 1), (1, "#ffc8ac", 1)), core_edge="#ffe6d2",
+    haze="#2a47d8", haze2="#5a7cff", shadow="rgba(3,2,20,.8)", contour="#1c0f3a", occl="#5a2a9a", shade="#4530c8",
+)
+BANDS = (.9, .3, .8, .15, .85, .45)
+
+
+def lehmer(seed):
+    """The same numbers every time, as mark.ts's: the icon's flower is the app's."""
+    state = [seed]
+
+    def rnd():
+        state[0] = state[0] * 16807 % 2147483647
+        return state[0] / 2147483647
+    return rnd
+
+
+def petal(length, width):
+    """A petal on (0, 0), its point `length` up: a teardrop, full below its middle, drawn in to a point."""
+    L, w = length, width
+    return (f"M0,0 C{.55 * w:.1f},{-.02 * L:.1f} {1.08 * w:.1f},{-.2 * L:.1f} {w:.1f},{-.44 * L:.1f} "
+            f"C{.94 * w:.1f},{-.68 * L:.1f} {.3 * w:.1f},{-.8 * L:.1f} 0,{-L:.1f} "
+            f"C{-.3 * w:.1f},{-.8 * L:.1f} {-.94 * w:.1f},{-.68 * L:.1f} {-w:.1f},{-.44 * L:.1f} "
+            f"C{-1.08 * w:.1f},{-.2 * L:.1f} {-.55 * w:.1f},{-.02 * L:.1f} 0,0 Z")
+
+
+def inlay(L, w):
+    """Drawn on a petal, the icon's alone (too fine for the mark): a tongue of flame at its middle, veins along its curve."""
+    y0 = -.3 * L
+    tongue = (f"M0,{y0:.1f} C{.3 * w:.1f},{y0 - .16 * L:.1f} {.26 * w:.1f},{y0 - .34 * L:.1f} {.02 * w:.1f},{y0 - .5 * L:.1f} "
+              f"C{-.14 * w:.1f},{y0 - .4 * L:.1f} {-.3 * w:.1f},{y0 - .2 * L:.1f} 0,{y0:.1f} Z")
+    vein = lambda d, k: (f"M{d * .06 * w:.1f},{-.08 * L:.1f} C{d * k * .9 * w:.1f},{-.2 * L:.1f} "
+                         f"{d * k * 1.15 * w:.1f},{-.5 * L:.1f} {d * k * .5 * w:.1f},{-(.74 + .1 * (1 - k)) * L:.1f}")
+    return tongue, " ".join((vein(1, .62), vein(-1, .62), vein(1, .3), vein(-1, .3)))
+
+
+def lotus_rings():
+    """Each ring's (n, base, L, w, kind, petals), a petal its (angle, lean, sx, sy, sheen x, sheen y)."""
+    rnd = lehmer(LOTUS_SEED)
+    for _ in range(LOTUS_SHEENS * 2):  # the sheens' own numbers come first (lotus_gradients)
+        rnd()
+    drift = lambda by: (rnd() - .5) * 2 * by
+    rings = []
+    for n, base, L, w, turn, kind in LOTUS_RINGS:
+        k = .5 if kind == "core" else 1
+        off = drift(2) if kind == "core" else drift(360 / n / 8)
+        petals = []
+        for i in range(n):
+            angle = turn + off + i * 360 / n + drift(26 / n * k)
+            lean, sx, sy = drift(2.4 * k), 1 + drift(.04 * k), 1 + drift(.045 * k)
+            petals.append((angle, lean, sx, sy, int(rnd() * LOTUS_SHEENS), int(rnd() * LOTUS_SHEENS)))
+        rings.append((n, base, L, w, kind, petals))
+    return rings
+
+
+def lotus_gradients():
+    P = LOTUS
+    stops = lambda s: "".join(f'<stop offset="{o:g}" stop-color="{c}" stop-opacity="{a:g}"/>' for o, c, a in s)
+    line = lambda i, s, box="0 1 0 0": '<linearGradient id="l{}" x1="{}" y1="{}" x2="{}" y2="{}">{}</linearGradient>'.format(i, *box.split(), stops(s))
+    disc = lambda i, s, cx=.5, cy=.5, r=.5: f'<radialGradient id="l{i}" cx="{cx:g}" cy="{cy:g}" r="{r:g}">{stops(s)}</radialGradient>'
+    thirds = lambda c: [(i / 2, col, 1) for i, col in enumerate(c)]
+    white = lambda s: [(o, "#ffffff", a) for o, a in s]
+    sh = P["shade"]
+    out = [
+        line("pearl", P["pearl"]), line("edge", thirds(P["edge"])), line("core", P["core"]),
+        line("glass", P["glass"]), line("glass-edge", thirds(P["glass_edge"])), line("inlay", ((0, P["inlay"][0], 1), (1, P["inlay"][1], 1))),
+        disc("gold", P["gold"], cy=.6),
+        line("occl", ((0, P["occl"], .5), (.4, P["occl"], .22), (.7, P["occl"], 0))),
+        line("fold", ((0, sh, .26), (.16, sh, 0), (.3, "#ffffff", 0), (.485, "#ffffff", .55), (.5, "#ffffff", .1),
+                      (.515, sh, .24), (.8, sh, .07), (1, sh, .32)), "0 0 1 0"),
+        line("tip", white(((0, 0), (.6, 0), (1, .55)))), line("rim", white(((0, 0), (.5, .3), (1, .9)))),
+        disc("gloss", white(((0, .5), (1, 0)))), disc("spark", white(((0, .9), (1, 0)))),
+        disc("haze", ((0, P["haze"], .75), (.62, P["haze"], .5), (1, P["haze"], 0))),
+        disc("haze2", ((0, P["haze2"], .85), (.6, P["haze2"], .4), (1, P["haze2"], 0))),
+        disc("heart", ((0, "#ffffff", 1), (.3, "#fffbe8", 1), (.6, "#ffe2a8", .85), (1, "#ffb070", 0))),
+    ]
+    rnd = lehmer(LOTUS_SEED)
+    for k in range(LOTUS_SHEENS):
+        color = lambda m: P["rainbow"][(k * 3 + m) % len(P["rainbow"])]
+        at = math.radians(k * 47 + 20)
+        dx, dy = .5 * math.cos(at), .5 * math.sin(at)
+        bands = [(o / 5, color(m), BANDS[(m + k) % len(BANDS)]) for m, o in enumerate(range(6))]
+        out.append(line(f"x{k}", bands, f"{.5 - dx:.3f} {.5 - dy:.3f} {.5 + dx:.3f} {.5 + dy:.3f}"))
+        out.append(disc(f"y{k}", ((0, color(4), .85), (.45, color(6), .5), (1, color(1), 0)), .15 + .7 * rnd(), .12 + .55 * rnd(), .6))
+    return "".join(out)
+
+
+def lotus_art(theme, mono=False):
+    P = LOTUS
+    rings = lotus_rings()
+    place = lambda base, p: (f'translate({C} {C}) rotate({p[0]:.2f}) translate(0 {-base}) '
+                             f'rotate({p[1]:.2f}) scale({p[2]:.3f} {p[3]:.3f})')
+    if mono:
+        # White lines on black: each petal's outline over the ring under it, the glass ring fainter, the heart white.
+        out = []
+        for idx, (n, base, L, w, kind, petals) in enumerate(rings):
+            look = {"glass": 'fill="#000" stroke="#fff" stroke-width="4" opacity=".55"',
+                    "core": 'fill="#fff" stroke="#000" stroke-width="4"'}.get(kind, 'fill="#000" stroke="#fff" stroke-width="6"')
+            out.append(f'<g {look} stroke-linejoin="round">' + "".join(f'<path d="{petal(L, w)}" transform="{place(base, p)}"/>' for p in petals) + "</g>")
+        return "".join(out)
+    defs, body = [lotus_gradients()], []
+    for idx, (n, base, L, w, kind, petals) in enumerate(rings):
+        shape = f"ld{idx}"
+        defs.append(f'<path id="{shape}" d="{petal(L, w)}"/><clipPath id="lc{idx}"><use href="#{shape}"/></clipPath>')
+        fill = lambda g, extra="": f'<use href="#{shape}" fill="url(#l{g})"{extra}/>'
+        line = lambda stroke, width, extra="": f'<use href="#{shape}" fill="none" stroke="{stroke}" stroke-width="{width:g}" stroke-linejoin="round"{extra}/>'
+        veil = lambda o: f'<use href="#{shape}" fill="#fff" opacity="{o}"/>'
+        # Frosted: lit from within its rim (light fading inward from the edge), a soft gloss on its lit side.
+        lit = lambda k: f'<g clip-path="url(#lc{idx})">' + "".join(line("#fff", sw * w, f' opacity="{o * k:.2f}"') for sw, o in ((.8, .08), (.56, .1), (.34, .13), (.18, .17))) + "</g>"
+        gloss = f'<ellipse cx="{-.4 * w:.1f}" cy="{-.5 * L:.1f}" rx="{.34 * w:.1f}" ry="{.25 * L:.1f}" fill="url(#lgloss)"/>'
+        rim = lambda extra="": f'<path d="{petal(L * .88, w * .74)}" fill="none" stroke="url(#lrim)" transform="translate(0 {-.05 * L:.1f})"{extra}/>'
+        tongue, veins = inlay(L, w)
+        if kind == "core":
+            under = line(P["contour"], 11, ' opacity=".45"') + fill("core")
+            over = fill("fold") + line(P["core_edge"], 2.4)
+        elif kind == "glass":
+            under = fill("glass")
+            over = (veil(.1) + fill("fold", ' opacity=".55"') + fill("tip", ' opacity=".7"') + lit(1.3) + gloss
+                    + f'<path d="{veins}" fill="none" stroke="{P["glass_edge"][2]}" stroke-width="1.4" stroke-linecap="round" opacity=".45"/>'
+                    + rim(' stroke-width="1.6" opacity=".7"') + line("url(#lglass-edge)", 3.2, ' opacity=".9"'))
+        else:
+            under = line(P["contour"], 11, ' opacity=".8"') + fill("pearl", ' opacity=".82"' if kind == "half" else "")
+            over = (fill("gold") + veil(.16) + fill("occl")
+                    + f'<path d="{tongue}" fill="url(#linlay)" fill-opacity=".3" stroke="{P["inlay_line"]}" stroke-width="2" stroke-linejoin="round" stroke-opacity=".55"/>'
+                    + f'<path d="{veins}" fill="none" stroke="{P["inlay_line"]}" stroke-width="1.6" stroke-linecap="round" opacity=".5"/>'
+                    + fill("fold", ' opacity=".8"') + fill("tip") + lit(1) + gloss
+                    # Inside the rim: a line of shade, then one of light, so the edge reads as a raised lip.
+                    + f'<path d="{petal(L * .93, w * .86)}" fill="none" stroke="{P["shade"]}" stroke-width="3" opacity=".24" transform="translate(0 {-.03 * L:.1f})"/>'
+                    + rim(' stroke-width="2"')
+                    + f'<path d="M0,{-.1 * L:.1f} L0,{-.97 * L:.1f}" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>'
+                    + f'<circle cx="0" cy="{-.95 * L:.1f}" r="8" fill="url(#lspark)" opacity=".7"/>'
+                    + line("url(#ledge)", 5) + line(P["edge2"], 1.5, ' opacity=".95"'))
+        defs.append(f'<g id="lu{idx}">{under}</g><g id="lo{idx}">{over}</g>')
+        sheen = ' opacity=".6"' if kind == "glass" else ""
+        drawn = []
+        for p in petals:
+            sheens = "" if kind == "core" else fill(f"x{p[4]}", sheen) + fill(f"y{p[5]}", sheen)
+            drawn.append(f'<g transform="{place(base, p)}"><use href="#lu{idx}"/>{sheens}<use href="#lo{idx}"/></g>')
+        shadow = "" if kind == "glass" else f' style="filter:drop-shadow(0 12px 12px {P["shadow"]})"'
+        body.append(f'<g{shadow}>{"".join(drawn)}</g>')
+    return f"""<defs>{"".join(defs)}</defs>
+<circle cx="{C}" cy="{C}" r="545" fill="url(#lhaze)"/><circle cx="{C}" cy="{C}" r="470" fill="url(#lhaze2)"/>
+{"".join(body)}
+<circle cx="{C}" cy="{C}" r="64" fill="url(#lheart)"/>"""
+
+
 def circle_art(theme, mono=False):
     """The magic circle, centred at (512, 512), its outer ring 350 across."""
     motif = theme.get("motif")
@@ -163,6 +331,8 @@ def circle_art(theme, mono=False):
         return slime_art(theme, mono)
     if motif == "jelly":
         return jelly_art(theme, mono)
+    if motif == "lotus":
+        return lotus_art(theme, mono)
     ink = "#fff" if mono else "url(#neon)"
     rune = "#fff" if mono else theme["rune"]
     light = theme.get("light", False)
@@ -224,7 +394,7 @@ elif kind == "tinted":
     body = f'<rect width="1024" height="1024" fill="#000"/>{circle_art(theme, mono=True)}'
 elif kind == "android":
     # The safe zone is the middle 61%: the outer ring just inside it.
-    body = scaled(circle_art(theme), 0.86)
+    body = scaled(circle_art(theme), theme.get("android", 0.86))
 else:
     sys.exit(f"unknown kind: {kind}")
 open(out, "w").write(svg(body, theme))

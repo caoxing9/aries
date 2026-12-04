@@ -70,8 +70,8 @@ extension EnvironmentValues {
 /// star {8/3}, as `@aries/core/mark` has them (the runes, a texture this
 /// small, left out). In the colours of the phone's Home Screen icon
 /// (`MARK_LOOKS`: its neon on a dark ground, its deeper stops on a light
-/// one), as the app's `WorkingMark`; the slime icons' and the pet's drawn as
-/// the circle too. Its lines thicker the smaller it is.
+/// one), as the app's `WorkingMark`; the slime icons', the pet's and the
+/// lotus's drawn as the circle too. Its lines thicker the smaller it is.
 struct MagicCircle: View {
   var size: CGFloat = 16
   @Environment(\.colorScheme) private var scheme
@@ -92,6 +92,7 @@ struct MagicCircle: View {
     "slime": ([0x8ad83c, 0x3cb44a, 0x1f8a43], [0xeaffb0, 0x8cf04a, 0x2fbf5a]),
     "jelly": ([0xff6fc8, 0xd46be6, 0x9a55f5], [0xffd6f4, 0xff7ad0, 0xa05cff]),
     "inky": ([0xf59a6a, 0xe06a40, 0xb8482a], [0xffe6d3, 0xf6a073, 0xe06a40]),
+    "lotus": ([0xf0a04a, 0x8a6be0, 0x3f86d8], [0xffe9c0, 0xe6dcff, 0xa9e6ff]),
     "ivory": ([0x5a3a2c, 0x3a2620, 0x1c1310], [0xfffdf8, 0xf4efe6, 0xd9cdbb]),
   ]
   /// `DEFAULT_APP_ICON`: an older computer's says none.

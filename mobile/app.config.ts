@@ -5,7 +5,7 @@ import type { ExpoConfig } from 'expo/config'
 import pkg from './package.json'
 
 // The icons one can pick in Settings (the magic circle in other colours, as
-// slime, or the pet as jelly,
+// slime, the pet as jelly, or a lotus,
 // `assets/app-icon/build.sh`): iOS's full-bleed one (tinted: the lines in
 // white, as the app's own) and Android's adaptive foreground over its dark.
 // The ids are `@aries/core/appIcons`' (which Expo's config loader cannot
@@ -15,10 +15,11 @@ const ALTERNATE_ICONS: Record<string, string> = {
   slime: '#0A1F17',
   jelly: '#170A24',
   inky: '#0D0A0A',
+  lotus: '#050819',
   ivory: '#F4EFE6',
 }
-// A slime's or the pet's tinted icon is its own (`gen_icon.py - - motifs`); the others' is the circle's.
-const OWN_TINTED = new Set(['slime', 'jelly', 'inky'])
+// A slime's, the pet's or the lotus's tinted icon is its own (`gen_icon.py - - motifs`); the others' is the circle's.
+const OWN_TINTED = new Set(['slime', 'jelly', 'inky', 'lotus'])
 const tintedOf = (id: string) =>
   OWN_TINTED.has(id) ? `./assets/icons/${id}-tinted.png` : '../assets/app-icon/icon-tinted-1024.png'
 const alternateIcons = Object.entries(ALTERNATE_ICONS).map(([id, background]) => ({

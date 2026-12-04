@@ -1,10 +1,10 @@
 // The app icons one can pick (Settings › Appearance › App icon): the magic
-// circle in other colours, as slime, or the pet as jelly. Synthwave is the app's own; the others are drawn by
+// circle in other colours, as slime, the pet as jelly, or a lotus. Synthwave is the app's own; the others are drawn by
 // `assets/app-icon/gen_icon.py` (its THEMES, the same ids) and built by its
 // `build.sh` into the phone's alternate icons (`mobile/assets/icons`) and
 // the Mac's Dock icons (`desktop/resources/app-icons`).
 
-export type AppIconId = 'ember' | 'synthwave' | 'slime' | 'jelly' | 'inky' | 'ivory'
+export type AppIconId = 'ember' | 'synthwave' | 'slime' | 'jelly' | 'inky' | 'lotus' | 'ivory'
 
 export interface AppIcon {
   id: AppIconId
@@ -23,6 +23,8 @@ export const APP_ICONS: AppIcon[] = [
   { id: 'jelly', name: 'Jelly' },
   // The pet, as a dark glass jelly in the ember's light.
   { id: 'inky', name: 'Inky' },
+  // A lotus seen from above: pearly, iridescent petals round a coral heart, the outermost ring glass.
+  { id: 'lotus', name: 'Fire Lotus' },
   { id: 'ivory', name: 'Ivory' },
 ]
 
