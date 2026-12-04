@@ -12,7 +12,7 @@ import { ago, cn, tildify } from '@/lib/utils'
 import { plural, t, tf } from '@/i18n'
 import { client, failed, goBack, notify, openAgent, showPage, upsertAgent, useApp } from '@/store/app'
 import { openImportProjects } from './dialogStore'
-import { type ImportProject, importDefaults, importProjectsOf, type RecentSession, sessionOf } from './records'
+import { type ImportProject, importProjectsOf, type RecentSession, sessionOf } from './records'
 import { Tick, usePicked } from './pick'
 import { Mark } from '../composer/marks'
 import { Badge, Empty, ErrorLine, Loading, Page, SearchField, Segmented, Spinner } from '@/components/blocks'
@@ -337,7 +337,8 @@ function ProjectsTab() {
   const known = useApp((s) => s.projects)
   const [found, setFound] = useState<ImportProject[] | null>(null)
   const [error, setError] = useState<string>()
-  const [picked, setPicked] = useState<Set<string> | null>(null)
+  // None to begin with: what comes in is what was ticked here.
+  const [selected, setSelected] = useState<Set<string>>(new Set())
   const progress = useImporting((s) => s.progress)
 
   const scan = () => {
@@ -351,10 +352,6 @@ function ProjectsTab() {
   useEffect(scan, [])
 
   const knownPaths = useMemo(() => Object.values(known).map((p) => p.rootPath), [known])
-  const selected = useMemo(
-    () => picked ?? (found ? importDefaults(found, knownPaths) : new Set<string>()),
-    [picked, found, knownPaths],
-  )
   const chosen = found?.filter((p) => selected.has(p.path)) ?? []
   const sessions = chosen.flatMap((p) => p.sessions)
   const toggle = (paths: string[], on: boolean) => {
@@ -363,7 +360,7 @@ function ProjectsTab() {
       if (on) next.add(path)
       else next.delete(path)
     }
-    setPicked(next)
+    setSelected(next)
   }
 
   if (error) return <ErrorLine message={tf('Could not look for projects: {}', error)} onRetry={scan} />
@@ -406,7 +403,7 @@ function ProjectsTab() {
           variant="ghost"
           size="sm"
           disabled={!sessions.length || !!progress}
-          onClick={() => void importSessions(sessions)}
+          onClick={() => void importSessions(sessions).then(() => setSelected(new Set()))}
         >
           {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
           {progress

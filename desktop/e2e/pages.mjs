@@ -258,6 +258,10 @@ try {
   await folder.getByText('Why does the build fail on CI?').waitFor()
   await main.getByRole('radio', { name: 'Projects' }).click()
   await main.getByText(/1 folder ·/).waitFor({ timeout: 60_000 })
+  // Nothing is ticked that was not ticked by hand.
+  if (await main.getByRole('checkbox', { checked: true }).count()) throw new Error('a project is ticked to begin with')
+  if (!(await main.getByRole('button', { name: 'Import', exact: true }).isDisabled()))
+    throw new Error('Import is on with no project ticked')
   await t.shot('pages-19-import-projects')
   await main.getByRole('radio', { name: 'Sessions' }).click()
   const session = main

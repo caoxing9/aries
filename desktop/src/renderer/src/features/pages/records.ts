@@ -545,8 +545,9 @@ export function importProjectsOf(payload: unknown): ImportProject[] {
 }
 
 /**
- * What is picked to begin with: the folders not yet in Aries used in the
- * last two weeks; else all those not in Aries; else all.
+ * What the Import projects dialog picks to begin with (the Import page picks
+ * none): the folders not yet in Aries used in the last two weeks; else all
+ * those not in Aries; else all.
  */
 export function importDefaults(projects: ImportProject[], known: string[], now = Date.now()): Set<string> {
   const fresh = projects.filter((p) => !known.includes(p.path))
