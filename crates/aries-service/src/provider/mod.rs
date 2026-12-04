@@ -495,19 +495,23 @@ pub fn earlier(record: &std::path::Path, limit: usize) -> Option<String> {
 pub type Emit = Box<dyn FnMut(Event)>;
 
 /// Starts the agent's session on this thread's `LocalSet`; it ends when
-/// the sender is dropped, and its process with it.
-pub fn start(start: Start, emit: Emit) -> mpsc::UnboundedSender<Command> {
+/// the sender is dropped or the returned task handle is aborted, and its
+/// process with it.
+pub fn start(
+    start: Start,
+    emit: Emit,
+) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
     let (commands, inbox) = mpsc::unbounded_channel();
-    if start.family == "codex" {
-        tokio::task::spawn_local(codex::run(start, inbox, emit));
+    let task = if start.family == "codex" {
+        tokio::task::spawn_local(codex::run(start, inbox, emit))
     } else if matches!(start.family, "gemini" | "grok") {
-        tokio::task::spawn_local(acp::run(start, inbox, emit));
+        tokio::task::spawn_local(acp::run(start, inbox, emit))
     } else if start.family == "antigravity" {
-        tokio::task::spawn_local(antigravity::run(start, inbox, emit));
+        tokio::task::spawn_local(antigravity::run(start, inbox, emit))
     } else {
-        tokio::task::spawn_local(claude::run(start, inbox, emit));
-    }
-    commands
+        tokio::task::spawn_local(claude::run(start, inbox, emit))
+    };
+    (commands, task)
 }
 
 /// The commands `family`'s CLI offers in `cwd`, as a client lists them

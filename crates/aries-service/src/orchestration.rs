@@ -992,6 +992,86 @@ pub(crate) fn worker_timeout_secs(config: &Value, agent: &Value) -> u64 {
     DEFAULT_WORKER_TIMEOUT_SECS
 }
 
+/// True if `agent_id` or any ancestor up to root has `collaborationStopped == true`.
+fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
+    let mut cur = agent_id;
+    for _ in 0..=MAX_DEPTH + 2 {
+        let Some(agent) = state.agents.get(cur) else {
+            break;
+        };
+        if agent["collaborationStopped"] == true {
+            return true;
+        }
+        let Some(parent) = agent
+            .pointer("/lineage/parentAgentId")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+        else {
+            break;
+        };
+        cur = parent;
+    }
+    false
+}
+
+/// Scoped subtree teardown when a single supervised worker `worker_id` times out.
+///
+/// Unlike `on_parent_cancel` (which engages `root.collaborationStopped` on root cancel),
+/// this NEVER stops `root` or healthy sibling branches:
+/// - clears `state.inbox` and `inbox_retry` for `worker_id` and its non-promoted descendants
+///   so already-queued deliveries cannot immediately restart the timed-out worker
+/// - marks `worker_id` (and its descendants) `collaborationStopped = true`
+/// - marks `lineage.canceledByParent = true` on active descendants, drops their sessions
+///   immediately, and finishes them with `Outcome::Canceled`.
+fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<String> {
+    let descendants: Vec<String> = host
+        .state
+        .agents
+        .iter()
+        .filter(|(id, a)| {
+            id.as_str() != worker_id
+                && a["archivedAt"].is_null()
+                && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+                && is_ancestor(&host.state, id, worker_id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+
+    host.state.inbox.remove(worker_id);
+    host.inbox_retry.remove(worker_id);
+    if let Some(worker) = host.state.agents.get_mut(worker_id) {
+        worker["collaborationStopped"] = json!(true);
+    }
+
+    let mut canceled = Vec::new();
+    for child_id in descendants {
+        host.state.inbox.remove(&child_id);
+        host.inbox_retry.remove(&child_id);
+        let is_active = if let Some(child) = host.state.agents.get_mut(&child_id) {
+            child["collaborationStopped"] = json!(true);
+            let active = matches!(child["status"].as_str(), Some("running" | "initializing"));
+            if active {
+                if !child["lineage"].is_object() {
+                    child["lineage"] = json!({});
+                }
+                if let Some(lineage) = child["lineage"].as_object_mut() {
+                    lineage.insert("canceledByParent".into(), json!(true));
+                }
+            }
+            active
+        } else {
+            false
+        };
+        if is_active {
+            host.drop_session(&child_id);
+            if host.finished(&child_id, &Outcome::Canceled).is_some() {
+                canceled.push(child_id);
+            }
+        }
+    }
+    canceled
+}
+
 /// Checks active supervised workers against their turn timeout. Workers waiting
 /// on `pendingPermissions` are never timed out. A timed-out worker is dropped,
 /// marked `error` with `"Worker timed out after Xs"`, and delivered to its parent
@@ -1061,7 +1141,7 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
             if !still_due {
                 continue;
             }
-            let descendants = on_parent_cancel(&mut host, &worker_id);
+            let descendants = cancel_timed_out_subtree(&mut host, &worker_id);
             host.drop_session(&worker_id);
             let reply = host.finished(&worker_id, &outcome);
             (descendants, reply)
@@ -1125,6 +1205,12 @@ pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String
         }
     }
     let agent = host.state.agents.get_mut(agent_id)?;
+    if agent["collaborationStopped"] == true {
+        agent["collaborationStopped"] = json!(false);
+    }
+    if agent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) > 0 {
+        agent["consecutiveWorkerFailures"] = json!(0);
+    }
     let pending = agent["pendingHandoff"]
         .as_str()
         .map(str::trim)
@@ -1477,7 +1563,7 @@ fn finish_worker_delivery(
     {
         let failed = delivery["status"] == "failed";
         let canceled = delivery["status"] == "canceled";
-        let (tripped, tree_stopped) = {
+        let (tripped, parent_stopped) = {
             let mut host = shared.borrow_mut();
             let exists = host
                 .state
@@ -1488,15 +1574,16 @@ fn finish_worker_delivery(
                 return;
             }
             let root = root_of(&host.state, &parent_id);
-            let tree_stopped = host
-                .state
-                .agents
-                .get(&root)
-                .is_some_and(|r| r["collaborationStopped"] == true);
+            let parent_stopped = is_collaboration_stopped(&host.state, &parent_id)
+                || host
+                    .state
+                    .agents
+                    .get(&parent_id)
+                    .is_some_and(|p| p["status"] == "error");
             // Always enqueue completed/failed deliveries; for canceled workers, enqueue a
             // canceled notice only when the user stopped that individual worker (not when
-            // the whole tree was stopped or the parent canceled its own worker via CLI).
-            if !canceled || (!tree_stopped && !canceled_by_parent) {
+            // the whole tree or parent was stopped or the parent canceled its own worker via CLI).
+            if !canceled || (!parent_stopped && !canceled_by_parent) {
                 let queue = host.state.inbox.entry(parent_id.clone()).or_default();
                 queue.push(delivery);
                 if queue.len() > MAX_INBOX_PER_PARENT {
@@ -1534,11 +1621,11 @@ fn finish_worker_delivery(
             if root != parent_id {
                 host.update_agent(&root);
             }
-            (tripped, tree_stopped)
+            (tripped, parent_stopped)
         };
         // Always attempt to flush unless circuit breaker or stop barrier is engaged,
         // so canceling one worker unblocks any completed siblings waiting in its cohort.
-        if !tripped && !tree_stopped {
+        if !tripped && !parent_stopped {
             maybe_flush_inbox(shared, &parent_id);
         }
     } else if let Some(parent_id) = parent_id {
@@ -1575,8 +1662,12 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         if !parent["archivedAt"].is_null() {
             return;
         }
-        // Defer-not-Skip: never interrupt a running turn or pending ask_question/permission card!
-        if parent["status"] == "running" || parent["status"] == "initializing" {
+        // Defer-not-Skip: never interrupt a running turn or pending ask_question/permission card,
+        // and never auto-wake an agent currently in `error` state (e.g. a timed-out worker).
+        if parent["status"] == "running"
+            || parent["status"] == "initializing"
+            || parent["status"] == "error"
+        {
             return;
         }
         if parent["pendingPermissions"]
@@ -1585,13 +1676,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         {
             return;
         }
-        let root = root_of(&host.state, parent_id);
-        if host
-            .state
-            .agents
-            .get(&root)
-            .is_some_and(|r| r["collaborationStopped"] == true)
-        {
+        if is_collaboration_stopped(&host.state, parent_id) {
             return;
         }
         if parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) >= MAX_CONSECUTIVE_FAILURES {
@@ -2145,12 +2230,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 let root_id = root_of(&host.state, &parent_id);
                 let parent_depth = depth_of(&host.state, &parent_id);
                 if from_token.is_some() {
-                    if host
-                        .state
-                        .agents
-                        .get(&root_id)
-                        .is_some_and(|r| r["collaborationStopped"] == true)
-                    {
+                    if is_collaboration_stopped(&host.state, &parent_id) {
                         return Err(
                             "Collaboration was stopped by the user; wait for the next human message"
                                 .into(),
@@ -2845,12 +2925,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             if let Some(tok) = from_token {
                 let caller_id = agent_by_token(&host.state, tok)?;
                 let root = root_of(&host.state, &caller_id);
-                if host
-                    .state
-                    .agents
-                    .get(&root)
-                    .is_some_and(|r| r["collaborationStopped"] == true)
-                {
+                if is_collaboration_stopped(&host.state, &caller_id) {
                     return Err(
                         "Collaboration was stopped by the user; wait for the next human message"
                             .into(),
@@ -2974,6 +3049,9 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 if let Some(agent) = host.state.agents.get_mut(&agent_id) {
                     agent["collaborationStopped"] = json!(false);
                     agent["consecutiveWorkerFailures"] = json!(0);
+                    if agent["status"] == "error" {
+                        agent["status"] = json!("idle");
+                    }
                 }
                 host.persist().map_err(|e| e.to_string())?;
                 host.update_agent(&agent_id);

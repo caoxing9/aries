@@ -2153,3 +2153,338 @@ done
     assert_eq!(stats["totalCostUsd"], 0.25, "{stats}");
     assert!(stats["totalDurationMs"].as_u64().is_some(), "{stats}");
 }
+
+#[tokio::test]
+async fn timed_out_nested_worker_cancels_subtree_without_restarting_or_stalling_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    let a_turns_log = dir.path().join("a_turns.log");
+    let b_fast_done = dir.path().join("b_fast.done");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{codex_log}"
+A_LOG="{a_turns_log}"
+B_FAST_DONE="{b_fast_done}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            case "$line" in
+                *'"ephemeral":true'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-ephemeral\"}}}}}}" ;;
+                *) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-nest\"}}}}}}" ;;
+            esac ;;
+        *'"method":"thread/resume"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-nest\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/interrupt"'*)
+            say "{{\"id\":$id,\"result\":{{}}}}"
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"interrupted"}}}}}}' ;;
+        *'"method":"turn/start"'*)
+            if printf '%s' "$line" | grep -q '"threadId":"codex-ephemeral"'; then
+                reply="Mock Thread Title"
+            else
+                printf '%s\n' "$line" >> "$LOG"
+                if printf '%s' "$line" | grep -q "NESTED_TIMEOUT_PARENT"; then
+                    printf 'A_INITIAL\n' >> "$A_LOG"
+                    say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+                    say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+                    aries delegate --to codex --isolation readonly --label b-fast "B_FAST" >/dev/null
+                    aries delegate --to codex --isolation readonly --label b-slow "SLOW_WORKER" >/dev/null
+                    continue
+                elif printf '%s' "$line" | grep -q "SLOW_WORKER"; then
+                    say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+                    say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+                    continue
+                elif printf '%s' "$line" | grep -q "Aries Worker Results"; then
+                    printf 'A_UNEXPECTED_RESTART\n' >> "$A_LOG"
+                    reply="UNEXPECTED_RESTART"
+                elif printf '%s' "$line" | grep -q "B_FAST"; then
+                    printf 'done\n' > "$B_FAST_DONE"
+                    reply="B_FAST_COMPLETED"
+                elif printf '%s' "$line" | grep -q "HEALTHY_SIBLING"; then
+                    reply="Healthy sibling done"
+                elif printf '%s' "$line" | grep -q "EXPLICIT_FOLLOWUP"; then
+                    printf 'A_FOLLOWUP\n' >> "$A_LOG"
+                    reply="Explicit follow-up succeeded"
+                else
+                    reply="Codex completed."
+                fi
+            fi
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say "{{\"method\":\"item/completed\",\"params\":{{\"item\":{{\"type\":\"agentMessage\",\"id\":\"m1\",\"text\":\"$reply\"}}}}}}"
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            codex_log = codex_log.display(),
+            a_turns_log = a_turns_log.display(),
+            b_fast_done = b_fast_done.display(),
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Coordinate nested timeout"
+            }
+        }),
+    )
+    .await;
+    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    // Spawn cohort `g-nest` under root: healthy sibling `S` + nested parent `A` (timeoutSecs: 2).
+    let sibling = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "readonly",
+            "wakeGroupId": "g-nest",
+            "notifyParent": true,
+            "label": "healthy-sibling",
+            "prompt": "HEALTHY_SIBLING"
+        }),
+    )
+    .await;
+    assert!(sibling["payload"]["workerId"].is_string());
+
+    let worker_a = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "worktree",
+            "wakeGroupId": "g-nest",
+            "notifyParent": true,
+            "label": "worker-a",
+            "timeoutSecs": 4,
+            "prompt": "NESTED_TIMEOUT_PARENT"
+        }),
+    )
+    .await;
+    let worker_a_id = worker_a["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    // Wait for `b-fast` to finish (queuing into A's inbox while A is still hung) and then for A's
+    // timeout failure + healthy sibling S's result to unblock root.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("Worker timed out after 4s") && log.contains("Healthy sibling done") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for root to receive A's timeout and S's result; claude log: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        b_fast_done.exists(),
+        "expected b-fast to have run and queued an inbox delivery on A before timeout"
+    );
+
+    // Wait across another reconciler tick (> 2s) to ensure neither b-fast's queued delivery nor
+    // b-slow's cancellation restarts timed-out A.
+    tokio::time::sleep(Duration::from_millis(2_600)).await;
+
+    let root_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": root_id}),
+    )
+    .await;
+    assert_ne!(
+        root_after["payload"]["agent"]["collaborationStopped"], true,
+        "timing out a single worker A must NOT set collaborationStopped on root: {root_after}"
+    );
+
+    let a_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": worker_a_id}),
+    )
+    .await;
+    assert_eq!(a_after["payload"]["agent"]["status"], "error");
+    assert_eq!(a_after["payload"]["agent"]["collaborationStopped"], true);
+    assert_eq!(
+        a_after["payload"]["agent"]["pendingInboxCount"]
+            .as_u64()
+            .unwrap_or(0),
+        0
+    );
+
+    let children = ask(
+        &mut sock,
+        json!({"type": "agent.worker.list.request", "parentAgentId": worker_a_id}),
+    )
+    .await;
+    let b_slow = children["payload"]["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w.pointer("/lineage/label").and_then(Value::as_str) == Some("b-slow"))
+        .expect("expected b-slow child under worker A");
+    assert_eq!(
+        b_slow["status"], "idle",
+        "active descendant b-slow must be canceled when A times out: {b_slow}"
+    );
+
+    let a_turns = fs::read_to_string(&a_turns_log).unwrap_or_default();
+    assert_eq!(
+        a_turns.lines().collect::<Vec<_>>(),
+        vec!["A_INITIAL"],
+        "timed-out worker A must NOT be restarted by child cancel or queued inbox items: {a_turns}"
+    );
+
+    // Explicitly sending a new turn to A clears A's stop flag and succeeds.
+    let sent = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.send.request",
+            "workerId": worker_a_id,
+            "text": "EXPLICIT_FOLLOWUP"
+        }),
+    )
+    .await;
+    assert!(sent["payload"]["error"].is_null(), "{sent}");
+    wait_turn_done(&mut sock, &worker_a_id).await;
+    let a_resumed = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": worker_a_id}),
+    )
+    .await;
+    assert_eq!(a_resumed["payload"]["agent"]["status"], "idle");
+    assert_ne!(a_resumed["payload"]["agent"]["collaborationStopped"], true);
+}
+
+#[tokio::test]
+async fn timed_out_worker_during_slow_startup_aborts_process_and_never_resurrects() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let started_marker = dir.path().join("slow_startup_turn_started");
+    install_mock_claude(dir.path(), &claude_log);
+    // Mock Codex whose `initialize` handshake stalls for 4s (> timeoutSecs: 1).
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+MARKER="{marker}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            sleep 4
+            say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-slow-init\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            printf 'started\n' > "$MARKER"
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"Resurrected!"}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            marker = started_marker.display(),
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Test slow startup abort"
+            }
+        }),
+    )
+    .await;
+    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    let slow = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "readonly",
+            "notifyParent": true,
+            "label": "slow-init",
+            "timeoutSecs": 1,
+            "prompt": "Should abort before startup finishes"
+        }),
+    )
+    .await;
+    let slow_id = slow["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    // Wait for timeout guard to fire while `initialize` is still sleeping.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("Worker timed out after 1s") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for slow-init worker timeout; claude log: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Wait past the 4s `initialize` sleep to verify the aborted startup never runs `turn/start`
+    // and never resurrects the timed-out worker.
+    tokio::time::sleep(Duration::from_millis(3_500)).await;
+
+    let slow_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": slow_id}),
+    )
+    .await;
+    assert_eq!(
+        slow_after["payload"]["agent"]["status"], "error",
+        "timed-out worker must stay error and never resurrect: {slow_after}"
+    );
+    assert!(
+        !started_marker.exists(),
+        "aborted slow-startup session must never reach turn/start"
+    );
+}
