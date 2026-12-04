@@ -166,6 +166,9 @@ const bridge: AriesBridge = {
   island: {
     push: (state) => ipcRenderer.send('island:push', state),
     setEnabled: (on) => ipcRenderer.send('island:enabled', on),
+    setMenuBar: (on) => ipcRenderer.send('island:menuBar', on),
+    hasNotch: () => ipcRenderer.invoke('island:hasNotch'),
+    onNotch: (listener) => on<boolean>('island:notch', listener),
     onAsk: (listener) => on<IslandAsk>('island:ask', listener),
   },
 }

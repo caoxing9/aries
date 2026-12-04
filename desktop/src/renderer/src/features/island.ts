@@ -6,7 +6,8 @@
 import { onLang } from '@aries/core/i18n'
 import { isZh } from '@/i18n'
 import { answerPermission, newChatHere, openAgent, useApp } from '@/store/app'
-import { useSettings } from '@/store/settings'
+import { create } from 'zustand'
+import { menuBarIconOn, notchIslandOn, useSettings } from '@/store/settings'
 import { playTune } from '@/lib/chiptune'
 import { limitWindow, useLimits } from './composer/bars'
 import type { IslandRow, IslandState } from '../../../shared/island'
@@ -25,6 +26,20 @@ function usageLeft(): IslandState['usage'] {
 }
 
 const bridge = typeof window !== 'undefined' ? window.aries?.island : undefined
+
+/** Whether this Mac shows a notch (`src/main/island.ts`): where it does, the island is on unless turned off. */
+export const useHasNotch = create<{ notch: boolean }>(() => ({ notch: false }))
+
+/** The island shown, as Settings › Notch and this Mac's screens have it. */
+function islandOn(): boolean {
+  return notchIslandOn(useSettings.getState().notchIsland, useHasNotch.getState().notch)
+}
+
+/** …and the mark in the menu bar. */
+function menuBarOn(): boolean {
+  return menuBarIconOn(useSettings.getState().menuBarIcon, useHasNotch.getState().notch)
+}
+
 if (bridge) {
   let last = ''
   let before: IslandRow[] | null = null
@@ -35,8 +50,8 @@ if (bridge) {
     // What changed is heard (Settings › Notch › Sounds), with a bounce of the island; not the lists' first coming.
     const sound = loaded ? islandSound(before, all) : null
     if (loaded) before = all
-    const { notchIsland, notchSound } = useSettings.getState()
-    if (sound && notchIsland) {
+    const { notchSound } = useSettings.getState()
+    if (sound && (islandOn() || menuBarOn())) {
       bump += 1
       if (notchSound) playTune(sound)
     }
@@ -53,10 +68,21 @@ if (bridge) {
   useLimits.subscribe(push)
   push()
 
-  // Shown unless turned off in Settings › Notch.
-  bridge.setEnabled(useSettings.getState().notchIsland)
+  // The island shown where there is a notch, the mark in the menu bar where there is none, each unless turned off
+  // (or once turned on elsewhere; Settings › Notch).
+  let on = islandOn()
+  let mark = menuBarOn()
+  bridge.setEnabled(on)
+  bridge.setMenuBar(mark)
+  const follow = () => {
+    if (islandOn() !== on) bridge.setEnabled((on = islandOn()))
+    if (menuBarOn() !== mark) bridge.setMenuBar((mark = menuBarOn()))
+  }
+  useHasNotch.subscribe(follow)
+  void bridge.hasNotch().then((notch) => useHasNotch.setState({ notch }))
+  bridge.onNotch((notch) => useHasNotch.setState({ notch }))
   useSettings.subscribe((s, prev) => {
-    if (s.notchIsland !== prev.notchIsland) bridge.setEnabled(s.notchIsland)
+    if (s.notchIsland !== prev.notchIsland || s.menuBarIcon !== prev.menuBarIcon) follow()
     if (s.hiddenUsage !== prev.hiddenUsage) push()
   })
 

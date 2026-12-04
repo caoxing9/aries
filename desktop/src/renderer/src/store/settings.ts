@@ -135,8 +135,13 @@ export interface Settings {
   preferredEditor: PreferredEditor
   /** The plans left out of the usage pill at the top right (their ids): they keep a line in its card, to bring back. */
   hiddenUsage: string[]
-  /** The agents at the notch (macOS; `src/main/island.ts`): on unless turned off. */
-  notchIsland: boolean
+  /**
+   * The agents at the notch (macOS; `src/main/island.ts`): `auto`, shown where the Mac has a notch (else not, its
+   * pill under the menu bar standing out more than it helps); `on` or `off`, as turned in Settings › Notch.
+   */
+  notchIsland: NotchIsland
+  /** Aries's mark in the menu bar, pressed for the island's page: `auto`, shown where the Mac has no notch. */
+  menuBarIcon: NotchIsland
   /** …and its 8-bit sounds when something waits for you, ends or fails. */
   notchSound: boolean
 }
@@ -200,8 +205,21 @@ export const defaultSettings: Settings = {
   orchestrationDisplay: 'inline',
   preferredEditor: 'cursor',
   hiddenUsage: [],
-  notchIsland: true,
+  notchIsland: 'auto',
+  menuBarIcon: 'auto',
   notchSound: true,
+}
+
+export type NotchIsland = 'auto' | 'on' | 'off'
+
+/** The island shown: turned on, or left to itself on a Mac with a notch. */
+export function notchIslandOn(mode: NotchIsland, hasNotch: boolean): boolean {
+  return mode === 'on' || (mode === 'auto' && hasNotch)
+}
+
+/** The mark in the menu bar shown: turned on, or left to itself on a Mac without a notch. */
+export function menuBarIconOn(mode: NotchIsland, hasNotch: boolean): boolean {
+  return mode === 'on' || (mode === 'auto' && !hasNotch)
 }
 
 function load(): Settings {
@@ -225,6 +243,10 @@ function load(): Settings {
       }
       localStorage.setItem(SYNTHWAVE_KEY, '1')
     }
+    // The island was on or off before it followed the notch: on was only the default (then on without a notch too),
+    // so it follows the notch now; off stays off.
+    const island = saved.notchIsland as NotchIsland | boolean | undefined
+    if (typeof island === 'boolean') saved.notchIsland = island ? 'auto' : 'off'
     // An icon since taken out of the picker: back to the app's own.
     if (saved.appIcon !== undefined && !isAppIconId(saved.appIcon)) delete saved.appIcon
     return { ...defaultSettings, ...saved }

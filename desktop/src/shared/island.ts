@@ -41,6 +41,8 @@ export interface IslandPlace {
   /** The notch's width and the menu bar's height, in points. */
   notchWidth: number
   barHeight: number
+  /** In the popover under Aries's mark in the menu bar (no notch): open, as wide as its window. */
+  menuBar?: boolean
 }
 
 /** What the island asks of the app's page. */
@@ -58,4 +60,6 @@ export interface IslandBridge {
   ask: (ask: IslandAsk) => void
   /** Listening: the latest state and place, again. */
   ready: () => void
+  /** In the menu bar's popover: how tall what it draws is (its window follows). */
+  setSize: (height: number) => void
 }
