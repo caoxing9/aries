@@ -159,8 +159,8 @@ function EmberMark({ size, animate }: { size: number; animate: boolean }) {
  * (Settings › App icon): the magic circle, the rings turning, the runes
  * between them the other way, the star cast in its one stroke, held, let go,
  * again; for the slime icons the circle as goo, wobbling, dripping; for Inky
- * the pet, hopping. In the accent for the app's own icon, otherwise in that
- * icon's colours; on a dark ground each icon's neon. A colour in `className`
+ * the pet, hopping. In the icon's colours, the app's own icon's neon too (its
+ * deeper stops on a light ground); on a dark ground each icon's neon. A colour in `className`
  * paints it the circle in that colour. Sized by `className` (16px by
  * default), its lines thicker the smaller it is. Still where motion is
  * reduced. Its paths and timings are `@aries/core/mark`'s, as the phone's.

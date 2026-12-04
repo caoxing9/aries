@@ -56,19 +56,21 @@ struct StageIcon: View {
 /// The app icon's magic circle, still (a Live Activity draws no animation of
 /// its own): its two rings, the dashed ring, the octagon and the eight-pointed
 /// star {8/3}, as `@aries/core/mark` has them (the runes, a texture this
-/// small, left out). In the icon's neon on a dark ground, the accent on a
-/// light one, as the app's `WorkingMark`; its lines thicker the smaller it is.
+/// small, left out). In the icon's neon, its deeper stops on a light ground
+/// (`MARK_LOOKS.ember`), as the app's `WorkingMark`; its lines thicker the
+/// smaller it is.
 struct MagicCircle: View {
   var size: CGFloat = 16
   @Environment(\.colorScheme) private var scheme
 
   private static let view: CGFloat = 1024
   private static let s: CGFloat = 1.28
-  private static let neon: [Color] = [
-    Color(red: 1, green: 0.902, blue: 0.827),
-    Color(red: 0.965, green: 0.627, blue: 0.451),
-    Color(red: 0.878, green: 0.416, blue: 0.251),
-  ]
+  private static func hex(_ v: UInt32) -> Color {
+    Color(red: Double(v >> 16 & 0xff) / 255, green: Double(v >> 8 & 0xff) / 255, blue: Double(v & 0xff) / 255)
+  }
+  /// `NEON`, and on a light ground ember's `light` lines.
+  private static let neon: [Color] = [hex(0xffe6d3), hex(0xf6a073), hex(0xe06a40)]
+  private static let deep: [Color] = [hex(0xf59a6a), hex(0xe06a40), hex(0xb8482a)]
 
   /// `weightAt` of `@aries/core/mark`: 2.4× at 16pt, as drawn large from 96.
   private static func weight(_ px: CGFloat) -> CGFloat {
@@ -82,10 +84,8 @@ struct MagicCircle: View {
     return 1
   }
 
-  private var paint: AnyShapeStyle {
-    scheme == .dark
-      ? AnyShapeStyle(LinearGradient(colors: Self.neon, startPoint: .topLeading, endPoint: .bottomTrailing))
-      : AnyShapeStyle(Color.accentColor)
+  private var paint: LinearGradient {
+    LinearGradient(colors: scheme == .dark ? Self.neon : Self.deep, startPoint: .topLeading, endPoint: .bottomTrailing)
   }
 
   var body: some View {
