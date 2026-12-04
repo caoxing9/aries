@@ -65,7 +65,9 @@ computer's agents are doing: the conversations that wait for their owner
 yet, most pressing first (waiting, running, ended; newest first within
 each), at most five; with how many there are of each. Not an agent another
 started, nor an automation's run unless it waits or failed. Each row: the
-agent's mark (`CC`, `CX`…), the conversation, its state, and how long it
+agent's mark (`CC`, `CX`…, which the phone draws as its maker's logo,
+the letters only for one it has none of), the conversation, its state
+(the app icon's magic circle while it runs), and how long it
 has run or waited (a timer the phone counts itself) or how long ago it
 ended; one that waits says on what (the command, the question). A tap
 opens the conversation (`aries://chat/<agent>?host=<computer id>`).
