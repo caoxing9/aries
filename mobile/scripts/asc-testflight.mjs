@@ -24,7 +24,16 @@ const RACE = {
  * progress, `pause()` waits between tries. Throws when the build was not
  * handed out in `minutes`, or the key may not do it.
  */
-export async function handOutQuietly({ api, bundleId, buildNumber, minutes = 30, annotate, say, pause, now = Date.now }) {
+export async function handOutQuietly({
+  api,
+  bundleId,
+  buildNumber,
+  minutes = 30,
+  annotate,
+  say,
+  pause,
+  now = Date.now,
+}) {
   const apps = await api('GET', `apps?filter[bundleId]=${encodeURIComponent(bundleId)}&limit=200`)
   const app = apps.data.find((a) => a.attributes.bundleId === bundleId)
   if (!app) throw new Error(`no app with the bundle id ${bundleId} in this team`)
@@ -67,7 +76,8 @@ export async function handOutQuietly({ api, bundleId, buildNumber, minutes = 30,
     const auto = groups.filter((g) => g.attributes.hasAccessToAllBuilds)
     const byHand = groups.filter((g) => !g.attributes.hasAccessToAllBuilds)
     if (byHand.length) {
-      const has = (await api('GET', `betaGroups?filter[app]=${app.id}&filter[builds]=${build.id}&limit=200`)).data
+      // By the build alone: App Store Connect takes one relationship filter a request.
+      const has = (await api('GET', `betaGroups?filter[builds]=${build.id}&limit=200`)).data
       const missing = byHand.filter((g) => !has.some((h) => h.id === g.id))
       if (missing.length) {
         await api('POST', `builds/${build.id}/relationships/betaGroups`, {
@@ -84,7 +94,8 @@ export async function handOutQuietly({ api, bundleId, buildNumber, minutes = 30,
           'Turn automatic distribution off for the group in App Store Connect › TestFlight: this job hands each build to it, unannounced.',
       )
     }
-    if (!groups.length) annotate('notice', `Build ${buildNumber}: no internal group to hand it to; TestFlight does not announce it`)
+    if (!groups.length)
+      annotate('notice', `Build ${buildNumber}: no internal group to hand it to; TestFlight does not announce it`)
     return true
   }
 

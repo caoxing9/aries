@@ -21,6 +21,10 @@ function connect({ states, groups, autoNotify = true, refuse }) {
     calls.push(`${method} ${path.split('?')[0]}`)
     const status = refuse?.(method, path)
     if (status) throw Object.assign(new Error('refused'), { status })
+    // As the real one: "Only one relationship filter can be applied."
+    if (path.startsWith('betaGroups?') && path.includes('filter[app]') && path.includes('filter[builds]')) {
+      throw Object.assign(new Error('only one relationship filter'), { status: 400 })
+    }
     if (path.startsWith('apps?')) return { data: [{ id: 'app1', attributes: { bundleId: 'dev.example' } }] }
     if (path.startsWith('builds?')) {
       const state = states[Math.min(asked++, states.length - 1)]
