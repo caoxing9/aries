@@ -32,6 +32,16 @@ pub const HANDOFF_BUDGET_CHARS: usize = 12_000;
 /// Default per-worker turn timeout (30 minutes) to prevent cohort barrier deadlocks.
 /// Set `config["orchestration"]["workerTimeoutSecs"]` or per-worker `timeoutSecs` to `0` to disable.
 pub const DEFAULT_WORKER_TIMEOUT_SECS: u64 = 1_800;
+/// Maximum durable items retained per collaboration board to bound state.json growth.
+pub const MAX_BOARD_ITEMS: usize = 200;
+/// Maximum inline UTF-8 content size accepted by `agent.board.publish.request` (2 MiB).
+const MAX_BOARD_CONTENT_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum file size copied from a caller's workspace into the shared board (8 MiB).
+const MAX_BOARD_SOURCE_BYTES: usize = 8 * 1024 * 1024;
+/// Default byte cap when reading board items or worker artifact previews (64 KiB).
+const DEFAULT_PREVIEW_MAX_BYTES: usize = 64 * 1024;
+/// Maximum byte cap allowed when reading board items or worker artifact previews (256 KiB).
+const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 
 const SKILL_CONTENT: &str = r#"---
 name: aries-orchestration
@@ -46,20 +56,28 @@ Use the `aries_orch` MCP tool when available, or fall back to the local `aries` 
   MCP: `aries_orch` with `{"action": "targets"}`
   CLI: `aries delegate --list [--json]`
 - Delegate asynchronously (never blocks; results arrive automatically in a coalesced follow-up turn for both `worker` and `reviewer` roles):
-  MCP: `aries_orch` with `{"action": "delegate", "to": "<target>", "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|worktree|shared", "group": "<id>", "label": "<name>"}`
+  MCP: `aries_orch` with `{"action": "delegate", "to": "<target>", "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "group": "<id>", "label": "<name>"}`
   CLI:
-  `aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group <id>] [--label <name>] [--timeout <secs>] <<'EOF'`
+  `aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--group <id>] [--label <name>] [--timeout <secs>] <<'EOF'`
   `<focused instructions>`
   `EOF`
-- Inspect, follow up, read, or stop workers:
-  MCP: `aries_orch` with `action: "status" | "send" | "read" | "cancel"`
+- Inspect, follow up, read diffs/artifacts, or stop workers:
+  MCP: `aries_orch` with `action: "status" | "send" | "read" | "diff" | "artifacts" | "cancel"`
   CLI:
   `aries worker status [id...]`
   `aries worker send <id> <<'EOF' ... EOF`
   `aries worker read <id> [--tail 20] [--full]`
+  `aries worker diff <id> [--json]`
+  `aries worker artifacts <id> [--path <rel>] [--json]`
   `aries worker cancel <id>`
+- Share durable notes, reports, verdicts, or files on the conversation's Shared Board (zero truncation):
+  MCP: `aries_orch` with `{"action": "board", "op": "list"|"read"|"publish", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
+  CLI:
+  `aries board list [--json]`
+  `aries board read <itemId> [--json]`
+  `aries board publish --title "<title>" [--kind note|file|diff|verdict] [--summary "..."] [--file <path>] [content...]`
 
-Defaults: `reviewer` runs `shared-readonly` (inspects the workspace safely without modifying files); `worker` defaults to an isolated git `worktree` when inside a git repository. Never poll in a loop — finish your turn and wait for Aries to deliver coalesced worker results.
+Defaults: `reviewer` runs `shared-readonly` (inspects the workspace safely without modifying files); `worker` defaults to `isolated` — an isolated git `worktree` inside git repositories (starting from a dirty-tree snapshot when uncommitted changes exist), or an isolated per-worker output directory (`isolated-dir`) in non-git folders so multiple workers can write concurrently without conflict. Never poll in a loop — finish your turn and wait for Aries to deliver coalesced worker results.
 "#;
 
 const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
@@ -89,9 +107,637 @@ fn truncate_chars(s: &str, max: usize) -> String {
     out
 }
 
+fn is_safe_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+pub(crate) fn board_dir(home: &Path, board_id: &str) -> std::path::PathBuf {
+    home.join("boards").join(board_id)
+}
+
+pub(crate) fn board_shared_dir(home: &Path, board_id: &str) -> std::path::PathBuf {
+    board_dir(home, board_id).join("shared")
+}
+
+pub(crate) fn board_runs_dir(home: &Path, board_id: &str) -> std::path::PathBuf {
+    board_dir(home, board_id).join("runs")
+}
+
+/// Returns `<home>/boards/<boardId>/shared` (canonicalized when available) ONLY
+/// when a collaboration board already exists for `agent_id`'s root conversation.
+/// Ordinary single-agent conversations return `None` with zero filesystem creation.
+pub(crate) fn board_shared_dir_if_exists(
+    home: &Path,
+    state: &State,
+    agent_id: &str,
+) -> Option<String> {
+    let board_id = root_of(state, agent_id);
+    if !is_safe_id(&board_id) {
+        return None;
+    }
+    let dir = board_shared_dir(home, &board_id);
+    if state.boards.contains_key(&board_id) {
+        let _ = fs::create_dir_all(&dir);
+        let resolved = fs::canonicalize(&dir).unwrap_or(dir);
+        return Some(resolved.display().to_string());
+    }
+    if dir.is_dir() {
+        let resolved = fs::canonicalize(&dir).unwrap_or(dir);
+        return Some(resolved.display().to_string());
+    }
+    None
+}
+
+/// Lazily initializes `<home>/boards/<boardId>/shared` and `state.boards[boardId]`.
+fn ensure_board(
+    host: &mut Host,
+    board_id: &str,
+    workspace_dir: &str,
+) -> Result<std::path::PathBuf, String> {
+    if !is_safe_id(board_id) {
+        return Err("Invalid board id".into());
+    }
+    let shared = board_shared_dir(&host.home, board_id);
+    fs::create_dir_all(&shared).map_err(|e| format!("Could not create board directory: {e}"))?;
+    let canonical_shared = fs::canonicalize(&shared).unwrap_or(shared);
+    if !host.state.boards.contains_key(board_id) {
+        let ts = now();
+        let board = json!({
+            "id": board_id,
+            "workspaceDir": workspace_dir,
+            "createdAt": ts,
+            "updatedAt": ts,
+            "items": [],
+        });
+        host.state.boards.insert(board_id.to_owned(), board.clone());
+        host.persist().map_err(|e| e.to_string())?;
+        host.publish("board_update", json!({"kind": "upsert", "board": board}));
+    }
+    Ok(canonical_shared)
+}
+
+/// Permanently removes a board's metadata and `<home>/boards/<boardId>` folder
+/// when its root conversation is permanently deleted. Returns `true` if a board
+/// entry was removed from `state.boards`.
+pub(crate) fn remove_board_for_root(home: &Path, state: &mut State, board_id: &str) -> bool {
+    let existed = state.boards.remove(board_id).is_some();
+    if is_safe_id(board_id) {
+        let dir = board_dir(home, board_id);
+        if dir.exists() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+    existed
+}
+
+/// Removes ONLY `state.boards[board_id]` and `<home>/boards/<boardId>/shared`,
+/// leaving `<home>/boards/<boardId>/runs/*` intact when surviving promoted
+/// workers still reside under that board directory.
+pub(crate) fn remove_board_shared_only(home: &Path, state: &mut State, board_id: &str) -> bool {
+    let existed = state.boards.remove(board_id).is_some();
+    if is_safe_id(board_id) {
+        let shared = board_shared_dir(home, board_id);
+        if shared.exists() {
+            let _ = fs::remove_dir_all(&shared);
+        }
+    }
+    existed
+}
+
+/// Safely removes an isolated non-git worker run directory ONLY if it lives
+/// strictly under `<home>/boards/`.
+pub(crate) fn remove_isolated_run_dir(home: &Path, run_dir: &str) {
+    let trimmed = run_dir.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let boards_root = fs::canonicalize(home.join("boards")).unwrap_or_else(|_| home.join("boards"));
+    let target = Path::new(trimmed);
+    let resolved = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    if resolved.starts_with(&boards_root) && resolved != boards_root && resolved.is_dir() {
+        let _ = fs::remove_dir_all(&resolved);
+    }
+}
+
+fn sanitize_board_filename(
+    item_id: &str,
+    title: &str,
+    kind: &str,
+    source_ext: Option<&str>,
+) -> String {
+    let short_id: String = item_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    let slug_raw: String = title
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in slug_raw.chars() {
+        if ch == '-' {
+            if !slug.is_empty() && !prev_dash {
+                slug.push('-');
+            }
+            prev_dash = true;
+        } else {
+            slug.push(ch);
+            prev_dash = false;
+        }
+        if slug.len() >= 40 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-');
+    let slug = if slug.is_empty() { "item" } else { slug };
+    let ext = source_ext
+        .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|e| !e.is_empty() && e.len() <= 12 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| match kind {
+            "diff" => "diff".to_owned(),
+            "file" => "txt".to_owned(),
+            _ => "md".to_owned(),
+        });
+    if short_id.is_empty() {
+        format!("{slug}.{ext}")
+    } else {
+        format!("{short_id}-{slug}.{ext}")
+    }
+}
+
+/// Validates a relative file path (no `..`, no absolute root/prefix, no NUL).
+fn validate_rel_path(raw: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Invalid file path".into());
+    }
+    let p = Path::new(trimmed);
+    if p.is_absolute()
+        || p.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!("Path traversal not allowed: {raw}"));
+    }
+    let mut normalized = std::path::PathBuf::new();
+    for comp in p.components() {
+        if let std::path::Component::Normal(part) = comp {
+            normalized.push(part);
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Err("Invalid file path".into());
+    }
+    Ok(normalized)
+}
+
+/// Scans an `isolated-dir` worker's `run_dir` (bounded to 200 files, depth 8,
+/// skipping hidden entries and build/cache directories) and returns
+/// `[{ relativePath, sizeBytes, modifiedAt }]`.
+fn scan_run_dir_artifacts(run_dir: &Path) -> Vec<Value> {
+    const MAX_FILES: usize = 200;
+    const MAX_DEPTH: usize = 8;
+    const SKIP_DIRS: &[&str] = &[
+        "node_modules",
+        "target",
+        "__pycache__",
+        "cache",
+        "caches",
+        "dist",
+    ];
+    let Ok(canon_root) = fs::canonicalize(run_dir) else {
+        return Vec::new();
+    };
+    let mut results: Vec<(String, u64, String)> = Vec::new();
+    let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(canon_root.clone(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > MAX_DEPTH || results.len() >= MAX_FILES {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut children: Vec<fs::DirEntry> = entries.flatten().collect();
+        children.sort_by_key(|e| e.file_name());
+        for entry in children {
+            if results.len() >= MAX_FILES {
+                break;
+            }
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if SKIP_DIRS
+                    .iter()
+                    .any(|skip| name_str.eq_ignore_ascii_case(skip))
+                {
+                    continue;
+                }
+                if depth < MAX_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+            } else if meta.is_file() {
+                let Ok(rel) = path.strip_prefix(&canon_root) else {
+                    continue;
+                };
+                let rel_str = rel
+                    .components()
+                    .filter_map(|c| match c {
+                        std::path::Component::Normal(p) => Some(p.to_string_lossy().into_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if rel_str.is_empty() {
+                    continue;
+                }
+                let modified_at = meta
+                    .modified()
+                    .ok()
+                    .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
+                    .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+                results.push((rel_str, meta.len(), modified_at));
+            }
+        }
+    }
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    results
+        .into_iter()
+        .map(|(relative_path, size_bytes, modified_at)| {
+            json!({
+                "relativePath": relative_path,
+                "sizeBytes": size_bytes,
+                "modifiedAt": modified_at,
+            })
+        })
+        .collect()
+}
+
+/// Reads a bounded UTF-8 text preview from `file_path`, returning
+/// `(content, truncated, is_binary, total_size_bytes)`.
+fn read_bounded_preview(
+    file_path: &Path,
+    max_bytes: usize,
+) -> Result<(String, bool, bool, u64), String> {
+    use std::io::Read;
+    let meta = fs::metadata(file_path).map_err(|e| format!("Could not read file: {e}"))?;
+    if !meta.is_file() {
+        return Err("Target path is not a regular file".into());
+    }
+    let total_size = meta.len();
+    let mut file = fs::File::open(file_path).map_err(|e| format!("Could not open file: {e}"))?;
+    let mut buf = Vec::new();
+    file.by_ref()
+        .take((max_bytes + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Could not read file: {e}"))?;
+    let truncated = buf.len() > max_bytes;
+    if truncated {
+        buf.truncate(max_bytes);
+    }
+    // Check for NUL bytes in prefix as a quick binary indicator.
+    if buf.iter().take(8192).any(|&b| b == 0) {
+        return Ok((String::new(), truncated, true, total_size));
+    }
+    match std::str::from_utf8(&buf) {
+        Ok(s) => Ok((s.to_owned(), truncated, false, total_size)),
+        Err(err) => {
+            if truncated && err.error_len().is_none() {
+                // Truncated mid-UTF-8 multi-byte char: keep the valid prefix cleanly.
+                let valid = std::str::from_utf8(&buf[..err.valid_up_to()]).unwrap_or_default();
+                Ok((valid.to_owned(), true, false, total_size))
+            } else {
+                Ok((String::new(), truncated, true, total_size))
+            }
+        }
+    }
+}
+
+/// Lists all regular relative file paths inside an `isolated-dir` worker's
+/// `run_dir` (without the 200-file UI preview cap) for accurate full-apply checks.
+fn list_all_run_dir_relative_paths(run_dir: &Path) -> Vec<String> {
+    const MAX_FILES: usize = 10_000;
+    const MAX_DEPTH: usize = 12;
+    const SKIP_DIRS: &[&str] = &[
+        "node_modules",
+        "target",
+        "__pycache__",
+        ".git",
+        ".venv",
+        "venv",
+        "dist",
+        "build",
+    ];
+    let Ok(canon_root) = fs::canonicalize(run_dir) else {
+        return Vec::new();
+    };
+    let mut results: Vec<String> = Vec::new();
+    let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(canon_root.clone(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if results.len() >= MAX_FILES {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if results.len() >= MAX_FILES {
+                break;
+            }
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if SKIP_DIRS
+                    .iter()
+                    .any(|skip| name_str.eq_ignore_ascii_case(skip))
+                {
+                    continue;
+                }
+                if depth < MAX_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+            } else if meta.is_file() {
+                let Ok(rel) = path.strip_prefix(&canon_root) else {
+                    continue;
+                };
+                let rel_str = rel
+                    .components()
+                    .filter_map(|c| match c {
+                        std::path::Component::Normal(p) => Some(p.to_string_lossy().into_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if !rel_str.is_empty() {
+                    results.push(rel_str);
+                }
+            }
+        }
+    }
+    results.sort();
+    results.dedup();
+    results
+}
+
+/// Safely copies all or selected relative `paths` from an `isolated-dir` worker's
+/// `run_dir` into `target_cwd`. Performs strict path-traversal & symlink-escape
+/// rejection, pre-flight conflict checks, and atomic `persist_noclobber` when
+/// `overwrite == false` so concurrent copies can never silently overwrite a file.
+fn copy_isolated_dir_artifacts(
+    run_dir: &Path,
+    target_cwd: &Path,
+    paths: Option<&[String]>,
+    overwrite: bool,
+) -> Result<Vec<String>, String> {
+    let canon_run =
+        fs::canonicalize(run_dir).map_err(|_| "Worker run directory no longer exists".to_owned())?;
+    let canon_target = fs::canonicalize(target_cwd)
+        .map_err(|_| "Target workspace directory no longer exists".to_owned())?;
+    if !canon_target.is_dir() {
+        return Err("Target workspace is not a directory".into());
+    }
+
+    let rel_paths: Vec<std::path::PathBuf> = match paths {
+        Some(list) => {
+            if list.is_empty() {
+                return Err("No files selected to copy".into());
+            }
+            let mut out = Vec::with_capacity(list.len());
+            for raw in list {
+                let rel = validate_rel_path(raw)?;
+                if !out.contains(&rel) {
+                    out.push(rel);
+                }
+            }
+            out
+        }
+        None => {
+            let all = list_all_run_dir_relative_paths(&canon_run);
+            if all.is_empty() {
+                return Err("This worker has no produced files to copy".into());
+            }
+            all.into_iter()
+                .map(|s| validate_rel_path(&s))
+                .collect::<Result<Vec<_>, _>>()?
+        }
+    };
+
+    // Pre-flight validation & conflict check BEFORE mutating target_cwd.
+    struct CopyItem {
+        dst: std::path::PathBuf,
+        bytes: Vec<u8>,
+        rel_unix: String,
+        already_identical: bool,
+    }
+    let mut plan: Vec<CopyItem> = Vec::with_capacity(rel_paths.len());
+    let mut conflicts: Vec<String> = Vec::new();
+    for rel in &rel_paths {
+        let src_raw = canon_run.join(rel);
+        let src_meta = fs::symlink_metadata(&src_raw)
+            .map_err(|_| format!("Artifact not found: {}", rel.display()))?;
+        if src_meta.file_type().is_symlink() || !src_meta.is_file() {
+            return Err(format!("Cannot copy non-regular file: {}", rel.display()));
+        }
+        let canon_src =
+            fs::canonicalize(&src_raw).map_err(|e| format!("Invalid artifact path: {e}"))?;
+        if !canon_src.starts_with(&canon_run) {
+            return Err(format!("Path escapes worker run directory: {}", rel.display()));
+        }
+
+        // Verify no existing parent component under target_cwd is a symlink escaping target_cwd.
+        let mut cur = canon_target.clone();
+        if let Some(parent) = rel.parent() {
+            for comp in parent.components() {
+                if let std::path::Component::Normal(part) = comp {
+                    cur.push(part);
+                    if let Ok(meta) = fs::symlink_metadata(&cur) {
+                        if meta.file_type().is_symlink() {
+                            return Err(format!(
+                                "Destination traverses symlink outside workspace: {}",
+                                rel.display()
+                            ));
+                        }
+                        if !meta.is_dir() {
+                            return Err(format!(
+                                "Destination parent is not a directory: {}",
+                                rel.display()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let dst = canon_target.join(rel);
+        let rel_unix = rel
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(p) => Some(p.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        let bytes = fs::read(&canon_src).map_err(|e| format!("Could not read {rel_unix}: {e}"))?;
+        let mut already_identical = false;
+        if let Ok(dst_meta) = fs::symlink_metadata(&dst) {
+            if dst_meta.file_type().is_symlink() || !dst_meta.is_file() {
+                return Err(format!(
+                    "Destination exists and is not a regular file: {rel_unix}"
+                ));
+            }
+            if !overwrite {
+                let same = fs::read(&dst).ok().as_deref() == Some(bytes.as_slice());
+                if !same {
+                    conflicts.push(rel_unix.clone());
+                } else {
+                    already_identical = true;
+                }
+            }
+        }
+        plan.push(CopyItem {
+            dst,
+            bytes,
+            rel_unix,
+            already_identical,
+        });
+    }
+
+    if !conflicts.is_empty() {
+        return Err(format!(
+            "Workspace file(s) already exist with different contents (pass overwrite=true to replace): {}",
+            conflicts.join(", ")
+        ));
+    }
+
+    let mut copied = Vec::with_capacity(plan.len());
+    let mut created_this_run: Vec<std::path::PathBuf> = Vec::new();
+    let rollback = |created: &[std::path::PathBuf]| {
+        for p in created {
+            let _ = fs::remove_file(p);
+        }
+    };
+    for item in plan {
+        if !overwrite && item.already_identical {
+            if fs::read(&item.dst).ok().as_deref() == Some(item.bytes.as_slice()) {
+                copied.push(item.rel_unix);
+                continue;
+            }
+            rollback(&created_this_run);
+            return Err(format!(
+                "Workspace file already exists with different contents (pass overwrite=true to replace): {}",
+                item.rel_unix
+            ));
+        }
+        let parent_dir = item.dst.parent().unwrap_or(&canon_target);
+        fs::create_dir_all(parent_dir)
+            .map_err(|e| format!("Could not create target directory: {e}"))?;
+        let canon_parent = fs::canonicalize(parent_dir)
+            .map_err(|e| format!("Could not resolve target directory: {e}"))?;
+        if !canon_parent.starts_with(&canon_target) {
+            rollback(&created_this_run);
+            return Err(format!(
+                "Destination traverses symlink outside workspace: {}",
+                item.rel_unix
+            ));
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(&canon_parent)
+            .map_err(|e| format!("Could not stage copy for {}: {e}", item.rel_unix))?;
+        use std::io::Write;
+        if let Err(e) = tmp.write_all(&item.bytes) {
+            rollback(&created_this_run);
+            return Err(format!("Could not write {}: {e}", item.rel_unix));
+        }
+        if let Err(e) = tmp.as_file().sync_all() {
+            rollback(&created_this_run);
+            return Err(format!("Could not sync {}: {e}", item.rel_unix));
+        }
+        if overwrite {
+            tmp.persist(&item.dst)
+                .map_err(|e| format!("Could not place {}: {}", item.rel_unix, e.error))?;
+            copied.push(item.rel_unix);
+        } else {
+            match tmp.persist_noclobber(&item.dst) {
+                Ok(_) => {
+                    created_this_run.push(item.dst);
+                    copied.push(item.rel_unix);
+                }
+                Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if fs::read(&item.dst).ok().as_deref() == Some(item.bytes.as_slice()) {
+                        copied.push(item.rel_unix);
+                    } else {
+                        rollback(&created_this_run);
+                        return Err(format!(
+                            "Workspace file already exists with different contents (pass overwrite=true to replace): {}",
+                            item.rel_unix
+                        ));
+                    }
+                }
+                Err(err) => {
+                    rollback(&created_this_run);
+                    return Err(format!("Could not place {}: {}", item.rel_unix, err.error));
+                }
+            }
+        }
+    }
+    Ok(copied)
+}
+
+fn merge_applied_paths(existing: Option<&Value>, newly_applied: &[String]) -> Vec<String> {
+    let mut merged: Vec<String> = existing
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    merged.extend(newly_applied.iter().cloned());
+    merged.sort();
+    merged.dedup();
+    merged
+}
+
 /// Resolves the unified [`provider::AccessPolicy`] for `agent` from its
 /// persisted `lineage` and `currentModeId`.
-pub(crate) fn access_policy_for(config: &Value, agent: &Value) -> provider::AccessPolicy {
+pub(crate) fn access_policy_for(
+    home: &Path,
+    config: &Value,
+    state: &State,
+    agent: &Value,
+) -> provider::AccessPolicy {
     let Some(lineage) = agent.get("lineage").filter(|v| v.is_object()) else {
         return provider::AccessPolicy::Standard;
     };
@@ -101,7 +747,20 @@ pub(crate) fn access_policy_for(config: &Value, agent: &Value) -> provider::Acce
     if !is_supervised {
         return provider::AccessPolicy::Standard;
     }
+    let agent_id = agent["id"].as_str().unwrap_or_default();
     let isolation = lineage["isolation"].as_str().unwrap_or_default();
+    let board_shared = (!agent_id.is_empty())
+        .then(|| board_shared_dir_if_exists(home, state, agent_id))
+        .flatten();
+    let parent_cwd = agent["parentAgentId"]
+        .as_str()
+        .and_then(|pid| state.agents.get(pid))
+        .and_then(|p| p["cwd"].as_str())
+        .filter(|s| !s.is_empty());
+    let prov = agent["provider"].as_str().unwrap_or_default();
+    let fam = provider::family(prov, &config["providers"][prov]).unwrap_or(prov);
+    let mode = agent["currentModeId"].as_str().unwrap_or_default();
+    let autonomous = provider::mode_rank(fam, mode) >= 2;
     match isolation {
         "shared-readonly" => provider::AccessPolicy::ReadOnly,
         "worktree" => {
@@ -112,18 +771,45 @@ pub(crate) fn access_policy_for(config: &Value, agent: &Value) -> provider::Acce
             else {
                 return provider::AccessPolicy::Standard;
             };
+            let workspace_dir = lineage["workspaceDir"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| lineage["repoRoot"].as_str().filter(|s| !s.is_empty()))
+                .or(parent_cwd)
+                .unwrap_or(wt_dir)
+                .to_owned();
             let git_dir = lineage["worktreeGitDir"]
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .or_else(|| provider::policy::resolve_worktree_git_dir(wt_dir));
-            let prov = agent["provider"].as_str().unwrap_or_default();
-            let fam = provider::family(prov, &config["providers"][prov]).unwrap_or(prov);
-            let mode = agent["currentModeId"].as_str().unwrap_or_default();
-            let autonomous = provider::mode_rank(fam, mode) >= 2;
-            provider::AccessPolicy::IsolatedWorktree {
-                worktree_dir: wt_dir.to_owned(),
+            provider::AccessPolicy::IsolatedDir {
+                run_dir: wt_dir.to_owned(),
+                workspace_dir,
+                board_shared_dir: board_shared,
                 git_dir,
+                autonomous,
+            }
+        }
+        "isolated-dir" => {
+            let Some(run_dir) = lineage["runDir"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| agent["cwd"].as_str().filter(|s| !s.is_empty()))
+            else {
+                return provider::AccessPolicy::Standard;
+            };
+            let workspace_dir = lineage["workspaceDir"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or(parent_cwd)
+                .unwrap_or(run_dir)
+                .to_owned();
+            provider::AccessPolicy::IsolatedDir {
+                run_dir: run_dir.to_owned(),
+                workspace_dir,
+                board_shared_dir: board_shared,
+                git_dir: None,
                 autonomous,
             }
         }
@@ -185,7 +871,7 @@ fn auto_answer_permission_in(
         features: Value::Null,
         fork_from: None,
         fork_fallback_context: None,
-        access_policy: access_policy_for(&config, agent),
+        access_policy: access_policy_for(home, &config, state, agent),
         orchestration: provider::OrchestrationContext {
             can_orchestrate: can_orchestrate(state, agent_id),
             aries_home: Some(home.to_path_buf()),
@@ -750,20 +1436,32 @@ pub(crate) fn resolve_target(
     ))
 }
 
-/// Normalizes isolation strings (`readonly` -> `shared-readonly`, `shared` -> `shared-rw`).
+/// Normalizes isolation strings:
+/// - `reviewer` / `side` always run `shared-readonly`
+/// - `readonly` -> `shared-readonly`
+/// - `isolated` / `worktree` / default -> `worktree` in git repos, `isolated-dir` in non-git folders
+/// - `isolated-dir` -> `isolated-dir`
+/// - `shared` / `shared-rw` -> `shared-rw`
 fn normalize_isolation(raw: Option<&str>, role: &str, has_git_head: bool) -> &'static str {
     if matches!(role, "reviewer" | "side") {
         return "shared-readonly";
     }
     match raw.map(str::trim).unwrap_or_default() {
         "readonly" | "read-only" | "shared-readonly" => "shared-readonly",
-        "worktree" | "isolated" => "worktree",
+        "isolated-dir" => "isolated-dir",
+        "worktree" | "isolated" => {
+            if has_git_head {
+                "worktree"
+            } else {
+                "isolated-dir"
+            }
+        }
         "shared" | "shared-rw" => "shared-rw",
         _ => {
             if has_git_head {
                 "worktree"
             } else {
-                "shared-rw"
+                "isolated-dir"
             }
         }
     }
@@ -1441,7 +2139,7 @@ pub(crate) fn on_finished(
     outcome: &Outcome,
     reply: Option<&str>,
 ) {
-    let (notify_parent, parent_id, canceled_by_parent, worktree_info, worker_summary) = {
+    let (notify_parent, parent_id, canceled_by_parent, worktree_info, run_dir_info, worker_summary) = {
         let mut host = shared.borrow_mut();
         let Some(agent) = host.state.agents.get_mut(agent_id) else {
             return;
@@ -1463,6 +2161,7 @@ pub(crate) fn on_finished(
         let wt = agent
             .pointer("/lineage/worktreeDir")
             .and_then(Value::as_str)
+            .filter(|d| !d.is_empty())
             .map(|dir| {
                 (
                     dir.to_owned(),
@@ -1472,6 +2171,16 @@ pub(crate) fn on_finished(
                         .map(str::to_owned),
                 )
             });
+        let run_dir = (agent.pointer("/lineage/isolation").and_then(Value::as_str)
+            == Some("isolated-dir"))
+        .then(|| {
+            agent
+                .pointer("/lineage/runDir")
+                .and_then(Value::as_str)
+                .filter(|d| !d.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten();
         let status = match outcome {
             Outcome::Completed => "completed",
             Outcome::Canceled => "canceled",
@@ -1487,18 +2196,27 @@ pub(crate) fn on_finished(
             "label": agent.pointer("/lineage/label").cloned().unwrap_or_else(|| agent["title"].clone()),
             "isolation": agent.pointer("/lineage/isolation").cloned().unwrap_or_else(|| json!("shared-readonly")),
             "wakeGroupId": agent.pointer("/lineage/wakeGroupId").cloned().unwrap_or(Value::Null),
+            "worktreeDir": agent.pointer("/lineage/worktreeDir").cloned().unwrap_or(Value::Null),
             "worktreeBranch": agent.pointer("/lineage/worktreeBranch").cloned().unwrap_or(Value::Null),
+            "runDir": agent.pointer("/lineage/runDir").cloned().unwrap_or(Value::Null),
             "status": status,
             "error": error,
             "reply": truncate_chars(reply.unwrap_or_default().trim(), 6000),
             "at": now(),
         });
-        (notify_parent, parent_id, canceled_by_parent, wt, summary)
+        (
+            notify_parent,
+            parent_id,
+            canceled_by_parent,
+            wt,
+            run_dir,
+            summary,
+        )
     };
 
-    // If a worktree exists, refresh its diffStat asynchronously before flushing inbox.
-    // Mark `lineage.settling = true` synchronously so a sibling worker finishing
-    // milliseconds earlier does not flush the cohort before this worker's delivery lands.
+    // If a worktree or isolated-dir exists, refresh its diffStat / artifacts asynchronously
+    // before flushing inbox. Mark `lineage.settling = true` synchronously so a sibling worker
+    // finishing milliseconds earlier does not flush the cohort before this worker's delivery lands.
     if let Some((wt_dir, base_sha)) = worktree_info {
         if notify_parent {
             let mut host = shared.borrow_mut();
@@ -1527,6 +2245,46 @@ pub(crate) fn on_finished(
                 if let Some(diff) = diff {
                     host.update_agent(&worker_id);
                     delivery["diffStat"] = diff;
+                }
+            }
+            finish_worker_delivery(
+                &shared,
+                &worker_id,
+                notify_parent,
+                parent_id,
+                canceled_by_parent,
+                delivery,
+            );
+        });
+    } else if let Some(run_dir) = run_dir_info {
+        if notify_parent {
+            let mut host = shared.borrow_mut();
+            if let Some(worker) = host.state.agents.get_mut(agent_id)
+                && worker["lineage"].is_object()
+            {
+                worker["lineage"]["settling"] = json!(true);
+            }
+        }
+        let shared = shared.clone();
+        let worker_id = agent_id.to_owned();
+        tokio::task::spawn_local(async move {
+            let scan_path = std::path::PathBuf::from(&run_dir);
+            let artifacts = tokio::task::spawn_blocking(move || scan_run_dir_artifacts(&scan_path))
+                .await
+                .unwrap_or_default();
+            let mut delivery = worker_summary;
+            {
+                let mut host = shared.borrow_mut();
+                if let Some(worker) = host.state.agents.get_mut(&worker_id) {
+                    if let Some(obj) = worker["lineage"].as_object_mut() {
+                        obj.remove("settling");
+                    }
+                    worker["lineage"]["artifacts"] = json!(artifacts);
+                    let _ = host.persist();
+                }
+                host.update_agent(&worker_id);
+                if !artifacts.is_empty() {
+                    delivery["artifacts"] = json!(artifacts);
                 }
             }
             finish_worker_delivery(
@@ -1654,7 +2412,14 @@ pub(crate) fn on_permission_settled(shared: &Shared, agent_id: &str) {
 /// - Cohort Barrier (all workers sharing a `wakeGroupId` settle before waking parent)
 /// - Unforgeable host provenance envelope.
 pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
-    let batch: Vec<Value> = {
+    struct BoardIndexItem {
+        id: String,
+        kind: String,
+        title: String,
+        summary: String,
+        abs_path: String,
+    }
+    let (batch, board_index): (Vec<Value>, Option<(String, Vec<BoardIndexItem>)>) = {
         let mut host = shared.borrow_mut();
         let Some(parent) = host.state.agents.get(parent_id) else {
             return;
@@ -1725,8 +2490,44 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         } else {
             host.state.inbox.insert(parent_id.to_owned(), still_waiting);
         }
+        let root = root_of(&host.state, parent_id);
+        let board_index = host.state.boards.get(&root).and_then(|board| {
+            let items = board["items"].as_array()?;
+            if items.is_empty() {
+                return None;
+            }
+            let bdir = board_dir(&host.home, &root);
+            let sdir = board_shared_dir(&host.home, &root);
+            let sdir_str = fs::canonicalize(&sdir)
+                .unwrap_or(sdir)
+                .display()
+                .to_string();
+            let recent: Vec<BoardIndexItem> = items
+                .iter()
+                .rev()
+                .take(15)
+                .rev()
+                .map(|it| {
+                    let id = it["id"].as_str().unwrap_or_default().to_owned();
+                    let kind = it["kind"].as_str().unwrap_or("note").to_owned();
+                    let title = it["title"].as_str().unwrap_or_default().to_owned();
+                    let summary = truncate_chars(it["summary"].as_str().unwrap_or_default(), 140);
+                    let rel = it["path"].as_str().unwrap_or_default();
+                    let abs = bdir.join(rel);
+                    let abs_path = fs::canonicalize(&abs).unwrap_or(abs).display().to_string();
+                    BoardIndexItem {
+                        id,
+                        kind,
+                        title,
+                        summary,
+                        abs_path,
+                    }
+                })
+                .collect();
+            Some((sdir_str, recent))
+        });
         let _ = host.persist();
-        ready
+        (ready, board_index)
     };
 
     // Build visible compact summary + unforgeable host envelope for the provider.
@@ -1774,8 +2575,14 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             isolation,
             status
         ));
+        if let Some(wt_dir) = item["worktreeDir"].as_str().filter(|d| !d.is_empty()) {
+            envelope_prompt.push_str(&format!("- Worktree dir: `{wt_dir}`\n"));
+        }
         if let Some(branch) = item["worktreeBranch"].as_str().filter(|b| !b.is_empty()) {
             envelope_prompt.push_str(&format!("- Worktree branch: `{branch}`\n"));
+        }
+        if let Some(run_dir) = item["runDir"].as_str().filter(|d| !d.is_empty()) {
+            envelope_prompt.push_str(&format!("- Run dir: `{run_dir}`\n"));
         }
         if let Some(diff) = item.get("diffStat").filter(|d| d.is_object()) {
             let add = diff["additions"].as_u64().unwrap_or(0);
@@ -1796,6 +2603,18 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
                 }
             ));
         }
+        if let Some(arts) = item["artifacts"].as_array().filter(|a| !a.is_empty()) {
+            let names: Vec<&str> = arts
+                .iter()
+                .filter_map(|a| a["relativePath"].as_str())
+                .take(15)
+                .collect();
+            envelope_prompt.push_str(&format!(
+                "- Produced artifacts ({}): {}\n",
+                arts.len(),
+                names.join(", ")
+            ));
+        }
         if let Some(err) = err {
             envelope_prompt.push_str(&format!("- Error: {err}\n"));
         }
@@ -1807,6 +2626,32 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         envelope_prompt.push_str(&format!(
             "\n(Full transcript: `aries_orch` `read` or `aries worker read {wid} --full`)\n"
         ));
+    }
+    if let Some((shared_dir, recent_items)) = board_index {
+        envelope_prompt.push_str(&format!(
+            "\n### Shared Board (`{shared_dir}`)\n"
+        ));
+        for BoardIndexItem {
+            id: item_id,
+            kind,
+            title,
+            summary,
+            abs_path,
+        } in recent_items
+        {
+            if summary.is_empty() {
+                envelope_prompt.push_str(&format!(
+                    "- [`{item_id}`] ({kind}) {title} — `{abs_path}`\n"
+                ));
+            } else {
+                envelope_prompt.push_str(&format!(
+                    "- [`{item_id}`] ({kind}) {title}: {summary} — `{abs_path}`\n"
+                ));
+            }
+        }
+        envelope_prompt.push_str(
+            "(Read full board items directly from those paths or via `aries_orch` `board` `op: \"read\"` / `aries board read <itemId>`.)\n",
+        );
     }
 
     let mut host = shared.borrow_mut();
@@ -2338,11 +3183,15 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
 
             // Step 2: determine isolation, create worktree if needed, and capture
             // read-only workspace context asynchronously before holding `Host`.
+            let from_dirty = request["fromDirty"].as_bool().unwrap_or(true);
             let has_git_head = git::head_sha(&parent_cwd).await.is_some();
             let isolation = normalize_isolation(raw_isolation.as_deref(), &role, has_git_head);
             let worktree = if isolation == "worktree" {
                 let wt_label = label.as_deref().unwrap_or(&role);
-                Some(git::worktree_for_worker(&home, &parent_cwd, None, wt_label).await?)
+                Some(
+                    git::worktree_for_worker(&home, &parent_cwd, None, wt_label, from_dirty)
+                        .await?,
+                )
             } else {
                 None
             };
@@ -2359,6 +3208,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
 
             // Step 3: create child Agent with `lineage` and start its turn.
             // Scope `host` borrow strictly inside this block so no RefMut is ever held across `.await`.
+            let mut allocated_run_dir: Option<String> = None;
             let spawn_result: Result<Value, String> = (|| {
                 let mut host = shared.borrow_mut();
                 if isolation == "shared-rw" {
@@ -2372,20 +3222,58 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     });
                     if conflicting_writer {
                         return Err(
-                            "Another shared-rw worker is already running in this folder; use worktree or readonly isolation"
+                            "Another shared-rw worker is already running in this folder; use isolated or readonly isolation"
                                 .into(),
                         );
                     }
                 }
 
+                let worker_id = id();
+                // Lazily initialize the shared collaboration board on cross-provider
+                // collaboration, agent-initiated delegation, or non-git `isolated-dir`.
+                let should_init_board = isolation == "isolated-dir"
+                    || target_provider != parent_provider
+                    || from_token.is_some();
+                let board_shared = if should_init_board {
+                    let root_ws = host
+                        .state
+                        .agents
+                        .get(&root_id)
+                        .and_then(|a| a["cwd"].as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&parent_cwd)
+                        .to_owned();
+                    Some(
+                        ensure_board(&mut host, &root_id, &root_ws)?
+                            .display()
+                            .to_string(),
+                    )
+                } else {
+                    board_shared_dir_if_exists(&host.home, &host.state, &parent_id)
+                };
+
+                let isolated_run_dir = if isolation == "isolated-dir" {
+                    let run_path = board_runs_dir(&host.home, &root_id).join(&worker_id);
+                    fs::create_dir_all(&run_path)
+                        .map_err(|e| format!("Could not create isolated run directory: {e}"))?;
+                    let canon = fs::canonicalize(&run_path).unwrap_or(run_path);
+                    let dir_str = canon.display().to_string();
+                    allocated_run_dir = Some(dir_str.clone());
+                    Some(dir_str)
+                } else {
+                    None
+                };
+
                 let child_cwd = worktree
                     .as_ref()
                     .and_then(|w| w["path"].as_str())
+                    .or(isolated_run_dir.as_deref())
                     .unwrap_or(&parent_cwd)
                     .to_owned();
+                let is_isolated_writer = matches!(isolation, "worktree" | "isolated-dir");
                 let child_mode = if isolation == "shared-readonly" {
                     provider::read_only_mode(target_family).to_owned()
-                } else if isolation == "worktree" {
+                } else if is_isolated_writer {
                     if from_token.is_some() {
                         let ceiling = if parent_rank >= 1 {
                             parent_rank.max(2)
@@ -2426,7 +3314,6 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     }
                 };
 
-                let worker_id = id();
                 let created = now();
                 let child_depth = parent_depth.saturating_add(1);
                 let title = label
@@ -2465,12 +3352,25 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 }
                 if let Some(wt) = &worktree {
                     lineage["worktreeDir"] = wt["path"].clone();
+                    lineage["workspaceDir"] = json!(parent_cwd);
                     if !wt["gitDir"].is_null() {
                         lineage["worktreeGitDir"] = wt["gitDir"].clone();
                     }
                     lineage["worktreeBranch"] = wt["branch"].clone();
                     lineage["baseSha"] = wt["baseSha"].clone();
                     lineage["repoRoot"] = wt["repoRoot"].clone();
+                    if wt["fromDirty"] == true {
+                        lineage["fromDirty"] = json!(true);
+                    }
+                    if wt.pointer("/setupResult/ok") == Some(&json!(false))
+                        && let Some(warn) = wt.pointer("/setupResult/warning").and_then(Value::as_str)
+                    {
+                        lineage["setupWarning"] = json!(warn);
+                    }
+                }
+                if let Some(ref run_dir) = isolated_run_dir {
+                    lineage["runDir"] = json!(run_dir);
+                    lineage["workspaceDir"] = json!(parent_cwd);
                 }
                 let fork_from = if role == "side" && target_provider == parent_provider {
                     parent_session_id.clone()
@@ -2523,9 +3423,41 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     Some(format!(
                         "You are running a READ-ONLY code review in `{child_cwd}`. Inspect the provided uncommitted diff and use file read/search tools as needed without modifying files. Do NOT enter plan mode or call ExitPlanMode; reply directly with concrete findings."
                     ))
+                } else if let Some(ref run_dir) = isolated_run_dir {
+                    let board_note = board_shared
+                        .as_deref()
+                        .map(|s| {
+                            format!(
+                                " Shared collaboration board artifacts are readable at `{s}`, and you can publish durable notes/files via `aries_orch` (`action: \"board\", op: \"publish\"`) or `aries board publish`."
+                            )
+                        })
+                        .unwrap_or_default();
+                    Some(format!(
+                        "You are running in an ISOLATED output directory (`{run_dir}`, your current working directory). Write all new or modified files, reports, notes, scripts, or data inside `{run_dir}`. The main workspace is readable (READ-ONLY) at `{parent_cwd}` — inspect files there freely, but do NOT modify files inside `{parent_cwd}`.{board_note}"
+                    ))
                 } else {
                     None
                 };
+
+                let mut extra_dirs: Vec<String> = Vec::new();
+                let mut push_extra = |dir: &str| {
+                    let trimmed = dir.trim();
+                    if !trimmed.is_empty()
+                        && trimmed != child_cwd.trim()
+                        && !extra_dirs.iter().any(|existing| existing == trimmed)
+                    {
+                        extra_dirs.push(trimmed.to_owned());
+                    }
+                };
+                if isolated_run_dir.is_some() {
+                    push_extra(&parent_cwd);
+                }
+                if let Some(ref dir) = review_diff_dir {
+                    push_extra(dir);
+                }
+                if let Some(ref shared_dir) = board_shared {
+                    push_extra(shared_dir);
+                }
 
                 let mut child = json!({
                     "id": worker_id,
@@ -2555,8 +3487,8 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 if !features.is_empty() {
                     child["features"] = Value::Array(features);
                 }
-                if let Some(dir) = review_diff_dir {
-                    child["additionalDirectories"] = json!([dir]);
+                if !extra_dirs.is_empty() {
+                    child["additionalDirectories"] = json!(extra_dirs);
                 }
                 if let Some(ref parent_sid) = fork_from {
                     child["forkFrom"] = json!(parent_sid);
@@ -2571,15 +3503,19 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 host.persist().map_err(|e| e.to_string())?;
                 host.update_agent(&worker_id);
 
-                // Wrap delegated prompts with non-human provenance + read-only reminder when applicable.
+                // Wrap delegated prompts with non-human provenance + read-only/isolated reminder when applicable.
                 let provider_prompt = if from_token.is_some() {
-                    let ro_note = if isolation == "shared-readonly" {
-                        " You are running in READ-ONLY mode in the shared workspace: inspect files/diffs only and DO NOT modify files."
+                    let iso_note = if isolation == "shared-readonly" {
+                        " You are running in READ-ONLY mode in the shared workspace: inspect files/diffs only and DO NOT modify files.".to_owned()
+                    } else if let Some(ref run_dir) = isolated_run_dir {
+                        format!(
+                            " You are running in an isolated output directory (`{run_dir}`); read workspace files from `{parent_cwd}` (read-only) and write your outputs inside `{run_dir}`."
+                        )
                     } else {
-                        ""
+                        String::new()
                     };
                     format!(
-                        "[Aries Delegated Task · from parent `{parent_id}` · role `{role}` · isolation `{isolation}`]{ro_note}\n\
+                        "[Aries Delegated Task · from parent `{parent_id}` · role `{role}` · isolation `{isolation}`]{iso_note}\n\
                          When finished, summarize your concrete findings/changes clearly in your final reply. \
                          Do NOT call `aries_orch` `send` or `aries worker send` back to your parent.\n\n{prompt}"
                     )
@@ -2610,6 +3546,9 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     host.state.agents.remove(&worker_id);
                     host.drop_session(&worker_id);
                     remove_review_diff_artifact(&host.home, &worker_id);
+                    if let Some(ref run_dir) = isolated_run_dir {
+                        remove_isolated_run_dir(&host.home, run_dir);
+                    }
                     let _ = host.persist();
                     host.publish(
                         "agent_update",
@@ -2639,6 +3578,12 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                             (wt["repoRoot"].as_str(), wt["path"].as_str())
                     {
                         let _ = git::remove_worker_worktree(root, dir, true).await;
+                        if let Some(branch) = wt["branch"].as_str() {
+                            let _ = git::delete_worker_branch(root, branch).await;
+                        }
+                    }
+                    if let Some(run_dir) = allocated_run_dir {
+                        remove_isolated_run_dir(&home, &run_dir);
                     }
                     Err(err)
                 }
@@ -2728,10 +3673,179 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
         }
         .await,
 
+        "agent.worker.diff.request" => async {
+            let worker_id = text(request, "workerId")?.to_owned();
+            let (wt_dir, base_sha, from_dirty) = {
+                let host = shared.borrow();
+                if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
+                    let caller = agent_by_token(&host.state, tok)?;
+                    if root_of(&host.state, &caller) != root_of(&host.state, &worker_id) {
+                        return Err(
+                            "Cannot inspect a worker outside this orchestration tree".into(),
+                        );
+                    }
+                }
+                let worker = host.state.agents.get(&worker_id).ok_or("Unknown worker")?;
+                let wt_dir = worker
+                    .pointer("/lineage/worktreeDir")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("This worker does not run in an isolated git worktree")?
+                    .to_owned();
+                let base_sha = worker
+                    .pointer("/lineage/baseSha")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Missing worker base commit")?
+                    .to_owned();
+                let from_dirty = worker
+                    .pointer("/lineage/fromDirty")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                (wt_dir, base_sha, from_dirty)
+            };
+            let mut diff = git::worker_diff(&wt_dir, &base_sha).await?;
+            diff["workerId"] = json!(worker_id);
+            diff["fromDirty"] = json!(from_dirty);
+            Ok(reply(diff))
+        }
+        .await,
+
+        "agent.worker.artifacts.request" => async {
+            let worker_id = text(request, "workerId")?.to_owned();
+            let preview_path = request["path"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let max_bytes = request["maxBytes"]
+                .as_u64()
+                .map(|n| (n as usize).clamp(1024, MAX_PREVIEW_BYTES))
+                .unwrap_or(DEFAULT_PREVIEW_MAX_BYTES);
+            let (run_dir, workspace_dir) = {
+                let host = shared.borrow();
+                if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
+                    let caller = agent_by_token(&host.state, tok)?;
+                    if root_of(&host.state, &caller) != root_of(&host.state, &worker_id) {
+                        return Err(
+                            "Cannot inspect a worker outside this orchestration tree".into(),
+                        );
+                    }
+                }
+                let worker = host.state.agents.get(&worker_id).ok_or("Unknown worker")?;
+                let run_dir = worker
+                    .pointer("/lineage/runDir")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("This worker does not have an isolated run directory")?
+                    .to_owned();
+                let ws_dir = worker
+                    .pointer("/lineage/workspaceDir")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                (run_dir, ws_dir)
+            };
+            let run_path = std::path::PathBuf::from(&run_dir);
+            let preview_rel = preview_path.clone();
+            let (artifacts, file_preview) = tokio::task::spawn_blocking(move || -> Result<(Vec<Value>, Option<Value>), String> {
+                let canon_run = fs::canonicalize(&run_path)
+                    .map_err(|_| "Worker run directory no longer exists".to_owned())?;
+                let artifacts = scan_run_dir_artifacts(&canon_run);
+                let file_preview = if let Some(raw_rel) = preview_rel {
+                    let rel = validate_rel_path(&raw_rel)?;
+                    let full_raw = canon_run.join(&rel);
+                    let meta = fs::symlink_metadata(&full_raw)
+                        .map_err(|_| format!("Artifact not found: {raw_rel}"))?;
+                    if meta.file_type().is_symlink() || !meta.is_file() {
+                        return Err(format!("Not a regular file: {raw_rel}"));
+                    }
+                    let canon_file = fs::canonicalize(&full_raw)
+                        .map_err(|e| format!("Invalid artifact path: {e}"))?;
+                    if !canon_file.starts_with(&canon_run) {
+                        return Err("Path escapes worker run directory".into());
+                    }
+                    let (content, truncated, is_binary, size_bytes) =
+                        read_bounded_preview(&canon_file, max_bytes)?;
+                    Some(json!({
+                        "relativePath": raw_rel,
+                        "absolutePath": canon_file.display().to_string(),
+                        "content": content,
+                        "truncated": truncated,
+                        "isBinary": is_binary,
+                        "sizeBytes": size_bytes,
+                    }))
+                } else {
+                    None
+                };
+                Ok((artifacts, file_preview))
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+
+            // Keep cached `lineage.artifacts` fresh on the worker record.
+            {
+                let mut host = shared.borrow_mut();
+                if let Some(worker) = host.state.agents.get_mut(&worker_id)
+                    && worker["lineage"].is_object()
+                    && worker["lineage"]["artifacts"] != json!(artifacts)
+                {
+                    worker["lineage"]["artifacts"] = json!(artifacts);
+                    let _ = host.persist();
+                    host.update_agent(&worker_id);
+                }
+            }
+
+            let mut out = json!({
+                "workerId": worker_id,
+                "runDir": run_dir,
+                "workspaceDir": workspace_dir,
+                "artifacts": artifacts,
+            });
+            if let Some(file) = file_preview {
+                out["file"] = file;
+            }
+            Ok(reply(out))
+        }
+        .await,
+
         "agent.worker.apply.request" => async {
             let worker_id = text(request, "workerId")?.to_owned();
             let remove_after = request["removeWorktree"].as_bool().unwrap_or(false);
-            let (parent_cwd, parent_ws, worker_cwd, base_sha, repo_root) = {
+            let overwrite = request["overwrite"].as_bool().unwrap_or(false);
+            let selected_paths: Option<Vec<String>> = match request.get("paths") {
+                Some(Value::Array(arr)) => {
+                    let mut out = Vec::with_capacity(arr.len());
+                    for entry in arr {
+                        let s = entry
+                            .as_str()
+                            .ok_or("Invalid paths entry: expected string")?;
+                        out.push(s.to_owned());
+                    }
+                    Some(out)
+                }
+                Some(Value::Null) | None => None,
+                Some(_) => return Err("Invalid paths: expected array of relative paths".into()),
+            };
+
+            enum ApplyTarget {
+                Worktree {
+                    parent_cwd: String,
+                    parent_ws: Option<String>,
+                    worker_cwd: String,
+                    base_sha: String,
+                    repo_root: String,
+                    branch: Option<String>,
+                },
+                IsolatedDir {
+                    parent_cwd: String,
+                    parent_ws: Option<String>,
+                    run_dir: String,
+                    home: std::path::PathBuf,
+                },
+            }
+
+            let target = {
                 let host = shared.borrow();
                 let worker = host.state.agents.get(&worker_id).ok_or("Unknown worker")?;
                 if worker["status"] == "running" {
@@ -2746,70 +3860,223 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     .agents
                     .get(parent_id)
                     .ok_or("Unknown parent conversation")?;
-                let wt_dir = worker
-                    .pointer("/lineage/worktreeDir")
-                    .and_then(Value::as_str)
-                    .ok_or("This worker does not run in an isolated worktree")?
+                let parent_cwd = parent["cwd"]
+                    .as_str()
+                    .ok_or("Missing parent directory")?
                     .to_owned();
-                let base = worker
-                    .pointer("/lineage/baseSha")
+                let parent_ws = parent["workspaceId"].as_str().map(str::to_owned);
+                let isolation = worker
+                    .pointer("/lineage/isolation")
                     .and_then(Value::as_str)
-                    .ok_or("Missing worker base commit")?
-                    .to_owned();
-                let root = worker
-                    .pointer("/lineage/repoRoot")
-                    .and_then(Value::as_str)
-                    .unwrap_or(parent["cwd"].as_str().unwrap_or_default())
-                    .to_owned();
-                (
-                    parent["cwd"]
-                        .as_str()
-                        .ok_or("Missing parent directory")?
-                        .to_owned(),
-                    parent["workspaceId"].as_str().map(str::to_owned),
-                    wt_dir,
-                    base,
-                    root,
-                )
+                    .unwrap_or_default();
+                if isolation == "isolated-dir" {
+                    let run_dir = worker
+                        .pointer("/lineage/runDir")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("Missing worker run directory")?
+                        .to_owned();
+                    ApplyTarget::IsolatedDir {
+                        parent_cwd,
+                        parent_ws,
+                        run_dir,
+                        home: host.home.clone(),
+                    }
+                } else {
+                    let wt_dir = worker
+                        .pointer("/lineage/worktreeDir")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("This worker does not run in an isolated worktree or run directory")?
+                        .to_owned();
+                    let base = worker
+                        .pointer("/lineage/baseSha")
+                        .and_then(Value::as_str)
+                        .ok_or("Missing worker base commit")?
+                        .to_owned();
+                    let root = worker
+                        .pointer("/lineage/repoRoot")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&parent_cwd)
+                        .to_owned();
+                    let branch = worker
+                        .pointer("/lineage/worktreeBranch")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    ApplyTarget::Worktree {
+                        parent_cwd,
+                        parent_ws,
+                        worker_cwd: wt_dir,
+                        base_sha: base,
+                        repo_root: root,
+                        branch,
+                    }
+                }
             };
 
-            let summary = git::apply_worker_worktree(&parent_cwd, &worker_cwd, &base_sha).await?;
-            if remove_after {
-                let _ = git::remove_worker_worktree(&repo_root, &worker_cwd, false).await;
-            }
-            let mut host = shared.borrow_mut();
-            if let Some(worker) = host.state.agents.get_mut(&worker_id) {
-                worker["lineage"]["appliedAt"] = now();
-                worker["lineage"]["diffStat"] = summary.clone();
-                if remove_after {
-                    worker["lineage"]["worktreeRemoved"] = json!(true);
+            match target {
+                ApplyTarget::IsolatedDir {
+                    parent_cwd,
+                    parent_ws,
+                    run_dir,
+                    home,
+                } => {
+                    let src = std::path::PathBuf::from(&run_dir);
+                    let dst = std::path::PathBuf::from(&parent_cwd);
+                    let selected_for_copy = selected_paths.clone();
+                    let (copied, all_files) = tokio::task::spawn_blocking(move || {
+                        let copied = copy_isolated_dir_artifacts(
+                            &src,
+                            &dst,
+                            selected_for_copy.as_deref(),
+                            overwrite,
+                        )?;
+                        let all_files = list_all_run_dir_relative_paths(&src);
+                        Ok::<(Vec<String>, Vec<String>), String>((copied, all_files))
+                    })
+                    .await
+                    .map_err(|e| e.to_string())??;
+                    let (merged_applied, fully_applied) = {
+                        let host = shared.borrow();
+                        let existing = host
+                            .state
+                            .agents
+                            .get(&worker_id)
+                            .and_then(|w| w.pointer("/lineage/appliedPaths"));
+                        let merged = merge_applied_paths(existing, &copied);
+                        let full = selected_paths.is_none()
+                            || all_files.is_empty()
+                            || all_files.iter().all(|f| merged.contains(f));
+                        (merged, full)
+                    };
+                    if remove_after && fully_applied {
+                        remove_isolated_run_dir(&home, &run_dir);
+                    }
+                    let mut host = shared.borrow_mut();
+                    if let Some(worker) = host.state.agents.get_mut(&worker_id) {
+                        worker["lineage"]["appliedPaths"] = json!(merged_applied);
+                        if fully_applied {
+                            worker["lineage"]["appliedAt"] = now();
+                            if remove_after {
+                                worker["lineage"]["worktreeRemoved"] = json!(true);
+                            }
+                        }
+                    }
+                    if let Some(ws) = parent_ws {
+                        host.mark_workspace_stale(&ws);
+                    }
+                    host.persist().map_err(|e| e.to_string())?;
+                    host.update_agent(&worker_id);
+                    Ok(reply(json!({
+                        "workerId": worker_id,
+                        "applied": true,
+                        "fullyApplied": fully_applied,
+                        "isolation": "isolated-dir",
+                        "copiedFiles": copied,
+                        "appliedPaths": merged_applied,
+                    })))
+                }
+                ApplyTarget::Worktree {
+                    parent_cwd,
+                    parent_ws,
+                    worker_cwd,
+                    base_sha,
+                    repo_root,
+                    branch,
+                } => {
+                    let summary = git::apply_worker_worktree(
+                        &parent_cwd,
+                        &worker_cwd,
+                        &base_sha,
+                        selected_paths.as_deref(),
+                    )
+                    .await?;
+                    let all_changed = git::worker_changed_files(&worker_cwd, &base_sha)
+                        .await
+                        .unwrap_or_default();
+                    let applied_now: Vec<String> = summary["appliedFiles"]
+                        .as_array()
+                        .or_else(|| summary["files"].as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    let (merged_applied, fully_applied) = {
+                        let host = shared.borrow();
+                        let existing = host
+                            .state
+                            .agents
+                            .get(&worker_id)
+                            .and_then(|w| w.pointer("/lineage/appliedPaths"));
+                        let newly = if selected_paths.is_none() && !all_changed.is_empty() {
+                            &all_changed
+                        } else {
+                            &applied_now
+                        };
+                        let merged = merge_applied_paths(existing, newly);
+                        let full = selected_paths.is_none()
+                            || all_changed.is_empty()
+                            || all_changed.iter().all(|f| merged.contains(f));
+                        (merged, full)
+                    };
+                    let diff_stat_clean = json!({
+                        "additions": summary["additions"],
+                        "deletions": summary["deletions"],
+                        "files": summary["files"],
+                    });
+                    if remove_after && fully_applied {
+                        let _ = git::remove_worker_worktree(&repo_root, &worker_cwd, false).await;
+                        if let Some(ref br) = branch {
+                            let _ = git::delete_worker_branch(&repo_root, br).await;
+                        }
+                    }
+                    let mut host = shared.borrow_mut();
+                    if let Some(worker) = host.state.agents.get_mut(&worker_id) {
+                        worker["lineage"]["appliedPaths"] = json!(merged_applied);
+                        if selected_paths.is_none() || worker["lineage"]["diffStat"].is_null() {
+                            worker["lineage"]["diffStat"] = diff_stat_clean.clone();
+                        }
+                        if fully_applied {
+                            worker["lineage"]["appliedAt"] = now();
+                            if remove_after {
+                                worker["lineage"]["worktreeRemoved"] = json!(true);
+                            }
+                        }
+                    }
+                    if let Some(ws) = parent_ws {
+                        host.mark_workspace_stale(&ws);
+                    }
+                    host.persist().map_err(|e| e.to_string())?;
+                    host.update_agent(&worker_id);
+                    Ok(reply(json!({
+                        "workerId": worker_id,
+                        "applied": true,
+                        "fullyApplied": fully_applied,
+                        "isolation": "worktree",
+                        "diffStat": diff_stat_clean,
+                        "appliedFiles": applied_now,
+                        "appliedPaths": merged_applied,
+                    })))
                 }
             }
-            if let Some(ws) = parent_ws {
-                host.mark_workspace_stale(&ws);
-            }
-            host.persist().map_err(|e| e.to_string())?;
-            host.update_agent(&worker_id);
-            Ok(reply(json!({
-                "workerId": worker_id,
-                "applied": true,
-                "diffStat": summary,
-            })))
         }
         .await,
 
         "agent.worker.cleanup.request" => async {
             let worker_id = text(request, "workerId")?.to_owned();
             let force = request["force"].as_bool().unwrap_or(false);
-            let wt_info = {
+            let (home, wt_info, run_dir_info, already_applied) = {
                 let host = shared.borrow();
                 let worker = host.state.agents.get(&worker_id).ok_or("Unknown worker")?;
                 if worker["status"] == "running" {
                     return Err("Worker is still running: stop it first".into());
                 }
-                worker
+                let applied = !worker["lineage"]["appliedAt"].is_null();
+                let wt = worker
                     .pointer("/lineage/worktreeDir")
                     .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
                     .map(|dir| {
                         (
                             worker
@@ -2818,11 +4085,45 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                                 .unwrap_or(dir)
                                 .to_owned(),
                             dir.to_owned(),
+                            worker
+                                .pointer("/lineage/worktreeBranch")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                            worker
+                                .pointer("/lineage/baseSha")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
                         )
-                    })
+                    });
+                let run_dir = worker
+                    .pointer("/lineage/runDir")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                (host.home.clone(), wt, run_dir, applied)
             };
-            if let Some((root, dir)) = wt_info {
-                git::remove_worker_worktree(&root, &dir, force).await?;
+            if let Some((root, dir, branch, base_sha)) = wt_info {
+                let saved_backup = git::remove_worker_worktree(&root, &dir, force).await?;
+                // Only delete the temporary `aries/worker-*` branch when forced,
+                // fully applied, or when the branch has zero commits/changes
+                // relative to `baseSha` (never drop committed-but-unapplied work).
+                if let Some(br) = branch {
+                    let should_delete = if force || already_applied {
+                        true
+                    } else if saved_backup {
+                        false
+                    } else {
+                        !git::branch_has_changes_since(&root, &br, base_sha.as_deref()).await
+                    };
+                    if should_delete {
+                        let _ = git::delete_worker_branch(&root, &br).await;
+                    }
+                }
+            }
+            if let Some(run_dir) = run_dir_info
+                && (force || already_applied)
+            {
+                remove_isolated_run_dir(&home, &run_dir);
             }
             let parent_id = {
                 let mut host = shared.borrow_mut();
@@ -3069,29 +4370,406 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             Ok(reply(json!({"agentId": agent_id, "remainingInbox": pending})))
         })(),
 
+        "agent.board.list.request" => (|| {
+            let host = shared.borrow();
+            let from_token = request["token"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let explicit_board = request["boardId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let explicit_agent = request["agentId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if from_token.is_none() && explicit_board.is_none() && explicit_agent.is_none() {
+                let boards: Vec<Value> = host.state.boards.values().cloned().collect();
+                return Ok(reply(json!({ "boards": boards })));
+            }
+            let board_id = if let Some(tok) = from_token {
+                let caller = agent_by_token(&host.state, tok)?;
+                root_of(&host.state, &caller)
+            } else if let Some(bid) = explicit_board {
+                if !is_safe_id(bid) {
+                    return Err("Invalid boardId".into());
+                }
+                bid.to_owned()
+            } else {
+                let aid = explicit_agent.ok_or("Missing agentId or boardId")?;
+                root_of(&host.state, aid)
+            };
+            let board = host.state.boards.get(&board_id).cloned();
+            let shared_dir = board.as_ref().map(|_| {
+                let dir = board_shared_dir(&host.home, &board_id);
+                fs::canonicalize(&dir)
+                    .unwrap_or(dir)
+                    .display()
+                    .to_string()
+            });
+            let items = board
+                .as_ref()
+                .and_then(|b| b["items"].as_array())
+                .cloned()
+                .unwrap_or_default();
+            Ok(reply(json!({
+                "boardId": board_id,
+                "sharedDir": shared_dir,
+                "board": board,
+                "items": items,
+            })))
+        })(),
+
+        "agent.board.read.request" => (|| {
+            let item_id = text(request, "itemId")?.to_owned();
+            if !is_safe_id(&item_id) {
+                return Err("Invalid itemId".into());
+            }
+            let max_bytes = request["maxBytes"]
+                .as_u64()
+                .map(|n| (n as usize).clamp(1024, MAX_PREVIEW_BYTES))
+                .unwrap_or(DEFAULT_PREVIEW_MAX_BYTES);
+            let host = shared.borrow();
+            let board_id = if let Some(tok) = request["token"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let caller = agent_by_token(&host.state, tok)?;
+                let caller_root = root_of(&host.state, &caller);
+                if let Some(bid) = request["boardId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && bid != caller_root
+                {
+                    return Err("Cannot read a board outside this orchestration tree".into());
+                }
+                caller_root
+            } else if let Some(bid) = request["boardId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !is_safe_id(bid) {
+                    return Err("Invalid boardId".into());
+                }
+                bid.to_owned()
+            } else if let Some(aid) = request["agentId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                root_of(&host.state, aid)
+            } else {
+                return Err("Missing token, agentId, or boardId".into());
+            };
+            let board = host
+                .state
+                .boards
+                .get(&board_id)
+                .ok_or("No collaboration board exists for this conversation")?;
+            let item = board["items"]
+                .as_array()
+                .and_then(|arr| arr.iter().find(|it| it["id"].as_str() == Some(item_id.as_str())))
+                .ok_or("Unknown board item")?
+                .clone();
+            let rel = item["path"]
+                .as_str()
+                .ok_or("Board item has no backing file")?;
+            let rel_clean = validate_rel_path(rel)?;
+            let shared_root = fs::canonicalize(board_shared_dir(&host.home, &board_id))
+                .map_err(|_| "Board directory no longer exists".to_owned())?;
+            let full_raw = board_dir(&host.home, &board_id).join(&rel_clean);
+            let canon_file = fs::canonicalize(&full_raw)
+                .map_err(|_| "Board item file no longer exists".to_owned())?;
+            if !canon_file.starts_with(&shared_root) {
+                return Err("Board item path escapes shared directory".into());
+            }
+            let (content, truncated, is_binary, size_bytes) =
+                read_bounded_preview(&canon_file, max_bytes)?;
+            Ok(reply(json!({
+                "boardId": board_id,
+                "item": item,
+                "absolutePath": canon_file.display().to_string(),
+                "content": content,
+                "truncated": truncated,
+                "isBinary": is_binary,
+                "sizeBytes": size_bytes,
+            })))
+        })(),
+
+        "agent.board.publish.request" => (|| {
+            let title = truncate_chars(text(request, "title")?, 160);
+            let kind = request["kind"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| matches!(*s, "note" | "file" | "diff" | "verdict"))
+                .unwrap_or("note")
+                .to_owned();
+            let explicit_summary = request["summary"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| truncate_chars(s, 280));
+            let content = request["content"].as_str();
+            let source_path = request["sourcePath"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if content.is_none() && source_path.is_none() {
+                return Err("Either content or sourcePath is required".into());
+            }
+
+            let mut host = shared.borrow_mut();
+            let caller_id = if let Some(tok) = request["token"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                agent_by_token(&host.state, tok)?
+            } else {
+                text(request, "agentId")?.to_owned()
+            };
+            let caller = host
+                .state
+                .agents
+                .get(&caller_id)
+                .ok_or("Unknown agent")?
+                .clone();
+            if !caller["archivedAt"].is_null() {
+                return Err("Agent conversation is archived".into());
+            }
+            let board_id = root_of(&host.state, &caller_id);
+            let workspace_dir = host
+                .state
+                .agents
+                .get(&board_id)
+                .and_then(|a| a["cwd"].as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    caller
+                        .pointer("/lineage/workspaceDir")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                })
+                .or_else(|| caller["cwd"].as_str().filter(|s| !s.is_empty()))
+                .unwrap_or_default()
+                .to_owned();
+            let shared_root = ensure_board(&mut host, &board_id, &workspace_dir)?;
+
+            let item_id = id();
+            let (bytes, source_ext, auto_summary): (Vec<u8>, Option<String>, String) =
+                if let Some(src_raw) = source_path {
+                    let caller_cwd = caller["cwd"].as_str().unwrap_or_default();
+                    let candidate = {
+                        let p = Path::new(src_raw);
+                        if p.is_absolute() {
+                            p.to_path_buf()
+                        } else {
+                            let rel = validate_rel_path(src_raw)?;
+                            Path::new(caller_cwd).join(rel)
+                        }
+                    };
+                    let meta = fs::symlink_metadata(&candidate)
+                        .map_err(|_| format!("Source file not found: {src_raw}"))?;
+                    if meta.file_type().is_symlink() || !meta.is_file() {
+                        return Err("sourcePath must refer to a regular file".into());
+                    }
+                    let canon_src = fs::canonicalize(&candidate)
+                        .map_err(|e| format!("Invalid sourcePath: {e}"))?;
+                    let mut allowed_roots: Vec<std::path::PathBuf> = Vec::new();
+                    for raw_root in [
+                        caller["cwd"].as_str(),
+                        caller.pointer("/lineage/runDir").and_then(Value::as_str),
+                        caller.pointer("/lineage/worktreeDir").and_then(Value::as_str),
+                        caller.pointer("/lineage/workspaceDir").and_then(Value::as_str),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .chain(
+                        caller["additionalDirectories"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str),
+                    ) {
+                        let trimmed = raw_root.trim();
+                        if !trimmed.is_empty()
+                            && let Ok(c) = fs::canonicalize(trimmed)
+                        {
+                            allowed_roots.push(c);
+                        }
+                    }
+                    if !allowed_roots.iter().any(|r| canon_src.starts_with(r)) {
+                        return Err(
+                            "sourcePath must be inside the caller's workspace or run directory"
+                                .into(),
+                        );
+                    }
+                    let len = fs::metadata(&canon_src)
+                        .map_err(|e| e.to_string())?
+                        .len();
+                    if len as usize > MAX_BOARD_SOURCE_BYTES {
+                        return Err(format!(
+                            "Source file exceeds {} MiB board limit",
+                            MAX_BOARD_SOURCE_BYTES / (1024 * 1024)
+                        ));
+                    }
+                    let data = fs::read(&canon_src).map_err(|e| e.to_string())?;
+                    let ext = canon_src
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .map(str::to_owned);
+                    let fname = canon_src
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "file".to_owned());
+                    let summary = std::str::from_utf8(&data)
+                        .ok()
+                        .and_then(|s| {
+                            let collapsed: String = s
+                                .lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty())
+                                .take(3)
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            (!collapsed.is_empty()).then(|| truncate_chars(&collapsed, 180))
+                        })
+                        .unwrap_or_else(|| format!("{fname} ({len} bytes)"));
+                    (data, ext, summary)
+                } else {
+                    let text_body = content.unwrap_or_default();
+                    if text_body.len() > MAX_BOARD_CONTENT_BYTES {
+                        return Err(format!(
+                            "Board item content exceeds {} MiB limit",
+                            MAX_BOARD_CONTENT_BYTES / (1024 * 1024)
+                        ));
+                    }
+                    let collapsed: String = text_body
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .take(3)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    (
+                        text_body.as_bytes().to_vec(),
+                        None,
+                        truncate_chars(&collapsed, 180),
+                    )
+                };
+
+            let filename = sanitize_board_filename(
+                &item_id,
+                &title,
+                &kind,
+                source_ext.as_deref(),
+            );
+            let target_file = shared_root.join(&filename);
+            if target_file.parent() != Some(shared_root.as_path()) {
+                return Err("Invalid board filename".into());
+            }
+            {
+                use std::io::Write;
+                let mut tmp = tempfile::NamedTempFile::new_in(&shared_root)
+                    .map_err(|e| format!("Could not stage board file: {e}"))?;
+                tmp.write_all(&bytes)
+                    .map_err(|e| format!("Could not write board file: {e}"))?;
+                tmp.as_file()
+                    .sync_all()
+                    .map_err(|e| format!("Could not sync board file: {e}"))?;
+                tmp.persist(&target_file)
+                    .map_err(|e| format!("Could not persist board file: {e}"))?;
+            }
+            let size_bytes = bytes.len() as u64;
+            let created_at = now();
+            let item = json!({
+                "id": item_id,
+                "kind": kind,
+                "title": title,
+                "summary": explicit_summary.unwrap_or(auto_summary),
+                "path": format!("shared/{filename}"),
+                "authorAgentId": caller_id,
+                "provider": caller["provider"],
+                "model": caller["model"],
+                "sizeBytes": size_bytes,
+                "createdAt": created_at,
+            });
+            let home_for_prune = host.home.clone();
+            let updated_board = {
+                let board = host
+                    .state
+                    .boards
+                    .get_mut(&board_id)
+                    .ok_or("Board missing after init")?;
+                if !board["items"].is_array() {
+                    board["items"] = json!([]);
+                }
+                let arr = board["items"].as_array_mut().unwrap();
+                arr.push(item.clone());
+                if arr.len() > MAX_BOARD_ITEMS {
+                    let excess = arr.len() - MAX_BOARD_ITEMS;
+                    let pruned: Vec<Value> = arr.drain(0..excess).collect();
+                    for old in pruned {
+                        if let Some(old_rel) = old["path"].as_str()
+                            && let Ok(rel_clean) = validate_rel_path(old_rel)
+                        {
+                            let old_path = board_dir(&home_for_prune, &board_id).join(rel_clean);
+                            if let Ok(canon) = fs::canonicalize(&old_path)
+                                && canon.starts_with(&shared_root)
+                            {
+                                let _ = fs::remove_file(canon);
+                            }
+                        }
+                    }
+                }
+                board["updatedAt"] = created_at;
+                board.clone()
+            };
+            host.persist().map_err(|e| e.to_string())?;
+            host.publish(
+                "board_update",
+                json!({"kind": "upsert", "board": updated_board}),
+            );
+            Ok(reply(json!({
+                "boardId": board_id,
+                "item": item,
+                "absolutePath": target_file.display().to_string(),
+                "board": updated_board,
+            })))
+        })(),
+
         _ => return None,
     })
 }
 
-/// Compact tool schema for `aries mcp-orch`, strictly < 1KB so ACP hosts that
-/// drop large tool schemas (e.g. Antigravity) always accept it cleanly.
+/// Compact tool schema for `aries mcp-orch`, strictly < 800 bytes so ACP hosts
+/// that drop large tool schemas (e.g. Antigravity) always accept it cleanly.
 pub(crate) fn mcp_tool_schema() -> Value {
     json!({
         "name": "aries_orch",
-        "description": "Cross-provider collaboration (prefer native subagents for same-provider work). Actions: targets, delegate, status, send, read, cancel.",
+        "description": "Cross-provider collab (prefer native subagents for same-provider). board op: list|read|publish.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["targets", "delegate", "status", "send", "read", "cancel"]},
+                "action": {"type": "string", "enum": ["targets", "delegate", "status", "send", "read", "diff", "artifacts", "cancel", "board"]},
                 "to": {"type": "string"},
                 "prompt": {"type": "string"},
                 "workerId": {"type": "string"},
                 "role": {"type": "string", "enum": ["worker", "reviewer"]},
-                "isolation": {"type": "string", "enum": ["readonly", "worktree", "shared"]},
+                "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
                 "group": {"type": "string"},
                 "label": {"type": "string"},
                 "full": {"type": "boolean"},
-                "timeoutSecs": {"type": "integer"}
+                "timeoutSecs": {"type": "integer"},
+                "op": {"type": "string"},
+                "itemId": {"type": "string"},
+                "title": {"type": "string"},
+                "kind": {"type": "string"},
+                "path": {"type": "string"}
             },
             "required": ["action"]
         }
@@ -3181,10 +4859,63 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "workerId": args["workerId"],
                         "full": args["full"],
                     })),
+                    "diff" => Ok(json!({
+                        "type": "agent.worker.diff.request",
+                        "token": token,
+                        "workerId": args["workerId"],
+                    })),
+                    "artifacts" => Ok(json!({
+                        "type": "agent.worker.artifacts.request",
+                        "token": token,
+                        "workerId": args["workerId"],
+                        "path": args["path"],
+                    })),
                     "cancel" => Ok(json!({
                         "type": "agent.worker.cancel.request",
                         "token": token,
                         "workerId": args["workerId"],
+                    })),
+                    "board" => {
+                        let op = args["op"].as_str().unwrap_or("list");
+                        match op {
+                            "list" => Ok(json!({
+                                "type": "agent.board.list.request",
+                                "token": token,
+                            })),
+                            "read" => Ok(json!({
+                                "type": "agent.board.read.request",
+                                "token": token,
+                                "itemId": args["itemId"],
+                            })),
+                            "publish" => Ok(json!({
+                                "type": "agent.board.publish.request",
+                                "token": token,
+                                "title": args["title"],
+                                "kind": args["kind"],
+                                "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
+                                "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
+                                "sourcePath": if args["sourcePath"].is_string() { args["sourcePath"].clone() } else { args["path"].clone() },
+                            })),
+                            other => Err(format!("Unsupported board op: {other}")),
+                        }
+                    }
+                    "board_list" => Ok(json!({
+                        "type": "agent.board.list.request",
+                        "token": token,
+                    })),
+                    "board_read" => Ok(json!({
+                        "type": "agent.board.read.request",
+                        "token": token,
+                        "itemId": args["itemId"],
+                    })),
+                    "board_publish" => Ok(json!({
+                        "type": "agent.board.publish.request",
+                        "token": token,
+                        "title": args["title"],
+                        "kind": args["kind"],
+                        "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
+                        "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
+                        "sourcePath": if args["sourcePath"].is_string() { args["sourcePath"].clone() } else { args["path"].clone() },
                     })),
                     _ => Err(format!("Unsupported action: {action}")),
                 };
@@ -3246,7 +4977,17 @@ mod tests {
             .collect();
         assert_eq!(
             actions,
-            vec!["targets", "delegate", "status", "send", "read", "cancel"]
+            vec![
+                "targets",
+                "delegate",
+                "status",
+                "send",
+                "read",
+                "diff",
+                "artifacts",
+                "cancel",
+                "board"
+            ]
         );
         let desc = schema["description"].as_str().unwrap().to_ascii_lowercase();
         assert!(desc.contains("native"), "schema should mention native subagent boundary: {desc}");
@@ -3259,9 +5000,13 @@ mod tests {
         assert_eq!(normalize_isolation(Some("worktree"), "reviewer", true), "shared-readonly");
         assert_eq!(normalize_isolation(None, "side", true), "shared-readonly");
         assert_eq!(normalize_isolation(None, "worker", true), "worktree");
-        assert_eq!(normalize_isolation(None, "worker", false), "shared-rw");
+        assert_eq!(normalize_isolation(None, "worker", false), "isolated-dir");
+        assert_eq!(normalize_isolation(Some("isolated"), "worker", true), "worktree");
+        assert_eq!(normalize_isolation(Some("isolated"), "worker", false), "isolated-dir");
+        assert_eq!(normalize_isolation(Some("isolated-dir"), "worker", true), "isolated-dir");
         assert_eq!(normalize_isolation(Some("readonly"), "worker", true), "shared-readonly");
         assert_eq!(normalize_isolation(Some("shared"), "worker", true), "shared-rw");
+        assert_eq!(normalize_isolation(Some("shared"), "worker", false), "shared-rw");
     }
 
     #[test]
@@ -3735,5 +5480,57 @@ mod tests {
         let joined = tl.last_turn_reply().unwrap();
         assert!(joined.contains("Finding 1: race condition in foo.rs"));
         assert!(joined.contains("Summary: please fix Finding 1."));
+    }
+
+    #[test]
+    fn copy_isolated_dir_artifacts_noclobber_prevents_concurrent_overwrite() {
+        use std::sync::{Arc, Barrier};
+        for iter in 0..20 {
+            let tmp = tempfile::tempdir().unwrap();
+            let run_a = tmp.path().join("run_a");
+            let run_b = tmp.path().join("run_b");
+            let target = tmp.path().join("workspace");
+            fs::create_dir_all(&run_a).unwrap();
+            fs::create_dir_all(&run_b).unwrap();
+            fs::create_dir_all(&target).unwrap();
+            let content_a = format!("winner-a-iter-{iter}\n");
+            let content_b = format!("winner-b-iter-{iter}\n");
+            fs::write(run_a.join("report.md"), &content_a).unwrap();
+            fs::write(run_b.join("report.md"), &content_b).unwrap();
+
+            let barrier = Arc::new(Barrier::new(2));
+            let ba = Arc::clone(&barrier);
+            let ta = target.clone();
+            let h1 = std::thread::spawn(move || {
+                ba.wait();
+                copy_isolated_dir_artifacts(&run_a, &ta, None, false)
+            });
+            let bb = Arc::clone(&barrier);
+            let tb = target.clone();
+            let h2 = std::thread::spawn(move || {
+                bb.wait();
+                copy_isolated_dir_artifacts(&run_b, &tb, None, false)
+            });
+            let r1 = h1.join().unwrap();
+            let r2 = h2.join().unwrap();
+
+            // Exactly one writer must win and the other must fail with a conflict error
+            // without silently clobbering the winner's file.
+            assert_ne!(
+                r1.is_ok(),
+                r2.is_ok(),
+                "iter {iter}: expected one Ok and one Err, got r1={r1:?} r2={r2:?}"
+            );
+            let final_text = fs::read_to_string(target.join("report.md")).unwrap();
+            if r1.is_ok() {
+                assert_eq!(final_text, content_a);
+                let err = r2.unwrap_err();
+                assert!(err.contains("already exist"), "unexpected err: {err}");
+            } else {
+                assert_eq!(final_text, content_b);
+                let err = r1.unwrap_err();
+                assert!(err.contains("already exist"), "unexpected err: {err}");
+            }
+        }
     }
 }

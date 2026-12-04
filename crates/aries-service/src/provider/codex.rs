@@ -1743,7 +1743,7 @@ fn codex_failure(error: &Value, message: &str) -> Outcome {
 /// Builds the shared `thread/start` / `thread/resume` / `thread/fork` parameter
 /// object from `Start`, translating `AccessPolicy` into Codex's kernel-enforced
 /// sandbox & approval policy (`ReadOnly` -> `sandbox=read-only` + `approvalPolicy=never`;
-/// autonomous `IsolatedWorktree` -> `sandbox=workspace-write` + `approvalPolicy=never`).
+/// autonomous `IsolatedDir` -> `sandbox=workspace-write` + `approvalPolicy=never`).
 fn thread_base_params(start: &Start) -> Value {
     let mut params = json!({"cwd": start.cwd, "model": start.model});
     if let Some(extra) = &start.append_system_prompt {
@@ -1755,7 +1755,7 @@ fn thread_base_params(start: &Start) -> Value {
             params["sandbox"] = json!("read-only");
             return params;
         }
-        super::AccessPolicy::IsolatedWorktree {
+        super::AccessPolicy::IsolatedDir {
             autonomous: true, ..
         } => {
             params["approvalPolicy"] = json!("never");
@@ -1795,10 +1795,23 @@ fn thread_base_params(start: &Start) -> Value {
     params
 }
 
+/// Returns true when `dir` is a host-managed board shared directory
+/// (`<aries_home>/boards/<boardId>/shared`), which must remain read-only on
+/// disk (agents write via `aries_orch` / `aries board publish`).
+fn is_board_shared_dir(start: &Start, dir: &str) -> bool {
+    let Some(home) = start.orchestration.aries_home.as_deref() else {
+        return false;
+    };
+    let boards_root = home.join("boards");
+    let p = Path::new(dir.trim());
+    p.file_name().and_then(|n| n.to_str()) == Some("shared") && p.starts_with(&boards_root)
+}
+
 /// Optional per-turn `sandboxPolicy` override passed in `turn/start` when an
-/// isolated worktree or extra writable directories require `writableRoots`
+/// isolated run directory or extra writable directories require `writableRoots`
 /// (e.g. a worktree's `.git/worktrees/<id>` metadata dir so `git status/add/commit`
-/// stays inside the kernel sandbox without prompting).
+/// stays inside the kernel sandbox without prompting, while `workspace_dir` and
+/// `board_shared_dir` stay readable but NEVER writable).
 fn turn_sandbox_policy(start: &Start) -> Option<Value> {
     if start.mode == "full-access" || matches!(start.access_policy, super::AccessPolicy::ReadOnly) {
         return None;
@@ -1813,27 +1826,32 @@ fn turn_sandbox_policy(start: &Start) -> Option<Value> {
             roots.push(trimmed.to_owned());
         }
     };
-    if let super::AccessPolicy::IsolatedWorktree {
-        worktree_dir,
+    if let super::AccessPolicy::IsolatedDir {
+        run_dir,
         git_dir,
         autonomous: true,
+        ..
     } = &start.access_policy
     {
-        push_abs(worktree_dir);
+        // Strictly grant write access ONLY to `run_dir` (and optional `git_dir`).
+        // `workspace_dir` and `board_shared_dir` remain read-only under Codex's
+        // workspaceWrite sandbox.
+        push_abs(run_dir);
         if let Some(gd) = git_dir.as_deref() {
             push_abs(gd);
-        }
-        for extra in &start.additional_directories {
-            push_abs(extra);
         }
         return (!roots.is_empty())
             .then(|| json!({"type": "workspaceWrite", "writableRoots": roots}));
     }
-    if !start.additional_directories.is_empty()
-        && !matches!(start.mode.as_str(), "read-only" | "plan")
-    {
+    let writable_extra: Vec<&str> = start
+        .additional_directories
+        .iter()
+        .map(String::as_str)
+        .filter(|dir| !is_board_shared_dir(start, dir))
+        .collect();
+    if !writable_extra.is_empty() && !matches!(start.mode.as_str(), "read-only" | "plan") {
         push_abs(&start.cwd);
-        for extra in &start.additional_directories {
+        for extra in writable_extra {
             push_abs(extra);
         }
         return (!roots.is_empty())
@@ -2019,11 +2037,15 @@ mod tests {
         assert_eq!(ro_params["developerInstructions"], "Stay concise.");
         assert!(turn_sandbox_policy(&start).is_none());
 
-        // Autonomous isolated worktree runs kernel workspace-write sandbox with zero prompts
-        // and includes the worktree's `.git/worktrees/<id>` metadata dir in writableRoots.
+        // Autonomous isolated worktree runs kernel workspace-write sandbox with zero prompts,
+        // granting write access ONLY to `run_dir` + optional `git_dir` (never `workspace_dir`
+        // or `board_shared_dir`).
         start.mode = "auto".into();
-        start.access_policy = super::super::AccessPolicy::IsolatedWorktree {
-            worktree_dir: "/wt/1".into(),
+        start.additional_directories = vec!["/repo".into(), "/boards/root/shared".into()];
+        start.access_policy = super::super::AccessPolicy::IsolatedDir {
+            run_dir: "/wt/1".into(),
+            workspace_dir: "/repo".into(),
+            board_shared_dir: Some("/boards/root/shared".into()),
             git_dir: Some("/repo/.git/worktrees/1".into()),
             autonomous: true,
         };
@@ -2037,8 +2059,23 @@ mod tests {
             json!(["/wt/1", "/repo/.git/worktrees/1"])
         );
 
+        // Non-git IsolatedDir grants write access strictly to `run_dir` only.
+        start.access_policy = super::super::AccessPolicy::IsolatedDir {
+            run_dir: "/boards/root/runs/w1".into(),
+            workspace_dir: "/notes".into(),
+            board_shared_dir: Some("/boards/root/shared".into()),
+            git_dir: None,
+            autonomous: true,
+        };
+        let nongit_sandbox = turn_sandbox_policy(&start).expect("non-git sandbox policy");
+        assert_eq!(
+            nongit_sandbox["writableRoots"],
+            json!(["/boards/root/runs/w1"])
+        );
+
         // Ordinary interactive user selecting "read-only" mode still asks on request.
         start.mode = "read-only".into();
+        start.additional_directories.clear();
         start.access_policy = super::super::AccessPolicy::Standard;
         let interactive_params = thread_base_params(&start);
         assert_eq!(interactive_params["sandbox"], "read-only");

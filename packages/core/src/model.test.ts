@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentOf,
+  boardOf,
   bubbledPendingOf,
   isSupervisedWorker,
   permissionOf,
@@ -179,5 +180,82 @@ describe('agentOf', () => {
       { provider: 'codex', model: 'gpt-5.4' },
       { provider: 'gemini', model: 'gemini-2.5-pro' },
     ])
+  })
+
+  it('parses isolated-dir lineage fields, fromDirty, artifacts, and CollabBoard records', () => {
+    const worker = agentOf({
+      id: 'w-iso',
+      parentAgentId: 'root-1',
+      provider: 'codex',
+      cwd: '/home/boards/root-1/runs/w-iso',
+      lineage: {
+        parentAgentId: 'root-1',
+        rootAgentId: 'root-1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'isolated-dir',
+        runDir: '/home/boards/root-1/runs/w-iso',
+        workspaceDir: '/docs/research',
+        fromDirty: true,
+        artifacts: [{ relativePath: 'report.md', sizeBytes: 512, modifiedAt: '2026-12-04T00:00:00Z' }],
+      },
+    })!
+    expect(worker.lineage?.isolation).toBe('isolated-dir')
+    expect(worker.lineage?.runDir).toBe('/home/boards/root-1/runs/w-iso')
+    expect(worker.lineage?.workspaceDir).toBe('/docs/research')
+    expect(worker.lineage?.fromDirty).toBe(true)
+    expect(worker.lineage?.artifacts).toEqual([
+      { relativePath: 'report.md', sizeBytes: 512, modifiedAt: '2026-12-04T00:00:00Z' },
+    ])
+
+    const board = boardOf({
+      id: 'root-1',
+      workspaceDir: '/docs/research',
+      createdAt: '2026-12-04T00:00:00Z',
+      items: [
+        {
+          id: 'item-1',
+          kind: 'verdict',
+          title: 'Architecture Review',
+          summary: 'Looks solid overall',
+          path: 'shared/item-1-architecture-review.md',
+          authorAgentId: 'w-iso',
+          provider: 'codex',
+          model: 'gpt-6-astra',
+          sizeBytes: 1280,
+          createdAt: '2026-12-04T00:01:00Z',
+        },
+      ],
+    })
+    expect(board).toMatchObject({
+      id: 'root-1',
+      workspaceDir: '/docs/research',
+      items: [
+        {
+          id: 'item-1',
+          kind: 'verdict',
+          title: 'Architecture Review',
+          sizeBytes: 1280,
+        },
+      ],
+    })
+  })
+
+  it('parses lineage.appliedPaths for partial worker applies', () => {
+    const a = agentOf({
+      id: 'w-partial',
+      provider: 'codex',
+      cwd: '/tmp/wt',
+      status: 'idle',
+      lineage: {
+        parentAgentId: 'root-1',
+        rootAgentId: 'root-1',
+        role: 'worker',
+        isolation: 'worktree',
+        appliedPaths: ['src/a.ts', 42, 'src/b.ts'],
+      },
+    })
+    expect(a?.lineage?.appliedPaths).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(a?.lineage?.appliedAt).toBeUndefined()
   })
 })

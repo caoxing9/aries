@@ -7,6 +7,8 @@ import {
   type Agent,
   agentOf,
   agentsOf,
+  boardOf,
+  type CollabBoard,
   isRunning,
   isSupervisedWorker,
   type Project,
@@ -77,6 +79,7 @@ interface State {
   projects: Record<string, Project>
   workspaces: Record<string, Workspace>
   agents: Record<string, Agent>
+  boards: Record<string, CollabBoard>
   providers: Provider[]
   timelines: Record<string, Timeline>
   view: View
@@ -99,6 +102,7 @@ export const useApp = create<State>(() => ({
   projects: {},
   workspaces: {},
   agents: {},
+  boards: {},
   providers: [],
   timelines: {},
   view: { kind: 'home' },
@@ -183,11 +187,35 @@ export function upsertAgent(agent: Agent): void {
 function removeAgent(id: string): void {
   set((s) => {
     const { [id]: _gone, ...agents } = s.agents
-    if (!s.timelines[id]) return { agents }
+    const nextBoards = s.boards[id] ? Object.fromEntries(Object.entries(s.boards).filter(([k]) => k !== id)) : s.boards
+    if (!s.timelines[id]) return { agents, boards: nextBoards }
     const { [id]: _goneTl, ...timelines } = s.timelines
-    return { agents, timelines }
+    return { agents, boards: nextBoards, timelines }
   })
   syncTimelineSubscription()
+}
+
+export function upsertBoard(board: CollabBoard): void {
+  set((s) => ({ boards: { ...s.boards, [board.id]: board } }))
+}
+
+function removeBoard(boardId: string): void {
+  set((s) => {
+    if (!s.boards[boardId]) return s
+    const { [boardId]: _gone, ...boards } = s.boards
+    return { boards }
+  })
+}
+
+export function loadBoards(): void {
+  client
+    .request('agent.board.list.request', {})
+    .then((p) => {
+      const list = Array.isArray(p.boards) ? p.boards : []
+      const parsed = list.map(boardOf).filter((b): b is CollabBoard => !!b)
+      set({ boards: byId(parsed) })
+    })
+    .catch(() => {})
 }
 
 function patchTimeline(agentId: string, patch: (t: Timeline) => Partial<Timeline>): void {
@@ -285,6 +313,7 @@ async function sync(): Promise<void> {
         'agent_permission_resolved',
         'agent_attention_required',
         'providers_snapshot_update',
+        'board_update',
       ],
     })
     .catch(() => {})
@@ -314,6 +343,7 @@ async function sync(): Promise<void> {
     // What came is shown: Home opens what was open last, or the new conversation.
     .finally(() => client.state.status === 'open' && set({ loaded: true }))
   loadLabels()
+  loadBoards()
 }
 
 /** The workspace labels' colours. A service from before them says so, quietly. */
@@ -386,6 +416,15 @@ function onEvent(type: string, payload: Json): void {
         if (agent) upsertAgent(agent)
       } else if (payload.kind === 'remove' && agentId) {
         removeAgent(agentId)
+      }
+      return
+    }
+    case 'board_update': {
+      if (payload.kind === 'upsert') {
+        const board = boardOf(payload.board)
+        if (board) upsertBoard(board)
+      } else if (payload.kind === 'remove' && typeof payload.boardId === 'string') {
+        removeBoard(payload.boardId)
       }
       return
     }

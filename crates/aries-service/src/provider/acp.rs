@@ -602,9 +602,50 @@ impl Acp {
             let supports_fork = started
                 .pointer("/agentCapabilities/sessionCapabilities/fork")
                 .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+            let supports_additional_dirs = started
+                .pointer("/agentCapabilities/sessionCapabilities/additionalDirectories")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+            let mut extra_dirs: Vec<String> = Vec::new();
+            if supports_additional_dirs {
+                let mut push_dir = |dir: &str| {
+                    let trimmed = dir.trim();
+                    if !trimmed.is_empty()
+                        && trimmed != cwd.trim()
+                        && !extra_dirs.iter().any(|existing| existing == trimmed)
+                    {
+                        extra_dirs.push(trimmed.to_owned());
+                    }
+                };
+                for dir in &self.start.additional_directories {
+                    push_dir(dir);
+                }
+                if let super::AccessPolicy::IsolatedDir {
+                    run_dir,
+                    workspace_dir,
+                    board_shared_dir,
+                    git_dir,
+                    ..
+                } = &self.start.access_policy
+                {
+                    if git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir {
+                        push_dir(workspace_dir);
+                    }
+                    if let Some(shared) = board_shared_dir.as_deref() {
+                        push_dir(shared);
+                    }
+                }
+            }
+            let with_dirs = |mut params: Value| -> Value {
+                if !extra_dirs.is_empty() {
+                    params["additionalDirectories"] = json!(extra_dirs);
+                }
+                params
+            };
             let fallback_context = self.start.fork_fallback_context.clone();
-            let gemini_prefix = if self.start.access_policy == super::AccessPolicy::ReadOnly
-                || fallback_context.is_some()
+            let gemini_prefix = if matches!(
+                self.start.access_policy,
+                super::AccessPolicy::ReadOnly | super::AccessPolicy::IsolatedDir { .. }
+            ) || fallback_context.is_some()
             {
                 super::join_instructions(
                     self.start.append_system_prompt.as_deref(),
@@ -621,7 +662,7 @@ impl Acp {
                         let loaded = self
                             .call(
                                 "session/load",
-                                json!({"sessionId":session,"cwd":cwd,"mcpServers":mcp_servers}),
+                                with_dirs(json!({"sessionId":session,"cwd":cwd,"mcpServers":mcp_servers})),
                             )
                             .await?;
                         // A session Gemini no longer has: a new one, told what
@@ -642,16 +683,22 @@ impl Acp {
                                             "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
                                         )
                                     });
-                                let resume_prefix =
-                                    if self.start.access_policy == super::AccessPolicy::ReadOnly {
-                                        super::join_instructions(
-                                            self.start.append_system_prompt.as_deref(),
-                                            earlier.as_deref(),
-                                        )
-                                    } else {
-                                        earlier
-                                    };
-                                self.call("session/new", json!({"cwd":cwd,"mcpServers":mcp_servers}))
+                                let resume_prefix = if matches!(
+                                    self.start.access_policy,
+                                    super::AccessPolicy::ReadOnly
+                                        | super::AccessPolicy::IsolatedDir { .. }
+                                ) {
+                                    super::join_instructions(
+                                        self.start.append_system_prompt.as_deref(),
+                                        earlier.as_deref(),
+                                    )
+                                } else {
+                                    earlier
+                                };
+                                self.call(
+                                    "session/new",
+                                    with_dirs(json!({"cwd":cwd,"mcpServers":mcp_servers})),
+                                )
                                     .await?
                                     .map(|result| {
                                         (
@@ -673,7 +720,7 @@ impl Acp {
                             match self
                                 .call(
                                     "session/fork",
-                                    json!({"sessionId":parent,"cwd":cwd,"mcpServers":mcp_servers}),
+                                    with_dirs(json!({"sessionId":parent,"cwd":cwd,"mcpServers":mcp_servers})),
                                 )
                                 .await?
                             {
@@ -688,7 +735,10 @@ impl Acp {
                                         "gemini: session/fork from {parent} failed ({said}); falling back to portable context"
                                     );
                                     let mode = fallback_context.is_some().then_some("brief");
-                                    self.call("session/new", json!({"cwd":cwd,"mcpServers":mcp_servers}))
+                                    self.call(
+                                        "session/new",
+                                        with_dirs(json!({"cwd":cwd,"mcpServers":mcp_servers})),
+                                    )
                                         .await?
                                         .map(|result| {
                                             (
@@ -706,7 +756,10 @@ impl Acp {
                             }
                         } else {
                             let mode = fallback_context.is_some().then_some("brief");
-                            self.call("session/new", json!({"cwd":cwd,"mcpServers":mcp_servers}))
+                            self.call(
+                                "session/new",
+                                with_dirs(json!({"cwd":cwd,"mcpServers":mcp_servers})),
+                            )
                                 .await?
                                 .map(|result| {
                                     (

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent, Provider } from '@aries/core/model'
 import { defaultHandoffMode, defaultWorktreeMode, globalAttentionSummary, modeRank } from './store'
+import { resolveWorkerDiffApplyPaths } from './WorkerDiffDialog'
 
 const makeAgent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -48,6 +49,21 @@ describe('globalAttentionSummary', () => {
         diffStat: { additions: 14, deletions: 2, files: ['src/foo.ts'] },
       },
     })
+    const readyIsoWorker = makeAgent({
+      id: 'w-iso-done',
+      parentId: 'p1',
+      provider: 'claude',
+      status: 'idle',
+      updatedAt: '2026-12-03T00:30:00Z',
+      lineage: {
+        parentAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'isolated-dir',
+        runDir: '/boards/p1/runs/w-iso-done',
+        artifacts: [{ relativePath: 'notes.md', sizeBytes: 120, modifiedAt: '2026-12-03T00:30:00Z' }],
+      },
+    })
     const appliedWorker = makeAgent({
       id: 'w-applied',
       parentId: 'p1',
@@ -77,6 +93,7 @@ describe('globalAttentionSummary', () => {
       p1: parent,
       'w-ask': waitingWorker,
       'w-done': readyWorker,
+      'w-iso-done': readyIsoWorker,
       'w-applied': appliedWorker,
       'top-done': finishedTop,
       arch: archived,
@@ -86,7 +103,7 @@ describe('globalAttentionSummary', () => {
     expect(summary.decisions[0].agent.id).toBe('w-ask')
     expect(summary.decisions[0].parent?.id).toBe('p1')
     expect(summary.problems.map((a) => a.id)).toEqual(['p1'])
-    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-done'])
+    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-iso-done', 'w-done'])
     expect(summary.doneConversations.map((a) => a.id)).toEqual(['top-done'])
   })
 })
@@ -141,5 +158,12 @@ describe('cross-provider permission inheritance helpers', () => {
     const claudePlan = makeAgent({ provider: 'claude', modeId: 'plan' })
     expect(defaultHandoffMode(claudePlan, providers[1], 'in_place', providers)).toBe('read-only')
     expect(defaultHandoffMode(claudePlan, providers[1], 'new_conversation', providers)).toBe('auto')
+  })
+
+  it('always passes explicit selected paths in WorkerDiffDialog even when all displayed files are checked', () => {
+    const displayed = [{ path: 'a.ts' }, { path: 'b.ts' }, { path: 'c.ts' }]
+    expect(resolveWorkerDiffApplyPaths(displayed, new Set(['a.ts', 'b.ts', 'c.ts']))).toEqual(['a.ts', 'b.ts', 'c.ts'])
+    expect(resolveWorkerDiffApplyPaths(displayed, new Set(['b.ts']))).toEqual(['b.ts'])
+    expect(resolveWorkerDiffApplyPaths(displayed, new Set())).toEqual([])
   })
 })

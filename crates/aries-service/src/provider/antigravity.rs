@@ -4098,12 +4098,37 @@ impl Antigravity {
             args.push("--agent".to_owned());
             args.push(agent_name.to_owned());
         }
-        for dir in &self.start.additional_directories {
+        let mut extra_dirs_all: Vec<String> = Vec::new();
+        let mut push_extra_dir = |dir: &str| {
             let trimmed = dir.trim();
-            if !trimmed.is_empty() {
-                args.push("--add-dir".to_owned());
-                args.push(trimmed.to_owned());
+            if !trimmed.is_empty()
+                && trimmed != self.start.cwd.trim()
+                && !extra_dirs_all.iter().any(|existing| existing == trimmed)
+            {
+                extra_dirs_all.push(trimmed.to_owned());
             }
+        };
+        for dir in &self.start.additional_directories {
+            push_extra_dir(dir);
+        }
+        if let super::AccessPolicy::IsolatedDir {
+            run_dir,
+            workspace_dir,
+            board_shared_dir,
+            git_dir,
+            ..
+        } = &self.start.access_policy
+        {
+            if git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir {
+                push_extra_dir(workspace_dir);
+            }
+            if let Some(shared) = board_shared_dir.as_deref() {
+                push_extra_dir(shared);
+            }
+        }
+        for dir in &extra_dirs_all {
+            args.push("--add-dir".to_owned());
+            args.push(dir.clone());
         }
         let clean = sanitized_settings(&settings, method);
         self.process = Some(Process::spawn_without(
@@ -4159,8 +4184,10 @@ impl Antigravity {
             };
             let fallback_prefix = if supports_append_prompt {
                 None
-            } else if self.start.access_policy == super::AccessPolicy::ReadOnly
-                || fallback_context.is_some()
+            } else if matches!(
+                self.start.access_policy,
+                super::AccessPolicy::ReadOnly | super::AccessPolicy::IsolatedDir { .. }
+            ) || fallback_context.is_some()
             {
                 super::join_instructions(
                     self.start.append_system_prompt.as_deref(),
@@ -4170,7 +4197,7 @@ impl Antigravity {
                 None
             };
             let extra_dirs = if supports_additional_dirs {
-                self.start.additional_directories.clone()
+                extra_dirs_all.clone()
             } else {
                 Vec::new()
             };
@@ -4229,7 +4256,11 @@ impl Antigravity {
                                 });
                             let resume_prefix = if supports_append_prompt {
                                 earlier
-                            } else if self.start.access_policy == super::AccessPolicy::ReadOnly {
+                            } else if matches!(
+                                self.start.access_policy,
+                                super::AccessPolicy::ReadOnly
+                                    | super::AccessPolicy::IsolatedDir { .. }
+                            ) {
                                 super::join_instructions(
                                     self.start.append_system_prompt.as_deref(),
                                     earlier.as_deref(),

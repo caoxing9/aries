@@ -373,7 +373,7 @@ impl Start {
     /// changes a live worker's permission mode.
     pub(crate) fn sync_mode(&mut self, mode: &str) {
         self.mode = mode.to_owned();
-        if let AccessPolicy::IsolatedWorktree {
+        if let AccessPolicy::IsolatedDir {
             ref mut autonomous, ..
         } = self.access_policy
         {

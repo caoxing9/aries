@@ -3,15 +3,22 @@
 // (`embedded`) on normal screens, with a full-pane fallback on narrow screens.
 
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronDown,
+  Copy,
+  FileDiff,
+  FileText,
+  FolderOutput,
   GitBranch,
+  Loader2,
   MessageSquareReply,
   Shield,
   ShieldCheck,
   Square,
   Trash2,
+  X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -23,9 +30,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, tf, useZh } from '@/i18n'
-import { isRunning, type Opt } from '@aries/core/model'
+import { type Agent, isRunning, type Opt, type WorkerArtifact } from '@aries/core/model'
 import { cn } from '@/lib/utils'
-import { loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
+import { client, loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
 import { StatusDot } from '../StatusDot'
 import { TimelineActionsContext } from '../conversation/MessageActions'
@@ -36,6 +43,7 @@ import {
   cleanupWorker,
   closeWorkerView,
   lastAssistantReply,
+  openWorkerDiffDialog,
   sendToWorker,
   sendWorkerFeedbackToParent,
 } from './store'
@@ -96,6 +104,214 @@ function WorkerModePicker({ workerId, modeId, modes }: { workerId: string; modeI
   )
 }
 
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function WorkerArtifactsStrip({
+  worker,
+  artifacts,
+  running,
+}: {
+  worker: Agent
+  artifacts: WorkerArtifact[]
+  running: boolean
+}) {
+  const [expanded, setExpanded] = useState(true)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(artifacts.map((a) => a.relativePath)))
+  const [previewPath, setPreviewPath] = useState<string | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewContent, setPreviewContent] = useState('')
+  const [previewTruncated, setPreviewTruncated] = useState(false)
+  const [previewBinary, setPreviewBinary] = useState(false)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const [copying, setCopying] = useState(false)
+  const [conflictError, setConflictError] = useState<string | null>(null)
+
+  const artifactKey = artifacts.map((a) => a.relativePath).join('\0')
+  const appliedPathKey = (worker.lineage?.appliedPaths ?? []).join('\0')
+  const appliedPathSet = useMemo(() => new Set(appliedPathKey ? appliedPathKey.split('\0') : []), [appliedPathKey])
+  useEffect(() => {
+    const all = artifactKey ? artifactKey.split('\0') : []
+    const already = new Set(appliedPathKey ? appliedPathKey.split('\0') : [])
+    const unapplied = all.filter((p) => !already.has(p))
+    setSelected(new Set(unapplied.length > 0 ? unapplied : all))
+  }, [artifactKey, appliedPathKey])
+
+  const openPreview = (relPath: string) => {
+    if (previewPath === relPath) {
+      setPreviewPath(null)
+      return
+    }
+    setPreviewPath(relPath)
+    setPreviewLoading(true)
+    setPreviewError(null)
+    client
+      .request('agent.worker.artifacts.request', { workerId: worker.id, path: relPath }, 30_000)
+      .then((payload) => {
+        const file = payload.file as { content?: string; truncated?: boolean; isBinary?: boolean } | undefined
+        setPreviewContent(typeof file?.content === 'string' ? file.content : '')
+        setPreviewTruncated(file?.truncated === true)
+        setPreviewBinary(file?.isBinary === true)
+      })
+      .catch((err) => setPreviewError((err as Error).message))
+      .finally(() => setPreviewLoading(false))
+  }
+
+  const toggle = (path: string) => {
+    setConflictError(null)
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }
+
+  const copyFiles = async (overwrite = false) => {
+    if (copying || selected.size === 0 || running) return
+    setCopying(true)
+    setConflictError(null)
+    const paths = Array.from(selected)
+    const res = await applyWorkerChanges(worker, false, paths, overwrite)
+    setCopying(false)
+    if (!res.ok && res.error) {
+      setConflictError(res.error)
+    }
+  }
+
+  return (
+    <div className="shrink-0 border-t bg-muted/25 px-3 py-2" data-testid="worker-artifacts-strip">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12px] font-medium text-foreground"
+        >
+          <ChevronDown
+            className={cn('size-3.5 text-muted-foreground transition-transform', !expanded && '-rotate-90')}
+          />
+          <FolderOutput className="size-3.5 text-primary" />
+          <span>{tf(artifacts.length === 1 ? 'Produced {} file' : 'Produced {} files', artifacts.length)}</span>
+        </button>
+        {!running && (
+          <Button
+            size="sm"
+            className="h-6 px-2 text-[11px]"
+            disabled={copying || selected.size === 0}
+            onClick={() => void copyFiles(false)}
+          >
+            {copying ? <Loader2 className="size-3 animate-spin" /> : <Copy className="size-3" />}
+            {selected.size === artifacts.length
+              ? t('Copy to workspace')
+              : tf(selected.size === 1 ? 'Copy {} file' : 'Copy {} files', selected.size)}
+          </Button>
+        )}
+      </div>
+
+      {conflictError && (
+        <div className="mt-1.5 flex items-center gap-2 rounded-md border border-(--dot-warning)/40 bg-(--warn)/10 px-2 py-1 text-[11.5px] text-foreground">
+          <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
+          <span className="min-w-0 flex-1 truncate" title={conflictError}>
+            {conflictError}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-5 shrink-0 px-2 text-[10.5px]"
+            disabled={copying}
+            onClick={() => void copyFiles(true)}
+          >
+            {t('Overwrite')}
+          </Button>
+        </div>
+      )}
+
+      {expanded && (
+        <div className="mt-1.5 flex flex-col gap-1">
+          <div className="scroll-thin max-h-32 overflow-y-auto rounded-lg border bg-background/80 p-1">
+            {artifacts.map((art) => {
+              const active = previewPath === art.relativePath
+              const isApplied = appliedPathSet.has(art.relativePath)
+              return (
+                <div
+                  key={art.relativePath}
+                  className={cn(
+                    'flex items-center gap-1.5 rounded px-1.5 py-1 text-[11.5px] transition-colors hover:bg-accent/60',
+                    active && 'bg-accent',
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selected.has(art.relativePath)}
+                    onChange={() => toggle(art.relativePath)}
+                    aria-label={art.relativePath}
+                    className="size-3 shrink-0 accent-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => openPreview(art.relativePath)}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  >
+                    <FileText className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate font-mono text-foreground">{art.relativePath}</span>
+                    {isApplied && (
+                      <span className="shrink-0 rounded bg-(--ok)/12 px-1 py-0 text-[9.5px] font-medium text-(--ok)">
+                        {t('Applied')}
+                      </span>
+                    )}
+                    <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                      {formatSize(art.sizeBytes)}
+                    </span>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+
+          {previewPath && (
+            <div className="rounded-lg border bg-background">
+              <div className="flex items-center justify-between border-b px-2.5 py-1 text-[11px] text-muted-foreground">
+                <span className="truncate font-mono">{previewPath}</span>
+                <button
+                  type="button"
+                  aria-label={t('Close')}
+                  onClick={() => setPreviewPath(null)}
+                  className="rounded p-0.5 hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+              <div className="scroll-thin max-h-44 overflow-y-auto p-2.5">
+                {previewLoading ? (
+                  <span className="text-[11.5px] text-muted-foreground">{t('Loading…')}</span>
+                ) : previewError ? (
+                  <span className="text-[11.5px] text-(--danger)">{previewError}</span>
+                ) : previewBinary ? (
+                  <span className="text-[11.5px] text-muted-foreground">
+                    {t('Binary file cannot be previewed inline')}
+                  </span>
+                ) : (
+                  <>
+                    <pre className="selectable font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                      {previewContent || t('Empty file')}
+                    </pre>
+                    {previewTruncated && (
+                      <p className="mt-1.5 text-[10.5px] text-muted-foreground">{t('Preview truncated')}</p>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function WorkerView({
   parentId,
   workerId,
@@ -150,8 +366,11 @@ export function WorkerView({
   const workerModes = worker.modes.length ? worker.modes : (providerObj?.modes ?? [])
   const isReadOnly = lineage?.isolation === 'shared-readonly'
   const isWorktree = lineage?.isolation === 'worktree'
+  const isIsolatedDir = lineage?.isolation === 'isolated-dir'
   const diff = lineage?.diffStat
+  const artifacts = lineage?.artifacts ?? []
   const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0 || diff.files.length > 0)
+  const canPreviewDiff = isWorktree && !lineage?.worktreeRemoved && hasDiff
   const canApply = isWorktree && !running && !lineage?.worktreeRemoved && !lineage?.appliedAt && hasDiff
   const canSendBack =
     !running && (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
@@ -216,17 +435,35 @@ export function WorkerView({
           </span>
         )}
         {isWorktree && (
-          <span className="flex items-center gap-0.5 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+          <span
+            className="flex items-center gap-0.5 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+            title={lineage?.fromDirty ? t('Dirty snapshot baseline') : undefined}
+          >
             <GitBranch className="size-3" />
             WT
           </span>
         )}
+        {isIsolatedDir && (
+          <span className="flex items-center gap-0.5 rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+            <FolderOutput className="size-3" />
+            {t('Isolated')}
+          </span>
+        )}
         {!isReadOnly && <WorkerModePicker workerId={worker.id} modeId={worker.modeId} modes={workerModes} />}
         {hasDiff && diff && (
-          <span className="flex items-center gap-1 font-mono text-[10.5px]">
+          <button
+            type="button"
+            disabled={!canPreviewDiff}
+            onClick={() => canPreviewDiff && openWorkerDiffDialog(worker)}
+            title={t('Preview diff')}
+            className={cn(
+              'flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[10.5px]',
+              canPreviewDiff && 'hover:bg-accent',
+            )}
+          >
             <span className="text-success">+{diff.additions}</span>
             <span className="text-destructive">−{diff.deletions}</span>
-          </span>
+          </button>
         )}
 
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -255,6 +492,18 @@ export function WorkerView({
             >
               <MessageSquareReply className="size-3" />
               {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
+            </Button>
+          )}
+          {canPreviewDiff && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 text-[11.5px]"
+              onClick={() => openWorkerDiffDialog(worker)}
+              data-testid="worker-preview-diff-btn"
+            >
+              <FileDiff className="size-3" />
+              {t('Diff')}
             </Button>
           )}
           {canApply && (
@@ -304,6 +553,11 @@ export function WorkerView({
           <Timeline agentId={worker.id} timeline={timeline} running={running} />
         </div>
       </TimelineActionsContext.Provider>
+
+      {/* Non-git isolated-dir produced artifacts preview & copy bar */}
+      {isIsolatedDir && artifacts.length > 0 && (
+        <WorkerArtifactsStrip worker={worker} artifacts={artifacts} running={running} />
+      )}
 
       {/* Bottom permissions + quick follow-up input */}
       <div className={cn('mx-auto w-full', embedded ? 'px-3 pb-3' : 'max-w-[var(--content-width,868px)] px-6 pb-4')}>

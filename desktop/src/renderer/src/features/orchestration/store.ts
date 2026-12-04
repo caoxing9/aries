@@ -7,6 +7,7 @@ import { t, tf } from '@/i18n'
 import {
   type Agent,
   agentOf,
+  type BoardItem,
   isSupervisedWorker,
   type Provider,
   providerAvailable,
@@ -54,12 +55,23 @@ export interface DelegateDialogState {
   prompt: string
 }
 
+export interface WorkerDiffDialogState {
+  worker: Agent
+}
+
+export interface BoardPreviewState {
+  boardId: string
+  item: BoardItem
+}
+
 interface OrchestrationState {
   handoff: HandoffDraft | null
   openWorker: { parentId: string; workerId: string } | null
   reviewDialog: ReviewDialogState | null
   sideChatDialog: SideChatDialogState | null
   delegateDialog: DelegateDialogState | null
+  workerDiffDialog: WorkerDiffDialogState | null
+  boardPreview: BoardPreviewState | null
 }
 
 export const useOrchestration = create<OrchestrationState>(() => ({
@@ -68,6 +80,8 @@ export const useOrchestration = create<OrchestrationState>(() => ({
   reviewDialog: null,
   sideChatDialog: null,
   delegateDialog: null,
+  workerDiffDialog: null,
+  boardPreview: null,
 }))
 
 const set = useOrchestration.setState
@@ -318,6 +332,22 @@ export function closeDelegateDialog(): void {
   set({ delegateDialog: null })
 }
 
+export function openWorkerDiffDialog(worker: Agent): void {
+  set({ workerDiffDialog: { worker } })
+}
+
+export function closeWorkerDiffDialog(): void {
+  set({ workerDiffDialog: null })
+}
+
+export function openBoardItemPreview(boardId: string, item: BoardItem): void {
+  set({ boardPreview: { boardId, item } })
+}
+
+export function closeBoardItemPreview(): void {
+  set({ boardPreview: null })
+}
+
 /** Spawns a supervised parallel worker (isolated worktree or read-only) docked beside the main thread. */
 export async function spawnDelegatedWorker(
   parent: Agent,
@@ -340,7 +370,7 @@ export async function spawnDelegatedWorker(
         parentAgentId: parent.id,
         to: opts.model ? `${opts.provider}:${opts.model}` : opts.provider,
         role: 'worker',
-        isolation: opts.isolation === 'readonly' ? 'shared-readonly' : 'worktree',
+        isolation: opts.isolation === 'readonly' ? 'shared-readonly' : 'isolated',
         ...(opts.isolation === 'worktree' && opts.modeId ? { modeId: opts.modeId } : {}),
         notifyParent: true,
         label: opts.label?.trim() || trimmed.slice(0, 42),
@@ -454,23 +484,42 @@ export async function spawnSideChat(
   }
 }
 
-/** Applies a worktree worker's changes cleanly back into its parent's workspace directory. */
-export async function applyWorkerChanges(worker: Agent, removeWorktree = false): Promise<boolean> {
-  if (applyingWorkers.has(worker.id)) return false
+/** Applies a worktree worker's diff or copies an isolated-dir worker's files into its parent's workspace. */
+export async function applyWorkerChanges(
+  worker: Agent,
+  removeWorktree = false,
+  paths?: string[],
+  overwrite = false,
+): Promise<{ ok: boolean; error?: string }> {
+  if (applyingWorkers.has(worker.id)) return { ok: false }
   applyingWorkers.add(worker.id)
   try {
-    const payload = await client.request('agent.worker.apply.request', { workerId: worker.id, removeWorktree }, 90_000)
-    const diff = payload.diffStat as { additions?: number; deletions?: number } | undefined
-    const add = diff?.additions ?? 0
-    const del = diff?.deletions ?? 0
+    const payload = await client.request(
+      'agent.worker.apply.request',
+      {
+        workerId: worker.id,
+        removeWorktree,
+        ...(paths && paths.length > 0 ? { paths } : {}),
+        ...(overwrite ? { overwrite: true } : {}),
+      },
+      90_000,
+    )
     const parent = worker.parentId ? useApp.getState().agents[worker.parentId] : undefined
     const cwd = parent?.cwd ?? worker.cwd
     if (cwd) reloadChanges(cwd)
-    notify(tf('Applied changes (+{} −{})', add, del))
-    return true
+    if (payload.isolation === 'isolated-dir' || Array.isArray(payload.copiedFiles)) {
+      const count = Array.isArray(payload.copiedFiles) ? payload.copiedFiles.length : 0
+      notify(tf(count === 1 ? 'Copied {} file to workspace' : 'Copied {} files to workspace', count))
+    } else {
+      const diff = payload.diffStat as { additions?: number; deletions?: number } | undefined
+      const add = diff?.additions ?? 0
+      const del = diff?.deletions ?? 0
+      notify(tf('Applied changes (+{} −{})', add, del))
+    }
+    return { ok: true }
   } catch (error) {
     failed(t('Could not apply worker changes'))(error)
-    return false
+    return { ok: false, error: (error as Error).message }
   } finally {
     applyingWorkers.delete(worker.id)
   }
@@ -560,7 +609,12 @@ export function globalAttentionSummary(agents: Record<string, Agent>): {
         !a.lineage.appliedAt &&
         !a.lineage.worktreeRemoved &&
         ((a.lineage.diffStat?.files.length ?? 0) > 0 || (a.lineage.diffStat?.additions ?? 0) > 0)
-      if (hasUnappliedWorktree || (a.lineage?.role === 'reviewer' && a.requiresAttention)) {
+      const hasUnappliedArtifacts =
+        a.lineage?.isolation === 'isolated-dir' &&
+        !a.lineage.appliedAt &&
+        !a.lineage.worktreeRemoved &&
+        (a.lineage.artifacts?.length ?? 0) > 0
+      if (hasUnappliedWorktree || hasUnappliedArtifacts || (a.lineage?.role === 'reviewer' && a.requiresAttention)) {
         readyWorkers.push(a)
       }
     } else if (!isSupervised && a.requiresAttention && a.status === 'idle' && a.pending.length === 0) {

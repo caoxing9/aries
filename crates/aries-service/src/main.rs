@@ -340,7 +340,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             "subscribe_terminals_request" | "create_terminal_request" | "kill_terminal_request" | "terminal_input" => terminal::dispatch(&shared,request),
                             "provider_diagnostic_request" | "provider.install.request" | "refresh_providers_snapshot_request" | "fetch_recent_provider_sessions_request" | "workspace.recovery.restore.request" | "import.projects.request" | "import_agent_request" | "refresh_agent_request"
                             | "provider.login.start.request" | "provider.login.wait.request" | "provider.login.cancel.request"
-                            | "provider.login.callback.request" | "provider.logout.request" => {
+                            | "provider.login.callback.request" | "provider.logout.request" | "delete_agents_request" => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
                                 tokio::task::spawn_local(async move {
                                     let reply = match host::slow(&shared, &request).await {
@@ -356,6 +356,8 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             | "agent.handoff.request"
                             | "agent.worker.spawn.request"
                             | "agent.worker.read.request"
+                            | "agent.worker.diff.request"
+                            | "agent.worker.artifacts.request"
                             | "agent.worker.apply.request"
                             | "agent.worker.cleanup.request" => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
@@ -393,7 +395,21 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                             kind if git::handles(kind) => {
                                 let cwd = request["cwd"].as_str().unwrap_or_default().to_owned();
-                                if shared.borrow().state.workspaces.values().any(|workspace|workspace["workspaceDirectory"] == cwd.as_str()) {
+                                let known = {
+                                    let host = shared.borrow();
+                                    host.state
+                                        .workspaces
+                                        .values()
+                                        .any(|workspace| workspace["workspaceDirectory"] == cwd.as_str())
+                                        || host.state.agents.values().any(|agent| {
+                                            agent["archivedAt"].is_null()
+                                                && agent
+                                                    .pointer("/lineage/worktreeDir")
+                                                    .and_then(Value::as_str)
+                                                    == Some(cwd.as_str())
+                                        })
+                                };
+                                if known {
                                     let (kind, mut request, done) = (kind.to_owned(), request.clone(), done.clone());
                                     // A worktree's base is on record here, not in the request.
                                     if kind == "checkout_merge_request" && request["baseRef"].is_null() {
@@ -941,7 +957,7 @@ fn read_cli_prompt(
     Err("Prompt is required (pass inline words, --prompt-file FILE, or pipe via stdin)".into())
 }
 
-/// `aries delegate --to TARGET [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group ID] [--label NAME] [--prompt-file FILE] [PROMPT...]`
+/// `aries delegate --to TARGET [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--group ID] [--label NAME] [--prompt-file FILE] [PROMPT...]`
 async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut to: Option<String> = None;
     let mut role: Option<String> = None;
@@ -949,6 +965,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut group: Option<String> = None;
     let mut label: Option<String> = None;
     let mut timeout_secs: Option<u64> = None;
+    let mut from_dirty: Option<bool> = None;
     let mut prompt_file: Option<String> = None;
     let mut parent: Option<String> = None;
     let mut as_json = false;
@@ -959,7 +976,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group ID] [--label NAME] [--timeout SECS] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                    "Usage: aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--group ID] [--label NAME] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
                      Use `aries delegate --list [--json]` to list ready providers, models, capabilities, and cached quota.\n\
                      Reads prompt from stdin when piped."
                 );
@@ -984,6 +1001,8 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
                         .map_err(|_| "--timeout must be a non-negative integer (seconds)")?,
                 );
             }
+            "--from-dirty" => from_dirty = Some(true),
+            "--no-from-dirty" => from_dirty = Some(false),
             "--prompt-file" => {
                 prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
             }
@@ -1060,6 +1079,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "wakeGroupId": group,
             "label": label,
             "timeoutSecs": timeout_secs,
+            "fromDirty": from_dirty,
             "prompt": prompt,
             "notifyParent": true,
         }),
@@ -1080,20 +1100,21 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-/// `aries worker list|status|send|read|cancel ...`
+/// `aries worker list|status|send|read|diff|artifacts|cancel ...`
 async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut as_json = false;
     let mut full = false;
     let mut prompt_file: Option<String> = None;
     let mut parent: Option<String> = None;
     let mut tail: Option<u64> = None;
+    let mut path_arg: Option<String> = None;
     let mut words: Vec<&str> = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--full]\n  aries worker cancel WORKER_ID"
+                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--full]\n  aries worker diff WORKER_ID [--json]\n  aries worker artifacts WORKER_ID [--path REL_PATH] [--json]\n  aries worker cancel WORKER_ID"
                 );
                 return Ok(());
             }
@@ -1106,6 +1127,7 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
                 prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
             }
             "--parent" => parent = Some(rest.next().ok_or("--parent needs a value")?.clone()),
+            "--path" => path_arg = Some(rest.next().ok_or("--path needs a value")?.clone()),
             "--tail" => {
                 tail = Some(
                     rest.next()
@@ -1204,6 +1226,90 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["diff", worker_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.diff.request",
+                    "token": token,
+                    "workerId": worker_id,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                let files = answer["files"].as_array();
+                let count = files.map_or(0, Vec::len);
+                let add = answer.pointer("/diffStat/additions").and_then(Value::as_u64).unwrap_or(0);
+                let del = answer.pointer("/diffStat/deletions").and_then(Value::as_u64).unwrap_or(0);
+                println!("Worker {worker_id} diff ({count} files, +{add} -{del}):");
+                for f in files.into_iter().flatten() {
+                    println!(
+                        "  {} (+{} -{})",
+                        f["path"].as_str().unwrap_or_default(),
+                        f["additions"].as_u64().unwrap_or(0),
+                        f["deletions"].as_u64().unwrap_or(0),
+                    );
+                    for h in f["hunks"].as_array().into_iter().flatten() {
+                        println!(
+                            "    @@ -{},{} +{},{} @@",
+                            h["oldStart"].as_u64().unwrap_or(0),
+                            h["oldCount"].as_u64().unwrap_or(0),
+                            h["newStart"].as_u64().unwrap_or(0),
+                            h["newCount"].as_u64().unwrap_or(0),
+                        );
+                        for line in h["lines"].as_array().into_iter().flatten() {
+                            let prefix = match line["type"].as_str() {
+                                Some("add") => '+',
+                                Some("remove") => '-',
+                                _ => ' ',
+                            };
+                            println!("    {prefix}{}", line["content"].as_str().unwrap_or_default());
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        ["artifacts", worker_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.artifacts.request",
+                    "token": token,
+                    "workerId": worker_id,
+                    "path": path_arg,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else if let Some(file) = answer.get("file").filter(|f| f.is_object()) {
+                if file["isBinary"] == true {
+                    println!(
+                        "{} (binary, {} bytes)",
+                        file["relativePath"].as_str().unwrap_or_default(),
+                        file["sizeBytes"].as_u64().unwrap_or(0),
+                    );
+                } else {
+                    print!("{}", file["content"].as_str().unwrap_or_default());
+                    if file["truncated"] == true {
+                        println!("\n…(truncated)");
+                    }
+                }
+            } else {
+                for a in answer["artifacts"].as_array().into_iter().flatten() {
+                    println!(
+                        "{}\t{} bytes\t{}",
+                        a["relativePath"].as_str().unwrap_or_default(),
+                        a["sizeBytes"].as_u64().unwrap_or(0),
+                        a["modifiedAt"].as_str().unwrap_or_default(),
+                    );
+                }
+            }
+            Ok(())
+        }
         ["cancel", worker_id] => {
             let answer = request(
                 home,
@@ -1221,7 +1327,137 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
-        _ => Err("Usage: aries worker status|send|read|cancel ...".into()),
+        _ => Err("Usage: aries worker status|send|read|diff|artifacts|cancel ...".into()),
+    }
+}
+
+/// `aries board list|read|publish ...`
+async fn cli_board(home: &Path, args: &[String]) -> Result<(), Error> {
+    let mut as_json = false;
+    let mut agent_id: Option<String> = None;
+    let mut board_id: Option<String> = None;
+    let mut title: Option<String> = None;
+    let mut kind: Option<String> = None;
+    let mut summary: Option<String> = None;
+    let mut source_file: Option<String> = None;
+    let mut max_bytes: Option<u64> = None;
+    let mut words: Vec<&str> = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "Usage:\n  aries board list [--agent AGENT_ID | --board BOARD_ID] [--json]\n  aries board read ITEM_ID [--max-bytes N] [--json]\n  aries board publish --title TITLE [--kind note|file|diff|verdict] [--summary TEXT] [--file PATH] [--json] [CONTENT...]"
+                );
+                return Ok(());
+            }
+            "--home" => {
+                rest.next();
+            }
+            "--json" => as_json = true,
+            "--agent" => agent_id = Some(rest.next().ok_or("--agent needs a value")?.clone()),
+            "--board" => board_id = Some(rest.next().ok_or("--board needs a value")?.clone()),
+            "--title" => title = Some(rest.next().ok_or("--title needs a value")?.clone()),
+            "--kind" => kind = Some(rest.next().ok_or("--kind needs a value")?.clone()),
+            "--summary" => summary = Some(rest.next().ok_or("--summary needs a value")?.clone()),
+            "--file" | "--source" => {
+                source_file = Some(rest.next().ok_or("--file needs a path")?.clone())
+            }
+            "--max-bytes" => {
+                max_bytes = Some(
+                    rest.next()
+                        .ok_or("--max-bytes needs a number")?
+                        .parse::<u64>()
+                        .map_err(|_| "--max-bytes must be a positive integer")?,
+                );
+            }
+            _ => words.push(arg.as_str()),
+        }
+    }
+    let token = environment::var("ARIES_AGENT_TOKEN").ok();
+    match words.as_slice() {
+        ["list"] | [] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.board.list.request",
+                    "token": token,
+                    "agentId": agent_id,
+                    "boardId": board_id,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                for it in answer["items"].as_array().into_iter().flatten() {
+                    println!(
+                        "{}\t[{}]\t{}\t{}",
+                        it["id"].as_str().unwrap_or_default(),
+                        it["kind"].as_str().unwrap_or("note"),
+                        it["title"].as_str().unwrap_or_default(),
+                        it["summary"].as_str().unwrap_or_default(),
+                    );
+                }
+            }
+            Ok(())
+        }
+        ["read", item_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.board.read.request",
+                    "token": token,
+                    "agentId": agent_id,
+                    "boardId": board_id,
+                    "itemId": item_id,
+                    "maxBytes": max_bytes,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                print!("{}", answer["content"].as_str().unwrap_or_default());
+                if answer["truncated"] == true {
+                    println!("\n…(truncated)");
+                }
+            }
+            Ok(())
+        }
+        ["publish", rest_words @ ..] => {
+            let title = title.ok_or("--title is required for `aries board publish`")?;
+            let content = if source_file.is_none() {
+                Some(read_cli_prompt(None, rest_words)?)
+            } else {
+                None
+            };
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.board.publish.request",
+                    "token": token,
+                    "agentId": agent_id,
+                    "title": title,
+                    "kind": kind,
+                    "summary": summary,
+                    "content": content,
+                    "sourcePath": source_file,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!(
+                    "Published board item {} -> {}",
+                    answer.pointer("/item/id").and_then(Value::as_str).unwrap_or_default(),
+                    answer["absolutePath"].as_str().unwrap_or_default(),
+                );
+            }
+            Ok(())
+        }
+        _ => Err("Usage: aries board list|read|publish ...".into()),
     }
 }
 
@@ -1376,6 +1612,9 @@ async fn run() -> Result<(), Error> {
     }
     if args.first().is_some_and(|action| action == "worker") {
         return cli_worker(&home, &args[1..]).await;
+    }
+    if args.first().is_some_and(|action| action == "board") {
+        return cli_board(&home, &args[1..]).await;
     }
     if args.first().is_some_and(|action| action == "mcp-orch") {
         return orchestration::run_mcp_stdio(&home).await;

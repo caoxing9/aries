@@ -134,10 +134,10 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
           >
             <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
               <GitBranch className="size-3.5 text-primary" />
-              {t('Isolated worktree')}
+              {t('Isolated workspace')}
             </span>
             <span className="text-[11px] text-muted-foreground">
-              {t('Edits on a separate branch; apply back when ready')}
+              {t('Isolated worktree (git) or output folder; apply back when ready')}
             </span>
           </button>
           <button

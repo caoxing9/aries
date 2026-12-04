@@ -734,7 +734,8 @@ impl Claude {
             Command::Mode(mode) => {
                 self.start.sync_mode(&mode);
                 (self.emit)(Event::Mode(mode.clone()));
-                self.control(json!({"subtype":"set_permission_mode","mode":mode}))
+                let cli_mode = effective_cli_mode(&self.start).to_owned();
+                self.control(json!({"subtype":"set_permission_mode","mode":cli_mode}))
                     .await
             }
             Command::Model(model) => {
@@ -794,19 +795,26 @@ impl Claude {
         if reported == self.start.mode {
             return None;
         }
-        // If an autonomous worktree worker requested `auto` (classifier mode) and
+        // When `IsolatedDir` runs with read-only `--add-dir` mounts (`workspace_dir`
+        // or `board_shared_dir`), Claude CLI is started in `default` permission mode
+        // so every Edit/Write routes through `can_use_tool` -> `policy::evaluate_asked`.
+        // Keep `self.start.mode` intact when Claude reports that `default` mode back.
+        if reported == "default" && claude_isolated_ro_guarded(&self.start) {
+            return None;
+        }
+        // If an autonomous isolated worker requested `auto` (classifier mode) and
         // this Claude account doesn't offer it (falling back to `default`), upgrade
         // to `acceptEdits` instead of collapsing all the way to Always Ask.
         if reported == "default"
             && self.start.mode == "auto"
             && matches!(
                 self.start.access_policy,
-                super::AccessPolicy::IsolatedWorktree { autonomous: true, .. }
+                super::AccessPolicy::IsolatedDir { autonomous: true, .. }
             )
         {
             self.start.sync_mode("acceptEdits");
             (self.emit)(Event::Mode("acceptEdits".to_owned()));
-            return Some("acceptEdits".to_owned());
+            return Some(effective_cli_mode(&self.start).to_owned());
         }
         if self.start.access_policy == super::AccessPolicy::ReadOnly && reported != "plan" {
             return Some("plan".to_owned());
@@ -1479,6 +1487,28 @@ const READ_ONLY_DISALLOWED_TOOLS: &[&str] = &[
     "WebSearch",
 ];
 
+fn claude_isolated_ro_guarded(start: &Start) -> bool {
+    matches!(
+        &start.access_policy,
+        super::AccessPolicy::IsolatedDir {
+            run_dir,
+            workspace_dir,
+            board_shared_dir,
+            git_dir,
+            autonomous: true,
+        } if (git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir)
+            || board_shared_dir.is_some()
+    ) && matches!(start.mode.as_str(), "acceptEdits" | "auto")
+}
+
+fn effective_cli_mode(start: &Start) -> &str {
+    if claude_isolated_ro_guarded(start) {
+        "default"
+    } else {
+        start.mode.as_str()
+    }
+}
+
 fn build_cli_args(start: &Start) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
@@ -1498,7 +1528,7 @@ fn build_cli_args(start: &Start) -> Vec<String> {
     ]
     .map(str::to_owned)
     .into();
-    args.push(start.mode.clone());
+    args.push(effective_cli_mode(start).to_owned());
     for (flag, value) in [("--model", &start.model), ("--effort", &start.thinking)] {
         if let Some(value) = value {
             args.extend([flag.to_owned(), value.clone()]);
@@ -1528,11 +1558,36 @@ fn build_cli_args(start: &Start) -> Vec<String> {
     for folder in &start.plugins {
         args.extend(["--plugin-dir".to_owned(), folder.clone()]);
     }
-    for dir in &start.additional_directories {
+    let mut add_dirs: Vec<String> = Vec::new();
+    let mut push_dir = |dir: &str| {
         let trimmed = dir.trim();
-        if !trimmed.is_empty() {
-            args.extend(["--add-dir".to_owned(), trimmed.to_owned()]);
+        if !trimmed.is_empty()
+            && trimmed != start.cwd.trim()
+            && !add_dirs.iter().any(|existing| existing == trimmed)
+        {
+            add_dirs.push(trimmed.to_owned());
         }
+    };
+    for dir in &start.additional_directories {
+        push_dir(dir);
+    }
+    if let super::AccessPolicy::IsolatedDir {
+        run_dir,
+        workspace_dir,
+        board_shared_dir,
+        git_dir,
+        ..
+    } = &start.access_policy
+    {
+        if git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir {
+            push_dir(workspace_dir);
+        }
+        if let Some(shared) = board_shared_dir.as_deref() {
+            push_dir(shared);
+        }
+    }
+    for dir in add_dirs {
+        args.extend(["--add-dir".to_owned(), dir]);
     }
     let mut disallowed: Vec<String> = start.settings["disallowedTools"]
         .as_array()
@@ -1623,6 +1678,23 @@ mod tests {
             .expect("append-system-prompt");
         assert!(fallback_args[sys_idx + 1].contains("worker hint"));
         assert!(fallback_args[sys_idx + 1].contains("portable brief"));
+
+        // Non-git IsolatedDir attaches workspace_dir & board_shared_dir via --add-dir
+        // while keeping CLI permission-mode at `default` so can_use_tool enforces run_dir writes.
+        let mut iso = test_start();
+        iso.cwd = "/home/boards/root/runs/w1".into();
+        iso.mode = "acceptEdits".into();
+        iso.access_policy = super::super::AccessPolicy::IsolatedDir {
+            run_dir: "/home/boards/root/runs/w1".into(),
+            workspace_dir: "/docs/notes".into(),
+            board_shared_dir: Some("/home/boards/root/shared".into()),
+            git_dir: None,
+            autonomous: true,
+        };
+        let iso_args = build_cli_args(&iso);
+        assert!(iso_args.windows(2).any(|w| w == ["--permission-mode", "default"]));
+        assert!(iso_args.windows(2).any(|w| w == ["--add-dir", "/docs/notes"]));
+        assert!(iso_args.windows(2).any(|w| w == ["--add-dir", "/home/boards/root/shared"]));
     }
 
     #[test]
@@ -1733,5 +1805,60 @@ mod tests {
         let long = "é".repeat(diff::KEPT);
         let cut = clip(&long);
         assert!(cut.len() <= diff::KEPT + 3 && cut.ends_with('…'));
+    }
+
+    #[test]
+    fn live_mode_switch_keeps_isolated_ro_guarded_claude_in_default_cli_mode() {
+        let mut isolated = Start {
+            family: "claude",
+            cwd: "/tmp/boards/root/runs/w1".into(),
+            settings: json!({}),
+            session: None,
+            model: None,
+            thinking: None,
+            mode: "default".into(),
+            cost: 0.0,
+            env: Vec::new(),
+            plugins: Vec::new(),
+            record: None,
+            append_system_prompt: None,
+            additional_directories: vec!["/tmp/workspace".into(), "/tmp/boards/root/shared".into()],
+            features: Value::Null,
+            fork_from: None,
+            fork_fallback_context: None,
+            access_policy: crate::provider::AccessPolicy::IsolatedDir {
+                run_dir: "/tmp/boards/root/runs/w1".into(),
+                workspace_dir: "/tmp/workspace".into(),
+                board_shared_dir: Some("/tmp/boards/root/shared".into()),
+                git_dir: None,
+                autonomous: false,
+            },
+            orchestration: crate::provider::OrchestrationContext::default(),
+        };
+        assert_eq!(effective_cli_mode(&isolated), "default");
+
+        // Simulating live `Command::Mode("acceptEdits")` must keep CLI mode in `default`
+        // so edits route through `can_use_tool` instead of writing into `--add-dir`.
+        isolated.sync_mode("acceptEdits");
+        assert_eq!(isolated.mode, "acceptEdits");
+        assert!(matches!(
+            isolated.access_policy,
+            crate::provider::AccessPolicy::IsolatedDir { autonomous: true, .. }
+        ));
+        assert_eq!(effective_cli_mode(&isolated), "default");
+
+        // Live switch to `auto` also stays guarded in `default`.
+        isolated.sync_mode("auto");
+        assert_eq!(effective_cli_mode(&isolated), "default");
+
+        // Live switch to `plan` passes `plan` through cleanly.
+        isolated.sync_mode("plan");
+        assert_eq!(effective_cli_mode(&isolated), "plan");
+
+        // Non-isolated Standard sessions still forward `acceptEdits` directly.
+        let mut standard = isolated;
+        standard.access_policy = crate::provider::AccessPolicy::Standard;
+        standard.sync_mode("acceptEdits");
+        assert_eq!(effective_cli_mode(&standard), "acceptEdits");
     }
 }
