@@ -2,13 +2,10 @@
 // JavaScript), with each icon's colours copied from `@aries/core/mark`: they
 // stay the same as the app's, and every icon has them.
 
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { APP_ICONS, DEFAULT_APP_ICON } from '@aries/core/appIcons'
 import { MARK_LOOKS } from '@aries/core/mark'
-
-const swift = readFileSync(join(__dirname, '../../targets/live-activity/AriesLiveActivity.swift'), 'utf8')
+import swift from '../../targets/live-activity/AriesLiveActivity.swift?raw'
 
 /** The widget's `looks`: each icon's light and dark lines, as `#rrggbb`. */
 function widgetLooks(): Record<string, { light: string[]; dark: string[] }> {

@@ -5,7 +5,7 @@
 
 import { create } from 'zustand'
 import { getAppIconName, setAlternateAppIcon, supportsAlternateIcons } from 'expo-alternate-app-icons'
-import { type AppIconId, appIconOfNative, nativeIconName } from '@aries/core/appIcons'
+import { type AppIconId, appIconOfNative, DEFAULT_APP_ICON, nativeIconName } from '@aries/core/appIcons'
 
 export { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
 
@@ -25,7 +25,7 @@ export function currentAppIcon(): AppIconId {
   try {
     return appIconOfNative(getAppIconName())
   } catch {
-    return 'ember'
+    return DEFAULT_APP_ICON
   }
 }
 

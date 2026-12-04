@@ -95,7 +95,7 @@ struct MagicCircle: View {
     "ivory": ([0x5a3a2c, 0x3a2620, 0x1c1310], [0xfffdf8, 0xf4efe6, 0xd9cdbb]),
   ]
   /// `DEFAULT_APP_ICON`: an older computer's says none.
-  private static let fallback = "ember"
+  private static let fallback = "synthwave"
 
   /// `weightAt` of `@aries/core/mark`: 2.4× at 16pt, as drawn large from 96.
   private static func weight(_ px: CGFloat) -> CGFloat {

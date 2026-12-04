@@ -11,7 +11,7 @@ import pkg from './package.json'
 // The ids are `@aries/core/appIcons`' (which Expo's config loader cannot
 // import from here), each named in PascalCase as `nativeIconName` gives.
 const ALTERNATE_ICONS: Record<string, string> = {
-  synthwave: '#090C1F',
+  ember: '#0D0A0A',
   slime: '#0A1F17',
   jelly: '#170A24',
   inky: '#0D0A0A',
@@ -86,7 +86,7 @@ const config: ExpoConfig = {
     package: 'dev.sophon.app',
     versionCode: Number(process.env.BUILD_NUMBER ?? 1),
     // The magic circle alone over the dark it is drawn on (the launcher masks the shape).
-    adaptiveIcon: { backgroundColor: '#0D0A0A', foregroundImage: './assets/adaptive-icon.png' },
+    adaptiveIcon: { backgroundColor: '#090C1F', foregroundImage: './assets/adaptive-icon.png' },
   },
   plugins: [
     'expo-router',

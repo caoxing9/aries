@@ -4,8 +4,8 @@
 // rings turning, the runes between them and the dashed ring the other way,
 // the star cast in its one stroke, held, let go, again; for the slime icons
 // the circle as goo, wobbling, dripping; for Inky the pet, hopping. In the
-// icon's colours, the app's own icon's neon too (its deeper stops on a light
-// ground); on a dark ground each icon's neon. Its lines thicker the smaller it is. Still when
+// icon's colours: its neon's deeper stops on a light ground, its neon on a
+// dark one. Its lines thicker the smaller it is. Still when
 // the system asks for less motion. Paths and timings: @aries/core/mark.
 
 import { useEffect, useId } from 'react'

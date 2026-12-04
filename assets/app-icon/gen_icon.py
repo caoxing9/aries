@@ -1,11 +1,11 @@
-"""Aries's icon: a magic circle of stars, drawn in warm neon on near-black.
+"""Aries's icon: a magic circle of stars, drawn in neon on the night.
 
 Two rings, between them a ring of runes that are code (`</> { } λ ⌘ 0 1`),
 inside them an eight-pointed star of one stroke ({8/3}: every third point,
 eight times), an octagon and a small ring at its heart, the centre left
 empty (the pole star's place, which the rings turn round).
 
-    gen_icon.py KIND out.svg [THEME]   THEME: ember (the default) or another
+    gen_icon.py KIND out.svg [THEME]   THEME: synthwave (the default) or another
                                        of THEMES; `gen_icon.py - - list` names them
 
     gen_icon.py macos   out.svg   the macOS icon: the squircle, its shadow
@@ -24,7 +24,7 @@ import sys
 # The icon's colours: each theme the same circle in another light. `bg` is
 # the backdrop's radial gradient (centre, middle, edge), `neon` the lines'
 # diagonal gradient, `rune` the code ring's ink, `glow` the haze behind it.
-# Ember is the app's own; the others are the alternate icons people pick in
+# Synthwave is the app's own; the others are the alternate icons people pick in
 # Settings (mobile: expo-alternate-app-icons; desktop: the Dock's icon).
 THEMES = {
     "ember": dict(bg=("#1d1514", "#0d0a0a", "#050404"), neon=("#ffe6d3", "#f6a073", "#e06a40"), rune="#ffd2b4", glow="#e2683f"),
@@ -206,7 +206,7 @@ def scaled(art, k):
 
 
 kind, out = sys.argv[1], sys.argv[2]
-name = sys.argv[3] if len(sys.argv) > 3 else "ember"
+name = sys.argv[3] if len(sys.argv) > 3 else "synthwave"
 if name == "list":
     print(" ".join(THEMES))
     sys.exit()
