@@ -20,6 +20,7 @@ import { EventEmitter } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { WebSocketServer } from 'ws'
 import { advertise, stopAdvertising } from './bonjour'
+import { isAppIconId } from '@aries/core/appIcons'
 import { b64, type Frame, generateKey, type Receiver, respond, type Sender, unb64 } from '@aries/bridge/channel'
 import { discoverIn, relayTarget } from './config'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
@@ -437,6 +438,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       token: s('token'),
       env: s('env') === 'development' ? 'development' : 'production',
       lang: s('lang'),
+      icon: isAppIconId(v.icon) ? v.icon : '',
       hide: v.hide === true,
       pairing,
       space,

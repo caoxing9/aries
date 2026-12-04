@@ -108,6 +108,9 @@ fn the_live_activity_shows_what_waits_first_then_what_runs() {
     assert_eq!(state["rows"][2]["detail"], "");
     let hidden = activity_state(&s, &Wants { hide: true, ..wants("en") });
     assert!(!hidden.to_string().contains("对话 q") && !hidden.to_string().contains("npm test"));
+    // Drawn in the colours of the phone's icon; an older app's says none.
+    assert_eq!(activity_state(&s, &Wants { icon: "slime".into(), ..wants("en") })["icon"], "slime");
+    assert_eq!(state["icon"], "");
 }
 
 #[test]
@@ -213,7 +216,7 @@ fn an_action_counts_only_from_a_paired_device_and_while_fresh() {
 fn the_record_keeps_who_wants_notifications_and_the_gateway_s_first_key() {
     let mut r = Record { id: "mac1".into(), ..Default::default() };
     let activity = ActivityTokens { start: "aa11".into(), live: "bb22".into() };
-    let w = Wants { token: "ab".into(), env: "development".into(), lang: "zh".into(), hide: true, pairing: "tok".into(), space: Some("/s/lin".into()), events: Events { finished: false, ..Events::default() }, activity };
+    let w = Wants { token: "ab".into(), env: "development".into(), lang: "zh".into(), icon: "synthwave".into(), hide: true, pairing: "tok".into(), space: Some("/s/lin".into()), events: Events { finished: false, ..Events::default() }, activity };
     assert!(r.register("dev1", w.clone()));
     assert!(!r.register("dev1", w.clone()));
     assert_eq!(Record::from_json(&r.to_json()), r);

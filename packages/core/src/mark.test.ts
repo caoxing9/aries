@@ -75,7 +75,8 @@ describe('the mark', () => {
 describe("each icon's mark", () => {
   it('has a look for every icon, the slime ones as goo and Inky as the pet', () => {
     for (const icon of APP_ICONS) expect(MARK_LOOKS[icon.id]).toBeDefined()
-    expect(MARK_LOOKS.ember.light).toBeNull()
+    // The app's own icon in its neon on either ground, as the others.
+    for (const icon of APP_ICONS) expect(MARK_LOOKS[icon.id].light).not.toBeNull()
     expect(MARK_LOOKS.slime.motif).toBe('goo')
     expect(MARK_LOOKS.jelly.motif).toBe('goo')
     expect(MARK_LOOKS.inky.motif).toBe('jelly')

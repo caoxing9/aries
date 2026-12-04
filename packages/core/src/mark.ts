@@ -133,7 +133,7 @@ export interface MarkPalette {
 
 export interface MarkLook {
   motif: MarkMotif
-  /** On a light ground; `null` the accent (the app's own icon, as it always was). */
+  /** On a light ground; `null` the accent. */
   light: MarkPalette | null
   /** On a dark ground: the icon's own neon. */
   dark: MarkPalette
@@ -142,11 +142,13 @@ export interface MarkLook {
 }
 
 const EMBER: MarkPalette = { lines: NEON, runes: NEON_RUNES }
+/** The ember's neon on a light ground: its deeper stops, the palest left out. */
+const EMBER_LIGHT: MarkPalette = { lines: ['#f59a6a', '#e06a40', '#b8482a'], runes: '#d0603a' }
 const EMBER_TILE = ['#1d1514', '#0d0a0a', '#050404'] as const
 
 /** Each icon's mark. On a light ground the neon's palest stop would vanish, so it is the deeper ones there. */
 export const MARK_LOOKS: Record<AppIconId, MarkLook> = {
-  ember: { motif: 'circle', light: null, dark: EMBER, tile: EMBER_TILE },
+  ember: { motif: 'circle', light: EMBER_LIGHT, dark: EMBER, tile: EMBER_TILE },
   synthwave: {
     motif: 'circle',
     light: { lines: ['#ff3fb4', '#c04fe0', '#14a9d6'], runes: '#7c4ee0' },

@@ -1,8 +1,9 @@
-// The Live Activity of a computer's agents, after Lody's: on the Lock
-// Screen, the conversations that wait for you, run, or just ended, most
-// pressing first; on the Dynamic Island, the most pressing one and how
-// many there are. The computer keeps it up to date by push; a tap opens the
-// conversation (`aries://chat/<id>?host=<computer>`).
+// The Live Activity of a computer's agents: on the Lock Screen, the
+// conversations that wait for you, run, or just ended, most pressing first;
+// on the Dynamic Island, the most pressing one and how many there are. The
+// computer keeps it up to date by push; a tap opens the conversation
+// (`aries://chat/<id>?host=<computer>`). Its marks are Aries's own: the app
+// icon's magic circle for an agent at work, each agent's maker's logo.
 
 import ActivityKit
 import SwiftUI
@@ -34,9 +35,137 @@ private func stageSymbol(_ stage: String) -> String {
   switch stage {
   case "question": return "questionmark.bubble.fill"
   case "permission": return "hand.raised.fill"
-  case "running": return "circle.dotted.circle"
   case "failed": return "exclamationmark.triangle.fill"
   default: return "checkmark.circle.fill"
+  }
+}
+
+/// A stage's mark: the magic circle while it runs, otherwise its symbol.
+struct StageIcon: View {
+  let stage: String
+  var size: CGFloat = 16
+  var body: some View {
+    if stage == "running" {
+      MagicCircle(size: size)
+    } else {
+      Image(systemName: stageSymbol(stage)).foregroundStyle(stageColor(stage))
+    }
+  }
+}
+
+/// The Home Screen icon the phone said, for the marks drawn under it.
+private struct IconKey: EnvironmentKey {
+  static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+  var appIcon: String? {
+    get { self[IconKey.self] }
+    set { self[IconKey.self] = newValue }
+  }
+}
+
+/// The app icon's magic circle, still (a Live Activity draws no animation of
+/// its own): its two rings, the dashed ring, the octagon and the eight-pointed
+/// star {8/3}, as `@aries/core/mark` has them (the runes, a texture this
+/// small, left out). In the colours of the phone's Home Screen icon
+/// (`MARK_LOOKS`: its neon on a dark ground, its deeper stops on a light
+/// one), as the app's `WorkingMark`; the slime icons', the pet's and the
+/// lotus's drawn as the circle too. Its lines thicker the smaller it is.
+struct MagicCircle: View {
+  var size: CGFloat = 16
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.appIcon) private var icon
+
+  private static let view: CGFloat = 1024
+  private static let s: CGFloat = 1.28
+
+  private static func hex(_ v: UInt32) -> Color {
+    Color(red: Double(v >> 16 & 0xff) / 255, green: Double(v >> 8 & 0xff) / 255, blue: Double(v & 0xff) / 255)
+  }
+
+  /// Each icon's lines (top left to bottom right): on a light ground, on a
+  /// dark one. `MARK_LOOKS` of `@aries/core/mark`; change them together.
+  private static let looks: [String: (light: [UInt32], dark: [UInt32])] = [
+    "ember": ([0xf59a6a, 0xe06a40, 0xb8482a], [0xffe6d3, 0xf6a073, 0xe06a40]),
+    "synthwave": ([0xff3fb4, 0xc04fe0, 0x14a9d6], [0xff4fc8, 0xff6fae, 0x38e1ff]),
+    "slime": ([0x8ad83c, 0x3cb44a, 0x1f8a43], [0xeaffb0, 0x8cf04a, 0x2fbf5a]),
+    "jelly": ([0xff6fc8, 0xd46be6, 0x9a55f5], [0xffd6f4, 0xff7ad0, 0xa05cff]),
+    "inky": ([0xf59a6a, 0xe06a40, 0xb8482a], [0xffe6d3, 0xf6a073, 0xe06a40]),
+    "lotus": ([0xf0a04a, 0x8a6be0, 0x3f86d8], [0xffe9c0, 0xe6dcff, 0xa9e6ff]),
+    "ivory": ([0x5a3a2c, 0x3a2620, 0x1c1310], [0xfffdf8, 0xf4efe6, 0xd9cdbb]),
+  ]
+  /// `DEFAULT_APP_ICON`: an older computer's says none.
+  private static let fallback = "synthwave"
+
+  /// `weightAt` of `@aries/core/mark`: 2.4× at 16pt, as drawn large from 96.
+  private static func weight(_ px: CGFloat) -> CGFloat {
+    let table: [(CGFloat, CGFloat)] = [(16, 2.4), (20, 2), (24, 1.7), (48, 1.25), (96, 1)]
+    if px <= table[0].0 { return table[0].1 }
+    for i in 1..<table.count where px <= table[i].0 {
+      let (x0, y0) = table[i - 1]
+      let (x1, y1) = table[i]
+      return y0 + (y1 - y0) * (px - x0) / (x1 - x0)
+    }
+    return 1
+  }
+
+  private var paint: LinearGradient {
+    let look = Self.looks[icon ?? ""] ?? Self.looks[Self.fallback]!
+    let lines = scheme == .dark ? look.dark : look.light
+    return LinearGradient(colors: lines.map(Self.hex), startPoint: .topLeading, endPoint: .bottomTrailing)
+  }
+
+  var body: some View {
+    let k = size / Self.view
+    let m = Self.weight(size)
+    let s = Self.s
+    let dashedR = 170 * s
+    let step = 2 * .pi * dashedR / 24
+    ZStack {
+      Ring(r: 350 * s).stroke(paint, lineWidth: 30 * m * k)
+      Ring(r: 300 * s).stroke(paint, lineWidth: 14 * m * k).opacity(0.7)
+      Ring(r: dashedR)
+        .stroke(paint, style: StrokeStyle(lineWidth: 8 * m * k, dash: [step * 0.45 * k, step * 0.55 * k]))
+        .opacity(0.65)
+      Polygon(r: 150 * s, points: 8, start: -90 + 22.5, every: 1)
+        .stroke(paint, style: StrokeStyle(lineWidth: 12 * m * k, lineJoin: .round))
+        .opacity(0.8)
+      Polygon(r: 300 * s, points: 8, start: -90, every: 3)
+        .stroke(paint, style: StrokeStyle(lineWidth: 20 * m * k, lineCap: .round, lineJoin: .round))
+    }
+    .frame(width: size, height: size)
+    .accessibilityHidden(true)
+  }
+
+  /// A circle of radius `r` (in the 1024 square) about the middle.
+  private struct Ring: Shape {
+    let r: CGFloat
+    func path(in rect: CGRect) -> Path {
+      let k = rect.width / MagicCircle.view
+      return Path(ellipseIn: CGRect(x: rect.midX - r * k, y: rect.midY - r * k, width: 2 * r * k, height: 2 * r * k))
+    }
+  }
+
+  /// `points` points on a circle of radius `r`, from `start` degrees, joined
+  /// every `every`th: 1 the octagon, 3 the star in one stroke.
+  private struct Polygon: Shape {
+    let r: CGFloat
+    let points: Int
+    let start: CGFloat
+    let every: Int
+    func path(in rect: CGRect) -> Path {
+      let k = rect.width / MagicCircle.view
+      func at(_ i: Int) -> CGPoint {
+        let a = (start + CGFloat(i % points) * 360 / CGFloat(points)) * .pi / 180
+        return CGPoint(x: rect.midX + r * k * cos(a), y: rect.midY + r * k * sin(a))
+      }
+      var p = Path()
+      p.move(to: at(0))
+      for i in 1...points { p.addLine(to: at(i * every)) }
+      p.closeSubpath()
+      return p
+    }
   }
 }
 
@@ -65,16 +194,52 @@ struct When: View {
   }
 }
 
-/// The agent's mark: its two letters on its stage's colour.
+/// An agent's maker's logo (`provider-*` in the asset catalog), by the two
+/// letters the computer sends for it (`mark` of `crates/aries-push`), and
+/// how it is painted: in its own colours, or as a template in `tint`.
+private func logo(_ mark: String) -> (name: String, tint: Color?)? {
+  switch mark {
+  case "CC": return ("provider-claude", nil)
+  case "CX": return ("provider-codex", .primary)
+  case "GE": return ("provider-gemini", .accentColor)
+  case "AG": return ("provider-antigravity", nil)
+  case "GR": return ("provider-grok", .primary)
+  default: return nil
+  }
+}
+
+/// The agent's mark: its maker's logo on a tile, its stage a dot at the
+/// corner; for an agent with none, its two letters on its stage's colour.
 struct Mark: View {
   let row: Row
   var size: CGFloat = 26
   var body: some View {
-    Text(row.mark.isEmpty ? "AI" : row.mark)
-      .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
-      .foregroundStyle(.white)
+    if let logo = logo(row.mark) {
+      Group {
+        if let tint = logo.tint {
+          Image(logo.name).resizable().renderingMode(.template).foregroundStyle(tint)
+        } else {
+          Image(logo.name).resizable().renderingMode(.original)
+        }
+      }
+      .scaledToFit()
+      .padding(size * 0.18)
       .frame(width: size, height: size)
-      .background(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(stageColor(row.stage).gradient))
+      .background(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(.quaternary))
+      .overlay(alignment: .bottomTrailing) {
+        Circle()
+          .fill(stageColor(row.stage))
+          .frame(width: size * 0.34, height: size * 0.34)
+          .overlay(Circle().stroke(.black.opacity(0.6), lineWidth: 1.5))
+          .offset(x: size * 0.08, y: size * 0.08)
+      }
+    } else {
+      Text(row.mark.isEmpty ? "AI" : row.mark)
+        .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
+        .foregroundStyle(.white)
+        .frame(width: size, height: size)
+        .background(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(stageColor(row.stage).gradient))
+    }
   }
 }
 
@@ -94,7 +259,7 @@ struct Count: View {
   let stage: String
   var body: some View {
     HStack(spacing: 3) {
-      Image(systemName: stageSymbol(stage))
+      StageIcon(stage: stage, size: 13)
       Text("\(value)").monospacedDigit()
     }
     .font(.caption.weight(.semibold))
@@ -161,7 +326,7 @@ struct LockScreen: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Image(systemName: "sparkles").foregroundStyle(Color.accentColor)
+        MagicCircle(size: 18)
         Text("Aries").font(.headline)
         if stale {
           Text(zh ? "· 可能不是最新" : "· may be out of date").font(.caption).foregroundStyle(.secondary)
@@ -189,6 +354,7 @@ struct AriesLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: AriesActivityAttributes.self) { context in
       LockScreen(shown: context.state, host: context.attributes.host, stale: context.isStale)
+        .environment(\.appIcon, context.state.icon)
         .activitySystemActionForegroundColor(.primary)
         .widgetURL(chatURL(context.state.rows.first, host: context.attributes.host))
     } dynamicIsland: { context in
@@ -202,7 +368,7 @@ struct AriesLiveActivity: Widget {
           }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          Counts(shown: shown).padding(.trailing, 4)
+          Counts(shown: shown).padding(.trailing, 4).environment(\.appIcon, shown.icon)
         }
         DynamicIslandExpandedRegion(.center) {
           if let top {
@@ -235,7 +401,7 @@ struct AriesLiveActivity: Widget {
           .padding(.horizontal, 4)
         }
       } compactLeading: {
-        Image(systemName: stageSymbol(top?.stage ?? "done")).foregroundStyle(stageColor(top?.stage ?? "done"))
+        StageIcon(stage: top?.stage ?? "done", size: 20).environment(\.appIcon, shown.icon)
       } compactTrailing: {
         if shown.waiting > 0 {
           Text("\(shown.waiting)").monospacedDigit().foregroundStyle(stageColor("permission"))
@@ -246,7 +412,7 @@ struct AriesLiveActivity: Widget {
           Text("\(shown.done)").monospacedDigit().foregroundStyle(stageColor("done"))
         }
       } minimal: {
-        Image(systemName: stageSymbol(top?.stage ?? "done")).foregroundStyle(stageColor(top?.stage ?? "done"))
+        StageIcon(stage: top?.stage ?? "done", size: 20).environment(\.appIcon, shown.icon)
       }
       .widgetURL(chatURL(top, host: host))
       .keylineTint(stageColor(top?.stage ?? "done"))

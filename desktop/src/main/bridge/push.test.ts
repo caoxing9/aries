@@ -17,6 +17,7 @@ describe("a device's Live Activity tokens", () => {
       token: 'ff',
       env: 'production',
       lang: 'zh',
+      icon: 'slime',
       hide: false,
       pairing: 'tok',
       space: null,
@@ -25,6 +26,7 @@ describe("a device's Live Activity tokens", () => {
     })
     const again = PushRecord.fromJson(r.toJson())
     expect(again.wanting(null)[0]?.activity).toEqual(activity)
+    expect(again.wanting(null)[0]?.icon).toBe('slime')
     expect(JSON.stringify(r.toJson())).toContain('"activity":{"start":"aa11","live":"bb22"}')
   })
 })

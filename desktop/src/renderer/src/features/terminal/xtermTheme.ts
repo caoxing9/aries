@@ -42,7 +42,11 @@ const dark = {
   brightWhite: '#f5f4ee',
 }
 
-export const darkQuery = window.matchMedia('(prefers-color-scheme: dark)')
+/** The system's dark mode. Where there is no window (the tests run in Node), a stand-in that is never dark. */
+export const darkQuery: MediaQueryList =
+  typeof window === 'undefined'
+    ? ({ matches: false, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList)
+    : window.matchMedia('(prefers-color-scheme: dark)')
 
 export function terminalTheme(): ITheme {
   const css = getComputedStyle(document.documentElement)

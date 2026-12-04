@@ -23,6 +23,7 @@ import { parsePairingLink } from '@aries/bridge/links'
 import { seal } from '@aries/bridge/seal'
 import { uuid } from '@aries/core/session'
 import { session, useActive } from './app'
+import { useAppIcon } from './appIcon'
 import { type Host, useHosts } from './hosts'
 import { isZh, t } from './i18n'
 import { movedEarlier } from './earlier'
@@ -243,6 +244,8 @@ export async function register(): Promise<void> {
         token,
         env,
         lang: isZh() ? 'zh' : 'en',
+        // The Home Screen icon: the Live Activity's mark is drawn in its colours.
+        icon: useAppIcon.getState().id,
         hide: p.hide,
         events: p.events,
         activity,
@@ -335,6 +338,10 @@ export async function startPush(): Promise<void> {
   watch()
   useActive.subscribe((a, before) => {
     if (a.session !== before.session) watch()
+  })
+  // Another icon picked: the computer draws the Live Activity in its colours.
+  useAppIcon.subscribe((s, before) => {
+    if (s.id !== before.id) void register()
   })
   gateways = await readJson(GATEWAYS, {})
   forgotten = await readJson(FORGOTTEN, [])

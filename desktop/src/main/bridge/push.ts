@@ -44,6 +44,8 @@ export interface Wants {
   token: string
   env: string
   lang: string
+  /** Its Home Screen icon (`@aries/core/appIcons`' id): its Live Activity is drawn in its colours; empty: an older app's. */
+  icon: string
   hide: boolean
   /** The pairing token it authenticated with: kept while that token is good. */
   pairing: string
@@ -60,6 +62,7 @@ function wantsFrom(d: unknown): Wants {
     token: s('token'),
     env: s('env'),
     lang: s('lang'),
+    icon: s('icon'),
     hide: typeof o.hide === 'boolean' ? o.hide : false,
     pairing: s('pairing'),
     space: str(o.space) ?? null,
@@ -72,6 +75,7 @@ const wantsJson = (w: Wants) => ({
   token: w.token,
   env: w.env,
   lang: w.lang,
+  icon: w.icon,
   hide: w.hide,
   pairing: w.pairing,
   space: w.space,

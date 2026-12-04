@@ -3,7 +3,7 @@
 
 import { create } from 'zustand'
 
-import { type AppIconId, isAppIconId } from '@aries/core/appIcons'
+import { type AppIconId, DEFAULT_APP_ICON, isAppIconId } from '@aries/core/appIcons'
 import type { Lang } from '@/i18n'
 
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
@@ -136,6 +136,7 @@ export interface Settings {
 
 const KEY = 'aries.settings'
 const QUIET_KEY = 'aries.quiet-as-claude'
+const SYNTHWAVE_KEY = 'aries.synthwave-default'
 
 export const defaultSettings: Settings = {
   // A message written while the agent works waits its turn.
@@ -172,7 +173,7 @@ export const defaultSettings: Settings = {
   defaultPermission: 'default',
   dictationKey: 'Fn',
   appearance: 'system',
-  appIcon: 'ember',
+  appIcon: DEFAULT_APP_ICON,
   // A diff tab opens side by side.
   diffLayout: 'split',
   language: 'auto',
@@ -205,6 +206,14 @@ function load(): Settings {
         localStorage.setItem(KEY, JSON.stringify(saved))
       }
       localStorage.setItem(QUIET_KEY, '1')
+    }
+    // Synthwave became the app's own icon: Ember, kept as everyone's when it was the default, goes to it, once.
+    if (localStorage.getItem(SYNTHWAVE_KEY) !== '1') {
+      if (saved.appIcon === 'ember') {
+        delete saved.appIcon
+        localStorage.setItem(KEY, JSON.stringify(saved))
+      }
+      localStorage.setItem(SYNTHWAVE_KEY, '1')
     }
     // An icon since taken out of the picker: back to the app's own.
     if (saved.appIcon !== undefined && !isAppIconId(saved.appIcon)) delete saved.appIcon
