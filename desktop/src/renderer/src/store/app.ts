@@ -130,7 +130,13 @@ export function rememberChoice(choice: NewAgentChoice): void {
 const set = useApp.setState
 const get = useApp.getState
 
-export const client = new ServiceClient(loopback(() => window.aries.endpoint()))
+export const client = new ServiceClient(
+  loopback(() => window.aries.endpoint()),
+  // A session lost within ten seconds of opening backs off when it happens
+  // again (another computer's service that drops each one it takes, through
+  // the relay), instead of being opened anew four times a second.
+  { stableMs: 10_000 },
+)
 
 // ---------------------------------------------------------------------------
 // Notices

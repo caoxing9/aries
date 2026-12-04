@@ -17,6 +17,7 @@ export default defineConfig({
           '@noble/curves',
           '@noble/hashes',
           'bonjour-service',
+          'fflate',
           'qrcode',
           'tweetnacl',
           // The workspace's own packages, TypeScript sources.
