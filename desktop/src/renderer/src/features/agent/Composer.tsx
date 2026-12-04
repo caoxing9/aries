@@ -16,8 +16,8 @@ import { setDraft, useApp } from '@/store/app'
 import type { SendBehavior } from '@/store/settings'
 import { attachFiles, syncFromDoc, useComposerUi } from '../composer/attach'
 import { SendAs } from '../composer/bars'
-import { draftChangeSpec, isEmpty, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
-import { bindView, configure, conversationLabel, session, setHandlers } from '../composer/editor'
+import { draftChangeSpec, isEmpty, MODEL, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
+import { bindView, configure, conversationLabel, modelMentionLabel, session, setHandlers } from '../composer/editor'
 import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
 
@@ -44,7 +44,7 @@ export function Composer({
   /** The message, as the document makes it: true when it went (the composer is cleared then). */
   onSubmit: (out: Outgoing) => boolean | Promise<boolean>
   /** While the agent works: this message, this way (the send-as menu, ⇧⌘Return). */
-  onSubmitAs?: (out: Outgoing, behavior: SendBehavior | 'inverted') => boolean
+  onSubmitAs?: (out: Outgoing, behavior: SendBehavior | 'inverted') => boolean | Promise<boolean>
   onStop?: () => void
   /** Escape with no suggestions open: true when taken. */
   onEscape?: () => boolean
@@ -93,7 +93,7 @@ export function Composer({
     const view = viewRef.current
     if (!view) return null
     syncFromDoc(key)
-    return outgoing(view.state, conversationLabel)
+    return outgoing(view.state, conversationLabel, modelMentionLabel)
   }
 
   // What the editor's keys call, read fresh each time.
@@ -102,6 +102,7 @@ export function Composer({
     submitOther: () => {},
     escape: (): boolean => false,
     menu: suggest.menu,
+    editModelChip: suggest.editModelChip,
     take: (): boolean => false,
   })
   latest.current = {
@@ -114,12 +115,15 @@ export function Composer({
     },
     submitOther: () => {
       const o = message()
-      if (!o) return
+      if (!o || busy) return
       if (!running || !onSubmitAs) return latest.current.submit()
-      if (onSubmitAs(o, 'inverted')) clear()
+      void Promise.resolve(onSubmitAs(o, 'inverted')).then((went) => {
+        if (went) clear()
+      })
     },
     escape: () => onEscape?.() ?? false,
     menu: suggest.menu,
+    editModelChip: suggest.editModelChip,
     take: () => {
       const view = viewRef.current
       if (!view || !offered || !suggestion) return false
@@ -156,8 +160,13 @@ export function Composer({
       menu: (k) => latest.current.menu(k),
       takeSuggestion: () => latest.current.take(),
       paste: (files) => attachFiles(key, files),
-      openChip: (d) => {
-        if (d.kind === 'attachment') useComposerUi.setState({ preview: { key, id: d.id } })
+      openChip: (d, range) => {
+        if (d.kind === 'attachment') {
+          useComposerUi.setState({ preview: { key, id: d.id } })
+        } else if (d.kind === 'mention' && d.path.startsWith(MODEL) && range) {
+          viewRef.current?.focus()
+          latest.current.editModelChip(range, d.path)
+        }
       },
       changed: (s) => {
         setState(s)
@@ -197,7 +206,7 @@ export function Composer({
   }, [autoFocus, key])
 
   return (
-    <div className="w-full">
+    <div className="relative w-full">
       {above}
       {suggest.panel}
       <div

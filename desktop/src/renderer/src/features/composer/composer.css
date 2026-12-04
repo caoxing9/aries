@@ -60,6 +60,86 @@
 .cm-chip-mention svg {
   color: var(--primary);
 }
+.cm-chip-model {
+  height: 21px;
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
+  background: color-mix(in oklab, var(--foreground) 5%, var(--card));
+  color: var(--foreground);
+  font-size: 12.5px;
+  line-height: 1;
+  top: -1px;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+.cm-chip-model-switchable {
+  cursor: pointer;
+}
+.cm-chip-model-switchable:hover {
+  border-color: color-mix(in oklab, var(--foreground) 24%, transparent);
+  background: color-mix(in oklab, var(--foreground) 9%, var(--card));
+}
+.cm-chip-model.cm-chip-selected {
+  border-color: color-mix(in oklab, var(--primary) 65%, transparent);
+  background: color-mix(in oklab, var(--primary) 10%, var(--card));
+}
+.cm-chip-model .cm-chip-brand {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.cm-chip-model .cm-chip-brand-has-badge {
+  margin-right: 3px;
+}
+.cm-chip-model .cm-chip-brand-badge {
+  position: absolute;
+  right: -3.5px;
+  bottom: -1.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 8.5px;
+  min-width: 11px;
+  padding: 0 1.5px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
+  background: var(--popover);
+  color: color-mix(in oklab, var(--foreground) 80%, transparent);
+  font-size: 5.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+.cm-chip-model .cm-chip-brand svg {
+  color: inherit;
+}
+.cm-chip-model .cm-chip-brand-codex,
+.cm-chip-model .cm-chip-brand-grok {
+  color: var(--foreground);
+}
+.cm-chip-model .cm-chip-brand-gemini {
+  color: var(--primary);
+}
+.cm-chip-model-primary {
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+.cm-chip-model-sep {
+  color: var(--muted-foreground);
+  opacity: 0.55;
+}
+.cm-chip-model-secondary {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
 .cm-chip-mono {
   font-family: var(--font-mono);
   font-size: 12.5px;

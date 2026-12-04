@@ -153,7 +153,7 @@ describe('WorkerView hook ordering regression', () => {
     const active = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: true })
     expect(active.html).toContain('Independent check')
     expect(active.html).toContain('Forward')
-    expect(active.html).toContain('Publish')
+    expect(active.html).not.toContain('Publish to board')
     expect(active.html).toContain('different_family')
     // Must match missing & archived renders exactly — zero hooks after `if (!worker || worker.archived)`.
     expect(active.hooks).toEqual(missing.hooks)

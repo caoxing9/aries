@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { t, tf, useZh } from '@/i18n'
+import { type DirectModelTarget, MODEL_MENTION_PREFIX, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Agent, bubbledPendingOf, isRunning, providerFamily, supervisedWorkersOf } from '@aries/core/model'
 import {
   createAgent,
@@ -31,7 +32,14 @@ import {
 } from '../conversation/store'
 import { SubagentView } from '../conversation/SubagentView'
 import { BackgroundWorkLine, ElsewhereBar, JumpToEnd, WorkTracks } from '../conversation/Tracks'
-import { closeWorkerView, useOrchestration, WORKERS_PANEL_ID, WorkerView } from '../orchestration'
+import {
+  closeWorkerView,
+  dispatchMentionedModels,
+  openDelegateDialog,
+  useOrchestration,
+  WORKERS_PANEL_ID,
+  WorkerView,
+} from '../orchestration'
 import { conversationContext, escapeComposer, invertedBehavior, runNative } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import type { Outgoing } from '../composer/doc'
@@ -76,6 +84,7 @@ export function AgentView({ agent }: { agent: Agent }) {
   }, [agent.id])
   const [far, setFar] = useState(false)
   const [finding, setFinding] = useState(false)
+  const [dispatching, setDispatching] = useState(false)
   useZh()
 
   // Its sub-agents and background work, now and on every reconnect.
@@ -104,16 +113,48 @@ export function AgentView({ agent }: { agent: Agent }) {
     }
   }, [])
 
-  // One of Claude Code's interactive commands is Aries's to do; the
-  // conversations mentioned go with their words after the message.
-  const submit = (out: Outgoing): boolean => {
-    const command = out.attachments.length
-      ? null
-      : native(out.message, providerFamily(agent.provider, useApp.getState().providers))
+  // One of Claude Code's interactive commands is Aries's to do; leading `@model`
+  // mentions dispatch straight to the chosen model(s) with zero modal; mid-sentence
+  // `@model` or plain spoken requests go straight to the main agent.
+  const submit = async (out: Outgoing): Promise<boolean> => {
+    const allProviders = useApp.getState().providers
+    const command = out.attachments.length ? null : native(out.message, providerFamily(agent.provider, allProviders))
     if (command) {
       setSendNextAs(null)
       void runNative(command, agent, cwd)
       return true
+    }
+    const direct = out.attachments.length ? null : parseLeadingModelMentions(out.message, allProviders)
+    if (direct) {
+      setSendNextAs(null)
+      let prompt = direct.prompt
+      for (const id of out.conversations) {
+        const context = conversationContext(id)
+        if (context) prompt = prompt ? `${prompt}\n\n${context}` : context
+      }
+      if (!prompt.trim()) {
+        openDelegateDialog(agent, {
+          title: t('Ask another model'),
+          defaultProviders: direct.targets.map((x) => x.provider),
+          defaultTargets: direct.targets,
+        })
+        return true
+      }
+      setDispatching(true)
+      try {
+        const { created, failedTargets } = await dispatchMentionedModels(agent, direct.targets, prompt)
+        if (failedTargets.length === 0 && created.length > 0) return true
+        if (created.length > 0 && failedTargets.length > 0) {
+          // Keep only the failed targets and original prompt so retrying does not duplicate successful workers.
+          const retryTokens = failedTargets
+            .map((x) => `@${MODEL_MENTION_PREFIX}${x.provider}${x.model ? `:${x.model}` : ''}`)
+            .join(' ')
+          setDraft(agent.id, `${retryTokens} ${direct.prompt}`.trim())
+        }
+        return false
+      } finally {
+        setDispatching(false)
+      }
     }
     let message = out.message
     for (const id of out.conversations) {
@@ -213,6 +254,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           onStop={stop}
           onEscape={() => escapeComposer(agent)}
           running={running}
+          busy={dispatching}
           autoFocus
           suggestion={agent.promptSuggestion}
           inside={<ComposerNotes agentId={agent.id} />}
@@ -270,28 +312,59 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
 
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (!choice.provider || busy) return false
-    const command = out.attachments.length
-      ? null
-      : native(out.message, providerFamily(choice.provider, useApp.getState().providers))
+    const allProviders = useApp.getState().providers
+    const command = out.attachments.length ? null : native(out.message, providerFamily(choice.provider, allProviders))
     if (command) {
       void runNative(command, undefined, cwd, choice)
       return true
     }
+    const direct = parseLeadingModelMentions(out.message, allProviders)
+    let activeChoice = choice
     let text = out.message
+    let extraTargets: DirectModelTarget[] = []
+    if (direct) {
+      const firstTarget = direct.targets[0]
+      const targetProvider = allProviders.find((p) => p.id === firstTarget.provider)
+      const pickedModel =
+        (firstTarget.model ? targetProvider?.models.find((m) => m.id === firstTarget.model) : undefined) ??
+        targetProvider?.models.find((m) => m.isDefault) ??
+        targetProvider?.models[0]
+      activeChoice = {
+        ...choice,
+        provider: firstTarget.provider,
+        model: firstTarget.model || pickedModel?.id,
+        thinkingId: pickedModel?.defaultThinking,
+        modeId:
+          firstTarget.provider === choice.provider
+            ? choice.modeId
+            : (targetProvider?.defaultMode ?? targetProvider?.modes[0]?.id),
+      }
+      if (!direct.prompt.trim() && out.conversations.length === 0 && out.attachments.length === 0) {
+        setChoice(activeChoice)
+        return true
+      }
+      text = direct.prompt
+      extraTargets = direct.targets.slice(1)
+    }
     for (const id of out.conversations) {
       const c = conversationContext(id)
-      if (c) text += `\n\n${c}`
+      if (c) text = text ? `${text}\n\n${c}` : c
     }
     const first = await firstMessage(key, text)
     if (!first) return false
     setBusy(true)
     setError(null)
-    rememberChoice(choice)
-    const ok = await createAgent(workspaceId, { ...choice, ...first })
+    rememberChoice(activeChoice)
+    const ok = await createAgent(workspaceId, { ...activeChoice, ...first })
     setBusy(false)
     if (ok) {
       setDraft(key, '')
       clearAttachments(key)
+      if (extraTargets.length > 0) {
+        const view = useApp.getState().view
+        const created = view.kind === 'workspace' && view.agentId ? useApp.getState().agents[view.agentId] : undefined
+        if (created) void dispatchMentionedModels(created, extraTargets, first.prompt)
+      }
     } else setError(t('Could not start the agent'))
     return ok
   }

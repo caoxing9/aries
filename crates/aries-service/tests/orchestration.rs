@@ -5705,3 +5705,421 @@ done
         "{over_run2}"
     );
 }
+
+#[tokio::test]
+async fn board_update_delete_clear_and_verdict_dedup() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace_dir = dir.path().join("notes-workspace");
+    fs::create_dir_all(&workspace_dir).unwrap();
+    fs::write(workspace_dir.join("icon.bin"), b"\x00\x01\x02\xffbinary").unwrap();
+
+    let claude_log = dir.path().join("claude.log");
+    install_mock_claude(dir.path(), &claude_log);
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created1 = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": workspace_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Board edit & delete test"
+            }
+        }),
+    )
+    .await;
+    let root_id = created1["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    // Second independent root conversation to verify cross-tree token isolation.
+    let created2 = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": workspace_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Other root"
+            }
+        }),
+    )
+    .await;
+    let other_root_id = created2["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &other_root_id).await;
+    let state_json: Value =
+        serde_json::from_str(&fs::read_to_string(svc.0.path().join("state.json")).unwrap())
+            .unwrap();
+    let root_token = state_json["agents"][&root_id]["agentToken"]
+        .as_str()
+        .expect("root agentToken")
+        .to_owned();
+    let other_token = state_json["agents"][&other_root_id]["agentToken"]
+        .as_str()
+        .expect("other_root agentToken")
+        .to_owned();
+
+    // 1. Verdict deduplication: publishing the same (author, verdict, title) twice replaces in place.
+    let v1 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": root_id,
+            "title": "m1-review",
+            "kind": "verdict",
+            "content": "Initial draft finding (off-track)"
+        }),
+    )
+    .await;
+    assert_eq!(v1["type"], "agent.board.publish.response");
+    let v1_id = v1["payload"]["item"]["id"].as_str().unwrap().to_owned();
+    let v1_rev = v1["payload"]["item"]["createdAt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let v2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": root_id,
+            "title": "m1-review",
+            "kind": "verdict",
+            "content": "Updated verdict after fix"
+        }),
+    )
+    .await;
+    assert_eq!(v2["type"], "agent.board.publish.response");
+    assert_eq!(
+        v2["payload"]["item"]["id"].as_str().unwrap(),
+        v1_id,
+        "repeated verdict with same author + title should deduplicate in place"
+    );
+    assert_eq!(v2["payload"]["board"]["items"].as_array().unwrap().len(), 1);
+    let v2_rev = v2["payload"]["item"]["updatedAt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let read_v2 = ask(
+        &mut sock,
+        json!({"type": "agent.board.read.request", "boardId": root_id, "itemId": v1_id}),
+    )
+    .await;
+    assert_eq!(read_v2["payload"]["content"], "Updated verdict after fix");
+
+    // 1b. Optimistic concurrency: stale expectedUpdatedAt must fail without overwriting v2.
+    let stale_upd = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.update.request",
+            "boardId": root_id,
+            "itemId": v1_id,
+            "expectedUpdatedAt": if v1_rev == v2_rev { "1999-01-01T00:00:00Z" } else { v1_rev.as_str() },
+            "content": "Stale overwrite attempt"
+        }),
+    )
+    .await;
+    assert_eq!(stale_upd["type"], "rpc_error", "{stale_upd}");
+    let after_stale = ask(
+        &mut sock,
+        json!({"type": "agent.board.read.request", "boardId": root_id, "itemId": v1_id}),
+    )
+    .await;
+    assert_eq!(after_stale["payload"]["content"], "Updated verdict after fix");
+
+    // 2. Edit an off-track board item inline via `agent.board.update.request` with matching revision.
+    let updated = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.update.request",
+            "boardId": root_id,
+            "itemId": v1_id,
+            "expectedUpdatedAt": v2_rev,
+            "title": "m1-review (corrected)",
+            "content": "Human corrected constraint: preserve backward compatibility."
+        }),
+    )
+    .await;
+    assert_eq!(updated["type"], "agent.board.update.response", "{updated}");
+    assert_eq!(updated["payload"]["item"]["title"], "m1-review (corrected)");
+    assert!(
+        updated["payload"]["item"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Human corrected constraint")
+    );
+    assert!(updated["payload"]["item"]["updatedAt"].is_string());
+    assert!(updated["payload"]["item"]["contentDigest"].is_string());
+    let read_updated = ask(
+        &mut sock,
+        json!({"type": "agent.board.read.request", "boardId": root_id, "itemId": v1_id}),
+    )
+    .await;
+    assert_eq!(
+        read_updated["payload"]["content"],
+        "Human corrected constraint: preserve backward compatibility."
+    );
+
+    // 3. Binary items must refuse inline text editing.
+    let bin_pub = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": root_id,
+            "title": "Binary Asset",
+            "kind": "file",
+            "sourcePath": "icon.bin"
+        }),
+    )
+    .await;
+    assert_eq!(bin_pub["type"], "agent.board.publish.response");
+    let bin_id = bin_pub["payload"]["item"]["id"].as_str().unwrap().to_owned();
+    let bin_path = bin_pub["payload"]["absolutePath"].as_str().unwrap().to_owned();
+    let bin_edit = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.update.request",
+            "boardId": root_id,
+            "itemId": bin_id,
+            "content": "corrupt binary"
+        }),
+    )
+    .await;
+    assert_eq!(bin_edit["type"], "rpc_error", "{bin_edit}");
+    assert!(
+        bin_edit["payload"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Binary"),
+        "{bin_edit}"
+    );
+
+    // 4. Cross-tree token cannot update or delete another conversation's board item.
+    let cross_upd = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.update.request",
+            "token": other_token,
+            "boardId": root_id,
+            "itemId": v1_id,
+            "content": "tampered"
+        }),
+    )
+    .await;
+    assert_eq!(cross_upd["type"], "rpc_error", "{cross_upd}");
+    let cross_del = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.delete.request",
+            "token": other_token,
+            "boardId": root_id,
+            "itemId": v1_id
+        }),
+    )
+    .await;
+    assert_eq!(cross_del["type"], "rpc_error", "{cross_del}");
+
+    // 5. Reject ambiguous delete (both itemId and clearAll) at BOTH RPC and MCP boundaries!
+    let bad_del = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.delete.request",
+            "boardId": root_id,
+            "itemId": v1_id,
+            "clearAll": true
+        }),
+    )
+    .await;
+    assert_eq!(bad_del["type"], "rpc_error", "{bad_del}");
+
+    // MCP `board` (op=delete) and `board_delete` alias must BOTH preserve itemId + clearAll so the service rejects them.
+    {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+            .args(["mcp-orch", "--home"])
+            .arg(svc.0.path())
+            .env("ARIES_AGENT_TOKEN", &root_token)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let stdin = child.stdin.as_mut().unwrap();
+            writeln!(
+                stdin,
+                "{}",
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"board","op":"delete","itemId":v1_id,"clearAll":true}}})
+            )
+            .unwrap();
+            writeln!(
+                stdin,
+                "{}",
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"board_delete","itemId":v1_id,"clearAll":true}}})
+            )
+            .unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let lines: Vec<Value> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["result"]["isError"], true, "{}", lines[0]);
+        assert_eq!(lines[1]["result"]["isError"], true, "{}", lines[1]);
+    }
+    let after_bad_mcp = ask(
+        &mut sock,
+        json!({"type": "agent.board.list.request", "boardId": root_id}),
+    )
+    .await;
+    assert_eq!(
+        after_bad_mcp["payload"]["board"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "conflicting MCP delete must leave all items intact"
+    );
+
+    // 5b. Symlink between two board items inside `shared/`: deleting the symlinked note must unlink
+    // ONLY the symlink itself and preserve the target note's backing file!
+    #[cfg(unix)]
+    {
+        let note_a = ask(
+            &mut sock,
+            json!({
+                "type": "agent.board.publish.request",
+                "agentId": root_id,
+                "title": "Note A",
+                "kind": "note",
+                "content": "Content A"
+            }),
+        )
+        .await;
+        let note_b = ask(
+            &mut sock,
+            json!({
+                "type": "agent.board.publish.request",
+                "agentId": root_id,
+                "title": "Note B",
+                "kind": "note",
+                "content": "Content B"
+            }),
+        )
+        .await;
+        let note_a_id = note_a["payload"]["item"]["id"].as_str().unwrap().to_owned();
+        let note_a_path = std::path::PathBuf::from(note_a["payload"]["absolutePath"].as_str().unwrap());
+        let note_b_id = note_b["payload"]["item"]["id"].as_str().unwrap().to_owned();
+        let note_b_path = std::path::PathBuf::from(note_b["payload"]["absolutePath"].as_str().unwrap());
+        fs::remove_file(&note_a_path).unwrap();
+        std::os::unix::fs::symlink(&note_b_path, &note_a_path).unwrap();
+
+        let del_a = ask(
+            &mut sock,
+            json!({
+                "type": "agent.board.delete.request",
+                "boardId": root_id,
+                "itemId": note_a_id
+            }),
+        )
+        .await;
+        assert_eq!(del_a["type"], "agent.board.delete.response", "{del_a}");
+        assert!(
+            fs::symlink_metadata(&note_a_path).is_err(),
+            "symlink entry itself should be unlinked"
+        );
+        assert_eq!(
+            fs::read_to_string(&note_b_path).unwrap(),
+            "Content B",
+            "target note file must survive unlinking a symlinked sibling"
+        );
+        let _ = ask(
+            &mut sock,
+            json!({
+                "type": "agent.board.delete.request",
+                "boardId": root_id,
+                "itemId": note_b_id
+            }),
+        )
+        .await;
+    }
+
+    let v1_path = updated["payload"]["absolutePath"].as_str().unwrap().to_owned();
+    assert!(Path::new(&v1_path).is_file());
+    let del_one = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.delete.request",
+            "boardId": root_id,
+            "itemId": v1_id
+        }),
+    )
+    .await;
+    assert_eq!(del_one["type"], "agent.board.delete.response", "{del_one}");
+    assert_eq!(del_one["payload"]["deletedCount"], 1);
+    assert!(!Path::new(&v1_path).exists(), "backing file must be deleted from disk");
+    assert_eq!(del_one["payload"]["board"]["items"].as_array().unwrap().len(), 1);
+
+    // 6. Symlinked `shared/` board directory must be rejected on update and delete before touching target files.
+    #[cfg(unix)]
+    {
+        let real_shared = svc.0.path().join("boards").join(&root_id).join("shared");
+        let backup_shared = svc.0.path().join("boards").join(&root_id).join("shared-backup");
+        let external_dir = svc.0.path().join("outside-target");
+        fs::create_dir_all(&external_dir).unwrap();
+        let bin_name = Path::new(&bin_path).file_name().unwrap().to_owned();
+        fs::write(external_dir.join(&bin_name), "external-secret").unwrap();
+        fs::rename(&real_shared, &backup_shared).unwrap();
+        std::os::unix::fs::symlink(&external_dir, &real_shared).unwrap();
+
+        let sym_upd = ask(
+            &mut sock,
+            json!({
+                "type": "agent.board.update.request",
+                "boardId": root_id,
+                "itemId": bin_id,
+                "content": "escape"
+            }),
+        )
+        .await;
+        assert_eq!(sym_upd["type"], "rpc_error", "{sym_upd}");
+        let sym_del = ask(
+            &mut sock,
+            json!({
+                "type": "agent.board.delete.request",
+                "boardId": root_id,
+                "itemId": bin_id
+            }),
+        )
+        .await;
+        assert_eq!(sym_del["type"], "rpc_error", "{sym_del}");
+        assert_eq!(
+            fs::read_to_string(external_dir.join(&bin_name)).unwrap(),
+            "external-secret",
+            "external file must never be touched through a symlinked shared directory"
+        );
+
+        fs::remove_file(&real_shared).unwrap();
+        fs::rename(&backup_shared, &real_shared).unwrap();
+    }
+
+    // 7. Clear all removes remaining items and their backing files cleanly.
+    assert!(Path::new(&bin_path).is_file());
+    let cleared = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.delete.request",
+            "boardId": root_id,
+            "clearAll": true
+        }),
+    )
+    .await;
+    assert_eq!(cleared["type"], "agent.board.delete.response", "{cleared}");
+    assert_eq!(cleared["payload"]["deletedCount"], 1);
+    assert!(!Path::new(&bin_path).exists(), "remaining backing file must be deleted on clearAll");
+    assert_eq!(cleared["payload"]["board"]["items"], json!([]));
+}

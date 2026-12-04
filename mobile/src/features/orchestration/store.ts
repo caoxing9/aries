@@ -11,6 +11,7 @@ import {
   globalAttentionSummary,
   type GlobalAttentionSummary,
 } from '@aries/core/attention'
+import { type DirectModelTarget, inferMentionIsolation } from '@aries/core/mentions'
 import { type Agent, agentOf, type BoardItem, boardItemOf, boardOf, type WorkerArtifact } from '@aries/core/model'
 import { type DiffFile, diffFileOf } from '@/features/changes/diff'
 import { setDraft, useChat } from '@/features/chat/store'
@@ -183,6 +184,72 @@ export async function spawnWorker(
     failed(t('Could not delegate subtask'))(firstError)
   }
   return created
+}
+
+export interface MentionDispatchResult {
+  created: Agent[]
+  failedTargets: DirectModelTarget[]
+}
+
+/** Zero-modal direct dispatch for leading `@provider` / `@provider:model` mentions in the mobile composer. */
+export async function dispatchMentionedModels(
+  parent: Agent,
+  targets: readonly DirectModelTarget[],
+  prompt: string,
+): Promise<MentionDispatchResult> {
+  const s = session()
+  const trimmed = prompt.trim()
+  if (!s || !trimmed || targets.length === 0) return { created: [], failedTargets: [...targets] }
+  const providers = s.store.getState().providers
+  const isolation = inferMentionIsolation(trimmed)
+  const resolvedTargets: DelegateTargetChoice[] = targets.map((target) => {
+    const p = providers.find((x) => x.id === target.provider)
+    const defModel = p?.models.find((m) => m.isDefault)?.id ?? p?.models[0]?.id
+    return { provider: target.provider, model: target.model || defModel }
+  })
+
+  const requests = planWorkerSpawns({
+    parent,
+    prompt: trimmed,
+    isolation,
+    notifyParent: true,
+    context: { mode: 'brief' },
+    targets: resolvedTargets,
+    providers,
+  })
+  if (requests.length === 0) return { created: [], failedTargets: [...targets] }
+
+  const results = await Promise.allSettled(
+    requests.map((body) => s.client.request('agent.worker.spawn.request', body, 60_000)),
+  )
+  const created: Agent[] = []
+  const failedTargets: DirectModelTarget[] = []
+  let firstError: unknown = null
+  for (let i = 0; i < results.length; i++) {
+    const res = results[i]
+    if (res.status === 'fulfilled') {
+      const worker = agentOf(res.value.agent)
+      if (worker) {
+        s.upsertAgent(worker)
+        created.push(worker)
+      } else {
+        failedTargets.push(targets[i])
+      }
+    } else {
+      failedTargets.push(targets[i])
+      if (!firstError) firstError = res.reason
+    }
+  }
+  if (created.length === 1) {
+    const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
+    notify(tf('Delegated to {}', pLabel))
+  } else if (created.length > 1) {
+    notify(tf('Delegated to {} models', created.length))
+  }
+  if (firstError) {
+    failed(t('Could not delegate subtask'))(firstError)
+  }
+  return { created, failedTargets }
 }
 
 /** Sends a follow-up message directly to a supervised worker (`agent.worker.send.request`). */
@@ -400,12 +467,117 @@ export async function publishBoardItem(
     const board = boardOf(payload.board)
     if (board) s.upsertBoard(board)
     const item = boardItemOf(payload.item)
-    notify(t('Published to shared board'))
+    notify(t('Saved to shared notes'))
     return item
   } catch (error) {
-    failed(t('Could not publish to board'))(error)
+    failed(t('Could not save shared note'))(error)
     return null
   }
+}
+
+/** Updates a text/markdown Shared Note in place (e.g. correcting an off-track AI conclusion). */
+export async function updateBoardItem(
+  boardId: string,
+  itemId: string,
+  opts: { content: string; title?: string; summary?: string; expectedUpdatedAt?: string },
+): Promise<BoardItem | null> {
+  const s = session()
+  if (!s) {
+    notify(t('Not connected'), 'error')
+    return null
+  }
+  try {
+    const payload = await s.client.request(
+      'agent.board.update.request',
+      {
+        boardId,
+        itemId,
+        content: opts.content,
+        ...(opts.title?.trim() ? { title: opts.title.trim() } : {}),
+        ...(opts.summary?.trim() ? { summary: opts.summary.trim() } : {}),
+        ...(opts.expectedUpdatedAt ? { expectedUpdatedAt: opts.expectedUpdatedAt } : {}),
+      },
+      30_000,
+    )
+    const board = boardOf(payload.board)
+    if (board) s.upsertBoard(board)
+    const item = boardItemOf(payload.item)
+    const cur = useMobileOrch.getState().boardPreview
+    if (item && cur?.boardId === boardId && cur.item.id === itemId) {
+      useMobileOrch.setState({ boardPreview: { boardId, item } })
+    }
+    notify(t('Saved changes'))
+    return item
+  } catch (error) {
+    failed(t('Could not update shared note'))(error)
+    return null
+  }
+}
+
+/** Deletes a single Shared Note and its backing file on disk. */
+export async function deleteBoardItem(boardId: string, itemId: string): Promise<boolean> {
+  const s = session()
+  if (!s) {
+    notify(t('Not connected'), 'error')
+    return false
+  }
+  try {
+    const payload = await s.client.request('agent.board.delete.request', { boardId, itemId }, 30_000)
+    const board = boardOf(payload.board)
+    if (board) s.upsertBoard(board)
+    const cur = useMobileOrch.getState().boardPreview
+    if (cur?.boardId === boardId && cur.item.id === itemId) {
+      closeBoardPreview()
+    }
+    notify(t('Removed from shared notes'))
+    return true
+  } catch (error) {
+    failed(t('Could not remove shared note'))(error)
+    return false
+  }
+}
+
+/** Clears every Shared Note on `boardId`. */
+export async function clearBoard(boardId: string): Promise<boolean> {
+  const s = session()
+  if (!s) {
+    notify(t('Not connected'), 'error')
+    return false
+  }
+  try {
+    const payload = await s.client.request('agent.board.delete.request', { boardId, clearAll: true }, 30_000)
+    const board = boardOf(payload.board)
+    if (board) s.upsertBoard(board)
+    if (useMobileOrch.getState().boardPreview?.boardId === boardId) {
+      closeBoardPreview()
+    }
+    notify(t('Cleared shared notes'))
+    return true
+  } catch (error) {
+    failed(t('Could not clear shared notes'))(error)
+    return false
+  }
+}
+
+/** Opens the Cross-Model sheet pre-attached with a Shared Note so another model can verify it. */
+export function openAskFromBoardItem(boardId: string, item: BoardItem): void {
+  const s = session()
+  if (!s) return
+  const state = s.store.getState()
+  const parent = state.agents[boardId]
+  if (!parent) return
+  const other = defaultOtherProvider(state.providers, item.provider || parent.provider)
+  closeBoardPreview()
+  openCrossModelSheet({
+    agentId: parent.id,
+    tab: 'collaborate',
+    title: t('Ask another model'),
+    isolation: 'readonly',
+    contextMode: 'attach',
+    attachments: [{ kind: 'board', itemId: item.id }],
+    notifyParent: false,
+    defaultProviders: other ? [other.provider] : undefined,
+  })
 }
 
 /** Prepares an editable handoff brief (`agent.handoff.prepare.request`). */

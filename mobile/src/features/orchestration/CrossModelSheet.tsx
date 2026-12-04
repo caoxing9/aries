@@ -48,11 +48,17 @@ export function CrossModelSheet() {
   const [tab, setTab] = useState<CrossModelTab>(draft?.tab ?? 'collaborate')
   // Collaborate state
   const [targetMode, setTargetMode] = useState<'explicit' | 'auto'>(draft?.autoRoute ? 'auto' : 'explicit')
+  const initialTargets = useMemo(
+    () => draft?.defaultTargets?.filter((x) => readyProviders.some((p) => p.id === x.provider)) ?? [],
+    [draft?.defaultTargets, readyProviders],
+  )
   const [selectedProviders, setSelectedProviders] = useState<string[]>(() => {
-    if (draft?.defaultProviders?.length) return draft.defaultProviders
+    if (initialTargets.length > 0) return Array.from(new Set(initialTargets.map((x) => x.provider)))
+    if (draft?.defaultProviders?.length) return Array.from(new Set(draft.defaultProviders))
     const other = agent ? defaultOtherProvider(providers, agent.provider) : null
     return other ? [other.provider] : readyProviders[0] ? [readyProviders[0].id] : []
   })
+  const [pinnedTargets, setPinnedTargets] = useState(() => (initialTargets.length > 0 ? initialTargets : null))
   const [strategy, setStrategy] = useState<'different_family' | 'different_provider'>(
     draft?.autoRouteStrategy ?? 'different_family',
   )
@@ -68,6 +74,8 @@ export function CrossModelSheet() {
   const [notifyParent, setNotifyParent] = useState<boolean>(draft?.notifyParent ?? false)
   const [prompt, setPrompt] = useState(draft?.prompt ?? '')
   const [label, setLabel] = useState(draft?.label ?? '')
+  const [showOptions, setShowOptions] = useState(false)
+  const [showBrief, setShowBrief] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   // Handoff state
@@ -137,6 +145,7 @@ export function CrossModelSheet() {
 
   const toggleProvider = (id: string) => {
     void Haptics.selectionAsync()
+    setPinnedTargets(null)
     setSelectedProviders((prev) =>
       prev.includes(id) ? (prev.length > 1 ? prev.filter((x) => x !== id) : prev) : [...prev, id],
     )
@@ -166,10 +175,13 @@ export function CrossModelSheet() {
         ...(targetMode === 'auto'
           ? { route: { strategy, preferQuota } }
           : {
-              targets: selectedProviders.map((pid) => {
-                const p = providers.find((x) => x.id === pid)
+              targets: (
+                pinnedTargets ??
+                selectedProviders.map((pid) => ({ provider: pid, model: undefined as string | undefined }))
+              ).map((target) => {
+                const p = providers.find((x) => x.id === target.provider)
                 const defModel = p?.models.find((m) => m.isDefault)?.id ?? p?.models[0]?.id
-                return { provider: pid, model: defModel }
+                return { provider: target.provider, model: target.model || defModel }
               }),
             }),
       })
@@ -216,6 +228,11 @@ export function CrossModelSheet() {
     ...(attachments.length > 0 ? [{ id: 'attach' as const, label: t('Attached') }] : []),
     ...(isGit ? [{ id: 'diff' as const, label: t('Changes diff') }] : []),
   ]
+  const optionsSummary = [
+    isolation === 'readonly' ? t('Read-only') : isGit ? t('Isolated worktree') : t('Isolated folder'),
+    contextOptions.find((o) => o.id === contextMode)?.label ?? t('Clean'),
+    notifyParent ? t('Return result to main') : t('Pause for my review'),
+  ].join(' · ')
 
   return (
     <ScrollView
@@ -288,7 +305,7 @@ export function CrossModelSheet() {
                           active ? 'border-primary bg-primary/10' : 'border-border bg-secondary'
                         }`}
                       >
-                        <ProviderMark family={fam} size={14} />
+                        <ProviderMark family={fam} provider={p.id} size={14} />
                         <Text className={`text-xs font-medium ${active ? 'text-primary' : 'text-foreground'}`}>
                           {p.label}
                         </Text>
@@ -299,139 +316,169 @@ export function CrossModelSheet() {
                 </View>
               )
             ) : (
-              <View className="gap-2.5">
-                <View className="flex-row gap-2">
-                  <ChoiceChip
-                    active={strategy === 'different_family'}
-                    label={t('Different family')}
-                    onPress={() => setStrategy('different_family')}
-                  />
-                  <ChoiceChip
-                    active={strategy === 'different_provider'}
-                    label={t('Different provider')}
-                    onPress={() => setStrategy('different_provider')}
-                  />
-                </View>
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-xs text-foreground">{t('Prefer highest quota')}</Text>
-                  <Switch value={preferQuota} onValueChange={setPreferQuota} trackColor={{ true: c.primary }} />
-                </View>
-                <View className="flex-row items-center gap-2 rounded-xl bg-secondary px-3 py-2">
-                  {routeLoading ? (
-                    <>
-                      <WorkingMark size={13} />
-                      <Text className="text-xs text-muted-foreground">{t('Auto-routing…')}</Text>
-                    </>
-                  ) : routePreview ? (
-                    <>
-                      <ProviderMark family={routePreview.family || routePreview.provider} size={14} />
-                      <View className="min-w-0 flex-1">
-                        <Text className="text-xs font-semibold text-foreground" numberOfLines={1}>
-                          {tf(
-                            'Auto-route to {}',
-                            routePreview.model ? `${routePreview.label} · ${routePreview.model}` : routePreview.label,
-                          )}
-                        </Text>
-                        {!!routePreview.reason && (
-                          <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>
-                            {routePreview.reason}
-                          </Text>
+              <View className="flex-row items-center gap-2 rounded-xl bg-secondary px-3 py-2">
+                {routeLoading ? (
+                  <>
+                    <WorkingMark size={13} />
+                    <Text className="text-xs text-muted-foreground">{t('Auto-routing…')}</Text>
+                  </>
+                ) : routePreview ? (
+                  <>
+                    <ProviderMark
+                      family={routePreview.family || routePreview.provider}
+                      provider={routePreview.provider}
+                      size={14}
+                    />
+                    <View className="min-w-0 flex-1">
+                      <Text className="text-xs font-semibold text-foreground" numberOfLines={1}>
+                        {tf(
+                          'Auto-route to {}',
+                          routePreview.model ? `${routePreview.label} · ${routePreview.model}` : routePreview.label,
                         )}
-                      </View>
-                    </>
-                  ) : (
-                    <Text className="text-xs text-destructive">
-                      {routeError || t('No matching provider available')}
-                    </Text>
-                  )}
-                </View>
+                      </Text>
+                      {!!routePreview.reason && (
+                        <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>
+                          {routePreview.reason}
+                        </Text>
+                      )}
+                    </View>
+                  </>
+                ) : (
+                  <Text className="text-xs text-destructive">{routeError || t('No matching provider available')}</Text>
+                )}
               </View>
             )}
           </View>
 
-          {/* Isolation */}
-          <View className="gap-2 rounded-2xl bg-card p-3.5">
-            <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {t('Isolation')}
-            </Text>
-            <View className="flex-row gap-2">
-              <ChoiceChip
-                active={isolation === 'readonly'}
-                label={t('Read-only')}
-                onPress={() => setIsolation('readonly')}
-              />
-              <ChoiceChip
-                active={isolation === 'isolated'}
-                label={t('Isolated')}
-                onPress={() => setIsolation('isolated')}
-              />
-            </View>
-            <Text className="text-[11px] text-muted-foreground">
-              {isolation === 'readonly'
-                ? t('Inspects files without modifying the workspace')
-                : t('Isolated worktree (git) or output folder; apply back when ready')}
-            </Text>
-          </View>
-
-          {/* Context */}
-          <View className="gap-2 rounded-2xl bg-card p-3.5">
-            <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('Context')}</Text>
-            <View className="flex-row flex-wrap gap-2">
-              {contextOptions.map((opt) => (
-                <ChoiceChip
-                  key={opt.id}
-                  active={contextMode === opt.id}
-                  label={opt.label}
-                  onPress={() => setContextMode(opt.id)}
-                />
-              ))}
-            </View>
+          {/* Prompt */}
+          <View className="gap-2.5 rounded-2xl bg-card p-3.5">
             {contextMode === 'attach' && attachments.length > 0 && (
-              <Text className="text-[11px] text-primary">
+              <Text className="text-[11px] font-medium text-primary">
                 {tf(attachments.length === 1 ? '{} attachment' : '{} attachments', attachments.length)}
               </Text>
             )}
-          </View>
-
-          {/* Delivery (`notifyParent`) */}
-          <View className="flex-row items-center justify-between gap-3 rounded-2xl bg-card px-3.5 py-3">
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm font-medium text-foreground">
-                {notifyParent ? t('Auto-delivers to main') : t('Pause for my review')}
-              </Text>
-              <Text className="text-[11px] text-muted-foreground">
-                {notifyParent
-                  ? t('Return result to main')
-                  : t(
-                      'Runs one or more supervised models beside this conversation with customizable context and delivery.',
-                    )}
-              </Text>
-            </View>
-            <Switch value={notifyParent} onValueChange={setNotifyParent} trackColor={{ true: c.primary }} />
-          </View>
-
-          {/* Prompt & optional label */}
-          <View className="gap-3 rounded-2xl bg-card p-4">
             <TextInput
               value={prompt}
               onChangeText={setPrompt}
               placeholder={
                 targetMode === 'explicit' && selectedProviders.length > 1
                   ? t('What should these models do?')
-                  : t('What should this worker do?')
+                  : t('What should this model help with?')
               }
               placeholderTextColor={c['muted-foreground']}
               multiline
               textAlignVertical="top"
-              className="min-h-[116px] rounded-xl bg-secondary px-3.5 py-3 text-sm leading-5 text-foreground"
+              className="min-h-[124px] rounded-xl bg-secondary px-3.5 py-3 text-sm leading-5 text-foreground"
             />
-            <TextInput
-              value={label}
-              onChangeText={setLabel}
-              placeholder={t('Label (optional)')}
-              placeholderTextColor={c['muted-foreground']}
-              className="h-11 rounded-xl bg-secondary px-3.5 text-sm text-foreground"
-            />
+          </View>
+
+          {/* Progressive disclosure options card */}
+          <View className="overflow-hidden rounded-2xl bg-card">
+            <Pressable
+              onPress={() => setShowOptions((v) => !v)}
+              className="flex-row items-center gap-2 px-3.5 py-3 active:bg-accent"
+            >
+              <Icon sf="slider.horizontal.3" md="tune" size={14} color="primary" />
+              <Text className="min-w-0 flex-1 text-xs text-muted-foreground" numberOfLines={1}>
+                {optionsSummary}
+              </Text>
+              <Text className="text-xs font-semibold text-foreground">{t('Adjust')}</Text>
+              <Icon
+                sf={showOptions ? 'chevron.up' : 'chevron.down'}
+                md={showOptions ? 'expand-less' : 'expand-more'}
+                size={13}
+                color="faint"
+              />
+            </Pressable>
+
+            {showOptions && (
+              <View className="gap-3.5 border-t border-border px-3.5 py-3.5">
+                {targetMode === 'auto' && (
+                  <View className="gap-2.5">
+                    <View className="flex-row gap-2">
+                      <ChoiceChip
+                        active={strategy === 'different_family'}
+                        label={t('Different family')}
+                        onPress={() => setStrategy('different_family')}
+                      />
+                      <ChoiceChip
+                        active={strategy === 'different_provider'}
+                        label={t('Different provider')}
+                        onPress={() => setStrategy('different_provider')}
+                      />
+                    </View>
+                    <View className="flex-row items-center justify-between">
+                      <Text className="text-xs text-foreground">{t('Prefer highest quota')}</Text>
+                      <Switch value={preferQuota} onValueChange={setPreferQuota} trackColor={{ true: c.primary }} />
+                    </View>
+                  </View>
+                )}
+
+                {/* Isolation */}
+                <View className="gap-2">
+                  <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t('Isolation')}
+                  </Text>
+                  <View className="flex-row gap-2">
+                    <ChoiceChip
+                      active={isolation === 'readonly'}
+                      label={t('Read-only')}
+                      onPress={() => setIsolation('readonly')}
+                    />
+                    <ChoiceChip
+                      active={isolation === 'isolated'}
+                      label={t('Isolated')}
+                      onPress={() => setIsolation('isolated')}
+                    />
+                  </View>
+                  <Text className="text-[11px] text-muted-foreground">
+                    {isolation === 'readonly'
+                      ? t('Inspects files without modifying the workspace')
+                      : t('Isolated worktree (git) or output folder; apply back when ready')}
+                  </Text>
+                </View>
+
+                {/* Context */}
+                <View className="gap-2">
+                  <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t('Context')}
+                  </Text>
+                  <View className="flex-row flex-wrap gap-2">
+                    {contextOptions.map((opt) => (
+                      <ChoiceChip
+                        key={opt.id}
+                        active={contextMode === opt.id}
+                        label={opt.label}
+                        onPress={() => setContextMode(opt.id)}
+                      />
+                    ))}
+                  </View>
+                </View>
+
+                {/* Delivery (`notifyParent`) */}
+                <View className="flex-row items-center justify-between gap-3">
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-sm font-medium text-foreground">
+                      {notifyParent ? t('Auto-delivers to main') : t('Pause for my review')}
+                    </Text>
+                    <Text className="text-[11px] text-muted-foreground">
+                      {notifyParent
+                        ? t('Return result to main')
+                        : t('Runs beside this conversation without interrupting your current thread.')}
+                    </Text>
+                  </View>
+                  <Switch value={notifyParent} onValueChange={setNotifyParent} trackColor={{ true: c.primary }} />
+                </View>
+
+                <TextInput
+                  value={label}
+                  onChangeText={setLabel}
+                  placeholder={t('Label (optional)')}
+                  placeholderTextColor={c['muted-foreground']}
+                  className="h-11 rounded-xl bg-secondary px-3.5 text-sm text-foreground"
+                />
+              </View>
+            )}
           </View>
 
           <Pressable
@@ -476,7 +523,7 @@ export function CrossModelSheet() {
                         active ? 'border-primary bg-primary/10' : 'border-border bg-secondary'
                       }`}
                     >
-                      <ProviderMark family={fam} size={14} />
+                      <ProviderMark family={fam} provider={p.id} size={14} />
                       <Text className={`text-xs font-medium ${active ? 'text-primary' : 'text-foreground'}`}>
                         {p.label}
                       </Text>
@@ -508,17 +555,36 @@ export function CrossModelSheet() {
             </Text>
           </View>
 
-          {/* Editable Handoff Brief */}
-          <View className="gap-2 rounded-2xl bg-card p-3.5">
-            <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {t('Handoff brief')}
-            </Text>
-            {briefLoading ? (
-              <View className="flex-row items-center gap-2 py-4">
-                <WorkingMark size={14} />
-                <Text className="text-xs text-muted-foreground">{t('Preparing summary…')}</Text>
-              </View>
-            ) : (
+          {/* Next instruction + collapsible Handoff Brief */}
+          <View className="gap-2.5 rounded-2xl bg-card p-3.5">
+            <TextInput
+              value={initialPrompt}
+              onChangeText={setInitialPrompt}
+              placeholder={t('Next instruction (optional)')}
+              placeholderTextColor={c['muted-foreground']}
+              className="h-11 rounded-xl bg-secondary px-3.5 text-sm text-foreground"
+            />
+            <Pressable
+              onPress={() => setShowBrief((v) => !v)}
+              className="flex-row items-center gap-2 rounded-xl bg-secondary/70 px-3 py-2.5 active:opacity-75"
+            >
+              {briefLoading ? (
+                <WorkingMark size={13} />
+              ) : (
+                <Icon sf="doc.text" md="description" size={14} color="primary" />
+              )}
+              <Text className="min-w-0 flex-1 text-xs text-muted-foreground" numberOfLines={1}>
+                {briefLoading ? t('Preparing summary…') : t('Handoff summary ready')}
+              </Text>
+              <Text className="text-xs font-semibold text-foreground">{t('View / edit')}</Text>
+              <Icon
+                sf={showBrief ? 'chevron.up' : 'chevron.down'}
+                md={showBrief ? 'expand-less' : 'expand-more'}
+                size={13}
+                color="faint"
+              />
+            </Pressable>
+            {showBrief && !briefLoading && (
               <TextInput
                 value={brief}
                 onChangeText={setBrief}
@@ -529,13 +595,6 @@ export function CrossModelSheet() {
                 className="min-h-[168px] rounded-xl bg-secondary px-3.5 py-3 text-[13px] leading-5 text-foreground"
               />
             )}
-            <TextInput
-              value={initialPrompt}
-              onChangeText={setInitialPrompt}
-              placeholder={t('Next instruction (optional)')}
-              placeholderTextColor={c['muted-foreground']}
-              className="h-11 rounded-xl bg-secondary px-3.5 text-sm text-foreground"
-            />
           </View>
 
           <Pressable

@@ -39,6 +39,7 @@ import {
   type WorkPiece,
 } from '@aries/core/conversation'
 import { runTime } from '@aries/core/text'
+import { formatModelDisplay } from '@aries/core/mentions'
 import { Mark } from '../composer/marks'
 import { applyWorkerChanges, openWorkersCompare, openWorkerView, resumeCollaboration } from '../orchestration'
 import { useElapsed, workerActivitySummary } from '../orchestration/activity'
@@ -75,7 +76,12 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   const parts: Part[] = []
   // One authoritative active checklist pinned over the composer (while running and while paused mid-way).
   if (todos) parts.push('todo')
-  if (managedWorkers.length > 0 && display === 'inline') parts.push('workers')
+  // Avoid duplicating a single running worker that is already shown right above in `LiveWorkers`.
+  const showWorkersTray =
+    managedWorkers.length > 0 &&
+    display === 'inline' &&
+    (managedWorkers.length > 1 || managedWorkers.some((w) => !isRunning(w) && w.pending.length === 0))
+  if (showWorkersTray) parts.push('workers')
   if (swarmWorkers.length > 0) parts.push('swarm')
   if (!parts.length && !paused) return null
   // Default open to the compact 3-row task preview while running so live steps stay visible without scrolling.
@@ -105,7 +111,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
     <div className="mb-1" data-testid="work-tracks">
       {paused && (
         <div
-          className="mb-1 flex items-center gap-2 rounded-xl border border-(--dot-warn)/40 bg-(--warn)/8 px-3 py-1.5 text-[12px]"
+          className="mb-1 flex items-center gap-2 rounded-xl border border-(--dot-warning)/40 bg-(--warn)/8 px-3 py-1.5 text-[12px]"
           data-testid="collaboration-paused"
         >
           <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
@@ -182,6 +188,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
 
 /** Interactive board of Aries-orchestrated supervised workers (cross-provider review, side chats, worktree/isolated workers). */
 function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers: Agent[] }) {
+  const providers = useApp((s) => s.providers)
   return (
     <div className="flex flex-col gap-1" data-testid="workers-board">
       {workers.length >= 2 && (
@@ -221,29 +228,29 @@ function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers:
               className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
             >
               <StatusDot status={dot} />
-              <Mark provider={w.provider} size={15} />
+              <Mark provider={w.provider} size={17} />
               <span className="min-w-0 flex-1 truncate font-medium text-foreground">{lineage?.label || w.title}</span>
               {w.model && (
-                <span className="hidden max-w-44 shrink-0 truncate font-mono text-[11px] text-muted-foreground sm:inline">
-                  {w.model}
+                <span className="hidden max-w-44 shrink-0 truncate text-[11.5px] text-muted-foreground sm:inline">
+                  {formatModelDisplay(w.provider, w.model, providers)}
                 </span>
               )}
               {lineage?.isolation === 'shared-readonly' && (
                 <span className="flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                   <ShieldCheck className="size-3" />
-                  RO
+                  {t('Read-only')}
                 </span>
               )}
               {lineage?.isolation === 'worktree' && (
-                <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                   <GitBranch className="size-3" />
-                  WT
+                  {t('Worktree')}
                 </span>
               )}
               {isIsoDir && (
                 <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                   <FolderOutput className="size-3" />
-                  {t('Isolated')}
+                  {t('Isolated folder')}
                 </span>
               )}
               {diff && (diff.additions > 0 || diff.deletions > 0) && (
@@ -381,7 +388,7 @@ function LiveWorkerRow({ parentId, worker: w }: { parentId: string; worker: Agen
           {waiting ? <span className="size-2 rounded-full bg-(--dot-warning)" /> : <Spark size={12} />}
         </span>
         <span className="mt-0.5 shrink-0">
-          <Mark provider={w.provider} size={14} />
+          <Mark provider={w.provider} size={16} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
@@ -398,9 +405,9 @@ function LiveWorkerRow({ parentId, worker: w }: { parentId: string; worker: Agen
               </span>
             )}
             {isWt && (
-              <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+              <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
                 <GitBranch className="size-2.5" />
-                WT
+                {t('Worktree')}
               </span>
             )}
           </span>
@@ -456,7 +463,6 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
     () => supervisedWorkersOf(agents, agent.id).filter((w) => isRunning(w) || w.pending.length > 0),
     [agents, agent.id],
   )
-  const notifyingActive = activeWorkers.filter((w) => w.lineage?.notifyParent).length
   const pendingInbox = agent.pendingInboxCount ?? 0
   const paused = !!agent.collaborationStopped || (agent.consecutiveWorkerFailures ?? 0) >= 3
   const showPendingInbox = pendingInbox > 0 && !isRunning(agent) && !paused
@@ -479,20 +485,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   return (
     <div className="flex flex-col gap-2 px-6 pt-1 pb-2" data-find-skip="" data-testid="background-work">
       {activeWorkers.length > 0 && (
-        <div className="rounded-xl border border-border/80 bg-card/75 p-1.5 shadow-2xs" data-testid="live-workers">
-          {notifyingActive > 0 && (
-            <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-1 text-[11.5px] text-muted-foreground">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
-                <span className="truncate">
-                  {tf(notifyingActive === 1 ? 'Waiting on {} subtask' : 'Waiting on {} subtasks', notifyingActive)}
-                </span>
-              </span>
-              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-                {t('Auto-delivers to main')}
-              </span>
-            </div>
-          )}
+        <div className="rounded-xl border border-border/80 bg-card/75 p-1 shadow-2xs" data-testid="live-workers">
           <div className="flex flex-col gap-0.5">
             {activeWorkers.map((w) => (
               <LiveWorkerRow key={w.id} parentId={agent.id} worker={w} />

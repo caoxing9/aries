@@ -78,12 +78,14 @@ Use the `aries_orch` MCP tool when available, or fall back to the local `aries` 
   `aries worker diff <id> [--json]`
   `aries worker artifacts <id> [--path <rel>] [--json]`
   `aries worker cancel <id>`
-- Share durable notes, reports, verdicts, or files on the conversation's Shared Board (zero truncation):
-  MCP: `aries_orch` with `{"action": "board", "op": "list"|"read"|"publish", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
+- Share, update, or remove durable notes, reports, verdicts, or files on the conversation's Shared Notes board (zero truncation):
+  MCP: `aries_orch` with `{"action": "board", "op": "list"|"read"|"publish"|"update"|"delete", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
   CLI:
   `aries board list [--json]`
   `aries board read <itemId> [--json]`
   `aries board publish --title "<title>" [--kind note|file|diff|verdict] [--summary "..."] [--file <path>] [content...]`
+  `aries board update <itemId> [--title "<title>"] [--summary "..."] [content...]`
+  `aries board delete <itemId> | --all`
 
 Defaults: `reviewer` runs `shared-readonly` (inspects the workspace safely without modifying files); `worker` defaults to `isolated` — an isolated git `worktree` inside git repositories (starting from a dirty-tree snapshot when uncommitted changes exist), or an isolated per-worker output directory (`isolated-dir`) in non-git folders so multiple workers can write concurrently without conflict. Never poll in a loop — finish your turn and wait for Aries to deliver coalesced worker results.
 "#;
@@ -442,7 +444,7 @@ pub(crate) fn system_prompt_hint(
         format!(" Ready providers: {}.", providers.join(", "))
     };
     Some(format!(
-        "Aries cross-provider orchestration (`{}`): Prefer this provider's native subagent/swarm/workflow tools for same-provider parallel work. ONLY when a task calls for collaborating with another provider, model, or account (second opinion, cross-check, or cross-provider delegation), read that file and use the `aries_orch` MCP tool (or `aries delegate` / `aries worker` CLI). Discover targets dynamically via `targets` / `aries delegate --list`.{}",
+        "Aries cross-provider orchestration (`{}`): Prefer this provider's native subagent/swarm/workflow tools for same-provider parallel work. When the user mentions or asks for another provider/model (e.g. `@codex`, natural language), OR when a task benefits from collaborating with another provider, model, or account (second opinion, cross-check, or cross-provider parallel work), read that file and delegate directly via the `aries_orch` MCP tool (or `aries delegate` / `aries worker` CLI). Discover targets dynamically via `targets` / `aries delegate --list`.{}",
         skill_path.display(),
         targets
     ))

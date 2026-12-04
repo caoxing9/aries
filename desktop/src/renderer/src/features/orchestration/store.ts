@@ -5,6 +5,7 @@
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
 import { globalAttentionSummary } from '@aries/core/attention'
+import { type DirectModelTarget, inferMentionIsolation } from '@aries/core/mentions'
 import {
   type Agent,
   agentOf,
@@ -47,6 +48,7 @@ export interface HandoffDraft {
   mode: HandoffMode
   brief: string
   initialPrompt: string
+  hasPrefill?: boolean
   loading: boolean
   submitting: boolean
   error?: string
@@ -122,6 +124,7 @@ export interface DelegateDialogOptions {
   includeDiff?: boolean
   notifyParent?: boolean
   defaultProviders?: string[]
+  defaultTargets?: DirectModelTarget[]
   autoRoute?: boolean
   autoRouteStrategy?: 'different_provider' | 'different_family'
   sourceWorkerId?: string
@@ -279,6 +282,7 @@ export function openHandoffDialog(
       brief: prefillBrief?.trim() ?? '',
       initialPrompt:
         mode === 'new_conversation' && hasPrefill ? 'Implement the plan above cleanly and verify your changes.' : '',
+      hasPrefill,
       loading: !hasPrefill,
       submitting: false,
     },
@@ -657,6 +661,8 @@ export async function spawnDelegatedWorkers(
     context?: WorkerContextSpec
     targets?: readonly DelegateTargetChoice[]
     route?: RouteSpec
+    /** Whether to immediately dock/open the worker view beside the main conversation (defaults to true). */
+    openView?: boolean
   },
 ): Promise<Agent[]> {
   const providers = useApp.getState().providers
@@ -690,7 +696,7 @@ export async function spawnDelegatedWorkers(
     }
   }
   if (created.length > 0) {
-    openWorkerView(parent.id, created[0].id)
+    if (opts.openView !== false) openWorkerView(parent.id, created[0].id)
     if (created.length === 1) {
       const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
       notify(tf('Delegated to {}', pLabel))
@@ -702,6 +708,83 @@ export async function spawnDelegatedWorkers(
     failed(t('Could not delegate subtask'))(firstError)
   }
   return created
+}
+
+export interface MentionDispatchResult {
+  created: Agent[]
+  failedTargets: DirectModelTarget[]
+}
+
+/**
+ * Zero-modal direct dispatch for leading `@provider` / `@provider:model`
+ * mentions in the main composer (e.g. `@Codex:gpt-5.4 审查 auth.ts` or
+ * `@Codex @Gemini 对比方案`).
+ * Infers safe isolation (`readonly` for review/Q&A, `isolated` for writes),
+ * carries a compact conversation brief, and auto-returns results to the main
+ * chat without jarringly hijacking the viewport.
+ */
+export async function dispatchMentionedModels(
+  parent: Agent,
+  targets: readonly DirectModelTarget[],
+  prompt: string,
+): Promise<MentionDispatchResult> {
+  const trimmed = prompt.trim()
+  if (!trimmed || targets.length === 0) return { created: [], failedTargets: [] }
+  const providers = useApp.getState().providers
+  const isolation = inferMentionIsolation(trimmed)
+
+  const resolvedTargets: DelegateTargetChoice[] = targets.map((target) => {
+    const p = providers.find((x) => x.id === target.provider)
+    const defModel = p?.models.find((m) => m.isDefault)?.id ?? p?.models[0]?.id
+    return {
+      provider: target.provider,
+      model: target.model || defModel,
+      modeId: isolation === 'isolated' ? defaultWorktreeMode(parent, p, providers) : undefined,
+    }
+  })
+
+  const requests = planDelegateSpawns({
+    parent,
+    prompt: trimmed,
+    isolation,
+    notifyParent: true,
+    context: { mode: 'brief' },
+    targets: resolvedTargets,
+    providers,
+  })
+  if (requests.length === 0) return { created: [], failedTargets: [...targets] }
+
+  const results = await Promise.allSettled(
+    requests.map((body) => client.request('agent.worker.spawn.request', body, 60_000)),
+  )
+  const created: Agent[] = []
+  const failedTargets: DirectModelTarget[] = []
+  let firstError: unknown = null
+  for (let i = 0; i < results.length; i++) {
+    const res = results[i]
+    if (res.status === 'fulfilled') {
+      const worker = agentOf(res.value.agent)
+      if (worker) {
+        upsertAgent(worker)
+        created.push(worker)
+      } else {
+        failedTargets.push(targets[i])
+      }
+    } else {
+      failedTargets.push(targets[i])
+      if (!firstError) firstError = res.reason
+    }
+  }
+  if (created.length === 1) {
+    const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
+    notify(tf('Delegated to {}', pLabel))
+  } else if (created.length > 1) {
+    notify(tf('Delegated to {} models', created.length))
+  }
+  if (firstError) {
+    failed(t('Could not delegate subtask'))(firstError)
+  }
+  return { created, failedTargets }
 }
 
 /** Spawns a supervised parallel worker (isolated worktree/folder or read-only) docked beside the main thread. */
@@ -756,12 +839,105 @@ export async function publishBoardItem(
     const board = boardOf(payload.board)
     if (board) upsertBoard(board)
     const item = boardItemOf(payload.item)
-    notify(t('Published to shared board'))
+    notify(t('Saved to shared notes'))
     return item
   } catch (error) {
-    failed(t('Could not publish to board'))(error)
+    failed(t('Could not save shared note'))(error)
     return null
   }
+}
+
+/** Updates a text/markdown Shared Note in place (e.g. correcting an off-track AI conclusion). */
+export async function updateBoardItem(
+  boardId: string,
+  itemId: string,
+  opts: { content: string; title?: string; summary?: string; expectedUpdatedAt?: string },
+): Promise<BoardItem | null> {
+  try {
+    const payload = await client.request(
+      'agent.board.update.request',
+      {
+        boardId,
+        itemId,
+        content: opts.content,
+        ...(opts.title?.trim() ? { title: opts.title.trim() } : {}),
+        ...(opts.summary?.trim() ? { summary: opts.summary.trim() } : {}),
+        ...(opts.expectedUpdatedAt ? { expectedUpdatedAt: opts.expectedUpdatedAt } : {}),
+      },
+      30_000,
+    )
+    const board = boardOf(payload.board)
+    if (board) upsertBoard(board)
+    const item = boardItemOf(payload.item)
+    if (item && get().boardPreview?.boardId === boardId && get().boardPreview?.item.id === itemId) {
+      set({ boardPreview: { boardId, item } })
+    }
+    notify(t('Saved changes'))
+    return item
+  } catch (error) {
+    failed(t('Could not update shared note'))(error)
+    return null
+  }
+}
+
+/** Deletes a single Shared Note (and removes its backing file on disk so future workers stop reading it). */
+export async function deleteBoardItem(boardId: string, itemId: string): Promise<boolean> {
+  try {
+    const payload = await client.request('agent.board.delete.request', { boardId, itemId }, 30_000)
+    const board = boardOf(payload.board)
+    if (board) upsertBoard(board)
+    if (get().boardPreview?.boardId === boardId && get().boardPreview?.item.id === itemId) {
+      closeBoardItemPreview()
+    }
+    notify(t('Removed from shared notes'))
+    return true
+  } catch (error) {
+    failed(t('Could not remove shared note'))(error)
+    return false
+  }
+}
+
+/** Clears every Shared Note on `boardId` (deleting backing files on disk). */
+export async function clearBoard(boardId: string): Promise<boolean> {
+  try {
+    const payload = await client.request('agent.board.delete.request', { boardId, clearAll: true }, 30_000)
+    const board = boardOf(payload.board)
+    if (board) upsertBoard(board)
+    if (get().boardPreview?.boardId === boardId) {
+      closeBoardItemPreview()
+    }
+    notify(t('Cleared shared notes'))
+    return true
+  } catch (error) {
+    failed(t('Could not clear shared notes'))(error)
+    return false
+  }
+}
+
+/** Quotes a Shared Note into the root conversation's composer so the user can steer the main agent. */
+export function quoteBoardItemToParent(boardId: string, item: BoardItem, content: string): void {
+  const clean = content.trim()
+  if (!clean) return
+  quoteInComposer(boardId, clean, `${t('Shared note')}: ${item.title}`)
+  closeBoardItemPreview()
+  viewOf(boardId)?.focus()
+  notify(t('Added to main composer'))
+}
+
+/** Opens the cross-model dialog pre-attached with a Shared Note so another model can verify or challenge it. */
+export function openAskFromBoardItem(boardId: string, item: BoardItem): void {
+  const parent = useApp.getState().agents[boardId]
+  if (!parent) return
+  const other = defaultOtherProvider(item.provider || parent.provider)
+  closeBoardItemPreview()
+  openDelegateDialog(parent, {
+    title: t('Ask another model'),
+    isolation: 'readonly',
+    contextMode: 'attach',
+    attachments: [{ kind: 'board', itemId: item.id }],
+    notifyParent: false,
+    defaultProviders: other ? [other.provider] : undefined,
+  })
 }
 
 /** Spawns a read-only cross-model reviewer on the same workspace (sees uncommitted diffs). */

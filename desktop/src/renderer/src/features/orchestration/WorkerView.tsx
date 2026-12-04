@@ -5,7 +5,6 @@
 import {
   AlertTriangle,
   ArrowLeft,
-  BookmarkPlus,
   Check,
   ChevronDown,
   Copy,
@@ -16,7 +15,6 @@ import {
   GitBranch,
   Loader2,
   MessageSquareReply,
-  Route,
   Shield,
   ShieldCheck,
   Square,
@@ -33,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, tf, useZh } from '@/i18n'
+import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, type Opt, type WorkerArtifact } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { client, loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
@@ -49,23 +48,9 @@ import {
   lastAssistantReply,
   openForwardWorkerDialog,
   openWorkerDiffDialog,
-  publishBoardItem,
   sendToWorker,
   sendWorkerFeedbackToParent,
 } from './store'
-
-function roleLabel(role?: string): string {
-  switch (role) {
-    case 'reviewer':
-      return t('Review')
-    case 'side':
-      return t('Side chat')
-    case 'compare':
-      return t('Compare')
-    default:
-      return t('Worker')
-  }
-}
 
 function WorkerModePicker({ workerId, modeId, modes }: { workerId: string; modeId?: string; modes: Opt[] }) {
   if (!modes.length) return null
@@ -342,8 +327,6 @@ export function WorkerView({
   const [replyText, setReplyText] = useState('')
   const [sending, setSending] = useState(false)
   const [applying, setApplying] = useState(false)
-  const [publishing, setPublishing] = useState(false)
-  const [published, setPublished] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -394,6 +377,18 @@ export function WorkerView({
   const lineage = worker.lineage
   const providerObj = providers.find((p) => p.id === worker.provider)
   const providerLabel = providerObj?.label ?? worker.provider
+  const modelDisplay = formatModelDisplay(worker.provider, worker.model, providers)
+  const modelTooltip = [
+    modelDisplay,
+    lineage?.routeReason,
+    lineage?.role === 'side' && lineage.contextMode === 'fork'
+      ? t('Forked from parent conversation')
+      : lineage?.role === 'side' && lineage.contextMode === 'brief'
+        ? t('Carries parent conversation context summary')
+        : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const workerModes = worker.modes.length ? worker.modes : (providerObj?.modes ?? [])
   const isReadOnly = lineage?.isolation === 'shared-readonly'
   const isWorktree = lineage?.isolation === 'worktree'
@@ -406,22 +401,17 @@ export function WorkerView({
   const canSendBack =
     !running && (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
   const canForward = !running && !!parent && (!!latestReply || (isIsolatedDir && artifacts.length > 0))
-  const canPublish = !running && !!latestReply
-
-  const handlePublish = async () => {
-    if (!latestReply || publishing) return
-    setPublishing(true)
-    const item = await publishBoardItem(worker, {
-      title: lineage?.label || worker.title || `${providerLabel} note`,
-      kind: lineage?.role === 'reviewer' ? 'verdict' : 'note',
-      content: latestReply,
-    })
-    setPublishing(false)
-    if (item) {
-      setPublished(true)
-      setTimeout(() => setPublished(false), 2500)
-    }
-  }
+  const hasMetaOrActions =
+    isReadOnly ||
+    isWorktree ||
+    isIsolatedDir ||
+    (!isReadOnly && workerModes.length > 0) ||
+    hasDiff ||
+    !!lineage?.appliedAt ||
+    canSendBack ||
+    canForward ||
+    canPreviewDiff ||
+    canApply
 
   const sendFollowUp = async () => {
     const trimmed = replyText.trim()
@@ -434,11 +424,14 @@ export function WorkerView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="worker-view" data-embedded={embedded || undefined}>
-      {/* Two-tier structured header: title + metadata on top, spacious actions below when needed */}
+      {/* Compact header: title + quiet model label on top, actions & isolation below only when present */}
       <div
-        className={cn('flex shrink-0 flex-col gap-2 border-b bg-card/40', embedded ? 'px-3.5 py-2.5' : 'px-5 py-2.5')}
+        className={cn(
+          'flex shrink-0 flex-col border-b bg-card/40',
+          embedded ? 'gap-1.5 px-3 py-2' : 'gap-2 px-5 py-2.5',
+        )}
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {!embedded && (
             <>
               <Button
@@ -453,11 +446,14 @@ export function WorkerView({
               <div className="h-4 w-px bg-border" />
             </>
           )}
-          <Mark provider={worker.provider} size={15} />
-          <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-foreground">
+          <Mark provider={worker.provider} size={17} />
+          <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">
             {lineage?.label || worker.title}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground" title={modelTooltip || undefined}>
+            · {modelDisplay}
+          </span>
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <StatusDot
               status={
                 worker.pending.length
@@ -473,17 +469,17 @@ export function WorkerView({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 px-2.5 text-[12px]"
+                className="h-6.5 px-2 text-[11.5px]"
                 onClick={() => stopAgent(worker.id)}
               >
-                <Square className="size-3" />
+                <Square className="size-2.5" />
                 {t('Stop')}
               </Button>
             ) : (
               <Button
                 size="icon"
                 variant="ghost"
-                className="size-7 text-muted-foreground hover:text-(--danger)"
+                className="size-6.5 text-muted-foreground hover:text-(--danger)"
                 title={t('Archive worker')}
                 aria-label={t('Archive worker')}
                 onClick={() => void cleanupWorker(worker.id)}
@@ -494,156 +490,115 @@ export function WorkerView({
           </span>
         </div>
 
-        {/* Metadata pills + 1-click actions */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-            title={
-              lineage?.role === 'side' && lineage.contextMode === 'fork'
-                ? t('Forked from parent conversation')
-                : lineage?.role === 'side' && lineage.contextMode === 'brief'
-                  ? t('Carries parent conversation context summary')
-                  : undefined
-            }
-          >
-            {roleLabel(lineage?.role)}
-          </span>
-          <span className="max-w-44 truncate rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-            {worker.model || providerLabel}
-          </span>
-          {lineage?.routeReason && (
-            <span
-              className="flex max-w-56 items-center gap-1 truncate rounded-md bg-primary/8 px-2 py-0.5 text-[11px] text-primary"
-              title={lineage.routeReason}
-              data-testid="worker-route-reason"
-            >
-              <Route className="size-3 shrink-0" />
-              <span className="truncate">{lineage.routeReason}</span>
-            </span>
-          )}
-          {isReadOnly && (
-            <span className="flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-              <ShieldCheck className="size-3" />
-              {t('Read-only')}
-            </span>
-          )}
-          {isWorktree && (
-            <span
-              className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
-              title={lineage?.fromDirty ? t('Dirty snapshot baseline') : undefined}
-            >
-              <GitBranch className="size-3" />
-              WT
-            </span>
-          )}
-          {isIsolatedDir && (
-            <span className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-              <FolderOutput className="size-3" />
-              {t('Isolated')}
-            </span>
-          )}
-          {!isReadOnly && <WorkerModePicker workerId={worker.id} modeId={worker.modeId} modes={workerModes} />}
-          {hasDiff && diff && (
-            <button
-              type="button"
-              disabled={!canPreviewDiff}
-              onClick={() => canPreviewDiff && openWorkerDiffDialog(worker)}
-              title={t('Preview diff')}
-              className={cn(
-                'flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px]',
-                canPreviewDiff && 'hover:bg-accent',
-              )}
-            >
-              <span className="text-success">+{diff.additions}</span>
-              <span className="text-destructive">−{diff.deletions}</span>
-            </button>
-          )}
-          {lineage?.appliedAt && (
-            <span className="flex items-center gap-1 rounded-md bg-(--ok)/12 px-2 py-0.5 text-[11px] font-medium text-(--ok)">
-              <Check className="size-3" />
-              {t('Applied')}
-            </span>
-          )}
+        {/* High-signal isolation, permissions & 1-click actions */}
+        {hasMetaOrActions && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isReadOnly && (
+              <span className="flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                <ShieldCheck className="size-3" />
+                {t('Read-only')}
+              </span>
+            )}
+            {isWorktree && (
+              <span
+                className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                title={lineage?.fromDirty ? t('Dirty snapshot baseline') : lineage?.worktreeBranch}
+              >
+                <GitBranch className="size-3" />
+                {t('Worktree')}
+              </span>
+            )}
+            {isIsolatedDir && (
+              <span className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                <FolderOutput className="size-3" />
+                {t('Isolated folder')}
+              </span>
+            )}
+            {!isReadOnly && <WorkerModePicker workerId={worker.id} modeId={worker.modeId} modes={workerModes} />}
+            {hasDiff && diff && (
+              <button
+                type="button"
+                disabled={!canPreviewDiff}
+                onClick={() => canPreviewDiff && openWorkerDiffDialog(worker)}
+                title={t('Preview diff')}
+                className={cn(
+                  'flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px]',
+                  canPreviewDiff && 'hover:bg-accent',
+                )}
+              >
+                <span className="text-success">+{diff.additions}</span>
+                <span className="text-destructive">−{diff.deletions}</span>
+              </button>
+            )}
+            {lineage?.appliedAt && (
+              <span className="flex items-center gap-1 rounded-md bg-(--ok)/12 px-1.5 py-0.5 text-[11px] font-medium text-(--ok)">
+                <Check className="size-3" />
+                {t('Applied')}
+              </span>
+            )}
 
-          {(canSendBack || canForward || canPublish || canPreviewDiff || canApply) && (
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              {canSendBack && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-7 px-2.5 text-[12px]"
-                  onClick={() => {
-                    const reply = latestReply || lastAssistantReply(worker.id)
-                    sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
-                  }}
-                >
-                  <MessageSquareReply className="size-3.5" />
-                  {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
-                </Button>
-              )}
-              {canForward && parent && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-7 px-2.5 text-[12px]"
-                  title={t('Forward to another model')}
-                  onClick={() => openForwardWorkerDialog(parent, worker, latestReply || lastAssistantReply(worker.id))}
-                  data-testid="worker-forward-btn"
-                >
-                  <Forward className="size-3.5" />
-                  {t('Forward…')}
-                </Button>
-              )}
-              {canPublish && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-7 px-2.5 text-[12px]"
-                  disabled={publishing}
-                  title={t('Publish to board')}
-                  onClick={() => void handlePublish()}
-                  data-testid="worker-publish-board-btn"
-                >
-                  {publishing ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : published ? (
-                    <Check className="size-3.5 text-success" />
-                  ) : (
-                    <BookmarkPlus className="size-3.5" />
-                  )}
-                  {published ? t('Published') : t('Publish to board')}
-                </Button>
-              )}
-              {canPreviewDiff && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="h-7 px-2.5 text-[12px]"
-                  onClick={() => openWorkerDiffDialog(worker)}
-                  data-testid="worker-preview-diff-btn"
-                >
-                  <FileDiff className="size-3.5" />
-                  {t('Diff')}
-                </Button>
-              )}
-              {canApply && (
-                <Button
-                  size="sm"
-                  className="h-7 px-2.5 text-[12px]"
-                  disabled={applying}
-                  onClick={async () => {
-                    setApplying(true)
-                    await applyWorkerChanges(worker, false)
-                    setApplying(false)
-                  }}
-                >
-                  <Check className="size-3.5" />
-                  {t('Apply changes')}
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
+            {(canSendBack || canForward || canPreviewDiff || canApply) && (
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {canSendBack && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-6.5 px-2 text-[11.5px]"
+                    onClick={() => {
+                      const reply = latestReply || lastAssistantReply(worker.id)
+                      sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
+                    }}
+                  >
+                    <MessageSquareReply className="size-3" />
+                    {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
+                  </Button>
+                )}
+                {canForward && parent && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-6.5 px-2 text-[11.5px]"
+                    title={t('Forward to another model')}
+                    onClick={() =>
+                      openForwardWorkerDialog(parent, worker, latestReply || lastAssistantReply(worker.id))
+                    }
+                    data-testid="worker-forward-btn"
+                  >
+                    <Forward className="size-3" />
+                    {t('Forward…')}
+                  </Button>
+                )}
+                {canPreviewDiff && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-6.5 px-2 text-[11.5px]"
+                    onClick={() => openWorkerDiffDialog(worker)}
+                    data-testid="worker-preview-diff-btn"
+                  >
+                    <FileDiff className="size-3" />
+                    {t('Diff')}
+                  </Button>
+                )}
+                {canApply && (
+                  <Button
+                    size="sm"
+                    className="h-6.5 px-2 text-[11.5px]"
+                    disabled={applying}
+                    onClick={async () => {
+                      setApplying(true)
+                      await applyWorkerChanges(worker, false)
+                      setApplying(false)
+                    }}
+                  >
+                    <Check className="size-3" />
+                    {t('Apply changes')}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Live streaming timeline */}

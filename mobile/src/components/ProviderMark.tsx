@@ -3,8 +3,11 @@
 // desktop app's (desktop/src/renderer/src/features/composer/marks), their
 // comments and titles left out.
 
+import { Text, View } from 'react-native'
 import { SvgXml } from 'react-native-svg'
 import { useCSSVariable } from 'uniwind'
+import { providerAliasBadge } from '@aries/core/model'
+import { useApp } from '@/lib/app'
 import { Icon } from './Icon'
 
 const MARKS: Record<string, string> = {
@@ -19,11 +22,53 @@ const MARKS: Record<string, string> = {
   grok: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 1024 1024" fill="none"><path fill="currentColor" d="M395.479 633.828L735.91 381.105C752.599 368.715 776.454 373.548 784.406 392.792C826.26 494.285 807.561 616.253 724.288 699.996C641.016 783.739 525.151 802.104 419.247 760.277L303.556 814.143C469.49 928.202 670.987 899.995 796.901 773.282C896.776 672.843 927.708 535.937 898.785 412.476L899.047 412.739C857.105 231.37 909.358 158.874 1016.4 10.6326C1018.93 7.11771 1021.47 3.60279 1024 0L883.144 141.651V141.212L395.392 633.916"/><path fill="currentColor" d="M325.226 695.251C206.128 580.84 226.662 403.776 328.285 301.668C403.431 226.097 526.549 195.254 634.026 240.596L749.454 186.994C728.657 171.88 702.007 155.623 671.424 144.2C533.19 86.9942 367.693 115.465 255.323 228.382C147.234 337.081 113.244 504.215 171.613 646.833C215.216 753.423 143.739 828.818 71.7385 904.916C46.2237 931.893 20.6216 958.87 0 987.429L325.139 695.339"/></svg>',
 }
 
-export function ProviderMark({ family, size = 18 }: { family: string; size?: number }) {
+export function ProviderMark({
+  family,
+  provider,
+  size = 18,
+  badge = true,
+}: {
+  family: string
+  /** Concrete provider id (e.g. `antigravity`, `bo`) for unified multi-account corner alias badges. */
+  provider?: string
+  size?: number
+  badge?: boolean
+}) {
+  const providers = useApp((s) => s.providers)
   const fg = useCSSVariable('--color-foreground')
   const primary = useCSSVariable('--color-primary')
   const xml = MARKS[family]
-  if (!xml) return <Icon sf="cpu" md="memory" size={size} color="muted-foreground" />
+  const alias = badge && provider ? providerAliasBadge(provider, providers) : undefined
   const tint = family === 'gemini' ? primary : fg
-  return <SvgXml xml={xml} width={size} height={size} color={typeof tint === 'string' ? tint : undefined} />
+  const glyph = xml ? (
+    <SvgXml xml={xml} width={size} height={size} color={typeof tint === 'string' ? tint : undefined} />
+  ) : (
+    <Icon sf="cpu" md="memory" size={size} color="muted-foreground" />
+  )
+  if (!alias) return glyph
+  const large = size >= 18
+  return (
+    <View style={{ width: size, height: size, marginRight: large ? 4 : 3, position: 'relative' }}>
+      {glyph}
+      <View
+        className="items-center justify-center rounded-full border border-border bg-card"
+        style={{
+          position: 'absolute',
+          right: large ? -5 : -4,
+          bottom: large ? -3 : -2,
+          height: large ? 13 : 11,
+          minWidth: large ? 17 : 14,
+          paddingHorizontal: large ? 3 : 2,
+        }}
+      >
+        <Text
+          className="font-semibold text-foreground"
+          style={{ fontSize: large ? 8 : 6.5, lineHeight: large ? 10 : 8.5 }}
+          numberOfLines={1}
+        >
+          {alias}
+        </Text>
+      </View>
+    </View>
+  )
 }

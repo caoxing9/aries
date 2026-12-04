@@ -52,7 +52,7 @@ import {
   toggleFavoriteModel,
   useLocal,
 } from './controls'
-import { family, Mark } from './marks'
+import { Mark } from './marks'
 
 /** Asks the picker on screen to open (`/model`). */
 export const OPEN_MODEL_PICKER = 'aries:open-model-picker'
@@ -130,17 +130,6 @@ function olderRows(rows: Row[], selected: string): Set<string> {
   )
 }
 
-/** An agent's initials, on its mark when another of the same CLI is on too: `Claude Work` is `CW`. */
-export function initials(label: string): string {
-  return label
-    .split(/\s+/)
-    .map((w) => Array.from(w).find((c) => /[\p{L}\p{N}]/u.test(c)) ?? '')
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase()
-}
-
 /** The picker's chip: the agent's mark, the model, its reasoning (and ⚡ when fast). */
 export function ModelPicker({ target }: { target: ControlTarget }) {
   const c = target.controls
@@ -178,7 +167,7 @@ export function ModelPicker({ target }: { target: ControlTarget }) {
             'focus-visible:ring-2 focus-visible:ring-ring/40 data-[state=open]:bg-accent/70 data-[state=open]:text-foreground',
           )}
         >
-          <Mark provider={c.provider} size={16} />
+          <Mark provider={c.provider} size={18} />
           <span className="max-w-56 truncate">{name}</span>
           {(thinking || fast) && (
             <span className="flex shrink-0 items-center gap-1">
@@ -248,7 +237,7 @@ function Panel({ target, close }: { target: ControlTarget; close: () => void }) 
 }
 
 function Rail({ providers, tab, setTab }: { providers: Provider[]; tab: Tab; setTab: (t: Tab) => void }) {
-  const button = (target: Tab, body: React.ReactNode, label: string, faded: boolean, badge?: string) => {
+  const button = (target: Tab, body: React.ReactNode, label: string, faded: boolean) => {
     const on =
       target.kind === tab.kind && (target.kind === 'favorites' || (tab.kind === 'agent' && target.id === tab.id))
     return (
@@ -263,14 +252,7 @@ function Rail({ providers, tab, setTab }: { providers: Provider[]; tab: Tab; set
               faded && 'opacity-50',
             )}
           >
-            <span className="relative flex size-6 items-center justify-center">
-              {body}
-              {badge && (
-                <span className="absolute -right-[3px] -bottom-[3px] flex h-3 min-w-3 items-center justify-center rounded-full border border-foreground/15 bg-popover px-0.5 text-[7px] font-semibold text-muted-foreground">
-                  {badge}
-                </span>
-              )}
-            </span>
+            <span className="relative flex size-6 items-center justify-center">{body}</span>
             <span className={cn('absolute top-2 right-0 h-5 w-[3px] rounded-full bg-primary', !on && 'opacity-0')} />
           </button>
         </TooltipTrigger>
@@ -288,16 +270,14 @@ function Rail({ providers, tab, setTab }: { providers: Provider[]; tab: Tab; set
           false,
         )}
         <div className="h-px bg-border/70" />
-        {providers.map((p) => {
-          const shared = providers.filter((q) => family(q.id, providers) === family(p.id, providers)).length > 1
-          return button(
+        {providers.map((p) =>
+          button(
             { kind: 'agent', id: p.id },
-            <Mark provider={p.id} size={20} />,
+            <Mark provider={p.id} size={22} className="mr-0" />,
             p.label,
             !providerAvailable(p),
-            shared ? initials(p.label) : undefined,
-          )
-        })}
+          ),
+        )}
       </div>
     </div>
   )
@@ -522,7 +502,7 @@ function ModelRow({
         onClick={onPick}
         className="flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left outline-none"
       >
-        <Mark provider={r.provider} size={16} />
+        <Mark provider={r.provider} size={19} />
         <span className="min-w-0 shrink truncate text-[14px]">{r.name}</span>
         {selected && <Check className="size-3.5 shrink-0 text-muted-foreground" />}
         {r.subscription && (

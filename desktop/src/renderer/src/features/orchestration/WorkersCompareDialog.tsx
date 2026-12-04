@@ -5,7 +5,6 @@
 
 import {
   AlertTriangle,
-  BookmarkPlus,
   Check,
   Columns2,
   Copy,
@@ -17,13 +16,20 @@ import {
   GitBranch,
   Loader2,
   MessageSquareReply,
-  Route,
   ShieldCheck,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogCloseButton,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
+import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
@@ -40,7 +46,6 @@ import {
   openWorkerDiffDialog,
   openWorkerView,
   pickDefaultCompareWorkers,
-  publishBoardItem,
   sendWorkerFeedbackToParent,
   toggleCompareWorker,
   useOrchestration,
@@ -51,8 +56,6 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
   const timeline = useApp((s) => s.timelines[worker.id])
   const providers = useApp((s) => s.providers)
   const [applying, setApplying] = useState(false)
-  const [publishing, setPublishing] = useState(false)
-  const [published, setPublished] = useState(false)
 
   const running = isRunning(worker)
   const waiting = worker.pending.length > 0
@@ -80,7 +83,7 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
   }, [timeline?.items, worker.status])
 
   const lineage = worker.lineage
-  const providerLabel = providers.find((p) => p.id === worker.provider)?.label ?? worker.provider
+  const modelDisplay = formatModelDisplay(worker.provider, worker.model, providers)
   const isReadOnly = lineage?.isolation === 'shared-readonly'
   const isWorktree = lineage?.isolation === 'worktree'
   const isIsolatedDir = lineage?.isolation === 'isolated-dir'
@@ -99,21 +102,6 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
     setApplying(true)
     await applyWorkerChanges(worker, false)
     setApplying(false)
-  }
-
-  const handlePublish = async () => {
-    if (!latestReply || publishing) return
-    setPublishing(true)
-    const item = await publishBoardItem(worker, {
-      title: lineage?.label || worker.title || `${providerLabel} note`,
-      kind: lineage?.role === 'reviewer' ? 'verdict' : 'note',
-      content: latestReply,
-    })
-    setPublishing(false)
-    if (item) {
-      setPublished(true)
-      setTimeout(() => setPublished(false), 2500)
-    }
   }
 
   return (
@@ -146,8 +134,11 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-            {worker.model || providerLabel}
+          <span
+            className="max-w-full truncate rounded bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+            title={[modelDisplay, lineage?.routeReason].filter(Boolean).join(' · ')}
+          >
+            {modelDisplay}
           </span>
           {isReadOnly && (
             <span className="flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
@@ -156,31 +147,21 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
             </span>
           )}
           {isWorktree && (
-            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
               <GitBranch className="size-3" />
-              WT
+              {t('Worktree')}
             </span>
           )}
           {isIsolatedDir && (
             <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
               <FolderOutput className="size-3" />
-              {t('Isolated')}
+              {t('Isolated folder')}
             </span>
           )}
           {lineage?.appliedAt && (
             <span className="flex items-center gap-1 rounded bg-(--ok)/12 px-2 py-0.5 text-[11px] font-medium text-(--ok)">
               <Check className="size-3" />
               {t('Applied')}
-            </span>
-          )}
-          {lineage?.routeReason && (
-            <span
-              className="flex max-w-full items-center gap-1 truncate rounded bg-primary/8 px-2 py-0.5 text-[11px] text-primary"
-              title={lineage.routeReason}
-              data-testid="compare-route-reason"
-            >
-              <Route className="size-3 shrink-0" />
-              <span className="truncate">{lineage.routeReason}</span>
             </span>
           )}
         </div>
@@ -279,23 +260,6 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
           <Forward className="size-3.5" />
           {t('Forward…')}
         </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground"
-          disabled={running || !latestReply || publishing}
-          title={t('Publish to board')}
-          onClick={() => void handlePublish()}
-        >
-          {publishing ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : published ? (
-            <Check className="size-3.5 text-success" />
-          ) : (
-            <BookmarkPlus className="size-3.5" />
-          )}
-          {t('Publish')}
-        </Button>
         <span className="flex-1" />
         {canApplyDiff ? (
           <Button size="sm" className="h-7 px-2.5 text-[12px]" disabled={applying} onClick={() => void handleApply()}>
@@ -371,15 +335,17 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
   return (
     <Dialog open onOpenChange={(open) => !open && closeWorkersCompare()}>
       <DialogContent
+        showCloseButton={false}
         className={cn('flex h-[min(88vh,860px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-none', dialogWidth)}
         data-testid="workers-compare-dialog"
       >
-        <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3.5 pr-12">
+        <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3">
           <Columns2 className="size-4 shrink-0 text-primary" />
           <DialogTitle className="text-[15px] font-semibold">{t('Compare workers')}</DialogTitle>
           <DialogDescription className="text-[12.5px] text-muted-foreground">
             {t('Select up to 3 workers to compare side by side')}
           </DialogDescription>
+          <DialogCloseButton className="ml-auto -mr-1.5" />
         </DialogHeader>
 
         {/* Worker selector pill bar */}

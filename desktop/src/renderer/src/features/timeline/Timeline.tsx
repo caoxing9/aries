@@ -12,6 +12,7 @@ import { deliver, sentOf, useConversation } from '../conversation/store'
 import { ArtifactCards, ChangesCard, ElapsedLine, GroupLine, MadeCards, TodoCard, TurnStats, WorkLine } from './Cards'
 import { foldAs, type Row, rowKey, turnArtifacts, turnMade } from '@aries/core/fold'
 import { splitPullRequestLinks } from '@aries/core/github'
+import { type DirectModelTarget, formatModelDisplay, modelDisplayParts, splitModelMentions } from '@aries/core/mentions'
 import { LiveRow } from './Live'
 import { Markdown, PullRequestChip } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
@@ -74,6 +75,28 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
         </span>
       </span>
     </PictureHover>
+  )
+}
+
+/** A subtle inline brand pill for a sent `@Provider:model` mention inside a user bubble. */
+function SentModelChip({ mention }: { mention: DirectModelTarget }) {
+  const providers = useApp((s) => s.providers)
+  const parts = modelDisplayParts(mention.provider, mention.model, providers)
+  return (
+    <span
+      title={parts.full}
+      data-testid="sent-model-chip"
+      className="mx-0.5 inline-flex h-[21px] -translate-y-px items-center gap-[5px] rounded-full border border-current/15 bg-current/[0.07] pr-2 pl-1.5 align-middle text-[12.5px] leading-none text-inherit"
+    >
+      <Mark provider={parts.providerId} size={14} />
+      <span className="font-medium tracking-[-0.005em]">{parts.primary}</span>
+      {parts.secondary && (
+        <>
+          <span className="opacity-45">·</span>
+          <span className="opacity-75">{parts.secondary}</span>
+        </>
+      )}
+    </span>
   )
 }
 
@@ -164,6 +187,7 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
   // What it carried: kept when it was sent from here, else found in the agents' records on this Mac.
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
+  const providers = useApp((s) => s.providers)
   const [shown, setShown] = useState<string | null>(null)
   const [notes, rest] = splitNotes(item.text)
   const at = rest.indexOf(CONTEXT_MARK)
@@ -207,7 +231,13 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>
                     'text' in part ? (
-                      <span key={`${i}-${j}`}>{part.text}</span>
+                      splitModelMentions(part.text, providers).map((seg, k) =>
+                        'text' in seg ? (
+                          <span key={`${i}-${j}-${k}`}>{seg.text}</span>
+                        ) : (
+                          <SentModelChip key={`${i}-${j}-${k}`} mention={seg.mention} />
+                        ),
+                      )
                     ) : (
                       <PullRequestChip key={`${i}-${j}`} pr={part.pr} agentId={agentId} onBubble />
                     ),
@@ -371,10 +401,7 @@ function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' 
 function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   const [open, setOpen] = useState(false)
   const providers = useApp((s) => s.providers)
-  const labelOf = (provider: string, model?: string) => {
-    const p = providers.find((x) => x.id === provider)?.label ?? provider
-    return model ? `${p} · ${model}` : p
-  }
+  const labelOf = (provider: string, model?: string) => formatModelDisplay(provider, model, providers)
   return (
     <div className="my-2 flex flex-col items-center gap-1.5 select-none" data-testid="handoff-divider">
       <div className="flex w-full items-center gap-2">
@@ -387,10 +414,10 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
             item.summary && 'hover:border-primary/40 hover:text-foreground',
           )}
         >
-          {item.fromProvider && <Mark provider={item.fromProvider} size={13} />}
+          {item.fromProvider && <Mark provider={item.fromProvider} size={15} />}
           <span className="max-w-44 truncate">{labelOf(item.fromProvider, item.fromModel)}</span>
           <ArrowRight className="size-3 shrink-0 text-primary" />
-          <Mark provider={item.toProvider} size={13} />
+          <Mark provider={item.toProvider} size={15} />
           <span className="max-w-44 truncate font-medium text-foreground">
             {labelOf(item.toProvider, item.toModel)}
           </span>

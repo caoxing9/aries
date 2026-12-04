@@ -5,7 +5,10 @@ import {
   bubbledPendingOf,
   isSupervisedWorker,
   permissionOf,
+  type Provider,
+  providerAliasBadge,
   providerFamily,
+  providerHasFamilySiblings,
   providerOf,
   providerSignedIn,
   providerTrailOf,
@@ -314,5 +317,52 @@ describe('agentOf', () => {
     expect(a?.lineage?.appliedPaths).toEqual(['src/a.ts', 'src/b.ts'])
     expect(a?.lineage?.appliedAt).toBeUndefined()
     expect(a?.lineage?.routeReason).toBe('different_family · highest remaining quota (82%)')
+  })
+})
+
+describe('providerAliasBadge and providerHasFamilySiblings', () => {
+  const p = (id: string, family: string, label: string, enabled = true): Provider => ({
+    id,
+    family,
+    label,
+    status: 'ready',
+    enabled,
+    models: [],
+    modes: [],
+  })
+
+  it('returns undefined when a provider is the only enabled member of its family', () => {
+    const list = [p('codex', 'codex', 'Codex'), p('antigravity', 'antigravity', 'Antigravity')]
+    expect(providerHasFamilySiblings('codex', list)).toBe(false)
+    expect(providerAliasBadge('codex', list)).toBeUndefined()
+    expect(providerAliasBadge('antigravity', list)).toBeUndefined()
+  })
+
+  it('takes the first 2 uppercase chars (or 1 CJK char) when >= 2 providers share the same family', () => {
+    const list = [
+      p('codex', 'codex', 'Codex'),
+      p('antigravity', 'antigravity', 'Antigravity'),
+      p('bo', 'antigravity', 'Bo'),
+      p('cn', 'antigravity', '公司号'),
+    ]
+    expect(providerAliasBadge('codex', list)).toBeUndefined()
+    expect(providerAliasBadge('antigravity', list)).toBe('AN')
+    expect(providerAliasBadge('bo', list)).toBe('BO')
+    expect(providerAliasBadge('cn', list)).toBe('公')
+  })
+
+  it('resolves collisions deterministically when siblings share the same first 2 letters', () => {
+    const list = [
+      p('claude', 'claude', 'Claude Code'),
+      p('claude-work', 'claude', 'Claude Work'),
+      p('claude-2', 'claude', 'Claude 2'),
+      p('claude-world', 'claude', 'Claude World'),
+    ]
+    expect(providerAliasBadge('claude', list)).toBe('CL')
+    expect(providerAliasBadge('claude-work', list)).toBe('CW')
+    expect(providerAliasBadge('claude-2', list)).toBe('C2')
+    const world = providerAliasBadge('claude-world', list)
+    expect(world).toBeTruthy()
+    expect(new Set(['CL', 'CW', 'C2', world]).size).toBe(4)
   })
 })

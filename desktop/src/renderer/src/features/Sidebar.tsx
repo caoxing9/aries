@@ -21,6 +21,7 @@ import {
   Cpu,
   Ellipsis,
   Folder,
+  FolderOpen,
   FolderPlus,
   GitFork,
   GitPullRequest,
@@ -136,9 +137,11 @@ import {
   closeWorkerView,
   globalAttentionSummary,
   ProviderStack,
-  SidebarTreeToggle,
+  SidebarTreeCollapsedCount,
+  SidebarTreeLeading,
   SidebarWorkerTree,
   useOrchestration,
+  workerNeedsAttentionInTree,
 } from './orchestration'
 import { StatusMark } from './shell/StatusMark'
 
@@ -792,9 +795,24 @@ function ProjectGroup({
 }) {
   const project = group.project!
   const organize = useLayout((l) => l.organize)
+  const openWs = useApp((s) => (s.view.kind === 'workspace' ? s.view.workspaceId : undefined))
+  const hasDraft = useApp((s) => s.view.kind === 'new' && !!s.view.scoped && s.view.projectId === project.id)
+  const hasItems = hasDraft || group.workspaces.some((w) => workspaceEntry(w, agents, openWs).kind !== 'none')
+  const isOpen = hasItems && !folded
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: project.id,
   })
+
+  const onHeaderClick = () => {
+    if (!hasItems) {
+      if (project.rootPath) {
+        expand(project.id)
+        newChatIn(project.id)
+      }
+      return
+    }
+    toggleCollapsed(project.id)
+  }
 
   return (
     <div
@@ -820,17 +838,47 @@ function ProjectGroup({
           {...listeners}
           role="button"
           aria-label={project.name}
-          aria-expanded={!folded}
+          aria-expanded={hasItems ? isOpen : undefined}
           aria-roledescription={t('Project, can be dragged into another place')}
-          onClick={() => toggleCollapsed(project.id)}
-          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 outline-none"
+          onClick={onHeaderClick}
+          onKeyDown={(e) => {
+            // Enter triggers the primary folder action (expand/collapse or start a chat in an empty folder);
+            // Space stays reserved for @dnd-kit keyboard drag-and-drop reordering.
+            if (e.key === 'Enter' && !isDragging) {
+              e.preventDefault()
+              onHeaderClick()
+              return
+            }
+            listeners?.onKeyDown?.(e)
+          }}
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 outline-none"
           title={project.rootPath}
         >
-          <ChevronDown
-            className={cn('size-[13px] shrink-0 text-muted-foreground/70 transition-transform', folded && '-rotate-90')}
-          />
-          <Folder className="size-[15px] shrink-0 text-muted-foreground/70" />
-          <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-muted-foreground group-hover:text-foreground">
+          <span className="relative flex size-[15px] shrink-0 items-center justify-center">
+            {hasItems ? (
+              <>
+                {isOpen ? (
+                  <FolderOpen className="size-[15px] text-muted-foreground/75 group-focus-within:hidden group-hover:hidden" />
+                ) : (
+                  <Folder className="size-[15px] text-muted-foreground/75 group-focus-within:hidden group-hover:hidden" />
+                )}
+                <ChevronDown
+                  className={cn(
+                    'hidden size-[14px] text-muted-foreground group-focus-within:block group-hover:block',
+                    folded && '-rotate-90',
+                  )}
+                />
+              </>
+            ) : (
+              <Folder className="size-[15px] text-muted-foreground/55 transition-colors group-hover:text-muted-foreground" />
+            )}
+          </span>
+          <span
+            className={cn(
+              'min-w-0 flex-1 truncate text-[12.5px] font-medium transition-colors group-hover:text-foreground',
+              hasItems ? 'text-muted-foreground' : 'text-muted-foreground/75',
+            )}
+          >
             {project.name}
           </span>
         </div>
@@ -876,8 +924,8 @@ function ProjectGroup({
           </DropdownMenu>
         </div>
       </div>
-      {!folded && (
-        <div className="ml-[22px]">
+      {isOpen && (
+        <div className="ml-[16px]">
           <DraftRow project={project} />
           {group.workspaces.map((w) => (
             <WorkspaceEntry key={w.id} workspace={w} badges={badges} agents={agents} />
@@ -957,23 +1005,32 @@ function NumberBadge({ n }: { n?: number }) {
  */
 function Row({
   selected,
+  activeChild = false,
   onOpen,
   leading,
+  leadingAction,
   title,
   status,
   badge,
   extra,
+  collapsedBadge,
   actions,
   menu,
   testId,
 }: {
   selected: boolean
+  /** True when a supervised child worker of this conversation is currently selected. */
+  activeChild?: boolean
   onOpen: (event: MouseEvent) => void
   leading?: ReactNode
+  /** Interactive leading slot (e.g. hover-only tree fold toggle) rendered outside the main title button. */
+  leadingAction?: ReactNode
   title: string
   status: RowStatus
   badge?: number
   extra?: ReactNode
+  /** Quiet resting-only indicator (e.g. collapsed subtask count) that smoothly yields to hover actions. */
+  collapsedBadge?: ReactNode
   actions: ReactNode
   menu: ReactNode
   testId: string
@@ -988,17 +1045,20 @@ function Row({
     >
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div className="group flex items-center rounded-lg pr-1 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60">
+          <div className="group flex h-8 items-center rounded-lg pr-1 pl-2 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60">
+            {leadingAction}
             <button
               type="button"
               onClick={onOpen}
               className={cn(
-                'flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left',
-                status === 'idle' && !badge && !extra && 'pr-1',
+                'flex h-full min-w-0 flex-1 items-center gap-2 text-left',
+                status === 'idle' && !badge && !extra && !collapsedBadge && 'pr-1',
               )}
             >
-              {leading}
-              <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{title}</span>
+              {!leadingAction && leading}
+              <span className={cn('min-w-0 flex-1 truncate text-[14px] text-foreground', activeChild && 'font-medium')}>
+                {title}
+              </span>
               <NumberBadge n={badge} />
             </button>
             {extra}
@@ -1026,6 +1086,16 @@ function Row({
                   <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
                 </DropdownMenu>
               </div>
+            )}
+            {!badge && collapsedBadge && (
+              <span
+                className={cn(
+                  'flex shrink-0 items-center overflow-hidden transition-opacity group-focus-within:max-w-0 group-focus-within:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
+                  menuOpen ? 'max-w-0 opacity-0' : 'max-w-[44px]',
+                )}
+              >
+                {collapsedBadge}
+              </span>
             )}
             {!badge && status !== 'idle' && (
               <span
@@ -1080,40 +1150,56 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
   const agents = useApp((s) => s.agents)
   const display = useSettings((s) => s.orchestrationDisplay)
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
-  const [treeExpanded, setTreeExpanded] = useState(true)
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null)
   const workers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
   const showTree = display === 'sidebar-tree' && workers.length > 0
   const pinned = rowPinned({ agent, workspace })
-  const selected = useApp(
-    (s) =>
-      s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId && !openWorker,
+  const isCurrentAgent = useApp(
+    (s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId,
   )
+  const selected = isCurrentAgent && !openWorker
+  const hasAttentionWorker = workers.some(workerNeedsAttentionInTree)
+  const treeExpanded = userExpanded ?? (isCurrentAgent || hasAttentionWorker)
+  const toggleTree = () => setUserExpanded(!treeExpanded)
   const title = conversationTitle(agent)
+  const leadingMark = (
+    <ProviderStack agent={agent} size={18} ringClass={selected ? 'ring-sidebar-accent' : 'ring-sidebar'} />
+  )
   return (
     <>
       <Row
         testId="conversation-row"
         selected={selected}
+        activeChild={isCurrentAgent && !!openWorker}
         onOpen={(e) => {
           // ⌘-click: in a window of its own.
           if (e.metaKey) return openInNewWindow(agent.id)
+          if (showTree && selected) {
+            toggleTree()
+            return
+          }
+          if (showTree) setUserExpanded(null)
           closeWorkerView()
           openAgent(agent.id)
         }}
-        leading={
-          <ProviderStack agent={agent} size={14} ringClass={selected ? 'ring-sidebar-accent' : 'ring-sidebar'} />
+        leading={showTree ? undefined : leadingMark}
+        leadingAction={
+          showTree ? (
+            <SidebarTreeLeading expanded={treeExpanded} onToggle={toggleTree}>
+              {leadingMark}
+            </SidebarTreeLeading>
+          ) : undefined
         }
         title={title}
         status={rowStatus(agent, agents)}
         badge={badge}
-        extra={
-          showTree ? (
-            <SidebarTreeToggle
+        collapsedBadge={
+          showTree && !treeExpanded ? (
+            <SidebarTreeCollapsedCount
               count={workers.length}
               runningCount={workers.filter((w) => isRunning(w) && w.pending.length === 0).length}
               waitingCount={workers.filter((w) => w.pending.length > 0).length}
-              expanded={treeExpanded}
-              onToggle={() => setTreeExpanded((v) => !v)}
+              onExpand={() => setUserExpanded(true)}
             />
           ) : undefined
         }
@@ -1154,59 +1240,74 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
   const agents = useApp((s) => s.agents)
   const colors = useApp((s) => s.labelColors)
   const display = useSettings((s) => s.orchestrationDisplay)
-  const [treeExpanded, setTreeExpanded] = useState(true)
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null)
   const title = workspaceTitle(w, agents)
   // The row shows its newest conversation: its pin is that conversation's.
   const shown = workspaceShownAgent(w, agents)
   const openWorker = useOrchestration((s) => (shown && s.openWorker?.parentId === shown.id ? s.openWorker : null))
-  const selected = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id && !openWorker)
+  const isCurrentWorkspace = useApp((s) => s.view.kind === 'workspace' && s.view.workspaceId === w.id)
+  const selected = isCurrentWorkspace && !openWorker
   const row = { agent: shown, workspace: w }
   const workers = useMemo(() => (shown ? supervisedWorkersOf(agents, shown.id) : []), [agents, shown])
   const showTree = display === 'sidebar-tree' && !!shown && workers.length > 0
+  const hasAttentionWorker = workers.some(workerNeedsAttentionInTree)
+  const treeExpanded = userExpanded ?? (isCurrentWorkspace || hasAttentionWorker)
+  const toggleTree = () => setUserExpanded(!treeExpanded)
   const pinned = rowPinned(row)
   const archive = () => openFrameDialog({ kind: 'archive-workspace', id: w.id, name: w.name || title })
+  const leadingMark = shown ? (
+    <ProviderStack agent={shown} size={18} ringClass={selected ? 'ring-sidebar-accent' : 'ring-sidebar'} />
+  ) : undefined
   return (
     <>
       <Row
         testId="workspace-row"
         selected={selected}
+        activeChild={isCurrentWorkspace && !!openWorker}
         onOpen={(e) => {
           if (e.metaKey && shown) return openInNewWindow(shown.id)
+          if (showTree && selected) {
+            toggleTree()
+            return
+          }
+          if (showTree) setUserExpanded(null)
           closeWorkerView()
           openWorkspace(w.id)
         }}
-        leading={
-          shown ? (
-            <ProviderStack agent={shown} size={14} ringClass={selected ? 'ring-sidebar-accent' : 'ring-sidebar'} />
+        leading={showTree ? undefined : leadingMark}
+        leadingAction={
+          showTree && leadingMark ? (
+            <SidebarTreeLeading expanded={treeExpanded} onToggle={toggleTree}>
+              {leadingMark}
+            </SidebarTreeLeading>
           ) : undefined
         }
         title={title}
         status={workspaceStatus(w, agents)}
         badge={badge}
         extra={
-          <>
-            {!!w.labels?.length && (
-              <span className="flex gap-[3px]">
-                {w.labels.map((l) => (
-                  <span
-                    key={l}
-                    title={l}
-                    className="size-1.5 rounded-full"
-                    style={{ background: labelTone(colors[l] ?? 'violet') }}
-                  />
-                ))}
-              </span>
-            )}
-            {showTree && (
-              <SidebarTreeToggle
-                count={workers.length}
-                runningCount={workers.filter((w) => isRunning(w) && w.pending.length === 0).length}
-                waitingCount={workers.filter((w) => w.pending.length > 0).length}
-                expanded={treeExpanded}
-                onToggle={() => setTreeExpanded((v) => !v)}
-              />
-            )}
-          </>
+          w.labels?.length ? (
+            <span className="flex gap-[3px]">
+              {w.labels.map((l) => (
+                <span
+                  key={l}
+                  title={l}
+                  className="size-1.5 rounded-full"
+                  style={{ background: labelTone(colors[l] ?? 'violet') }}
+                />
+              ))}
+            </span>
+          ) : undefined
+        }
+        collapsedBadge={
+          showTree && !treeExpanded ? (
+            <SidebarTreeCollapsedCount
+              count={workers.length}
+              runningCount={workers.filter((x) => isRunning(x) && x.pending.length === 0).length}
+              waitingCount={workers.filter((x) => x.pending.length > 0).length}
+              onExpand={() => setUserExpanded(true)}
+            />
+          ) : undefined
         }
         actions={<PinActions pinned={pinned} onPin={(p) => pinRow(row, p)} onArchive={archive} />}
         menu={

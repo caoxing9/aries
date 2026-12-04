@@ -35,6 +35,8 @@ import {
   ShieldCheck,
   Square,
   Terminal,
+  Trash2,
+  X,
   XCircle,
 } from 'lucide-react'
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
@@ -68,6 +70,8 @@ import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
 import {
   applyWorkerChanges,
+  clearBoard,
+  deleteBoardItem,
   openBoardItemPreview,
   openDelegateDialog,
   openHandoffDialog,
@@ -127,6 +131,19 @@ function InspectorGlyph({ className }: { className?: string }) {
       <path d="M5.75 6.5h6.5M5.75 9h6.5M5.75 11.5h4.25" />
     </svg>
   )
+}
+
+function boardKindLabel(kind: string): string {
+  switch (kind) {
+    case 'verdict':
+      return t('Verdict')
+    case 'file':
+      return t('File')
+    case 'diff':
+      return t('Diff')
+    default:
+      return t('Memo')
+  }
 }
 
 function runScript(workspaceId: string, name: string, start: boolean) {
@@ -303,6 +320,9 @@ function SessionInspectorBody({
   onOverlayNavigate?: () => void
 }) {
   const [editors, setEditors] = useState<PreferredEditor[]>(() => editorsCache ?? ['cursor', 'vscode', 'zed'])
+  const [confirmClearBoard, setConfirmClearBoard] = useState(false)
+  const [deletingItemId, setDeletingItemId] = useState<string | null>(null)
+  const [clearingBoard, setClearingBoard] = useState(false)
   const preferredEditor = useSettings((s) => s.preferredEditor)
   const agents = useApp((s) => s.agents)
   const boards = useApp((s) => s.boards)
@@ -338,6 +358,10 @@ function SessionInspectorBody({
     }
     return parts.join(' · ')
   }, [agent?.orchStats])
+
+  useEffect(() => {
+    setConfirmClearBoard(false)
+  }, [agent?.id, boardItems.length])
 
   useEffect(() => {
     let alive = true
@@ -400,12 +424,24 @@ function SessionInspectorBody({
 
   const providerLabel = (id: string) => providers.find((p) => p.id === id)?.label ?? id
   const showGitSection = !!cwd && status?.isGit !== false
+  const showRelationships =
+    !!agent &&
+    (!!(parentAgent && !parentAgent.archived) ||
+      trail.length > 1 ||
+      workers.length > 0 ||
+      subs.length > 0 ||
+      boardItems.length > 0 ||
+      paused ||
+      pendingInbox > 0)
 
   return (
     <>
       {/* 1. Environment, Editor & Configured Project Scripts */}
       <div
-        className={cn('flex flex-col gap-0.5 px-2.5 py-2', (showGitSection || agent) && 'border-b border-border/70')}
+        className={cn(
+          'flex flex-col gap-0.5 px-2.5 py-2',
+          (showGitSection || showRelationships) && 'border-b border-border/70',
+        )}
       >
         <div className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13px] text-foreground">
           <Laptop className="size-4 shrink-0 text-muted-foreground" />
@@ -497,7 +533,7 @@ function SessionInspectorBody({
 
       {/* 2. Git Branch, PR & Changes */}
       {showGitSection && (
-        <div className={cn('flex flex-col gap-1 px-2.5 py-2', agent && 'border-b border-border/70')}>
+        <div className={cn('flex flex-col gap-1 px-2.5 py-2', showRelationships && 'border-b border-border/70')}>
           {branch && (
             <button
               type="button"
@@ -591,8 +627,8 @@ function SessionInspectorBody({
         </div>
       )}
 
-      {/* 3. Session Relationships (Upstream, Handoff trail & Supervised Workers) */}
-      {agent && (
+      {/* 3. Session Relationships (shown only once multi-model collaboration or sub-agents exist) */}
+      {showRelationships && agent && (
         <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
           <div className="flex items-center justify-between">
             <span className="text-[11.5px] font-medium text-muted-foreground">{t('Session relationships')}</span>
@@ -811,80 +847,106 @@ function SessionInspectorBody({
             </div>
           )}
 
-          {/* Shared Collaboration Board items (shown lazily only when items exist) */}
+          {/* Shared Notes (maintained by AI in background; shown lazily only when items exist) */}
           {board && boardItems.length > 0 && (
             <div className="mt-1 flex flex-col gap-1 border-t border-border/60 pt-2" data-testid="inspector-board">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
                   <Layers className="size-3.5 text-primary/80" />
-                  {t('Shared board')}
+                  {t('Shared notes')}
+                  <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    {board.items.length}
+                  </span>
                 </span>
-                <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                  {board.items.length}
-                </span>
+                {confirmClearBoard ? (
+                  <span className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={clearingBoard}
+                      onClick={() => {
+                        setClearingBoard(true)
+                        void clearBoard(board.id).finally(() => {
+                          setClearingBoard(false)
+                          setConfirmClearBoard(false)
+                        })
+                      }}
+                      data-testid="inspector-board-clear-confirm"
+                      className="rounded-md bg-(--danger)/12 px-1.5 py-0.5 text-[11px] font-medium text-(--danger) hover:bg-(--danger)/20"
+                    >
+                      {t('Confirm clear')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearBoard(false)}
+                      className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      {t('Cancel')}
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearBoard(true)}
+                    data-testid="inspector-board-clear"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-(--danger)"
+                  >
+                    <Trash2 className="size-3" />
+                    {t('Clear')}
+                  </button>
+                )}
               </div>
+              <p className="text-[11px] text-muted-foreground/80">
+                {t('AI-maintained notes · click to edit or remove off-track items')}
+              </p>
               <div className="-mx-1.5 flex flex-col gap-0.5">
                 {boardItems.map((item) => (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    onClick={() => {
-                      openBoardItemPreview(board.id, item)
-                      onOverlayNavigate?.()
-                    }}
-                    className="flex items-start gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-accent/70"
+                    className="group flex items-start gap-1 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70"
                   >
-                    <span className="mt-0.5 shrink-0 rounded bg-primary/10 px-1 py-0.5 font-mono text-[9.5px] font-medium text-primary uppercase">
-                      {item.kind}
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-[12.5px] font-medium text-foreground">{item.title}</span>
-                      {item.summary && (
-                        <span className="truncate text-[11px] text-muted-foreground">{item.summary}</span>
-                      )}
-                    </span>
-                    {item.provider && (
-                      <span className="mt-0.5 shrink-0">
-                        <Mark provider={item.provider} size={12} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openBoardItemPreview(board.id, item)
+                        onOverlayNavigate?.()
+                      }}
+                      className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                    >
+                      <span className="mt-0.5 shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                        {boardKindLabel(item.kind)}
                       </span>
-                    )}
-                  </button>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-[12.5px] font-medium text-foreground">{item.title}</span>
+                        {item.summary && (
+                          <span className="truncate text-[11px] text-muted-foreground">{item.summary}</span>
+                        )}
+                      </span>
+                      {item.provider && (
+                        <span className="mt-0.5 shrink-0">
+                          <Mark provider={item.provider} size={12} />
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingItemId === item.id}
+                      title={t('Remove')}
+                      aria-label={t('Remove')}
+                      data-testid={`board-item-delete-${item.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setDeletingItemId(item.id)
+                        void deleteBoardItem(board.id, item.id).finally(() => setDeletingItemId(null))
+                      }}
+                      className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-55 transition-all hover:bg-background hover:text-(--danger) hover:opacity-100 group-hover:opacity-100"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>
           )}
-
-          {/* Empty relationships hint: quick actions */}
-          {!parentAgent &&
-            trail.length <= 1 &&
-            workers.length === 0 &&
-            subs.length === 0 &&
-            boardItems.length === 0 && (
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    openHandoffDialog(agent)
-                    onOverlayNavigate?.()
-                  }}
-                  className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
-                >
-                  <ArrowRightLeft className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{t('Handoff')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    openDelegateDialog(agent)
-                    onOverlayNavigate?.()
-                  }}
-                  className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
-                >
-                  <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{t('Delegate subtask…')}</span>
-                </button>
-              </div>
-            )}
         </div>
       )}
     </>
