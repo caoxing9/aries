@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { t, tf, useZh } from '@/i18n'
+import { playTune } from '@/lib/chiptune'
 import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, notify, showPage } from '@/store/app'
@@ -297,6 +298,34 @@ function General() {
       <SSection title={t('Notifications')}>
         <Notifications />
       </SSection>
+      {window.aries?.platform === 'darwin' && (
+        <SSection title={t('Notch')}>
+          <SCard>
+            <SRow
+              title={t('Show agents at the notch')}
+              hint={t('Hover the notch for the conversations that run or wait for you')}
+            >
+              <Switch
+                checked={s.notchIsland}
+                onCheckedChange={(notchIsland) => updateSettings({ notchIsland })}
+                aria-label={t('Show agents at the notch')}
+              />
+            </SRow>
+            <SRow title={t('Sounds')} hint={t('A short 8-bit sound when an agent waits for you, finishes or fails')}>
+              <Switch
+                checked={s.notchSound}
+                disabled={!s.notchIsland}
+                onCheckedChange={(notchSound) => {
+                  updateSettings({ notchSound })
+                  // Turned on: what it sounds like.
+                  if (notchSound) playTune('done')
+                }}
+                aria-label={t('Sounds')}
+              />
+            </SRow>
+          </SCard>
+        </SSection>
+      )}
       <SSection title={t('Keyboard')}>
         <SCard>
           <SRow title={t('Number shortcuts')} hint={t('Use ⌘1–9 to switch conversations')}>
