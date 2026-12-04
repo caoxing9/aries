@@ -38,6 +38,10 @@ THEMES = {
     # of blue light behind. It fills more of the square than the circle does, so Android's foreground is drawn smaller.
     "lotus": dict(bg=("#0a1130", "#050819", "#010207"), neon=("#ffe9c0", "#e6dcff", "#a9e6ff"), rune="#ffc45e", glow="#2a47d8", motif="lotus", android=0.7),
     "ivory": dict(bg=("#fffdf8", "#f4efe6", "#e6ddcf"), neon=("#5a3a2c", "#3a2620", "#1c1310"), rune="#5e4a40", glow="#c9b8a4", light=True),
+    # Suspenders: seen from behind, a white Y on a black top, buttoned to a grey waist. It fills the square to its
+    # edges (the top is the backdrop), so Android's foreground is drawn small enough for the launcher's mask to
+    # show the whole Y.
+    "suspenders": dict(bg=("#1c1c1f", "#121214", "#0a0a0b"), neon=("#f2f1ed", "#a3a3a8", "#ff7a1a"), rune="#ff7a1a", glow="#ff7a1a", motif="suspenders", android=0.66),
 }
 
 C = 512
@@ -324,6 +328,90 @@ def lotus_art(theme, mono=False):
 <circle cx="{C}" cy="{C}" r="64" fill="url(#lheart)"/>"""
 
 
+# The suspenders' back: the straps come over the shoulders (off the square's top corners), meet in the middle
+# of the back under a patch of leather and go down as one to the waist, where a button holds it, a basketball; under
+# it the trousers, grey, their band stitched, their seam down the middle. Stitched along their edges, a little
+# shadow under them. The app draws whoever wears them whole, swaying
+# (@aries/core/mark's SWAY_*).
+SUSPENDERS = dict(
+    strap=("#ffffff", "#e9e9ee"), stitch="#c3c4cc", leather=("#93949d", "#6a6b74"), leather_stitch="#c9cad1",
+    band=("#b3b5be", "#a3a5af"), cloth=("#c9cad1", "#b4b6bf"), seam="#9c9ea8",
+    button=("#ffa45c", "#ee6410"), thread="#8f3d0a", join=(512, 444), waist_y=751, band_h=74, width=85,
+)
+
+
+def ball_lines(cx, cy, r, turn=-18):
+    """A basketball's lines on a ball at (cx, cy): its two seams crossing, a curve each side, turned a little
+    (as @aries/core/mark's SWAY_BALL_LINES)."""
+    a = math.radians(turn)
+    at = lambda x, y: f"{cx + r * (x * math.cos(a) - y * math.sin(a)):.1f},{cy + r * (x * math.sin(a) + y * math.cos(a)):.1f}"
+    return (f"M{at(0, -1)} L{at(0, 1)} M{at(-1, 0)} L{at(1, 0)} "
+            f"M{at(-.7, -.71)} Q{at(-.22, 0)} {at(-.7, .71)} M{at(.7, -.71)} Q{at(.22, 0)} {at(.7, .71)}")
+
+
+def suspenders_art(theme, mono=False):
+    """The Y on the top (the backdrop), the waist under it. The straps and the waist run on past the square,
+    so drawn smaller (the Mac's squircle, Android's foreground) they still reach its edges."""
+    S = SUSPENDERS
+    jx, jy = S["join"]
+    wy, bh, w = S["waist_y"], S["band_h"], S["width"]
+    far = 3  # how many times their length in the square the straps and the waist go on
+    tip = lambda side: (jx + side * 358 * far, jy - 538 * far)
+    arms = " ".join(f"M{tip(side)[0]},{tip(side)[1]} L{jx},{jy}" for side in (-1, 1))
+    stem = f"M{jx},{jy - 20} V{wy + 17}"
+    wide = f'x="{-1024 * far}" width="{1024 * (2 * far + 1)}"'
+    if mono:
+        # White on black: the Y, the waist a grey under it, the button a ring.
+        return (f'<rect {wide} y="{wy}" height="{1024 * far}" fill="#fff" opacity=".4"/>'
+                f'<path d="{arms} {stem}" fill="none" stroke="#fff" stroke-width="{w}"/>'
+                f'<circle cx="{jx}" cy="{wy + 26}" r="64" fill="#000"/>'
+                f'<path d="{ball_lines(jx, wy + 26, 64)}" fill="none" stroke="#fff" stroke-width="9"/>'
+                f'<circle cx="{jx}" cy="{wy + 26}" r="64" fill="none" stroke="#fff" stroke-width="21"/>')
+
+    def beside(side, by):
+        """An arm's line, moved `by` across it."""
+        (x, y), n = tip(side), math.hypot(358, 538)
+        dx, dy = 538 / n * by, side * 358 / n * by
+        return f"M{x + dx:.1f},{y + dy:.1f} L{jx + dx:.1f},{jy + dy:.1f}"
+
+    inset = w / 2 - 13
+    stitches = " ".join(beside(side, by) for side in (-1, 1) for by in (-inset, inset))
+    stitches += f" M{jx - inset},{jy} V{wy - 30} M{jx + inset},{jy} V{wy - 30}"
+    shield = f"M{jx - 70},{jy - 58} L{jx + 70},{jy - 58} L{jx},{jy + 104} Z"
+    shield_in = f"M{jx - 46},{jy - 40} L{jx + 46},{jy - 40} L{jx},{jy + 66} Z"
+    darts = " ".join(f"M{jx + side * 250},{wy + bh} L{jx + side * 266},{wy + bh + 130}" for side in (-1, 1))
+    loops = "".join(f'<rect x="{jx + side * 300 - 17}" y="{wy - 8}" width="34" height="{bh + 16}" rx="9" fill="url(#s-band)" stroke="{S["seam"]}" stroke-width="4"/>' for side in (-1, 1))
+    by, br = wy + 26, 64  # the button's middle and radius
+    grad = lambda name, a, b: f'<linearGradient id="s-{name}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{a}"/><stop offset="1" stop-color="{b}"/></linearGradient>'
+    return f"""<defs>
+{grad("leather", *S["leather"])}{grad("band", *S["band"])}
+<linearGradient id="s-strap" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="{wy}"><stop offset="0" stop-color="{S["strap"][0]}"/><stop offset="1" stop-color="{S["strap"][1]}"/></linearGradient>
+<linearGradient id="s-cloth" gradientUnits="userSpaceOnUse" x1="0" y1="{wy}" x2="0" y2="1024"><stop offset="0" stop-color="{S["cloth"][0]}"/><stop offset="1" stop-color="{S["cloth"][1]}"/></linearGradient>
+<radialGradient id="s-button" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="{S["button"][0]}"/><stop offset="1" stop-color="{S["button"][1]}"/></radialGradient>
+<filter id="s-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+</defs>
+<ellipse cx="{jx}" cy="250" rx="560" ry="300" fill="#fff" opacity=".06" filter="url(#b90)"/>
+<path d="{arms} {stem}" fill="none" stroke="#000" stroke-width="{w + 6}" opacity=".6" filter="url(#s-soft)" transform="translate(0 16)"/>
+<rect {wide} y="{wy - 26}" height="60" fill="#000" opacity=".5" filter="url(#s-soft)"/>
+<rect {wide} y="{wy}" height="{1024 * far}" fill="url(#s-cloth)"/>
+<path d="M{jx},{wy + bh} V{1024 * far} {darts}" fill="none" stroke="{S["seam"]}" stroke-width="7" stroke-linecap="round"/>
+<rect {wide} y="{wy}" height="{bh}" fill="url(#s-band)"/>
+<path d="M{-1024 * far},{wy + 2} H{1024 * (far + 1)}" fill="none" stroke="#fff" stroke-width="4" opacity=".55"/>
+<path d="M{-1024 * far},{wy + bh} H{1024 * (far + 1)}" fill="none" stroke="{S["seam"]}" stroke-width="5"/>
+<path d="M{-1024 * far},{wy + bh - 16} H{1024 * (far + 1)}" fill="none" stroke="{S["cloth"][0]}" stroke-width="4" stroke-dasharray="16 12"/>
+{loops}
+<path d="{arms} {stem}" fill="none" stroke="url(#s-strap)" stroke-width="{w}"/>
+<path d="{stitches}" fill="none" stroke="{S["stitch"]}" stroke-width="4" stroke-dasharray="16 12"/>
+<path d="{shield}" fill="#000" stroke="#000" stroke-width="34" stroke-linejoin="round" opacity=".45" filter="url(#s-soft)" transform="translate(0 12)"/>
+<path d="{shield}" fill="url(#s-leather)" stroke="url(#s-leather)" stroke-width="30" stroke-linejoin="round"/>
+<path d="{shield_in}" fill="none" stroke="{S["leather_stitch"]}" stroke-width="4" stroke-linejoin="round" stroke-dasharray="12 10" opacity=".9"/>
+<circle cx="{jx}" cy="{by + 10}" r="70" fill="#000" opacity=".35" filter="url(#s-soft)"/>
+<circle cx="{jx}" cy="{by}" r="{br}" fill="url(#s-button)"/>
+<path d="{ball_lines(jx, by, br)}" fill="none" stroke="{S["thread"]}" stroke-width="7"/>
+<circle cx="{jx}" cy="{by}" r="{br}" fill="none" stroke="{theme["bg"][1]}" stroke-width="18"/>
+<path d="M{jx - 42},{by - 14} A44,44 0 0,1 {jx - 8},{by - 43}" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".5"/>"""
+
+
 def circle_art(theme, mono=False):
     """The magic circle, centred at (512, 512), its outer ring 350 across."""
     motif = theme.get("motif")
@@ -333,6 +421,8 @@ def circle_art(theme, mono=False):
         return jelly_art(theme, mono)
     if motif == "lotus":
         return lotus_art(theme, mono)
+    if motif == "suspenders":
+        return suspenders_art(theme, mono)
     ink = "#fff" if mono else "url(#neon)"
     rune = "#fff" if mono else theme["rune"]
     light = theme.get("light", False)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { APP_ICONS } from './appIcons'
 import {
+  bounceAt,
   castAt,
   DRIP,
   DRIPS,
@@ -33,6 +34,20 @@ import {
   RUNES_R,
   STAR,
   STAR_LENGTH,
+  SWAY,
+  SWAY_BALL,
+  SWAY_HAIR,
+  SWAY_HAIR_STRANDS,
+  SWAY_INK,
+  SWAY_STEPS,
+  SWAY_UNIT,
+  SWAY_WIDTHS,
+  swayAt,
+  swayFilm,
+  stepAt,
+  swayFrame,
+  swayPose,
+  swayRest,
   WIDTHS,
   weightAt,
 } from './mark'
@@ -81,6 +96,7 @@ describe("each icon's mark", () => {
     expect(MARK_LOOKS.jelly.motif).toBe('goo')
     expect(MARK_LOOKS.inky.motif).toBe('jelly')
     expect(MARK_LOOKS.synthwave.motif).toBe('circle')
+    expect(MARK_LOOKS.suspenders.motif).toBe('sway')
   })
 
   it('drips: stretches, lets a drop go, springs back, the drop gone by its end', () => {
@@ -186,5 +202,142 @@ describe("each icon's mark", () => {
       expect(now).toBeGreaterThanOrEqual(before)
       before = now
     }
+  })
+
+  /** Every coordinate a path has (its `M`, `L` and `A` ends are all pairs). */
+  const pairs = (d: string) => [...d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((q) => [Number(q[1]), Number(q[2])])
+
+  it('sways: a shoulder up each side, held there, the same back as there', () => {
+    expect(swayAt(0)).toBe(-1)
+    expect(swayAt(SWAY.hold)).toBe(-1)
+    expect(swayAt(0.25)).toBeCloseTo(0, 5)
+    for (const p of [0.5 - SWAY.hold, 0.5, 0.5 + SWAY.hold]) expect(swayAt(p)).toBeCloseTo(1, 5)
+    expect(swayAt(0.3)).toBeCloseTo(swayAt(0.7), 9)
+    expect(swayAt(1)).toBe(-1)
+    // The holds' ends are steps of the film, which ends as it began.
+    expect((SWAY.hold * SWAY_STEPS) % 1).toBe(0)
+    const film = swayFilm(1)
+    expect(film).toHaveLength(SWAY_STEPS + 1)
+    // It ends as it began, but for the ball, turned once round.
+    expect(film[SWAY_STEPS]).toEqual({ ...film[0], ball: { ...film[0].ball, turn: 360 } })
+    expect(film[1].torso).toBe(film[0].torso)
+    expect(film[2].torso).not.toBe(film[0].torso)
+  })
+
+  it('raises the right shoulder as the left drops, the chest with it and the hips the other way', () => {
+    // The top's corners: a shoulder, the collar it bends by, the other shoulder, a side, the waist's two ends.
+    const corners = (d: string) => {
+      const [tl, , tr, , br, bl] = pairs(d)
+      return { tl, tr, br, bl }
+    }
+    const { tl, tr, br, bl } = corners(swayFrame(1, 1, 0, 1).torso)
+    const rest = corners(swayRest(1).torso)
+    expect(tr[1]).toBeLessThan(tl[1])
+    expect(tr[0]).toBeGreaterThan(rest.tr[0])
+    expect(br[0]).toBeLessThan(rest.br[0])
+    expect(bl[1]).toBe(br[1])
+    // Its hands go with its shoulders.
+    expect(swayFrame(1, 1, 0, 1).handR.cy).toBeLessThan(swayRest(1).handR.cy)
+    expect(swayFrame(1, 1, 0, 1).handL.cy).toBeGreaterThan(swayRest(1).handL.cy)
+    // Still, it stands upright, its shoulders level, the hair in its place, the ball on the floor.
+    expect(rest.tl[1]).toBe(rest.tr[1])
+    const { hair } = swayRest(1)
+    expect([hair.x, hair.y, hair.turn].map(Math.abs)).toEqual([0, 0, 0])
+    expect(swayRest(1).ball.cy + swayRest(1).ball.ry).toBeCloseTo(SWAY_BALL.floor, 5)
+  })
+
+  it('steps in time: the foot of the side it goes over to off the floor between the beats, down on each', () => {
+    // Both feet down on the beats and while a side is held; the left up going left, then the right.
+    for (const p of [0, SWAY.hold, 0.5, 0.5 + SWAY.hold, 1]) expect(stepAt(p)).toBeCloseTo(0, 9)
+    expect(stepAt(0.25)).toBeCloseTo(-1, 9)
+    expect(stepAt(0.75)).toBeCloseTo(1, 9)
+    expect(stepAt(0.2)).toBeCloseTo(-stepAt(0.7), 9)
+    // A shoe's two ends, a leg's: the left's, then the right's.
+    const shoes = (d: string) => {
+      const [l0, l1, r0, r1] = pairs(d)
+      return { left: [l0, l1], right: [r0, r1] }
+    }
+    const rest = swayRest(1)
+    const down = shoes(rest.shoes)
+    const up = shoes(swayFrame(0, 0, 0, 1, 0, 1).shoes)
+    // The right foot comes up and in, its outer side the lower (the shin leans out to the knee); the left stays.
+    expect(up.left).toEqual(down.left)
+    for (const i of [0, 1]) expect(up.right[i][1]).toBeLessThan(down.right[i][1] - 4 * SWAY_UNIT)
+    expect(up.right[1][0]).toBeLessThan(down.right[1][0])
+    expect(up.right[1][1]).toBeGreaterThan(up.right[0][1])
+    expect(down.right[1][1]).toBe(down.right[0][1])
+    // Its hem and its knee go with it; the other leg's stay.
+    const [, , kneeR, hemR, , , , , , , kneeL] = pairs(rest.pants)
+    const stepping = pairs(swayFrame(0, 0, 0, 1, 0, 1).pants)
+    expect(stepping).toHaveLength(pairs(rest.pants).length)
+    expect(stepping[3][1]).toBeLessThan(hemR[1])
+    expect(stepping[2][0]).toBeGreaterThan(kneeR[0])
+    expect(stepping[10]).toEqual(kneeL)
+    // Mirrored, the left's.
+    expect(shoes(swayFrame(0, 0, 0, 1, 0, -1).shoes).right).toEqual(down.right)
+    expect(shoes(swayFrame(0, 0, 0, 1, 0, -1).shoes).left[0][1]).toBeLessThan(down.left[0][1])
+    // Swaying, the shoes are on the floor at each side and one is off it between.
+    expect(swayPose(0, 1).shoes).toBe(rest.shoes)
+    expect(swayPose(0.5, 1).shoes).toBe(rest.shoes)
+    expect(swayPose(0.25, 1).shoes).toBe(swayFrame(0, 0, 0, 1, 0, -1).shoes)
+  })
+
+  it('bounces the ball: on the floor at each side, up between, pressed flat only as it lands', () => {
+    expect(bounceAt(0)).toBe(1)
+    expect(bounceAt(0.5)).toBe(0)
+    expect(bounceAt(0.25)).toBeCloseTo(0.75, 9)
+    expect(bounceAt(0.8)).toBeCloseTo(bounceAt(0.2), 9)
+    for (const p of [0, 0.5]) expect(swayPose(p, 1).ball.cy + swayPose(p, 1).ball.ry).toBeCloseTo(SWAY_BALL.floor, 5)
+    const up = swayPose(0.25, 1).ball
+    expect(up).toEqual({
+      cy: SWAY_BALL.floor - SWAY_BALL.r - SWAY_BALL.rise,
+      rx: SWAY_BALL.r,
+      ry: SWAY_BALL.r,
+      turn: 90,
+    })
+    expect(swayPose(0, 1).ball.rx).toBeGreaterThan(SWAY_BALL.r)
+  })
+
+  it('keeps whoever sways inside the square, the strap inside the top, at every weight', () => {
+    for (const m of [1, 2.4]) {
+      for (const pose of swayFilm(m)) {
+        const shapes = [pose.neck, pose.torso, pose.strap, pose.patch, pose.folds, pose.armL, pose.armR]
+        const drawn = [...shapes, pose.pants, pose.shoes, pose.soles, pose.cuffs, pose.band, pose.seams].flatMap(pairs)
+        for (const [x, y] of drawn) {
+          expect(x).toBeGreaterThan(60)
+          expect(x).toBeLessThan(MARK_VIEW - 60)
+          expect(y).toBeGreaterThan(60)
+          expect(y).toBeLessThan(MARK_VIEW - 60)
+        }
+        // The Y is nine corners, none of them thrown far off by lines that barely cross.
+        const strap = pairs(pose.strap)
+        const torso = pairs(pose.torso)
+        expect(strap).toHaveLength(9)
+        const xs = torso.map((q) => q[0])
+        const ys = torso.map((q) => q[1])
+        for (const [x, y] of strap) {
+          expect(x).toBeGreaterThan(Math.min(...xs) - 30)
+          expect(x).toBeLessThan(Math.max(...xs) + 30)
+          expect(y).toBeGreaterThan(Math.min(...ys) - 30)
+          expect(y).toBeLessThan(Math.max(...ys) + 30)
+        }
+        expect(pose.ball.cy - pose.ball.ry).toBeGreaterThan(0)
+        for (const hand of [pose.handL, pose.handR]) expect(hand.cx - SWAY_WIDTHS.hand).toBeGreaterThan(60)
+      }
+    }
+    // What is written on the grid is set in the square.
+    for (const d of [SWAY_HAIR, SWAY_HAIR_STRANDS]) {
+      for (const [x, y] of pairs(d)) {
+        expect(x).toBeGreaterThan(60)
+        expect(x).toBeLessThan(MARK_VIEW - 60)
+        expect(y).toBeGreaterThan(0)
+        expect(y).toBeLessThan(MARK_VIEW)
+      }
+    }
+    expect(SWAY_BALL.cx + SWAY_BALL.r * 1.06).toBeLessThan(MARK_VIEW)
+    // On a dark ground the top is light and its straps dark, as the ground.
+    expect(SWAY_INK.dark.top).not.toEqual(SWAY_INK.light.top)
+    expect(SWAY_INK.dark.strap).not.toBe(SWAY_INK.light.strap)
+    expect(SWAY_INK.dark.ball).toEqual(SWAY_INK.light.ball)
   })
 })
