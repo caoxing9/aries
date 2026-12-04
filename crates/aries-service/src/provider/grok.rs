@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use std::{
     cell::RefCell,
     collections::HashMap,
-    hash::{DefaultHasher, Hash, Hasher},
     io,
     path::{Path, PathBuf},
     process::Stdio,
@@ -32,20 +31,66 @@ pub(crate) const UPDATE: &str =
     "Aries requires Grok Build 1.0.100 or later on the host: update it with `grok update`";
 
 thread_local! {
-    static MODELS: RefCell<HashMap<u64, Vec<Value>>> = RefCell::new(HashMap::new());
+    /// The models each profile's sign-in offered when a session last
+    /// opened, loaded from (and kept in) `STORE` so a restarted service
+    /// still lists them before Grok Build is asked again.
+    static MODELS: RefCell<Option<HashMap<String, Vec<Value>>>> = const { RefCell::new(None) };
+    #[cfg(test)]
+    static TEST_STORE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
-fn profile(settings: &Value) -> u64 {
-    let mut key = DefaultHasher::new();
-    super::executable("grok", settings).hash(&mut key);
-    settings["command"].hash(&mut key);
-    settings["env"].hash(&mut key);
-    key.finish()
+/// Where the models are kept, by profile: `~/.aries/providers/grok/models.json`.
+fn store() -> Option<PathBuf> {
+    #[cfg(test)]
+    return TEST_STORE.with_borrow(Clone::clone);
+    #[cfg(not(test))]
+    Some(PathBuf::from(std::env::var_os("HOME")?).join(".aries/providers/grok/models.json"))
+}
+
+/// A Grok Build profile (its CLI, command and environment), as a key that
+/// stays the same across runs and keeps no value of the environment.
+fn profile(settings: &Value) -> String {
+    let said = format!(
+        "{:?}\0{}\0{}",
+        super::executable("grok", settings),
+        settings["command"],
+        settings["env"]
+    );
+    // FNV-1a: std's hasher may change between releases.
+    let hash = said.bytes().fold(0xcbf29ce484222325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{hash:016x}")
+}
+
+fn with_models<T>(f: impl FnOnce(&mut HashMap<String, Vec<Value>>) -> T) -> T {
+    MODELS.with_borrow_mut(|models| {
+        let models = models.get_or_insert_with(|| {
+            store()
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default()
+        });
+        f(models)
+    })
+}
+
+fn keep(models: &HashMap<String, Vec<Value>>) {
+    let Some(path) = store() else { return };
+    let Ok(bytes) = serde_json::to_vec_pretty(models) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let staged = path.with_extension("json.tmp");
+    if std::fs::write(&staged, bytes).is_ok() {
+        let _ = std::fs::rename(&staged, &path);
+    }
 }
 
 pub fn models(settings: &Value) -> Vec<Value> {
-    MODELS
-        .with_borrow(|models| models.get(&profile(settings)).cloned())
+    with_models(|models| models.get(&profile(settings)).cloned())
         .unwrap_or_else(|| vec![json!({"id":DEFAULT_MODEL,"label":"CLI default","isDefault":true})])
 }
 
@@ -293,7 +338,7 @@ pub(super) fn remember(settings: &Value, session: &Value, refresh: bool) -> bool
     if list.is_empty() {
         return false;
     }
-    MODELS.with_borrow_mut(|models| {
+    with_models(|models| {
         let key = profile(settings);
         if let Some(previous) = models.get(&key) {
             let default = previous.iter().find(|model| model["isDefault"] == true);
@@ -317,6 +362,7 @@ pub(super) fn remember(settings: &Value, session: &Value, refresh: bool) -> bool
             }
         }
         models.insert(key, list);
+        keep(models);
         true
     })
 }
@@ -880,6 +926,27 @@ mod tests {
         on_gpt["configOptions"][0]["currentValue"] = json!("gpt-5.5");
         remember(&settings, &on_gpt, true);
         assert!(models(&settings).iter().any(|m| m["id"] == "gpt-5.5"));
+    }
+
+    #[test]
+    fn the_models_outlive_the_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grok").join("models.json");
+        TEST_STORE.set(Some(path.clone()));
+        MODELS.set(None);
+        let settings = json!({"command":"outlive-test","env":{"XAI_API_KEY":"secret"}});
+        let session = json!({"configOptions":[{"id":"model","category":"model","currentValue":"grok-4.7",
+            "options":[{"value":"default","name":"Auto"},{"value":"grok-4.7","name":"Grok 4.7"}]}]});
+        assert!(remember(&settings, &session, true));
+        let kept = std::fs::read_to_string(&path).unwrap();
+        assert!(!kept.contains("secret"));
+        // A new service reads them back before Grok Build is asked.
+        MODELS.set(None);
+        let ids: Vec<_> = models(&settings).iter().map(|m| m["id"].clone()).collect();
+        assert_eq!(ids, [json!("default"), json!("grok-4.7")]);
+        assert_eq!(profile(&settings), profile(&settings.clone()));
+        TEST_STORE.set(None);
+        MODELS.set(None);
     }
 
     #[test]

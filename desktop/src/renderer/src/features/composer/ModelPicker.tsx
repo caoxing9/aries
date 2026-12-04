@@ -349,6 +349,17 @@ function List({
     let rows: Row[] = []
     for (const p of providers.filter(providerAvailable)) {
       let own = rowsOf(p, local)
+      // The conversation's own model stays listed even when the agent no
+      // longer reports it (Grok Build's list before it is asked again).
+      if (p.id === c.provider && c.model && !own.some((r) => r.model === c.model))
+        own.push({
+          provider: p.id,
+          agent: p.label,
+          model: c.model,
+          name: modelLabel(c, p, local),
+          gateway: false,
+          subscription: false,
+        })
       if (tab.kind === 'agent' && tab.id === p.id && own.length) hadModels = true
       const hidden = hiddenAll[p.id] ?? []
       const order = orderAll[p.id] ?? []
@@ -555,9 +566,9 @@ function Reasoning({ target }: { target: ControlTarget }) {
     <div className="flex w-48 shrink-0 flex-col border-l border-border/70 bg-foreground/[0.025]">
       <div className="px-4 pt-2.5">
         <div className="flex h-[33px] items-center gap-2 border-b border-border/70 pb-1.5">
-          <span className="text-[14px] text-muted-foreground">{t('Reasoning')}</span>
+          <span className="shrink-0 text-[14px] whitespace-nowrap text-muted-foreground">{t('Reasoning')}</span>
           <span className="flex-1" />
-          <span className="truncate text-[13px] text-muted-foreground">{model}</span>
+          <span className="min-w-0 truncate text-[13px] text-muted-foreground">{model}</span>
         </div>
       </div>
       <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-2.5 pb-1.5">
