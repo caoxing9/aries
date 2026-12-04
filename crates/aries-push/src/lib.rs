@@ -108,6 +108,9 @@ pub struct Wants {
     pub env: String,
     /// The device's language (`zh`, `en`).
     pub lang: String,
+    /// Its Home Screen icon (`@aries/core/appIcons`' id): its Live
+    /// Activity's mark is drawn in its colours. Empty: an older app's.
+    pub icon: String,
     /// Says only that something needs the owner, not what.
     pub hide: bool,
     /// The pairing token it authenticated with: it stays on the list while
@@ -154,6 +157,7 @@ impl Wants {
             token: s("token"),
             env: s("env"),
             lang: s("lang"),
+            icon: s("icon"),
             hide: d.get("hide").and_then(Value::as_bool).unwrap_or(false),
             pairing: s("pairing"),
             space: d.get("space").and_then(Value::as_str).map(str::to_owned),
@@ -163,7 +167,7 @@ impl Wants {
     }
 
     fn to_json(&self) -> Value {
-        json!({ "token": self.token, "env": self.env, "lang": self.lang, "hide": self.hide, "pairing": self.pairing, "space": self.space, "events": self.events.to_json(), "activity": self.activity.to_json() })
+        json!({ "token": self.token, "env": self.env, "lang": self.lang, "icon": self.icon, "hide": self.hide, "pairing": self.pairing, "space": self.space, "events": self.events.to_json(), "activity": self.activity.to_json() })
     }
 }
 
@@ -721,8 +725,9 @@ fn mark(provider: &str) -> String {
 }
 
 /// The Live Activity's `content-state` for a device (`ContentState` of
-/// `AriesActivityAttributes`): the counts, and the rows with their words in
-/// its language. Hidden: no titles, no commands.
+/// `AriesActivityAttributes`): the counts, the rows with their words in its
+/// language, and its Home Screen icon (whose colours its mark is drawn in).
+/// Hidden: no titles, no commands.
 pub fn activity_state(summary: &Summary, wants: &Wants) -> Value {
     let zh = zh(&wants.lang);
     let rows: Vec<Value> = summary
@@ -742,6 +747,7 @@ pub fn activity_state(summary: &Summary, wants: &Wants) -> Value {
         "running": summary.count(|s| s == Stage::Running),
         "done": summary.count(|s| s == Stage::Done || s == Stage::Failed),
         "rows": rows,
+        "icon": wants.icon,
     })
 }
 

@@ -30,6 +30,9 @@ public struct AriesActivityAttributes: ActivityAttributes {
     public var running: Int
     public var done: Int
     public var rows: [Row]
+    /// The phone's Home Screen icon (`@aries/core/appIcons`' id), whose
+    /// colours its mark is drawn in; absent from an older computer's.
+    public var icon: String?
   }
 
   /// The computer's id at the push gateway: which computer it is of.

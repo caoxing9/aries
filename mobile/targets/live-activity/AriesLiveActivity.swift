@@ -53,24 +53,49 @@ struct StageIcon: View {
   }
 }
 
+/// The Home Screen icon the phone said, for the marks drawn under it.
+private struct IconKey: EnvironmentKey {
+  static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+  var appIcon: String? {
+    get { self[IconKey.self] }
+    set { self[IconKey.self] = newValue }
+  }
+}
+
 /// The app icon's magic circle, still (a Live Activity draws no animation of
 /// its own): its two rings, the dashed ring, the octagon and the eight-pointed
 /// star {8/3}, as `@aries/core/mark` has them (the runes, a texture this
-/// small, left out). In the icon's neon, its deeper stops on a light ground
-/// (`MARK_LOOKS.ember`), as the app's `WorkingMark`; its lines thicker the
-/// smaller it is.
+/// small, left out). In the colours of the phone's Home Screen icon
+/// (`MARK_LOOKS`: its neon on a dark ground, its deeper stops on a light
+/// one), as the app's `WorkingMark`; the slime icons' and the pet's drawn as
+/// the circle too. Its lines thicker the smaller it is.
 struct MagicCircle: View {
   var size: CGFloat = 16
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.appIcon) private var icon
 
   private static let view: CGFloat = 1024
   private static let s: CGFloat = 1.28
+
   private static func hex(_ v: UInt32) -> Color {
     Color(red: Double(v >> 16 & 0xff) / 255, green: Double(v >> 8 & 0xff) / 255, blue: Double(v & 0xff) / 255)
   }
-  /// `NEON`, and on a light ground ember's `light` lines.
-  private static let neon: [Color] = [hex(0xffe6d3), hex(0xf6a073), hex(0xe06a40)]
-  private static let deep: [Color] = [hex(0xf59a6a), hex(0xe06a40), hex(0xb8482a)]
+
+  /// Each icon's lines (top left to bottom right): on a light ground, on a
+  /// dark one. `MARK_LOOKS` of `@aries/core/mark`; change them together.
+  private static let looks: [String: (light: [UInt32], dark: [UInt32])] = [
+    "ember": ([0xf59a6a, 0xe06a40, 0xb8482a], [0xffe6d3, 0xf6a073, 0xe06a40]),
+    "synthwave": ([0xff3fb4, 0xc04fe0, 0x14a9d6], [0xff4fc8, 0xff6fae, 0x38e1ff]),
+    "slime": ([0x8ad83c, 0x3cb44a, 0x1f8a43], [0xeaffb0, 0x8cf04a, 0x2fbf5a]),
+    "jelly": ([0xff6fc8, 0xd46be6, 0x9a55f5], [0xffd6f4, 0xff7ad0, 0xa05cff]),
+    "inky": ([0xf59a6a, 0xe06a40, 0xb8482a], [0xffe6d3, 0xf6a073, 0xe06a40]),
+    "ivory": ([0x5a3a2c, 0x3a2620, 0x1c1310], [0xfffdf8, 0xf4efe6, 0xd9cdbb]),
+  ]
+  /// `DEFAULT_APP_ICON`: an older computer's says none.
+  private static let fallback = "ember"
 
   /// `weightAt` of `@aries/core/mark`: 2.4× at 16pt, as drawn large from 96.
   private static func weight(_ px: CGFloat) -> CGFloat {
@@ -85,7 +110,9 @@ struct MagicCircle: View {
   }
 
   private var paint: LinearGradient {
-    LinearGradient(colors: scheme == .dark ? Self.neon : Self.deep, startPoint: .topLeading, endPoint: .bottomTrailing)
+    let look = Self.looks[icon ?? ""] ?? Self.looks[Self.fallback]!
+    let lines = scheme == .dark ? look.dark : look.light
+    return LinearGradient(colors: lines.map(Self.hex), startPoint: .topLeading, endPoint: .bottomTrailing)
   }
 
   var body: some View {
@@ -326,6 +353,7 @@ struct AriesLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: AriesActivityAttributes.self) { context in
       LockScreen(shown: context.state, host: context.attributes.host, stale: context.isStale)
+        .environment(\.appIcon, context.state.icon)
         .activitySystemActionForegroundColor(.primary)
         .widgetURL(chatURL(context.state.rows.first, host: context.attributes.host))
     } dynamicIsland: { context in
@@ -339,7 +367,7 @@ struct AriesLiveActivity: Widget {
           }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          Counts(shown: shown).padding(.trailing, 4)
+          Counts(shown: shown).padding(.trailing, 4).environment(\.appIcon, shown.icon)
         }
         DynamicIslandExpandedRegion(.center) {
           if let top {
@@ -372,7 +400,7 @@ struct AriesLiveActivity: Widget {
           .padding(.horizontal, 4)
         }
       } compactLeading: {
-        StageIcon(stage: top?.stage ?? "done", size: 20)
+        StageIcon(stage: top?.stage ?? "done", size: 20).environment(\.appIcon, shown.icon)
       } compactTrailing: {
         if shown.waiting > 0 {
           Text("\(shown.waiting)").monospacedDigit().foregroundStyle(stageColor("permission"))
@@ -383,7 +411,7 @@ struct AriesLiveActivity: Widget {
           Text("\(shown.done)").monospacedDigit().foregroundStyle(stageColor("done"))
         }
       } minimal: {
-        StageIcon(stage: top?.stage ?? "done", size: 20)
+        StageIcon(stage: top?.stage ?? "done", size: 20).environment(\.appIcon, shown.icon)
       }
       .widgetURL(chatURL(top, host: host))
       .keylineTint(stageColor(top?.stage ?? "done"))
