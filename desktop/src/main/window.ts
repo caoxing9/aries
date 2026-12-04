@@ -1,6 +1,9 @@
-// The app's one window: translucent on macOS (the sidebar shows the
-// system's sidebar material through a transparent page), the traffic
-// lights inset into the sidebar's header, and where it was left last time.
+// The app's windows: translucent on macOS (the sidebar shows the system's
+// sidebar material through a transparent page), the traffic lights inset
+// into the sidebar's header. The main one opens where it was left last time
+// and goes on when closed (macOS), doing what is done once for the whole
+// app; the others are conversations opened in a window of their own: closed,
+// they are gone, and none comes back at the next launch.
 
 import { join } from 'node:path'
 import { app, autoUpdater, BrowserWindow, nativeTheme, type Rectangle, screen, shell } from 'electron'
@@ -34,7 +37,13 @@ export function setPageZoom(window: BrowserWindow, zoom: number): void {
 const DEFAULT_SIZE = { width: 1280, height: 820 }
 const MIN_SIZE = { width: 760, height: 520 }
 
+/** A conversation's own window: as wide as reading one takes, each opened a step further from the window it came from. */
+const CONVERSATION_WIDTH = 960
+const CONVERSATION_STEP = 32
+
 let main: BrowserWindow | null = null
+/** The conversations' own windows. */
+const conversations = new Set<BrowserWindow>()
 
 /** The app is quitting (or restarting into an update): windows close for good. */
 let quitting = false
@@ -77,8 +86,8 @@ function keepBounds(window: BrowserWindow): void {
   writePrefs({ window: { x, y, width, height, maximized, fullScreen } })
 }
 
-export function createMainWindow(): BrowserWindow {
-  const bounds = restoredBounds()
+/** A window of the app, its page not loaded yet (`loadPage`). */
+function createWindow(bounds: WindowBounds): BrowserWindow {
   const window = new BrowserWindow({
     ...bounds,
     minWidth: MIN_SIZE.width,
@@ -108,7 +117,6 @@ export function createMainWindow(): BrowserWindow {
       plugins: true,
     },
   })
-  main = window
 
   window.once('ready-to-show', () => {
     if (bounds.maximized) window.maximize()
@@ -127,33 +135,6 @@ export function createMainWindow(): BrowserWindow {
   for (const event of ['enter-full-screen', 'leave-full-screen', 'focus', 'blur'] as const) {
     window.on(event as 'focus', sendState)
   }
-
-  // Where it is, kept as it moves (after it settles) and when it closes.
-  let timer: NodeJS.Timeout | undefined
-  const keepSoon = () => {
-    clearTimeout(timer)
-    timer = setTimeout(() => keepBounds(window), 400)
-  }
-  for (const event of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'] as const) {
-    window.on(event as 'resize', keepSoon)
-  }
-  window.on('close', (event) => {
-    clearTimeout(timer)
-    keepBounds(window)
-    // On macOS a closed window is only put away: its page goes on
-    // watching the agents, so a turn that ends or an agent that asks
-    // still says so on this Mac (as it does on the phone), and the Dock
-    // brings the window back as it was. Quitting closes it for good.
-    if (process.platform !== 'darwin' || quitting || process.env.ARIES_E2E) return
-    event.preventDefault()
-    if (window.isFullScreen()) {
-      window.once('leave-full-screen', () => window.hide())
-      window.setFullScreen(false)
-    } else window.hide()
-  })
-  window.on('closed', () => {
-    if (main === window) main = null
-  })
 
   // Links open in the browser, never in the app's window.
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -202,16 +183,93 @@ export function createMainWindow(): BrowserWindow {
       if (!/^(https?:|about:blank)/i.test(url)) event.preventDefault()
     })
   })
-
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    void window.loadURL(process.env.ELECTRON_RENDERER_URL)
-  } else {
-    void window.loadFile(join(__dirname, '../renderer/index.html'))
-  }
   return window
 }
 
-/** The window in front, made again if it was closed. */
+/** Loads the app's page; `query` tells it what its window is for (`lib/window.ts`). */
+function loadPage(window: BrowserWindow, query: Record<string, string> = {}): void {
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
+    const url = new URL(process.env.ELECTRON_RENDERER_URL)
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
+    void window.loadURL(url.href)
+  } else {
+    void window.loadFile(join(__dirname, '../renderer/index.html'), { query })
+  }
+}
+
+export function createMainWindow(): BrowserWindow {
+  const window = createWindow(restoredBounds())
+  main = window
+
+  // Where it is, kept as it moves (after it settles) and when it closes.
+  let timer: NodeJS.Timeout | undefined
+  const keepSoon = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => keepBounds(window), 400)
+  }
+  for (const event of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'] as const) {
+    window.on(event as 'resize', keepSoon)
+  }
+  window.on('close', (event) => {
+    clearTimeout(timer)
+    keepBounds(window)
+    // On macOS a closed window is only put away: its page goes on
+    // watching the agents, so a turn that ends or an agent that asks
+    // still says so on this Mac (as it does on the phone), and the Dock
+    // brings the window back as it was. Quitting closes it for good.
+    if (process.platform !== 'darwin' || quitting || process.env.ARIES_E2E) return
+    event.preventDefault()
+    if (window.isFullScreen()) {
+      window.once('leave-full-screen', () => window.hide())
+      window.setFullScreen(false)
+    } else window.hide()
+  })
+  window.on('closed', () => {
+    if (main === window) main = null
+    // Gone for good, it takes the conversations' windows with it: what is done once for the app is done in its page.
+    for (const other of conversations) other.close()
+  })
+
+  loadPage(window)
+  return window
+}
+
+/** Where a conversation's window opens: over the window it came from, a step down and to the right, whole on its screen. */
+function conversationBounds(from: BrowserWindow | null): Rectangle {
+  const near = from?.getNormalBounds()
+  const { workArea: area } = near ? screen.getDisplayMatching(near) : screen.getPrimaryDisplay()
+  const width = Math.min(CONVERSATION_WIDTH, area.width)
+  const height = Math.min(near?.height ?? DEFAULT_SIZE.height, area.height)
+  const step = CONVERSATION_STEP * (conversations.size + 1)
+  const within = (at: number, start: number, room: number) => Math.round(Math.max(start, Math.min(at, start + room)))
+  return {
+    x: within((near?.x ?? area.x) + step, area.x, area.width - width),
+    y: within((near?.y ?? area.y) + step, area.y, area.height - height),
+    width,
+    height,
+  }
+}
+
+/** Conversation `agentId` in a window of its own, opened from window `from`, which stays as it is. */
+export function createConversationWindow(agentId: string, from: BrowserWindow | null): BrowserWindow {
+  const window = createWindow(conversationBounds(from))
+  conversations.add(window)
+  const id = String(window.id)
+  window.on('closed', () => {
+    conversations.delete(window)
+    // Told by this process: a page going away cannot be counted on to say so itself.
+    sendToRenderer('window:closed', id)
+  })
+  loadPage(window, { conversation: agentId, window: id })
+  return window
+}
+
+/** The app's window that has the keyboard, if one does. */
+export function focusedWindow(): BrowserWindow | null {
+  const window = BrowserWindow.getFocusedWindow()
+  return window && (window === main || conversations.has(window)) ? window : null
+}
+
 /**
  * A test's window, out of the way of the person at the Mac: shown (so it
  * paints and its screenshots are real) without taking the keyboard, but
@@ -226,6 +284,7 @@ function showForTests(window: BrowserWindow): void {
   window.setIgnoreMouseEvents(true)
 }
 
+/** The main window in front, made again if it was closed. */
 export function showMainWindow(): BrowserWindow {
   const window = mainWindow()
   // A new one shows itself once it has something to show.
@@ -240,11 +299,23 @@ export function showMainWindow(): BrowserWindow {
   return window
 }
 
-/** Something for the renderer, once it has loaded (a window made for it may still be loading). */
-export function sendToRenderer(channel: string, ...args: unknown[]): void {
-  const window = mainWindow()
-  if (!window) return
-  const contents = window.webContents
+/** Something for a window's page, once it has loaded (a window made for it may still be loading). */
+export function sendToWindow(window: BrowserWindow, channel: string, ...args: unknown[]): void {
+  // One closing (the app quits) has nothing to send to.
+  const contents = window.isDestroyed() ? null : window.webContents
+  if (!contents || contents.isDestroyed()) return
   if (contents.isLoading()) contents.once('did-finish-load', () => contents.send(channel, ...args))
   else contents.send(channel, ...args)
+}
+
+/** Something for the main window's page. */
+export function sendToRenderer(channel: string, ...args: unknown[]): void {
+  const window = mainWindow()
+  if (window) sendToWindow(window, channel, ...args)
+}
+
+/** Something every window's page shows. */
+export function sendToAll(channel: string, ...args: unknown[]): void {
+  sendToRenderer(channel, ...args)
+  for (const window of conversations) sendToWindow(window, channel, ...args)
 }

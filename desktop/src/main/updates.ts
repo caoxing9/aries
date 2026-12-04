@@ -10,7 +10,7 @@ import { app, dialog, ipcMain, net } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { ReleaseNotes, UpdateState } from '../shared/bridge'
 import { changesOf, compareVersions, releasesOfFeed } from './releaseNotes'
-import { mainWindow, sendToRenderer } from './window'
+import { focusedWindow, mainWindow, sendToAll } from './window'
 
 const FIRST_CHECK_AFTER = 15_000
 /** How often it looks again until the settings say (a release reaches a running app within minutes). */
@@ -42,7 +42,7 @@ export function onUpdateState(listener: (state: UpdateState) => void): () => voi
 
 function setState(next: UpdateState): void {
   state = next
-  sendToRenderer('updates:state', state)
+  sendToAll('updates:state', state)
   for (const listener of listeners) listener(state)
 }
 
@@ -146,7 +146,7 @@ export function installUpdate(): void {
 
 /** "Check for Updates…" in the menu: says what it found, as a Mac app does. */
 export async function checkForUpdatesFromMenu(): Promise<void> {
-  const owner = mainWindow() ?? undefined
+  const owner = focusedWindow() ?? mainWindow() ?? undefined
   const show = (options: Electron.MessageBoxOptions) =>
     owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options)
   if (state.status === 'unsupported') {

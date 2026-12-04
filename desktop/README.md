@@ -72,11 +72,24 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
   as `WorkspaceView`'s does); in full screen the inset is smaller. The
   window's place is kept, one instance runs at a time, and the Dock icon
   opens the window again.
+- **A conversation's own window**: "Open conversation in new window" (a
+  row's menu, the title's, the palette) or a ⌘-click on a row. It opens over
+  the window it came from, which stays as it is, with the sidebar and the
+  panels put away and the composer focused; closed, it is gone, and none is
+  opened again at the next launch. Each window is the whole app on its own
+  connection, its view and panels its own (`lib/window.ts` says which one a
+  page is in). What is done once for the app is the main window's alone
+  (`isMainWindow`): notifications and the badge, keeping the Mac awake,
+  sending what is queued, following records, updating the service, keeping
+  the layout, `settings.json`. A conversation's draft, attachments, notes and
+  queue, the settings and the sidebar's arrangement are every window's
+  (`share`, `store/share.ts`), so closing one loses nothing. Test:
+  `e2e/windows.mjs`.
 - **Appearance**: `useSettings().appearance` sets `nativeTheme.themeSource`
   (and so `prefers-color-scheme`); it is kept so the next window opens in it.
 - **Menu bar** (`src/main/menu.ts`): the system's items by role; the app's
-  send `menu` with a registry command id, which the renderer runs
-  (`registerCommands` in `lib/registry.ts`):
+  send `menu` with a registry command id, which the renderer of the window
+  in front runs (`registerCommands` in `lib/registry.ts`):
 
   | Id | Shortcut | Where | Registered by |
   |---|---|---|---|
@@ -95,8 +108,8 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
   itself and calls `preventDefault` keeps it, and the menu's item does not
   run a second time.
 - **Notifications**: when an agent finishes, fails or asks for something
-  (`notifyOnFinish`, `notifyOnAttention`), unless the window is focused on
-  that agent; a click brings the window forward and opens it. The Dock's
+  (`notifyOnFinish`, `notifyOnAttention`), unless a window is focused on
+  that agent; a click brings the main window forward and opens it. The Dock's
   badge counts the agents waiting for an answer.
 - **Links**: `aries://` opens the app; `window.aries.onOpenUrl` gets the
   link (also the one that opened it). `aries://agent/<id>` and
@@ -127,8 +140,8 @@ the lists' logic in `lib/sidebar.ts`:
   conversation, with its labels' dots; a project's bare folder shows none.
   A row's mark at its end (a raised hand: needs you; Claude Code's working
   mark; a dot: finished unseen or failed); under the pointer, pin, archive
-  and "…" (Pin, Mark as unread, Labels…, Recover files, Rename, Archive
-  workspace). With ⌘ held, the rows' ⌘1–9. The foot: Settings, Usage,
+  and "…", a right-click's menu too (Pin, Mark as unread, Labels…, Recover
+  files, Rename, Open conversation in new window, Archive workspace). With ⌘ held, the rows' ⌘1–9. The foot: Settings, Usage,
   History, "…" (Pull requests, Integrations, Plugins when those pages are
   registered as `inbox`, `integrations`, `extensions`/`plugins`; Feedback)
   and, while there is one, the update.

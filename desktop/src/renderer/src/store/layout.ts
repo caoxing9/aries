@@ -2,10 +2,14 @@
 // hidden or not, the projects folded and their order) and the explorer at
 // the right (open or put away, the panels
 // opened in it as tabs and the one shown; none opened, its launcher), and
-// the bottom panel.
+// the bottom panel. A conversation's own window starts with all of them put
+// away, and what it opens is not kept; how the sidebar is arranged is every
+// window's.
 
 import { create } from 'zustand'
 import { DEFAULT_ORGANIZE, type Organize } from '@aries/core/sidebar'
+import { isMainWindow } from '@/lib/window'
+import { share } from './share'
 
 interface Layout {
   /** The right panel shown now: the explorer's tab while it is open, else none. Derived; set the explorer instead. */
@@ -88,7 +92,18 @@ function load(): Layout {
   }
 }
 
-export const useLayout = create<Layout>(load)
+/** `layout` with the conversation alone: how a conversation's own window opens. */
+export const conversationAlone = (layout: Layout): Layout => ({
+  ...layout,
+  sidebarHidden: true,
+  explorerOpen: false,
+  right: null,
+  bottom: null,
+})
+
+export const useLayout = create<Layout>(() => (isMainWindow ? load() : conversationAlone(load())))
+
+share('layout', useLayout, { keys: ['collapsed', 'projectOrder', 'organize'] })
 
 useLayout.subscribe((layout) => {
   const right = derive(layout)
@@ -96,7 +111,8 @@ useLayout.subscribe((layout) => {
     useLayout.setState({ right })
     return
   }
-  if (typeof localStorage !== 'undefined') localStorage.setItem(KEY, JSON.stringify(stripEphemeral(layout)))
+  if (isMainWindow && typeof localStorage !== 'undefined')
+    localStorage.setItem(KEY, JSON.stringify(stripEphemeral(layout)))
 })
 
 /** Shows `id` in the explorer: opened as a tab if it was not, and the explorer opened if put away. */

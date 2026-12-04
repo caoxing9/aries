@@ -170,6 +170,10 @@ export interface AriesBridge {
   }): Promise<{ ok: true; url: string; withoutAttachments?: boolean } | { ok: false; reason: string }>
   /** Quits the app. */
   quit(): void
+  /** Opens conversation `agentId` in a window of its own; this one stays as it is. */
+  openConversationWindow(agentId: string): void
+  /** In the main window: a conversation's own window closed (`windowId` in its page). */
+  onWindowClosed(listener: (windowId: string) => void): () => void
   windowState(): Promise<WindowState>
   onWindowState(listener: (state: WindowState) => void): () => void
   /**

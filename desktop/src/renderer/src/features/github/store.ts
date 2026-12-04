@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import type { PullRequestRef, PullRequestTab } from '@aries/core/github'
 import { notify, openAgent, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
+import { share } from '@/store/share'
 import { closeExplorerTab, EXPLORER_FITS, openPanel } from '@/store/layout'
 import type { GithubOp } from '../../../../shared/github'
 import { viewOf } from '../composer/editor'
@@ -132,6 +133,8 @@ export const useInbox = create<InboxState>(() => ({
 
 const get = useInbox.getState
 const set = useInbox.setState
+
+share('pull-requests', useInbox, { keys: ['seen', 'mine'] })
 
 export const keyOf = (op: GithubOp): string =>
   op.op === 'inbox'

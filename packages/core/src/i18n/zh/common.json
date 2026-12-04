@@ -783,6 +783,7 @@
   "Open a workspace to see its MCP servers": "先打开一个工作区，才能查看它的 MCP 服务器",
   "Open browser": "打开浏览器",
   "Open conversation": "打开对话",
+  "Open conversation in new window": "在新窗口中打开对话",
   "Open in GitHub": "在 GitHub 打开",
   "Open in a Claude Code background session ({}): messages sent here fail until it is closed there": "这个对话正在 Claude Code 后台会话（{}）中打开：在那边关掉之前，这里发的消息都会失败",
   "Open in a tab": "在标签页中打开",

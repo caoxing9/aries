@@ -184,7 +184,8 @@ export function Composer({
     const view = viewRef.current
     const change = view ? draftChangeSpec(view.state, draft) : null
     if (view && change) view.dispatch(change)
-  }, [draft])
+    // Also one changed while another conversation was on screen (in another window).
+  }, [draft, key])
 
   useEffect(() => {
     const view = viewRef.current

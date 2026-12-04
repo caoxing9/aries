@@ -6,6 +6,7 @@ import {
   chipField,
   chipName,
   chipsOf,
+  createState,
   draftChangeSpec,
   insertChipsSpec,
   insertMentionSpec,
@@ -124,6 +125,19 @@ describe('a draft changed from elsewhere', () => {
     // Text given back after it.
     s = apply(s, draftChangeSpec(s, '> said\nlook  here\n\nagain') ?? {})
     expect(outgoing(s).message).toBe('> said\nlook [a.png] here\n\nagain')
+    expect(chipsOf(s)).toHaveLength(1)
+  })
+
+  it('keeps the conversations a draft from another window mentions', () => {
+    const named = (s: EditorState) => outgoing(s, () => 'Fix the tests').message
+    const text = 'As in @conversation:3f2a-9 '
+    // A composer first shown with it, and one that has part of it already.
+    expect(named(createState('a', text, []))).toBe('As in 《Fix the tests》 ')
+    let s = state('As in @')
+    s = apply(s, draftChangeSpec(s, text) ?? {})
+    expect(named(s)).toBe('As in 《Fix the tests》 ')
+    s = apply(s, draftChangeSpec(s, `${text}and here`) ?? {})
+    expect(named(s)).toBe('As in 《Fix the tests》 and here')
     expect(chipsOf(s)).toHaveLength(1)
   })
 })

@@ -4,6 +4,7 @@
 // started (the reconnect starts it). Once a run.
 
 import type { Agent } from '@aries/core/model'
+import { isMainWindow } from '@/lib/window'
 import { client, notify, onConnected, useApp } from '@/store/app'
 
 /** How long the service stays still before it is replaced: a message sent as a turn ends is a turn a moment later. */
@@ -67,4 +68,4 @@ function look(): void {
 }
 
 // Looked at once connected; the wait starts again if a turn begins.
-onConnected(look)
+if (isMainWindow) onConnected(look)

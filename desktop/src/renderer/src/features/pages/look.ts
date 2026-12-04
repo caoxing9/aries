@@ -8,6 +8,7 @@
 // fonts and the text size themselves are the frame's
 // (`features/shell/frame.ts`).
 
+import { isMainWindow } from '@/lib/window'
 import { type ColorTheme, defaultSettings, type Settings, updateSettings, useSettings } from '@/store/settings'
 import { fontName, fontSizeOf } from '../shell/frame'
 
@@ -436,6 +437,8 @@ function startLook(): void {
     queueMicrotask(() => applyLook(useSettings.getState()))
     if (fileRead) void window.aries.settings?.writeFile(toFile(s))
   })
+  // The file is the main window's to read and write: another's settings are the main one's too.
+  if (!isMainWindow) return
   // What the file says, read as the app starts, wins; then the file is
   // written whole, the settings it did not have included.
   void window.aries.settings

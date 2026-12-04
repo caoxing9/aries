@@ -11,7 +11,19 @@ import { applyLive, type Item, settled, itemOf } from '@aries/core/timeline'
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { notesOf, takeNotes } from '../timeline/store'
 import { withNotes } from '@aries/core/text'
-import { client, cutTimeline, draftAgent, failed, notify, onServiceEvent, sendMessage, useApp } from '@/store/app'
+import {
+  client,
+  cutTimeline,
+  draftAgent,
+  failed,
+  isNewComposer,
+  notify,
+  onServiceEvent,
+  sendMessage,
+  useApp,
+} from '@/store/app'
+import { isMainWindow } from '@/lib/window'
+import { share } from '@/store/share'
 import {
   backgroundOf,
   type BackgroundItem,
@@ -129,6 +141,10 @@ export const useConversation = create<ConversationState>(() => ({
 
 const set = useConversation.setState
 const get = useConversation.getState
+
+share('composers', useConversation, { keys: ['attachments', 'queues', 'held'], own: isNewComposer })
+// What was sent before a window opened it reads from where it is kept.
+share('sent', useConversation, { keys: ['sent', 'sentByText'], late: true })
 
 // ---------------------------------------------------------------------------
 // Attachments
@@ -259,6 +275,16 @@ async function upload(key: string, file: File): Promise<void> {
     notify(tf('Could not upload “{}”: {}', name, (error as Error).message), 'error')
   }
 }
+
+// A conversation's own window closing ends its uploads: the composer, which the other windows have too, does not wait
+// for them. (One of a window still there says it is ready when it is.)
+if (typeof window !== 'undefined' && isMainWindow)
+  window.aries?.onWindowClosed?.(() => {
+    const lost = (a: Attachment) => a.kind === 'file' && a.status === 'uploading' && !uploads.has(a.id)
+    for (const [key, list] of Object.entries(get().attachments))
+      if (!isNewComposer(key) && list.some(lost))
+        patchAttachments(key, (now) => now.map((a) => (a.kind === 'file' && lost(a) ? { ...a, status: 'failed' } : a)))
+  })
 
 export const uploading = (key: string): boolean =>
   attachmentsOf(key).some((a) => a.kind === 'file' && a.status === 'uploading')
@@ -492,8 +518,9 @@ export function holdQueue(agentId: string, held: boolean): void {
 
 const flushing = new Set<string>()
 
-/** Sends each agent's next queued message once its turn has ended. */
+/** Sends each agent's next queued message once its turn has ended: from the main window alone, whichever it was queued in. */
 function flushQueues(): void {
+  if (!isMainWindow) return
   const { queues, held } = get()
   const agents = useApp.getState().agents
   for (const [agentId, list] of Object.entries(queues)) {

@@ -6,6 +6,7 @@
 import { create } from 'zustand'
 import type { Project } from '@aries/core/model'
 import { t, tf } from '@/i18n'
+import { isMainWindow } from '@/lib/window'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
 import { type Diagnostic, parseDiagnostic } from './records'
 
@@ -318,7 +319,7 @@ async function useBundledClis(): Promise<void> {
   if (!onThisMac()) return
   const { providers } = useApp.getState()
   const config = usePages.getState().config
-  if (!config) return
+  if (!config || !isMainWindow) return
   for (const id of ['claude', 'codex']) {
     const p = providers.find((x) => x.id === id)
     if (!p) continue
