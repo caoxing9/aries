@@ -29,6 +29,14 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+/** Always returns the explicit list of checked file paths to apply so truncated previews (>200 files) never silently apply hidden files. */
+export function resolveWorkerDiffApplyPaths(
+  files: readonly Pick<DiffFile, 'path'>[],
+  selected: ReadonlySet<string>,
+): string[] {
+  return files.filter((f) => selected.has(f.path)).map((f) => f.path)
+}
+
 function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
   useZh()
   const worker = useApp((s) => s.agents[state.worker.id]) ?? state.worker
@@ -42,6 +50,8 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [applying, setApplying] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const appliedPathKey = (worker.lineage?.appliedPaths ?? []).join('\0')
+  const appliedPathSet = useMemo(() => new Set(appliedPathKey ? appliedPathKey.split('\0') : []), [appliedPathKey])
 
   useEffect(() => {
     let alive = true
@@ -55,7 +65,9 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
         setFiles(parsed.files)
         setTooLarge(parsed.tooLarge)
         setFromDirty(payload.fromDirty === true || !!worker.lineage?.fromDirty)
-        setSelected(new Set(parsed.files.map((f) => f.path)))
+        const already = new Set(appliedPathKey ? appliedPathKey.split('\0') : [])
+        const unapplied = parsed.files.filter((f) => !already.has(f.path)).map((f) => f.path)
+        setSelected(new Set(unapplied.length > 0 ? unapplied : parsed.files.map((f) => f.path)))
         if (parsed.error) setLoadError(parsed.error)
       })
       .catch((err) => {
@@ -68,7 +80,7 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
     return () => {
       alive = false
     }
-  }, [worker.id, worker.lineage?.fromDirty])
+  }, [worker.id, worker.lineage?.fromDirty, appliedPathKey])
 
   const selectedFiles = useMemo(() => files.filter((f) => selected.has(f.path)), [files, selected])
   const sum = useMemo(() => totals(selectedFiles), [selectedFiles])
@@ -104,7 +116,7 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
     if (applying || selectedFiles.length === 0) return
     setApplying(true)
     setApplyError(null)
-    const paths = selectedFiles.length === files.length ? undefined : selectedFiles.map((f) => f.path)
+    const paths = resolveWorkerDiffApplyPaths(files, selected)
     const res = await applyWorkerChanges(worker, false, paths)
     setApplying(false)
     if (res.ok) {
@@ -177,6 +189,7 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
               <div className="scroll-thin flex-1 overflow-y-auto py-1">
                 {files.map((f) => {
                   const checked = selected.has(f.path)
+                  const isApplied = appliedPathSet.has(f.path)
                   const { name, dir } = splitPath(f.path)
                   return (
                     <div
@@ -199,7 +212,14 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
                         title={f.path}
                         className="flex min-w-0 flex-1 flex-col text-left"
                       >
-                        <span className="truncate font-medium text-foreground">{name}</span>
+                        <span className="flex items-center gap-1">
+                          <span className="truncate font-medium text-foreground">{name}</span>
+                          {isApplied && (
+                            <span className="shrink-0 rounded bg-(--ok)/12 px-1 py-0 text-[9.5px] font-medium text-(--ok)">
+                              {t('Applied')}
+                            </span>
+                          )}
+                        </span>
                         {dir && <span className="truncate text-[10.5px] text-muted-foreground">{dir}</span>}
                       </button>
                       <span className="flex shrink-0 gap-1 font-mono text-[10.5px] tabular-nums">
@@ -244,7 +264,7 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
                 data-testid="worker-diff-apply-btn"
               >
                 {applying ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-                {selectedFiles.length === files.length
+                {!tooLarge && selectedFiles.length === files.length
                   ? t('Apply changes')
                   : tf(selectedFiles.length === 1 ? 'Apply {} file' : 'Apply {} files', selectedFiles.length)}
               </Button>

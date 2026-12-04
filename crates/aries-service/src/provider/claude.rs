@@ -734,7 +734,8 @@ impl Claude {
             Command::Mode(mode) => {
                 self.start.sync_mode(&mode);
                 (self.emit)(Event::Mode(mode.clone()));
-                self.control(json!({"subtype":"set_permission_mode","mode":mode}))
+                let cli_mode = effective_cli_mode(&self.start).to_owned();
+                self.control(json!({"subtype":"set_permission_mode","mode":cli_mode}))
                     .await
             }
             Command::Model(model) => {
@@ -813,7 +814,7 @@ impl Claude {
         {
             self.start.sync_mode("acceptEdits");
             (self.emit)(Event::Mode("acceptEdits".to_owned()));
-            return Some("acceptEdits".to_owned());
+            return Some(effective_cli_mode(&self.start).to_owned());
         }
         if self.start.access_policy == super::AccessPolicy::ReadOnly && reported != "plan" {
             return Some("plan".to_owned());
@@ -1500,6 +1501,14 @@ fn claude_isolated_ro_guarded(start: &Start) -> bool {
     ) && matches!(start.mode.as_str(), "acceptEdits" | "auto")
 }
 
+fn effective_cli_mode(start: &Start) -> &str {
+    if claude_isolated_ro_guarded(start) {
+        "default"
+    } else {
+        start.mode.as_str()
+    }
+}
+
 fn build_cli_args(start: &Start) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
@@ -1519,12 +1528,7 @@ fn build_cli_args(start: &Start) -> Vec<String> {
     ]
     .map(str::to_owned)
     .into();
-    let cli_mode = if claude_isolated_ro_guarded(start) {
-        "default"
-    } else {
-        start.mode.as_str()
-    };
-    args.push(cli_mode.to_owned());
+    args.push(effective_cli_mode(start).to_owned());
     for (flag, value) in [("--model", &start.model), ("--effort", &start.thinking)] {
         if let Some(value) = value {
             args.extend([flag.to_owned(), value.clone()]);
@@ -1801,5 +1805,60 @@ mod tests {
         let long = "é".repeat(diff::KEPT);
         let cut = clip(&long);
         assert!(cut.len() <= diff::KEPT + 3 && cut.ends_with('…'));
+    }
+
+    #[test]
+    fn live_mode_switch_keeps_isolated_ro_guarded_claude_in_default_cli_mode() {
+        let mut isolated = Start {
+            family: "claude",
+            cwd: "/tmp/boards/root/runs/w1".into(),
+            settings: json!({}),
+            session: None,
+            model: None,
+            thinking: None,
+            mode: "default".into(),
+            cost: 0.0,
+            env: Vec::new(),
+            plugins: Vec::new(),
+            record: None,
+            append_system_prompt: None,
+            additional_directories: vec!["/tmp/workspace".into(), "/tmp/boards/root/shared".into()],
+            features: Value::Null,
+            fork_from: None,
+            fork_fallback_context: None,
+            access_policy: crate::provider::AccessPolicy::IsolatedDir {
+                run_dir: "/tmp/boards/root/runs/w1".into(),
+                workspace_dir: "/tmp/workspace".into(),
+                board_shared_dir: Some("/tmp/boards/root/shared".into()),
+                git_dir: None,
+                autonomous: false,
+            },
+            orchestration: crate::provider::OrchestrationContext::default(),
+        };
+        assert_eq!(effective_cli_mode(&isolated), "default");
+
+        // Simulating live `Command::Mode("acceptEdits")` must keep CLI mode in `default`
+        // so edits route through `can_use_tool` instead of writing into `--add-dir`.
+        isolated.sync_mode("acceptEdits");
+        assert_eq!(isolated.mode, "acceptEdits");
+        assert!(matches!(
+            isolated.access_policy,
+            crate::provider::AccessPolicy::IsolatedDir { autonomous: true, .. }
+        ));
+        assert_eq!(effective_cli_mode(&isolated), "default");
+
+        // Live switch to `auto` also stays guarded in `default`.
+        isolated.sync_mode("auto");
+        assert_eq!(effective_cli_mode(&isolated), "default");
+
+        // Live switch to `plan` passes `plan` through cleanly.
+        isolated.sync_mode("plan");
+        assert_eq!(effective_cli_mode(&isolated), "plan");
+
+        // Non-isolated Standard sessions still forward `acceptEdits` directly.
+        let mut standard = isolated;
+        standard.access_policy = crate::provider::AccessPolicy::Standard;
+        standard.sync_mode("acceptEdits");
+        assert_eq!(effective_cli_mode(&standard), "acceptEdits");
     }
 }

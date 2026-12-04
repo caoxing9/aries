@@ -1211,6 +1211,7 @@ pub async fn apply_worker_worktree(
     let mut additions: u64 = 0;
     let mut deletions: u64 = 0;
     let mut files: Vec<String> = Vec::new();
+    let mut applied_files: Vec<String> = Vec::new();
     if let Ok(stats) = command(worker_cwd, "git", &numstat_args).await {
         for row in stats.lines() {
             let mut fields = row.splitn(3, '\t');
@@ -1221,6 +1222,7 @@ pub async fn apply_worker_worktree(
             };
             additions += add.parse::<u64>().unwrap_or(0);
             deletions += del.parse::<u64>().unwrap_or(0);
+            applied_files.push(path.to_owned());
             if files.len() < 200 {
                 files.push(path.to_owned());
             }
@@ -1230,6 +1232,7 @@ pub async fn apply_worker_worktree(
         "additions": additions,
         "deletions": deletions,
         "files": files,
+        "appliedFiles": applied_files,
     });
     let patch = capped(worker_cwd, "git", &diff_args, 16 * 1024 * 1024)
         .await?
@@ -1401,6 +1404,68 @@ pub async fn remove_worker_worktree(
     }
     command(root, "git", &["worktree", "remove", "--force", worker_cwd]).await?;
     Ok(saved_backup)
+}
+
+/// Lists ALL relative paths changed in `worker_cwd` relative to `base_sha`
+/// (committed commits, staged/unstaged edits, and untracked files), without
+/// the 200-file preview cap.
+pub async fn worker_changed_files(worker_cwd: &str, base_sha: &str) -> Result<Vec<String>, String> {
+    if !Path::new(worker_cwd).is_dir() {
+        return Err("Worker worktree folder no longer exists".into());
+    }
+    if base_sha.is_empty() || base_sha.starts_with('-') {
+        return Err("Missing worker base commit".into());
+    }
+    let mut files: Vec<String> = Vec::new();
+    if let Ok(tracked) = command(
+        worker_cwd,
+        "git",
+        &["diff", "--no-renames", "--name-only", base_sha, "--"],
+    )
+    .await
+    {
+        for line in tracked.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            files.push(line.to_owned());
+        }
+    }
+    if let Ok(untracked) =
+        command(worker_cwd, "git", &["ls-files", "--others", "--exclude-standard"]).await
+    {
+        for line in untracked.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            files.push(line.to_owned());
+        }
+    }
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// Returns `true` when `branch` has any commits or changes relative to
+/// `base_sha` (or conservatively `true` if `base_sha` is missing or git cannot
+/// verify equality), so unapplied committed work is never silently dropped.
+pub async fn branch_has_changes_since(
+    root: &str,
+    branch: &str,
+    base_sha: Option<&str>,
+) -> bool {
+    let trimmed = branch.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return false;
+    }
+    let branch_ref = format!("refs/heads/{trimmed}");
+    let Ok(branch_sha) = command(root, "git", &["rev-parse", "--verify", "--quiet", &branch_ref]).await
+    else {
+        return false;
+    };
+    let Some(base) = base_sha.map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('-'))
+    else {
+        return true;
+    };
+    let Ok(base_resolved) = command(root, "git", &["rev-parse", "--verify", "--quiet", base]).await
+    else {
+        return true;
+    };
+    branch_sha.trim() != base_resolved.trim()
 }
 
 /// Deletes a temporary Aries worker branch (`aries/worker-*`) from `root`.

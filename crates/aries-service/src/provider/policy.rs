@@ -1593,6 +1593,42 @@ fn is_allowed_write_path(
     path_within_any(target, &[Path::new("/tmp")], false)
 }
 
+/// Returns `true` if `args` contains a GNU target-directory flag (`-t`,
+/// `-t<dir>`, combined short flags containing `t` like `-rt`, or
+/// `--target-directory` / `--target-directory=<dir>`) before `--`, which moves
+/// the destination of `cp`/`mv` out of the trailing positional argument.
+fn has_target_dir_flag(args: &[&str]) -> bool {
+    for &a in args {
+        if a == "--" {
+            break;
+        }
+        if a == "--target-directory" || a.starts_with("--target-directory=") {
+            return true;
+        }
+        if a.starts_with('-') && !a.starts_with("--") && a[1..].contains('t') {
+            return true;
+        }
+    }
+    false
+}
+
+/// Extracts positional path operands from `args`, respecting `--` so any
+/// operand after `--` (even starting with `-`) is treated as a path.
+fn positional_path_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut after_dd = false;
+    for &a in args {
+        if !after_dd && a == "--" {
+            after_dd = true;
+            continue;
+        }
+        if after_dd || !a.starts_with('-') {
+            out.push(a);
+        }
+    }
+    out
+}
+
 fn is_safe_env_assignments(vars: &[String]) -> bool {
     vars.iter().all(|entry| {
         let key = entry.split_once('=').map_or(entry.as_str(), |(k, _)| k);
@@ -1689,13 +1725,13 @@ fn is_safe_isolated_segment(
         }
         // `cp` may read from read-only roots (`workspace_dir`, `board_shared_dir`)
         // as long as the destination stays strictly inside `run_dir` (or scratch `/tmp`
-        // outside read-only roots).
+        // outside read-only roots). Reject `-t` / `--target-directory` which move
+        // the destination out of the trailing positional argument.
         "cp" => {
-            let path_args: Vec<&str> = rest
-                .iter()
-                .copied()
-                .filter(|a| !a.starts_with('-'))
-                .collect();
+            if has_target_dir_flag(rest) {
+                return false;
+            }
+            let path_args = positional_path_args(rest);
             if path_args.len() < 2 {
                 return false;
             }
@@ -1710,11 +1746,10 @@ fn is_safe_isolated_segment(
         // Local file mutations strictly inside `run_dir` or scratch `/tmp` (never deleting root
         // or writing into read-only workspace/board dirs).
         "mkdir" | "touch" | "mv" | "rm" | "tee" => {
-            let path_args: Vec<&str> = rest
-                .iter()
-                .copied()
-                .filter(|a| !a.starts_with('-'))
-                .collect();
+            if bin == "mv" && has_target_dir_flag(rest) {
+                return false;
+            }
+            let path_args = positional_path_args(rest);
             let tmp = Path::new("/tmp");
             !path_args.is_empty()
                 && path_args.iter().all(|p| {
@@ -2401,6 +2436,25 @@ mod tests {
             ),
             Decision::Ask
         );
+        // GNU `-t` / `--target-directory` flags on `cp`/`mv` must NEVER bypass the read-only guard.
+        for bypass_cmd in [
+            "cp -t /tmp/aries-notes /tmp/aries-boards/root/runs/w1/copy.md",
+            "cp -t/tmp/aries-notes /tmp/aries-boards/root/runs/w1/copy.md",
+            "cp -rt /tmp/aries-notes /tmp/aries-boards/root/runs/w1/copy.md",
+            "cp --target-directory /tmp/aries-notes /tmp/aries-boards/root/runs/w1/copy.md",
+            "cp --target-directory=/tmp/aries-notes /tmp/aries-boards/root/runs/w1/copy.md",
+            "mv -t /tmp/aries-notes /tmp/aries-boards/root/runs/w1/copy.md",
+        ] {
+            assert_eq!(
+                evaluate_asked(
+                    &start,
+                    &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":bypass_cmd,"cwd":run_dir}}),
+                    false
+                ),
+                Decision::Ask,
+                "target-directory flag must require approval: {bypass_cmd}"
+            );
+        }
         assert_eq!(
             evaluate_asked(
                 &start,

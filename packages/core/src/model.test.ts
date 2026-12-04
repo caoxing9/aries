@@ -240,4 +240,22 @@ describe('agentOf', () => {
       ],
     })
   })
+
+  it('parses lineage.appliedPaths for partial worker applies', () => {
+    const a = agentOf({
+      id: 'w-partial',
+      provider: 'codex',
+      cwd: '/tmp/wt',
+      status: 'idle',
+      lineage: {
+        parentAgentId: 'root-1',
+        rootAgentId: 'root-1',
+        role: 'worker',
+        isolation: 'worktree',
+        appliedPaths: ['src/a.ts', 42, 'src/b.ts'],
+      },
+    })
+    expect(a?.lineage?.appliedPaths).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(a?.lineage?.appliedAt).toBeUndefined()
+  })
 })

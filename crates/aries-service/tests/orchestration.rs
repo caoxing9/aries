@@ -3006,17 +3006,44 @@ done
     assert!(paths.contains(&"hello.txt"), "{paths:?}");
     assert!(paths.contains(&"feature.txt"), "{paths:?}");
 
-    // Selective apply ONLY `feature.txt`.
+    // Selective apply ONLY `feature.txt` (1 of 2 changed files) with `removeWorktree: true`:
+    // MUST accumulate `appliedPaths`, keep `appliedAt` unset, and preserve the worktree!
     let applied = ask(
         &mut sock,
         json!({
             "type": "agent.worker.apply.request",
             "workerId": worker_id,
-            "paths": ["feature.txt"]
+            "paths": ["feature.txt"],
+            "removeWorktree": true
         }),
     )
     .await;
     assert_eq!(applied["type"], "agent.worker.apply.response");
+    assert_eq!(applied["payload"]["fullyApplied"], false);
+    assert_eq!(applied["payload"]["appliedPaths"], json!(["feature.txt"]));
+    assert!(
+        Path::new(&wt_dir).is_dir(),
+        "partial apply must NOT remove worktree while unapplied files remain"
+    );
+    let listed_partial = ask(
+        &mut sock,
+        json!({"type": "agent.worker.list.request", "parentAgentId": root_id}),
+    )
+    .await;
+    let partial_worker = listed_partial["payload"]["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == worker_id)
+        .unwrap();
+    assert!(
+        partial_worker["lineage"]["appliedAt"].is_null(),
+        "partial apply must NOT mark appliedAt"
+    );
+    assert_eq!(
+        partial_worker["lineage"]["appliedPaths"],
+        json!(["feature.txt"])
+    );
     assert_eq!(
         fs::read_to_string(repo_dir.join("feature.txt")).unwrap(),
         "feature-content\n"
@@ -3051,5 +3078,396 @@ done
         String::from_utf8_lossy(&branch_out.stdout).trim(),
         "",
         "temporary worker branch must be deleted on permanent delete"
+    );
+}
+
+#[tokio::test]
+async fn cleanup_preserves_committed_unapplied_branch_and_partial_apply_tracks_remaining_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    install_mock_claude(dir.path(), &claude_log);
+    // Mock Codex:
+    // - "COMMIT_WORK": writes and commits `committed.txt` (clean WT, unapplied commit!)
+    // - "TWO_FILES": writes `a.txt` and `b.txt`
+    // - "NOOP": makes no edits or commits
+    install(
+        dir.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+CWD=""
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*)
+            CWD=$(printf '%s' "$line" | sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p')
+            say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"codex-br\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t1\"}}}"
+            say '{"method":"turn/started","params":{"turn":{"id":"t1"}}}'
+            if [ -n "$CWD" ]; then
+                case "$line" in
+                    *COMMIT_WORK*)
+                        printf 'committed-only\n' > "$CWD/committed.txt"
+                        git -C "$CWD" add committed.txt
+                        git -C "$CWD" -c user.name=Test -c user.email=t@t -c commit.gpgsign=false commit -m "worker commit" >/dev/null 2>&1 ;;
+                    *TWO_FILES*)
+                        printf 'file-a\n' > "$CWD/a.txt"
+                        printf 'file-b\n' > "$CWD/b.txt" ;;
+                esac
+            fi
+            say '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m1","text":"Done"}}}'
+            say '{"method":"turn/completed","params":{"turn":{"id":"t1","status":"completed"}}}' ;;
+    esac
+done
+"#,
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Coordinate cleanup test"
+            }
+        }),
+    )
+    .await;
+    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    // 1. Committed-but-unapplied worker: non-force cleanup MUST preserve its git branch!
+    let committed_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "isolated",
+            "notifyParent": false,
+            "label": "committed",
+            "prompt": "COMMIT_WORK"
+        }),
+    )
+    .await;
+    let committed_id = committed_w["payload"]["workerId"].as_str().unwrap().to_owned();
+    let committed_wt = committed_w["payload"]["agent"]["lineage"]["worktreeDir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let committed_branch = committed_w["payload"]["agent"]["lineage"]["worktreeBranch"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &committed_id).await;
+
+    let cleaned = ask(
+        &mut sock,
+        json!({"type": "agent.worker.cleanup.request", "workerId": committed_id, "force": false}),
+    )
+    .await;
+    assert_eq!(cleaned["type"], "agent.worker.cleanup.response");
+    assert!(!Path::new(&committed_wt).exists());
+    let br_check = Command::new("git")
+        .current_dir(&repo_dir)
+        .args(["branch", "--list", &committed_branch])
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&br_check.stdout).trim().is_empty(),
+        "committed-but-unapplied branch must be preserved on non-force cleanup: {committed_branch}"
+    );
+
+    // 2. No-op worker with zero changes: non-force cleanup SHOULD delete unused branch.
+    let noop_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "isolated",
+            "notifyParent": false,
+            "label": "noop",
+            "prompt": "NOOP"
+        }),
+    )
+    .await;
+    let noop_id = noop_w["payload"]["workerId"].as_str().unwrap().to_owned();
+    let noop_branch = noop_w["payload"]["agent"]["lineage"]["worktreeBranch"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &noop_id).await;
+
+    let cleaned_noop = ask(
+        &mut sock,
+        json!({"type": "agent.worker.cleanup.request", "workerId": noop_id, "force": false}),
+    )
+    .await;
+    assert_eq!(cleaned_noop["type"], "agent.worker.cleanup.response");
+    let noop_br_check = Command::new("git")
+        .current_dir(&repo_dir)
+        .args(["branch", "--list", &noop_branch])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&noop_br_check.stdout).trim(),
+        "",
+        "unused worker branch with zero commits should be cleaned up"
+    );
+
+    // 3. Partial apply -> remaining apply completes `appliedAt` and removes worktree when requested.
+    let two_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "isolated",
+            "notifyParent": false,
+            "label": "two",
+            "prompt": "TWO_FILES"
+        }),
+    )
+    .await;
+    let two_id = two_w["payload"]["workerId"].as_str().unwrap().to_owned();
+    let two_wt = two_w["payload"]["agent"]["lineage"]["worktreeDir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let two_branch = two_w["payload"]["agent"]["lineage"]["worktreeBranch"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &two_id).await;
+
+    let p1 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.apply.request",
+            "workerId": two_id,
+            "paths": ["a.txt"],
+            "removeWorktree": true
+        }),
+    )
+    .await;
+    assert_eq!(p1["payload"]["fullyApplied"], false);
+    assert_eq!(p1["payload"]["appliedPaths"], json!(["a.txt"]));
+    assert!(Path::new(&two_wt).is_dir());
+
+    let p2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.apply.request",
+            "workerId": two_id,
+            "paths": ["b.txt"],
+            "removeWorktree": true
+        }),
+    )
+    .await;
+    assert_eq!(p2["payload"]["fullyApplied"], true);
+    assert_eq!(p2["payload"]["appliedPaths"], json!(["a.txt", "b.txt"]));
+    assert!(!Path::new(&two_wt).exists());
+    assert_eq!(fs::read_to_string(repo_dir.join("a.txt")).unwrap(), "file-a\n");
+    assert_eq!(fs::read_to_string(repo_dir.join("b.txt")).unwrap(), "file-b\n");
+    let two_br_check = Command::new("git")
+        .current_dir(&repo_dir)
+        .args(["branch", "--list", &two_branch])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&two_br_check.stdout).trim(), "");
+}
+
+#[tokio::test]
+async fn deleting_root_preserves_surviving_promoted_worker_run_dir_and_partial_isolated_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes_dir = dir.path().join("notes");
+    fs::create_dir_all(&notes_dir).unwrap();
+    fs::write(notes_dir.join("input.md"), "# Spec\n").unwrap();
+
+    let claude_log = dir.path().join("claude.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install(
+        dir.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+CWD=""
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*)
+            CWD=$(printf '%s' "$line" | sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p')
+            say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"codex-promo\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t1\"}}}"
+            say '{"method":"turn/started","params":{"turn":{"id":"t1"}}}'
+            if [ -n "$CWD" ]; then
+                printf 'part1\n' > "$CWD/one.md"
+                printf 'part2\n' > "$CWD/two.md"
+            fi
+            say '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m1","text":"Created outputs"}}}'
+            say '{"method":"turn/completed","params":{"turn":{"id":"t1","status":"completed"}}}' ;;
+    esac
+done
+"#,
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": notes_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Manage non-git workers"
+            }
+        }),
+    )
+    .await;
+    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    // Publish a board note + spawn two non-git isolated-dir workers.
+    let _ = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": root_id,
+            "title": "Shared Brief",
+            "content": "Keep promoted workers safe."
+        }),
+    )
+    .await;
+    let w_prom = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "isolated",
+            "notifyParent": false,
+            "label": "promoted-worker",
+            "prompt": "Write outputs"
+        }),
+    )
+    .await;
+    let w_prom_id = w_prom["payload"]["workerId"].as_str().unwrap().to_owned();
+    let w_prom_run = w_prom["payload"]["agent"]["lineage"]["runDir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let w_unprom = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "isolated",
+            "notifyParent": false,
+            "label": "ephemeral-worker",
+            "prompt": "Write outputs"
+        }),
+    )
+    .await;
+    let w_unprom_id = w_unprom["payload"]["workerId"].as_str().unwrap().to_owned();
+    let w_unprom_run = w_unprom["payload"]["agent"]["lineage"]["runDir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &w_prom_id).await;
+    wait_turn_done(&mut sock, &w_unprom_id).await;
+
+    // Partial copy of 1 of 2 isolated-dir artifacts with `removeWorktree: true`:
+    // MUST NOT set appliedAt and MUST NOT delete `runDir`.
+    let partial_copy = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.apply.request",
+            "workerId": w_prom_id,
+            "paths": ["one.md"],
+            "removeWorktree": true
+        }),
+    )
+    .await;
+    assert_eq!(partial_copy["type"], "agent.worker.apply.response");
+    assert_eq!(partial_copy["payload"]["fullyApplied"], false);
+    assert_eq!(partial_copy["payload"]["appliedPaths"], json!(["one.md"]));
+    assert!(Path::new(&w_prom_run).join("two.md").is_file());
+
+    // Promote `w_prom_id` so it survives root deletion.
+    let promoted = ask(
+        &mut sock,
+        json!({"type": "agent.worker.promote.request", "workerId": w_prom_id}),
+    )
+    .await;
+    assert_eq!(promoted["type"], "agent.worker.promote.response");
+
+    // Archive and permanently delete root!
+    let _ = ask(
+        &mut sock,
+        json!({"type": "archive_agent_request", "agentId": root_id}),
+    )
+    .await;
+    let del_root = ask(
+        &mut sock,
+        json!({"type": "delete_agents_request", "agentIds": [root_id]}),
+    )
+    .await;
+    assert_eq!(del_root["type"], "delete_agents_response");
+
+    // Unpromoted sibling's run dir MUST be cleaned up, while promoted worker's run dir SURVIVES!
+    assert!(
+        !Path::new(&w_unprom_run).exists(),
+        "unpromoted worker runDir should be removed"
+    );
+    assert!(
+        Path::new(&w_prom_run).join("two.md").is_file(),
+        "surviving promoted worker runDir must NOT be destroyed when deleting root"
+    );
+    let board_root_dir = svc.0.path().join("boards").join(&root_id);
+    assert!(board_root_dir.join("shared").is_dir());
+
+    // Now archive & permanently delete the promoted worker too -> board directory is finally GC'd!
+    let _ = ask(
+        &mut sock,
+        json!({"type": "archive_agent_request", "agentId": w_prom_id}),
+    )
+    .await;
+    let del_prom = ask(
+        &mut sock,
+        json!({"type": "delete_agents_request", "agentIds": [w_prom_id]}),
+    )
+    .await;
+    assert_eq!(del_prom["type"], "delete_agents_response");
+    assert!(
+        !board_root_dir.exists(),
+        "board dir should be GC'd once last surviving promoted worker is deleted"
     );
 }

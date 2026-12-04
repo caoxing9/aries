@@ -2607,27 +2607,112 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                         {
                             run_dirs.push(run_dir.to_owned());
                         }
+                        // If a deleted promoted worker was the last agent holding
+                        // onto an already-deleted root's board directory, check that
+                        // root board for GC too.
+                        if let Some(root_id) = agent
+                            .pointer("/lineage/rootAgentId")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            && (!host.state.agents.contains_key(root_id)
+                                || gone.iter().any(|g| g == root_id))
+                            && (host.state.boards.contains_key(root_id)
+                                || crate::orchestration::board_dir(&host.home, root_id).exists())
+                            && !board_roots.iter().any(|b| b == root_id)
+                        {
+                            board_roots.push(root_id.to_owned());
+                        }
                     }
-                    if host.state.boards.contains_key(id)
-                        || crate::orchestration::board_dir(&host.home, id).exists()
+                    if (host.state.boards.contains_key(id)
+                        || crate::orchestration::board_dir(&host.home, id).exists())
+                        && !board_roots.iter().any(|b| b == id)
                     {
                         board_roots.push(id.clone());
                     }
                 }
 
+                // Collect path & root references of all surviving agents (e.g. promoted
+                // workers whose `cwd` / `lineage.runDir` live under `<boardDir>/runs/<id>`)
+                // so deleting a root never destroys a surviving worker's directory.
+                struct SurvivorRefs {
+                    paths: Vec<std::path::PathBuf>,
+                    root_ids: Vec<String>,
+                }
+                let survivor_refs = {
+                    let mut paths = Vec::new();
+                    let mut root_ids = Vec::new();
+                    for (aid, agent) in &host.state.agents {
+                        if gone.contains(aid) {
+                            continue;
+                        }
+                        for p in [
+                            agent["cwd"].as_str(),
+                            agent.pointer("/lineage/runDir").and_then(Value::as_str),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        {
+                            let pb = std::path::PathBuf::from(p);
+                            paths.push(std::fs::canonicalize(&pb).unwrap_or(pb));
+                        }
+                        for rid in [
+                            agent.pointer("/lineage/rootAgentId").and_then(Value::as_str),
+                            agent["parentAgentId"].as_str(),
+                            agent.pointer("/lineage/parentAgentId").and_then(Value::as_str),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        {
+                            root_ids.push(rid.to_owned());
+                        }
+                    }
+                    SurvivorRefs { paths, root_ids }
+                };
+
                 let mut removed_boards: Vec<String> = Vec::new();
                 let home = host.home.clone();
-                for board_id in board_roots {
-                    if crate::orchestration::remove_board_for_root(
-                        &home,
-                        &mut host.state,
-                        &board_id,
-                    ) {
-                        removed_boards.push(board_id);
+                // Remove individual `runs/<deleted_id>` dirs first (skipping any path
+                // still referenced by a surviving agent).
+                for run_dir in run_dirs {
+                    let pb = std::path::PathBuf::from(&run_dir);
+                    let canon = std::fs::canonicalize(&pb).unwrap_or(pb);
+                    let used_by_survivor = survivor_refs
+                        .paths
+                        .iter()
+                        .any(|sp| sp == &canon || sp.starts_with(&canon));
+                    if !used_by_survivor {
+                        crate::orchestration::remove_isolated_run_dir(&home, &run_dir);
                     }
                 }
-                for run_dir in run_dirs {
-                    crate::orchestration::remove_isolated_run_dir(&home, &run_dir);
+                for board_id in board_roots {
+                    let bdir = crate::orchestration::board_dir(&home, &board_id);
+                    let canon_bdir = std::fs::canonicalize(&bdir).unwrap_or_else(|_| bdir.clone());
+                    let has_surviving_path = survivor_refs
+                        .paths
+                        .iter()
+                        .any(|sp| sp.starts_with(&canon_bdir) || sp.starts_with(&bdir));
+                    let has_surviving_ref = survivor_refs.root_ids.iter().any(|r| r == &board_id);
+                    if !has_surviving_path && !has_surviving_ref {
+                        if crate::orchestration::remove_board_for_root(
+                            &home,
+                            &mut host.state,
+                            &board_id,
+                        ) {
+                            removed_boards.push(board_id);
+                        }
+                    } else if has_surviving_path && !has_surviving_ref {
+                        if crate::orchestration::remove_board_shared_only(
+                            &home,
+                            &mut host.state,
+                            &board_id,
+                        ) {
+                            removed_boards.push(board_id);
+                        }
+                    }
                 }
 
                 // Archived in Codex with its conversation, a thread would be in

@@ -454,6 +454,7 @@ export interface AgentLineage {
   runDir?: string
   workspaceDir?: string
   appliedAt?: string
+  appliedPaths?: string[]
   worktreeRemoved?: boolean
   diffStat?: WorkerDiffStat
   artifacts?: WorkerArtifact[]
@@ -549,6 +550,7 @@ function lineageOf(v: unknown): AgentLineage | undefined {
       }
     })
     .filter((a): a is WorkerArtifact => !!a)
+  const appliedPaths = arr(l, 'appliedPaths').filter((p): p is string => typeof p === 'string')
   return {
     parentAgentId: str(l, 'parentAgentId'),
     rootAgentId: str(l, 'rootAgentId'),
@@ -566,6 +568,7 @@ function lineageOf(v: unknown): AgentLineage | undefined {
     runDir: str(l, 'runDir'),
     workspaceDir: str(l, 'workspaceDir'),
     appliedAt: str(l, 'appliedAt'),
+    ...(appliedPaths.length ? { appliedPaths } : {}),
     worktreeRemoved: bool(l, 'worktreeRemoved'),
     contextMode: str(l, 'contextMode'),
     ...(diffStat ? { diffStat } : {}),

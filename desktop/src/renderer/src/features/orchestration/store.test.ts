@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent, Provider } from '@aries/core/model'
 import { defaultHandoffMode, defaultWorktreeMode, globalAttentionSummary, modeRank } from './store'
+import { resolveWorkerDiffApplyPaths } from './WorkerDiffDialog'
 
 const makeAgent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -157,5 +158,12 @@ describe('cross-provider permission inheritance helpers', () => {
     const claudePlan = makeAgent({ provider: 'claude', modeId: 'plan' })
     expect(defaultHandoffMode(claudePlan, providers[1], 'in_place', providers)).toBe('read-only')
     expect(defaultHandoffMode(claudePlan, providers[1], 'new_conversation', providers)).toBe('auto')
+  })
+
+  it('always passes explicit selected paths in WorkerDiffDialog even when all displayed files are checked', () => {
+    const displayed = [{ path: 'a.ts' }, { path: 'b.ts' }, { path: 'c.ts' }]
+    expect(resolveWorkerDiffApplyPaths(displayed, new Set(['a.ts', 'b.ts', 'c.ts']))).toEqual(['a.ts', 'b.ts', 'c.ts'])
+    expect(resolveWorkerDiffApplyPaths(displayed, new Set(['b.ts']))).toEqual(['b.ts'])
+    expect(resolveWorkerDiffApplyPaths(displayed, new Set())).toEqual([])
   })
 })

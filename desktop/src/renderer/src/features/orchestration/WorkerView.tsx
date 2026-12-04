@@ -131,9 +131,14 @@ function WorkerArtifactsStrip({
   const [conflictError, setConflictError] = useState<string | null>(null)
 
   const artifactKey = artifacts.map((a) => a.relativePath).join('\0')
+  const appliedPathKey = (worker.lineage?.appliedPaths ?? []).join('\0')
+  const appliedPathSet = useMemo(() => new Set(appliedPathKey ? appliedPathKey.split('\0') : []), [appliedPathKey])
   useEffect(() => {
-    setSelected(new Set(artifactKey ? artifactKey.split('\0') : []))
-  }, [artifactKey])
+    const all = artifactKey ? artifactKey.split('\0') : []
+    const already = new Set(appliedPathKey ? appliedPathKey.split('\0') : [])
+    const unapplied = all.filter((p) => !already.has(p))
+    setSelected(new Set(unapplied.length > 0 ? unapplied : all))
+  }, [artifactKey, appliedPathKey])
 
   const openPreview = (relPath: string) => {
     if (previewPath === relPath) {
@@ -169,7 +174,7 @@ function WorkerArtifactsStrip({
     if (copying || selected.size === 0 || running) return
     setCopying(true)
     setConflictError(null)
-    const paths = selected.size === artifacts.length ? undefined : Array.from(selected)
+    const paths = Array.from(selected)
     const res = await applyWorkerChanges(worker, false, paths, overwrite)
     setCopying(false)
     if (!res.ok && res.error) {
@@ -229,6 +234,7 @@ function WorkerArtifactsStrip({
           <div className="scroll-thin max-h-32 overflow-y-auto rounded-lg border bg-background/80 p-1">
             {artifacts.map((art) => {
               const active = previewPath === art.relativePath
+              const isApplied = appliedPathSet.has(art.relativePath)
               return (
                 <div
                   key={art.relativePath}
@@ -251,6 +257,11 @@ function WorkerArtifactsStrip({
                   >
                     <FileText className="size-3 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate font-mono text-foreground">{art.relativePath}</span>
+                    {isApplied && (
+                      <span className="shrink-0 rounded bg-(--ok)/12 px-1 py-0 text-[9.5px] font-medium text-(--ok)">
+                        {t('Applied')}
+                      </span>
+                    )}
                     <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
                       {formatSize(art.sizeBytes)}
                     </span>

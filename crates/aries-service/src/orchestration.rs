@@ -193,6 +193,20 @@ pub(crate) fn remove_board_for_root(home: &Path, state: &mut State, board_id: &s
     existed
 }
 
+/// Removes ONLY `state.boards[board_id]` and `<home>/boards/<boardId>/shared`,
+/// leaving `<home>/boards/<boardId>/runs/*` intact when surviving promoted
+/// workers still reside under that board directory.
+pub(crate) fn remove_board_shared_only(home: &Path, state: &mut State, board_id: &str) -> bool {
+    let existed = state.boards.remove(board_id).is_some();
+    if is_safe_id(board_id) {
+        let shared = board_shared_dir(home, board_id);
+        if shared.exists() {
+            let _ = fs::remove_dir_all(&shared);
+        }
+    }
+    existed
+}
+
 /// Safely removes an isolated non-git worker run directory ONLY if it lives
 /// strictly under `<home>/boards/`.
 pub(crate) fn remove_isolated_run_dir(home: &Path, run_dir: &str) {
@@ -424,9 +438,86 @@ fn read_bounded_preview(
     }
 }
 
+/// Lists all regular relative file paths inside an `isolated-dir` worker's
+/// `run_dir` (without the 200-file UI preview cap) for accurate full-apply checks.
+fn list_all_run_dir_relative_paths(run_dir: &Path) -> Vec<String> {
+    const MAX_FILES: usize = 10_000;
+    const MAX_DEPTH: usize = 12;
+    const SKIP_DIRS: &[&str] = &[
+        "node_modules",
+        "target",
+        "__pycache__",
+        ".git",
+        ".venv",
+        "venv",
+        "dist",
+        "build",
+    ];
+    let Ok(canon_root) = fs::canonicalize(run_dir) else {
+        return Vec::new();
+    };
+    let mut results: Vec<String> = Vec::new();
+    let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(canon_root.clone(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if results.len() >= MAX_FILES {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if results.len() >= MAX_FILES {
+                break;
+            }
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if SKIP_DIRS
+                    .iter()
+                    .any(|skip| name_str.eq_ignore_ascii_case(skip))
+                {
+                    continue;
+                }
+                if depth < MAX_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+            } else if meta.is_file() {
+                let Ok(rel) = path.strip_prefix(&canon_root) else {
+                    continue;
+                };
+                let rel_str = rel
+                    .components()
+                    .filter_map(|c| match c {
+                        std::path::Component::Normal(p) => Some(p.to_string_lossy().into_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if !rel_str.is_empty() {
+                    results.push(rel_str);
+                }
+            }
+        }
+    }
+    results.sort();
+    results.dedup();
+    results
+}
+
 /// Safely copies all or selected relative `paths` from an `isolated-dir` worker's
 /// `run_dir` into `target_cwd`. Performs strict path-traversal & symlink-escape
-/// rejection and pre-flight conflict checks before writing any file.
+/// rejection, pre-flight conflict checks, and atomic `persist_noclobber` when
+/// `overwrite == false` so concurrent copies can never silently overwrite a file.
 fn copy_isolated_dir_artifacts(
     run_dir: &Path,
     target_cwd: &Path,
@@ -456,20 +547,24 @@ fn copy_isolated_dir_artifacts(
             out
         }
         None => {
-            let scanned = scan_run_dir_artifacts(&canon_run);
-            if scanned.is_empty() {
+            let all = list_all_run_dir_relative_paths(&canon_run);
+            if all.is_empty() {
                 return Err("This worker has no produced files to copy".into());
             }
-            scanned
-                .into_iter()
-                .filter_map(|v| v["relativePath"].as_str().map(str::to_owned))
+            all.into_iter()
                 .map(|s| validate_rel_path(&s))
                 .collect::<Result<Vec<_>, _>>()?
         }
     };
 
     // Pre-flight validation & conflict check BEFORE mutating target_cwd.
-    let mut plan: Vec<(std::path::PathBuf, std::path::PathBuf, String)> = Vec::new();
+    struct CopyItem {
+        dst: std::path::PathBuf,
+        bytes: Vec<u8>,
+        rel_unix: String,
+        already_identical: bool,
+    }
+    let mut plan: Vec<CopyItem> = Vec::with_capacity(rel_paths.len());
     let mut conflicts: Vec<String> = Vec::new();
     for rel in &rel_paths {
         let src_raw = canon_run.join(rel);
@@ -516,6 +611,8 @@ fn copy_isolated_dir_artifacts(
             })
             .collect::<Vec<_>>()
             .join("/");
+        let bytes = fs::read(&canon_src).map_err(|e| format!("Could not read {rel_unix}: {e}"))?;
+        let mut already_identical = false;
         if let Ok(dst_meta) = fs::symlink_metadata(&dst) {
             if dst_meta.file_type().is_symlink() || !dst_meta.is_file() {
                 return Err(format!(
@@ -523,13 +620,20 @@ fn copy_isolated_dir_artifacts(
                 ));
             }
             if !overwrite {
-                let same = fs::read(&canon_src).ok() == fs::read(&dst).ok();
+                let same = fs::read(&dst).ok().as_deref() == Some(bytes.as_slice());
                 if !same {
                     conflicts.push(rel_unix.clone());
+                } else {
+                    already_identical = true;
                 }
             }
         }
-        plan.push((canon_src, dst, rel_unix));
+        plan.push(CopyItem {
+            dst,
+            bytes,
+            rel_unix,
+            already_identical,
+        });
     }
 
     if !conflicts.is_empty() {
@@ -540,26 +644,90 @@ fn copy_isolated_dir_artifacts(
     }
 
     let mut copied = Vec::with_capacity(plan.len());
-    for (src, dst, rel_unix) in plan {
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Could not create target directory: {e}"))?;
+    let mut created_this_run: Vec<std::path::PathBuf> = Vec::new();
+    let rollback = |created: &[std::path::PathBuf]| {
+        for p in created {
+            let _ = fs::remove_file(p);
         }
-        let parent_dir = dst.parent().unwrap_or(&canon_target);
-        let bytes = fs::read(&src).map_err(|e| format!("Could not read {rel_unix}: {e}"))?;
-        let mut tmp = tempfile::NamedTempFile::new_in(parent_dir)
-            .map_err(|e| format!("Could not stage copy for {rel_unix}: {e}"))?;
+    };
+    for item in plan {
+        if !overwrite && item.already_identical {
+            if fs::read(&item.dst).ok().as_deref() == Some(item.bytes.as_slice()) {
+                copied.push(item.rel_unix);
+                continue;
+            }
+            rollback(&created_this_run);
+            return Err(format!(
+                "Workspace file already exists with different contents (pass overwrite=true to replace): {}",
+                item.rel_unix
+            ));
+        }
+        let parent_dir = item.dst.parent().unwrap_or(&canon_target);
+        fs::create_dir_all(parent_dir)
+            .map_err(|e| format!("Could not create target directory: {e}"))?;
+        let canon_parent = fs::canonicalize(parent_dir)
+            .map_err(|e| format!("Could not resolve target directory: {e}"))?;
+        if !canon_parent.starts_with(&canon_target) {
+            rollback(&created_this_run);
+            return Err(format!(
+                "Destination traverses symlink outside workspace: {}",
+                item.rel_unix
+            ));
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(&canon_parent)
+            .map_err(|e| format!("Could not stage copy for {}: {e}", item.rel_unix))?;
         use std::io::Write;
-        tmp.write_all(&bytes)
-            .map_err(|e| format!("Could not write {rel_unix}: {e}"))?;
-        tmp.as_file()
-            .sync_all()
-            .map_err(|e| format!("Could not sync {rel_unix}: {e}"))?;
-        tmp.persist(&dst)
-            .map_err(|e| format!("Could not place {rel_unix}: {e}"))?;
-        copied.push(rel_unix);
+        if let Err(e) = tmp.write_all(&item.bytes) {
+            rollback(&created_this_run);
+            return Err(format!("Could not write {}: {e}", item.rel_unix));
+        }
+        if let Err(e) = tmp.as_file().sync_all() {
+            rollback(&created_this_run);
+            return Err(format!("Could not sync {}: {e}", item.rel_unix));
+        }
+        if overwrite {
+            tmp.persist(&item.dst)
+                .map_err(|e| format!("Could not place {}: {}", item.rel_unix, e.error))?;
+            copied.push(item.rel_unix);
+        } else {
+            match tmp.persist_noclobber(&item.dst) {
+                Ok(_) => {
+                    created_this_run.push(item.dst);
+                    copied.push(item.rel_unix);
+                }
+                Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if fs::read(&item.dst).ok().as_deref() == Some(item.bytes.as_slice()) {
+                        copied.push(item.rel_unix);
+                    } else {
+                        rollback(&created_this_run);
+                        return Err(format!(
+                            "Workspace file already exists with different contents (pass overwrite=true to replace): {}",
+                            item.rel_unix
+                        ));
+                    }
+                }
+                Err(err) => {
+                    rollback(&created_this_run);
+                    return Err(format!("Could not place {}: {}", item.rel_unix, err.error));
+                }
+            }
+        }
     }
     Ok(copied)
+}
+
+fn merge_applied_paths(existing: Option<&Value>, newly_applied: &[String]) -> Vec<String> {
+    let mut merged: Vec<String> = existing
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    merged.extend(newly_applied.iter().cloned());
+    merged.sort();
+    merged.dedup();
+    merged
 }
 
 /// Resolves the unified [`provider::AccessPolicy`] for `agent` from its
@@ -3755,24 +3923,43 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 } => {
                     let src = std::path::PathBuf::from(&run_dir);
                     let dst = std::path::PathBuf::from(&parent_cwd);
-                    let copied = tokio::task::spawn_blocking(move || {
-                        copy_isolated_dir_artifacts(
+                    let selected_for_copy = selected_paths.clone();
+                    let (copied, all_files) = tokio::task::spawn_blocking(move || {
+                        let copied = copy_isolated_dir_artifacts(
                             &src,
                             &dst,
-                            selected_paths.as_deref(),
+                            selected_for_copy.as_deref(),
                             overwrite,
-                        )
+                        )?;
+                        let all_files = list_all_run_dir_relative_paths(&src);
+                        Ok::<(Vec<String>, Vec<String>), String>((copied, all_files))
                     })
                     .await
                     .map_err(|e| e.to_string())??;
-                    if remove_after {
+                    let (merged_applied, fully_applied) = {
+                        let host = shared.borrow();
+                        let existing = host
+                            .state
+                            .agents
+                            .get(&worker_id)
+                            .and_then(|w| w.pointer("/lineage/appliedPaths"));
+                        let merged = merge_applied_paths(existing, &copied);
+                        let full = selected_paths.is_none()
+                            || all_files.is_empty()
+                            || all_files.iter().all(|f| merged.contains(f));
+                        (merged, full)
+                    };
+                    if remove_after && fully_applied {
                         remove_isolated_run_dir(&home, &run_dir);
                     }
                     let mut host = shared.borrow_mut();
                     if let Some(worker) = host.state.agents.get_mut(&worker_id) {
-                        worker["lineage"]["appliedAt"] = now();
-                        if remove_after {
-                            worker["lineage"]["worktreeRemoved"] = json!(true);
+                        worker["lineage"]["appliedPaths"] = json!(merged_applied);
+                        if fully_applied {
+                            worker["lineage"]["appliedAt"] = now();
+                            if remove_after {
+                                worker["lineage"]["worktreeRemoved"] = json!(true);
+                            }
                         }
                     }
                     if let Some(ws) = parent_ws {
@@ -3783,8 +3970,10 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     Ok(reply(json!({
                         "workerId": worker_id,
                         "applied": true,
+                        "fullyApplied": fully_applied,
                         "isolation": "isolated-dir",
                         "copiedFiles": copied,
+                        "appliedPaths": merged_applied,
                     })))
                 }
                 ApplyTarget::Worktree {
@@ -3802,7 +3991,41 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                         selected_paths.as_deref(),
                     )
                     .await?;
-                    if remove_after {
+                    let all_changed = git::worker_changed_files(&worker_cwd, &base_sha)
+                        .await
+                        .unwrap_or_default();
+                    let applied_now: Vec<String> = summary["appliedFiles"]
+                        .as_array()
+                        .or_else(|| summary["files"].as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    let (merged_applied, fully_applied) = {
+                        let host = shared.borrow();
+                        let existing = host
+                            .state
+                            .agents
+                            .get(&worker_id)
+                            .and_then(|w| w.pointer("/lineage/appliedPaths"));
+                        let newly = if selected_paths.is_none() && !all_changed.is_empty() {
+                            &all_changed
+                        } else {
+                            &applied_now
+                        };
+                        let merged = merge_applied_paths(existing, newly);
+                        let full = selected_paths.is_none()
+                            || all_changed.is_empty()
+                            || all_changed.iter().all(|f| merged.contains(f));
+                        (merged, full)
+                    };
+                    let diff_stat_clean = json!({
+                        "additions": summary["additions"],
+                        "deletions": summary["deletions"],
+                        "files": summary["files"],
+                    });
+                    if remove_after && fully_applied {
                         let _ = git::remove_worker_worktree(&repo_root, &worker_cwd, false).await;
                         if let Some(ref br) = branch {
                             let _ = git::delete_worker_branch(&repo_root, br).await;
@@ -3810,10 +4033,15 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     }
                     let mut host = shared.borrow_mut();
                     if let Some(worker) = host.state.agents.get_mut(&worker_id) {
-                        worker["lineage"]["appliedAt"] = now();
-                        worker["lineage"]["diffStat"] = summary.clone();
-                        if remove_after {
-                            worker["lineage"]["worktreeRemoved"] = json!(true);
+                        worker["lineage"]["appliedPaths"] = json!(merged_applied);
+                        if selected_paths.is_none() || worker["lineage"]["diffStat"].is_null() {
+                            worker["lineage"]["diffStat"] = diff_stat_clean.clone();
+                        }
+                        if fully_applied {
+                            worker["lineage"]["appliedAt"] = now();
+                            if remove_after {
+                                worker["lineage"]["worktreeRemoved"] = json!(true);
+                            }
                         }
                     }
                     if let Some(ws) = parent_ws {
@@ -3824,8 +4052,11 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     Ok(reply(json!({
                         "workerId": worker_id,
                         "applied": true,
+                        "fullyApplied": fully_applied,
                         "isolation": "worktree",
-                        "diffStat": summary,
+                        "diffStat": diff_stat_clean,
+                        "appliedFiles": applied_now,
+                        "appliedPaths": merged_applied,
                     })))
                 }
             }
@@ -3858,6 +4089,10 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                                 .pointer("/lineage/worktreeBranch")
                                 .and_then(Value::as_str)
                                 .map(str::to_owned),
+                            worker
+                                .pointer("/lineage/baseSha")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
                         )
                     });
                 let run_dir = worker
@@ -3867,14 +4102,22 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     .map(str::to_owned);
                 (host.home.clone(), wt, run_dir, applied)
             };
-            if let Some((root, dir, branch)) = wt_info {
+            if let Some((root, dir, branch, base_sha)) = wt_info {
                 let saved_backup = git::remove_worker_worktree(&root, &dir, force).await?;
-                // Delete the temporary `aries/worker-*` branch unless unapplied dirty
-                // edits were intentionally backed up onto it.
-                if (force || already_applied || !saved_backup)
-                    && let Some(br) = branch
-                {
-                    let _ = git::delete_worker_branch(&root, &br).await;
+                // Only delete the temporary `aries/worker-*` branch when forced,
+                // fully applied, or when the branch has zero commits/changes
+                // relative to `baseSha` (never drop committed-but-unapplied work).
+                if let Some(br) = branch {
+                    let should_delete = if force || already_applied {
+                        true
+                    } else if saved_backup {
+                        false
+                    } else {
+                        !git::branch_has_changes_since(&root, &br, base_sha.as_deref()).await
+                    };
+                    if should_delete {
+                        let _ = git::delete_worker_branch(&root, &br).await;
+                    }
                 }
             }
             if let Some(run_dir) = run_dir_info
@@ -5237,5 +5480,57 @@ mod tests {
         let joined = tl.last_turn_reply().unwrap();
         assert!(joined.contains("Finding 1: race condition in foo.rs"));
         assert!(joined.contains("Summary: please fix Finding 1."));
+    }
+
+    #[test]
+    fn copy_isolated_dir_artifacts_noclobber_prevents_concurrent_overwrite() {
+        use std::sync::{Arc, Barrier};
+        for iter in 0..20 {
+            let tmp = tempfile::tempdir().unwrap();
+            let run_a = tmp.path().join("run_a");
+            let run_b = tmp.path().join("run_b");
+            let target = tmp.path().join("workspace");
+            fs::create_dir_all(&run_a).unwrap();
+            fs::create_dir_all(&run_b).unwrap();
+            fs::create_dir_all(&target).unwrap();
+            let content_a = format!("winner-a-iter-{iter}\n");
+            let content_b = format!("winner-b-iter-{iter}\n");
+            fs::write(run_a.join("report.md"), &content_a).unwrap();
+            fs::write(run_b.join("report.md"), &content_b).unwrap();
+
+            let barrier = Arc::new(Barrier::new(2));
+            let ba = Arc::clone(&barrier);
+            let ta = target.clone();
+            let h1 = std::thread::spawn(move || {
+                ba.wait();
+                copy_isolated_dir_artifacts(&run_a, &ta, None, false)
+            });
+            let bb = Arc::clone(&barrier);
+            let tb = target.clone();
+            let h2 = std::thread::spawn(move || {
+                bb.wait();
+                copy_isolated_dir_artifacts(&run_b, &tb, None, false)
+            });
+            let r1 = h1.join().unwrap();
+            let r2 = h2.join().unwrap();
+
+            // Exactly one writer must win and the other must fail with a conflict error
+            // without silently clobbering the winner's file.
+            assert_ne!(
+                r1.is_ok(),
+                r2.is_ok(),
+                "iter {iter}: expected one Ok and one Err, got r1={r1:?} r2={r2:?}"
+            );
+            let final_text = fs::read_to_string(target.join("report.md")).unwrap();
+            if r1.is_ok() {
+                assert_eq!(final_text, content_a);
+                let err = r2.unwrap_err();
+                assert!(err.contains("already exist"), "unexpected err: {err}");
+            } else {
+                assert_eq!(final_text, content_b);
+                let err = r1.unwrap_err();
+                assert!(err.contains("already exist"), "unexpected err: {err}");
+            }
+        }
     }
 }
