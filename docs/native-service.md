@@ -81,6 +81,7 @@ target/debug/aries-service daemon start
 | 后台任务 | 列出并停止 Claude Code 在后台运行的命令和子 Agent |
 | 导入会话 | 列出 CLI 里尚未加入 Aries 的会话，按需逐个导入；之后在终端里继续的内容会补进来。已归档的对话仍算已加入，永久删除后才重新列出 |
 | 子 Agent | Agent 派出的子 Agent 列表、状态，以及各自独立的时间线 |
+| 跨提供商元编排（Orchestration v2） | 宿主机托管超精简 `aries mcp-orch` stdio MCP（`<800B` schema，自动注入支持 MCP 的提供商）+ 本地 UDS（`<home>/aries.sock`）沙箱穿透通道 + `aries delegate/worker/board` CLI；共享黑板（`<home>/boards/<boardId>/`：`board list/read/publish`）；通用隔离引擎 `AccessPolicy::IsolatedDir`（非 Git 目录独立产出目录 + 预览与按文件安全复制；Git 仓库脏树快照基线 Worktree + 可视化 Diff 预览 + 按文件勾选合回 + `git apply --check` 预检与自动 GC）；能力与实时配额感知 Meta-Router（`different_provider` / `different_family` / `preferQuota` / `requireCapabilities` / 显式 `fallback`）；`wakeGroupId` 栅栏、单协作者超时熔断、断路器、整树耗时/费用汇总、Push 与 Live Activity 按协作组聚合 |
 | 斜杠命令 | Claude Code 在该目录下可用的命令、技能和插件命令；Codex 是 Aries 代做的命令加上它的技能（`skills/list`），`/技能名` 按 Codex 的 `$技能名` 发出。列表在服务端最多保留 5 分钟；Codex 没列出技能（报错或超时）的那次不保留，下次打开列表重新问，原因写进服务日志 |
 | 项目与工作区 | 注册已有目录、创建本地工作区或 Git worktree、创建 Agent、重命名工作区、置顶、归档与恢复、清除提醒、找回丢失的工作区目录、Agent 归档与历史搜索；永久删除已归档的 Agent（`delete_agents_request`：删掉 Aries 自己的记录、图片和它的子任务，不动 CLI 的会话、项目文件和工作树；Codex 会话同时移出 Codex 的归档） |
 | 终端 | 真实 PTY、输入、调节行列数、断线后重放最近 256 KiB、结束终端 |
@@ -111,6 +112,8 @@ cargo test -p aries-service --test session live_ -- --ignored --test-threads 1
 - **运行命令**（`command`）：在项目目录里用 `sh -c` 执行一条命令，不启动 Agent，不消耗模型。输出的末尾 4000 个字符记在运行记录里，退出码非零记为失败，最长运行 10 分钟。命令拿到的环境变量和回话脚本一样（`ARIES_EVENT_ID`、`ARIES_VAR_<NAME>` 等），事件的内容只通过环境变量传入，不会拼进命令里。
 
 `dailyLimit` 限制一条自动化每天（按这台电脑的日期）最多开始多少次运行，不管是到点、探测到事件还是 `aries trigger`：到点的那次直接跳过，探测到的事件留到第二天探测时还在的话再处理，`aries trigger` 被拒绝。手动点「立即运行」不受限制。
+
+开对话的自动化支持可选的 `orchestration` 编排策略（`{"allowOrchestration": true, "maxDepth": 2, "maxWorkers": 4, "workerTimeoutSecs": 600, "runTimeoutSecs": ...}`）：默认开启受控跨提供商 `aries_orch` 编排（默认最大深度 2、最多 4 个子任务、单子任务超时上限 600 秒）；设为 `allowOrchestration: false` 会关闭编排并禁止向该自动化 Agent 注入 MCP/技能。自动化运行在等待回传型子任务收敛期间保持运行态，运行取消、失败、超时或结束时自动清理所有仍在运行的受监管子任务，不留孤儿进程。
 
 没有 `cadence` 的自动化不会自己运行，只等 `aries trigger` 或手动运行。
 

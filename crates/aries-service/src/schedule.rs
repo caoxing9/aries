@@ -45,6 +45,277 @@ const WORK: Duration = Duration::from_secs(600);
 const TRIAL: Duration = Duration::from_secs(60);
 /// As much of what a command wrote as a run keeps.
 const WROTE: usize = 4000;
+/// Bounded default causal delegation depth for automation-started agent trees.
+pub(crate) const DEFAULT_AUTOMATION_MAX_DEPTH: u8 = 2;
+/// Bounded default total non-archived supervised workers per automation run.
+pub(crate) const DEFAULT_AUTOMATION_MAX_WORKERS: usize = crate::orchestration::MAX_WORKERS_PER_GROUP;
+/// Default per-worker timeout cap for automation-started workers (matches `WORK` = 10 min).
+pub(crate) const DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS: u64 = WORK.as_secs();
+
+/// Optional cross-provider orchestration policy attached to a schedule/automation
+/// (`schedule["orchestration"]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AutomationOrchPolicy {
+    pub allow_orchestration: bool,
+    pub max_depth: u8,
+    pub max_workers: usize,
+    /// Explicit per-worker timeout override in seconds; `None` caps workers at
+    /// `DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS`, `Some(0)` removes the cap.
+    pub worker_timeout_secs: Option<u64>,
+    /// Optional overall automation run timeout in seconds (disabled unless explicitly > 0).
+    pub run_timeout_secs: Option<u64>,
+}
+
+impl Default for AutomationOrchPolicy {
+    fn default() -> Self {
+        Self {
+            allow_orchestration: true,
+            max_depth: DEFAULT_AUTOMATION_MAX_DEPTH,
+            max_workers: DEFAULT_AUTOMATION_MAX_WORKERS,
+            worker_timeout_secs: None,
+            run_timeout_secs: None,
+        }
+    }
+}
+
+/// Parses and validates an optional `orchestration` policy JSON value on a schedule.
+fn validate_orchestration_policy(val: &Value) -> Result<Value, String> {
+    if val.is_null() {
+        return Ok(Value::Null);
+    }
+    let obj = val
+        .as_object()
+        .ok_or("Invalid orchestration policy: expected object")?;
+    let mut out = Map::new();
+    if let Some(v) = obj.get("allowOrchestration") {
+        let b = v
+            .as_bool()
+            .ok_or("Invalid orchestration.allowOrchestration: expected boolean")?;
+        out.insert("allowOrchestration".into(), json!(b));
+    }
+    if let Some(v) = obj.get("maxDepth") {
+        let d = v
+            .as_u64()
+            .ok_or("Invalid orchestration.maxDepth: expected non-negative integer")?;
+        if d > u64::from(crate::orchestration::MAX_DEPTH) {
+            return Err(format!(
+                "Invalid orchestration.maxDepth: cannot exceed {}",
+                crate::orchestration::MAX_DEPTH
+            ));
+        }
+        out.insert("maxDepth".into(), json!(d));
+    }
+    if let Some(v) = obj.get("maxWorkers") {
+        let n = v
+            .as_u64()
+            .ok_or("Invalid orchestration.maxWorkers: expected non-negative integer")?;
+        if n > 64 {
+            return Err("Invalid orchestration.maxWorkers: cannot exceed 64".into());
+        }
+        out.insert("maxWorkers".into(), json!(n));
+    }
+    if let Some(v) = obj.get("workerTimeoutSecs") {
+        let secs = v
+            .as_u64()
+            .ok_or("Invalid orchestration.workerTimeoutSecs: expected non-negative integer")?;
+        out.insert("workerTimeoutSecs".into(), json!(secs));
+    }
+    if let Some(v) = obj.get("runTimeoutSecs") {
+        let secs = v
+            .as_u64()
+            .ok_or("Invalid orchestration.runTimeoutSecs: expected non-negative integer")?;
+        out.insert("runTimeoutSecs".into(), json!(secs));
+    }
+    Ok(Value::Object(out))
+}
+
+fn parse_orchestration_policy(val: Option<&Value>) -> AutomationOrchPolicy {
+    let mut policy = AutomationOrchPolicy::default();
+    let Some(obj) = val.and_then(Value::as_object) else {
+        return policy;
+    };
+    if let Some(allow) = obj.get("allowOrchestration").and_then(Value::as_bool) {
+        policy.allow_orchestration = allow;
+    }
+    if let Some(d) = obj.get("maxDepth").and_then(Value::as_u64) {
+        policy.max_depth = (d as u8).min(crate::orchestration::MAX_DEPTH);
+    }
+    if let Some(n) = obj.get("maxWorkers").and_then(Value::as_u64) {
+        policy.max_workers = (n as usize).min(64);
+    }
+    if let Some(secs) = obj.get("workerTimeoutSecs").and_then(Value::as_u64) {
+        policy.worker_timeout_secs = Some(secs);
+    }
+    if let Some(secs) = obj.get("runTimeoutSecs").and_then(Value::as_u64).filter(|s| *s > 0) {
+        policy.run_timeout_secs = Some(secs);
+    }
+    policy
+}
+
+/// Resolves the effective [`AutomationOrchPolicy`] if `agent_id` (or its root)
+/// belongs to a scheduled/event automation. Returns `None` for ordinary
+/// user-started conversations.
+pub(crate) fn orchestration_policy(
+    state: &crate::state::State,
+    agent_id: &str,
+) -> Option<AutomationOrchPolicy> {
+    let root_id = crate::orchestration::root_of(state, agent_id);
+    let root = state.agents.get(&root_id)?;
+    let schedule_id = root
+        .pointer("/labels/aries.schedule-id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let raw = state
+        .schedules
+        .get(schedule_id)
+        .and_then(|s| s.get("orchestration"))
+        .filter(|v| v.is_object());
+    Some(parse_orchestration_policy(raw))
+}
+
+/// Marks a still-running automation run for `agent_id` as `"canceled"` (for
+/// example when the user cancels the automation conversation while it is idle
+/// waiting on delegated workers).
+pub(crate) fn cancel_run(host: &mut Host, agent_id: &str) {
+    let Some(schedule_id) = host
+        .state
+        .agents
+        .get(agent_id)
+        .and_then(|a| a.pointer("/labels/aries.schedule-id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    if let Some(run) = host
+        .state
+        .runs
+        .get_mut(&schedule_id)
+        .and_then(|runs| runs.iter_mut().rev().find(|run| run["agentId"] == agent_id))
+        && run["status"] == "running"
+    {
+        run["status"] = json!("canceled");
+        run["endedAt"] = json!(Utc::now().to_rfc3339());
+    }
+}
+
+/// Marks a still-running automation run for `agent_id` as `"failed"` and fires
+/// its reply script (`failed` action), e.g. when a worker circuit breaker trips
+/// or an automation run timeout expires.
+pub(crate) fn fail_run(host: &mut Host, agent_id: &str, error: &str) {
+    let Some(schedule_id) = host
+        .state
+        .agents
+        .get(agent_id)
+        .and_then(|a| a.pointer("/labels/aries.schedule-id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    let closed = if let Some(run) = host
+        .state
+        .runs
+        .get_mut(&schedule_id)
+        .and_then(|runs| runs.iter_mut().rev().find(|run| run["agentId"] == agent_id))
+        && run["status"] == "running"
+    {
+        run["status"] = json!("failed");
+        run["error"] = json!(error);
+        run["endedAt"] = json!(Utc::now().to_rfc3339());
+        Some(run.clone())
+    } else {
+        None
+    };
+    if let Some(run) = closed {
+        ended(host, &schedule_id, &run);
+    }
+}
+
+/// Enforces optional `orchestration.runTimeoutSecs` on currently running
+/// agent-based automation runs: fails the run and tears down the root agent and
+/// all of its supervised child workers with zero orphans left behind.
+pub(crate) fn enforce_run_timeouts(shared: &Shared) {
+    let expired: Vec<(String, u64)> = {
+        let host = shared.borrow();
+        let now_utc = Utc::now();
+        let mut out = Vec::new();
+        for (schedule_id, runs) in &host.state.runs {
+            let Some(schedule) = host.state.schedules.get(schedule_id) else {
+                continue;
+            };
+            let policy = parse_orchestration_policy(schedule.get("orchestration"));
+            let Some(limit_secs) = policy.run_timeout_secs else {
+                continue;
+            };
+            for run in runs {
+                if run["status"] != "running" {
+                    continue;
+                }
+                let Some(agent_id) = run["agentId"].as_str().filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let Some(started) = run["startedAt"]
+                    .as_str()
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                else {
+                    continue;
+                };
+                if (now_utc - started.to_utc()).num_seconds() >= limit_secs as i64 {
+                    out.push((agent_id.to_owned(), limit_secs));
+                }
+            }
+        }
+        out
+    };
+    for (agent_id, limit_secs) in expired {
+        let msg = format!("Automation run timed out after {limit_secs}s");
+        let (canceled_children, parent_reply) = {
+            let mut host = shared.borrow_mut();
+            let children =
+                crate::orchestration::teardown_automation_children(&mut host, &agent_id, true);
+            let outcome = crate::provider::Outcome::failed_with(
+                crate::provider::FailureKind::Fatal,
+                msg.clone(),
+            );
+            let was_active = host.state.agents.get(&agent_id).is_some_and(|a| {
+                matches!(a["status"].as_str(), Some("running" | "initializing"))
+            });
+            let reply = if was_active {
+                host.drop_session(&agent_id);
+                host.finished(&agent_id, &outcome)
+            } else {
+                fail_run(&mut host, &agent_id, &msg);
+                if let Some(agent) = host.state.agents.get_mut(&agent_id) {
+                    agent["status"] = json!("error");
+                    agent["requiresAttention"] = json!(true);
+                    agent["attentionReason"] = json!("error");
+                    agent["updatedAt"] = json!(Utc::now().to_rfc3339());
+                }
+                let _ = host.append(&agent_id, json!({ "type": "error", "message": msg }));
+                let _ = host.persist();
+                host.update_agent(&agent_id);
+                None
+            };
+            (children, reply)
+        };
+        for child_id in canceled_children {
+            crate::orchestration::on_finished(
+                shared,
+                &child_id,
+                &crate::provider::Outcome::Canceled,
+                None,
+            );
+        }
+        if let Some(reply) = parent_reply {
+            let outcome = crate::provider::Outcome::failed_with(
+                crate::provider::FailureKind::Fatal,
+                format!("Automation run timed out after {limit_secs}s"),
+            );
+            crate::orchestration::on_finished(shared, &agent_id, &outcome, reply.as_deref());
+        }
+    }
+}
 
 /// What `params` are told as for one automation: each `ARIES_PARAM_`
 /// by what `options` says for it, else what its manifest gives; and in
@@ -191,6 +462,9 @@ fn plugged(home: &std::path::Path, schedule: &Value) -> Value {
                 view["skills"] = plugin["skills"].clone();
                 if view["concurrency"].is_null() {
                     view["concurrency"] = automation["concurrency"].clone();
+                }
+                if view["orchestration"].is_null() && automation["orchestration"].is_object() {
+                    view["orchestration"] = automation["orchestration"].clone();
                 }
             }
             None => {
@@ -819,15 +1093,21 @@ fn run(
         // How its agent stands, if it has one: a turn that ended
         // before its agent was on record here is not heard of again.
         let ended = match &result {
-            Ok(payload) => match host
-                .state
-                .agents
-                .get(payload["agent"]["id"].as_str().unwrap_or_default())
-            {
-                Some(agent) if agent["status"] == "running" => None,
-                Some(agent) if agent["status"] == "error" => Some("failed"),
-                _ => Some("completed"),
-            },
+            Ok(payload) => {
+                let aid = payload["agent"]["id"].as_str().unwrap_or_default();
+                let waiting_workers = !aid.is_empty()
+                    && (crate::orchestration::active_notifying_workers(&host.state, aid) > 0
+                        || host
+                            .state
+                            .inbox
+                            .get(aid)
+                            .is_some_and(|q| !q.is_empty()));
+                match host.state.agents.get(aid) {
+                    Some(agent) if agent["status"] == "running" || waiting_workers => None,
+                    Some(agent) if agent["status"] == "error" => Some("failed"),
+                    _ => Some("completed"),
+                }
+            }
             Err(_) => Some("failed"),
         };
         let mut closed = None;
@@ -1461,6 +1741,9 @@ pub fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
                     schedule[field] = value.clone()
                 }
             }
+            if let Some(orch) = request.get("orchestration") {
+                schedule["orchestration"] = validate_orchestration_policy(orch)?;
+            }
             // One made from a plugin begins with what the plugin's
             // automation suggests: its prompt, its name, the trigger
             // that starts it, and the mode its agents need to work
@@ -1502,6 +1785,12 @@ pub fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
                         && suggested["modeId"].is_string()
                     {
                         schedule["target"]["config"]["modeId"] = suggested["modeId"].clone();
+                    }
+                    if schedule["orchestration"].is_null()
+                        && suggested["orchestration"].is_object()
+                    {
+                        schedule["orchestration"] =
+                            validate_orchestration_policy(&suggested["orchestration"])?;
                     }
                 }
             }
@@ -1566,6 +1855,26 @@ pub fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
         }
         "schedule/delete" => {
             host.state.schedules.remove(key).ok_or("Unknown schedule")?;
+            // Cancel any in-flight automation agents and tear down their supervised workers
+            // before dropping the schedule's run history so zero orphaned workers remain.
+            let active_agents: Vec<String> = host
+                .state
+                .runs
+                .get(key)
+                .into_iter()
+                .flatten()
+                .filter(|r| r["status"] == "running")
+                .filter_map(|r| r["agentId"].as_str().map(str::to_owned))
+                .collect();
+            for aid in active_agents {
+                let _ = crate::orchestration::teardown_automation_children(&mut host, &aid, true);
+                if host.state.agents.get(&aid).is_some_and(|a| {
+                    matches!(a["status"].as_str(), Some("running" | "initializing"))
+                }) {
+                    host.drop_session(&aid);
+                    let _ = host.finished(&aid, &crate::provider::Outcome::Canceled);
+                }
+            }
             host.state.runs.remove(key);
             host.state.seen.remove(key);
             changed = true;

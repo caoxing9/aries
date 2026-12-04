@@ -4,17 +4,19 @@
 // phone); under them the computer in use and the other tabs, which a
 // conversation open beside the sidebar covers.
 
-import { usePathname } from 'expo-router'
-import { useState } from 'react'
+import { router, usePathname } from 'expo-router'
+import { useMemo, useState } from 'react'
 import { Pressable, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { SFSymbol } from 'expo-symbols'
+import { globalAttentionCount } from '@aries/core/attention'
 import { HostChip } from '@/components/HostChip'
 import { Icon, type IconProps } from '@/components/Icon'
 import { ChatList, compose } from '@/features/chats/ChatList'
+import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 import { useColors } from '@/lib/theme'
-import { toggleSidebar, useLayout } from '@/lib/useLayout'
+import { toggleSidebar, useLayout, useSidebar } from '@/lib/useLayout'
 import { openBeside, openTab, type Tab } from './navigate'
 
 export function Sidebar() {
@@ -23,14 +25,27 @@ export function Sidebar() {
   const c = useColors()
   const { mode, atFold } = useLayout()
   const pathname = usePathname()
+  const agents = useApp((s) => s.agents)
+  const attentionCount = useMemo(() => globalAttentionCount(agents), [agents])
   const [query, setQuery] = useState('')
   const selected = pathname.startsWith('/chat/') ? decodeURIComponent(pathname.slice('/chat/'.length)) : undefined
+  const openDecisions = () => {
+    useSidebar.setState({ open: false })
+    router.push('/decisions')
+  }
   return (
     <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
       <View className="flex-row items-center gap-1 pl-5 pr-2 pt-2 pb-1">
         <Text className="flex-1 text-[22px] font-bold text-foreground" accessibilityRole="header" numberOfLines={1}>
           {t('Chats')}
         </Text>
+        <BarButton
+          sf="bell"
+          md="notifications-none"
+          label={t('Needs you')}
+          badge={attentionCount}
+          onPress={openDecisions}
+        />
         {!atFold && (
           <BarButton
             sf="sidebar.left"
@@ -80,11 +95,13 @@ function BarButton({
   sf,
   md,
   label,
+  badge = 0,
   onPress,
 }: {
   sf: SFSymbol
   md: IconProps['md']
   label: string
+  badge?: number
   onPress: () => void
 }) {
   return (
@@ -92,10 +109,17 @@ function BarButton({
       onPress={onPress}
       hitSlop={4}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={badge > 0 ? `${label} (${badge})` : label}
       className="size-10 items-center justify-center rounded-full active:bg-accent"
     >
       <Icon sf={sf} md={md} size={19} color="primary" />
+      {badge > 0 && (
+        <View className="absolute top-1 right-1 min-w-4 items-center justify-center rounded-full bg-destructive px-1">
+          <Text className="text-[10px] font-bold text-primary-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+            {badge > 99 ? '99+' : badge}
+          </Text>
+        </View>
+      )}
     </Pressable>
   )
 }

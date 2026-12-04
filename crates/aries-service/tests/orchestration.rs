@@ -4184,3 +4184,426 @@ async fn cli_parent_flag_preserves_agent_token_guardrails_and_rejects_impersonat
     let human_json: Value = serde_json::from_slice(&human_ok.stdout).unwrap();
     wait_turn_done(&mut sock, human_json["workerId"].as_str().unwrap()).await;
 }
+
+#[tokio::test]
+async fn automation_orchestration_opt_out_suppresses_mcp_and_blocks_delegation() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = svc.0.path().join("auto-opt-out");
+    fs::create_dir_all(&repo).unwrap();
+    let claude_log = svc.0.path().join("claude-optout.log");
+    let codex_log = svc.0.path().join("codex-optout.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    install_mock_codex(svc.0.path(), &codex_log);
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": { "enabled": true, "command": svc.0.path().join("claude") },
+                "codex": { "enabled": true, "command": svc.0.path().join("codex") }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "schedule/create",
+            "name": "No-Orch Automation",
+            "prompt": "Just summarize status locally.",
+            "orchestration": { "allowOrchestration": false },
+            "target": {
+                "type": "new-agent",
+                "config": {
+                    "provider": "claude",
+                    "cwd": repo,
+                    "isolation": "directory"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(created["type"], "schedule/create/response", "{created}");
+    let schedule_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        created["payload"]["schedule"]["orchestration"]["allowOrchestration"],
+        json!(false)
+    );
+
+    let ran = ask(
+        &mut sock,
+        json!({ "type": "schedule/run-once", "scheduleId": schedule_id }),
+    )
+    .await;
+    assert_eq!(ran["type"], "schedule/run-once/response", "{ran}");
+
+    // Wait for the automation run to complete.
+    let mut agent_id = String::new();
+    for _ in 0..80 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": schedule_id }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"].as_array().and_then(|a| a.first()) {
+            if let Some(aid) = run["agentId"].as_str() {
+                agent_id = aid.to_owned();
+            }
+            if run["status"] == "completed" {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!agent_id.is_empty(), "automation should have launched an agent");
+
+    // Claude CLI args MUST NOT include the orchestration-plugin MCP/skill bundle.
+    let args_log = fs::read_to_string(format!("{}.args", claude_log.display())).unwrap_or_default();
+    assert!(
+        !args_log.contains("orchestration-plugin"),
+        "allowOrchestration=false must suppress orchestration-plugin MCP/skill injection, got args: {args_log}"
+    );
+
+    // `agentToken` was never minted into state.json because orchestration was disabled.
+    let state: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    assert!(
+        state["agents"][&agent_id]["agentToken"].is_null(),
+        "allowOrchestration=false should not inject an orchestration agentToken"
+    );
+}
+
+#[tokio::test]
+async fn automation_orchestration_enforces_bounds_and_waits_for_cohort_synthesis() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = svc.0.path().join("auto-bounds");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+    let claude_log = svc.0.path().join("claude-bounds.log");
+    let codex_log = svc.0.path().join("codex-bounds.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    install_mock_codex(svc.0.path(), &codex_log);
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": { "enabled": true, "command": svc.0.path().join("claude") },
+                "codex": { "enabled": true, "command": svc.0.path().join("codex") }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "schedule/create",
+            "name": "Bounded Cross-Provider Automation",
+            "prompt": "DELEGATE_COHORT",
+            "orchestration": {
+                "allowOrchestration": true,
+                "maxDepth": 1,
+                "maxWorkers": 2,
+                "workerTimeoutSecs": 45
+            },
+            "target": {
+                "type": "new-agent",
+                "config": {
+                    "provider": "claude",
+                    "cwd": repo,
+                    "isolation": "directory"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(created["type"], "schedule/create/response", "{created}");
+    let schedule_id = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+
+    let ran = ask(
+        &mut sock,
+        json!({ "type": "schedule/run-once", "scheduleId": schedule_id }),
+    )
+    .await;
+    assert_eq!(ran["type"], "schedule/run-once/response", "{ran}");
+
+    // Wait for the full cross-provider cohort + parent synthesis to complete.
+    let mut final_run = Value::Null;
+    for _ in 0..200 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": schedule_id }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"].as_array().and_then(|a| a.first()) {
+            final_run = run.clone();
+            if run["status"] == "completed" {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        final_run["status"], "completed",
+        "automation run should complete after synthesis: {final_run}"
+    );
+    assert_eq!(
+        final_run["output"], "Synthesized coalesced cohort results.",
+        "automation run must wait for cohort synthesis instead of closing on turn 1"
+    );
+    let root_agent_id = final_run["agentId"].as_str().unwrap().to_owned();
+
+    // Verify both workers exist and carry the automation's bounded `timeoutSecs: 45`.
+    let listed = ask(
+        &mut sock,
+        json!({ "type": "agent.worker.list.request", "parentAgentId": root_agent_id }),
+    )
+    .await;
+    let workers = listed["payload"]["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 2, "expected 2 delegated workers: {listed}");
+    for w in workers {
+        assert_eq!(w["lineage"]["timeoutSecs"], json!(45));
+        assert_eq!(w["lineage"]["depth"], json!(1));
+    }
+
+    // Read tokens from state.json to verify RPC guardrails for `maxWorkers` and `maxDepth`.
+    let state: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let root_token = state["agents"][&root_agent_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let worker_id = workers[0]["id"].as_str().unwrap().to_owned();
+    let worker_token = state["agents"][&worker_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 3rd worker from root must be rejected by `maxWorkers: 2`.
+    let over_workers = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": root_token,
+            "to": "codex",
+            "isolation": "readonly",
+            "prompt": "Third worker should exceed maxWorkers"
+        }),
+    )
+    .await;
+    assert_eq!(over_workers["type"], "rpc_error", "{over_workers}");
+    assert!(
+        over_workers["payload"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("maximum worker limit (2)"),
+        "expected maxWorkers error, got: {over_workers}"
+    );
+
+    // Delegation from depth-1 child must be rejected by `maxDepth: 1`.
+    let over_depth = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "token": worker_token,
+            "to": "codex",
+            "isolation": "readonly",
+            "prompt": "Grandchild should exceed maxDepth"
+        }),
+    )
+    .await;
+    assert_eq!(over_depth["type"], "rpc_error", "{over_depth}");
+    assert!(
+        over_depth["payload"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Maximum delegation depth (1)"),
+        "expected maxDepth error, got: {over_depth}"
+    );
+}
+
+#[tokio::test]
+async fn automation_cancel_and_timeout_tear_down_running_workers_without_orphans() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = svc.0.path().join("auto-teardown");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+    let claude_log = svc.0.path().join("claude-teardown.log");
+    let codex_log = svc.0.path().join("codex-teardown.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    install_mock_codex(svc.0.path(), &codex_log);
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": { "enabled": true, "command": svc.0.path().join("claude") },
+                "codex": { "enabled": true, "command": svc.0.path().join("codex") }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // Part A: Canceling an automation run while it waits on a slow worker cancels the worker
+    // immediately and closes the run as `"canceled"` with zero orphaned workers.
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "schedule/create",
+            "name": "Cancelable Cohort Automation",
+            "prompt": "DELEGATE_CANCEL_COHORT",
+            "target": {
+                "type": "new-agent",
+                "config": {
+                    "provider": "claude",
+                    "cwd": repo,
+                    "isolation": "directory"
+                }
+            }
+        }),
+    )
+    .await;
+    let sched_cancel = created["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let _ = ask(
+        &mut sock,
+        json!({ "type": "schedule/run-once", "scheduleId": sched_cancel }),
+    )
+    .await;
+
+    // Wait until the automation root is launched and its `slow` worker is actively running.
+    let mut root_id = String::new();
+    let mut slow_worker_id = String::new();
+    for _ in 0..100 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": sched_cancel }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"].as_array().and_then(|a| a.first())
+            && let Some(aid) = run["agentId"].as_str()
+        {
+            root_id = aid.to_owned();
+            let listed = ask(
+                &mut sock,
+                json!({ "type": "agent.worker.list.request", "parentAgentId": root_id }),
+            )
+            .await;
+            if let Some(slow) = listed["payload"]["workers"]
+                .as_array()
+                .and_then(|arr| arr.iter().find(|w| w["lineage"]["label"] == "slow" && w["status"] == "running"))
+            {
+                slow_worker_id = slow["id"].as_str().unwrap().to_owned();
+                // Wait for parent turn 1 to settle idle while waiting on `slow`.
+                let fetched = ask(&mut sock, json!({ "type": "fetch_agent_request", "agentId": root_id })).await;
+                if fetched["payload"]["agent"]["status"] == "idle" {
+                    assert_eq!(run["status"], "running", "run must stay running while waiting on slow worker");
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!slow_worker_id.is_empty(), "slow worker should be running");
+
+    // Cancel the automation conversation -> must tear down `slow_worker_id` and cancel the run.
+    let _ = ask(
+        &mut sock,
+        json!({ "type": "cancel_agent_request", "agentId": root_id }),
+    )
+    .await;
+
+    let slow_after = ask(
+        &mut sock,
+        json!({ "type": "fetch_agent_request", "agentId": slow_worker_id }),
+    )
+    .await;
+    assert_eq!(
+        slow_after["payload"]["agent"]["status"], "idle",
+        "slow child worker must be canceled immediately with zero orphans: {slow_after}"
+    );
+    let logs_after = ask(
+        &mut sock,
+        json!({ "type": "schedule/logs", "scheduleId": sched_cancel }),
+    )
+    .await;
+    assert_eq!(
+        logs_after["payload"]["runs"][0]["status"], "canceled",
+        "automation run should be marked canceled: {logs_after}"
+    );
+
+    // Part B: Automation run timeout (`runTimeoutSecs: 1`) tears down active child workers cleanly.
+    let created_to = ask(
+        &mut sock,
+        json!({
+            "type": "schedule/create",
+            "name": "Timed Out Cohort Automation",
+            "prompt": "DELEGATE_CANCEL_COHORT",
+            "orchestration": { "runTimeoutSecs": 1 },
+            "target": {
+                "type": "new-agent",
+                "config": {
+                    "provider": "claude",
+                    "cwd": repo,
+                    "isolation": "directory"
+                }
+            }
+        }),
+    )
+    .await;
+    let sched_to = created_to["payload"]["schedule"]["id"].as_str().unwrap().to_owned();
+    let _ = ask(
+        &mut sock,
+        json!({ "type": "schedule/run-once", "scheduleId": sched_to }),
+    )
+    .await;
+
+    let mut timed_out_run = Value::Null;
+    for _ in 0..100 {
+        let logs = ask(
+            &mut sock,
+            json!({ "type": "schedule/logs", "scheduleId": sched_to }),
+        )
+        .await;
+        if let Some(run) = logs["payload"]["runs"].as_array().and_then(|a| a.first())
+            && run["status"] == "failed"
+        {
+            timed_out_run = run.clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        timed_out_run["status"], "failed",
+        "automation run should fail on runTimeoutSecs: {timed_out_run}"
+    );
+    assert!(
+        timed_out_run["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("timed out"),
+        "expected timeout error on run: {timed_out_run}"
+    );
+    let to_root = timed_out_run["agentId"].as_str().unwrap();
+    let to_workers = ask(
+        &mut sock,
+        json!({ "type": "agent.worker.list.request", "parentAgentId": to_root }),
+    )
+    .await;
+    for w in to_workers["payload"]["workers"].as_array().into_iter().flatten() {
+        assert_ne!(
+            w["status"], "running",
+            "timed out automation must leave zero running orphan workers: {w}"
+        );
+    }
+}

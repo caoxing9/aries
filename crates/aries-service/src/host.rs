@@ -1131,7 +1131,9 @@ impl Host {
                 aries_push::Kind::Finished,
                 aries_push::excerpt(reply.as_deref().unwrap_or_default()),
             )),
-            Outcome::Failed { message, .. } => Some((aries_push::Kind::Failed, message.clone())),
+            Outcome::Failed { message, .. } if !quiet_worker_done => {
+                Some((aries_push::Kind::Failed, message.clone()))
+            }
             _ => None,
         };
         if let Some((kind, words)) = told
@@ -1142,19 +1144,35 @@ impl Host {
         }
         let record = self.state.agents.get_mut(agent).unwrap();
         let mut closed = None;
-        if let Some(schedule) = record
+        let is_scheduled_root = record
             .pointer("/labels/aries.schedule-id")
             .and_then(Value::as_str)
-            .map(str::to_owned)
-            && let Some(run) = self
-                .state
-                .runs
-                .get_mut(&schedule)
-                .and_then(|runs| runs.iter_mut().rev().find(|run| run["agentId"] == agent))
+            .is_some();
+        let run_id_label = record
+            .pointer("/labels/aries.run-id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if !waiting_workers
+            && let Some(schedule) = record
+                .pointer("/labels/aries.schedule-id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            && let Some(run) = self.state.runs.get_mut(&schedule).and_then(|runs| {
+                runs.iter_mut().rev().find(|run| {
+                    run["agentId"] == agent
+                        || run_id_label
+                            .as_deref()
+                            .is_some_and(|rid| run["id"] == rid)
+                })
+            })
         {
-            // Its first end is the run's; a turn the user adds to its
-            // conversation later is theirs.
+            // Its first final end is the run's (turns that pause waiting on
+            // delegated notifying workers keep the run open until synthesis
+            // finishes); a turn the user adds to its conversation later is theirs.
             let first = run["status"] == "running";
+            if run["agentId"].is_null() {
+                run["agentId"] = json!(agent);
+            }
             run["endedAt"] = now();
             run["status"] = json!(ended);
             run["output"] = json!(reply.clone().unwrap_or_default());
@@ -1167,6 +1185,16 @@ impl Host {
         }
         if let Some((schedule, run)) = closed {
             crate::schedule::ended(self, &schedule, &run);
+        }
+        // When an automation run terminates (fails, cancels, or completes with
+        // no pending notifying workers), tear down any lingering supervised
+        // child workers immediately so zero orphans remain.
+        if is_scheduled_root && !waiting_workers {
+            let _ = crate::orchestration::teardown_automation_children(
+                self,
+                agent,
+                ended != "completed",
+            );
         }
         if let Err(error) = self.persist() {
             eprintln!("Saving a turn: {error}");
@@ -3725,10 +3753,25 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // process goes and the turn is over as of now.
         "cancel_agent_request" => {
             let agent = text(request, "agentId")?.to_owned();
+            let is_scheduled_root = host
+                .state
+                .agents
+                .get(&agent)
+                .and_then(|a| a.pointer("/labels/aries.schedule-id"))
+                .and_then(Value::as_str)
+                .is_some();
+            if is_scheduled_root {
+                force_canceled.extend(crate::orchestration::teardown_automation_children(
+                    &mut host, &agent, true,
+                ));
+                crate::schedule::cancel_run(&mut host, &agent);
+            }
             if host.cancel_single(&agent) {
                 force_canceled.push(agent.clone());
             }
-            force_canceled.extend(crate::orchestration::on_parent_cancel(&mut host, &agent));
+            if !is_scheduled_root {
+                force_canceled.extend(crate::orchestration::on_parent_cancel(&mut host, &agent));
+            }
             let _ = host.persist();
             host.update_agent(&agent);
             json!({"agentId":agent})

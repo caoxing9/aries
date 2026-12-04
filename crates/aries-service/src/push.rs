@@ -223,6 +223,16 @@ impl Pusher {
         }
     }
 
+    /// Sends a high-priority notification immediately without waiting for
+    /// [`CONFIRM`] (e.g. parent worker circuit breaker tripped).
+    pub fn note_now(&mut self, note: Note) {
+        if self.file.devices.is_empty() {
+            return;
+        }
+        self.waiting.retain(|(_, n)| n.agent != note.agent);
+        self.send(&[note]);
+    }
+
     /// A turn of `agent` began: its last one's end is no news.
     pub fn began(&mut self, agent: &str) {
         self.waiting.retain(|(_, n)| n.agent != agent);
@@ -334,34 +344,100 @@ const LIVES: &str = "push-activity.json";
 pub fn note_of(state: &crate::state::State, agent: &str, kind: Kind, detail: String, permission: Option<String>) -> Option<Note> {
     let record = state.agents.get(agent)?;
     let project = record["workspaceId"].as_str().and_then(|ws| state.workspaces.get(ws)).map(|ws| place(state, ws)).unwrap_or_default();
-    // An automation's run says which.
+    let root_id = crate::orchestration::root_of(state, agent);
+    // An automation's run (or a supervised worker under one) says which automation.
     let schedule = record
         .pointer("/labels/aries.schedule-id")
         .and_then(Value::as_str)
+        .or_else(|| state.agents.get(&root_id).and_then(|r| r.pointer("/labels/aries.schedule-id")).and_then(Value::as_str))
         .map(|id| state.schedules.get(id).and_then(|s| s["name"].as_str()).unwrap_or_default().to_owned());
-    Some(Note { kind, agent: agent.to_owned(), title: record["title"].as_str().unwrap_or_default().to_owned(), project, detail, permission, schedule })
+    let title = record
+        .pointer("/lineage/label")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| record["title"].as_str().map(str::trim).filter(|s| !s.is_empty()))
+        .or_else(|| {
+            record["parentAgentId"]
+                .as_str()
+                .and_then(|pid| state.agents.get(pid))
+                .and_then(|p| p["title"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_default()
+        .to_owned();
+    Some(Note { kind, agent: agent.to_owned(), title, project, detail, permission, schedule })
 }
 
 /// What the Live Activity shows of `state` at `now` (Unix seconds): the
-/// conversations that run or wait for their owner, and those that ended
-/// within the hour and are not read yet. Not an agent another started,
-/// nor an automation's run unless it waits or failed.
+/// conversations that run or wait for their owner (including parents steadily
+/// waiting on active notifying workers), supervised workers awaiting input
+/// (`pendingPermissions`) or non-notifying workers running/ready for user
+/// review, and those that ended within the hour and are not read yet.
+/// Intermediate notifying workers stay rolled up under their parent so the
+/// Live Activity never flip-flops between turns.
 pub fn summary(state: &crate::state::State, now: i64) -> Summary {
     let at = |record: &Value, key: &str| record[key].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp());
     let rows = state
         .agents
         .iter()
         .filter_map(|(id, record)| {
-            if !record["archivedAt"].is_null() || !record["parentAgentId"].is_null() {
+            if !record["archivedAt"].is_null() {
                 return None;
             }
+            let has_parent = record["parentAgentId"].as_str().is_some_and(|s| !s.is_empty());
             let asked = record["pendingPermissions"].as_array().and_then(|a| a.first());
             let attention = record["requiresAttention"] == true;
+
+            if has_parent {
+                // Supervised workers waiting on approval/questions ALWAYS surface to the phone.
+                // Non-notifying workers (e.g. Review or "pause for my review") surface while
+                // running or unread; notifying workers stay rolled up under their parent.
+                let non_notifying = record.pointer("/lineage/notifyParent").and_then(Value::as_bool) == Some(false);
+                let stage = match asked {
+                    Some(request) if request["kind"] == "question" => Stage::Question,
+                    Some(_) => Stage::Permission,
+                    None if !non_notifying => return None,
+                    None if record["status"] == "running" => Stage::Running,
+                    None if attention && record["attentionReason"] == "error" => Stage::Failed,
+                    None if attention && record["attentionReason"] == "finished" => Stage::Done,
+                    None => return None,
+                };
+                let ended = matches!(stage, Stage::Done | Stage::Failed);
+                let when = if ended { at(record, "updatedAt") } else { at(record, "lastUserMessageAt").or_else(|| at(record, "updatedAt")) }.unwrap_or(now);
+                if ended && now - when > ENDED_SHOWN {
+                    return None;
+                }
+                let detail = asked.map(|request| asked_words(request).1).unwrap_or_default();
+                let title = record
+                    .pointer("/lineage/label")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| record["title"].as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                return Some(Row {
+                    agent: id.clone(),
+                    stage,
+                    title,
+                    provider: record["provider"].as_str().unwrap_or_default().to_owned(),
+                    detail,
+                    permission: asked.and_then(|r| r["id"].as_str()).map(str::to_owned),
+                    at: when,
+                });
+            }
+
+            let waiting_on_workers = !crate::orchestration::is_collaboration_stopped(state, id)
+                && record["consecutiveWorkerFailures"].as_u64().unwrap_or(0) < crate::orchestration::MAX_CONSECUTIVE_FAILURES
+                && (crate::orchestration::active_notifying_workers(state, id) > 0 || state.inbox.get(id).is_some_and(|q| !q.is_empty()));
             let stage = match asked {
                 Some(request) if request["kind"] == "question" => Stage::Question,
                 Some(_) => Stage::Permission,
                 None if record["status"] == "running" => Stage::Running,
                 None if attention && record["attentionReason"] == "error" => Stage::Failed,
+                None if waiting_on_workers => Stage::Running,
                 None if attention && record["attentionReason"] == "finished" => Stage::Done,
                 None => return None,
             };
@@ -426,12 +502,31 @@ pub fn asked_words(request: &Value) -> (Kind, String) {
     (Kind::Permission, what.to_owned())
 }
 
-/// Whether an agent's turns are anybody's news: not an automation's run
-/// that finished as it should (a failed one is), not an agent another
-/// started.
+/// Whether an agent's event is kept quiet (no push notification):
+/// - Permissions and questions ALWAYS notify (even for supervised workers and
+///   automations) so a worker never silently blocks waiting for user input.
+/// - An automation's run stays quiet on ordinary completion (`Kind::Finished`),
+///   but notifies on failure, permissions, and questions.
+/// - Supervised notifying workers (`notifyParent: true`, or child agents without
+///   explicit `notifyParent: false`) stay quiet on completion and individual
+///   failure so their parent notifies once after coalesced synthesis (or
+///   immediately if its circuit breaker trips).
+/// - Non-notifying workers (`lineage.notifyParent == false`, e.g. Review or
+///   "pause for my review") notify for user inspection on completion/failure.
 pub fn quiet(record: &Value, kind: Kind) -> bool {
+    if matches!(kind, Kind::Permission | Kind::Question) {
+        return false;
+    }
     let scheduled = record.pointer("/labels/aries.schedule-id").is_some_and(|v| !v.is_null());
-    !record["parentAgentId"].is_null() || (scheduled && kind == Kind::Finished)
+    if scheduled && kind == Kind::Finished {
+        return true;
+    }
+    let has_parent = record["parentAgentId"].as_str().is_some_and(|s| !s.is_empty());
+    if has_parent {
+        let non_notifying = record.pointer("/lineage/notifyParent").and_then(Value::as_bool) == Some(false);
+        return !non_notifying;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -509,8 +604,110 @@ mod tests {
         let scheduled = json!({ "labels": { "aries.schedule-id": "s1" }, "parentAgentId": null });
         assert!(quiet(&scheduled, Kind::Finished));
         assert!(!quiet(&scheduled, Kind::Failed));
-        assert!(quiet(&json!({ "parentAgentId": "p" }), Kind::Permission));
+        assert!(!quiet(&scheduled, Kind::Permission));
+        assert!(!quiet(&scheduled, Kind::Question));
+        // Supervised notifying workers stay quiet on completion/individual failure,
+        // but ALWAYS notify on permissions/questions so they never silently hang.
+        let notifying_worker = json!({
+            "parentAgentId": "p",
+            "lineage": { "parentAgentId": "p", "visibility": "supervised", "notifyParent": true }
+        });
+        assert!(quiet(&notifying_worker, Kind::Finished));
+        assert!(quiet(&notifying_worker, Kind::Failed));
+        assert!(!quiet(&notifying_worker, Kind::Permission));
+        assert!(!quiet(&notifying_worker, Kind::Question));
+        // Non-notifying workers (Review / "pause for my review") notify once for user inspection.
+        let review_worker = json!({
+            "parentAgentId": "p",
+            "lineage": { "parentAgentId": "p", "visibility": "supervised", "notifyParent": false }
+        });
+        assert!(!quiet(&review_worker, Kind::Finished));
+        assert!(!quiet(&review_worker, Kind::Failed));
+        assert!(!quiet(&review_worker, Kind::Permission));
         assert!(!quiet(&json!({ "parentAgentId": null }), Kind::Finished));
+    }
+
+    #[test]
+    fn note_now_sends_immediately_and_clears_pending_delayed_note() {
+        let (mut p, mut rx) = pusher();
+        p.note(note("a", Kind::Finished));
+        assert!(rx.try_recv().is_err());
+        p.note_now(note("a", Kind::Failed));
+        assert_eq!(rx.try_recv().unwrap()["category"], "ATTENTION");
+        assert!(p.waiting.is_empty());
+    }
+
+    #[test]
+    fn live_activity_surfaces_waiting_workers_and_keeps_parent_steady_while_cohort_runs() {
+        let mut state = crate::state::State::default();
+        // Idle parent waiting on an active notifying worker should stay steadily Stage::Running.
+        state.agents.insert("parent".into(), agent("idle", json!({ "title": "Main task" })));
+        state.agents.insert(
+            "w-run".into(),
+            agent(
+                "running",
+                json!({
+                    "parentAgentId": "parent",
+                    "title": "Running worker",
+                    "lineage": { "parentAgentId": "parent", "visibility": "supervised", "notifyParent": true }
+                }),
+            ),
+        );
+        // Supervised worker asking for approval must surface cleanly on the Live Activity!
+        state.agents.insert(
+            "w-ask".into(),
+            agent(
+                "running",
+                json!({
+                    "parentAgentId": "parent",
+                    "title": "Blocked worker",
+                    "lineage": { "parentAgentId": "parent", "visibility": "supervised", "notifyParent": true, "label": "Run tests" },
+                    "pendingPermissions": [{ "id": "p-w1", "kind": "tool", "detail": { "command": "cargo test" } }]
+                }),
+            ),
+        );
+        // Non-notifying worker finished unread should surface for user review.
+        state.agents.insert(
+            "w-rev".into(),
+            agent(
+                "idle",
+                json!({
+                    "parentAgentId": "parent",
+                    "title": "Review",
+                    "requiresAttention": true,
+                    "attentionReason": "finished",
+                    "lineage": { "parentAgentId": "parent", "visibility": "supervised", "notifyParent": false, "label": "Code review" }
+                }),
+            ),
+        );
+        // Tripped circuit breaker parent surfaces as Stage::Failed, NOT Stage::Running.
+        state.agents.insert(
+            "broken".into(),
+            agent(
+                "idle",
+                json!({
+                    "title": "Tripped parent",
+                    "requiresAttention": true,
+                    "attentionReason": "error",
+                    "consecutiveWorkerFailures": 3
+                }),
+            ),
+        );
+        state.inbox.insert("broken".into(), vec![json!({ "workerId": "w-x" })]);
+
+        let s = summary(&state, NOW);
+        assert_eq!(
+            s.rows.iter().map(|r| (r.agent.as_str(), r.stage)).collect::<Vec<_>>(),
+            [
+                ("w-ask", Stage::Permission),
+                ("parent", Stage::Running),
+                ("broken", Stage::Failed),
+                ("w-rev", Stage::Done),
+            ]
+        );
+        assert_eq!(s.rows[0].title, "Run tests");
+        assert_eq!(s.rows[0].detail, "cargo test");
+        assert_eq!(s.rows[0].permission.as_deref(), Some("p-w1"));
     }
 
     #[test]

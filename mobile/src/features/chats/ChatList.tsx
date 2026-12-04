@@ -7,6 +7,7 @@ import { router } from 'expo-router'
 import { useMemo, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
+import { globalAttentionSummary } from '@aries/core/attention'
 import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import type { Agent } from '@aries/core/model'
@@ -16,7 +17,7 @@ import { SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
 import { archiveWithUndo } from '@/features/chat/store'
 import { session, useApp } from '@/lib/app'
-import { t, useZh } from '@/lib/i18n'
+import { t, tf, useZh } from '@/lib/i18n'
 import { useLink } from '@/lib/link'
 
 /** A new conversation, pushed over what is open. */
@@ -69,9 +70,12 @@ export function ChatList({
 }: ListProps & { query: string; selected?: string; onOpen?: (id: string) => void }) {
   useZh()
   const sections = useChatSections(query)
+  const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
   const link = useLink()
   const loaded = useApp((s) => s.loaded)
+  const attention = useMemo(() => globalAttentionSummary(agents), [agents])
+  const showNeedsYou = !query.trim() && attention.total > 0
   return (
     <SectionList
       className="flex-1 bg-background"
@@ -80,6 +84,35 @@ export function ChatList({
       keyboardDismissMode="on-drag"
       stickySectionHeadersEnabled={false}
       contentContainerClassName="pb-8"
+      ListHeaderComponent={
+        showNeedsYou ? (
+          <Pressable
+            onPress={() => router.push('/decisions')}
+            className="mx-4 mt-2 mb-1 flex-row items-center gap-2.5 rounded-2xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 active:opacity-75"
+          >
+            <Icon sf="bell.badge.fill" md="notifications-active" size={16} color="primary" />
+            <View className="min-w-0 flex-1">
+              <Text className="text-sm font-semibold text-foreground">{t('Needs you')}</Text>
+              <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+                {[
+                  attention.decisions.length > 0 && `${t('Decisions')} ${attention.decisions.length}`,
+                  attention.problems.length > 0 && `${t('Problems')} ${attention.problems.length}`,
+                  attention.readyWorkers.length + attention.doneConversations.length > 0 &&
+                    `${t('Ready to review')} ${attention.readyWorkers.length + attention.doneConversations.length}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Text>
+            </View>
+            <View className="rounded-full bg-primary px-2 py-0.5">
+              <Text className="text-xs font-bold text-primary-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+                {tf('{}', attention.total)}
+              </Text>
+            </View>
+            <Icon sf="chevron.right" md="chevron-right" size={13} color="primary" />
+          </Pressable>
+        ) : undefined
+      }
       renderSectionHeader={({ section }) =>
         section.title ? (
           <Text className="px-5 pt-4 pb-1 text-sm font-semibold text-muted-foreground" accessibilityRole="header">

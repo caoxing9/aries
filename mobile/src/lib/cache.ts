@@ -21,6 +21,7 @@ function nameOf(hostId: string): string {
 }
 
 type Kept = Pick<SessionState, 'projects' | 'workspaces' | 'agents' | 'providers' | 'labelColors'> & {
+  boards?: SessionState['boards']
   timelines: Record<string, Timeline>
 }
 
@@ -32,6 +33,7 @@ export function readCache(hostId: string): Partial<SessionState> | undefined {
     const kept = JSON.parse(file.textSync()) as Kept
     return {
       ...kept,
+      boards: kept.boards ?? {},
       timelines: Object.fromEntries(
         Object.entries(kept.timelines ?? {}).map(([id, t]) => [id, { ...t, loading: false, loadingOlder: false }]),
       ),
@@ -61,6 +63,7 @@ export function writeCache(hostId: string, state: SessionState, recent: string[]
       projects: state.projects,
       workspaces: state.workspaces,
       agents: state.agents,
+      boards: state.boards,
       providers: state.providers,
       labelColors: state.labelColors,
       timelines,

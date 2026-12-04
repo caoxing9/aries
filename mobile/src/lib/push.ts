@@ -21,6 +21,7 @@ import { Platform } from 'react-native'
 import { b64, unb64, utf8 } from '@aries/bridge/bytes'
 import { parsePairingLink } from '@aries/bridge/links'
 import { seal } from '@aries/bridge/seal'
+import { isSupervisedWorker } from '@aries/core/model'
 import { uuid } from '@aries/core/session'
 import { session, useActive } from './app'
 import { useAppIcon } from './appIcon'
@@ -204,9 +205,16 @@ async function onResponse(response: Notifications.NotificationResponse): Promise
     if (host) await answer(host, fields, id, response.userText)
     return
   }
-  // The notification pressed: its conversation, on its computer.
+  // The notification pressed: its worker screen (when supervised) or conversation, on its computer.
   if (host && useHosts.getState().current !== host.id) useHosts.setState({ current: host.id })
-  if (fields.agent) router.push({ pathname: '/chat/[agentId]', params: { agentId: fields.agent } })
+  if (fields.agent) {
+    const known = session()?.store.getState().agents[fields.agent]
+    if (known && isSupervisedWorker(known) && known.parentId) {
+      router.push({ pathname: '/worker', params: { parentId: known.parentId, workerId: known.id } })
+    } else {
+      router.push({ pathname: '/chat/[agentId]', params: { agentId: fields.agent } })
+    }
+  }
 }
 
 /** Tells the computer in use what this phone wants to hear (or that it wants nothing). */
