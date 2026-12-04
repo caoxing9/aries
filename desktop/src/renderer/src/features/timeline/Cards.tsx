@@ -481,6 +481,22 @@ function FileCard({ path }: { path: string }) {
   )
 }
 
+/** Anything naming a file (a reply's chip or link): its menu on a right click, as a made file's card has. */
+export function FileContextMenu({ path, children }: { path: string; children: React.ReactNode }) {
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="min-w-[200px]">
+        <FileMenuItems
+          path={path}
+          Item={ContextMenuItem as unknown as typeof DropdownMenuItem}
+          Separator={ContextMenuSeparator as unknown as typeof DropdownMenuSeparator}
+        />
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
 /** How tall a made file's preview is on its card. */
 const PREVIEW_H = 200
 

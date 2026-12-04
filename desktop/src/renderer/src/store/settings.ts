@@ -81,6 +81,8 @@ export interface Settings {
   /** One's own messages' corners, in px (4–24). */
   bubbleRadius: number
   tableZebra: boolean
+  /** Each agent's plan left this week, at the conversation's top right. */
+  usageSummary: boolean
   /** Each message's time, always shown (else under the pointer). */
   timestamps: boolean
   /** Cards', tables' and code blocks' corners, in px (0–16). */
@@ -176,6 +178,7 @@ export const defaultSettings: Settings = {
   bubbleSide: 'right',
   bubbleRadius: 18,
   tableZebra: false,
+  usageSummary: false,
   timestamps: false,
   radius: 8,
   composerShape: 'round',

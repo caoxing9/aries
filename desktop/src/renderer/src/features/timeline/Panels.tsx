@@ -606,7 +606,8 @@ function TextShown({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 
 
 /** The right panel's Preview tab: the file a reply named, pressed; a page runs its scripts (in a sandbox of its own), as a browser would. */
 export function PreviewPanel() {
-  const artifact = useTimelineUi((s) => s.preview)
+  const agentId = useApp((s) => (s.view.kind === 'workspace' ? s.view.agentId : undefined))
+  const artifact = useTimelineUi((s) => (agentId ? s.previews[agentId] : undefined))
   if (!artifact)
     return (
       <EmptyState

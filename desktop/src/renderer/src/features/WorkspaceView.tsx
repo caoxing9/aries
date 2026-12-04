@@ -13,6 +13,7 @@ import type { Workspace } from '@aries/core/model'
 import { type PanelDef, useRegistry } from '@/lib/registry'
 import { conversationTitle } from '@aries/core/sidebar'
 import { useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import { EXPLORER_FITS, EXPLORER_MIN, toggleExplorer, togglePanel, useLayout } from '@/store/layout'
 import { AgentTools } from './agent/AgentTools'
 import { AgentView, DraftAgentView } from './agent/AgentView'
@@ -78,6 +79,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
   const Bottom = bottomPanel?.component
   const terminal = useRegistry((s) => s.panels.find((p) => p.placement === 'bottom'))
   const fits = useWindowWidth() >= EXPLORER_FITS
+  const showUsage = useSettings((s) => s.usageSummary)
   const showExplorer = fits && explorerOpen
   const rightWidth = useLayout((l) => l.rightWidth)
   const bottomHeight = useLayout((l) => l.bottomHeight)
@@ -127,7 +129,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   <HeaderItems workspace={workspace} slot="branch" />
                   <div className="flex-1" />
                   {/* What is left of each agent's plan this week, at the top right. */}
-                  {fits && <UsageSummary />}
+                  {fits && showUsage && <UsageSummary />}
                   {/* The open conversation's state and actions. */}
                   {agent && !drafting && <AgentTools />}
                   <SessionInspectorTrigger
