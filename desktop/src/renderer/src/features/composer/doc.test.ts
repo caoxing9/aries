@@ -50,6 +50,21 @@ describe('the composer document', () => {
     expect(out.text).toBe('See @conversation:a1 ')
   })
 
+  it('keeps @model mention chips across drafts and formats them cleanly in outgoing messages', () => {
+    let s = state('')
+    s = apply(s, insertMentionSpec(0, 0, 'model:codex:gpt-5.4', false))
+    s = apply(s, { changes: { from: s.doc.length, insert: 'review auth.ts' } })
+    const out = outgoing(
+      s,
+      () => '',
+      (path) => (path === 'model:codex:gpt-5.4' ? 'Codex:gpt-5.4' : path),
+    )
+    expect(out.text).toBe('@model:codex:gpt-5.4 review auth.ts')
+    expect(out.message).toBe('@Codex:gpt-5.4 review auth.ts')
+    const restored = createState('a', '@model:codex:gpt-5.4 check this', [])
+    expect(chipsOf(restored)).toHaveLength(1)
+  })
+
   it('keeps text typed at a chip edge outside it', () => {
     let s = state('')
     s = apply(

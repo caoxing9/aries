@@ -28,6 +28,7 @@ import {
   WidgetType,
 } from '@codemirror/view'
 import { t } from '@/i18n'
+import { modelDisplayParts } from '@aries/core/mentions'
 import { useApp } from '@/store/app'
 import { useConversation } from '../conversation/store'
 import {
@@ -39,7 +40,10 @@ import {
   CONVERSATION,
   createState,
   deletedChips,
+  MODEL,
+  parseModelMentionPath,
 } from './doc'
+import { markSvg } from './marks'
 
 /** What the composer on screen with a key answers to; the editor's keys call these. */
 export interface Handlers {
@@ -49,13 +53,13 @@ export interface Handlers {
   /** Escape with no suggestions open: true when taken. */
   escape?(): boolean
   /** The suggestions' keys while they show: true when taken. */
-  menu?(key: 'down' | 'up' | 'pick' | 'close'): boolean
+  menu?(key: 'down' | 'up' | 'left' | 'right' | 'pick' | 'close'): boolean
   /** Tab in an empty composer: the agent's guess at the next message; true when taken. */
   takeSuggestion?(): boolean
   /** Files pasted into the editor. */
   paste?(files: File[]): void
-  /** A chip pressed. */
-  openChip?(data: ChipData): void
+  /** A chip pressed (with its document range when known). */
+  openChip?(data: ChipData, range?: { from: number; to: number }): void
   changed?(state: EditorState): void
 }
 
@@ -80,6 +84,8 @@ const SVG: Record<string, string> = {
   folder:
     '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  model:
+    '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/>',
 }
 
 function glyph(name: string, size: number): SVGElement {
@@ -92,6 +98,51 @@ function glyph(name: string, size: number): SVGElement {
 export function conversationLabel(agentId: string): string {
   const a = useApp.getState().agents[agentId]
   return a?.title || t('Conversation')
+}
+
+/** Formats an `@model:` chip path for outgoing message text (`Codex:gpt-5.4` or `Codex`). */
+export function modelMentionLabel(path: string): string {
+  const parsed = parseModelMentionPath(path)
+  if (!parsed) return path
+  const p = useApp.getState().providers.find((x) => x.id === parsed.provider)
+  const pLabel = p?.label || parsed.provider
+  return parsed.model ? `${pLabel}:${parsed.model}` : pLabel
+}
+
+/** Formats an `@model:` chip into crisp non-redundant primary/secondary text for the inline pill. */
+function modelChipParts(path: string): {
+  providerId: string
+  primary: string
+  secondary?: string
+  switchable: boolean
+} | null {
+  const parsed = parseModelMentionPath(path)
+  if (!parsed) return null
+  const providers = useApp.getState().providers
+  const p = providers.find((x) => x.id === parsed.provider)
+  const parts = modelDisplayParts(parsed.provider, parsed.model, providers)
+  return {
+    providerId: parts.providerId,
+    primary: parts.primary,
+    secondary: parts.secondary,
+    switchable: (p?.models.length ?? 0) > 1,
+  }
+}
+
+function providerGlyph(providerId: string): HTMLElement {
+  const { family, svg, badge } = markSvg(providerId, useApp.getState().providers)
+  if (!svg) return glyph('model', 12) as unknown as HTMLElement
+  const span = document.createElement('span')
+  span.className = `cm-chip-brand cm-chip-brand-${family}${badge ? ' cm-chip-brand-has-badge' : ''}`
+  span.setAttribute('aria-hidden', 'true')
+  span.innerHTML = svg
+  if (badge) {
+    const pill = document.createElement('span')
+    pill.className = 'cm-chip-brand-badge'
+    pill.textContent = badge
+    span.append(pill)
+  }
+  return span
 }
 
 class ChipWidget extends WidgetType {
@@ -143,15 +194,56 @@ class ChipWidget extends WidgetType {
       })
     } else {
       el.classList.add('cm-chip-mention')
-      const conversation = d.path.startsWith(CONVERSATION) ? conversationLabel(d.path.slice(CONVERSATION.length)) : null
-      const tail = d.path.replace(/\/+$/, '').split('/').pop() || d.path
-      el.setAttribute('aria-label', conversation ?? d.path)
-      el.title = conversation ?? d.path
-      el.append(glyph(conversation !== null ? 'bot' : d.dir ? 'folder' : 'file', 12))
-      const name = document.createElement('span')
-      name.textContent = conversation ?? chipName(d.dir ? `${tail}/` : tail)
-      if (conversation === null) name.className = 'cm-chip-mono'
-      el.append(name)
+      const model = d.path.startsWith(MODEL) ? modelChipParts(d.path) : null
+      if (model) {
+        el.classList.add('cm-chip-model')
+        const fullLabel = model.secondary ? `${model.primary} · ${model.secondary}` : model.primary
+        el.setAttribute('aria-label', fullLabel)
+        el.title = model.switchable ? `${fullLabel} · ${t('Click to switch model')}` : fullLabel
+        el.append(providerGlyph(model.providerId))
+        const primary = document.createElement('span')
+        primary.className = 'cm-chip-model-primary'
+        primary.textContent = model.primary
+        el.append(primary)
+        if (model.secondary) {
+          const sep = document.createElement('span')
+          sep.className = 'cm-chip-model-sep'
+          sep.textContent = '·'
+          const sec = document.createElement('span')
+          sec.className = 'cm-chip-model-secondary'
+          sec.textContent = model.secondary
+          el.append(sep, sec)
+        }
+        if (model.switchable) {
+          el.classList.add('cm-chip-model-switchable')
+          el.setAttribute('role', 'button')
+          el.addEventListener('mousedown', (e) => {
+            e.preventDefault()
+            e.stopPropagation()
+          })
+          el.addEventListener('click', (e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            const pos = view.posAtDOM(el)
+            const hit =
+              chipsOf(view.state).find((c) => c.from <= pos && pos <= c.to && c.data.kind === 'mention') ??
+              chipsOf(view.state).find((c) => c.data.kind === 'mention' && c.data.path === d.path)
+            of(view.state)?.openChip?.(d, hit ? { from: hit.from, to: hit.to } : undefined)
+          })
+        }
+      } else {
+        const conversation = d.path.startsWith(CONVERSATION)
+          ? conversationLabel(d.path.slice(CONVERSATION.length))
+          : null
+        const tail = d.path.replace(/\/+$/, '').split('/').pop() || d.path
+        el.setAttribute('aria-label', conversation ?? d.path)
+        el.title = conversation ?? d.path
+        el.append(glyph(conversation !== null ? 'bot' : d.dir ? 'folder' : 'file', 12))
+        const name = document.createElement('span')
+        name.textContent = conversation ?? chipName(d.dir ? `${tail}/` : tail)
+        if (conversation === null) name.className = 'cm-chip-mono'
+        el.append(name)
+      }
     }
     return el
   }
@@ -210,8 +302,8 @@ const keys = Prec.highest(
     { key: 'Ctrl-n', run: (v) => of(v.state)?.menu?.('down') ?? false },
     { key: 'ArrowUp', run: (v) => of(v.state)?.menu?.('up') ?? false },
     { key: 'Ctrl-p', run: (v) => of(v.state)?.menu?.('up') ?? false },
-    { key: 'ArrowLeft', run: stepOverChip(false) },
-    { key: 'ArrowRight', run: stepOverChip(true) },
+    { key: 'ArrowLeft', run: (v) => (of(v.state)?.menu?.('left') ? true : stepOverChip(false)(v)) },
+    { key: 'ArrowRight', run: (v) => (of(v.state)?.menu?.('right') ? true : stepOverChip(true)(v)) },
     {
       key: 'Tab',
       run: (v) => {

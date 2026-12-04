@@ -1,11 +1,12 @@
 // One-click cross-model diff review popover ("Review with…") and `/btw` quick prompt dialog.
 
-import { MessageSquareDashed, ScanEye, ShieldCheck } from 'lucide-react'
+import { ChevronDown, MessageSquareDashed, ScanEye, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { t, tf, useZh } from '@/i18n'
+import { modelShortLabel } from '@aries/core/mentions'
 import { type Agent, providerAvailable, type Workspace } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
@@ -56,21 +57,17 @@ function ProviderChoiceList({
     <div className="flex flex-col gap-1">
       {ordered.map((p) => {
         const def = p.models.find((m) => m.isDefault) ?? p.models[0]
-        const other = p.id !== currentProvider
         return (
           <button
             key={p.id}
             type="button"
             onClick={() => onPick(p.id, def?.id)}
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-(--hl)"
+            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors hover:bg-(--hl)"
           >
-            <Mark provider={p.id} size={16} />
+            <Mark provider={p.id} size={18} />
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">{p.label}</span>
-            {def && <span className="max-w-40 truncate text-[11.5px] text-muted-foreground">{def.label}</span>}
-            {other && (
-              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-                {t('2nd opinion')}
-              </span>
+            {def && (
+              <span className="max-w-44 truncate text-[12px] text-muted-foreground">{modelShortLabel(p, def)}</span>
             )}
           </button>
         )
@@ -99,11 +96,18 @@ export function ReviewWithButton({
   const [open, setOpen] = useState(false)
   const [focus, setFocus] = useState('')
   const [notifyParent, setNotifyParent] = useState(false)
+  const [showOptions, setShowOptions] = useState(false)
   const agent = useActiveAgentFor(workspace.id, explicitAgent)
   if (!agent) return null
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setShowOptions(false)
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -122,50 +126,65 @@ export function ReviewWithButton({
       <PopoverContent
         align="end"
         sideOffset={6}
-        className="w-[360px] max-w-[calc(100vw-24px)] p-3"
+        className="w-[320px] max-w-[calc(100vw-24px)] p-2"
         data-summary-portal={inSummary ? 'true' : undefined}
       >
-        <div className="mb-2 flex items-center gap-1.5 px-1 text-[12px] text-muted-foreground">
-          <ShieldCheck className="size-3.5 shrink-0 text-primary" />
-          <span>{t('Read-only review on current uncommitted changes')}</span>
-        </div>
-        <input
-          value={focus}
-          onChange={(e) => setFocus(e.target.value)}
-          placeholder={t('Optional focus (e.g. edge cases, security)…')}
-          className="mb-2 h-8 w-full rounded-lg border bg-background px-2.5 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
-        />
-        <div className="mb-2.5 flex items-center rounded-lg border bg-muted/40 p-0.5 text-[11.5px]">
-          <button
-            type="button"
-            onClick={() => setNotifyParent(false)}
-            className={cn(
-              'flex-1 rounded-md px-2 py-1 transition-colors',
-              !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
-            )}
-          >
-            {t('Pause for my review')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setNotifyParent(true)}
-            className={cn(
-              'flex-1 rounded-md px-2 py-1 transition-colors',
-              notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
-            )}
-          >
-            {t('Return result to main')}
-          </button>
-        </div>
         <ProviderChoiceList
           currentProvider={agent.provider}
           onPick={(provider, model) => {
             setOpen(false)
+            setShowOptions(false)
             onStarted?.()
             void spawnReviewWorker(agent, provider, model, focus, paths, notifyParent)
             setFocus('')
           }}
         />
+        <div className="mt-1.5 border-t border-border/60 pt-1.5">
+          <button
+            type="button"
+            onClick={() => setShowOptions((v) => !v)}
+            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[11.5px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
+          >
+            <ShieldCheck className="size-3 shrink-0 text-primary/80" />
+            <span className="min-w-0 flex-1 truncate">
+              {t('Read-only')} · {notifyParent ? t('Return result to main') : t('Pause for my review')}
+            </span>
+            <span className="shrink-0 text-[11px]">{t('Adjust')}</span>
+            <ChevronDown className={cn('size-3 shrink-0 transition-transform', showOptions && 'rotate-180')} />
+          </button>
+          {showOptions && (
+            <div className="mt-1.5 flex flex-col gap-1.5 px-1 pb-0.5">
+              <input
+                value={focus}
+                onChange={(e) => setFocus(e.target.value)}
+                placeholder={t('Optional focus (e.g. edge cases, security)…')}
+                className="h-8 w-full rounded-lg border bg-background px-2.5 text-[12px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+              />
+              <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setNotifyParent(false)}
+                  className={cn(
+                    'flex-1 rounded-md px-2 py-1 transition-colors',
+                    !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+                  )}
+                >
+                  {t('Pause for my review')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotifyParent(true)}
+                  className={cn(
+                    'flex-1 rounded-md px-2 py-1 transition-colors',
+                    notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+                  )}
+                >
+                  {t('Return result to main')}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   )
@@ -174,11 +193,12 @@ export function ReviewWithButton({
 function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
   const [focus, setFocus] = useState(state.focus)
   const [notifyParent, setNotifyParent] = useState(false)
+  const [showOptions, setShowOptions] = useState(!!state.focus.trim())
   return (
     <Dialog open onOpenChange={(open) => !open && closeReviewDialog()}>
-      <DialogContent className="w-[min(92vw,540px)] gap-4 sm:max-w-none">
+      <DialogContent className="w-[min(92vw,460px)] gap-3 sm:max-w-none">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-[16px]">
+          <DialogTitle className="flex items-center gap-2 text-[16px] leading-[18px]">
             <ScanEye className="size-4 text-primary" />
             {t('Review changes with…')}
           </DialogTitle>
@@ -186,34 +206,6 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
             {t('Runs a read-only reviewer in this workspace so it sees your uncommitted changes.')}
           </DialogDescription>
         </DialogHeader>
-        <input
-          value={focus}
-          onChange={(e) => setFocus(e.target.value)}
-          placeholder={t('Optional focus (e.g. edge cases, security)…')}
-          className="h-9 w-full rounded-lg border bg-background px-3 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
-        />
-        <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[12px]">
-          <button
-            type="button"
-            onClick={() => setNotifyParent(false)}
-            className={cn(
-              'flex-1 rounded-md px-2.5 py-1.5 transition-colors',
-              !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
-            )}
-          >
-            {t('Pause for my review')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setNotifyParent(true)}
-            className={cn(
-              'flex-1 rounded-md px-2.5 py-1.5 transition-colors',
-              notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
-            )}
-          >
-            {t('Return result to main')}
-          </button>
-        </div>
         <ProviderChoiceList
           currentProvider={state.agent.provider}
           onPick={(provider, model) => {
@@ -221,6 +213,52 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
             void spawnReviewWorker(state.agent, provider, model, focus, undefined, notifyParent)
           }}
         />
+        <div className="border-t border-border/60 pt-2">
+          <button
+            type="button"
+            onClick={() => setShowOptions((v) => !v)}
+            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[12px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
+          >
+            <ShieldCheck className="size-3.5 shrink-0 text-primary/80" />
+            <span className="min-w-0 flex-1 truncate">
+              {t('Read-only')} · {notifyParent ? t('Return result to main') : t('Pause for my review')}
+            </span>
+            <span className="shrink-0 text-[11.5px]">{t('Adjust')}</span>
+            <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', showOptions && 'rotate-180')} />
+          </button>
+          {showOptions && (
+            <div className="mt-2 flex flex-col gap-2">
+              <input
+                value={focus}
+                onChange={(e) => setFocus(e.target.value)}
+                placeholder={t('Optional focus (e.g. edge cases, security)…')}
+                className="h-9 w-full rounded-lg border bg-background px-3 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+              />
+              <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[12px]">
+                <button
+                  type="button"
+                  onClick={() => setNotifyParent(false)}
+                  className={cn(
+                    'flex-1 rounded-md px-2.5 py-1.5 transition-colors',
+                    !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+                  )}
+                >
+                  {t('Pause for my review')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotifyParent(true)}
+                  className={cn(
+                    'flex-1 rounded-md px-2.5 py-1.5 transition-colors',
+                    notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+                  )}
+                >
+                  {t('Return result to main')}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   )
@@ -250,7 +288,7 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
     <Dialog open onOpenChange={(open) => !open && closeSideChatDialog()}>
       <DialogContent className="w-[min(92vw,600px)] gap-4 sm:max-w-none">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-[16px]">
+          <DialogTitle className="flex items-center gap-2 text-[16px] leading-[18px]">
             <MessageSquareDashed className="size-4 text-primary" />
             {t('Read-only side chat (/btw)')}
           </DialogTitle>

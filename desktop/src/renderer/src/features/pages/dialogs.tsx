@@ -18,7 +18,14 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogCloseButton,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { plural, t, tf, useZh } from '@/i18n'
 import { folderName } from '@aries/core/model'
 import { cn } from '@/lib/utils'
@@ -222,6 +229,7 @@ function UpdateDialog() {
   return (
     <Dialog open onOpenChange={(o) => !o && closeDialog()}>
       <DialogContent
+        showCloseButton={false}
         className="flex max-h-[80vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
         style={{ width: 'min(540px, 92vw)' }}
         // Its own button takes the focus (Return restarts), not the first link.
@@ -246,6 +254,7 @@ function UpdateDialog() {
                 .join(' · ')}
             </DialogDescription>
           </div>
+          <DialogCloseButton className="-mt-0.5 -mr-1.5 self-start" />
         </div>
         <div className="scroll-thin min-h-[96px] shrink overflow-y-auto px-6 pt-1 pb-6">
           {releases === undefined ? (

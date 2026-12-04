@@ -1418,9 +1418,10 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
     }
 }
 
-/// `aries board list|read|publish ...`
+/// `aries board list|read|publish|update|delete ...`
 async fn cli_board(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut as_json = false;
+    let mut clear_all = false;
     let mut agent_id: Option<String> = None;
     let mut board_id: Option<String> = None;
     let mut title: Option<String> = None;
@@ -1434,7 +1435,7 @@ async fn cli_board(home: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage:\n  aries board list [--agent AGENT_ID | --board BOARD_ID] [--json]\n  aries board read ITEM_ID [--max-bytes N] [--json]\n  aries board publish --title TITLE [--kind note|file|diff|verdict] [--summary TEXT] [--file PATH] [--json] [CONTENT...]"
+                    "Usage:\n  aries board list [--agent AGENT_ID | --board BOARD_ID] [--json]\n  aries board read ITEM_ID [--max-bytes N] [--json]\n  aries board publish --title TITLE [--kind note|file|diff|verdict] [--summary TEXT] [--file PATH] [--json] [CONTENT...]\n  aries board update ITEM_ID [--title TITLE] [--summary TEXT] [--json] [CONTENT...]\n  aries board delete (ITEM_ID | --all) [--agent AGENT_ID | --board BOARD_ID] [--json]"
                 );
                 return Ok(());
             }
@@ -1442,6 +1443,7 @@ async fn cli_board(home: &Path, args: &[String]) -> Result<(), Error> {
                 rest.next();
             }
             "--json" => as_json = true,
+            "--all" => clear_all = true,
             "--agent" => agent_id = Some(rest.next().ok_or("--agent needs a value")?.clone()),
             "--board" => board_id = Some(rest.next().ok_or("--board needs a value")?.clone()),
             "--title" => title = Some(rest.next().ok_or("--title needs a value")?.clone()),
@@ -1544,7 +1546,75 @@ async fn cli_board(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
-        _ => Err("Usage: aries board list|read|publish ...".into()),
+        ["update", item_id, rest_words @ ..] => {
+            let content = read_cli_prompt(None, rest_words)?;
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.board.update.request",
+                    "token": token,
+                    "agentId": agent_id,
+                    "boardId": board_id,
+                    "itemId": item_id,
+                    "title": title,
+                    "summary": summary,
+                    "content": content,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!(
+                    "Updated board item {} -> {}",
+                    answer.pointer("/item/id").and_then(Value::as_str).unwrap_or_default(),
+                    answer["absolutePath"].as_str().unwrap_or_default(),
+                );
+            }
+            Ok(())
+        }
+        ["delete", item_id] if !clear_all => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.board.delete.request",
+                    "token": token,
+                    "agentId": agent_id,
+                    "boardId": board_id,
+                    "itemId": item_id,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!("Deleted board item {item_id}");
+            }
+            Ok(())
+        }
+        ["delete"] | ["clear"] if clear_all || words == ["clear"] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.board.delete.request",
+                    "token": token,
+                    "agentId": agent_id,
+                    "boardId": board_id,
+                    "clearAll": true,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!(
+                    "Cleared {} board item(s)",
+                    answer["deletedCount"].as_u64().unwrap_or(0)
+                );
+            }
+            Ok(())
+        }
+        _ => Err("Usage: aries board list|read|publish|update|delete ...".into()),
     }
 }
 

@@ -59,7 +59,7 @@ function SiblingTab({ parentId, worker: w, active }: { parentId: string; worker:
           type="button"
           onClick={() => openWorkerView(parentId, w.id)}
           className={cn(
-            'flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors',
+            'flex h-[26px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11.5px] transition-colors',
             active
               ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
               : activeRun
@@ -115,8 +115,8 @@ function WorkersPanel({ workspace }: { workspace: Workspace }) {
     <div className="flex min-h-0 flex-1 flex-col" data-testid="workers-panel">
       {/* Compact sibling switcher when the parent conversation has multiple subtasks */}
       {siblings.length > 1 && (
-        <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex shrink-0 items-center gap-1.5 border-b px-2.5 py-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {siblings.map((w) => (
               <SiblingTab key={w.id} parentId={parentId} worker={w} active={w.id === workerId} />
             ))}
@@ -127,9 +127,9 @@ function WorkersPanel({ workspace }: { workspace: Workspace }) {
             title={t('Compare workers')}
             aria-label={t('Compare')}
             data-testid="workers-panel-compare-btn"
-            className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
+            className="flex h-[26px] shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground transition-colors hover:bg-accent"
           >
-            <Columns2 className="size-3.5 text-primary" />
+            <Columns2 className="size-3 text-primary" />
             <span>{t('Compare')}</span>
           </button>
         </div>

@@ -159,6 +159,24 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                                 "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
                                 "sourcePath": if args["sourcePath"].is_string() { args["sourcePath"].clone() } else { args["path"].clone() },
                             })),
+                            "update" => Ok(json!({
+                                "type": "agent.board.update.request",
+                                "token": token,
+                                "itemId": args["itemId"],
+                                "title": args["title"],
+                                "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
+                                "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
+                            })),
+                            "delete" => {
+                                let wildcard = args["itemId"].as_str() == Some("*");
+                                let clear_all = args["clearAll"] == true || wildcard;
+                                Ok(json!({
+                                    "type": "agent.board.delete.request",
+                                    "token": token,
+                                    "itemId": if wildcard { Value::Null } else { args["itemId"].clone() },
+                                    "clearAll": clear_all,
+                                }))
+                            }
                             other => Err(format!("Unsupported board op: {other}")),
                         }
                     }
@@ -180,6 +198,24 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
                         "sourcePath": if args["sourcePath"].is_string() { args["sourcePath"].clone() } else { args["path"].clone() },
                     })),
+                    "board_update" => Ok(json!({
+                        "type": "agent.board.update.request",
+                        "token": token,
+                        "itemId": args["itemId"],
+                        "title": args["title"],
+                        "summary": if args["summary"].is_string() { args["summary"].clone() } else { args["label"].clone() },
+                        "content": if args["content"].is_string() { args["content"].clone() } else { args["prompt"].clone() },
+                    })),
+                    "board_delete" => {
+                        let wildcard = args["itemId"].as_str() == Some("*");
+                        let clear_all = args["clearAll"] == true || wildcard;
+                        Ok(json!({
+                            "type": "agent.board.delete.request",
+                            "token": token,
+                            "itemId": if wildcard { Value::Null } else { args["itemId"].clone() },
+                            "clearAll": clear_all,
+                        }))
+                    }
                     _ => Err(format!("Unsupported action: {action}")),
                 };
                 match rpc {

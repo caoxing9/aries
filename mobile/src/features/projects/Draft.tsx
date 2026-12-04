@@ -258,6 +258,7 @@ export function Draft({
                 <>
                   <ModelChip
                     family={providerFamily(choice.provider, providers)}
+                    provider={choice.provider}
                     label={modelChip(providers, choice)}
                     onPress={() => {
                       void KeyboardController.dismiss()

@@ -22,14 +22,23 @@ export {
   toggleSummary,
   useSummaryLayout,
 } from './summaryLayout'
-export { SidebarTreeToggle, SidebarWorkerTree } from './SidebarWorkers'
+export {
+  SidebarTreeCollapsedCount,
+  SidebarTreeLeading,
+  SidebarWorkerTree,
+  workerNeedsAttentionInTree,
+} from './SidebarWorkers'
 export { WorkerView } from './WorkerView'
 export {
   applyWorkerChanges,
   cleanupWorker,
+  clearBoard,
   closeWorkerView,
+  deleteBoardItem,
+  dispatchMentionedModels,
   globalAttentionSummary,
   openAskAnotherModelDialog,
+  openAskFromBoardItem,
   openBoardItemPreview,
   openDelegateDialog,
   openForwardWorkerDialog,
@@ -41,11 +50,13 @@ export {
   openWorkerView,
   previewRoute,
   publishBoardItem,
+  quoteBoardItemToParent,
   resumeCollaboration,
   spawnDelegatedWorker,
   spawnDelegatedWorkers,
   spawnReviewWorker,
   spawnSideChat,
+  updateBoardItem,
   useOrchestration,
   WORKERS_PANEL_ID,
 } from './store'

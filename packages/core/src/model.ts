@@ -247,6 +247,117 @@ export function providerFamily(provider: string, providers?: readonly Provider[]
   return provider
 }
 
+const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+const ALNUM_CHAR_RE = /[\p{L}\p{N}]/u
+
+function badgeWordsOf(raw: string): string[] {
+  return raw
+    .trim()
+    .split(/[\s()[\]{}\-_/|:：·]+/)
+    .map((w) =>
+      Array.from(w)
+        .filter((c) => ALNUM_CHAR_RE.test(c))
+        .join(''),
+    )
+    .filter(Boolean)
+}
+
+function firstTwoBadgeOf(raw: string): string {
+  const chars = Array.from(raw).filter((c) => ALNUM_CHAR_RE.test(c))
+  if (!chars.length) return ''
+  if (CJK_CHAR_RE.test(chars[0])) return chars[0]
+  return chars.slice(0, 2).join('').toUpperCase()
+}
+
+function deriveRawAliasBadge(provider: Pick<Provider, 'id' | 'label'>): string {
+  return firstTwoBadgeOf(provider.label || provider.id)
+}
+
+function familySiblingsFor(providerId: string, providers?: readonly Provider[]): Provider[] {
+  if (!providers || providers.length < 2) return []
+  const fam = providerFamily(providerId, providers)
+  const enabledSiblings = providers.filter((p) => p.enabled && providerFamily(p.id, providers) === fam)
+  if (enabledSiblings.some((p) => p.id === providerId)) {
+    return enabledSiblings.length >= 2 ? enabledSiblings : []
+  }
+  // Historical timeline / disabled account fallback: disambiguate against all configured providers in this family.
+  const allSiblings = providers.filter((p) => providerFamily(p.id, providers) === fam)
+  return allSiblings.length >= 2 ? allSiblings : []
+}
+
+/** True when 2+ providers share the same underlying CLI family (e.g. multiple Antigravity or Claude accounts). */
+export function providerHasFamilySiblings(providerId: string, providers?: readonly Provider[]): boolean {
+  return familySiblingsFor(providerId, providers).length >= 2
+}
+
+/**
+ * Compact 1–2 char corner badge (`AN`, `BO`, `CL`, `WO`, `公`) shown on a
+ * provider's mark across the entire UI ONLY when 2+ providers share the same
+ * CLI family/logo. Uses the first 2 uppercase characters of the provider's name
+ * (or 1 CJK char), with deterministic collision fallback if siblings share the
+ * same prefix (e.g. `"Claude Code"` + `"Claude Work"` -> `CC` / `CW`).
+ */
+export function providerAliasBadge(providerId: string, providers?: readonly Provider[]): string | undefined {
+  const siblings = familySiblingsFor(providerId, providers)
+  if (siblings.length < 2) return undefined
+  const fam = providerFamily(providerId, providers)
+
+  const rawById = new Map<string, string>()
+  const counts = new Map<string, number>()
+  for (const s of siblings) {
+    const raw = deriveRawAliasBadge(s)
+    rawById.set(s.id, raw)
+    counts.set(raw, (counts.get(raw) ?? 0) + 1)
+  }
+
+  const mine = rawById.get(providerId)
+  if (!mine) return firstTwoBadgeOf(providerId) || undefined
+  if ((counts.get(mine) ?? 0) <= 1) return mine
+
+  // Deterministic collision resolution only when 2+ siblings share the exact same first 2 letters.
+  const used = new Set<string>()
+  for (const s of siblings) {
+    const raw = rawById.get(s.id) ?? ''
+    if ((counts.get(raw) ?? 0) <= 1 && raw) used.add(raw)
+  }
+
+  for (let i = 0; i < siblings.length; i++) {
+    const s = siblings[i]
+    const raw = rawById.get(s.id) ?? ''
+    if ((counts.get(raw) ?? 0) <= 1) continue
+
+    const words = badgeWordsOf(s.label || s.id)
+    const idWords = badgeWordsOf(s.id).filter((w) => w.toLowerCase() !== fam.toLowerCase())
+    const secondWord = words[1] ?? ''
+    const secondChars = Array.from(secondWord)
+    const firstChars = Array.from(words[0] ?? '')
+    const initialsCandidate =
+      words.length >= 2 && firstChars.length && secondChars.length
+        ? CJK_CHAR_RE.test(secondChars[0])
+          ? secondChars[0]
+          : `${firstChars[0]}${secondChars[0]}`.toUpperCase()
+        : ''
+    const suffixTwo = secondChars.length >= 2 ? `${secondChars[0]}${secondChars[1]}`.toUpperCase() : ''
+    const idTail = idWords[idWords.length - 1] ?? ''
+    const idTailBadge = idTail ? firstTwoBadgeOf(idTail) : ''
+
+    const candidates = [
+      // Prefer keeping the base/default account's plain first-2-letters (`CL`), then word initials (`CW`, `C2`).
+      s.id.toLowerCase() === fam.toLowerCase() ? raw : '',
+      initialsCandidate,
+      suffixTwo,
+      raw,
+      idTailBadge,
+      raw ? `${Array.from(raw)[0]}${i + 1}` : `${i + 1}`,
+    ].filter(Boolean)
+
+    const chosen = candidates.find((c) => !used.has(c)) ?? `${Array.from(raw || fam || 'P')[0]}${i + 1}`
+    used.add(chosen)
+    if (s.id === providerId) return chosen
+  }
+  return mine
+}
+
 export const providerAvailable = (p: Provider): boolean =>
   p.enabled && p.status !== 'unavailable' && p.status !== 'error'
 
@@ -391,6 +502,7 @@ export interface BoardItem {
   model?: string
   sizeBytes?: number
   createdAt: string
+  updatedAt?: string
 }
 
 export interface CollabBoard {
@@ -417,6 +529,7 @@ export function boardItemOf(v: unknown): BoardItem | null {
     model: str(v, 'model'),
     sizeBytes: num(v, 'sizeBytes'),
     createdAt: str(v, 'createdAt') ?? '',
+    updatedAt: str(v, 'updatedAt'),
   }
 }
 

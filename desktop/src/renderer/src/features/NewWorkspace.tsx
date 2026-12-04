@@ -9,6 +9,7 @@
 
 import { openImportProjects } from './pages/dialogStore'
 import { openAddProject } from './pages/store'
+import { dispatchMentionedModels } from './orchestration'
 import {
   Check,
   ChevronDown,
@@ -35,6 +36,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plural, t, tf } from '@/i18n'
+import { type DirectModelTarget, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Project, projectOf, providerFamily } from '@aries/core/model'
 import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
 import { groups } from '@aries/core/sidebar'
@@ -161,10 +163,38 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       return false
     }
     if (!choice.provider || busy) return false
+    const allProviders = useApp.getState().providers
+    const direct = parseLeadingModelMentions(out.message, allProviders)
+    let activeChoice = choice
     let text = out.message
+    let extraTargets: DirectModelTarget[] = []
+    if (direct) {
+      const firstTarget = direct.targets[0]
+      const targetProvider = allProviders.find((p) => p.id === firstTarget.provider)
+      const pickedModel =
+        (firstTarget.model ? targetProvider?.models.find((m) => m.id === firstTarget.model) : undefined) ??
+        targetProvider?.models.find((m) => m.isDefault) ??
+        targetProvider?.models[0]
+      activeChoice = {
+        ...choice,
+        provider: firstTarget.provider,
+        model: firstTarget.model || pickedModel?.id,
+        thinkingId: pickedModel?.defaultThinking,
+        modeId:
+          firstTarget.provider === choice.provider
+            ? choice.modeId
+            : (targetProvider?.defaultMode ?? targetProvider?.modes[0]?.id),
+      }
+      if (!direct.prompt.trim() && out.conversations.length === 0 && out.attachments.length === 0) {
+        setChoice(activeChoice)
+        return true
+      }
+      text = direct.prompt
+      extraTargets = direct.targets.slice(1)
+    }
     for (const id of out.conversations) {
       const c = conversationContext(id)
-      if (c) text += `\n\n${c}`
+      if (c) text = text ? `${text}\n\n${c}` : c
     }
     const first = await firstMessage('new', text)
     if (!first) return false
@@ -174,7 +204,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     let target = chosen
     if (!target) {
       try {
-        target = (await newFolderProject(client, out.message)) ?? undefined
+        target = (await newFolderProject(client, text)) ?? undefined
       } catch (e) {
         failed(t('Could not make the folder'))(e)
       }
@@ -187,9 +217,9 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       useApp.setState((s) => ({ projects: { ...s.projects, [made.id]: made } }))
       setProject(made.id)
     }
-    rememberChoice(choice)
+    rememberChoice(activeChoice)
     const ok = await createWorkspace({
-      ...choice,
+      ...activeChoice,
       ...first,
       project: target,
       worktree: asWorktree,
@@ -204,6 +234,10 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       const view = useApp.getState().view
       if (typed?.trim() && view.kind === 'workspace' && view.agentId) setDraft(view.agentId, typed)
       setDraft(STARTING_KEY, '')
+      if (extraTargets.length > 0 && view.kind === 'workspace' && view.agentId) {
+        const created = useApp.getState().agents[view.agentId]
+        if (created) void dispatchMentionedModels(created, extraTargets, first.prompt)
+      }
     } else {
       // Not made: the page as it was, the message still in the box.
       setSending(null)

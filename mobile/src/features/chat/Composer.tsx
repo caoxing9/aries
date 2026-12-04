@@ -13,7 +13,8 @@ import { router } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
 import { applyPick, filterCommands, type Queued, relativeTo, sentSegments, triggerAt } from '@aries/core/conversation'
-import { type Agent, isRunning, type Provider, providerFamily } from '@aries/core/model'
+import { filterMentionableProviders, parseLeadingModelMentions } from '@aries/core/mentions'
+import { type Agent, isRunning, type Model, type Provider, providerFamily } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { hidden, hint, native, type Native } from '@aries/core/slash'
 import { ChipInput } from '@/components/ChipInput'
@@ -46,6 +47,7 @@ import { planPicked } from './picked'
 import { SentChip } from './Rows'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 import { newConversationPlace } from '@/features/projects/newPlace'
+import { dispatchMentionedModels, openCrossModelSheet } from '@/features/orchestration/store'
 
 const NO_LIST: never[] = []
 
@@ -266,7 +268,17 @@ export function AttachButton({ chatKey }: { chatKey: string }) {
  * The agent's model in the pill: its mark and a chevron, opening the sheet of
  * model, thinking level and mode. `label` (what is chosen) is read out.
  */
-export function ModelChip({ family, label, onPress }: { family: string; label: string; onPress: () => void }) {
+export function ModelChip({
+  family,
+  provider,
+  label,
+  onPress,
+}: {
+  family: string
+  provider?: string
+  label: string
+  onPress: () => void
+}) {
   return (
     <Pressable
       onPress={() => {
@@ -278,7 +290,7 @@ export function ModelChip({ family, label, onPress }: { family: string; label: s
       hitSlop={4}
       className="h-9 flex-row items-center gap-1 rounded-full pr-1 pl-1.5 active:bg-accent"
     >
-      <ProviderMark family={family} size={20} />
+      <ProviderMark family={family} provider={provider} size={20} />
       <Icon sf="chevron.down" md="expand-more" size={12} color="muted-foreground" weight="semibold" />
     </Pressable>
   )
@@ -447,29 +459,84 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
         const detail = h ? (c.description ? `${c.description} · ${t(h)}` : t(h)) : c.description
         return {
           id: c.name,
+          kind: 'slash' as const,
           label: `/${c.name}`,
           argHint: c.hint || undefined,
           detail,
+          providerLabel: undefined as string | undefined,
+          models: undefined as Model[] | undefined,
+          insert: undefined as string | undefined,
         }
       })
-    if (trigger?.kind === 'mention' && suggestions)
-      return suggestions.entries.slice(0, 8).map((s) => ({
+    if (trigger?.kind === 'mention') {
+      const modelPicks = filterMentionableProviders(providers, agent.provider, trigger.query).map((mp) => {
+        const firstModel = mp.models[0]
+        return {
+          id: `model:${mp.provider.id}`,
+          kind: 'model' as const,
+          label: `@${mp.provider.label}`,
+          argHint: undefined,
+          detail: firstModel ? firstModel.label : '',
+          providerId: mp.provider.id,
+          providerLabel: mp.provider.label,
+          models: mp.models,
+          // Always insert the unambiguous provider id so accounts with identical labels dispatch accurately.
+          insert: firstModel ? `@${mp.provider.id}:${firstModel.id} ` : `@${mp.provider.id} `,
+        }
+      })
+      const filePicks = (suggestions?.entries ?? []).slice(0, Math.max(0, 8 - modelPicks.length)).map((s) => ({
         id: relativeTo(s.path, cwd),
+        kind: 'file' as const,
         label: relativeTo(s.path, cwd) + (s.directory ? '/' : ''),
         argHint: undefined,
         detail: '',
+        providerId: undefined as string | undefined,
+        providerLabel: undefined as string | undefined,
+        models: undefined as Model[] | undefined,
+        insert: undefined as string | undefined,
       }))
+      return [...modelPicks, ...filePicks]
+    }
     return []
-  }, [trigger?.kind, trigger?.query, commands, suggestions, cwd, fam])
+  }, [trigger?.kind, trigger?.query, commands, suggestions, cwd, fam, providers, agent.provider])
 
   const send = () => {
     const attached = useChat.getState().attachments[key] ?? NO_LIST
-    const cmd = attached.length ? null : native(messageOf(key), fam)
+    const rawMsg = messageOf(key)
+    const cmd = attached.length ? null : native(rawMsg, fam)
     if (cmd) {
       setSendNextAs(null)
       setDraft(key, '', 0)
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
       void runNativeOnPhone(cmd, agent, cwd, providers)
+      return
+    }
+    const direct = attached.length ? null : parseLeadingModelMentions(rawMsg, providers)
+    if (direct) {
+      setSendNextAs(null)
+      if (!direct.prompt.trim()) {
+        setDraft(key, '', 0)
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+        openCrossModelSheet({
+          agentId: agent.id,
+          tab: 'collaborate',
+          defaultProviders: direct.targets.map((x) => x.provider),
+          defaultTargets: direct.targets,
+        })
+        return
+      }
+      const submittedDraft = useChat.getState().drafts[key] ?? ''
+      void dispatchMentionedModels(agent, direct.targets, direct.prompt).then(({ created, failedTargets }) => {
+        if ((useChat.getState().drafts[key] ?? '') !== submittedDraft) return
+        if (failedTargets.length === 0 && created.length > 0) {
+          setDraft(key, '', 0)
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+        } else if (created.length > 0 && failedTargets.length > 0) {
+          const retryTokens = failedTargets.map((x) => `@${x.provider}${x.model ? `:${x.model}` : ''}`).join(' ')
+          const next = `${retryTokens} ${direct.prompt}`.trim()
+          setDraft(key, next, next.length)
+        }
+      })
       return
     }
     if (sendFromComposer(agent)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
@@ -489,6 +556,13 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
               key={p.id}
               onPress={() => {
                 if (!trigger) return
+                if (p.kind === 'model' && p.insert) {
+                  const nextText = text.slice(0, trigger.from) + p.insert + text.slice(trigger.to)
+                  const nextCaret = trigger.from + p.insert.length
+                  setDraft(key, nextText, nextCaret)
+                  setCaret(nextCaret)
+                  return
+                }
                 if (trigger.kind === 'mention') {
                   pickMention(key, trigger.from, trigger.to, p.id, p.label.endsWith('/'))
                   setCaret(trigger.from + 2)
@@ -510,10 +584,37 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
                   </Text>
                 )}
               </View>
-              {!!p.detail && (
+              {!!p.detail && !(p.kind === 'model' && p.models && p.models.length > 1) && (
                 <Text className="text-xs text-muted-foreground" numberOfLines={1}>
                   {p.detail}
                 </Text>
+              )}
+              {p.kind === 'model' && p.providerId && p.models && p.models.length > 1 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  className="mt-1"
+                  contentContainerClassName="flex-row gap-1.5"
+                >
+                  {p.models.slice(0, 6).map((m) => (
+                    <Pressable
+                      key={m.id}
+                      onPress={(e) => {
+                        e.stopPropagation()
+                        if (!trigger) return
+                        const inserted = `@${p.providerId}:${m.id} `
+                        const nextText = text.slice(0, trigger.from) + inserted + text.slice(trigger.to)
+                        const nextCaret = trigger.from + inserted.length
+                        setDraft(key, nextText, nextCaret)
+                        setCaret(nextCaret)
+                      }}
+                      className="rounded-lg bg-secondary px-2 py-1 active:bg-primary/15"
+                    >
+                      <Text className="text-[11px] font-medium text-foreground">{m.label}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
               )}
             </Pressable>
           ))}
@@ -539,6 +640,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
             <>
               <ModelChip
                 family={fam}
+                provider={agent.provider}
                 label={chip}
                 onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
               />

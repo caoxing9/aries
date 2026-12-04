@@ -12,6 +12,7 @@ import { Alert, FlatList, Modal, Pressable, ScrollView, Switch, Text, TextInput,
 import { KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { foldAs, rowKey } from '@aries/core/fold'
+import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, providerFamily } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
@@ -37,7 +38,6 @@ import {
   formatBytes,
   lastAssistantReply,
   openCrossModelSheet,
-  publishBoardItem,
   resolveSelectiveApplyPaths,
   sendToWorker,
   sendWorkerReplyToMain,
@@ -62,7 +62,6 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [followUp, setFollowUp] = useState('')
   const [sending, setSending] = useState(false)
-  const [publishing, setPublishing] = useState(false)
   const [showDiff, setShowDiff] = useState(false)
   const [showArtifacts, setShowArtifacts] = useState(false)
 
@@ -148,25 +147,6 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
     })
   }
 
-  const handlePublish = async () => {
-    if (publishing) return
-    const reply = lastAssistantReply(worker.id)
-    if (!reply) {
-      notify(t('No reply from this worker yet'))
-      return
-    }
-    setPublishing(true)
-    try {
-      await publishBoardItem(worker, {
-        title: worker.lineage?.label || worker.title,
-        kind: worker.lineage?.role === 'reviewer' ? 'verdict' : 'note',
-        content: reply,
-      })
-    } finally {
-      setPublishing(false)
-    }
-  }
-
   const handleArchive = () => {
     Alert.alert(t('Archive worker'), worker.lineage?.label || worker.title, [
       { text: t('Cancel'), style: 'cancel' },
@@ -193,8 +173,10 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
       <View className="border-b border-border bg-card/60 px-3 pt-2 pb-2.5">
         <View className="flex-row flex-wrap items-center gap-1.5">
           <View className="flex-row items-center gap-1 rounded-full bg-secondary px-2 py-0.5">
-            <ProviderMark family={fam} size={12} />
-            <Text className="text-[11px] font-medium text-foreground">{worker.model || providerLabel}</Text>
+            <ProviderMark family={fam} provider={worker.provider} size={12} />
+            <Text className="text-[11px] font-medium text-foreground">
+              {formatModelDisplay(worker.provider, worker.model, providers)}
+            </Text>
           </View>
           <View className="rounded-full bg-secondary px-2 py-0.5">
             <Text className="text-[11px] text-muted-foreground">{isolationLabel}</Text>
@@ -257,13 +239,6 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
           {!!resolvedParentId && (
             <ActionChip sf="arrowshape.turn.up.right" md="forward" label={t('Forward…')} onPress={handleForward} />
           )}
-          <ActionChip
-            sf="pin"
-            md="push-pin"
-            label={publishing ? t('Working…') : t('Publish to board')}
-            disabled={publishing}
-            onPress={() => void handlePublish()}
-          />
           {running ? (
             <ActionChip
               destructive

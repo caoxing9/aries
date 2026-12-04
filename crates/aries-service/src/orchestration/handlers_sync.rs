@@ -1,4 +1,276 @@
 use super::*;
+use cap_std::{ambient_authority, fs::Dir};
+
+fn resolve_board_id_scoped(
+    state: &State,
+    request: &Value,
+    require_active_caller: bool,
+) -> Result<String, String> {
+    if let Some(tok) = request["token"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let caller = agent_by_token(state, tok)?;
+        if require_active_caller
+            && state
+                .agents
+                .get(&caller)
+                .is_some_and(|a| !a["archivedAt"].is_null())
+        {
+            return Err("Agent conversation is archived".into());
+        }
+        let caller_root = root_of(state, &caller);
+        if let Some(aid) = request["agentId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && aid != caller
+        {
+            return Err("agentId does not match authenticated agent token".into());
+        }
+        if let Some(bid) = request["boardId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && bid != caller_root
+        {
+            return Err("Cannot access a board outside this orchestration tree".into());
+        }
+        return Ok(caller_root);
+    }
+    if let Some(bid) = request["boardId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !is_safe_id(bid) {
+            return Err("Invalid boardId".into());
+        }
+        return Ok(bid.to_owned());
+    }
+    if let Some(aid) = request["agentId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(root_of(state, aid));
+    }
+    Err("Missing token, agentId, or boardId".into())
+}
+
+fn summarize_board_text(body: &str) -> String {
+    let collapsed: String = body
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" ");
+    truncate_chars(&collapsed, 180)
+}
+
+fn content_digest_hex(bytes: &[u8]) -> String {
+    // Two independent 64-bit FNV-1a lanes (128-bit digest) for fast O(1) dedup screening;
+    // publish always confirms digest matches with bounded byte-for-byte streaming comparison.
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    for &b in bytes {
+        h1 ^= u64::from(b);
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 ^= u64::from(b).wrapping_add(0x9e);
+        h2 = h2.wrapping_mul(0x100000001b3);
+        h2 = h2.rotate_left(7);
+    }
+    format!("{h1:016x}{h2:016x}")
+}
+
+fn shared_entry_name(rel: &str) -> Result<String, String> {
+    let clean = validate_rel_path(rel)?;
+    let mut comps = clean.components();
+    let first = comps.next();
+    let second = comps.next();
+    let third = comps.next();
+    match (first, second, third) {
+        (Some(std::path::Component::Normal(dir)), Some(std::path::Component::Normal(name)), None)
+            if dir == "shared" =>
+        {
+            name.to_str()
+                .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+                .map(str::to_owned)
+                .ok_or_else(|| "Invalid board item filename".to_owned())
+        }
+        _ => Err("Board item path escapes shared directory".into()),
+    }
+}
+
+enum SharedDirLookup {
+    Open(Dir),
+    Missing,
+}
+
+fn open_board_shared_dir_opt(home: &Path, board_id: &str) -> Result<SharedDirLookup, String> {
+    if !is_safe_id(board_id) {
+        return Err("Invalid boardId".into());
+    }
+    let home_dir = match Dir::open_ambient_dir(home, ambient_authority()) {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SharedDirLookup::Missing),
+        Err(e) => return Err(format!("Service home directory is unavailable: {e}")),
+    };
+    let open_real_subdir = |parent: &Dir, name: &str| -> Result<Option<Dir>, String> {
+        let meta = match parent.symlink_metadata(name) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Could not inspect board directory: {e}")),
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("Board directory path must not be a symlink".into());
+        }
+        match parent.open_dir(name) {
+            Ok(d) => Ok(Some(d)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("Could not open board directory: {e}")),
+        }
+    };
+    let Some(boards_dir) = open_real_subdir(&home_dir, "boards")? else {
+        return Ok(SharedDirLookup::Missing);
+    };
+    let Some(bdir) = open_real_subdir(&boards_dir, board_id)? else {
+        return Ok(SharedDirLookup::Missing);
+    };
+    let Some(shared_dir) = open_real_subdir(&bdir, "shared")? else {
+        return Ok(SharedDirLookup::Missing);
+    };
+    Ok(SharedDirLookup::Open(shared_dir))
+}
+
+fn open_board_shared_dir(home: &Path, board_id: &str) -> Result<Dir, String> {
+    match open_board_shared_dir_opt(home, board_id)? {
+        SharedDirLookup::Open(d) => Ok(d),
+        SharedDirLookup::Missing => Err("Board directory no longer exists".into()),
+    }
+}
+
+fn write_board_entry_atomic(shared_dir: &Dir, filename: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let tmp_name = format!(".tmp-{}.part", id());
+    {
+        let mut f = shared_dir
+            .open_with(
+                &tmp_name,
+                cap_std::fs::OpenOptions::new().create_new(true).write(true),
+            )
+            .map_err(|e| format!("Could not stage board file: {e}"))?;
+        if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+            drop(f);
+            let _ = shared_dir.remove_file(&tmp_name);
+            return Err(format!("Could not write board file: {e}"));
+        }
+    }
+    if let Err(e) = shared_dir.rename(&tmp_name, shared_dir, filename) {
+        let _ = shared_dir.remove_file(&tmp_name);
+        return Err(format!("Could not persist board file: {e}"));
+    }
+    Ok(())
+}
+
+fn remove_board_item_entry(shared_dir: &Dir, rel: &str) -> Result<(), String> {
+    let filename = shared_entry_name(rel)?;
+    match shared_dir.remove_file(&filename) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Could not remove board file {filename}: {e}")),
+    }
+}
+
+fn read_bounded_preview_from_shared(
+    shared_dir: &Dir,
+    filename: &str,
+    max_bytes: usize,
+) -> Result<(String, bool, bool, u64), String> {
+    use std::io::Read;
+    let sym = shared_dir
+        .symlink_metadata(filename)
+        .map_err(|_| "Board item file no longer exists".to_owned())?;
+    if sym.file_type().is_symlink() || !sym.is_file() {
+        return Err("Board item file must be a regular file".into());
+    }
+    let mut file = shared_dir
+        .open(filename)
+        .map_err(|_| "Board item file no longer exists".to_owned())?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Could not read file: {e}"))?;
+    if !meta.is_file() {
+        return Err("Board item file must be a regular file".into());
+    }
+    let total_size = meta.len();
+    let mut buf = Vec::new();
+    file.by_ref()
+        .take((max_bytes + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Could not read file: {e}"))?;
+    let truncated = buf.len() > max_bytes;
+    if truncated {
+        buf.truncate(max_bytes);
+    }
+    if buf.iter().take(8192).any(|&b| b == 0) {
+        return Ok((String::new(), truncated, true, total_size));
+    }
+    match std::str::from_utf8(&buf) {
+        Ok(s) => Ok((s.to_owned(), truncated, false, total_size)),
+        Err(err) => {
+            if truncated && err.error_len().is_none() {
+                let valid = std::str::from_utf8(&buf[..err.valid_up_to()])
+                    .unwrap_or_default()
+                    .to_owned();
+                Ok((valid, true, false, total_size))
+            } else {
+                Ok((String::new(), truncated, true, total_size))
+            }
+        }
+    }
+}
+
+fn board_entry_equals_bytes(shared_dir: &Dir, rel: &str, expected: &[u8]) -> bool {
+    use std::io::Read;
+    let Ok(filename) = shared_entry_name(rel) else {
+        return false;
+    };
+    let Ok(sym) = shared_dir.symlink_metadata(&filename) else {
+        return false;
+    };
+    if sym.file_type().is_symlink() || !sym.is_file() || sym.len() != expected.len() as u64 {
+        return false;
+    }
+    if sym.len() as usize > MAX_BOARD_SOURCE_BYTES {
+        return false;
+    }
+    let Ok(mut file) = shared_dir.open(&filename) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != expected.len() as u64 {
+        return false;
+    }
+    let mut buf = [0u8; 8192];
+    let mut offset = 0usize;
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return offset == expected.len(),
+            Ok(n) => {
+                if offset + n > expected.len() || &buf[..n] != &expected[offset..offset + n] {
+                    return false;
+                }
+                offset += n;
+            }
+            Err(_) => return false,
+        }
+    }
+}
 
 /// Fast synchronous orchestration requests handled directly inside `host::dispatch`.
 pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Value, String>> {
@@ -417,21 +689,15 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             let rel = item["path"]
                 .as_str()
                 .ok_or("Board item has no backing file")?;
-            let rel_clean = validate_rel_path(rel)?;
-            let shared_root = fs::canonicalize(board_shared_dir(&host.home, &board_id))
-                .map_err(|_| "Board directory no longer exists".to_owned())?;
-            let full_raw = board_dir(&host.home, &board_id).join(&rel_clean);
-            let canon_file = fs::canonicalize(&full_raw)
-                .map_err(|_| "Board item file no longer exists".to_owned())?;
-            if !canon_file.starts_with(&shared_root) {
-                return Err("Board item path escapes shared directory".into());
-            }
+            let filename = shared_entry_name(rel)?;
+            let shared_dir = open_board_shared_dir(&host.home, &board_id)?;
             let (content, truncated, is_binary, size_bytes) =
-                read_bounded_preview(&canon_file, max_bytes)?;
+                read_bounded_preview_from_shared(&shared_dir, &filename, max_bytes)?;
+            let abs_path = board_shared_dir(&host.home, &board_id).join(&filename);
             Ok(reply(json!({
                 "boardId": board_id,
                 "item": item,
-                "absolutePath": canon_file.display().to_string(),
+                "absolutePath": abs_path.display().to_string(),
                 "content": content,
                 "truncated": truncated,
                 "isBinary": is_binary,
@@ -505,9 +771,10 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 .or_else(|| caller["cwd"].as_str().filter(|s| !s.is_empty()))
                 .unwrap_or_default()
                 .to_owned();
+            let _ = open_board_shared_dir_opt(&host.home, &board_id)?;
             let shared_root = ensure_board(&mut host, &board_id, &workspace_dir)?;
+            let shared_dir = open_board_shared_dir(&host.home, &board_id)?;
 
-            let item_id = id();
             let (bytes, source_ext, auto_summary): (Vec<u8>, Option<String>, String) =
                 if let Some(src_raw) = source_path {
                     let caller_cwd = caller["cwd"].as_str().unwrap_or_default();
@@ -578,16 +845,8 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                         .unwrap_or_else(|| "file".to_owned());
                     let summary = std::str::from_utf8(&data)
                         .ok()
-                        .and_then(|s| {
-                            let collapsed: String = s
-                                .lines()
-                                .map(str::trim)
-                                .filter(|l| !l.is_empty())
-                                .take(3)
-                                .collect::<Vec<_>>()
-                                .join(" ");
-                            (!collapsed.is_empty()).then(|| truncate_chars(&collapsed, 180))
-                        })
+                        .map(summarize_board_text)
+                        .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| format!("{fname} ({len} bytes)"));
                     (data, ext, summary)
                 } else {
@@ -598,52 +857,97 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                             MAX_BOARD_CONTENT_BYTES / (1024 * 1024)
                         ));
                     }
-                    let collapsed: String = text_body
-                        .lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .take(3)
-                        .collect::<Vec<_>>()
-                        .join(" ");
                     (
                         text_body.as_bytes().to_vec(),
                         None,
-                        truncate_chars(&collapsed, 180),
+                        summarize_board_text(text_body),
                     )
                 };
 
+            let replace_existing = request["replaceExisting"] == true;
+            let digest = content_digest_hex(&bytes);
+            let mut legacy_checks = 0usize;
+            let existing_match: Option<(usize, String, Value, Option<String>)> = host
+                .state
+                .boards
+                .get(&board_id)
+                .and_then(|b| b["items"].as_array())
+                .and_then(|arr| {
+                    arr.iter().enumerate().rev().find_map(|(idx, it)| {
+                        let same_meta = it["authorAgentId"].as_str() == Some(caller_id.as_str())
+                            && it["kind"].as_str() == Some(kind.as_str())
+                            && it["title"].as_str() == Some(title.as_str());
+                        if !same_meta {
+                            return None;
+                        }
+                        let should_replace = if replace_existing || kind == "verdict" {
+                            true
+                        } else if it["sizeBytes"].as_u64() == Some(bytes.len() as u64) {
+                            match it["contentDigest"].as_str() {
+                                Some(existing_digest) => {
+                                    existing_digest == digest
+                                        && it["path"].as_str().is_some_and(|old_rel| {
+                                            board_entry_equals_bytes(&shared_dir, old_rel, &bytes)
+                                        })
+                                }
+                                None => {
+                                    if legacy_checks >= 8 {
+                                        false
+                                    } else {
+                                        legacy_checks += 1;
+                                        it["path"].as_str().is_some_and(|old_rel| {
+                                            board_entry_equals_bytes(&shared_dir, old_rel, &bytes)
+                                        })
+                                    }
+                                }
+                            }
+                        } else {
+                            false
+                        };
+                        if !should_replace {
+                            return None;
+                        }
+                        let old_id = it["id"].as_str()?.to_owned();
+                        let old_created = it["createdAt"].clone();
+                        let old_path = it["path"].as_str().map(str::to_owned);
+                        Some((idx, old_id, old_created, old_path))
+                    })
+                });
+
+            let item_id = existing_match
+                .as_ref()
+                .map(|(_, old_id, _, _)| old_id.clone())
+                .unwrap_or_else(id);
             let filename = sanitize_board_filename(&item_id, &title, &kind, source_ext.as_deref());
+            let new_rel = format!("shared/{filename}");
+            shared_entry_name(&new_rel)?;
+            write_board_entry_atomic(&shared_dir, &filename, &bytes)?;
             let target_file = shared_root.join(&filename);
-            if target_file.parent() != Some(shared_root.as_path()) {
-                return Err("Invalid board filename".into());
-            }
-            {
-                use std::io::Write;
-                let mut tmp = tempfile::NamedTempFile::new_in(&shared_root)
-                    .map_err(|e| format!("Could not stage board file: {e}"))?;
-                tmp.write_all(&bytes)
-                    .map_err(|e| format!("Could not write board file: {e}"))?;
-                tmp.as_file()
-                    .sync_all()
-                    .map_err(|e| format!("Could not sync board file: {e}"))?;
-                tmp.persist(&target_file)
-                    .map_err(|e| format!("Could not persist board file: {e}"))?;
-            }
             let size_bytes = bytes.len() as u64;
-            let created_at = now();
-            let item = json!({
+            let ts = now();
+            let created_at = existing_match
+                .as_ref()
+                .map(|(_, _, c, _)| c.clone())
+                .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                .unwrap_or_else(|| ts.clone());
+            let mut item = json!({
                 "id": item_id,
                 "kind": kind,
                 "title": title,
                 "summary": explicit_summary.unwrap_or(auto_summary),
-                "path": format!("shared/{filename}"),
+                "path": new_rel,
                 "authorAgentId": caller_id,
                 "provider": caller["provider"],
                 "model": caller["model"],
                 "sizeBytes": size_bytes,
+                "contentDigest": digest,
                 "createdAt": created_at,
             });
-            let home_for_prune = host.home.clone();
+            if existing_match.is_some() {
+                item["updatedAt"] = ts.clone();
+            }
+            let prev_board = host.state.boards.get(&board_id).cloned();
+            let mut pruned_rels: Vec<String> = Vec::new();
             let updated_board = {
                 let board = host
                     .state
@@ -654,27 +958,44 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                     board["items"] = json!([]);
                 }
                 let arr = board["items"].as_array_mut().unwrap();
+                if let Some((idx, _, _, _)) = existing_match
+                    && idx < arr.len()
+                {
+                    arr.remove(idx);
+                }
                 arr.push(item.clone());
                 if arr.len() > MAX_BOARD_ITEMS {
                     let excess = arr.len() - MAX_BOARD_ITEMS;
-                    let pruned: Vec<Value> = arr.drain(0..excess).collect();
-                    for old in pruned {
-                        if let Some(old_rel) = old["path"].as_str()
-                            && let Ok(rel_clean) = validate_rel_path(old_rel)
-                        {
-                            let old_path = board_dir(&home_for_prune, &board_id).join(rel_clean);
-                            if let Ok(canon) = fs::canonicalize(&old_path)
-                                && canon.starts_with(&shared_root)
-                            {
-                                let _ = fs::remove_file(canon);
-                            }
+                    for old in arr.drain(0..excess) {
+                        if let Some(rel) = old["path"].as_str() {
+                            pruned_rels.push(rel.to_owned());
                         }
                     }
                 }
-                board["updatedAt"] = created_at;
+                board["updatedAt"] = ts;
                 board.clone()
             };
-            host.persist().map_err(|e| e.to_string())?;
+            if let Err(err) = host.persist() {
+                if let Some(prev) = prev_board {
+                    host.state.boards.insert(board_id.clone(), prev);
+                }
+                let overwrote_same_path = existing_match
+                    .as_ref()
+                    .and_then(|(_, _, _, old_rel)| old_rel.as_deref())
+                    == Some(new_rel.as_str());
+                if !overwrote_same_path {
+                    let _ = remove_board_item_entry(&shared_dir, &new_rel);
+                }
+                return Err(err.to_string());
+            }
+            if let Some((_, _, _, Some(old_rel))) = &existing_match
+                && old_rel != &new_rel
+            {
+                let _ = remove_board_item_entry(&shared_dir, old_rel);
+            }
+            for old_rel in &pruned_rels {
+                let _ = remove_board_item_entry(&shared_dir, old_rel);
+            }
             host.publish(
                 "board_update",
                 json!({"kind": "upsert", "board": updated_board}),
@@ -685,6 +1006,218 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 "absolutePath": target_file.display().to_string(),
                 "board": updated_board,
             })))
+        })(),
+
+        "agent.board.update.request" => (|| {
+            let item_id = text(request, "itemId")?.to_owned();
+            if !is_safe_id(&item_id) {
+                return Err("Invalid itemId".into());
+            }
+            let new_content = request["content"].as_str().ok_or("Missing content")?;
+            if new_content.len() > MAX_BOARD_CONTENT_BYTES {
+                return Err(format!(
+                    "Board item content exceeds {} MiB limit",
+                    MAX_BOARD_CONTENT_BYTES / (1024 * 1024)
+                ));
+            }
+            let new_title = request["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| truncate_chars(s, 160));
+            let explicit_summary = request["summary"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| truncate_chars(s, 280));
+            let expected_updated_at = request["expectedUpdatedAt"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            let mut host = shared.borrow_mut();
+            let board_id = resolve_board_id_scoped(&host.state, request, true)?;
+            let (rel, current_rev) = {
+                let board = host
+                    .state
+                    .boards
+                    .get(&board_id)
+                    .ok_or("No collaboration board exists for this conversation")?;
+                let item = board["items"]
+                    .as_array()
+                    .and_then(|arr| {
+                        arr.iter()
+                            .find(|it| it["id"].as_str() == Some(item_id.as_str()))
+                    })
+                    .ok_or("Unknown board item")?;
+                let path = item["path"]
+                    .as_str()
+                    .ok_or("Board item has no backing file")?
+                    .to_owned();
+                let rev = item["updatedAt"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| item["createdAt"].as_str().filter(|s| !s.is_empty()))
+                    .map(str::to_owned);
+                (path, rev)
+            };
+            if let Some(expected) = expected_updated_at
+                && current_rev.as_deref() != Some(expected)
+            {
+                return Err(
+                    "Shared note changed while you were editing; refresh to view the latest version"
+                        .into(),
+                );
+            }
+            let filename = shared_entry_name(&rel)?;
+            let shared_dir = open_board_shared_dir(&host.home, &board_id)?;
+            // Refuse inline text overwrite on symlinks, non-regular files, or binary attachments.
+            let (_, _, is_binary, _) = read_bounded_preview_from_shared(&shared_dir, &filename, 8192)?;
+            if is_binary {
+                return Err("Binary board items cannot be edited inline".into());
+            }
+            let new_bytes = new_content.as_bytes();
+            let digest = content_digest_hex(new_bytes);
+            write_board_entry_atomic(&shared_dir, &filename, new_bytes)?;
+            let abs_path = board_shared_dir(&host.home, &board_id).join(&filename);
+            let updated_at = now();
+            let size_bytes = new_bytes.len() as u64;
+            let summary = explicit_summary.unwrap_or_else(|| summarize_board_text(new_content));
+            let prev_board = host.state.boards.get(&board_id).cloned();
+            let (updated_item, updated_board) = {
+                let board = host
+                    .state
+                    .boards
+                    .get_mut(&board_id)
+                    .ok_or("No collaboration board exists for this conversation")?;
+                let arr = board["items"].as_array_mut().ok_or("Unknown board item")?;
+                let slot = arr
+                    .iter_mut()
+                    .find(|it| it["id"].as_str() == Some(item_id.as_str()))
+                    .ok_or("Unknown board item")?;
+                if let Some(title) = new_title {
+                    slot["title"] = json!(title);
+                }
+                slot["summary"] = json!(summary);
+                slot["sizeBytes"] = json!(size_bytes);
+                slot["contentDigest"] = json!(digest);
+                slot["updatedAt"] = updated_at.clone();
+                let item_clone = slot.clone();
+                board["updatedAt"] = updated_at;
+                (item_clone, board.clone())
+            };
+            if let Err(err) = host.persist() {
+                if let Some(prev) = prev_board {
+                    host.state.boards.insert(board_id.clone(), prev);
+                }
+                return Err(err.to_string());
+            }
+            host.publish(
+                "board_update",
+                json!({"kind": "upsert", "board": updated_board}),
+            );
+            Ok(reply(json!({
+                "boardId": board_id,
+                "item": updated_item,
+                "absolutePath": abs_path.display().to_string(),
+                "board": updated_board,
+            })))
+        })(),
+
+        "agent.board.delete.request" => (|| {
+            let clear_all = request["clearAll"] == true;
+            let item_id = request["itemId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            if !clear_all && item_id.is_none() {
+                return Err("Missing itemId or clearAll".into());
+            }
+            if clear_all && item_id.is_some() {
+                return Err("Specify either itemId or clearAll, not both".into());
+            }
+            if let Some(ref iid) = item_id
+                && !is_safe_id(iid)
+            {
+                return Err("Invalid itemId".into());
+            }
+
+            let mut host = shared.borrow_mut();
+            let board_id = resolve_board_id_scoped(&host.state, request, true)?;
+            if !host.state.boards.contains_key(&board_id) {
+                if clear_all {
+                    return Ok(reply(json!({
+                        "boardId": board_id,
+                        "deletedIds": [],
+                        "deletedCount": 0,
+                        "board": Value::Null,
+                    })));
+                }
+                return Err("No collaboration board exists for this conversation".into());
+            }
+
+            // Validate the board directory boundary BEFORE mutating metadata or unlinking anything.
+            let shared_dir_lookup = open_board_shared_dir_opt(&host.home, &board_id)?;
+            let prev_board = host.state.boards.get(&board_id).cloned();
+            let updated_at = now();
+            let (removed_items, updated_board) = {
+                let board = host
+                    .state
+                    .boards
+                    .get_mut(&board_id)
+                    .ok_or("No collaboration board exists for this conversation")?;
+                if !board["items"].is_array() {
+                    board["items"] = json!([]);
+                }
+                let arr = board["items"].as_array_mut().unwrap();
+                let removed: Vec<Value> = if clear_all {
+                    std::mem::take(arr)
+                } else {
+                    let target_id = item_id.as_deref().unwrap();
+                    let pos = arr
+                        .iter()
+                        .position(|it| it["id"].as_str() == Some(target_id))
+                        .ok_or("Unknown board item")?;
+                    vec![arr.remove(pos)]
+                };
+                board["updatedAt"] = updated_at;
+                (removed, board.clone())
+            };
+            // Persist metadata removal FIRST so a persist failure never loses backing note files.
+            if let Err(err) = host.persist() {
+                if let Some(prev) = prev_board {
+                    host.state.boards.insert(board_id.clone(), prev);
+                }
+                return Err(err.to_string());
+            }
+            let mut deleted_ids = Vec::with_capacity(removed_items.len());
+            let mut cleanup_errors: Vec<String> = Vec::new();
+            for old in &removed_items {
+                if let Some(oid) = old["id"].as_str() {
+                    deleted_ids.push(oid.to_owned());
+                }
+                if let SharedDirLookup::Open(ref shared_dir) = shared_dir_lookup
+                    && let Some(old_rel) = old["path"].as_str()
+                    && let Err(err) = remove_board_item_entry(shared_dir, old_rel)
+                {
+                    cleanup_errors.push(err);
+                }
+            }
+            host.publish(
+                "board_update",
+                json!({"kind": "upsert", "board": updated_board}),
+            );
+            let mut payload = json!({
+                "boardId": board_id,
+                "deletedIds": deleted_ids,
+                "deletedCount": removed_items.len(),
+                "board": updated_board,
+            });
+            if !cleanup_errors.is_empty() {
+                payload["cleanupErrors"] = json!(cleanup_errors);
+            }
+            Ok(reply(payload))
         })(),
 
         _ => return None,

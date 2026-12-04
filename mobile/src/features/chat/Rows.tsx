@@ -31,6 +31,7 @@ import {
   workChanges,
 } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
+import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning } from '@aries/core/model'
 import { chatTime, retryWords, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
@@ -43,6 +44,7 @@ import { WorkingMark } from '@/components/WorkingMark'
 import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
+import { useApp } from '@/lib/app'
 import { isZh, t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { parseDeliveryHeadline } from '@/features/orchestration/helpers'
@@ -597,6 +599,19 @@ function FilesCard({
   )
 }
 
+function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
+  const providers = useApp((s) => s.providers)
+  return (
+    <Text className="py-1.5 text-center text-xs text-muted-foreground">
+      {tf(
+        'Handed off: {} → {}',
+        formatModelDisplay(item.fromProvider, item.fromModel, providers),
+        formatModelDisplay(item.toProvider, item.toModel, providers),
+      )}
+    </Text>
+  )
+}
+
 export function RowView({
   row,
   items,
@@ -770,11 +785,7 @@ export function RowView({
             </View>
           )
         case 'handoff':
-          return (
-            <Text className="py-1.5 text-center text-xs text-muted-foreground">
-              {tf('Handed off: {} → {}', item.fromModel || item.fromProvider, item.toModel || item.toProvider)}
-            </Text>
-          )
+          return <HandoffRow item={item} />
       }
     }
   }

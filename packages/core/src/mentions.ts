@@ -1,0 +1,389 @@
+// Zero-modal `@provider` / `@provider:model` mention helpers shared by Desktop
+// and Mobile composers:
+// - Typing `@` lists all ready providers; each provider carries its ordered
+//   models (default model first) for the cascading right-side model sub-list.
+// - Pressing Enter directly on a provider picks its first/default model;
+//   pressing ArrowRight enters the model sub-list to pick a specific model.
+// - Leading `@Codex ...` / `@Codex:gpt-5.4 @Gemini:gemini-2.5-flash ...`
+//   dispatches directly with zero modal; mid-sentence mentions & plain spoken
+//   instructions go to the main AI so it delegates autonomously.
+
+import { type Model, type Provider, providerAvailable, providerHasFamilySiblings } from './model'
+
+/** Mention chip path prefix for a provider/model mention (`model:codex` or `model:codex:gpt-5.4`). */
+export const MODEL_MENTION_PREFIX = 'model:'
+
+export interface MentionableProvider {
+  provider: Provider
+  /** Models ordered with the default (and query-matching) model first. */
+  models: Model[]
+  /** True when the user's query specifically matched one of `models` rather than just the provider name. */
+  matchedByModel: boolean
+}
+
+export interface DirectModelTarget {
+  provider: string
+  model?: string
+}
+
+export interface DirectModelDispatch {
+  /** Deduplicated ordered list of ready targets (preserving specific model choices). */
+  targets: DirectModelTarget[]
+  /** Remaining instruction after stripping leading `@model` mentions (may be empty). */
+  prompt: string
+}
+
+export interface ModelDisplayParts {
+  providerId: string
+  /** Primary display text (e.g. `"Gemini 3.1 Pro"` or `"Codex"`). */
+  primary: string
+  /** Optional non-redundant secondary model text (e.g. `"GPT-5.4"` when primary is `"Codex"`). */
+  secondary?: string
+  /** Combined single-line human label (`"Gemini 3.1 Pro"` or `"Codex · GPT-5.4"`). */
+  full: string
+}
+
+export type MentionTextPart = { text: string } | { mention: DirectModelTarget; raw: string }
+
+/**
+ * Formats a provider + optional model id into crisp, non-redundant human display
+ * parts (avoiding `"Gemini · Gemini 3.1 Pro"` or raw `"claude-sonnet-4-6"` ids,
+ * while always preserving distinguishing account aliases when multiple accounts
+ * share the same CLI family).
+ */
+export function modelDisplayParts(
+  providerId: string,
+  modelId: string | undefined,
+  providers: readonly Provider[],
+): ModelDisplayParts {
+  const p = providers.find((x) => x.id === providerId)
+  const pLabel = p?.label || providerId
+  if (!modelId) return { providerId, primary: pLabel, full: pLabel }
+  const m = p?.models.find((x) => x.id === modelId)
+  const mLabel = m?.label || modelId
+  const pLower = pLabel.toLowerCase()
+  const mLower = mLabel.toLowerCase()
+  const hasSiblings = providerHasFamilySiblings(providerId, providers)
+  const firstWord = pLower.split(/\s+/)[0] ?? ''
+  if (mLower.startsWith(pLower) || (!hasSiblings && firstWord.length >= 3 && mLower.startsWith(firstWord))) {
+    return { providerId, primary: mLabel, full: mLabel }
+  }
+  return { providerId, primary: pLabel, secondary: mLabel, full: `${pLabel} · ${mLabel}` }
+}
+
+/** Single-line non-redundant display label for a provider + optional model id. */
+export function formatModelDisplay(
+  providerId: string,
+  modelId: string | undefined,
+  providers: readonly Provider[],
+): string {
+  return modelDisplayParts(providerId, modelId, providers).full
+}
+
+/**
+ * Compact model label shown alongside an already-displayed provider name
+ * (e.g. `"Gemini"` + `"3.1 Pro"` instead of `"Gemini"` + `"Gemini 3.1 Pro"`).
+ */
+export function modelShortLabel(provider: Pick<Provider, 'label'>, model: Pick<Model, 'id' | 'label'>): string {
+  const mLabel = model.label || model.id
+  const pLabel = provider.label.trim()
+  if (!pLabel) return mLabel
+  const mLower = mLabel.toLowerCase()
+  const pLower = pLabel.toLowerCase()
+  if (mLower.startsWith(`${pLower} `)) {
+    const rest = mLabel.slice(pLabel.length).trim()
+    if (rest) return rest
+  }
+  const firstWord = pLabel.split(/\s+/)[0] ?? ''
+  if (firstWord.length >= 3 && mLower.startsWith(`${firstWord.toLowerCase()} `)) {
+    const rest = mLabel.slice(firstWord.length).trim()
+    if (rest) return rest
+  }
+  return mLabel
+}
+
+/** Encodes a provider (+ optional specific model) as a mention chip path (`model:codex:gpt-5.4`). */
+export function modelMentionPath(providerId: string, modelId?: string): string {
+  return modelId ? `${MODEL_MENTION_PREFIX}${providerId}:${modelId}` : `${MODEL_MENTION_PREFIX}${providerId}`
+}
+
+/** Decodes `model:<providerId>` or `model:<providerId>:<modelId>` (modelId may contain colons). */
+export function parseModelMentionPath(path: string): DirectModelTarget | null {
+  if (!path.startsWith(MODEL_MENTION_PREFIX)) return null
+  const rest = path.slice(MODEL_MENTION_PREFIX.length)
+  if (!rest) return null
+  const colon = rest.indexOf(':')
+  if (colon < 0) return { provider: rest }
+  const provider = rest.slice(0, colon)
+  const model = rest.slice(colon + 1)
+  if (!provider) return null
+  return model ? { provider, model } : { provider }
+}
+
+/** Orders a provider's models with its default model first. */
+export function orderedModelsOf(provider: Provider): Model[] {
+  const list = provider.models ?? []
+  const defIdx = list.findIndex((m) => m.isDefault)
+  if (defIdx <= 0) return [...list]
+  return [list[defIdx], ...list.slice(0, defIdx), ...list.slice(defIdx + 1)]
+}
+
+/**
+ * Lists all ready providers for the `@` popup (only when >= 2 ready providers
+ * exist). Signed-in other providers appear first, then other ready providers,
+ * then the current conversation's provider.
+ */
+export function filterMentionableProviders(
+  providers: readonly Provider[],
+  currentProviderId: string | undefined,
+  query: string,
+): MentionableProvider[] {
+  const ready = providers.filter(providerAvailable)
+  if (ready.length < 2) return []
+
+  const q = query.trim().toLowerCase()
+  const ordered = [
+    ...ready.filter((p) => p.id !== currentProviderId && p.signedIn),
+    ...ready.filter((p) => p.id !== currentProviderId && !p.signedIn),
+    ...ready.filter((p) => p.id === currentProviderId),
+  ]
+
+  const out: MentionableProvider[] = []
+  for (const p of ordered) {
+    const models = orderedModelsOf(p)
+    if (!q) {
+      out.push({ provider: p, models, matchedByModel: false })
+      continue
+    }
+    const providerMatches =
+      q === '模型' ||
+      p.id.toLowerCase().includes(q) ||
+      p.label.toLowerCase().includes(q) ||
+      (p.family ?? '').toLowerCase().includes(q)
+    const matchingModels = models.filter((m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q))
+    if (providerMatches) {
+      // Keep full model list available, prioritizing any models that also matched the query.
+      const prioritized =
+        matchingModels.length > 0 && matchingModels.length < models.length
+          ? [...matchingModels, ...models.filter((m) => !matchingModels.includes(m))]
+          : models
+      out.push({ provider: p, models: prioritized, matchedByModel: false })
+    } else if (matchingModels.length > 0) {
+      out.push({ provider: p, models: matchingModels, matchedByModel: true })
+    }
+  }
+
+  return out
+}
+
+function isBoundary(ch: string | undefined): boolean {
+  return ch === undefined || !/[A-Za-z0-9._/-]/.test(ch)
+}
+
+interface AliasEntry {
+  token: string
+  providerId: string
+  /** 0 = explicit `@model:<id>`, 1 = exact provider id, 2 = display label alias. */
+  priority: number
+}
+
+function buildProviderAliases(providers: readonly Provider[], onlyReady = true): AliasEntry[] {
+  const source = onlyReady ? providers.filter(providerAvailable) : providers
+  const list: AliasEntry[] = []
+  for (const p of source) {
+    list.push({ token: `${MODEL_MENTION_PREFIX}${p.id}`, providerId: p.id, priority: 0 })
+    list.push({ token: p.id, providerId: p.id, priority: 1 })
+    if (p.label && p.label.toLowerCase() !== p.id.toLowerCase()) {
+      list.push({ token: p.label, providerId: p.id, priority: 2 })
+    }
+  }
+  // Match longest aliases first, breaking ties in favor of explicit `@model:<id>` then exact provider id over labels.
+  list.sort((a, b) => b.token.length - a.token.length || a.priority - b.priority)
+  return list
+}
+
+function matchExplicitModel(rest: string, provider: Provider): { modelId: string; consumed: number } | null {
+  // Expect `:<modelId>` right after the provider token (with no leading space).
+  if (!rest.startsWith(':')) return null
+  const afterColon = rest.slice(1)
+  if (!afterColon || /\s/.test(afterColon[0])) return null
+
+  // Try matching known model ids/labels longest-first first (handles labels with spaces or colons).
+  const candidates: { token: string; modelId: string }[] = []
+  for (const m of provider.models ?? []) {
+    candidates.push({ token: m.id, modelId: m.id })
+    if (m.label && m.label.toLowerCase() !== m.id.toLowerCase()) {
+      candidates.push({ token: m.label, modelId: m.id })
+    }
+  }
+  candidates.sort((a, b) => b.token.length - a.token.length)
+  const lower = afterColon.toLowerCase()
+  for (const c of candidates) {
+    if (lower.startsWith(c.token.toLowerCase()) && isBoundary(afterColon[c.token.length])) {
+      return { modelId: c.modelId, consumed: 1 + c.token.length }
+    }
+  }
+  // Fallback: accept an arbitrary non-whitespace model identifier (e.g. custom model id typed directly).
+  const m = afterColon.match(/^([A-Za-z0-9_-](?:[A-Za-z0-9._/-]*[A-Za-z0-9_-])?)(?=[^A-Za-z0-9._/-]|$)/)
+  if (m && m[1]) {
+    return { modelId: m[1], consumed: 1 + m[1].length }
+  }
+  return null
+}
+
+/**
+ * Splits arbitrary message text into plain spans and recognized inline
+ * `@Provider` / `@Provider:model` / `@model:provider[:model]` mentions so sent
+ * timeline bubbles can render them as subtle chips matching the composer.
+ * Ignores email addresses (`foo@codex.com`) and file paths (`@codex/file.ts`).
+ */
+export function splitModelMentions(text: string, providers: readonly Provider[]): MentionTextPart[] {
+  if (!text || !providers.length || !text.includes('@')) return text ? [{ text }] : []
+  const byId = new Map(providers.map((p) => [p.id, p]))
+  const aliases = buildProviderAliases(providers, false)
+  const out: MentionTextPart[] = []
+  let plainStart = 0
+  let pos = 0
+
+  while (pos < text.length) {
+    const at = text.indexOf('@', pos)
+    if (at < 0) break
+    const prev = at > 0 ? text[at - 1] : undefined
+    // Skip email addresses and embedded path segments (`foo@codex.com`, `a/b@codex`).
+    if (prev !== undefined && /[A-Za-z0-9._%+-/]/.test(prev)) {
+      pos = at + 1
+      continue
+    }
+    const afterAt = text.slice(at + 1)
+    const afterAtLower = afterAt.toLowerCase()
+    let matched: AliasEntry | null = null
+    for (const entry of aliases) {
+      const tok = entry.token.toLowerCase()
+      if (afterAtLower.startsWith(tok) && isBoundary(afterAt[entry.token.length])) {
+        matched = entry
+        break
+      }
+    }
+    if (!matched) {
+      pos = at + 1
+      continue
+    }
+    let end = at + 1 + matched.token.length
+    let modelId: string | undefined
+    const providerObj = byId.get(matched.providerId)
+    if (providerObj) {
+      const explicit = matchExplicitModel(text.slice(end), providerObj)
+      if (explicit) {
+        modelId = explicit.modelId
+        end += explicit.consumed
+      }
+    }
+    // Reject if followed by a non-boundary character (e.g. `@codex/config.ts` or `@gemini.com`).
+    if (!isBoundary(text[end])) {
+      pos = at + 1
+      continue
+    }
+    if (at > plainStart) out.push({ text: text.slice(plainStart, at) })
+    const mention: DirectModelTarget = modelId
+      ? { provider: matched.providerId, model: modelId }
+      : { provider: matched.providerId }
+    out.push({ mention, raw: text.slice(at, end) })
+    plainStart = end
+    pos = end
+  }
+
+  if (plainStart < text.length) out.push({ text: text.slice(plainStart) })
+  return out
+}
+
+/**
+ * Parses leading `@provider` or `@provider:model` mentions (chip form
+ * `@model:codex:gpt-5.4` or plain typed `@codex`, `@Codex:gpt-5.4`, `@Gemini`)
+ * at the start of a message.
+ *
+ * Returns `null` for plain text, file mentions (`@src/auth.ts`), or mid-sentence
+ * mentions (`你先重构，顺便让 @Codex 审查`) so those flow naturally to the main AI.
+ */
+export function parseLeadingModelMentions(raw: string, providers: readonly Provider[]): DirectModelDispatch | null {
+  const ready = providers.filter(providerAvailable)
+  if (ready.length < 2) return null
+
+  const byId = new Map(ready.map((p) => [p.id, p]))
+  const aliases = buildProviderAliases(ready)
+  let pos = 0
+  const len = raw.length
+  const targets: DirectModelTarget[] = []
+
+  const skipSpaces = () => {
+    while (pos < len && /\s/.test(raw[pos])) pos++
+  }
+
+  skipSpaces()
+  while (pos < len && raw[pos] === '@') {
+    const afterAt = raw.slice(pos + 1)
+    const afterAtLower = afterAt.toLowerCase()
+    let matched: AliasEntry | null = null
+    for (const entry of aliases) {
+      const tok = entry.token.toLowerCase()
+      if (afterAtLower.startsWith(tok) && isBoundary(afterAt[entry.token.length])) {
+        matched = entry
+        break
+      }
+    }
+    if (!matched) break
+    pos += 1 + matched.token.length
+
+    let modelId: string | undefined
+    const providerObj = byId.get(matched.providerId)
+    if (providerObj) {
+      const explicit = matchExplicitModel(raw.slice(pos), providerObj)
+      if (explicit) {
+        modelId = explicit.modelId
+        pos += explicit.consumed
+      }
+    }
+
+    const dupKey = `${matched.providerId}:${modelId ?? ''}`
+    if (!targets.some((t) => `${t.provider}:${t.model ?? ''}` === dupKey)) {
+      targets.push(modelId ? { provider: matched.providerId, model: modelId } : { provider: matched.providerId })
+    }
+
+    // Consume separators between chained mentions (`@Codex @Gemini ...` or `@Codex、@Gemini ...`).
+    const save = pos
+    while (pos < len && /[\s,，、+]/.test(raw[pos])) pos++
+    if (pos < len && raw[pos] === '@') {
+      continue
+    }
+    // Single trailing punctuation after the last mention (`@Codex: ...` or `@Codex，...`).
+    pos = save
+    if (pos < len && /[:：,，]/.test(raw[pos])) pos++
+    skipSpaces()
+    break
+  }
+
+  if (targets.length === 0) return null
+  return {
+    targets,
+    prompt: raw.slice(pos).trim(),
+  }
+}
+
+const WRITE_INTENT_RE =
+  /(实现|修改|改动|改一下|改下|改掉|重写|重构|新增|添加|创建|编写|写一个|写一份|写个|生成|修复|修一下|修下|补上|补充|删除|移除|落地|产出|\b(?:implement|refactor|rewrite|edit|modify|fix|write|create|add|generate|update|remove|delete|patch|build)\b)/i
+
+const READ_INTENT_RE =
+  /(审查|审阅|检查|核查|挑刺|看看|看下|看一下|分析|对比|比较|解释|说明|评估|建议|思路|看法|意见|为什么|怎么|是否|有没有|\b(?:review|audit|check|verify|inspect|explain|analyze|analyse|compare|why|how|what|opinion|question)\b|[?？])/i
+
+/**
+ * Infers safe, zero-config isolation for a direct `@model` mention:
+ * - Explicit write/edit/implement verbs -> `'isolated'` (git worktree or isolated output folder).
+ * - Pure review/analysis/Q&A prompts -> `'readonly'` (instant startup, reads uncommitted changes).
+ * - Fallback -> `'isolated'` (can both read and safely isolate any edits).
+ */
+export function inferMentionIsolation(prompt: string): 'readonly' | 'isolated' {
+  const clean = prompt.trim()
+  if (!clean) return 'readonly'
+  if (WRITE_INTENT_RE.test(clean)) return 'isolated'
+  if (READ_INTENT_RE.test(clean)) return 'readonly'
+  return 'isolated'
+}

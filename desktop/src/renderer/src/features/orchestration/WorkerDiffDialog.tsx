@@ -1,11 +1,25 @@
 // Visual diff preview + selective per-file apply dialog for isolated git worktree
 // workers, plus the Shared Collaboration Board item preview dialog.
 
-import { AlertTriangle, Check, Copy, FileDiff, FileText, GitBranch, Layers, Loader2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  FileDiff,
+  FileText,
+  GitBranch,
+  Layers,
+  Loader2,
+  MessageSquareReply,
+  Pencil,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
+import { formatModelDisplay } from '@aries/core/mentions'
 import { cn } from '@/lib/utils'
 import { client, notify, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
@@ -19,6 +33,10 @@ import {
   type BoardPreviewState,
   closeBoardItemPreview,
   closeWorkerDiffDialog,
+  deleteBoardItem,
+  openAskFromBoardItem,
+  quoteBoardItemToParent,
+  updateBoardItem,
   useOrchestration,
   type WorkerDiffDialogState,
 } from './store'
@@ -130,10 +148,11 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
   return (
     <Dialog open onOpenChange={(open) => !open && closeWorkerDiffDialog()}>
       <DialogContent
+        showCloseButton={false}
         className="flex h-[min(88vh,860px)] w-[min(94vw,1260px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
         data-testid="worker-diff-dialog"
       >
-        <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3.5 pr-12">
+        <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3">
           <FileDiff className="size-4 shrink-0 text-primary" />
           <Mark provider={worker.provider} size={16} />
           <DialogTitle className="max-w-[440px] truncate text-[15px] font-semibold">
@@ -162,6 +181,7 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
               onChange={(diffLayout) => updateSettings({ diffLayout })}
             />
           )}
+          <DialogCloseButton className="-mr-1.5" />
         </DialogHeader>
 
         {loading ? (
@@ -284,25 +304,61 @@ export function WorkerDiffDialog() {
   return <WorkerDiffDialogBody key={state.worker.id} state={state} />
 }
 
+function boardKindLabel(kind: string): string {
+  switch (kind) {
+    case 'verdict':
+      return t('Verdict')
+    case 'file':
+      return t('File')
+    case 'diff':
+      return t('Diff')
+    default:
+      return t('Memo')
+  }
+}
+
 function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
   useZh()
-  const { boardId, item } = state
+  const { boardId } = state
+  const liveItem = useApp((s) => s.boards[boardId]?.items.find((it) => it.id === state.item.id)) ?? state.item
+  const hasParentAgent = useApp((s) => !!s.agents[boardId])
   const [loading, setLoading] = useState(true)
   const [content, setContent] = useState('')
   const [absolutePath, setAbsolutePath] = useState('')
   const [truncated, setTruncated] = useState(false)
   const [isBinary, setIsBinary] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draftTitle, setDraftTitle] = useState(liveItem.title)
+  const [draftContent, setDraftContent] = useState('')
+  const [loadedRev, setLoadedRev] = useState<string>('')
+  const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const liveRev = liveItem.updatedAt || liveItem.createdAt || ''
+  const prevItemKeyRef = useRef(`${boardId}:${state.item.id}`)
 
   useEffect(() => {
+    const itemKey = `${boardId}:${state.item.id}`
+    const switchedItem = prevItemKeyRef.current !== itemKey
+    prevItemKeyRef.current = itemKey
+    // While editing the same item, keep the user's draft intact; stale-save conflict check runs on Save.
+    if (!switchedItem && editing) return
     let alive = true
-    setLoading(true)
+    if (switchedItem) {
+      setLoading(true)
+      setEditing(false)
+    }
     setError(null)
     client
-      .request('agent.board.read.request', { boardId, itemId: item.id }, 30_000)
+      .request('agent.board.read.request', { boardId, itemId: state.item.id }, 30_000)
       .then((payload) => {
         if (!alive) return
-        setContent(typeof payload.content === 'string' ? payload.content : '')
+        const body = typeof payload.content === 'string' ? payload.content : ''
+        const itemPayload = payload.item as { updatedAt?: string; createdAt?: string } | undefined
+        const rev = itemPayload?.updatedAt || itemPayload?.createdAt || liveRev
+        setContent(body)
+        setDraftContent(body)
+        setLoadedRev(rev)
         setAbsolutePath(typeof payload.absolutePath === 'string' ? payload.absolutePath : '')
         setTruncated(payload.truncated === true)
         setIsBinary(payload.isBinary === true)
@@ -317,7 +373,7 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
     return () => {
       alive = false
     }
-  }, [boardId, item.id])
+  }, [boardId, state.item.id, liveRev, liveItem.sizeBytes, editing])
 
   const copyPath = () => {
     if (!absolutePath) return
@@ -331,31 +387,64 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
     notify(t('Copied'))
   }
 
-  const isMarkdown = item.kind === 'note' || item.kind === 'verdict' || item.path.endsWith('.md')
+  const startEdit = () => {
+    setDraftTitle(liveItem.title)
+    setDraftContent(content)
+    setEditing(true)
+  }
+
+  const saveEdit = async () => {
+    if (saving) return
+    setSaving(true)
+    const updated = await updateBoardItem(boardId, liveItem.id, {
+      title: draftTitle.trim() || liveItem.title,
+      content: draftContent,
+      expectedUpdatedAt: loadedRev || undefined,
+    })
+    setSaving(false)
+    if (updated) {
+      setContent(draftContent)
+      setLoadedRev(updated.updatedAt || updated.createdAt || '')
+      setEditing(false)
+    }
+  }
+
+  const removeItem = async () => {
+    if (deleting) return
+    setDeleting(true)
+    await deleteBoardItem(boardId, liveItem.id)
+    setDeleting(false)
+  }
+
+  const providers = useApp((s) => s.providers)
+  const isMarkdown = liveItem.kind === 'note' || liveItem.kind === 'verdict' || liveItem.path.endsWith('.md')
+  const canEdit = !loading && !error && !isBinary && !truncated
 
   return (
     <Dialog open onOpenChange={(open) => !open && closeBoardItemPreview()}>
       <DialogContent
+        showCloseButton={false}
         className="flex h-[min(84vh,780px)] w-[min(90vw,940px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
         data-testid="board-preview-dialog"
       >
-        <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3.5 pr-12">
+        <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3">
           <Layers className="size-4 shrink-0 text-primary" />
-          <span className="rounded bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-medium text-primary uppercase">
-            {item.kind}
+          <span className="rounded bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+            {boardKindLabel(liveItem.kind)}
           </span>
-          <DialogTitle className="min-w-0 flex-1 truncate text-[15px] font-semibold">{item.title}</DialogTitle>
-          {item.provider && (
+          <DialogTitle className="min-w-0 flex-1 truncate text-[15px] font-semibold">{liveItem.title}</DialogTitle>
+          {liveItem.provider && (
             <span className="flex shrink-0 items-center gap-1.5 rounded-md bg-muted px-2 py-0.5 text-[11.5px] text-muted-foreground">
-              <Mark provider={item.provider} size={13} />
-              <span>{item.model || item.provider}</span>
+              <Mark provider={liveItem.provider} size={13} />
+              <span>{formatModelDisplay(liveItem.provider, liveItem.model, providers)}</span>
             </span>
           )}
-          {item.sizeBytes !== undefined && (
+          {liveItem.sizeBytes !== undefined && (
             <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
-              {formatBytes(item.sizeBytes)}
+              {formatBytes(liveItem.sizeBytes)}
             </span>
           )}
+          <DialogCloseButton className="-mr-1.5" />
         </DialogHeader>
 
         {loading ? (
@@ -371,6 +460,30 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-[13.5px] text-muted-foreground">
             <FileText className="size-6 opacity-60" />
             <span>{t('Binary file cannot be previewed inline')}</span>
+          </div>
+        ) : editing ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-4" data-testid="board-edit-form">
+            <p className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-[12px] text-muted-foreground">
+              {t('Saving updates this note on disk immediately so future workers read your corrected version.')}
+            </p>
+            <input
+              aria-label={t('Title')}
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              className="h-9 rounded-lg border bg-background px-3 text-[13.5px] font-medium text-foreground outline-none focus:border-primary/60"
+            />
+            <textarea
+              autoFocus
+              value={draftContent}
+              onChange={(e) => setDraftContent(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault()
+                  void saveEdit()
+                }
+              }}
+              className="scroll-thin min-h-0 flex-1 resize-none rounded-xl border bg-background px-3.5 py-3 font-mono text-[12.5px] leading-relaxed text-foreground outline-none focus:border-primary/60"
+            />
           </div>
         ) : (
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 py-4">
@@ -393,28 +506,100 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
           </div>
         )}
 
-        <div className="flex items-center gap-2.5 border-t bg-card/80 px-5 py-3">
-          {absolutePath && (
+        <div className="flex flex-wrap items-center gap-2 border-t bg-card/80 px-5 py-3">
+          {absolutePath && !editing && (
             <button
               type="button"
               onClick={copyPath}
               title={absolutePath}
-              className="flex min-w-0 items-center gap-1.5 truncate text-[12px] text-muted-foreground hover:text-foreground"
+              className="flex max-w-60 min-w-0 items-center gap-1.5 truncate text-[12px] text-muted-foreground hover:text-foreground"
             >
               <Copy className="size-3.5 shrink-0" />
               <span className="truncate font-mono">{absolutePath}</span>
             </button>
           )}
           <span className="flex-1" />
-          {!isBinary && content && (
-            <Button size="sm" variant="secondary" className="h-8 px-3 text-[12.5px]" onClick={copyText}>
-              <Copy className="size-3.5" />
-              {t('Copy')}
-            </Button>
+          {editing ? (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-8 px-3 text-[12.5px]"
+                disabled={saving}
+                onClick={() => setEditing(false)}
+              >
+                {t('Cancel')}
+              </Button>
+              <Button
+                size="sm"
+                className="h-8 px-3.5 text-[12.5px]"
+                disabled={saving}
+                onClick={() => void saveEdit()}
+                data-testid="board-edit-save-btn"
+              >
+                {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                {t('Save changes')}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 px-2.5 text-[12.5px] text-muted-foreground hover:bg-(--danger)/10 hover:text-(--danger)"
+                disabled={deleting}
+                onClick={() => void removeItem()}
+                data-testid="board-preview-delete-btn"
+              >
+                {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                {t('Remove')}
+              </Button>
+              {!isBinary && content && hasParentAgent && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 px-3 text-[12.5px]"
+                  onClick={() => quoteBoardItemToParent(boardId, liveItem, content)}
+                >
+                  <MessageSquareReply className="size-3.5" />
+                  {t('Quote to main')}
+                </Button>
+              )}
+              {!isBinary && hasParentAgent && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 px-3 text-[12.5px]"
+                  onClick={() => openAskFromBoardItem(boardId, liveItem)}
+                  data-testid="board-preview-ask-btn"
+                >
+                  <Sparkles className="size-3.5 text-primary" />
+                  {t('Verify with another model')}
+                </Button>
+              )}
+              {canEdit && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 px-3 text-[12.5px]"
+                  onClick={startEdit}
+                  data-testid="board-preview-edit-btn"
+                >
+                  <Pencil className="size-3.5" />
+                  {t('Edit')}
+                </Button>
+              )}
+              {!isBinary && content && (
+                <Button size="sm" variant="secondary" className="h-8 px-3 text-[12.5px]" onClick={copyText}>
+                  <Copy className="size-3.5" />
+                  {t('Copy')}
+                </Button>
+              )}
+              <Button size="sm" variant="secondary" className="h-8 px-3 text-[12.5px]" onClick={closeBoardItemPreview}>
+                {t('Close')}
+              </Button>
+            </>
           )}
-          <Button size="sm" variant="secondary" className="h-8 px-3 text-[12.5px]" onClick={closeBoardItemPreview}>
-            {t('Close')}
-          </Button>
         </div>
       </DialogContent>
     </Dialog>

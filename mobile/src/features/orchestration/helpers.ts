@@ -3,6 +3,7 @@
 // selective diff/artifact apply paths, forward attachments, delivery headlines,
 // and compact stats formatting. Zero hardcoded vendor/model names.
 
+import type { DirectModelTarget } from '@aries/core/mentions'
 import {
   type Agent,
   type AgentOrchStats,
@@ -117,6 +118,7 @@ export interface CrossModelDraft {
   autoRoute?: boolean
   autoRouteStrategy?: 'different_provider' | 'different_family'
   defaultProviders?: string[]
+  defaultTargets?: DirectModelTarget[]
   sourceWorkerId?: string
 }
 

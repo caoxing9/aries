@@ -7,6 +7,7 @@
 import { ArrowRight } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
+import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, providerTrailOf } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
@@ -30,10 +31,8 @@ export function ProviderStack({
   const trail = providerTrailOf(agent)
   if (!trail.length) return null
 
-  const labelOf = (entry: { provider: string; model?: string }) => {
-    const p = providers.find((x) => x.id === entry.provider)?.label ?? entry.provider
-    return entry.model ? `${p} · ${entry.model}` : p
-  }
+  const labelOf = (entry: { provider: string; model?: string }) =>
+    formatModelDisplay(entry.provider, entry.model, providers)
 
   if (trail.length === 1) {
     return (
@@ -88,7 +87,7 @@ export function ProviderStack({
                   zIndex: idx + 1,
                 }}
               >
-                <Mark provider={entry.provider} size={glyphSize} />
+                <Mark provider={entry.provider} size={glyphSize} badge={false} />
               </span>
             )
           })}

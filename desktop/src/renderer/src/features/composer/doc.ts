@@ -22,10 +22,15 @@ import {
   type Transaction,
 } from '@codemirror/state'
 
+import { MODEL_MENTION_PREFIX, modelMentionPath, parseModelMentionPath } from '@aries/core/mentions'
+
 /** What an attachment chip reads as in the document's text. */
 export const OBJECT = '￼'
 /** A mention's path that names another conversation: this, then its agent's id. */
 export const CONVERSATION = 'conversation:'
+/** A mention's path that addresses another ready model/provider: `model:codex` or `model:codex:gpt-5.4`. */
+export const MODEL = MODEL_MENTION_PREFIX
+export { modelMentionPath, parseModelMentionPath }
 
 export type ChipData =
   | { kind: 'attachment'; id: string; type: 'image' | 'file'; name: string; mime: string }
@@ -129,8 +134,15 @@ export const isEmpty = (o: Outgoing): boolean => !o.text.trim() && o.attachments
 /** A chip's name as the message has it in brackets. */
 export const bracketName = (name: string): string => name.replace(/[[\]\n]/g, ' ').trim()
 
-/** The message `state` makes (`nameOf` names another conversation). */
-export function outgoing(state: EditorState, nameOf: (agentId: string) => string = () => ''): Outgoing {
+/** The message `state` makes (`nameOf` names another conversation; `modelNameOf` formats an `@model:` chip path). */
+export function outgoing(
+  state: EditorState,
+  nameOf: (agentId: string) => string = () => '',
+  modelNameOf: (path: string) => string = (path) => {
+    const parsed = parseModelMentionPath(path)
+    return parsed ? (parsed.model ? `${parsed.provider}:${parsed.model}` : parsed.provider) : path
+  },
+): Outgoing {
   const doc = state.doc.toString()
   const out: Outgoing = { text: '', attachments: [], message: '', conversations: [] }
   let at = 0
@@ -152,6 +164,8 @@ export function outgoing(state: EditorState, nameOf: (agentId: string) => string
         const id = c.data.path.slice(CONVERSATION.length)
         out.message += `《${nameOf(id)}》`
         if (!out.conversations.includes(id)) out.conversations.push(id)
+      } else if (c.data.path.startsWith(MODEL)) {
+        out.message += `@${modelNameOf(c.data.path)}`
       } else {
         out.message += mention
       }
@@ -209,9 +223,9 @@ export function segments(text: string): Segment[] {
 // ---------------------------------------------------------------------------
 // Edits
 
-/** The chips a draft's text has by its words alone: the other conversations it mentions (`@conversation:<id>`). */
-function conversationChips(doc: string): StateEffect<{ from: number; to: number; data: ChipData }[]>[] {
-  const chips = [...doc.matchAll(/@(conversation:[\w-]+)/g)].map((m) => ({
+/** The chips a draft's text has by its words alone (`@conversation:<id>` and `@model:<provider[:model]>`). */
+function inlineMentionChips(doc: string): StateEffect<{ from: number; to: number; data: ChipData }[]>[] {
+  const chips = [...doc.matchAll(/@((?:conversation:[\w-]+)|(?:model:[^\s￼]+))/g)].map((m) => ({
     from: m.index,
     to: m.index + m[0].length,
     data: { kind: 'mention' as const, path: m[1], dir: false },
@@ -226,7 +240,7 @@ export function createState(key: string, text: string, extensions: Extension): E
     selection: EditorSelection.cursor(text.length),
     extensions: [composerKey.of(key), chipField, extensions],
   })
-  const effects = conversationChips(text)
+  const effects = inlineMentionChips(text)
   return effects.length ? state.update({ effects }).state : state
 }
 
@@ -257,6 +271,17 @@ export function insertMentionSpec(from: number, to: number, path: string, dir: b
     changes: { from, to, insert: `${text} ` },
     effects: addChips.of([{ from, to: from + text.length, data: { kind: 'mention' as const, path, dir } }]),
     selection: EditorSelection.cursor(from + text.length + 1),
+    scrollIntoView: true,
+  }
+}
+
+/** Replaces an existing mention chip in place (keeping surrounding text/spacing untouched). */
+export function replaceMentionSpec(from: number, to: number, path: string, dir = false) {
+  const text = `@${path}`
+  return {
+    changes: { from, to, insert: text },
+    effects: addChips.of([{ from, to: from + text.length, data: { kind: 'mention' as const, path, dir } }]),
+    selection: EditorSelection.cursor(from + text.length),
     scrollIntoView: true,
   }
 }
@@ -381,7 +406,7 @@ export function draftChangeSpec(state: EditorState, next: string) {
   const doc = state.doc.toString()
   return {
     changes: { from, to, insert },
-    effects: conversationChips(doc.slice(0, from) + insert + doc.slice(to)),
+    effects: inlineMentionChips(doc.slice(0, from) + insert + doc.slice(to)),
     selection: EditorSelection.cursor(from + insert.length),
     scrollIntoView: true,
   }
