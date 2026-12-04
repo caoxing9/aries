@@ -18,6 +18,7 @@ const bridge: IslandBridge = {
   onPlace: (listener) => on<IslandPlace>('island:place', listener),
   setInteractive: (interactive) => ipcRenderer.send('island:interactive', interactive),
   ask: (ask) => ipcRenderer.send('island:ask', ask),
+  openAries: () => ipcRenderer.send('island:openAries'),
   ready: () => ipcRenderer.send('island:ready'),
   setSize: (height) => ipcRenderer.send('island:size', height),
 }

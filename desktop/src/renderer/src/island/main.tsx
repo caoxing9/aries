@@ -3,14 +3,22 @@
 // agent's mark at its left and how many wait (or how long the one at work
 // has run) at its right; nothing at all while nothing runs or waits. With
 // the pointer on it, it opens down into the conversations, each to open in
-// Aries, an approval to answer where it is. Without a notch, a pill under
-// the menu bar; or, under Aries's mark in the menu bar, the island open in
-// a popover of its own (`MenuBarPanel`).
+// Aries, an approval to answer where it is, and a button to bring Aries's
+// window back. Without a notch, a pill under the menu bar; or, under Aries's
+// mark in the menu bar, the island open in a popover of its own
+// (`MenuBarPanel`).
 
-import { Check, Hand, MessageCircleQuestion, Plus, TriangleAlert } from 'lucide-react'
+import { AppWindow, Check, Hand, MessageCircleQuestion, Plus, TriangleAlert } from 'lucide-react'
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { IslandPlace, IslandRow, IslandStage, IslandState } from '../../../shared/island'
+import {
+  type IslandPlace,
+  type IslandRow,
+  type IslandStage,
+  type IslandState,
+  NEW_CONVERSATION,
+  OPEN_ARIES,
+} from '../../../shared/island'
 import { ProviderMark } from '@/features/ProviderMark'
 import { WorkingMark } from '@/features/shell/Mark'
 import { cn } from '@/lib/utils'
@@ -36,7 +44,8 @@ const WORDS = {
   deny: ['Deny', '拒绝'],
   quiet: ['Nothing running or waiting', '没有进行中的会话'],
   quietHint: ['Agents show up here as they work', '代理开始工作时会出现在这里'],
-  newChat: ['New conversation', '新建会话'],
+  newChat: NEW_CONVERSATION,
+  openAries: OPEN_ARIES,
   weekLeft: ['Left this week', '本周剩余'],
 } as const
 const word = (key: keyof typeof WORDS, zh: boolean) => WORDS[key][zh ? 1 : 0]
@@ -177,6 +186,20 @@ function RestRight({ state }: { state: IslandState }) {
   return <span className={cn('font-mono text-[12px] font-semibold tabular-nums', tone)}>{count}</span>
 }
 
+/** At its top right, open: Aries's window in front, as it was left. There whether the window is open or not. */
+function OpenAries({ zh }: { zh: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={() => bridge.openAries()}
+      className="flex h-6 shrink-0 items-center gap-1 rounded-full bg-white/12 pr-2.5 pl-2 text-[12px] font-medium text-white hover:bg-white/20 [&_svg]:size-3.5"
+    >
+      <AppWindow />
+      {word('openAries', zh)}
+    </button>
+  )
+}
+
 /** Under Aries's mark in the menu bar: the island open, as wide as its window, which follows its height. */
 function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }) {
   const panel = useRef<HTMLDivElement>(null)
@@ -195,12 +218,13 @@ function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }
   const top = rows[0]
   return (
     <div ref={panel} className="overflow-hidden rounded-[14px] bg-black text-white">
-      <div className="flex h-10 items-center justify-between px-4">
+      <div className="flex h-10 items-center justify-between pr-3 pl-4">
         <span className="flex items-center gap-2">
           {top ? <StageIcon stage={top.stage} /> : <WorkingMark className="size-4" ground="dark" still />}
           <span className="text-[12.5px] font-semibold">Aries</span>
+          {top && <RestRight state={state!} />}
         </span>
-        {top && <RestRight state={state!} />}
+        <OpenAries zh={zh} />
       </div>
       <div className="flex max-h-[520px] flex-col overflow-y-auto px-2 pb-2.5">
         {rows.length ? rows.map((row) => <Row key={row.id} row={row} zh={zh} now={now} />) : <Quiet zh={zh} />}
@@ -307,8 +331,11 @@ function Island() {
               >
                 <StageIcon stage={top.stage} className={compact ? 'size-3.5' : undefined} />
                 {!compact && <span className="text-[12.5px] font-semibold">Aries</span>}
+                {open && <RestRight state={state!} />}
               </span>
-              {compact ? (
+              {open ? (
+                <OpenAries zh={zh} />
+              ) : compact ? (
                 <span className="flex items-center justify-center" style={{ width: WING }}>
                   <RestRight state={state!} />
                 </span>
@@ -318,10 +345,13 @@ function Island() {
             </>
           ) : open ? (
             // Opened with nothing at work: Aries's mark, still.
-            <span className="flex items-center gap-2">
-              <WorkingMark className="size-4" ground="dark" still />
-              <span className="text-[12.5px] font-semibold">Aries</span>
-            </span>
+            <>
+              <span className="flex items-center gap-2">
+                <WorkingMark className="size-4" ground="dark" still />
+                <span className="text-[12.5px] font-semibold">Aries</span>
+              </span>
+              <OpenAries zh={zh} />
+            </>
           ) : null}
         </div>
         {open && (

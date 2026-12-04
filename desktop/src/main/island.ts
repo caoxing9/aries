@@ -9,15 +9,16 @@
 //
 // Where there is no notch, Aries's mark in the menu bar (with how many wait
 // or run beside it) does the island's work instead: pressed, it drops the
-// island's page, open, under it (`menuBar`).
+// island's page, open, under it (`menuBar`); with the right button, a menu.
 //
 // What it shows is the app's page's to say (`island:push`, from its agents);
 // what is pressed on it goes back to that page (`island:ask`).
 
 import { join } from 'node:path'
-import { app, BrowserWindow, type Display, ipcMain, nativeImage, screen, Tray } from 'electron'
-import type { IslandAsk, IslandPlace, IslandState } from '../shared/island'
-import { mainWindow, showMainWindow } from './window'
+import { app, BrowserWindow, type Display, ipcMain, Menu, nativeImage, screen, Tray } from 'electron'
+import { type IslandAsk, type IslandPlace, type IslandState, NEW_CONVERSATION, OPEN_ARIES } from '../shared/island'
+import { t, tf } from './i18n'
+import { mainWindow, sendToWindow, showMainWindow } from './window'
 
 /** Room for the island at its largest, centred on the notch. */
 const WIDTH = 520
@@ -77,6 +78,8 @@ let place: IslandPlace | null = null
 /** The mark in the menu bar, and the island's page dropped under it. */
 let tray: Tray | null = null
 let popover: BrowserWindow | null = null
+/** The mark's menu, kept while it is open. */
+let trayMenu: Menu | null = null
 /** When the popover last went away by itself (the press on the mark that took the keyboard from it, not to reopen it). */
 let popoverHiddenAt = 0
 const POPOVER_WIDTH = 400
@@ -189,8 +192,19 @@ function createIsland(): void {
   })
 }
 
+/** Aries's window in front, as it was left (closed, put away or behind others), and the popover gone. */
+function openAries(): BrowserWindow {
+  popover?.hide()
+  const window = showMainWindow()
+  app.focus({ steal: true })
+  return window
+}
+
 export function setUpIsland(): void {
-  if (process.platform !== 'darwin' || process.env.ARIES_E2E) return
+  const here = process.platform === 'darwin' && !process.env.ARIES_E2E
+  // Asked by every page, also where there is no island.
+  ipcMain.handle('island:hasNotch', () => here && hasNotch())
+  if (!here) return
 
   ipcMain.on('island:ready', (event) => {
     const where = popover && event.sender === popover.webContents ? POPOVER_PLACE : place
@@ -210,13 +224,10 @@ export function setUpIsland(): void {
   ipcMain.on('island:ask', (_event, ask: IslandAsk) => {
     if (DEMO) return void console.info('island ask', ask)
     // Opening a conversation (or a new one) brings Aries forward; an answer is given where it is.
-    if (ask.kind === 'open' || ask.kind === 'new') {
-      popover?.hide()
-      showMainWindow()
-      app.focus({ steal: true })
-    }
+    if (ask.kind === 'open' || ask.kind === 'new') openAries()
     mainWindow()?.webContents.send('island:ask', ask)
   })
+  ipcMain.on('island:openAries', () => openAries())
   // From the app's page: what to show.
   if (DEMO) state = demoState()
   ipcMain.on('island:push', (_event, next: IslandState) => {
@@ -228,7 +239,6 @@ export function setUpIsland(): void {
 
   // Made once the page says it is on (Settings › Notch: on where there is a notch, unless turned off); the demo always on.
   ipcMain.on('island:enabled', (_event, on: boolean) => setEnabled(on || DEMO))
-  ipcMain.handle('island:hasNotch', () => hasNotch())
   // The mark in the menu bar (Settings › Notch: on where there is no notch, unless turned off).
   ipcMain.on('island:menuBar', (_event, on: boolean) => setMenuBar(on))
   app.whenReady().then(() => {
@@ -312,12 +322,29 @@ function togglePopover(): void {
   popover.show()
 }
 
+/** Pressed with the right button: its menu. */
+function popUpTrayMenu(): void {
+  if (!tray) return
+  popover?.hide()
+  const zh = state?.zh ? 1 : 0
+  trayMenu = Menu.buildFromTemplate([
+    { label: OPEN_ARIES[zh], click: () => openAries() },
+    { label: NEW_CONVERSATION[zh], click: () => sendToWindow(openAries(), 'menu', 'conversation.new') },
+    { type: 'separator' },
+    { label: t('Settings…'), click: () => sendToWindow(openAries(), 'menu', 'settings.open') },
+    { type: 'separator' },
+    // Not asked twice as ⌘Q is: not a key pressed by mistake.
+    { label: tf('Quit {}', app.name), click: () => app.quit() },
+  ])
+  tray.popUpContextMenu(trayMenu)
+}
+
 function setMenuBar(on: boolean): void {
   if (on && !tray) {
     tray = new Tray(trayImage())
     tray.setToolTip('Aries')
     tray.on('click', togglePopover)
-    tray.on('right-click', togglePopover)
+    tray.on('right-click', popUpTrayMenu)
     trayTitle()
     // Made now, so it is drawn by the time it is first pressed.
     popover ??= createPopover()

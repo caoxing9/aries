@@ -23,15 +23,7 @@ const MARKS: Record<string, string> = {
  * Claude's, Codex's, Antigravity's, Gemini's, Grok's mark; a chip for others.
  * `ground="dark"` for a black ground whatever the theme (the island).
  */
-export function ProviderMark({
-  family,
-  size = 16,
-  ground,
-}: {
-  family: string
-  size?: number
-  ground?: 'dark'
-}) {
+export function ProviderMark({ family, size = 16, ground }: { family: string; size?: number; ground?: 'dark' }) {
   const svg = MARKS[family]
   if (!svg)
     return (
