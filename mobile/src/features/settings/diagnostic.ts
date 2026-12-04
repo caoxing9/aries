@@ -107,6 +107,13 @@ export function methodLabel(method: string | undefined): string | undefined {
       return 'Gemini Enterprise'
     case 'agent-platform':
       return 'Agent Platform'
+    // Grok Build's, as `grok models` says it.
+    case 'grok.com':
+      return 'Grok account'
+    case 'xai-api-key':
+      return 'xAI API key'
+    case 'deployment-key':
+      return 'Deployment key'
     default:
       return method
   }

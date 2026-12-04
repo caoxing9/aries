@@ -108,6 +108,7 @@ import antigravitySvg from './icons/antigravity.svg?raw'
 import claudeSvg from './icons/claude.svg?raw'
 import codexSvg from './icons/codex.svg?raw'
 import geminiSvg from './icons/gemini.svg?raw'
+import grokSvg from '../composer/marks/grok.svg?raw'
 
 type Json = Record<string, unknown>
 
@@ -121,9 +122,10 @@ const MARKS: Record<string, string> = {
   codex: bare(codexSvg),
   antigravity: bare(antigravitySvg),
   gemini: bare(geminiSvg),
+  grok: bare(grokSvg),
 }
 
-/** An agent's mark (the model picker's): Claude's, Codex's, Antigravity's, Gemini's; a chip for others. */
+/** An agent's mark (the model picker's): Claude's, Codex's, Antigravity's, Gemini's, Grok's; a chip for others. */
 export function ProviderMark({ family, size = 16 }: { family: string; size?: number }) {
   const svg = MARKS[family]
   if (!svg) return <Cpu className="text-muted-foreground" style={{ width: size, height: size }} />
@@ -132,7 +134,7 @@ export function ProviderMark({ family, size = 16 }: { family: string; size?: num
       aria-hidden
       className={cn(
         'inline-flex shrink-0 [&>svg]:size-full',
-        family === 'codex' && 'text-foreground',
+        (family === 'codex' || family === 'grok') && 'text-foreground',
         family === 'gemini' && 'text-primary',
         family === 'claude' && 'text-[#d97757]',
       )}
@@ -382,7 +384,8 @@ function AgentRow({
         />
       </div>
       {open && (
-        <div className="-mt-1 px-4 pb-4">
+        // Below the row's own padding, not inside it: its first line clears the row's hover.
+        <div className="px-4 pt-2 pb-4">
           <Details
             provider={p}
             diagnostic={d}
@@ -449,7 +452,11 @@ function Details({
   const [removing, setRemoving] = useState(false)
   const settings = useSettings()
   const way = signInWay(p, d, config, family)
-  const canLogout = family === 'antigravity' && !!d?.login?.signedIn && !!d.login.method?.startsWith('oauth')
+  // Signed in with an account (not a key) by the CLI's own sign-in: its own sign-out.
+  const canLogout =
+    !!d?.login?.signedIn &&
+    ((family === 'antigravity' && !!d.login.method?.startsWith('oauth')) ||
+      (family === 'grok' && d.login.method === 'grok.com'))
   const hasFavorites = settings.favoriteModels.some((k) => k.startsWith(`${p.id}:`))
   const installableHere = on && p.status === 'unavailable' && installable(family)
   return (
@@ -489,7 +496,8 @@ function Details({
         {way ? (
           <SignInBlock id={p.id} way={way} />
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
+          // As tall as the sign-out button, so the line sits level with its label with or without it.
+          <div className="flex min-h-[22px] flex-wrap items-center gap-2">
             <LoginLine diagnostic={d} />
             {canLogout && (
               <button
@@ -899,8 +907,9 @@ function Tip({ label, children }: { label: string; children: ReactNode }) {
 // ---------------------------------------------------------------------------
 // Signing in
 
-type Brand = 'chatgpt' | 'google' | 'agyConnect'
-type Way = { kind: 'app'; brand: Brand } | { kind: 'command'; command: string }
+type Brand = 'chatgpt' | 'google' | 'agyConnect' | 'grok'
+/** Signing in from here (`command`: the same in a terminal, should it not finish here), or in a terminal. */
+type Way = { kind: 'app'; brand: Brand; command?: string } | { kind: 'command'; command: string }
 
 /** How `p` signs in, when it says it is not signed in; `null` when it is, or runs on an endpoint's key. */
 function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, family: string): Way | null {
@@ -908,11 +917,13 @@ function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, 
   const env = (entry?.env as Json | undefined) ?? {}
   if (env.ANTHROPIC_BASE_URL !== undefined || env.OPENAI_BASE_URL !== undefined) return null
   const mine = createdByAries(config, p.id)
-  if (family === 'grok' && providerAvailable(p)) {
-    const binary = d?.path ?? 'grok'
-    const configDir = typeof env.GROK_HOME === 'string' ? env.GROK_HOME : d?.files
-    const scope = configDir ? `GROK_HOME=${shellQuote(configDir)} ` : ''
-    return { kind: 'command', command: `${scope}${shellQuote(binary)} login` }
+  // Grok Build says itself whether it is signed in (its CLI on the host,
+  // asked by the service): its own sign-in once it says it is not, into its own folder.
+  if (family === 'grok') {
+    if (!d?.path || !d.login || d.login.signedIn) return null
+    const home = typeof env.GROK_HOME === 'string' ? env.GROK_HOME : d.files
+    const command = `${home ? `GROK_HOME=${shellQuote(home)} ` : ''}${shellQuote(d.path)} login`
+    return { kind: 'app', brand: 'grok', command }
   }
   const signedOut = d?.login ? !d.login.signedIn : mine && !providerAvailable(p)
   if (!signedOut) return null
@@ -942,7 +953,7 @@ function signInWay(p: Provider, d: Diagnostic | undefined, config: Json | null, 
 }
 
 function SignInBlock({ id, way }: { id: string; way: Way }) {
-  if (way.kind === 'app') return <AppSignIn id={id} brand={way.brand} />
+  if (way.kind === 'app') return <AppSignIn id={id} brand={way.brand} command={way.command} />
   return (
     <div className="flex flex-col gap-2">
       {isThisMac() && (
@@ -975,8 +986,11 @@ function CommandBox({ command }: { command: string }) {
   )
 }
 
-/** The CLI's own sign-in, started here: Codex's to ChatGPT, Antigravity's to Google; where it stands, as it goes. */
-function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
+/**
+ * The CLI's own sign-in, started here: Codex's to ChatGPT, Antigravity's to Google,
+ * Grok Build's with a code confirmed on xAI's page; where it stands, as it goes.
+ */
+function AppSignIn({ id, brand, command }: { id: string; brand: Brand; command?: string }) {
   const state = usePages((s) => s.signIns[id])
   const [reply, setReply] = useState('')
   // From another computer than the host, ChatGPT's sign-in takes a code on any device.
@@ -986,7 +1000,9 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
       ? [t('Continue with ChatGPT'), 'codex']
       : brand === 'google'
         ? [t('Continue with Google'), 'antigravity']
-        : [t('Connect and load models'), 'antigravity']
+        : brand === 'grok'
+          ? [t('Continue with Grok'), 'grok']
+          : [t('Connect and load models'), 'antigravity']
   const start = () => void signIn(id, device)
   const cancel = (
     <Button size="sm" variant="ghost" onClick={() => cancelSignIn(id)}>
@@ -1011,6 +1027,7 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
             {t('Try again')}
           </Button>
         </div>
+        {command && <SignInBlock id={id} way={{ kind: 'command', command }} />}
       </div>
     )
   if (state.step === 'starting' || state.step === 'verifying')
@@ -1033,7 +1050,11 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
   if (state.code)
     return (
       <div className="flex flex-col gap-2">
-        <Muted>{tf('On any device, open {} and enter this code:', state.url)}</Muted>
+        <Muted className="selectable">
+          {brand === 'grok'
+            ? tf('On any device, open {} and check that it shows this code:', state.url)
+            : tf('On any device, open {} and enter this code:', state.url)}
+        </Muted>
         <div className="flex flex-wrap items-center gap-2">
           <span className="selectable font-mono text-[16px] font-semibold">{state.code}</span>
           <Button
@@ -1044,6 +1065,12 @@ function AppSignIn({ id, brand }: { id: string; brand: Brand }) {
           >
             <Copy />
           </Button>
+          {brand === 'grok' && (
+            <Button size="sm" variant="outline" onClick={() => void window.aries.openExternal(state.url)}>
+              <ExternalLink />
+              {t('Open the page')}
+            </Button>
+          )}
           {cancel}
         </div>
       </div>
@@ -1288,7 +1315,10 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
               card({ kind: 'account', base: 'claude' }, 'claude', 'Claude Code', 'Claude account'),
               card({ kind: 'account', base: 'codex' }, 'codex', 'Codex', 'ChatGPT account'),
             )}
-            {pair(card({ kind: 'account', base: 'antigravity' }, 'antigravity', 'Antigravity', 'Google account'))}
+            {pair(
+              card({ kind: 'account', base: 'antigravity' }, 'antigravity', 'Antigravity', 'Google account'),
+              card({ kind: 'account', base: 'grok' }, 'grok', 'Grok Build', 'Grok account'),
+            )}
             <div className="flex flex-col gap-2">
               <div>
                 <Button size="sm" variant="ghost" onClick={() => setMore((m) => !m)}>
@@ -1497,7 +1527,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** The last step of adding an account: signing it in. */
+/** The last step of adding an account: installing its CLI when that computer has none (when asked to), then signing it in. */
 function SignInStep({
   added,
   agyAuth,
@@ -1505,6 +1535,31 @@ function SignInStep({
   added: { id: string; label: string; base: Base; dir: string }
   agyAuth: AgyAuth
 }) {
+  const providers = useApp((s) => s.providers)
+  const install = usePages((s) => s.agentInstalls[added.id])
+  // The new account as the service lists it, else the CLI it extends (the same program).
+  const listed = providers.find((p) => p.id === added.id) ?? providers.find((p) => p.id === added.base)
+  if (listed?.status === 'unavailable' && installable(added.base))
+    return (
+      <div className="flex flex-col gap-3">
+        <Hint>
+          {tf(
+            '“{}” is added. {} is not installed on that computer yet: install it with its own installer, then sign in',
+            added.label,
+            BASE_LABEL[added.base],
+          )}
+        </Hint>
+        <div>
+          <Button size="sm" onClick={() => void installAgent(added.id)} disabled={install?.running}>
+            <Download />
+            {install?.running ? t('Installing…') : t('Install')}
+          </Button>
+        </div>
+        {install?.error && (
+          <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
+        )}
+      </div>
+    )
   if (added.base === 'antigravity' && !agyBrowser(agyAuth))
     return (
       <Hint>{tf('“{}” is added. It signs in with its key or Google Cloud project when it starts', added.label)}</Hint>
@@ -1516,6 +1571,8 @@ function SignInStep({
         <AppSignIn id={added.id} brand="chatgpt" />
       ) : added.base === 'antigravity' ? (
         <AppSignIn id={added.id} brand="google" />
+      ) : added.base === 'grok' ? (
+        <AppSignIn id={added.id} brand="grok" command={loginCommand('grok', added.dir)} />
       ) : (
         <SignInBlock id={added.id} way={{ kind: 'command', command: loginCommand(added.base, added.dir) }} />
       )}

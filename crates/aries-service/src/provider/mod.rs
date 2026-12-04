@@ -592,11 +592,17 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
     // is its own folder's (its key in its settings, or its credentials
     // file, of which only the being there is looked at).
     // Codex's, as its app server says it (not through an endpoint of the
-    // provider's own, which needs no sign-in).
+    // provider's own, which needs no sign-in). Grok Build's, as its CLI
+    // says it (`grok models`), never read out of its credentials.
     let auth = if family == "antigravity" {
         format!("\n  Auth: {}", antigravity::auth_status(settings))
     } else if family == "codex" && settings["env"]["OPENAI_BASE_URL"].is_null() {
         codex::account(settings)
+            .await
+            .map(|auth| format!("\n  Auth: {auth}"))
+            .unwrap_or_default()
+    } else if family == "grok" {
+        grok::account(provider, settings)
             .await
             .map(|auth| format!("\n  Auth: {auth}"))
             .unwrap_or_default()
@@ -993,8 +999,13 @@ pub(crate) fn local_signed_in(family: &str, settings: &Value) -> bool {
             if non_empty_env(settings, "XAI_API_KEY") || grok::models(settings).len() > 1 {
                 return true;
             }
+            // Only how big its credentials file is, never what is in it: the
+            // `{}` `grok logout` leaves holds no sign-in.
             let dir = crate::models::kept(settings, "GROK_HOME", ".grok");
-            non_empty_file(&dir.join("auth.json")) || non_empty_file(&dir.join("credentials.json"))
+            let holds = |name: &str| {
+                std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.len() > 16)
+            };
+            holds("auth.json") || holds("credentials.json")
         }
         _ => false,
     }
@@ -1338,6 +1349,19 @@ mod tests {
             "claude",
             &json!({"env":{"CLAUDE_CONFIG_DIR":dir.path().join("empty"),"ANTHROPIC_BASE_URL":"https://example.test"}})
         ));
+
+        // Grok Build's: the `{}` `grok logout` leaves is no sign-in; a
+        // credentials file is (by its size only, never read).
+        let grok_dir = dir.path().join("grok");
+        std::fs::create_dir_all(&grok_dir).unwrap();
+        let grok_cfg = json!({"env":{"GROK_HOME":grok_dir}});
+        if env::var("XAI_API_KEY").is_err() {
+            assert!(!local_signed_in("grok", &grok_cfg));
+            std::fs::write(grok_dir.join("auth.json"), "{}").unwrap();
+            assert!(!local_signed_in("grok", &grok_cfg));
+        }
+        std::fs::write(grok_dir.join("auth.json"), format!("{{\"k\":\"{}\"}}", "x".repeat(64))).unwrap();
+        assert!(local_signed_in("grok", &grok_cfg));
     }
 
     #[test]

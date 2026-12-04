@@ -86,12 +86,13 @@ export const labelPatch = (id: string, label: string): Json => ({ providers: { [
 // ---------------------------------------------------------------------------
 // Adding
 
-export type Base = 'claude' | 'codex' | 'antigravity' | 'gemini'
+export type Base = 'claude' | 'codex' | 'antigravity' | 'grok' | 'gemini'
 
 export const BASE_LABEL: Record<Base, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   antigravity: 'Antigravity',
+  grok: 'Grok Build',
   gemini: 'Gemini CLI',
 }
 
@@ -100,6 +101,7 @@ export const HOME_VAR: Record<Base, string> = {
   claude: 'CLAUDE_CONFIG_DIR',
   codex: 'CODEX_HOME',
   antigravity: 'GEMINI_HOME',
+  grok: 'GROK_HOME',
   gemini: 'GEMINI_CLI_HOME',
 }
 
@@ -111,6 +113,8 @@ export function defaultDir(base: Base, slug: string): string {
       return `~/.codex-${slug}`
     case 'antigravity':
       return `~/.aries/providers/antigravity/${slug}`
+    case 'grok':
+      return `~/.grok-${slug}`
     case 'gemini':
       return `~/.aries/providers/gemini/${slug}`
   }
@@ -237,6 +241,8 @@ export function loginCommand(base: Base, dir: string): string {
         `agy acp --gemini-dir ${d} --app-data-dir antigravity-acp --login`
       )
     }
+    case 'grok':
+      return `GROK_HOME=${d} grok login`
     case 'gemini':
       return `mkdir -p ${d} && GEMINI_CLI_HOME=${d} gemini`
   }
