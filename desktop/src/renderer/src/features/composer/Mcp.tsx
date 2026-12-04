@@ -1,5 +1,5 @@
 // `/mcp`: MCP servers for the project.
-// - Claude Code: queried through the Agent SDK / `claude mcp list`, with browser sign-in.
+// - Claude Code: asked of Claude Code itself (`main/composer.ts`), with browser sign-in.
 // - Antigravity: managed via `aries-service` (`<profile>/config/mcp_config.json` + project `.mcp.json`),
 //   supporting add, remove, and enable/disable without leaving Aries.
 

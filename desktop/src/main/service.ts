@@ -94,11 +94,11 @@ function realpathSafe(path: string): string {
 }
 
 /**
- * The environment the service starts with: without what a parent agent
- * session leaves behind (its gateway and token would become every new
- * agent's).
+ * The environment the service starts with, and so its agents: without what a
+ * parent agent session leaves behind (its gateway and token would become
+ * every new agent's).
  */
-function serviceEnv(program: string): NodeJS.ProcessEnv {
+export function serviceEnv(program: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_AGENT_|CODEX_)/.test(key) && key !== 'CODEX_HOME') continue

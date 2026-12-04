@@ -6,14 +6,16 @@
 //   Speech API has no recognizer in Electron.
 // - A Terminal window running a command (`claude /hooks`…): a `.command`
 //   file opened.
-// - `/mcp`: Claude Code's MCP servers for a project, and signing in to one.
-//   With the Agent SDK at hand (a global install), asked through it; else `claude mcp list` says their state, and a
-//   sign-in runs Claude Code's own `/mcp` in a Terminal window.
+// - `/mcp`: Claude Code's MCP servers for a project, asked of it as a
+//   conversation there runs it, and signing in to one: through the Agent
+//   SDK when it is at hand (a global install), else with Claude Code's own
+//   `/mcp` in a Terminal window.
 
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { app, ipcMain, Menu, shell } from 'electron'
 import {
   claudeConfigured,
@@ -25,7 +27,8 @@ import {
   parseCodex,
   withConfigured,
 } from '../shared/models'
-import { parseMcpList, type McpServer } from '../shared/mcp'
+import { mcpServers, type McpServer } from '../shared/mcp'
+import { serviceEnv } from './service'
 
 const read = (path: string): string => {
   try {
@@ -114,7 +117,7 @@ export const terminalCommand = (dir: string, command: string): string =>
   `cd '${dir.replace(/'/g, "'\\''")}' && claude /${command}`
 
 const SCRIPT = `
-const [sdkPath, claude, mode, cwd, server] = process.argv.slice(2);
+const [sdkPath, claude, cwd, server] = process.argv.slice(2);
 const sdk = await import(sdkPath);
 let release; const hold = new Promise(r => release = r);
 async function* prompt() { await hold; }
@@ -122,40 +125,28 @@ const q = sdk.query({ prompt: prompt(), options: { cwd, pathToClaudeCodeExecutab
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\\n");
 const quit = (code) => { try { release(); } catch {} setTimeout(() => process.exit(code), 50); };
 try {
-  if (mode === "status") {
-    let list = [];
-    for (let i = 0; i < 20; i++) {
-      list = await q.mcpServerStatus();
-      if (!list.some(s => s.status === "pending")) break;
-      await new Promise(r => setTimeout(r, 500));
-    }
-    const target = (c) => !c ? "" : c.url ? c.url : [c.command, ...(c.args || [])].filter(Boolean).join(" ");
-    say({ servers: list.map(s => ({ name: s.name, status: s.status, scope: s.scope || "", target: target(s.config), tools: Array.isArray(s.tools) ? s.tools.length : null, error: s.error || "" })) });
-    quit(0);
-  } else if (mode === "auth") {
-    const http = await import("node:http");
-    const port = await new Promise((resolve) => {
-      const srv = http.createServer(async (req, res) => {
-        const url = new URL(req.url, "http://127.0.0.1");
-        if (url.pathname !== "/callback") { res.writeHead(404); res.end(); return; }
-        try {
-          await q.mcpSubmitOAuthCallbackUrl(server, "http://127.0.0.1:" + srv.address().port + req.url);
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-          res.end("<html><body style='font-family:-apple-system;padding:48px'><h2>Signed in</h2><p>" + server + " is ready. You can close this tab and go back to Aries.</p></body></html>");
-          say({ done: true });
-        } catch (e) {
-          res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
-          res.end("Sign-in failed: " + (e && e.message || e));
-          say({ error: String(e && e.message || e) });
-        }
-        srv.close(); quit(0);
-      });
-      srv.listen(0, "127.0.0.1", () => resolve(srv.address().port));
+  const http = await import("node:http");
+  const port = await new Promise((resolve) => {
+    const srv = http.createServer(async (req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      if (url.pathname !== "/callback") { res.writeHead(404); res.end(); return; }
+      try {
+        await q.mcpSubmitOAuthCallbackUrl(server, "http://127.0.0.1:" + srv.address().port + req.url);
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<html><body style='font-family:-apple-system;padding:48px'><h2>Signed in</h2><p>" + server + " is ready. You can close this tab and go back to Aries.</p></body></html>");
+        say({ done: true });
+      } catch (e) {
+        res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+        res.end("Sign-in failed: " + (e && e.message || e));
+        say({ error: String(e && e.message || e) });
+      }
+      srv.close(); quit(0);
     });
-    const r = await q.mcpAuthenticate(server, "http://127.0.0.1:" + port + "/callback");
-    if (!r || !r.authUrl) { say({ error: (r && r.error) || "The server offers no sign-in" }); quit(1); }
-    else { say({ authUrl: r.authUrl }); setTimeout(() => { say({ error: "No answer from the browser in 5 minutes" }); quit(1); }, 300000); }
-  } else { say({ error: "unknown mode" }); quit(1); }
+    srv.listen(0, "127.0.0.1", () => resolve(srv.address().port));
+  });
+  const r = await q.mcpAuthenticate(server, "http://127.0.0.1:" + port + "/callback");
+  if (!r || !r.authUrl) { say({ error: (r && r.error) || "The server offers no sign-in" }); quit(1); }
+  else { say({ authUrl: r.authUrl }); setTimeout(() => { say({ error: "No answer from the browser in 5 minutes" }); quit(1); }, 300000); }
 } catch (e) { say({ error: String(e && e.message || e) }); quit(1); }
 `
 
@@ -170,7 +161,7 @@ function runScript(
   writeFileSync(path, SCRIPT)
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [path, sdk, claude, ...args], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      env: { ...serviceEnv(claude), ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['ignore', 'pipe', 'ignore'],
     })
     let buffer = ''
@@ -196,27 +187,66 @@ function runScript(
 export const validServer = (name: string): boolean =>
   !!name && name.length <= 120 && /^[\p{L}\p{N} ._:\-@/]+$/u.test(name)
 
+/**
+ * The servers a conversation in `cwd` has: Claude Code run as the service
+ * runs it, asked before any message (nothing goes to a model, no session is
+ * kept). Not `claude mcp list`, which answers for a terminal: there a
+ * `.mcp.json`'s servers wait to be approved, which a conversation's do not.
+ */
+function askServers(claude: string, cwd: string): Promise<McpServer[]> {
+  return new Promise((resolve, reject) => {
+    const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+    // The agents' own environment: with the Finder's `PATH`, a server run by `npx` would fail here only.
+    const child = spawn(claude, args, { cwd, env: serviceEnv(claude), stdio: ['pipe', 'pipe', 'pipe'] })
+    let latest: McpServer[] | null = null
+    let stderr = ''
+    let again: NodeJS.Timeout | undefined
+    const ask = (id: string, subtype: string) =>
+      child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: { subtype } })}\n`)
+    const end = (error?: string) => {
+      clearTimeout(limit)
+      clearTimeout(again)
+      child.kill()
+      // Some still connecting when the time is up: said as they are.
+      if (latest) resolve(latest)
+      else reject(new Error(error || 'Claude Code did not say which MCP servers it has'))
+    }
+    const limit = setTimeout(() => end('Claude Code did not answer in time'), 30_000)
+    child.on('error', (e) => end(e.message))
+    child.on('close', () => end(stderr.trim()))
+    // It may stop before it has read what it is asked: `close` says so.
+    child.stdin.on('error', () => {})
+    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      let said: { type?: string; response?: { request_id?: string; response?: unknown; error?: string } }
+      try {
+        said = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (said.type !== 'control_response') return
+      if (said.response?.request_id === 'initialize') {
+        ask('mcp', 'mcp_status')
+        return
+      }
+      latest = mcpServers(said.response?.response)
+      if (latest?.some((s) => s.status === 'pending')) again = setTimeout(() => ask('mcp', 'mcp_status'), 500)
+      else end(said.response?.error)
+    })
+    ask('initialize', 'initialize')
+  })
+}
+
 async function mcpStatus(
   cwd: string,
 ): Promise<{ servers: McpServer[]; signIn: 'browser' | 'terminal' } | { error: string }> {
   const claude = claudeProgram()
   if (!claude) return { error: 'Claude Code is not installed on the computer' }
-  const sdk = agentSdk()
-  if (sdk) {
-    let answer: Record<string, unknown> | null = null
-    await runScript(sdk, claude, ['status', cwd], (v) => (answer = v))
-    const a = answer as Record<string, unknown> | null
-    if (a && typeof a.error === 'string') return { error: a.error }
-    if (a && Array.isArray(a.servers)) return { servers: a.servers as McpServer[], signIn: 'browser' }
+  try {
+    return { servers: await askServers(claude, cwd), signIn: agentSdk() ? 'browser' : 'terminal' }
+  } catch (error) {
+    return { error: (error as Error).message }
   }
-  return new Promise((resolve) => {
-    execFile(claude, ['mcp', 'list'], { cwd, timeout: 60_000, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
-      const servers = parseMcpList(String(stdout))
-      if (error && !servers.length && !/No MCP servers/i.test(String(stdout)))
-        resolve({ error: String(stderr).trim() || error.message })
-      else resolve({ servers, signIn: 'terminal' })
-    })
-  })
 }
 
 async function mcpSignIn(
@@ -232,7 +262,7 @@ async function mcpSignIn(
     return { terminal: true }
   }
   let outcome: { done: true } | { error: string } = { error: 'The sign-in ended without an answer' }
-  await runScript(sdk, claude, ['auth', cwd, server], (v) => {
+  await runScript(sdk, claude, [cwd, server], (v) => {
     if (typeof v.authUrl === 'string') void shell.openExternal(v.authUrl)
     else if (v.done === true) outcome = { done: true }
     else if (typeof v.error === 'string') outcome = { error: v.error }

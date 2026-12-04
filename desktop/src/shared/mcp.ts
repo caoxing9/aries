@@ -1,6 +1,5 @@
-// Claude Code's MCP servers as `/mcp` shows them:
-// as the Agent SDK says them (`mcpServerStatus`), or read from
-// `claude mcp list`'s lines (`name: target - ✓ Connected`).
+// Claude Code's MCP servers as `/mcp` shows them: what it answers to
+// `mcp_status`, the request the Agent SDK's `mcpServerStatus` makes.
 
 export interface McpServer {
   /** As Claude Code knows it (`plugin:posthog:posthog`). */
@@ -21,31 +20,24 @@ export function serverLabel(name: string): string {
   return plugin || name
 }
 
-/** The servers of `claude mcp list`'s output. */
-export function parseMcpList(out: string): McpServer[] {
-  const list: McpServer[] = []
-  for (const raw of out.split('\n')) {
-    const m = /^(.+?): (.+) - ([✓⚠✗!]) (.+)$/u.exec(raw.trim())
-    if (!m) continue
-    const word = m[4].toLowerCase()
-    const status =
-      m[3] === '✓'
-        ? 'connected'
-        : /auth/.test(word)
-          ? 'needs-auth'
-          : /disabled/.test(word)
-            ? 'disabled'
-            : /pending|connecting/.test(word)
-              ? 'pending'
-              : 'failed'
-    list.push({
-      name: m[1].trim(),
-      status,
-      scope: '',
-      target: m[2].replace(/ \((HTTP|SSE|stdio)\)$/i, '').trim(),
-      tools: null,
-      error: status === 'failed' ? m[4].trim() : '',
+const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+/** The servers of an answer to `mcp_status`; null when it is not one. */
+export function mcpServers(answer: unknown): McpServer[] | null {
+  const list = (answer as { mcpServers?: unknown } | null | undefined)?.mcpServers
+  if (!Array.isArray(list)) return null
+  return (list as Record<string, unknown>[])
+    .filter((s) => !!text(s?.name))
+    .map((s) => {
+      const config = (s.config ?? {}) as { url?: unknown; command?: unknown; args?: unknown }
+      const args = Array.isArray(config.args) ? config.args : []
+      return {
+        name: text(s.name),
+        status: text(s.status),
+        scope: text(s.scope),
+        target: text(config.url) || [config.command, ...args].map(text).filter(Boolean).join(' '),
+        tools: Array.isArray(s.tools) ? s.tools.length : null,
+        error: text(s.error),
+      }
     })
-  }
-  return list
 }
