@@ -3,7 +3,7 @@
 // conversation, with a compact sibling-worker switcher strip carrying live Spark
 // + elapsed time indicators.
 
-import { Users } from 'lucide-react'
+import { Columns2, Users } from 'lucide-react'
 import { useMemo } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t, useZh } from '@/i18n'
@@ -16,7 +16,7 @@ import { Mark } from '../composer/marks'
 import { Spark } from '../shell/StatusMark'
 import { StatusDot } from '../StatusDot'
 import { useElapsed, workerActivitySummary } from './activity'
-import { openWorkerView, useOrchestration, WORKERS_PANEL_ID } from './store'
+import { openWorkersCompare, openWorkerView, useOrchestration, WORKERS_PANEL_ID } from './store'
 import { WorkerView } from './WorkerView'
 
 function WorkersTabLabel() {
@@ -115,10 +115,23 @@ function WorkersPanel({ workspace }: { workspace: Workspace }) {
     <div className="flex min-h-0 flex-1 flex-col" data-testid="workers-panel">
       {/* Compact sibling switcher when the parent conversation has multiple subtasks */}
       {siblings.length > 1 && (
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2.5 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {siblings.map((w) => (
-            <SiblingTab key={w.id} parentId={parentId} worker={w} active={w.id === workerId} />
-          ))}
+        <div className="flex shrink-0 items-center gap-1 border-b px-2.5 py-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {siblings.map((w) => (
+              <SiblingTab key={w.id} parentId={parentId} worker={w} active={w.id === workerId} />
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => openWorkersCompare(parentId)}
+            title={t('Compare workers')}
+            aria-label={t('Compare')}
+            data-testid="workers-panel-compare-btn"
+            className="flex h-6 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            <Columns2 className="size-3 text-primary" />
+            <span>{t('Compare')}</span>
+          </button>
         </div>
       )}
       <WorkerView key={workerId} parentId={parentId} workerId={workerId} embedded />

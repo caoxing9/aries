@@ -42,6 +42,14 @@ const MAX_BOARD_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_PREVIEW_MAX_BYTES: usize = 64 * 1024;
 /// Maximum byte cap allowed when reading board items or worker artifact previews (256 KiB).
 const MAX_PREVIEW_BYTES: usize = 256 * 1024;
+/// Maximum number of attachments allowed on a single `agent.worker.spawn.request` `context`.
+const MAX_CONTEXT_ATTACHMENTS: usize = 16;
+/// Maximum bytes read per attached file or board item in spawn `context`.
+const MAX_ATTACHED_FILE_BYTES: usize = 16 * 1024;
+/// Maximum chars per attached message excerpt in spawn `context`.
+const MAX_ATTACHED_MESSAGE_CHARS: usize = 12_000;
+/// Maximum combined chars for composed `forkFallbackContext`.
+const MAX_CONTEXT_TOTAL_CHARS: usize = 36_000;
 
 const SKILL_CONTENT: &str = r#"---
 name: aries-orchestration
@@ -55,10 +63,10 @@ Use the `aries_orch` MCP tool when available, or fall back to the local `aries` 
 - Discover ready providers, models, capabilities, and cached quota dynamically:
   MCP: `aries_orch` with `{"action": "targets"}`
   CLI: `aries delegate --list [--json]`
-- Delegate asynchronously (never blocks; results arrive automatically in a coalesced follow-up turn for both `worker` and `reviewer` roles):
-  MCP: `aries_orch` with `{"action": "delegate", "to": "<target>", "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "group": "<id>", "label": "<name>"}`
+- Delegate asynchronously (never blocks; results arrive automatically in a coalesced follow-up turn for both `worker` and `reviewer` roles). Specify an explicit target (`provider` or `provider:model`) OR declarative routing (`route:different_provider`, `route:different_family`, `route:prefer_quota`, or a `route` object with `strategy`, `preferQuota`, `requireCapabilities`, `excludeProviders`, and opt-in `fallback`):
+  MCP: `aries_orch` with `{"action": "delegate", "to": "<target|route:different_family+prefer_quota>", "route": {"strategy": "different_family", "preferQuota": true}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "group": "<id>", "label": "<name>"}`
   CLI:
-  `aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--group <id>] [--label <name>] [--timeout <secs>] <<'EOF'`
+  `aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE] [--notify|--no-notify] [--group <id>] [--label <name>] [--timeout <secs>] <<'EOF'`
   `<focused instructions>`
   `EOF`
 - Inspect, follow up, read diffs/artifacts, or stop workers:
@@ -1281,6 +1289,44 @@ pub(crate) fn list_targets(config: &Value) -> Value {
     json!({ "providers": entries })
 }
 
+fn pick_entry_model(entry: &Value, wanted: Option<&str>) -> Option<String> {
+    let models = entry["models"].as_array();
+    if let Some(w) = wanted.map(str::trim).filter(|s| !s.is_empty()) {
+        let best = models
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let score = score_model_match(w, m)?;
+                let id = m["id"].as_str()?;
+                Some((score, id.to_owned()))
+            })
+            .max_by_key(|(score, _)| *score);
+        if let Some((_, id)) = best {
+            return Some(id);
+        }
+        return Some(w.to_owned());
+    }
+    models
+        .and_then(|list| {
+            list.iter()
+                .find(|m| m["isDefault"] == true)
+                .or_else(|| list.first())
+        })
+        .and_then(|m| m["id"].as_str())
+        .map(str::to_owned)
+}
+
+fn provider_display_label(entry: &Value, prov: &str) -> String {
+    if let Some(label) = entry["label"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        return label.to_owned();
+    }
+    let mut chars = prov.chars();
+    match chars.next() {
+        None => String::new(),
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+    }
+}
+
 /// Resolves a target spec (`provider`, `provider:model`, or model name) against `config`.
 pub(crate) fn resolve_target(
     config: &Value,
@@ -1292,33 +1338,6 @@ pub(crate) fn resolve_target(
     }
     let snapshot = provider::snapshot(config);
     let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
-
-    let pick_model = |entry: &Value, wanted: Option<&str>| -> Option<String> {
-        let models = entry["models"].as_array();
-        if let Some(w) = wanted.map(str::trim).filter(|s| !s.is_empty()) {
-            let best = models
-                .into_iter()
-                .flatten()
-                .filter_map(|m| {
-                    let score = score_model_match(w, m)?;
-                    let id = m["id"].as_str()?;
-                    Some((score, id.to_owned()))
-                })
-                .max_by_key(|(score, _)| *score);
-            if let Some((_, id)) = best {
-                return Some(id);
-            }
-            return Some(w.to_owned());
-        }
-        models
-            .and_then(|list| {
-                list.iter()
-                    .find(|m| m["isDefault"] == true)
-                    .or_else(|| list.first())
-            })
-            .and_then(|m| m["id"].as_str())
-            .map(str::to_owned)
-    };
 
     if let Some((prov_raw, model_raw)) = spec.split_once(':') {
         let prov = prov_raw.trim();
@@ -1333,7 +1352,7 @@ pub(crate) fn resolve_target(
             .find(|e| e["provider"].as_str() == Some(prov))
             .cloned()
             .unwrap_or(Value::Null);
-        let model = pick_model(&entry, Some(model_raw));
+        let model = pick_entry_model(&entry, Some(model_raw));
         return Ok((prov.to_owned(), family, model));
     }
 
@@ -1348,7 +1367,7 @@ pub(crate) fn resolve_target(
             .find(|e| e["provider"].as_str() == Some(spec))
             .cloned()
             .unwrap_or(Value::Null);
-        return Ok((spec.to_owned(), family, pick_model(&entry, None)));
+        return Ok((spec.to_owned(), family, pick_entry_model(&entry, None)));
     }
 
     // 2. Provider label exact match (prefer ready providers)
@@ -1369,7 +1388,7 @@ pub(crate) fn resolve_target(
         {
             let ready = u8::from(entry["status"] == "ready");
             if label_hit.as_ref().is_none_or(|(r, ..)| ready > *r) {
-                label_hit = Some((ready, prov.to_owned(), family, pick_model(entry, None)));
+                label_hit = Some((ready, prov.to_owned(), family, pick_entry_model(entry, None)));
             }
         }
     }
@@ -1434,6 +1453,865 @@ pub(crate) fn resolve_target(
             available.join("; ")
         }
     ))
+}
+
+/// Declarative Meta-Router specification (zero vendor hardcoding).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RouteSpec {
+    /// `"any"` | `"different_provider"` | `"different_family"`
+    pub strategy: String,
+    pub prefer_quota: bool,
+    pub require_capabilities: Vec<String>,
+    pub exclude_providers: Vec<String>,
+    /// Strictly opt-in ordered fallback target specs (`provider` or `provider:model`).
+    pub fallback: Vec<String>,
+}
+
+impl Default for RouteSpec {
+    fn default() -> Self {
+        Self {
+            strategy: "any".to_owned(),
+            prefer_quota: false,
+            require_capabilities: Vec::new(),
+            exclude_providers: Vec::new(),
+            fallback: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RouteCandidate {
+    pub provider: String,
+    pub family: &'static str,
+    pub label: String,
+    pub model: Option<String>,
+    pub signed_in: bool,
+    pub remaining_quota_pct: Option<f64>,
+    pub eligible: bool,
+    pub excluded_reason: Option<String>,
+}
+
+impl RouteCandidate {
+    fn to_json(&self) -> Value {
+        let mut obj = json!({
+            "provider": self.provider,
+            "family": self.family,
+            "label": self.label,
+            "model": self.model,
+            "signedIn": self.signed_in,
+            "eligible": self.eligible,
+        });
+        if let Some(pct) = self.remaining_quota_pct {
+            obj["remainingQuotaPct"] = json!((pct * 10.0).round() / 10.0);
+        }
+        if let Some(ref reason) = self.excluded_reason {
+            obj["excludedReason"] = json!(reason);
+        }
+        obj
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RouteResolution {
+    pub provider: String,
+    pub family: &'static str,
+    pub label: String,
+    pub model: Option<String>,
+    pub reason: String,
+    pub used_fallback: bool,
+    pub candidates: Vec<RouteCandidate>,
+}
+
+impl RouteResolution {
+    fn to_json(&self) -> Value {
+        json!({
+            "provider": self.provider,
+            "family": self.family,
+            "label": self.label,
+            "model": self.model,
+            "reason": self.reason,
+            "usedFallback": self.used_fallback,
+            "candidates": self.candidates.iter().map(RouteCandidate::to_json).collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn validate_route_strategy(raw: &str) -> Result<String, String> {
+    let s = raw.trim();
+    match s {
+        "" | "any" => Ok("any".to_owned()),
+        "different_provider" | "different_family" => Ok(s.to_owned()),
+        other => Err(format!(
+            "Unsupported route strategy '{other}' (expected 'any', 'different_provider', or 'different_family')"
+        )),
+    }
+}
+
+fn string_list_field(val: &Value, key: &str, alt_key: Option<&str>) -> Vec<String> {
+    let arr = val
+        .get(key)
+        .filter(|v| v.is_array())
+        .or_else(|| alt_key.and_then(|k| val.get(k)).filter(|v| v.is_array()))
+        .and_then(Value::as_array);
+    arr.into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) fn parse_route_spec(val: &Value) -> Result<RouteSpec, String> {
+    if val.is_null() {
+        return Ok(RouteSpec::default());
+    }
+    if !val.is_object() {
+        return Err("Invalid route: expected object".into());
+    }
+    let strategy = match val["strategy"].as_str() {
+        Some(s) => validate_route_strategy(s)?,
+        None => "any".to_owned(),
+    };
+    let prefer_quota = val["preferQuota"]
+        .as_bool()
+        .or_else(|| val["prefer_quota"].as_bool())
+        .unwrap_or(false);
+    let require_capabilities =
+        string_list_field(val, "requireCapabilities", Some("require_capabilities"));
+    let exclude_providers = string_list_field(val, "excludeProviders", Some("exclude_providers"));
+    let fallback = string_list_field(val, "fallback", None);
+    Ok(RouteSpec {
+        strategy,
+        prefer_quota,
+        require_capabilities,
+        exclude_providers,
+        fallback,
+    })
+}
+
+/// Parses compact MCP/CLI `to` shorthand such as:
+/// - `route:different_provider`
+/// - `route:different_family`
+/// - `route:prefer_quota`
+/// - `route:different_family+prefer_quota`
+/// - `route:different_provider,cap:enforcesReadOnly,fallback:codex`
+pub(crate) fn parse_route_shorthand(raw: &str) -> Result<Option<RouteSpec>, String> {
+    let trimmed = raw.trim();
+    let Some(body) = trimmed.strip_prefix("route:") else {
+        return Ok(None);
+    };
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(
+            "Route shorthand requires a directive (e.g. route:different_provider, route:different_family, route:prefer_quota)"
+                .into(),
+        );
+    }
+    let mut spec = RouteSpec::default();
+    for tok in body
+        .split(['+', ','])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(cap) = tok.strip_prefix("cap:") {
+            let cap = cap.trim();
+            if cap.is_empty() {
+                return Err("Empty capability name in route shorthand".into());
+            }
+            spec.require_capabilities.push(cap.to_owned());
+        } else if let Some(excl) = tok.strip_prefix("exclude:") {
+            let excl = excl.trim();
+            if !excl.is_empty() {
+                spec.exclude_providers.push(excl.to_owned());
+            }
+        } else if let Some(fb) = tok.strip_prefix("fallback:") {
+            let fb = fb.trim();
+            if !fb.is_empty() {
+                spec.fallback.push(fb.to_owned());
+            }
+        } else {
+            match tok {
+                "different_provider" | "different_family" | "any" => {
+                    spec.strategy = tok.to_owned();
+                }
+                "prefer_quota" | "quota" => {
+                    spec.prefer_quota = true;
+                }
+                other => {
+                    return Err(format!("Unsupported route shorthand token '{other}'"));
+                }
+            }
+        }
+    }
+    Ok(Some(spec))
+}
+
+fn merge_route_specs(mut base: RouteSpec, extra: &Value) -> Result<RouteSpec, String> {
+    if extra.is_null() {
+        return Ok(base);
+    }
+    let parsed = parse_route_spec(extra)?;
+    if extra["strategy"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        base.strategy = parsed.strategy;
+    }
+    if parsed.prefer_quota {
+        base.prefer_quota = true;
+    }
+    for cap in parsed.require_capabilities {
+        if !base.require_capabilities.contains(&cap) {
+            base.require_capabilities.push(cap);
+        }
+    }
+    for excl in parsed.exclude_providers {
+        if !base.exclude_providers.contains(&excl) {
+            base.exclude_providers.push(excl);
+        }
+    }
+    for fb in parsed.fallback {
+        if !base.fallback.contains(&fb) {
+            base.fallback.push(fb);
+        }
+    }
+    Ok(base)
+}
+
+/// Minimum remaining quota percentage across all cached usage windows (`0.0..=100.0`).
+fn min_remaining_quota_pct(quota: &Value) -> Option<f64> {
+    let windows = quota["windows"].as_array()?;
+    let mut min_rem: Option<f64> = None;
+    for w in windows {
+        if let Some(used) = w["usedPct"].as_f64().filter(|v| v.is_finite()) {
+            let rem = (100.0 - used).clamp(0.0, 100.0);
+            min_rem = Some(match min_rem {
+                Some(cur) => cur.min(rem),
+                None => rem,
+            });
+        }
+    }
+    min_rem
+}
+
+fn resolve_explicit_fallbacks(
+    config: &Value,
+    entries: &[Value],
+    fallbacks: &[String],
+) -> Option<(String, &'static str, String, Option<String>, String)> {
+    for fb_spec in fallbacks {
+        let Ok((prov, family, model)) = resolve_target(config, fb_spec) else {
+            continue;
+        };
+        let Some(entry) = entries.iter().find(|e| e["provider"].as_str() == Some(prov.as_str())) else {
+            continue;
+        };
+        if entry["enabled"] == false || entry["status"] != "ready" {
+            continue;
+        }
+        let label = provider_display_label(entry, &prov);
+        return Some((prov, family, label, model, fb_spec.clone()));
+    }
+    None
+}
+
+/// Pure, deterministic Meta-Router with injectable quota lookup for testing.
+///
+/// - Zero hardcoded vendor or model names: discovers all enabled ready entries
+///   from `provider::snapshot(config)` (including custom `extends` accounts).
+/// - Prefers signed-in candidates over unsigned candidates.
+/// - When `prefer_quota` is true, ranks by highest minimum remaining percentage
+///   across windows; providers without cached quota rank neutrally at 50% so
+///   they are neither penalized behind exhausted accounts nor preferred over
+///   verified high-headroom accounts.
+/// - NEVER silently falls back unless `route_spec.fallback` is explicitly set.
+pub(crate) fn resolve_route_with_quota<F>(
+    config: &Value,
+    caller_provider: Option<&str>,
+    route_spec: &RouteSpec,
+    quota_of: F,
+) -> Result<RouteResolution, String>
+where
+    F: Fn(&str) -> Option<Value>,
+{
+    let strategy = validate_route_strategy(&route_spec.strategy)?;
+    let snapshot = provider::snapshot(config);
+    let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
+    let caller_prov = caller_provider.map(str::trim).filter(|s| !s.is_empty());
+    let caller_family = caller_prov.and_then(|cp| provider::family(cp, &config["providers"][cp]));
+
+    let mut candidates: Vec<RouteCandidate> = Vec::new();
+    for entry in &entries {
+        let Some(prov) = entry["provider"].as_str() else {
+            continue;
+        };
+        let Some(fam) = provider::family(prov, &config["providers"][prov]) else {
+            continue;
+        };
+        let label = provider_display_label(entry, prov);
+        let model = pick_entry_model(entry, None);
+        let signed_in = entry["signedIn"] == true;
+        let enabled = entry["enabled"] != false;
+        let ready = entry["status"] == "ready";
+        let remaining_quota_pct = if enabled && ready {
+            quota_of(prov).as_ref().and_then(min_remaining_quota_pct)
+        } else {
+            None
+        };
+
+        let excluded_reason = if !enabled {
+            Some("disabled".to_owned())
+        } else if !ready {
+            Some("unavailable".to_owned())
+        } else if route_spec.exclude_providers.iter().any(|ex| ex == prov) {
+            Some("excluded".to_owned())
+        } else if strategy == "different_provider" && caller_prov == Some(prov) {
+            Some("same provider as caller".to_owned())
+        } else if strategy == "different_family"
+            && (caller_family == Some(fam) || caller_prov == Some(prov))
+        {
+            Some("same family as caller".to_owned())
+        } else {
+            let caps = &entry["capabilities"];
+            let missing: Vec<&str> = route_spec
+                .require_capabilities
+                .iter()
+                .map(String::as_str)
+                .filter(|cap| caps[*cap] != true)
+                .collect();
+            if !missing.is_empty() {
+                Some(format!("missing capability: {}", missing.join(", ")))
+            } else {
+                None
+            }
+        };
+
+        candidates.push(RouteCandidate {
+            provider: prov.to_owned(),
+            family: fam,
+            label,
+            model,
+            signed_in,
+            remaining_quota_pct,
+            eligible: excluded_reason.is_none(),
+            excluded_reason,
+        });
+    }
+
+    let best_idx = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.eligible)
+        .max_by(|(_, a), (_, b)| {
+            let signed_cmp = a.signed_in.cmp(&b.signed_in);
+            if signed_cmp != std::cmp::Ordering::Equal {
+                return signed_cmp;
+            }
+            if route_spec.prefer_quota {
+                // Neutral 50% score (5000 basis points) for providers without cached quota so
+                // they are neither starved behind exhausted accounts nor ranked above high-headroom ones.
+                let score_of = |c: &RouteCandidate| -> (i64, u8) {
+                    match c.remaining_quota_pct {
+                        Some(pct) => ((pct * 100.0).round() as i64, 1),
+                        None => (5_000, 0),
+                    }
+                };
+                let quota_cmp = score_of(a).cmp(&score_of(b));
+                if quota_cmp != std::cmp::Ordering::Equal {
+                    return quota_cmp;
+                }
+            }
+            // Deterministic tiebreaker: lexicographically first provider id wins.
+            b.provider.cmp(&a.provider)
+        })
+        .map(|(idx, _)| idx);
+
+    if let Some(idx) = best_idx {
+        let winner = &candidates[idx];
+        let mut parts: Vec<String> = Vec::new();
+        if strategy != "any" {
+            parts.push(strategy);
+        }
+        if route_spec.prefer_quota {
+            match winner.remaining_quota_pct {
+                Some(pct) => {
+                    parts.push(format!("highest remaining quota ({}%)", pct.round() as i64))
+                }
+                None => parts.push("neutral quota (no cached usage)".to_owned()),
+            }
+        }
+        if !route_spec.require_capabilities.is_empty() {
+            parts.push(format!(
+                "requires {}",
+                route_spec.require_capabilities.join(", ")
+            ));
+        }
+        if parts.is_empty() {
+            parts.push(if winner.signed_in {
+                "ready · signed in".to_owned()
+            } else {
+                "ready".to_owned()
+            });
+        }
+        return Ok(RouteResolution {
+            provider: winner.provider.clone(),
+            family: winner.family,
+            label: winner.label.clone(),
+            model: winner.model.clone(),
+            reason: parts.join(" · "),
+            used_fallback: false,
+            candidates,
+        });
+    }
+
+    // Opt-in ONLY fallback: never silently degrade when `fallback` is empty.
+    if !route_spec.fallback.is_empty() {
+        if let Some((prov, family, label, model, fb_spec)) =
+            resolve_explicit_fallbacks(config, &entries, &route_spec.fallback)
+        {
+            return Ok(RouteResolution {
+                provider: prov,
+                family,
+                label,
+                model,
+                reason: format!("fallback ({fb_spec}) · no primary route match"),
+                used_fallback: true,
+                candidates,
+            });
+        }
+        return Err(format!(
+            "No ready provider matched route (strategy='{strategy}') and all explicit fallbacks ({}) were unavailable",
+            route_spec.fallback.join(", ")
+        ));
+    }
+
+    let ready_names: Vec<&str> = entries
+        .iter()
+        .filter(|e| e["enabled"] != false && e["status"] == "ready")
+        .filter_map(|e| e["provider"].as_str())
+        .collect();
+    Err(format!(
+        "No ready provider matched route (strategy='{strategy}'{}). Ready providers: {}",
+        if route_spec.require_capabilities.is_empty() {
+            String::new()
+        } else {
+            format!(", requireCapabilities=[{}]", route_spec.require_capabilities.join(", "))
+        },
+        if ready_names.is_empty() {
+            "none".to_owned()
+        } else {
+            ready_names.join(", ")
+        }
+    ))
+}
+
+/// Pure, deterministic Meta-Router wired to `account::cached_quota`.
+pub(crate) fn resolve_route(
+    config: &Value,
+    caller_provider: Option<&str>,
+    route_spec: &Value,
+) -> Result<RouteResolution, String> {
+    let parsed = parse_route_spec(route_spec)?;
+    resolve_route_with_quota(config, caller_provider, &parsed, crate::account::cached_quota)
+}
+
+/// Resolves an explicit `to`, a `route:...` shorthand, a `route` object, or
+/// `to` + opt-in `route.fallback`.
+/// Returns `(provider, family, label, model, route_reason, used_fallback, candidates)`.
+fn resolve_target_or_route_with_quota<F>(
+    config: &Value,
+    caller_provider: Option<&str>,
+    to: Option<&str>,
+    route_val: Option<&Value>,
+    quota_of: F,
+) -> Result<(String, &'static str, String, Option<String>, Option<String>, bool, Vec<RouteCandidate>), String>
+where
+    F: Fn(&str) -> Option<Value>,
+{
+    let trimmed_to = to.map(str::trim).filter(|s| !s.is_empty());
+    let route_obj = route_val.filter(|v| !v.is_null());
+
+    // 1. Compact `route:...` shorthand in `to` (optionally merged with `route` object).
+    if let Some(spec_str) = trimmed_to
+        && let Some(shorthand) = parse_route_shorthand(spec_str)?
+    {
+        let merged = match route_obj {
+            Some(v) => merge_route_specs(shorthand, v)?,
+            None => shorthand,
+        };
+        let res = resolve_route_with_quota(config, caller_provider, &merged, quota_of)?;
+        return Ok((
+            res.provider,
+            res.family,
+            res.label,
+            res.model,
+            Some(res.reason),
+            res.used_fallback,
+            res.candidates,
+        ));
+    }
+
+    // 2. Pure declarative `route` (no explicit `to`).
+    if trimmed_to.is_none()
+        && let Some(v) = route_obj
+    {
+        let parsed = parse_route_spec(v)?;
+        let res = resolve_route_with_quota(config, caller_provider, &parsed, quota_of)?;
+        return Ok((
+            res.provider,
+            res.family,
+            res.label,
+            res.model,
+            Some(res.reason),
+            res.used_fallback,
+            res.candidates,
+        ));
+    }
+
+    // 3. Explicit `to`, optionally paired with opt-in `route.fallback`.
+    let explicit_spec = trimmed_to
+        .or_else(|| caller_provider.map(str::trim).filter(|s| !s.is_empty()))
+        .ok_or_else(|| "Target provider or route is required".to_owned())?;
+    let fallbacks = match route_obj {
+        Some(v) => parse_route_spec(v)?.fallback,
+        None => Vec::new(),
+    };
+    let snapshot = provider::snapshot(config);
+    let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
+
+    if fallbacks.is_empty() {
+        let (prov, family, model) = resolve_target(config, explicit_spec)?;
+        let entry = entries
+            .iter()
+            .find(|e| e["provider"].as_str() == Some(prov.as_str()))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let label = provider_display_label(&entry, &prov);
+        return Ok((prov, family, label, model, None, false, Vec::new()));
+    }
+
+    // When explicit `fallback` is provided, verify primary resolves AND is ready/enabled.
+    let primary_ready = match resolve_target(config, explicit_spec) {
+        Ok((prov, family, model)) => {
+            let entry = entries
+                .iter()
+                .find(|e| e["provider"].as_str() == Some(prov.as_str()));
+            if let Some(entry) = entry
+                && entry["enabled"] != false
+                && entry["status"] == "ready"
+            {
+                let label = provider_display_label(entry, &prov);
+                Some((prov, family, label, model))
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    };
+
+    if let Some((prov, family, label, model)) = primary_ready {
+        return Ok((prov, family, label, model, None, false, Vec::new()));
+    }
+
+    if let Some((prov, family, label, model, fb_spec)) =
+        resolve_explicit_fallbacks(config, &entries, &fallbacks)
+    {
+        return Ok((
+            prov,
+            family,
+            label,
+            model,
+            Some(format!(
+                "fallback ({fb_spec}) · primary '{explicit_spec}' unavailable"
+            )),
+            true,
+            Vec::new(),
+        ));
+    }
+
+    Err(format!(
+        "Primary target '{explicit_spec}' is unavailable and all explicit fallbacks ({}) failed",
+        fallbacks.join(", ")
+    ))
+}
+
+#[derive(Clone, Debug)]
+enum SpawnContextAttachment {
+    Message { text: String, label: Option<String> },
+    File { path: String },
+    Board { item_id: String },
+}
+
+#[derive(Clone, Debug)]
+struct SpawnContextSpec {
+    mode: String,
+    attachments: Vec<SpawnContextAttachment>,
+    include_diff: bool,
+}
+
+fn parse_spawn_context(val: &Value) -> Result<Option<SpawnContextSpec>, String> {
+    if val.is_null() {
+        return Ok(None);
+    }
+    if !val.is_object() {
+        return Err("Invalid context: expected object".into());
+    }
+    let mut attachments = Vec::new();
+    if let Some(arr) = val.get("attachments")
+        && !arr.is_null()
+    {
+        let items = arr
+            .as_array()
+            .ok_or("Invalid context.attachments: expected array")?;
+        if items.len() > MAX_CONTEXT_ATTACHMENTS {
+            return Err(format!(
+                "Too many context attachments (max {MAX_CONTEXT_ATTACHMENTS})"
+            ));
+        }
+        for entry in items {
+            let kind = entry["kind"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("Context attachment missing kind")?;
+            match kind {
+                "message" => {
+                    let body = entry["text"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("Message attachment missing text")?;
+                    let label = entry["label"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| truncate_chars(s, 120));
+                    attachments.push(SpawnContextAttachment::Message {
+                        text: truncate_chars(body, MAX_ATTACHED_MESSAGE_CHARS),
+                        label,
+                    });
+                }
+                "file" => {
+                    let path = entry["path"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("File attachment missing path")?;
+                    attachments.push(SpawnContextAttachment::File {
+                        path: path.to_owned(),
+                    });
+                }
+                "board" => {
+                    let item_id = entry["itemId"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("Board attachment missing itemId")?;
+                    if !is_safe_id(item_id) {
+                        return Err(format!("Invalid board itemId '{item_id}'"));
+                    }
+                    attachments.push(SpawnContextAttachment::Board {
+                        item_id: item_id.to_owned(),
+                    });
+                }
+                other => {
+                    return Err(format!(
+                        "Unsupported context attachment kind '{other}' (expected message, file, or board)"
+                    ));
+                }
+            }
+        }
+    }
+    let include_diff = val["includeDiff"].as_bool().unwrap_or(false);
+    let mode = match val["mode"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(m @ ("clean" | "brief" | "attach" | "diff")) => m.to_owned(),
+        Some(other) => {
+            return Err(format!(
+                "Unsupported context mode '{other}' (expected clean, brief, attach, or diff)"
+            ));
+        }
+        None => {
+            if !attachments.is_empty() {
+                "attach".to_owned()
+            } else if include_diff {
+                "diff".to_owned()
+            } else {
+                "clean".to_owned()
+            }
+        }
+    };
+    Ok(Some(SpawnContextSpec {
+        mode,
+        attachments,
+        include_diff,
+    }))
+}
+
+/// Strictly validates & reads a file attachment inside `parent_cwd`,
+/// `<boardDir>/shared`, or `<boardDir>/runs` — rejecting any traversal or symlink escape.
+fn read_attached_context_file(
+    home: &Path,
+    root_id: &str,
+    parent_cwd: &str,
+    raw_path: &str,
+) -> Result<String, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Invalid attached file path".into());
+    }
+    let p = Path::new(trimmed);
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!("Path traversal not allowed: {raw_path}"));
+    }
+    let candidate = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        let rel = validate_rel_path(trimmed)?;
+        Path::new(parent_cwd).join(rel)
+    };
+    let meta = fs::symlink_metadata(&candidate)
+        .map_err(|_| format!("Attached file not found: {raw_path}"))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "Attached file must be a regular non-symlink file: {raw_path}"
+        ));
+    }
+    let canon_file =
+        fs::canonicalize(&candidate).map_err(|e| format!("Invalid attached file path: {e}"))?;
+
+    let mut allowed_roots: Vec<std::path::PathBuf> = Vec::new();
+    let canon_ws = fs::canonicalize(parent_cwd).ok();
+    if let Some(ref ws) = canon_ws {
+        allowed_roots.push(ws.clone());
+    }
+    if is_safe_id(root_id) {
+        if let Ok(shared) = fs::canonicalize(board_shared_dir(home, root_id)) {
+            allowed_roots.push(shared);
+        }
+        if let Ok(runs) = fs::canonicalize(board_runs_dir(home, root_id)) {
+            allowed_roots.push(runs);
+        }
+    }
+    if !allowed_roots.iter().any(|root| canon_file.starts_with(root)) {
+        return Err(format!(
+            "Path traversal not allowed: attached file escapes workspace or board directories ({raw_path})"
+        ));
+    }
+
+    let (content, truncated, is_binary, size_bytes) =
+        read_bounded_preview(&canon_file, MAX_ATTACHED_FILE_BYTES)?;
+    let display_name = canon_ws
+        .as_ref()
+        .and_then(|ws| canon_file.strip_prefix(ws).ok())
+        .map(|rel| rel.display().to_string())
+        .unwrap_or_else(|| {
+            canon_file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| trimmed.to_owned())
+        });
+    if is_binary {
+        Ok(format!(
+            "### Attached File: `{display_name}`\n[Binary file ({size_bytes} bytes) at `{}`]",
+            canon_file.display()
+        ))
+    } else {
+        let trunc_note = if truncated {
+            format!(
+                "\n…(truncated at {} bytes of {size_bytes}; full file at `{}`)",
+                MAX_ATTACHED_FILE_BYTES,
+                canon_file.display()
+            )
+        } else {
+            String::new()
+        };
+        Ok(format!(
+            "### Attached File: `{display_name}`\n```\n{content}\n```{trunc_note}"
+        ))
+    }
+}
+
+/// Strictly validates & reads a board item attachment from `root_id`'s board.
+fn read_attached_board_item(
+    home: &Path,
+    state: &State,
+    root_id: &str,
+    item_id: &str,
+) -> Result<String, String> {
+    let board = state
+        .boards
+        .get(root_id)
+        .ok_or("No collaboration board exists for this conversation")?;
+    let item = board["items"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|it| it["id"].as_str() == Some(item_id)))
+        .ok_or_else(|| format!("Unknown board item '{item_id}'"))?;
+    let title = item["title"].as_str().unwrap_or(item_id);
+    let kind = item["kind"].as_str().unwrap_or("note");
+    let rel = item["path"]
+        .as_str()
+        .ok_or("Board item has no backing file")?;
+    let rel_clean = validate_rel_path(rel)?;
+    let shared_root = fs::canonicalize(board_shared_dir(home, root_id))
+        .map_err(|_| "Board directory no longer exists".to_owned())?;
+    let full_raw = board_dir(home, root_id).join(&rel_clean);
+    let canon_file = fs::canonicalize(&full_raw)
+        .map_err(|_| "Board item file no longer exists".to_owned())?;
+    if !canon_file.starts_with(&shared_root) {
+        return Err("Board item path escapes shared directory".into());
+    }
+    let (content, truncated, is_binary, size_bytes) =
+        read_bounded_preview(&canon_file, MAX_ATTACHED_FILE_BYTES)?;
+    if is_binary {
+        Ok(format!(
+            "### Attached Board Item: `{title}` ({kind}, id `{item_id}`)\n[Binary file ({size_bytes} bytes) at `{}`]",
+            canon_file.display()
+        ))
+    } else {
+        let trunc_note = if truncated {
+            format!(
+                "\n…(truncated at {} bytes of {size_bytes}; full item at `{}`)",
+                MAX_ATTACHED_FILE_BYTES,
+                canon_file.display()
+            )
+        } else {
+            String::new()
+        };
+        Ok(format!(
+            "### Attached Board Item: `{title}` ({kind}, id `{item_id}`)\n{content}{trunc_note}"
+        ))
+    }
+}
+
+fn format_review_diff_context(
+    home: &Path,
+    worker_id: &str,
+    child_cwd: &str,
+    diff: &git::ReviewDiff,
+    review_diff_dir: &mut Option<String>,
+) -> String {
+    let artifact_note = diff
+        .full_patch
+        .as_deref()
+        .and_then(|full| write_review_diff_artifact(home, worker_id, full))
+        .map(|path| {
+            if let Some(dir) = path.parent().and_then(Path::to_str) {
+                *review_diff_dir = Some(dir.to_owned());
+            }
+            format!(
+                "\nNote: Inline diff above was truncated ({} bytes total). The complete uncommitted patch is saved at `{}` — read or search that file to inspect omitted hunks.",
+                diff.total_bytes,
+                path.display()
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "[Aries Workspace Diff · Uncommitted Changes in `{child_cwd}`]\n```diff\n{}\n```{artifact_note}\n[Use file read/search tools for any surrounding context needed.]",
+        diff.inline
+    )
 }
 
 /// Normalizes isolation strings:
@@ -3034,6 +3912,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
             let timeout_secs = request["timeoutSecs"].as_u64();
+            let context_spec = parse_spawn_context(&request["context"])?;
             // Agent-initiated delegations (`token` present) always default to waking their
             // parent regardless of role (`worker` OR `reviewer`), while UI callers pass
             // `notifyParent` explicitly (`true` for delegated workers, `false` for `/btw` & Review).
@@ -3041,7 +3920,8 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 .as_bool()
                 .unwrap_or(from_token.is_some() || role == "worker");
 
-            // Step 1: validate parent, guardrails, target provider/model under short Host borrow.
+            // Step 1: validate parent, guardrails, target provider/model (or Meta-Router),
+            // and validate any context attachments under short Host borrow (fail-fast before worktree creation).
             let (
                 home,
                 parent_id,
@@ -3055,8 +3935,11 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 target_provider,
                 target_family,
                 target_model,
+                route_reason,
+                used_fallback,
                 requested_thinking,
                 requested_mode,
+                resolved_attachments,
             ) = {
                 let mut host = shared.borrow_mut();
                 let parent_id = match &from_token {
@@ -3125,20 +4008,27 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
 
                 let config =
                     crate::config::read(&host.home).map_err(|e| e.to_string())?;
-                let target_spec = request["to"]
+                let parent_prov = parent["provider"].as_str().unwrap_or("claude");
+                let raw_to = request["to"]
                     .as_str()
                     .or_else(|| request["provider"].as_str())
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| parent["provider"].as_str().unwrap_or("claude"));
-                let (prov, family, resolved_model) = resolve_target(&config, target_spec)?;
+                    .filter(|s| !s.is_empty());
+                let raw_route = request.get("route").filter(|v| !v.is_null());
+                let (prov, family, _label, resolved_model, route_reason, used_fallback, _candidates) =
+                    resolve_target_or_route_with_quota(
+                        &config,
+                        Some(parent_prov),
+                        raw_to,
+                        raw_route,
+                        crate::account::cached_quota,
+                    )?;
                 let explicit_model = request["model"]
                     .as_str()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)
                     .or(resolved_model);
-                let parent_prov = parent["provider"].as_str().unwrap_or("claude");
                 let parent_family =
                     provider::family(parent_prov, &config["providers"][parent_prov])
                         .unwrap_or("claude");
@@ -3155,6 +4045,39 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     .as_str()
                     .ok_or("Missing parent workspaceId")?
                     .to_owned();
+
+                // Pre-validate & materialize explicit context attachments (messages, files, board items)
+                // BEFORE allocating any worktree or isolated run dir so path-traversal rejections leave zero residue.
+                let mut resolved_attachments: Vec<String> = Vec::new();
+                if let Some(ref ctx) = context_spec {
+                    for att in &ctx.attachments {
+                        match att {
+                            SpawnContextAttachment::Message { text: body, label } => {
+                                let header = match label.as_deref() {
+                                    Some(lbl) => format!("### Attached Message ({lbl})"),
+                                    None => "### Attached Message".to_owned(),
+                                };
+                                resolved_attachments.push(format!("{header}\n{body}"));
+                            }
+                            SpawnContextAttachment::File { path } => {
+                                resolved_attachments.push(read_attached_context_file(
+                                    &host.home,
+                                    &root_id,
+                                    &cwd,
+                                    path,
+                                )?);
+                            }
+                            SpawnContextAttachment::Board { item_id } => {
+                                resolved_attachments.push(read_attached_board_item(
+                                    &host.home,
+                                    &host.state,
+                                    &root_id,
+                                    item_id,
+                                )?);
+                            }
+                        }
+                    }
+                }
                 (
                     host.home.clone(),
                     parent_id,
@@ -3168,6 +4091,8 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     prov,
                     family,
                     explicit_model,
+                    route_reason,
+                    used_fallback,
                     request["thinkingOptionId"]
                         .as_str()
                         .map(str::trim)
@@ -3178,6 +4103,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned),
+                    resolved_attachments,
                 )
             };
 
@@ -3195,12 +4121,16 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
             } else {
                 None
             };
-            let side_git_snapshot = if role == "side" {
+            let side_git_snapshot = if context_spec.is_none() && role == "side" {
                 git::workspace_snapshot(&parent_cwd, 3_000).await
             } else {
                 None
             };
-            let review_diff = if role == "reviewer" {
+            let wants_review_diff = match &context_spec {
+                Some(ctx) => ctx.mode == "diff" || ctx.include_diff,
+                None => role == "reviewer",
+            };
+            let review_diff = if wants_review_diff {
                 git::review_diff_context(&parent_cwd, 24_000).await
             } else {
                 None
@@ -3350,6 +4280,9 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 if let Some(secs) = timeout_secs {
                     lineage["timeoutSecs"] = json!(secs);
                 }
+                if let Some(ref reason) = route_reason {
+                    lineage["routeReason"] = json!(reason);
+                }
                 if let Some(wt) = &worktree {
                     lineage["worktreeDir"] = wt["path"].clone();
                     lineage["workspaceDir"] = json!(parent_cwd);
@@ -3372,13 +4305,55 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     lineage["runDir"] = json!(run_dir);
                     lineage["workspaceDir"] = json!(parent_cwd);
                 }
-                let fork_from = if role == "side" && target_provider == parent_provider {
+                let fork_from = if context_spec.is_none()
+                    && role == "side"
+                    && target_provider == parent_provider
+                {
                     parent_session_id.clone()
                 } else {
                     None
                 };
                 let mut review_diff_dir: Option<String> = None;
-                let fork_fallback_context = if role == "side" {
+                let fork_fallback_context = if let Some(ref ctx) = context_spec {
+                    let mut sections: Vec<String> = Vec::new();
+                    if ctx.mode == "brief"
+                        && let Ok(prepared) =
+                            build_handoff_brief(&mut host, &parent_id, None, 8_000)
+                        && let Some(brief) = prepared["brief"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                    {
+                        sections.push(format!(
+                            "[Aries Parent Conversation Brief]\n{brief}\n[End brief]"
+                        ));
+                    }
+                    if !resolved_attachments.is_empty() {
+                        sections.push(format!(
+                            "[Aries Attached Context]\n{}\n[End attached context]",
+                            resolved_attachments.join("\n\n")
+                        ));
+                    }
+                    if (ctx.mode == "diff" || ctx.include_diff)
+                        && let Some(diff) = review_diff.as_ref()
+                    {
+                        sections.push(format_review_diff_context(
+                            &host.home,
+                            &worker_id,
+                            &child_cwd,
+                            diff,
+                            &mut review_diff_dir,
+                        ));
+                    }
+                    if sections.is_empty() {
+                        None
+                    } else {
+                        Some(truncate_chars(
+                            &sections.join("\n\n"),
+                            MAX_CONTEXT_TOTAL_CHARS,
+                        ))
+                    }
+                } else if role == "side" {
                     build_side_context_brief(
                         &mut host,
                         &parent_id,
@@ -3392,24 +4367,12 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     })
                 } else if role == "reviewer" {
                     review_diff.as_ref().map(|diff| {
-                        let artifact_note = diff
-                            .full_patch
-                            .as_deref()
-                            .and_then(|full| write_review_diff_artifact(&host.home, &worker_id, full))
-                            .map(|path| {
-                                if let Some(dir) = path.parent().and_then(Path::to_str) {
-                                    review_diff_dir = Some(dir.to_owned());
-                                }
-                                format!(
-                                    "\nNote: Inline diff above was truncated ({} bytes total). The complete uncommitted patch is saved at `{}` — read or search that file to inspect omitted hunks.",
-                                    diff.total_bytes,
-                                    path.display()
-                                )
-                            })
-                            .unwrap_or_default();
-                        format!(
-                            "[Aries Cross-Model Review · Uncommitted Changes in `{child_cwd}`]\n```diff\n{}\n```{artifact_note}\n[Use file read/search tools for any surrounding context needed.]",
-                            diff.inline
+                        format_review_diff_context(
+                            &host.home,
+                            &worker_id,
+                            &child_cwd,
+                            diff,
+                            &mut review_diff_dir,
                         )
                     })
                 } else {
@@ -3417,11 +4380,11 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 };
                 let worker_instructions = if role == "side" {
                     Some(format!(
-                        "You are in a READ-ONLY side chat in `{child_cwd}`. Answer directly and concisely from the parent conversation context and workspace snapshot first. If you need to inspect code, prefer file read/search tools rather than running shell commands. Do NOT modify files, enter plan mode, or call ExitPlanMode."
+                        "You are in a READ-ONLY side chat in `{child_cwd}`. Answer directly and concisely from the parent conversation context and workspace snapshot first. If you need to inspect workspace files, prefer file read/search tools rather than running shell commands. Do NOT modify files, enter plan mode, or call ExitPlanMode."
                     ))
                 } else if role == "reviewer" {
                     Some(format!(
-                        "You are running a READ-ONLY code review in `{child_cwd}`. Inspect the provided uncommitted diff and use file read/search tools as needed without modifying files. Do NOT enter plan mode or call ExitPlanMode; reply directly with concrete findings."
+                        "You are running a READ-ONLY review in `{child_cwd}`. Inspect the provided context and use file read/search tools as needed without modifying files. Do NOT enter plan mode or call ExitPlanMode; reply directly with concrete findings."
                     ))
                 } else if let Some(ref run_dir) = isolated_run_dir {
                     let board_note = board_shared
@@ -3562,12 +4525,19 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 }
                 let enriched =
                     host::enrich(&host.home, &host.state, &host.state.agents[&worker_id]);
-                Ok(json!({
+                let mut out = json!({
                     "workerId": worker_id,
                     "agent": enriched,
                     "isolation": isolation,
                     "remainingDepth": MAX_DEPTH.saturating_sub(child_depth),
-                }))
+                });
+                if let Some(ref reason) = route_reason {
+                    out["routeReason"] = json!(reason);
+                }
+                if used_fallback {
+                    out["usedFallback"] = json!(true);
+                }
+                Ok(out)
             })();
 
             match spawn_result {
@@ -4182,6 +5152,70 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             Ok(reply(list_targets(&config)))
         })(),
 
+        "agent.orchestration.route.request" => (|| {
+            let host = shared.borrow();
+            let caller_provider: Option<String> = if let Some(tok) = request["token"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let caller_id = agent_by_token(&host.state, tok)?;
+                host.state
+                    .agents
+                    .get(&caller_id)
+                    .and_then(|a| a["provider"].as_str())
+                    .map(str::to_owned)
+            } else if let Some(explicit) = request["callerProvider"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(explicit.to_owned())
+            } else if let Some(aid) = request["agentId"]
+                .as_str()
+                .or_else(|| request["parentAgentId"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                host.state
+                    .agents
+                    .get(aid)
+                    .and_then(|a| a["provider"].as_str())
+                    .map(str::to_owned)
+            } else {
+                None
+            };
+            let config = crate::config::read(&host.home).map_err(|e| e.to_string())?;
+            let raw_to = request["to"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let raw_route = request.get("route").filter(|v| !v.is_null());
+            let res = if raw_to.is_none() {
+                let route_val = raw_route.cloned().unwrap_or_else(|| json!({}));
+                resolve_route(&config, caller_provider.as_deref(), &route_val)?
+            } else {
+                let (provider, family, label, model, route_reason, used_fallback, candidates) =
+                    resolve_target_or_route_with_quota(
+                        &config,
+                        caller_provider.as_deref(),
+                        raw_to,
+                        raw_route,
+                        crate::account::cached_quota,
+                    )?;
+                RouteResolution {
+                    provider,
+                    family,
+                    label,
+                    model,
+                    reason: route_reason.unwrap_or_else(|| "explicit target".to_owned()),
+                    used_fallback,
+                    candidates,
+                }
+            };
+            Ok(reply(res.to_json()))
+        })(),
+
         "agent.worker.list.request" => (|| {
             let host = shared.borrow();
             let parent_id = if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
@@ -4751,12 +5785,13 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
 pub(crate) fn mcp_tool_schema() -> Value {
     json!({
         "name": "aries_orch",
-        "description": "Cross-provider collab (prefer native subagents for same-provider). board op: list|read|publish.",
+        "description": "Cross-provider collab (native subagents for same-provider). to: target|route:*.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["targets", "delegate", "status", "send", "read", "diff", "artifacts", "cancel", "board"]},
                 "to": {"type": "string"},
+                "route": {"type": "object"},
                 "prompt": {"type": "string"},
                 "workerId": {"type": "string"},
                 "role": {"type": "string", "enum": ["worker", "reviewer"]},
@@ -4830,17 +5865,25 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "type": "agent.orchestration.targets.request",
                         "token": token,
                     })),
+                    "route" => Ok(json!({
+                        "type": "agent.orchestration.route.request",
+                        "token": token,
+                        "to": args["to"],
+                        "route": args["route"],
+                    })),
                     "delegate" | "spawn" => Ok(json!({
                         "type": "agent.worker.spawn.request",
                         "token": token,
                         "to": args["to"],
+                        "route": args["route"],
+                        "context": args["context"],
                         "prompt": args["prompt"],
                         "role": args["role"],
                         "isolation": args["isolation"],
                         "wakeGroupId": args["group"],
                         "label": args["label"],
                         "timeoutSecs": args["timeoutSecs"],
-                        "notifyParent": true,
+                        "notifyParent": args["notifyParent"].as_bool().unwrap_or(true),
                     })),
                     "status" => Ok(json!({
                         "type": "agent.worker.list.request",
@@ -5532,5 +6575,328 @@ mod tests {
                 assert!(err.contains("already exist"), "unexpected err: {err}");
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn meta_router_strategies_quota_capabilities_and_opt_in_fallback() {
+        let cfg = json!({
+            "providers": {
+                "claude": {
+                    "enabled": true,
+                    "command": ["/bin/sh"],
+                    "env": {"ANTHROPIC_API_KEY": "k1"},
+                    "models": [{"id": "claude-main", "label": "Claude Main", "isDefault": true}]
+                },
+                "work-claude": {
+                    "extends": "claude",
+                    "enabled": true,
+                    "command": ["/bin/sh"],
+                    "env": {"ANTHROPIC_API_KEY": "k2"},
+                    "models": [{"id": "claude-work", "label": "Claude Work", "isDefault": true}]
+                },
+                "codex": {
+                    "enabled": true,
+                    "command": ["/bin/sh"],
+                    "env": {"OPENAI_API_KEY": "k3"},
+                    "models": [{"id": "codex-default", "label": "Codex Default", "isDefault": true}]
+                },
+                "custom-codex": {
+                    "extends": "codex",
+                    "enabled": true,
+                    "command": ["/bin/sh"],
+                    "env": {"OPENAI_API_KEY": "k4"},
+                    "models": [{"id": "codex-alt", "label": "Codex Alt", "isDefault": true}]
+                },
+                "grok": {
+                    "enabled": true,
+                    "command": ["/bin/sh"],
+                    "env": {"XAI_API_KEY": "k5"},
+                    "models": [{"id": "grok-1", "label": "Grok 1", "isDefault": true}]
+                },
+                "antigravity": { "enabled": false },
+                "disabled-codex": {
+                    "extends": "codex",
+                    "enabled": false,
+                    "command": ["/bin/sh"]
+                },
+                "unsigned-claude": {
+                    "extends": "claude",
+                    "enabled": true,
+                    "command": ["/bin/sh"],
+                    "env": {"CLAUDE_CONFIG_DIR": "/nonexistent-aries-test-dir-for-unsigned"}
+                }
+            }
+        });
+
+        // 1. `different_provider` from `work-claude` excludes ONLY `work-claude`, allowing `claude` (same family).
+        let diff_prov = resolve_route_with_quota(
+            &cfg,
+            Some("work-claude"),
+            &RouteSpec {
+                strategy: "different_provider".into(),
+                exclude_providers: vec!["codex".into(), "custom-codex".into(), "grok".into()],
+                ..Default::default()
+            },
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(diff_prov.provider, "claude");
+        assert_eq!(diff_prov.family, "claude");
+        assert!(!diff_prov.used_fallback);
+
+        // 2. `different_family` from `work-claude` (custom extends of claude) excludes ALL claude-family accounts!
+        let diff_fam = resolve_route_with_quota(
+            &cfg,
+            Some("work-claude"),
+            &RouteSpec {
+                strategy: "different_family".into(),
+                ..Default::default()
+            },
+            |_| None,
+        )
+        .unwrap();
+        assert_ne!(diff_fam.family, "claude");
+        assert!(diff_fam.reason.contains("different_family"));
+        assert!(!diff_fam.used_fallback);
+
+        // 3. `preferQuota`: ranks highest minimum remaining % across windows first;
+        //    providers without cached quota rank neutrally at 50% (beating low-quota 10%, losing to 82%).
+        let quota_fn = |prov: &str| -> Option<Value> {
+            match prov {
+                "codex" => Some(json!({
+                    "windows": [
+                        {"id": "5h", "usedPct": 90.0},
+                        {"id": "weekly", "usedPct": 20.0}
+                    ]
+                })),
+                "custom-codex" => Some(json!({
+                    "windows": [
+                        {"id": "5h", "usedPct": 18.0},
+                        {"id": "weekly", "usedPct": 12.0}
+                    ]
+                })),
+                "grok" => None, // No cached quota -> neutral 50%
+                _ => None,
+            }
+        };
+        let best_quota = resolve_route_with_quota(
+            &cfg,
+            Some("work-claude"),
+            &RouteSpec {
+                strategy: "different_family".into(),
+                prefer_quota: true,
+                ..Default::default()
+            },
+            quota_fn,
+        )
+        .unwrap();
+        assert_eq!(best_quota.provider, "custom-codex");
+        assert_eq!(best_quota.model.as_deref(), Some("codex-alt"));
+        assert!(
+            best_quota.reason.contains("82%"),
+            "expected 82% min remaining quota in reason: {}",
+            best_quota.reason
+        );
+
+        // Exclude `custom-codex` (82%): `grok` (no cached quota = neutral 50%) MUST beat `codex` (10% min remaining)!
+        let neutral_beats_low = resolve_route_with_quota(
+            &cfg,
+            Some("work-claude"),
+            &RouteSpec {
+                strategy: "different_family".into(),
+                prefer_quota: true,
+                exclude_providers: vec!["custom-codex".into()],
+                ..Default::default()
+            },
+            quota_fn,
+        )
+        .unwrap();
+        assert_eq!(neutral_beats_low.provider, "grok");
+
+        // 4. `requireCapabilities`: filters strictly against provider::capabilities(family).
+        let need_rewind = resolve_route_with_quota(
+            &cfg,
+            Some("codex"),
+            &RouteSpec {
+                strategy: "different_family".into(),
+                require_capabilities: vec!["canRewindFiles".into()],
+                ..Default::default()
+            },
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(need_rewind.family, "claude");
+
+        let need_sandbox = resolve_route_with_quota(
+            &cfg,
+            Some("claude"),
+            &RouteSpec {
+                strategy: "different_family".into(),
+                require_capabilities: vec!["hasReadOnlySandbox".into()],
+                ..Default::default()
+            },
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(need_sandbox.family, "codex");
+
+        // 5. Unsatisfiable route WITHOUT fallback MUST fail (zero silent fallback).
+        let no_fb = resolve_route_with_quota(
+            &cfg,
+            Some("claude"),
+            &RouteSpec {
+                strategy: "different_family".into(),
+                require_capabilities: vec!["canRewindFiles".into()],
+                ..Default::default()
+            },
+            |_| None,
+        );
+        assert!(no_fb.is_err(), "must not silently fall back when fallback is absent");
+
+        // 6. Same unsatisfiable route WITH opt-in `fallback` skips disabled entries and picks first ready fallback.
+        let with_fb = resolve_route_with_quota(
+            &cfg,
+            Some("claude"),
+            &RouteSpec {
+                strategy: "different_family".into(),
+                require_capabilities: vec!["canRewindFiles".into()],
+                fallback: vec!["disabled-codex".into(), "custom-codex:codex-alt".into()],
+                ..Default::default()
+            },
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(with_fb.provider, "custom-codex");
+        assert_eq!(with_fb.model.as_deref(), Some("codex-alt"));
+        assert!(with_fb.used_fallback);
+        assert!(with_fb.reason.contains("fallback"));
+
+        // 7. Explicit `to` + opt-in `route.fallback` falls back ONLY when fallback is explicitly provided.
+        let disabled_no_fb = resolve_target_or_route_with_quota(
+            &cfg,
+            Some("claude"),
+            Some("disabled-codex"),
+            None,
+            |_| None,
+        );
+        assert!(disabled_no_fb.is_err());
+
+        let (fb_p, fb_f, _, fb_m, fb_reason, fb_used, _) = resolve_target_or_route_with_quota(
+            &cfg,
+            Some("claude"),
+            Some("disabled-codex"),
+            Some(&json!({"fallback": ["codex"]})),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!((fb_p.as_str(), fb_f, fb_m.as_deref()), ("codex", "codex", Some("codex-default")));
+        assert!(fb_used);
+        assert!(fb_reason.unwrap().contains("fallback"));
+
+        // 8. Signed-in candidates preferred over unsigned candidates even when unsigned has high quota.
+        if std::env::var("ANTHROPIC_API_KEY").is_err()
+            && std::env::var("ANTHROPIC_AUTH_TOKEN").is_err()
+            && std::env::var("ANTHROPIC_BASE_URL").is_err()
+        {
+            let signed_pref = resolve_route_with_quota(
+                &cfg,
+                Some("codex"),
+                &RouteSpec {
+                    strategy: "different_family".into(),
+                    prefer_quota: true,
+                    exclude_providers: vec!["grok".into(), "work-claude".into()],
+                    ..Default::default()
+                },
+                |p| match p {
+                    "unsigned-claude" => Some(json!({"windows": [{"id": "5h", "usedPct": 1.0}]})),
+                    "claude" => Some(json!({"windows": [{"id": "5h", "usedPct": 70.0}]})),
+                    _ => None,
+                },
+            )
+            .unwrap();
+            assert_eq!(signed_pref.provider, "claude");
+        }
+    }
+
+    #[test]
+    fn route_shorthand_parses_directives_and_rejects_unknown_tokens() {
+        assert_eq!(parse_route_shorthand("codex").unwrap(), None);
+        let s1 = parse_route_shorthand("route:different_provider").unwrap().unwrap();
+        assert_eq!(s1.strategy, "different_provider");
+        assert!(!s1.prefer_quota);
+
+        let s2 = parse_route_shorthand("route:different_family+prefer_quota,cap:enforcesReadOnly,fallback:codex")
+            .unwrap()
+            .unwrap();
+        assert_eq!(s2.strategy, "different_family");
+        assert!(s2.prefer_quota);
+        assert_eq!(s2.require_capabilities, vec!["enforcesReadOnly"]);
+        assert_eq!(s2.fallback, vec!["codex"]);
+
+        assert!(parse_route_shorthand("route:").is_err());
+        assert!(parse_route_shorthand("route:unknown_mode").is_err());
+        assert!(crate::provider::policy::is_safe_aries_orch_cli(
+            "aries delegate --route different_family --prefer-quota --require enforcesReadOnly --fallback codex --context clean --attach README.md --no-notify \"Check\""
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn context_file_attachment_validates_allowed_roots_and_blocks_traversal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let ws = tmp.path().join("workspace");
+        let outside = tmp.path().join("outside");
+        let board_shared = board_shared_dir(&home, "root-1");
+        let board_run = board_runs_dir(&home, "root-1").join("w1");
+        let other_board = board_shared_dir(&home, "root-other");
+        for d in [&ws, &outside, &board_shared, &board_run, &other_board] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(ws.join("notes.md"), "Workspace note content").unwrap();
+        fs::write(board_shared.join("shared.md"), "Shared board content").unwrap();
+        fs::write(board_run.join("draft.md"), "Isolated run draft").unwrap();
+        fs::write(outside.join("secret.txt"), "TOP SECRET").unwrap();
+        fs::write(other_board.join("other.md"), "OTHER BOARD SECRET").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("leak.txt")).unwrap();
+
+        let ws_str = ws.to_str().unwrap();
+        // Allowed: relative inside workspace, abs inside board/shared, abs inside board/runs
+        let ok_ws = read_attached_context_file(&home, "root-1", ws_str, "notes.md").unwrap();
+        assert!(ok_ws.contains("Workspace note content"));
+        let ok_shared = read_attached_context_file(
+            &home,
+            "root-1",
+            ws_str,
+            board_shared.join("shared.md").to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(ok_shared.contains("Shared board content"));
+        let ok_run = read_attached_context_file(
+            &home,
+            "root-1",
+            ws_str,
+            board_run.join("draft.md").to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(ok_run.contains("Isolated run draft"));
+
+        // Rejected: .. traversal, absolute outside path, symlink escape, other conversation's board
+        assert!(read_attached_context_file(&home, "root-1", ws_str, "../outside/secret.txt").is_err());
+        assert!(
+            read_attached_context_file(&home, "root-1", ws_str, outside.join("secret.txt").to_str().unwrap())
+                .is_err()
+        );
+        assert!(read_attached_context_file(&home, "root-1", ws_str, "leak.txt").is_err());
+        assert!(
+            read_attached_context_file(
+                &home,
+                "root-1",
+                ws_str,
+                other_board.join("other.md").to_str().unwrap()
+            )
+            .is_err()
+        );
     }
 }

@@ -460,6 +460,8 @@ export interface AgentLineage {
   artifacts?: WorkerArtifact[]
   /** How parent context was inherited for side chats: `'fork'` (native) | `'brief'` (portable). */
   contextMode?: string
+  /** Concise human-readable Meta-Router explanation when auto-routed or resolved via fallback. */
+  routeReason?: string
 }
 
 export interface AgentSegment {
@@ -571,6 +573,7 @@ function lineageOf(v: unknown): AgentLineage | undefined {
     ...(appliedPaths.length ? { appliedPaths } : {}),
     worktreeRemoved: bool(l, 'worktreeRemoved'),
     contextMode: str(l, 'contextMode'),
+    routeReason: str(l, 'routeReason'),
     ...(diffStat ? { diffStat } : {}),
     ...(artifacts.length ? { artifacts } : {}),
   }

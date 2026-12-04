@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent, Provider } from '@aries/core/model'
-import { defaultHandoffMode, defaultWorktreeMode, globalAttentionSummary, modeRank } from './store'
+import {
+  buildForwardAttachments,
+  defaultHandoffMode,
+  defaultWorktreeMode,
+  globalAttentionSummary,
+  modeRank,
+  parseRoutePreview,
+  pickDefaultCompareWorkers,
+  planDelegateSpawns,
+  toggleCompareWorker,
+} from './store'
 import { resolveWorkerDiffApplyPaths } from './WorkerDiffDialog'
 
 const makeAgent = (over: Partial<Agent> = {}): Agent => ({
@@ -165,5 +175,163 @@ describe('cross-provider permission inheritance helpers', () => {
     expect(resolveWorkerDiffApplyPaths(displayed, new Set(['a.ts', 'b.ts', 'c.ts']))).toEqual(['a.ts', 'b.ts', 'c.ts'])
     expect(resolveWorkerDiffApplyPaths(displayed, new Set(['b.ts']))).toEqual(['b.ts'])
     expect(resolveWorkerDiffApplyPaths(displayed, new Set())).toEqual([])
+  })
+})
+
+describe('M3 Meta-Router, multi-target fan-out, forward & compare helpers', () => {
+  const providers: Provider[] = [
+    makeProvider('claude', 'claude', 'auto', ['default', 'acceptEdits', 'auto']),
+    makeProvider('codex', 'codex', 'auto', ['auto', 'read-only']),
+    makeProvider('work-grok', 'grok', 'auto', ['default', 'acceptEdits', 'auto']),
+  ]
+
+  it('parses Meta-Router route previews with candidates, quota percentages, and fallback flag', () => {
+    const parsed = parseRoutePreview({
+      provider: 'codex',
+      family: 'codex',
+      label: 'Codex',
+      model: 'gpt-5.4',
+      reason: 'different_family · highest remaining quota (82%)',
+      usedFallback: false,
+      candidates: [
+        {
+          provider: 'claude',
+          family: 'claude',
+          label: 'Claude',
+          signedIn: true,
+          eligible: false,
+          excludedReason: 'same family as caller',
+        },
+        {
+          provider: 'codex',
+          family: 'codex',
+          label: 'Codex',
+          model: 'gpt-5.4',
+          signedIn: true,
+          remainingQuotaPct: 82,
+          eligible: true,
+        },
+      ],
+    })
+    expect(parsed).toMatchObject({
+      provider: 'codex',
+      family: 'codex',
+      model: 'gpt-5.4',
+      reason: 'different_family · highest remaining quota (82%)',
+      usedFallback: false,
+    })
+    expect(parsed?.candidates).toHaveLength(2)
+    expect(parsed?.candidates[1].remainingQuotaPct).toBe(82)
+    expect(parseRoutePreview({})).toBeNull()
+  })
+
+  it('plans single-target, multi-target fan-out (shared wakeGroupId), and auto-route spawns', () => {
+    const parent = makeAgent({ id: 'root-1', provider: 'claude' })
+
+    const single = planDelegateSpawns({
+      parent,
+      prompt: 'Analyze tradeoffs',
+      isolation: 'readonly',
+      notifyParent: false,
+      context: { mode: 'attach', attachments: [{ kind: 'message', text: 'Draft 1', label: 'Claude' }] },
+      targets: [{ provider: 'codex', model: 'gpt-5.4', modeId: 'auto' }],
+      providers,
+    })
+    expect(single).toHaveLength(1)
+    expect(single[0]).toMatchObject({
+      parentAgentId: 'root-1',
+      to: 'codex:gpt-5.4',
+      isolation: 'shared-readonly',
+      notifyParent: false,
+      context: { mode: 'attach', attachments: [{ kind: 'message', text: 'Draft 1', label: 'Claude' }] },
+    })
+    expect(single[0].wakeGroupId).toBeUndefined()
+    expect(single[0].modeId).toBeUndefined()
+
+    const fanout = planDelegateSpawns({
+      parent,
+      prompt: 'Write competing proposals',
+      label: 'Proposal',
+      isolation: 'isolated',
+      notifyParent: true,
+      context: { mode: 'clean' },
+      targets: [
+        { provider: 'codex', model: 'gpt-5.4', modeId: 'auto' },
+        { provider: 'work-grok', model: 'grok-3', modeId: 'acceptEdits' },
+      ],
+      providers,
+      groupIdSeed: 'seed123',
+    })
+    expect(fanout).toHaveLength(2)
+    expect(fanout[0].wakeGroupId).toBe('grp-seed123')
+    expect(fanout[1].wakeGroupId).toBe('grp-seed123')
+    expect(fanout[0].label).toBe('Proposal · codex')
+    expect(fanout[1].label).toBe('Proposal · work-grok')
+    expect(fanout[0].isolation).toBe('isolated')
+    expect(fanout[1].modeId).toBe('acceptEdits')
+
+    const autoRouted = planDelegateSpawns({
+      parent,
+      prompt: 'Second opinion',
+      isolation: 'readonly',
+      notifyParent: false,
+      context: { mode: 'brief' },
+      route: { strategy: 'different_family', preferQuota: true },
+      providers,
+    })
+    expect(autoRouted).toHaveLength(1)
+    expect(autoRouted[0].to).toBeUndefined()
+    expect(autoRouted[0].route).toEqual({ strategy: 'different_family', preferQuota: true })
+    expect(autoRouted[0].context).toEqual({ mode: 'brief' })
+  })
+
+  it('builds forward attachments from reply and isolated-dir artifacts (capped at 4)', () => {
+    const worker = makeAgent({
+      id: 'w-iso',
+      provider: 'codex',
+      title: 'Market research',
+      lineage: {
+        isolation: 'isolated-dir',
+        runDir: '/home/boards/root/runs/w-iso/',
+        label: 'Research',
+        artifacts: [
+          { relativePath: 'summary.md', sizeBytes: 100, modifiedAt: '' },
+          { relativePath: 'table.csv', sizeBytes: 200, modifiedAt: '' },
+          { relativePath: 'a.md', sizeBytes: 10, modifiedAt: '' },
+          { relativePath: 'b.md', sizeBytes: 10, modifiedAt: '' },
+          { relativePath: 'c.md', sizeBytes: 10, modifiedAt: '' },
+        ],
+      },
+    })
+    const atts = buildForwardAttachments(worker, 'Key conclusion here.', 'Codex')
+    expect(atts).toHaveLength(5)
+    expect(atts[0]).toEqual({ kind: 'message', label: 'Codex · Research', text: 'Key conclusion here.' })
+    expect(atts[1]).toEqual({ kind: 'file', path: '/home/boards/root/runs/w-iso/summary.md' })
+    expect(atts[4]).toEqual({ kind: 'file', path: '/home/boards/root/runs/w-iso/b.md' })
+  })
+
+  it('selects default compare workers preferring latest parallel cohort and toggles within 1..3 columns', () => {
+    const w1 = makeAgent({ id: 'w1', createdAt: '2026-12-04T00:01:00Z' })
+    const w2 = makeAgent({ id: 'w2', createdAt: '2026-12-04T00:02:00Z' })
+    const w3 = makeAgent({
+      id: 'w3',
+      createdAt: '2026-12-04T00:03:00Z',
+      lineage: { wakeGroupId: 'grp-a' },
+    })
+    const w4 = makeAgent({
+      id: 'w4',
+      createdAt: '2026-12-04T00:04:00Z',
+      lineage: { wakeGroupId: 'grp-a' },
+    })
+    expect(pickDefaultCompareWorkers([w1, w2])).toEqual(['w1', 'w2'])
+    expect(pickDefaultCompareWorkers([w1, w2, w3, w4])).toEqual(['w3', 'w4'])
+
+    const plain4 = makeAgent({ id: 'w4-plain', createdAt: '2026-12-04T00:04:00Z' })
+    expect(pickDefaultCompareWorkers([w1, w2, w3, plain4])).toEqual(['w2', 'w3', 'w4-plain'])
+
+    expect(toggleCompareWorker(['w1'], 'w1')).toEqual(['w1'])
+    expect(toggleCompareWorker(['w1', 'w2'], 'w1')).toEqual(['w2'])
+    expect(toggleCompareWorker(['w1', 'w2'], 'w3')).toEqual(['w1', 'w2', 'w3'])
+    expect(toggleCompareWorker(['w1', 'w2', 'w3'], 'w4')).toEqual(['w2', 'w3', 'w4'])
   })
 })

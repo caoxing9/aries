@@ -3494,3 +3494,399 @@ done
         "board dir should be GC'd once last surviving promoted worker is deleted"
     );
 }
+
+#[tokio::test]
+async fn meta_router_rpc_spawn_extends_fallback_and_cli_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install_mock_codex(dir.path(), &codex_log);
+
+    // Configure custom `extends` accounts + a disabled account so dynamic discovery
+    // and family-level exclusion are exercised end-to-end.
+    fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string_pretty(&json!({
+            "providers": {
+                "work-claude": {
+                    "extends": "claude",
+                    "enabled": true,
+                    "command": [dir.path().join("claude").display().to_string()],
+                    "env": {"ANTHROPIC_API_KEY": "test-key"},
+                    "models": [{"id": "claude-work-v1", "label": "Claude Work", "isDefault": true}]
+                },
+                "codex": {
+                    "enabled": true,
+                    "command": [dir.path().join("codex").display().to_string()],
+                    "env": {"OPENAI_API_KEY": "test-key"},
+                    "models": [{"id": "codex-v1", "label": "Codex V1", "isDefault": true}]
+                },
+                "off-codex": {
+                    "extends": "codex",
+                    "enabled": false
+                },
+                "antigravity": {"enabled": false},
+                "grok": {"enabled": false}
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // 1. Start a parent conversation on custom `extends` provider `work-claude` (family = `claude`).
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "work-claude", "modeId": "auto"},
+                "initialPrompt": "Initial analysis"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // 2. Dry-run `agent.orchestration.route.request`: `different_family` from `work-claude`
+    //    MUST exclude BOTH `work-claude` and built-in `claude`, choosing `codex`.
+    let preview = ask(
+        &mut sock,
+        json!({
+            "type": "agent.orchestration.route.request",
+            "agentId": parent_id,
+            "route": {"strategy": "different_family", "preferQuota": true}
+        }),
+    )
+    .await;
+    assert_eq!(preview["type"], "agent.orchestration.route.response");
+    assert_eq!(preview["payload"]["provider"], "codex");
+    assert_eq!(preview["payload"]["family"], "codex");
+    assert_eq!(preview["payload"]["usedFallback"], false);
+    assert!(
+        preview["payload"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("different_family")
+    );
+    assert!(preview["payload"]["candidates"].as_array().unwrap().len() >= 2);
+
+    // 3. Spawn via `route` object -> chooses `codex` and persists `lineage.routeReason`.
+    let routed = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "route": {"strategy": "different_family", "requireCapabilities": ["hasReadOnlySandbox"]},
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "routed-check",
+            "prompt": "Independent check"
+        }),
+    )
+    .await;
+    assert_eq!(routed["type"], "agent.worker.spawn.response");
+    assert_eq!(routed["payload"]["agent"]["provider"], "codex");
+    let reason = routed["payload"]["agent"]["lineage"]["routeReason"]
+        .as_str()
+        .expect("persisted routeReason");
+    assert!(reason.contains("different_family") && reason.contains("hasReadOnlySandbox"), "{reason}");
+    wait_turn_done(&mut sock, routed["payload"]["workerId"].as_str().unwrap()).await;
+
+    // 4. Spawn via compact `to: "route:different_family"` shorthand!
+    let shorthand = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "route:different_family+prefer_quota",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "shorthand-check",
+            "prompt": "Check via shorthand"
+        }),
+    )
+    .await;
+    assert_eq!(shorthand["type"], "agent.worker.spawn.response");
+    assert_eq!(shorthand["payload"]["agent"]["provider"], "codex");
+    assert!(shorthand["payload"]["routeReason"].is_string());
+    wait_turn_done(&mut sock, shorthand["payload"]["workerId"].as_str().unwrap()).await;
+
+    // 5. Disabled primary WITHOUT fallback MUST fail; WITH explicit fallback succeeds & records `usedFallback: true`.
+    let no_fb = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "off-codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "prompt": "Should fail"
+        }),
+    )
+    .await;
+    assert_eq!(no_fb["type"], "rpc_error");
+
+    let with_fb = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "off-codex",
+            "route": {"fallback": ["codex"]},
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "fallback-worker",
+            "prompt": "Run via fallback"
+        }),
+    )
+    .await;
+    assert_eq!(with_fb["type"], "agent.worker.spawn.response");
+    assert_eq!(with_fb["payload"]["agent"]["provider"], "codex");
+    assert_eq!(with_fb["payload"]["usedFallback"], true);
+    assert!(
+        with_fb["payload"]["agent"]["lineage"]["routeReason"]
+            .as_str()
+            .unwrap()
+            .contains("fallback")
+    );
+    wait_turn_done(&mut sock, with_fb["payload"]["workerId"].as_str().unwrap()).await;
+
+    // 6. CLI `aries delegate` with `--route`, `--prefer-quota`, `--require`, `--no-notify`, `--context`, `--attach`.
+    fs::write(repo_dir.join("brief.txt"), "CLI_ATTACHED_BRIEF_CONTENT\n").unwrap();
+    let cli_out = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .env_remove("ARIES_AGENT_TOKEN")
+        .args([
+            "delegate",
+            "--home",
+            svc.0.path().to_str().unwrap(),
+            "--parent",
+            &parent_id,
+            "--route",
+            "different_family",
+            "--prefer-quota",
+            "--require",
+            "hasReadOnlySandbox",
+            "--isolation",
+            "readonly",
+            "--no-notify",
+            "--context",
+            "attach",
+            "--attach",
+            "brief.txt",
+            "--json",
+            "Inspect brief",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        cli_out.status.success(),
+        "cli delegate failed: {}",
+        String::from_utf8_lossy(&cli_out.stderr)
+    );
+    let cli_json: Value = serde_json::from_slice(&cli_out.stdout).unwrap();
+    assert_eq!(cli_json["agent"]["provider"], "codex");
+    assert_eq!(cli_json["agent"]["lineage"]["notifyParent"], false);
+    assert!(cli_json["routeReason"].as_str().unwrap().contains("different_family"));
+    wait_turn_done(&mut sock, cli_json["workerId"].as_str().unwrap()).await;
+    let codex_rpc = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap();
+    assert!(
+        codex_rpc.contains("CLI_ATTACHED_BRIEF_CONTENT"),
+        "expected CLI attached file in codex developerInstructions: {codex_rpc}"
+    );
+}
+
+#[tokio::test]
+async fn composable_context_modes_and_path_traversal_rejection() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    let outside_dir = dir.path().join("outside");
+    fs::create_dir_all(&repo_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+    init_git_repo(&repo_dir);
+    fs::write(repo_dir.join("notes.txt"), "ATTACHED_FILE_MARKER_42\n").unwrap();
+    fs::write(repo_dir.join("hello.txt"), "initial\nUNCOMMITTED_DIFF_MARKER_99\n").unwrap();
+    fs::write(outside_dir.join("secret.txt"), "OUTSIDE_SECRET_DO_NOT_READ\n").unwrap();
+    std::os::unix::fs::symlink(outside_dir.join("secret.txt"), repo_dir.join("escape_link.txt"))
+        .unwrap();
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install_mock_codex(dir.path(), &codex_log);
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "claude", "modeId": "auto"},
+                "initialPrompt": "PARENT_CONVERSATION_GOAL_TOKEN_777"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // Publish a board item on root's Shared Board.
+    let published = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": parent_id,
+            "title": "Research Finding",
+            "kind": "note",
+            "content": "BOARD_ITEM_MARKER_888"
+        }),
+    )
+    .await;
+    assert_eq!(published["type"], "agent.board.publish.response");
+    let board_item_id = published["payload"]["item"]["id"].as_str().unwrap().to_owned();
+
+    let rpc_log_path = codex_log.with_extension("log.rpc");
+    let rpc_len = || fs::read_to_string(&rpc_log_path).map(|s| s.len()).unwrap_or(0);
+    let rpc_since = |offset: usize| {
+        fs::read_to_string(&rpc_log_path)
+            .unwrap_or_default()
+            .get(offset..)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    // 1. `context.mode == "clean"` on a reviewer: MUST NOT inject parent brief OR git diff!
+    let off = rpc_len();
+    let clean_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "reviewer",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "context": {"mode": "clean"},
+            "prompt": "Fresh unbiased eyes"
+        }),
+    )
+    .await;
+    assert_eq!(clean_w["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, clean_w["payload"]["workerId"].as_str().unwrap()).await;
+    let clean_rpc = rpc_since(off);
+    assert!(!clean_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{clean_rpc}");
+    assert!(!clean_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{clean_rpc}");
+
+    // 2. `context.mode == "brief"` (includeDiff omitted/false): injects parent brief, NO git diff!
+    let off = rpc_len();
+    let brief_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "context": {"mode": "brief"},
+            "prompt": "Continue with brief"
+        }),
+    )
+    .await;
+    assert_eq!(brief_w["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, brief_w["payload"]["workerId"].as_str().unwrap()).await;
+    let brief_rpc = rpc_since(off);
+    assert!(brief_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{brief_rpc}");
+    assert!(!brief_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{brief_rpc}");
+
+    // 3. `context.mode == "attach"` with message + file + board item!
+    let off = rpc_len();
+    let attach_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "context": {
+                "mode": "attach",
+                "attachments": [
+                    {"kind": "message", "label": "Draft A", "text": "ATTACHED_MSG_MARKER_111"},
+                    {"kind": "file", "path": "notes.txt"},
+                    {"kind": "board", "itemId": board_item_id}
+                ]
+            },
+            "prompt": "Synthesize attachments"
+        }),
+    )
+    .await;
+    assert_eq!(attach_w["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, attach_w["payload"]["workerId"].as_str().unwrap()).await;
+    let attach_rpc = rpc_since(off);
+    assert!(attach_rpc.contains("ATTACHED_MSG_MARKER_111"), "{attach_rpc}");
+    assert!(attach_rpc.contains("ATTACHED_FILE_MARKER_42"), "{attach_rpc}");
+    assert!(attach_rpc.contains("BOARD_ITEM_MARKER_888"), "{attach_rpc}");
+    assert!(!attach_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{attach_rpc}");
+
+    // 4. `context.mode == "diff"`: attaches uncommitted git diff!
+    let off = rpc_len();
+    let diff_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "context": {"mode": "diff"},
+            "prompt": "Check diff"
+        }),
+    )
+    .await;
+    assert_eq!(diff_w["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, diff_w["payload"]["workerId"].as_str().unwrap()).await;
+    let diff_rpc = rpc_since(off);
+    assert!(diff_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{diff_rpc}");
+
+    // 5. Security: path traversal (`../outside/secret.txt`), absolute escape, and symlink escape MUST be rejected!
+    for bad_path in [
+        "../outside/secret.txt".to_owned(),
+        outside_dir.join("secret.txt").display().to_string(),
+        "escape_link.txt".to_owned(),
+    ] {
+        let rejected = ask(
+            &mut sock,
+            json!({
+                "type": "agent.worker.spawn.request",
+                "parentAgentId": parent_id,
+                "to": "codex",
+                "isolation": "readonly",
+                "notifyParent": false,
+                "context": {
+                    "mode": "attach",
+                    "attachments": [{"kind": "file", "path": bad_path}]
+                },
+                "prompt": "Should be rejected"
+            }),
+        )
+        .await;
+        assert_eq!(
+            rejected["type"], "rpc_error",
+            "expected path traversal rejection for {bad_path}: {rejected}"
+        );
+    }
+}

@@ -1,148 +1,487 @@
-// Lightweight "/delegate" modal: spawns a supervised child worker on any
-// available provider (defaulting to an isolated git worktree for safe edits,
-// or shared read-only inspection) and docks it beside the main conversation.
+// Unified cross-model modal: spawns 1 or more supervised workers in parallel
+// (or auto-routed via Meta-Router), with composable context (`clean` / `brief` /
+// `attach` / git `diff`), domain-agnostic isolation (git worktree vs non-git
+// output folder vs read-only), and explicit `notifyParent` delivery control.
 
-import { GitBranch, GitFork, Loader2, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import {
+  AlertTriangle,
+  Check,
+  FolderOutput,
+  GitBranch,
+  GitFork,
+  Loader2,
+  Paperclip,
+  Route,
+  ShieldCheck,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
-import { providerAvailable } from '@aries/core/model'
+import { providerAvailable, providerFamily } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
+import { refreshGit, useReview } from '../review/store'
 import {
   closeDelegateDialog,
+  type ContextMode,
   type DelegateDialogState,
   defaultOtherProvider,
   defaultWorktreeMode,
   modeRank,
-  spawnDelegatedWorker,
+  previewRoute,
+  type RoutePreview,
+  spawnDelegatedWorkers,
   useOrchestration,
 } from './store'
-import { providerFamily } from '@aries/core/model'
 
 function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
-  const providers = useApp((s) => s.providers).filter(providerAvailable)
-  // Order signed-in other providers first so cross-model delegation is one click away.
-  const ordered = [
-    ...providers.filter((p) => p.id !== state.agent.provider && p.signedIn),
-    ...providers.filter((p) => p.id !== state.agent.provider && !p.signedIn),
-    ...providers.filter((p) => p.id === state.agent.provider),
-  ]
-  const initial = defaultOtherProvider(state.agent.provider)
-  const initialProvider = ordered.find((p) => p.id === (initial?.provider ?? state.agent.provider)) ?? ordered[0]
-  const [provider, setProvider] = useState(initialProvider?.id ?? state.agent.provider)
-  const [model, setModel] = useState<string | undefined>(initial?.model)
-  const [modeId, setModeId] = useState<string | undefined>(() =>
-    defaultWorktreeMode(state.agent, initialProvider, providers),
+  const allProviders = useApp((s) => s.providers)
+  const providers = useMemo(() => allProviders.filter(providerAvailable), [allProviders])
+  const workspace = useApp((s) => (state.agent.workspaceId ? s.workspaces[state.agent.workspaceId] : undefined))
+  const cwd = workspace?.directory || state.agent.cwd || ''
+  const gitStatus = useReview((s) => (cwd ? s.status[cwd] : undefined))
+  const gitChanges = useReview((s) => (cwd ? s.changes[cwd] : undefined))
+
+  useEffect(() => {
+    if (cwd && gitStatus === undefined) refreshGit(cwd)
+  }, [cwd, gitStatus])
+
+  const isGit =
+    gitStatus?.isGit === true ||
+    (gitStatus?.isGit !== false &&
+      (workspace?.kind === 'worktree' || workspace?.kind === 'local_checkout' || !!workspace?.branch))
+  const hasGitChanges =
+    isGit &&
+    (!!gitStatus?.dirty ||
+      (gitChanges?.files.length ?? 0) > 0 ||
+      (workspace?.additions ?? 0) > 0 ||
+      (workspace?.deletions ?? 0) > 0)
+
+  // Order signed-in other providers first so cross-model collaboration is one click away.
+  const ordered = useMemo(
+    () => [
+      ...providers.filter((p) => p.id !== state.agent.provider && p.signedIn),
+      ...providers.filter((p) => p.id !== state.agent.provider && !p.signedIn),
+      ...providers.filter((p) => p.id === state.agent.provider),
+    ],
+    [providers, state.agent.provider],
   )
-  const [isolation, setIsolation] = useState<'worktree' | 'readonly'>('worktree')
-  const [label, setLabel] = useState('')
+
+  const initialSelected = useMemo(() => {
+    if (state.defaultProviders && state.defaultProviders.length > 0) {
+      const valid = state.defaultProviders.filter((id) => ordered.some((p) => p.id === id))
+      if (valid.length > 0) return valid
+    }
+    const fallback = defaultOtherProvider(state.agent.provider)
+    const first = ordered.find((p) => p.id === (fallback?.provider ?? state.agent.provider)) ?? ordered[0]
+    return first ? [first.id] : []
+  }, [ordered, state.agent.provider, state.defaultProviders])
+
+  const [autoRoute, setAutoRoute] = useState(state.autoRoute === true)
+  const [routeStrategy, setRouteStrategy] = useState<'different_provider' | 'different_family'>(
+    state.autoRouteStrategy ?? 'different_family',
+  )
+  const [preferQuota, setPreferQuota] = useState(true)
+  const [routePreview, setRoutePreview] = useState<RoutePreview | null>(null)
+  const [routeLoading, setRouteLoading] = useState(false)
+  const [routeError, setRouteError] = useState<string | null>(null)
+  const routeSeq = useRef(0)
+
+  const [selectedProviders, setSelectedProviders] = useState<string[]>(initialSelected)
+  const [modelsByProvider, setModelsByProvider] = useState<Record<string, string | undefined>>(() => {
+    const init: Record<string, string | undefined> = {}
+    for (const p of ordered) {
+      const def = p.models.find((m) => m.isDefault) ?? p.models[0]
+      init[p.id] = def?.id
+    }
+    return init
+  })
+  const [modesByProvider, setModesByProvider] = useState<Record<string, string | undefined>>(() => {
+    const init: Record<string, string | undefined> = {}
+    for (const p of ordered) {
+      init[p.id] = defaultWorktreeMode(state.agent, p, providers)
+    }
+    return init
+  })
+
+  const attachments = state.attachments ?? []
+  const hasAttachments = attachments.length > 0
+  const [contextMode, setContextMode] = useState<ContextMode>(() => {
+    if (state.contextMode) return state.contextMode
+    return hasAttachments ? 'attach' : 'clean'
+  })
+  const [isolation, setIsolation] = useState<'isolated' | 'readonly'>(
+    state.isolation ?? (hasAttachments ? 'readonly' : 'isolated'),
+  )
+  const [notifyParent, setNotifyParent] = useState<boolean>(state.notifyParent ?? !hasAttachments)
+  const [label, setLabel] = useState(state.label ?? '')
   const [prompt, setPrompt] = useState(state.prompt)
   const [submitting, setSubmitting] = useState(false)
 
-  const targetProvider = ordered.find((p) => p.id === provider) ?? ordered[0]
-  const models = targetProvider?.models ?? []
-  const targetFam = targetProvider ? providerFamily(targetProvider.id, providers) : 'claude'
-  const worktreeModes = (targetProvider?.modes ?? []).filter((m) => modeRank(targetFam, m.id) >= 1)
+  // Live Meta-Router dry-run preview whenever auto-route parameters change.
+  useEffect(() => {
+    if (!autoRoute) {
+      setRoutePreview(null)
+      setRouteError(null)
+      setRouteLoading(false)
+      return
+    }
+    const seq = ++routeSeq.current
+    setRouteLoading(true)
+    setRouteError(null)
+    previewRoute(state.agent, { strategy: routeStrategy, preferQuota })
+      .then((res) => {
+        if (seq !== routeSeq.current) return
+        setRoutePreview(res)
+        setRouteError(null)
+      })
+      .catch((err) => {
+        if (seq !== routeSeq.current) return
+        setRoutePreview(null)
+        setRouteError((err as Error).message || t('No matching provider available'))
+      })
+      .finally(() => {
+        if (seq === routeSeq.current) setRouteLoading(false)
+      })
+  }, [autoRoute, preferQuota, routeStrategy, state.agent])
 
-  const selectProvider = (id: string) => {
-    const p = ordered.find((x) => x.id === id)
-    const def = p?.models.find((m) => m.isDefault) ?? p?.models[0]
-    setProvider(id)
-    setModel(def?.id)
-    setModeId(defaultWorktreeMode(state.agent, p, providers))
+  // If `diff` was selected but git status settles as clean / non-git, fall back to `clean`.
+  const effectiveContextMode: ContextMode = contextMode === 'diff' && !hasGitChanges ? 'clean' : contextMode
+
+  const toggleProvider = (id: string) => {
+    setAutoRoute(false)
+    setSelectedProviders((prev) => {
+      if (prev.includes(id)) {
+        if (prev.length <= 1) return prev
+        return prev.filter((p) => p !== id)
+      }
+      return [...prev, id]
+    })
   }
+
+  const primaryProvider = ordered.find((p) => p.id === selectedProviders[0]) ?? ordered[0]
+  const singleMode = !autoRoute && selectedProviders.length === 1 && !!primaryProvider
+  const singleModels = singleMode ? primaryProvider.models : []
+  const singleFam = primaryProvider ? providerFamily(primaryProvider.id, providers) : ''
+  const singleWorktreeModes = singleMode ? primaryProvider.modes.filter((m) => modeRank(singleFam, m.id) >= 1) : []
+
+  const canSubmit =
+    !!prompt.trim() &&
+    !submitting &&
+    (autoRoute ? !routeLoading && !!routePreview && !routeError : selectedProviders.length > 0)
 
   const submit = async () => {
     const q = prompt.trim()
-    if (!q || submitting || !targetProvider) return
+    if (!q || !canSubmit) return
     setSubmitting(true)
-    const created = await spawnDelegatedWorker(state.agent, {
-      provider: targetProvider.id,
-      model,
-      modeId: isolation === 'worktree' ? modeId : undefined,
+    const context = {
+      mode: effectiveContextMode,
+      ...(effectiveContextMode === 'attach' && attachments.length > 0 ? { attachments } : {}),
+      ...(effectiveContextMode === 'diff' ? { includeDiff: true } : {}),
+    }
+    const created = await spawnDelegatedWorkers(state.agent, {
       prompt: q,
       label: label.trim() || undefined,
       isolation,
+      notifyParent,
+      context,
+      ...(autoRoute
+        ? { route: { strategy: routeStrategy, preferQuota } }
+        : {
+            targets: selectedProviders.map((pid) => ({
+              provider: pid,
+              model: modelsByProvider[pid],
+              modeId: isolation === 'isolated' ? modesByProvider[pid] : undefined,
+            })),
+          }),
     })
     setSubmitting(false)
-    if (created) closeDelegateDialog()
+    if (created.length > 0) closeDelegateDialog()
   }
+
+  const submitLabel = autoRoute
+    ? routePreview
+      ? tf('Auto-route to {}', routePreview.label)
+      : t('Auto-route')
+    : selectedProviders.length > 1
+      ? tf('Run in {} models', selectedProviders.length)
+      : tf('Delegate to {}', primaryProvider?.label ?? selectedProviders[0] ?? '')
+
+  const contextOptions: { id: ContextMode; label: string }[] = [
+    { id: 'clean', label: t('Clean') },
+    { id: 'brief', label: t('Brief') },
+    ...(hasAttachments ? [{ id: 'attach' as const, label: t('Attached') }] : []),
+    ...(hasGitChanges ? [{ id: 'diff' as const, label: t('Changes diff') }] : []),
+  ]
 
   return (
     <Dialog open onOpenChange={(open) => !open && closeDelegateDialog()}>
-      <DialogContent className="max-w-[540px] gap-4" data-testid="delegate-dialog">
+      <DialogContent className="max-w-[580px] gap-3.5" data-testid="delegate-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[15px]">
             <GitFork className="size-4 text-primary" />
-            {t('Delegate a parallel subtask')}
+            {state.title || t('Delegate a parallel subtask')}
           </DialogTitle>
           <DialogDescription>
-            {t(
-              'Runs a supervised child agent beside this conversation. Results summarize back automatically, and worktree edits can be applied with one click.',
-            )}
+            {t('Runs one or more supervised models beside this conversation with customizable context and delivery.')}
           </DialogDescription>
         </DialogHeader>
 
-        {/* Provider pills + model selector */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Target selection: Multi-select providers OR Auto-route */}
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setAutoRoute((v) => !v)}
+              data-testid="delegate-autoroute-toggle"
+              className={cn(
+                'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
+                autoRoute
+                  ? 'border-primary bg-primary/12 font-medium text-primary'
+                  : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
+              )}
+            >
+              <Route className="size-3.5" />
+              <span>{t('Auto-route')}</span>
+            </button>
+            <div className="mx-0.5 h-4 w-px bg-border" />
+            {ordered.map((p) => {
+              const selected = !autoRoute && selectedProviders.includes(p.id)
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => toggleProvider(p.id)}
+                  data-testid={`delegate-provider-${p.id}`}
+                  aria-pressed={selected}
+                  className={cn(
+                    'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
+                    selected
+                      ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
+                      : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
+                  )}
+                >
+                  <Mark provider={p.id} size={14} />
+                  <span>{p.label}</span>
+                  {selected && selectedProviders.length > 1 && <Check className="size-3 text-primary" />}
+                </button>
+              )
+            })}
+            {!autoRoute && selectedProviders.length > 1 && (
+              <span className="ml-auto rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                {tf('Parallel · {} models', selectedProviders.length)}
+              </span>
+            )}
+            {singleMode && singleModels.length > 0 && (
+              <select
+                aria-label={t('Model')}
+                value={modelsByProvider[primaryProvider.id] ?? ''}
+                onChange={(e) =>
+                  setModelsByProvider((prev) => ({ ...prev, [primaryProvider.id]: e.target.value || undefined }))
+                }
+                className="ml-auto h-7 max-w-[210px] rounded-md border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary/60"
+              >
+                {singleModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Auto-route controls + live Meta-Router preview */}
+          {autoRoute && (
+            <div
+              className="flex flex-col gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2"
+              data-testid="delegate-autoroute-panel"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['different_family', 'different_provider'] as const).map((strat) => (
+                  <button
+                    key={strat}
+                    type="button"
+                    onClick={() => setRouteStrategy(strat)}
+                    className={cn(
+                      'rounded-md border px-2 py-0.5 text-[11.5px] transition-colors',
+                      routeStrategy === strat
+                        ? 'border-primary/60 bg-background font-medium text-foreground'
+                        : 'border-transparent text-muted-foreground hover:bg-background/70 hover:text-foreground',
+                    )}
+                  >
+                    {strat === 'different_family' ? t('Different family') : t('Different provider')}
+                  </button>
+                ))}
+                <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11.5px] text-muted-foreground select-none">
+                  <input
+                    type="checkbox"
+                    checked={preferQuota}
+                    onChange={(e) => setPreferQuota(e.target.checked)}
+                    className="size-3.5 accent-primary"
+                  />
+                  <span>{t('Prefer highest quota')}</span>
+                </label>
+              </div>
+              <div className="flex items-center gap-2 text-[12px]">
+                {routeLoading ? (
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    {t('Auto-routing…')}
+                  </span>
+                ) : routeError ? (
+                  <span className="flex items-center gap-1.5 text-(--danger)">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    <span>{routeError}</span>
+                  </span>
+                ) : routePreview ? (
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                    <Mark provider={routePreview.provider} size={14} />
+                    <span className="font-medium text-foreground">{routePreview.label}</span>
+                    {routePreview.model && (
+                      <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                        {routePreview.model}
+                      </span>
+                    )}
+                    {routePreview.reason && (
+                      <span className="truncate text-[11px] text-muted-foreground">· {routePreview.reason}</span>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {/* Compact per-provider model selectors when running >1 providers in parallel */}
+          {!autoRoute && selectedProviders.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/25 px-2.5 py-1.5">
+              {selectedProviders.map((pid) => {
+                const p = ordered.find((x) => x.id === pid)
+                if (!p || p.models.length <= 1) return null
+                return (
+                  <div key={pid} className="flex items-center gap-1">
+                    <Mark provider={pid} size={12} />
+                    <select
+                      aria-label={`${p.label} ${t('Model')}`}
+                      value={modelsByProvider[pid] ?? ''}
+                      onChange={(e) => setModelsByProvider((prev) => ({ ...prev, [pid]: e.target.value || undefined }))}
+                      className="h-6 max-w-[165px] rounded border bg-background px-1.5 text-[11px] text-foreground outline-none focus:border-primary/60"
+                    >
+                      {p.models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Composable context mode pills + delivery (`notifyParent`) toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1">
-            {ordered.map((p) => (
+            <span className="mr-1 text-[11.5px] font-medium text-muted-foreground">{t('Context')}</span>
+            {contextOptions.map((opt) => (
               <button
-                key={p.id}
+                key={opt.id}
                 type="button"
-                onClick={() => selectProvider(p.id)}
+                onClick={() => setContextMode(opt.id)}
+                data-testid={`delegate-context-${opt.id}`}
                 className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
-                  targetProvider?.id === p.id
+                  'h-6 rounded-md border px-2 text-[11.5px] transition-colors',
+                  effectiveContextMode === opt.id
                     ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                     : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
                 )}
               >
-                <Mark provider={p.id} size={14} />
-                <span>{p.label}</span>
+                {opt.label}
               </button>
             ))}
           </div>
-          {models.length > 0 && (
-            <select
-              aria-label={t('Model')}
-              value={model ?? ''}
-              onChange={(e) => setModel(e.target.value || undefined)}
-              className="ml-auto h-7 max-w-[210px] rounded-md border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary/60"
+
+          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[11.5px]">
+            <button
+              type="button"
+              onClick={() => setNotifyParent(true)}
+              data-testid="delegate-notify-true"
+              className={cn(
+                'rounded-md px-2 py-0.5 transition-colors',
+                notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+              )}
             >
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          )}
+              {t('Return result to main')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setNotifyParent(false)}
+              data-testid="delegate-notify-false"
+              className={cn(
+                'rounded-md px-2 py-0.5 transition-colors',
+                !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+              )}
+            >
+              {t('Pause for my review')}
+            </button>
+          </div>
         </div>
 
-        {/* Isolation mode toggle */}
+        {/* Attached context preview strip */}
+        {effectiveContextMode === 'attach' && attachments.length > 0 && (
+          <div
+            className="flex items-start gap-2 rounded-lg border bg-muted/30 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
+            data-testid="delegate-attached-preview"
+          >
+            <Paperclip className="mt-0.5 size-3.5 shrink-0 text-primary" />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="font-medium text-foreground">
+                {tf(attachments.length === 1 ? '{} attachment' : '{} attachments', attachments.length)}
+              </span>
+              {attachments.slice(0, 3).map((att, idx) => (
+                <span key={idx} className="truncate">
+                  {att.kind === 'message'
+                    ? `${att.label ? `${att.label}: ` : ''}${att.text.replace(/\s+/g, ' ').slice(0, 110)}`
+                    : att.kind === 'file'
+                      ? att.path.split('/').slice(-2).join('/')
+                      : `board:${att.itemId}`}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Domain-agnostic isolation mode toggle */}
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => setIsolation('worktree')}
+            onClick={() => setIsolation('isolated')}
+            data-testid="delegate-isolation-isolated"
             className={cn(
               'flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors',
-              isolation === 'worktree' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
+              isolation === 'isolated' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
             )}
           >
             <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-              <GitBranch className="size-3.5 text-primary" />
-              {t('Isolated workspace')}
+              {isGit ? (
+                <GitBranch className="size-3.5 text-primary" />
+              ) : (
+                <FolderOutput className="size-3.5 text-primary" />
+              )}
+              {isGit ? t('Isolated worktree') : t('Isolated folder')}
             </span>
             <span className="text-[11px] text-muted-foreground">
-              {t('Isolated worktree (git) or output folder; apply back when ready')}
+              {isGit
+                ? t('Edits on a separate branch; apply back when ready')
+                : t('Writes to a separate output folder; copy files back when ready')}
             </span>
           </button>
           <button
             type="button"
             onClick={() => setIsolation('readonly')}
+            data-testid="delegate-isolation-readonly"
             className={cn(
               'flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors',
               isolation === 'readonly' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
@@ -150,15 +489,15 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
           >
             <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
               <ShieldCheck className="size-3.5 text-primary" />
-              {t('Read-only workspace')}
+              {t('Read-only')}
             </span>
             <span className="text-[11px] text-muted-foreground">
-              {t('Inspects current files & diffs without writing')}
+              {t('Inspects files without modifying the workspace')}
             </span>
           </button>
         </div>
 
-        {/* Optional short worker label + worktree permission mode */}
+        {/* Optional short worker label + worktree/isolated permission mode */}
         <div className="flex items-end gap-2">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <label htmlFor="delegate-label" className="text-[12px] font-medium text-muted-foreground">
@@ -172,7 +511,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
               className="h-8 rounded-lg border bg-background px-3 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
             />
           </div>
-          {isolation === 'worktree' && worktreeModes.length > 0 && (
+          {isolation === 'isolated' && singleMode && singleWorktreeModes.length > 0 && (
             <div className="flex shrink-0 flex-col gap-1">
               <label htmlFor="delegate-mode" className="text-[12px] font-medium text-muted-foreground">
                 {t('Permissions')}
@@ -180,11 +519,13 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
               <select
                 id="delegate-mode"
                 aria-label={t('Permissions')}
-                value={modeId ?? ''}
-                onChange={(e) => setModeId(e.target.value || undefined)}
+                value={modesByProvider[primaryProvider.id] ?? ''}
+                onChange={(e) =>
+                  setModesByProvider((prev) => ({ ...prev, [primaryProvider.id]: e.target.value || undefined }))
+                }
                 className="h-8 max-w-[190px] rounded-lg border bg-background px-2.5 text-[12px] text-foreground outline-none focus:border-primary/60"
               >
-                {worktreeModes.map((m) => (
+                {singleWorktreeModes.map((m) => (
                   <option key={m.id} value={m.id}>
                     {t(m.label)}
                   </option>
@@ -194,7 +535,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
           )}
         </div>
 
-        {/* Focused subtask instructions */}
+        {/* Focused instructions */}
         <textarea
           autoFocus
           rows={4}
@@ -206,7 +547,9 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
               void submit()
             }
           }}
-          placeholder={t('What should this worker do?')}
+          placeholder={
+            selectedProviders.length > 1 ? t('What should these models do?') : t('What should this worker do?')
+          }
           className="scroll-thin w-full resize-y rounded-lg border bg-background px-3 py-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
         />
 
@@ -214,9 +557,9 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
           <Button variant="secondary" size="sm" onClick={closeDelegateDialog}>
             {t('Cancel')}
           </Button>
-          <Button size="sm" disabled={!prompt.trim() || !targetProvider || submitting} onClick={() => void submit()}>
+          <Button size="sm" disabled={!canSubmit} onClick={() => void submit()} data-testid="delegate-submit-btn">
             {submitting && <Loader2 className="size-3.5 animate-spin" />}
-            {tf('Delegate to {}', targetProvider?.label ?? provider)}
+            {submitLabel}
           </Button>
         </div>
       </DialogContent>
@@ -224,10 +567,18 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   )
 }
 
-/** Dialog triggered by `/delegate`, TitleMenu, or Summary panel. */
+/** Dialog triggered by `/delegate`, MessageActions ("Ask another model…"), WorkerView ("Forward…"), or Summary panel. */
 export function DelegateDialog() {
   useZh()
   const state = useOrchestration((s) => s.delegateDialog)
   if (!state) return null
-  return <DelegateDialogBody key={`${state.agent.id}:${state.prompt}`} state={state} />
+  const key = [
+    state.agent.id,
+    state.sourceWorkerId ?? '',
+    state.title ?? '',
+    state.contextMode ?? '',
+    state.attachments?.length ?? 0,
+    state.prompt,
+  ].join(':')
+  return <DelegateDialogBody key={key} state={state} />
 }

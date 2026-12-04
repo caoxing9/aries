@@ -98,6 +98,7 @@ export function ReviewWithButton({
   useZh()
   const [open, setOpen] = useState(false)
   const [focus, setFocus] = useState('')
+  const [notifyParent, setNotifyParent] = useState(false)
   const agent = useActiveAgentFor(workspace.id, explicitAgent)
   if (!agent) return null
 
@@ -132,14 +133,36 @@ export function ReviewWithButton({
           value={focus}
           onChange={(e) => setFocus(e.target.value)}
           placeholder={t('Optional focus (e.g. edge cases, security)…')}
-          className="mb-2 h-7 w-full rounded-md border bg-background px-2 text-[12px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+          className="mb-1.5 h-7 w-full rounded-md border bg-background px-2 text-[12px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
         />
+        <div className="mb-2 flex items-center rounded-md border bg-muted/40 p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setNotifyParent(false)}
+            className={cn(
+              'flex-1 rounded px-1.5 py-0.5 transition-colors',
+              !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+            )}
+          >
+            {t('Pause for my review')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setNotifyParent(true)}
+            className={cn(
+              'flex-1 rounded px-1.5 py-0.5 transition-colors',
+              notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+            )}
+          >
+            {t('Return result to main')}
+          </button>
+        </div>
         <ProviderChoiceList
           currentProvider={agent.provider}
           onPick={(provider, model) => {
             setOpen(false)
             onStarted?.()
-            void spawnReviewWorker(agent, provider, model, focus, paths)
+            void spawnReviewWorker(agent, provider, model, focus, paths, notifyParent)
             setFocus('')
           }}
         />
@@ -150,6 +173,7 @@ export function ReviewWithButton({
 
 function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
   const [focus, setFocus] = useState(state.focus)
+  const [notifyParent, setNotifyParent] = useState(false)
   return (
     <Dialog open onOpenChange={(open) => !open && closeReviewDialog()}>
       <DialogContent className="max-w-[400px] gap-3">
@@ -168,11 +192,33 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
           placeholder={t('Optional focus (e.g. edge cases, security)…')}
           className="h-8 w-full rounded-md border bg-background px-2.5 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
         />
+        <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[11.5px]">
+          <button
+            type="button"
+            onClick={() => setNotifyParent(false)}
+            className={cn(
+              'flex-1 rounded-md px-2 py-1 transition-colors',
+              !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+            )}
+          >
+            {t('Pause for my review')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setNotifyParent(true)}
+            className={cn(
+              'flex-1 rounded-md px-2 py-1 transition-colors',
+              notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
+            )}
+          >
+            {t('Return result to main')}
+          </button>
+        </div>
         <ProviderChoiceList
           currentProvider={state.agent.provider}
           onPick={(provider, model) => {
             closeReviewDialog()
-            void spawnReviewWorker(state.agent, provider, model, focus)
+            void spawnReviewWorker(state.agent, provider, model, focus, undefined, notifyParent)
           }}
         />
       </DialogContent>

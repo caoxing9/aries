@@ -5,15 +5,18 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  BookmarkPlus,
   Check,
   ChevronDown,
   Copy,
   FileDiff,
   FileText,
   FolderOutput,
+  Forward,
   GitBranch,
   Loader2,
   MessageSquareReply,
+  Route,
   Shield,
   ShieldCheck,
   Square,
@@ -43,7 +46,9 @@ import {
   cleanupWorker,
   closeWorkerView,
   lastAssistantReply,
+  openForwardWorkerDialog,
   openWorkerDiffDialog,
+  publishBoardItem,
   sendToWorker,
   sendWorkerFeedbackToParent,
 } from './store'
@@ -324,11 +329,14 @@ export function WorkerView({
 }) {
   useZh()
   const worker = useApp((s) => s.agents[workerId])
+  const parent = useApp((s) => s.agents[parentId])
   const timeline = useApp((s) => s.timelines[workerId])
   const providers = useApp((s) => s.providers)
   const [replyText, setReplyText] = useState('')
   const [sending, setSending] = useState(false)
   const [applying, setApplying] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const [published, setPublished] = useState(false)
 
   useEffect(() => {
     // `openWorkerView` already kicks off `loadTimeline`; only fetch if missing (e.g. direct mount).
@@ -374,6 +382,31 @@ export function WorkerView({
   const canApply = isWorktree && !running && !lineage?.worktreeRemoved && !lineage?.appliedAt && hasDiff
   const canSendBack =
     !running && (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
+  const latestReply = useMemo(() => {
+    const items = timeline?.items ?? []
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.kind === 'assistant' && it.text.trim()) return it.text.trim()
+    }
+    return ''
+  }, [timeline?.items])
+  const canForward = !running && !!parent && (!!latestReply || (isIsolatedDir && artifacts.length > 0))
+  const canPublish = !running && !!latestReply
+
+  const handlePublish = async () => {
+    if (!latestReply || publishing) return
+    setPublishing(true)
+    const item = await publishBoardItem(worker, {
+      title: lineage?.label || worker.title || `${providerLabel} note`,
+      kind: lineage?.role === 'reviewer' ? 'verdict' : 'note',
+      content: latestReply,
+    })
+    setPublishing(false)
+    if (item) {
+      setPublished(true)
+      setTimeout(() => setPublished(false), 2500)
+    }
+  }
 
   const sendFollowUp = async () => {
     const trimmed = replyText.trim()
@@ -426,6 +459,16 @@ export function WorkerView({
         {!embedded && (
           <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
             {worker.model || providerLabel}
+          </span>
+        )}
+        {lineage?.routeReason && (
+          <span
+            className="flex max-w-44 items-center gap-0.5 truncate rounded-md bg-primary/8 px-1.5 py-0.5 text-[10.5px] text-primary"
+            title={lineage.routeReason}
+            data-testid="worker-route-reason"
+          >
+            <Route className="size-2.5 shrink-0" />
+            <span className="truncate">{lineage.routeReason}</span>
           </span>
         )}
         {isReadOnly && (
@@ -486,12 +529,45 @@ export function WorkerView({
               variant="secondary"
               className="h-6 px-2 text-[11.5px]"
               onClick={() => {
-                const reply = lastAssistantReply(worker.id)
+                const reply = latestReply || lastAssistantReply(worker.id)
                 sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
               }}
             >
               <MessageSquareReply className="size-3" />
               {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
+            </Button>
+          )}
+          {canForward && parent && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 text-[11.5px]"
+              title={t('Forward to another model')}
+              onClick={() => openForwardWorkerDialog(parent, worker, latestReply || lastAssistantReply(worker.id))}
+              data-testid="worker-forward-btn"
+            >
+              <Forward className="size-3" />
+              {t('Forward…')}
+            </Button>
+          )}
+          {canPublish && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 text-[11.5px]"
+              disabled={publishing}
+              title={t('Publish to board')}
+              onClick={() => void handlePublish()}
+              data-testid="worker-publish-board-btn"
+            >
+              {publishing ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : published ? (
+                <Check className="size-3 text-success" />
+              ) : (
+                <BookmarkPlus className="size-3" />
+              )}
+              {published ? t('Published') : t('Publish to board')}
             </Button>
           )}
           {canPreviewDiff && (
