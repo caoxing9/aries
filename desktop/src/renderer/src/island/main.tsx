@@ -11,6 +11,7 @@ import { Check, Hand, MessageCircleQuestion, Plus, TriangleAlert } from 'lucide-
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { IslandPlace, IslandRow, IslandStage, IslandState } from '../../../shared/island'
+import { ProviderMark } from '@/features/ProviderMark'
 import { WorkingMark } from '@/features/shell/Mark'
 import { cn } from '@/lib/utils'
 import './island.css'
@@ -83,7 +84,11 @@ function Row({ row, zh, now }: { row: IslandRow; zh: boolean; now: number }) {
       className="flex flex-col gap-1 rounded-xl px-2.5 py-2 hover:bg-white/[0.08]"
     >
       <div className="flex items-center gap-2.5">
-        <StageIcon stage={row.stage} />
+        {row.stage === 'running' ? (
+          <ProviderMark family={row.provider} ground="dark" />
+        ) : (
+          <StageIcon stage={row.stage} />
+        )}
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-white">{row.title}</span>
         <span className={cn('shrink-0 text-[11.5px] font-medium', TONE[row.stage])}>{word(row.stage, zh)}</span>
         <span className="w-14 shrink-0 text-right font-mono text-[11px] text-white/45 tabular-nums">
