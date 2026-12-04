@@ -4,6 +4,12 @@
 // "notify testers automatically" off (`autoNotifyEnabled`), then, once it is
 // through processing, the build into the internal groups.
 //
+// Not straight after: App Store Connect takes the setting at once but acts on
+// it only a while later. Build 1035 was turned quiet and put in its group a
+// second after, the moment it was first listed (already processed), and its
+// testers were emailed all the same. So the build is handed out only once
+// the setting has been off for `settleMs` and is read back off.
+//
 // That order holds only for a group whose "automatic distribution" is off in
 // App Store Connect (TestFlight › the group): one that has it on is given
 // every build by Apple the moment it is processed, which this can only race
@@ -33,6 +39,7 @@ export async function handOutQuietly({
   say,
   pause,
   now = Date.now,
+  settleMs = 120_000,
 }) {
   const apps = await api('GET', `apps?filter[bundleId]=${encodeURIComponent(bundleId)}&limit=200`)
   const app = apps.data.find((a) => a.attributes.bundleId === bundleId)
@@ -45,6 +52,8 @@ export async function handOutQuietly({
   const named = (groups) => groups.map((g) => `"${g.attributes.name}"`).join(', ')
   /** The build's state when its announcement was turned off. */
   let quietSince = ''
+  /** When this turned the announcement off (nothing to wait for when it was off already). */
+  let quietAt = null
 
   /** One try: true once there is nothing more to do for the build. */
   async function round() {
@@ -65,11 +74,16 @@ export async function handOutQuietly({
       })
       if (set.data?.attributes?.autoNotifyEnabled !== false) throw new Error('the setting was taken but is not off')
       quietSince = state
-      say(`build ${buildNumber} (${state}): TestFlight will not announce it`)
+      quietAt = now()
+      // Read back next round, before anything is handed out.
+      return say(`build ${buildNumber} (${state}): TestFlight will not announce it`)
     } else if (!quietSince) {
       quietSince = 'before'
     }
     if (state !== 'VALID') return say(`build ${buildNumber} is ${state}: handed out once it is processed`)
+    if (quietAt !== null && now() - quietAt < settleMs) {
+      return say(`build ${buildNumber}: handed out once its announcement has been off for ${settleMs / 1000}s`)
+    }
 
     // Its announcement is off: now the testers may have it.
     const groups = (await api('GET', `betaGroups?filter[app]=${app.id}&filter[isInternalGroup]=true&limit=200`)).data
