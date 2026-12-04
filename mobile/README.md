@@ -1,7 +1,7 @@
 # Aries for iPhone and Android (Expo)
 
 The phone app: an Expo (React Native) client of `aries-service`, reached
-through the Mac app's LAN bridge or the relay. It shares the Mac app's
+through the Mac app's LAN bridge, peer to peer, or the relay. It shares the Mac app's
 logic through the npm workspace: `@aries/core` (the service's model, the
 timeline and its folding, the sidebar's rules, the session, the strings)
 and `@aries/bridge` (the encrypted channel, pairing links, reaching a
@@ -17,6 +17,15 @@ cd ios && LANG=en_US.UTF-8 pod install && cd ..
 npx expo run:ios                 # or build with xcodebuild, then `npx expo start`
 npm run typecheck
 ```
+
+Peer to peer is `modules/aries-p2p`: `crates/aries-p2p` built in Rust as
+the app is (`build-rust.sh`, from the pod's build phase and the module's
+Gradle task), so a native build needs [Rust](https://rustup.rs); missing
+targets are added with rustup, and Android builds with the NDK's clang.
+Away from the LAN the app tries the computer peer to peer for up to 8 s
+before the relay (and not again for 10 minutes after it failed, until the
+network changes or the app comes back); the bridge tells a device how it
+is reached peer to peer, kept with the host (`Host.p2p`).
 
 A computer to try it against, on a throwaway home: `node desktop/e2e/phone-host.mjs`
 (after `npm run build` in `desktop/`) writes its pairing link to

@@ -72,9 +72,11 @@ export function linkOf(conn: ConnState, online: boolean, shown: boolean): Omit<L
       label:
         conn.via === 'lan'
           ? t('Connected · over the local network')
-          : conn.via === 'relay'
-            ? t('Connected · through the relay')
-            : t('Connected'),
+          : conn.via === 'p2p'
+            ? t('Connected · peer to peer')
+            : conn.via === 'relay'
+              ? t('Connected · through the relay')
+              : t('Connected'),
     }
   if (!shown) return { phase: 'settling', tone: 'success', label: t('Reconnecting…') }
   if (!online) return { phase: 'offline', tone: 'destructive', label: t('This phone is offline') }

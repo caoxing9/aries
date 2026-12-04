@@ -315,9 +315,17 @@ process (`src/main/usageScan.ts`), and a shared
 space's monthly cap (`~/.aries/space-limits.json`) is measured there too:
 the bridge refuses a capped space's new messages from its devices.
 
-No peer to peer (iroh): a phone away from home comes through the relay (an
-old phone's first connection waits up to 8 s for its peer to peer try).
-Through the relay, a session's long text is deflated before it is sealed and
+Peer to peer (iroh, `src/main/bridge/p2p.ts`): the bridge runs `aries-p2p`
+(`crates/aries-p2p`, staged beside the service) with the endpoint key it
+keeps in `bridge.json` (`p2p`, the one Sophon made), at home on the relay
+server's own relay for peer to peer (its `/p2p`) or else Aries's
+(`https://47.119.154.134:3443`). Each session a device opens there is handed
+to a loopback listener of the bridge's and served as the LAN's are (the same
+handshake and token). Pairing links name the endpoint (`p2p=`, `p2pRelay=`),
+and a device that says `"p2p": true` with its token is told it
+(`aries_bridge_p2p`) before anything of the service's. Settings › Devices
+says which devices came peer to peer.
+Away from the LAN, a session's long text is deflated before it is sealed and
 every record travels as binary, when both ends offer it in the handshake
 (`@aries/bridge/channel`); on the LAN, and with an app not updated yet, records
 are as they were. A device the bridge refuses (a revoked token, an app from

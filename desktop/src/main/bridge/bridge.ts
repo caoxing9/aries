@@ -1,6 +1,7 @@
 // Aries's LAN bridge:
 // phones on the same network reach this Mac's service directly, and phones
-// away from it through the relay, without exposing the service.
+// away from it peer to peer (`./p2p`) or through the relay, without
+// exposing the service.
 //
 // The service keeps listening on loopback only. The bridge listens on the
 // LAN, runs the end-to-end handshake (Noise NK, with the bridge's own
@@ -27,6 +28,7 @@ import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePri
 import * as folderScope from './folderScope'
 import { formatPairingLink, formatRelayOffer } from '@aries/bridge/links'
 import { deviceName, lanIp, tailscaleIp } from './net'
+import { DEFAULT_P2P_RELAY, hostedRelay, idOf, newSecret, P2pHost } from './p2p'
 import * as pictures from './pictures'
 import { activityFrom, eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
 import { Socket, TimeoutError } from './socket'
@@ -52,10 +54,14 @@ export interface Connection {
   /** Its paired device's id; `null` for a QR's token. */
   deviceId: string | null
   space: string | null
-  /** It came through the relay (else over the LAN). */
+  /** It came through the relay (else over the LAN, or peer to peer). */
   relayed: boolean
+  /** It came peer to peer. */
   p2p: boolean
 }
+
+/** How a device's socket came: over the LAN, through the relay, or peer to peer. */
+export type Via = 'lan' | 'relay' | 'p2p'
 
 /** What a pairing QR carries about the bridge. */
 export interface BridgeInfo {
@@ -93,6 +99,8 @@ export interface BridgeOptions {
   silenceMs?: number
   /** How long a refused device is kept waiting before it is let go. */
   refusedMs?: number
+  /** The `aries-p2p` program; without it, no peer to peer. */
+  p2pProgram?: string | null
 }
 
 /** What a refused device is told. */
@@ -109,7 +117,11 @@ interface State {
   relayId: string
   port: number
   devices: Device[]
-  /** What else the file holds (the peer to peer key), kept as it is. */
+  /** The peer to peer endpoint's key (Sophon's, kept). */
+  p2p: Uint8Array
+  /** The relay for peer to peer it was last at home on. */
+  p2pRelay: string | null
+  /** What else the file holds, kept as it is. */
   rest: Record<string, unknown>
 }
 
@@ -133,6 +145,8 @@ function loadState(): State {
       relayId: newRelayId(),
       port: 0,
       devices: [],
+      p2p: newSecret(),
+      p2pRelay: null,
       rest: {},
     }
   }
@@ -156,7 +170,8 @@ function loadState(): State {
         typeof t === 'string' ? [[space, t]] : [],
       )
     : []
-  const { private: _p, public: _q, token: _t, port, devices: _d, spaceTokens: _s, relayId, ...rest } = v
+  const { private: _p, public: _q, token: _t, port, devices: _d, spaceTokens: _s, relayId, p2p, p2pRelay, ...rest } = v
+  const relay = str(p2pRelay)
   return {
     privateKey,
     publicKey,
@@ -165,6 +180,8 @@ function loadState(): State {
     relayId: str(relayId) ?? newRelayId(),
     port: typeof port === 'number' && Number.isInteger(port) && port >= 0 && port < 65536 ? port : 0,
     devices,
+    p2p: key32(p2p) ?? newSecret(),
+    p2pRelay: relay?.startsWith('https://') ? relay : null,
     rest,
   }
 }
@@ -179,6 +196,8 @@ function saveState(s: State): void {
     devices: s.devices.map((d) => ({ id: d.id, name: d.name, token: d.token, space: d.space, folder: d.folder })),
     spaceTokens: Object.fromEntries(s.spaceTokens),
     relayId: s.relayId,
+    p2p: b64(s.p2p),
+    p2pRelay: s.p2pRelay,
   })
 }
 
@@ -191,6 +210,10 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   private state: State
   private server: Server | null = null
   private wss: WebSocketServer | null = null
+  /** Where `aries-p2p` hands the bridge each peer to peer session: loopback only. */
+  private p2pServer: Server | null = null
+  private p2pWss: WebSocketServer | null = null
+  private p2pHost: P2pHost | null = null
   private readonly conns = new Map<number, { info: Connection; cut: () => void }>()
   private next = 1
   private asking = false
@@ -233,8 +256,9 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.wss = new WebSocketServer({ server: this.server, perMessageDeflate: false })
     this.wss.on('connection', (ws) => {
       const socket = this.track(new Socket(ws))
-      void this.serve(socket, false).catch(() => socket.close())
+      void this.serve(socket, 'lan').catch(() => socket.close())
     })
+    if (this.options.p2pProgram) await this.startP2p(this.options.p2pProgram)
     if (this.options.bonjour !== false) advertise(deviceName(), this.state.port, b64(this.state.publicKey))
     void this.relayLoop()
     this.syncPushes()
@@ -247,9 +271,67 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     stopAdvertising()
     this.relayControl?.close()
     this.relayWake?.()
+    this.p2pHost?.stop()
     for (const s of this.sockets) s.close()
     this.wss?.close()
-    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()))
+    this.p2pWss?.close()
+    const closing = (server: Server | null) =>
+      new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
+    await Promise.all([closing(this.server), closing(this.p2pServer)])
+  }
+
+  /**
+   * Peer to peer: a loopback listener of its own (whatever comes to it came
+   * through `aries-p2p`), and the endpoint run beside the bridge.
+   */
+  private async startP2p(program: string): Promise<void> {
+    const server = createServer((_req, res) => {
+      res.writeHead(426).end()
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => resolve())
+    }).catch((error: Error) => {
+      console.warn(`peer to peer could not listen: ${error.message}`)
+      return null
+    })
+    const address = server.address()
+    if (typeof address !== 'object' || !address) return
+    this.p2pServer = server
+    this.p2pWss = new WebSocketServer({ server, perMessageDeflate: false })
+    this.p2pWss.on('connection', (ws) => {
+      const socket = this.track(new Socket(ws))
+      void this.serve(socket, 'p2p').catch(() => socket.close())
+    })
+    this.p2pHost = new P2pHost({
+      program,
+      secret: this.state.p2p,
+      port: address.port,
+      relay: () => this.ownP2pRelay(),
+      onRelay: (relay) => {
+        if (this.state.p2pRelay === relay) return
+        this.state.p2pRelay = relay
+        saveState(this.state)
+      },
+    })
+    this.p2pHost.start(this.state.p2pRelay ?? DEFAULT_P2P_RELAY)
+  }
+
+  /**
+   * The relay for peer to peer: the relay server's own when it hosts one,
+   * else Aries's; `undefined` when the relay server set does not answer now.
+   */
+  private async ownP2pRelay(): Promise<string | undefined> {
+    const target = relayTarget()
+    if (!target) return DEFAULT_P2P_RELAY
+    const hosted = await hostedRelay(target.endpoint, target.tls)
+    return hosted === undefined ? undefined : (hosted ?? DEFAULT_P2P_RELAY)
+  }
+
+  /** How a device reaches the bridge peer to peer (its id and relay); `null` with no endpoint. */
+  p2pInfo(): { id: string; relay: string } | null {
+    if (!this.p2pHost) return null
+    return { id: idOf(this.state.p2p), relay: this.p2pHost.relay ?? this.state.p2pRelay ?? DEFAULT_P2P_RELAY }
   }
 
   get port(): number {
@@ -319,7 +401,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const info = await this.info(space)
     const relay = this.relayOffer()
     if (!info && !relay) return null
-    return formatPairingLink(info ? { addrs: info.addr, key: info.key, token: info.token } : null, relay, name)
+    return formatPairingLink(
+      info ? { addrs: info.addr, key: info.key, token: info.token } : null,
+      relay,
+      name,
+      this.p2pInfo(),
+    )
   }
 
   devices(): Device[] {
@@ -538,7 +625,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
           void (async () => {
             try {
               const data = this.track(await Socket.connect(`${base}&connectionId=${conn}`, 10_000))
-              await this.serve(data, true).catch(() => data.close())
+              await this.serve(data, 'relay').catch(() => data.close())
             } catch {}
             open.delete(conn)
           })()
@@ -552,18 +639,18 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   // --------------------------------------------------------- a device
 
   /**
-   * A device's socket, from the LAN or the relay (`relayed`): the
+   * A device's socket, from the LAN, the relay or peer to peer: the
    * handshake, its token or a request to pair, then its space's service.
    */
-  async serve(phone: Socket, relayed: boolean): Promise<void> {
+  async serve(phone: Socket, via: Via): Promise<void> {
     try {
-      await this.serveInner(phone, relayed)
+      await this.serveInner(phone, via)
     } finally {
       phone.close()
     }
   }
 
-  private async serveInner(phone: Socket, relayed: boolean): Promise<void> {
+  private async serveInner(phone: Socket, via: Via): Promise<void> {
     // 1. The handshake: the phone's hello, our ready (the phone resends its
     //    hello until it sees the ready; repeats are answered alike).
     let channel: ReturnType<typeof respond> | null = null
@@ -572,8 +659,8 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       if (frame === null) return
       if (typeof frame !== 'string') continue
       try {
-        // Through the relay, where bytes are what is short, records are deflated.
-        channel = respond(this.state.privateKey, frame, { deflate: relayed })
+        // Away from the LAN, where bytes are what is short, records are deflated.
+        channel = respond(this.state.privateKey, frame, { deflate: via !== 'lan' })
       } catch {}
     }
     const { ready, sender, receiver } = channel
@@ -606,10 +693,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     }
     const who =
       first.type === 'aries_bridge_auth' || first.type === 'victor_bridge_auth' ? this.authorize(pairing, said) : null
-    if (!who) return this.refuse(phone, sender, `"${said}" (${str(first.type) ?? 'no type'})`, relayed)
-    // A device asking how it reaches the bridge peer to peer is told
-    // nothing: this bridge has no peer to peer endpoint (yet); it keeps the
-    // LAN and the relay.
+    if (!who) return this.refuse(phone, sender, `"${said}" (${str(first.type) ?? 'no type'})`, via)
+    // A device asking how it reaches the bridge peer to peer is told (one
+    // paired before the bridge had an endpoint, or whose link names another
+    // relay now): before anything of the service's.
+    const p2p = first.p2p === true ? this.p2pInfo() : null
+    if (p2p) phone.send(sender.seal(JSON.stringify({ type: 'aries_bridge_p2p', id: p2p.id, relay: p2p.relay })))
 
     // A device kept to a folder: as it is now (a change cuts it off).
     const folder = who.deviceId ? (this.state.devices.find((d) => d.id === who.deviceId)?.folder ?? null) : null
@@ -617,7 +706,14 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     let cut: () => void = () => {}
     const cutting = new Promise<void>((resolve) => (cut = resolve))
     this.conns.set(conn, {
-      info: { conn, device: who.name, deviceId: who.deviceId, space: who.space, relayed, p2p: false },
+      info: {
+        conn,
+        device: who.name,
+        deviceId: who.deviceId,
+        space: who.space,
+        relayed: via === 'relay',
+        p2p: via === 'p2p',
+      },
       cut,
     })
     this.emitEvent({ type: 'connected', conn, device: who.name })
@@ -637,7 +733,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
    * back within half a second, for as long as it runs: twice a second
    * through the relay, each time a socket there and a handshake here.
    */
-  private async refuse(phone: Socket, sender: Sender, who: string, relayed: boolean): Promise<void> {
+  private async refuse(phone: Socket, sender: Sender, who: string, via: Via): Promise<void> {
     phone.send(sender.seal(JSON.stringify({ type: 'hello.rejected', reason: NOT_PAIRED })))
     // In the log once an hour for each: which device it is, for whoever looks for it.
     const name = who.replace(/[^\x20-\x7e\u00a0-\uffff]/g, '').slice(0, 120)
@@ -645,7 +741,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       if (this.refusedSaid.size >= 64) this.refusedSaid.clear()
       this.refusedSaid.set(name, Date.now())
       console.warn(
-        `the bridge refused a device with no pairing here, ${relayed ? 'through the relay' : 'on the LAN'}: ${name}`,
+        `the bridge refused a device with no pairing here, ${{ lan: 'on the LAN', relay: 'through the relay', p2p: 'peer to peer' }[via]}: ${name}`,
       )
     }
     if (this.refused >= REFUSED_AT_ONCE) return
@@ -701,7 +797,12 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.emitEvent({ type: 'changed' })
     const lan = await this.addrs()
     if (!lan) return refused
-    const link = formatPairingLink({ addrs: lan, key: this.state.publicKey, token: d.token }, answer.relay, answer.name)
+    const link = formatPairingLink(
+      { addrs: lan, key: this.state.publicKey, token: d.token },
+      answer.relay,
+      answer.name,
+      this.p2pInfo(),
+    )
     return JSON.stringify({ type: 'aries_pair_ok', link })
   }
 

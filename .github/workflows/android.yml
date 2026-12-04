@@ -51,6 +51,11 @@ jobs:
           java-version: "17"
       # ~/.gradle (wrapper, dependencies, build cache) from one run to the next.
       - uses: gradle/actions/setup-gradle@v4
+      # Peer to peer (crates/aries-p2p), built by modules/aries-p2p's Gradle
+      # task for each ABI in the APK.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - run: npm ci -w aries-mobile
       # The Expo app (mobile/): its native project from app.config.ts, built
       # for release. The version code, which has to go up for an APK to

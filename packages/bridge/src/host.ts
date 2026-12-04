@@ -1,15 +1,16 @@
 // Reaching a computer's service, as a phone does: a pairing link's LAN
 // bridge when it answers here (found by Bonjour or at an address pairing
-// gave), else its place at the relay, both end to end encrypted with the
-// pairing token as the first frame; or an address reached directly (LAN,
-// Tailscale, a tunnel) with the service's password. The Mac app uses it to
-// reach another computer, the phone app to reach every one.
+// gave), else the bridge peer to peer (when the platform can), else its
+// place at the relay, all end to end encrypted with the pairing token as
+// the first frame; or an address reached directly (LAN, Tailscale, a
+// tunnel) with the service's password. The Mac app uses it to reach another
+// computer, the phone app to reach every one.
 
 import { b64, type Channel, type ChannelOptions, type Frame, Handshake } from './channel'
 import { offerUrl, parsePairingLink, type RelayOffer } from './links'
 import { Socket, type WebSocketFactory } from './socket'
 
-export type Via = 'lan' | 'relay' | 'direct'
+export type Via = 'lan' | 'p2p' | 'relay' | 'direct'
 
 /** A session with the host's service, past its handshake and token. */
 export interface Upstream {
@@ -30,7 +31,20 @@ export interface HostEnv {
   reachable(addr: string, ms: number): Promise<boolean>
   /** Where Bonjour finds the bridge whose key is `keyB64`, if it does within `ms`. */
   find?(keyB64: string, ms: number): Promise<string | null>
+  /**
+   * A loopback `host:port` whose connections reach, peer to peer, the
+   * computer whose endpoint is `id` (found through `relay`): throws when it
+   * is not reached within `ms`. Missing: no peer to peer on this platform.
+   */
+  p2p?(id: string, relay: string | null, ms: number): Promise<string>
+  /** The endpoint on `relay` made now, while the LAN is looked at. */
+  p2pWarm?(relay: string | null): void
+  /** Peer to peer to `id` came to nothing (not reached, or no handshake over it). */
+  p2pFailed?(id: string): void
 }
+
+/** How long the computer is given to answer peer to peer before the relay is tried. */
+export const P2P_MS = 8000
 
 /** A saved host's address as a WebSocket URL: a bare `host:port` gets `ws://…/ws`. */
 export function wsUrl(url: string): string {
@@ -73,8 +87,16 @@ export async function handshake(
   }
 }
 
+/**
+ * Whether a frame is a bridge's word on peer to peer (asked with the
+ * token): Aries's (`aries_bridge_p2p`), or a Sophon Mac's
+ * (`sophon_bridge_p2p`, whose endpoint takes another protocol: dropped).
+ * Short frames only: the service's are not looked through.
+ */
+const isP2pWord = (text: string) => text.length < 512 && text.includes('_bridge_p2p"')
+
 /** An end-to-end session: every frame sealed for the other end and opened from it. */
-function sealed(socket: Socket, channel: Channel, via: Via): Upstream {
+function sealed(socket: Socket, channel: Channel, via: Via, onP2p?: OnP2p): Upstream {
   return {
     via,
     send: (frame) => socket.send(channel.sender.seal(frame)),
@@ -87,14 +109,35 @@ function sealed(socket: Socket, channel: Channel, via: Via): Upstream {
           socket.close()
           return
         }
-        if (plain !== null) listener(plain)
+        if (plain === null) return
+        // The bridge's own word, not the service's.
+        if (typeof plain === 'string' && isP2pWord(plain) && told(plain, onP2p)) return
+        listener(plain)
       }),
     close: () => socket.close(),
     closed: socket.closed,
   }
 }
 
-/** Through a bridge (on the LAN, or at the relay): the handshake, then its pairing token. */
+/** Told how the bridge is reached peer to peer: its endpoint's id and relay. */
+export type OnP2p = (id: string, relay: string | null) => void
+
+/** Whether `text` was the bridge's word on peer to peer (taken here, not the app's). */
+function told(text: string, onP2p?: OnP2p): boolean {
+  let v: { type?: unknown; id?: unknown; relay?: unknown }
+  try {
+    v = JSON.parse(text) as typeof v
+  } catch {
+    return false
+  }
+  if (v.type === 'sophon_bridge_p2p') return true
+  if (v.type !== 'aries_bridge_p2p') return false
+  if (typeof v.id === 'string' && /^[A-Za-z0-9]+$/.test(v.id))
+    onP2p?.(v.id, typeof v.relay === 'string' && v.relay.startsWith('https://') ? v.relay : null)
+  return true
+}
+
+/** Through a bridge (on the LAN, peer to peer, or at the relay): the handshake, then its pairing token. */
 async function viaBridge(
   env: HostEnv,
   url: string,
@@ -102,17 +145,22 @@ async function viaBridge(
   token: string | null,
   via: Via,
   connectMs: number,
+  onP2p?: OnP2p,
 ): Promise<Upstream> {
   const socket = await Socket.connect(env.webSocket, url, connectMs)
   try {
-    // Through the relay, where bytes are what is short, records are deflated.
+    // Away from the LAN, where bytes are what is short, records are deflated.
     // Offered to Aries's own bridge alone (the one a token is for): how
     // another daemon takes a flag it does not know is not ours to say.
-    const deflate = via === 'relay' && token !== null
-    const channel = await handshake(socket, key, via === 'lan' ? 10_000 : 20_000, { deflate })
-    if (token)
-      socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token, device: env.deviceName() })))
-    return sealed(socket, channel, via)
+    const deflate = via !== 'lan' && token !== null
+    const channel = await handshake(socket, key, via === 'relay' ? 20_000 : 10_000, { deflate })
+    if (token) {
+      const auth: Record<string, unknown> = { type: 'aries_bridge_auth', token, device: env.deviceName() }
+      // What this device can use, it asks for: how the bridge is reached peer to peer.
+      if (env.p2p) auth.p2p = true
+      socket.send(channel.sender.seal(JSON.stringify(auth)))
+    }
+    return sealed(socket, channel, via, onP2p)
   } catch (error) {
     socket.close()
     throw error
@@ -142,6 +190,10 @@ export async function lanNow(env: HostEnv, addrs: string, key: Uint8Array): Prom
 export interface ConnectOptions {
   /** Skip the LAN (on cellular, nothing there answers). */
   skipLan?: boolean
+  /** Skip peer to peer (it failed a moment ago). */
+  skipP2p?: boolean
+  /** The bridge says how it is reached peer to peer: worth keeping with the pairing link. */
+  onP2p?: OnP2p
 }
 
 /** Opens a session with the host at `url` (a pairing link, or an address). */
@@ -149,23 +201,38 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
   const link = parsePairingLink(url)
   if (link) {
     const errors: string[] = []
-    if (link.lan && !options.skipLan) {
-      const found = await lanNow(env, link.lan.addrs, link.lan.key)
+    const lan = link.lan
+    const p2p = lan && link.p2p && env.p2p && !options.skipP2p ? { id: link.p2p, relay: link.p2pRelay } : null
+    // Joining the relay for peer to peer takes a moment: better spent while the LAN is looked at.
+    if (p2p) env.p2pWarm?.(p2p.relay)
+    if (lan && !options.skipLan) {
+      const found = await lanNow(env, lan.addrs, lan.key)
       if (found) {
         try {
-          return await viaBridge(env, `ws://${found}/ws`, link.lan.key, link.lan.token, 'lan', 3000)
+          return await viaBridge(env, `ws://${found}/ws`, lan.key, lan.token, 'lan', 3000, options.onP2p)
         } catch (error) {
           errors.push((error as Error).message)
         }
       }
     }
-    // Away from its LAN: its place at the relay.
+    // Away from its LAN: the bridge peer to peer, directly when the two
+    // punch through, else through the relay for peer to peer.
+    if (lan && p2p && env.p2p) {
+      try {
+        const at = await env.p2p(p2p.id, p2p.relay, P2P_MS)
+        return await viaBridge(env, `ws://${at}/ws`, lan.key, lan.token, 'p2p', 3000, options.onP2p)
+      } catch (error) {
+        env.p2pFailed?.(p2p.id)
+        errors.push((error as Error).message)
+      }
+    }
+    // Else its place at the relay.
     if (link.relay) {
       const offer: RelayOffer = link.relay
       // Aries's own place at the relay (the LAN bridge's key): the device
       // authenticates to it as on the LAN.
-      const token = link.lan && b64(link.lan.key) === b64(offer.daemonKey) ? link.lan.token : null
-      return viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000)
+      const token = lan && b64(lan.key) === b64(offer.daemonKey) ? lan.token : null
+      return viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000, options.onP2p)
     }
     throw new Error(errors[0] ?? 'The computer is not on this network, and its pairing has no relay')
   }

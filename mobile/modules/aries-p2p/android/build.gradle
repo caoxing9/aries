@@ -1,0 +1,41 @@
+// crates/aries-p2p, built for each ABI the app is built for (the
+// `reactNativeArchitectures` Gradle property, as React Native's own native
+// code is) with the NDK's clang (../build-rust.sh), packaged as
+// libaries_p2p.so.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.aries'
+version = '1.0.0'
+
+def rustOut = layout.buildDirectory.dir('rust/jniLibs')
+
+android {
+  namespace "dev.aries.p2p"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  sourceSets {
+    main.jniLibs.srcDirs += [rustOut]
+  }
+}
+
+dependencies {
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+}
+
+def rustAbis = (findProperty('reactNativeArchitectures') ?: 'armeabi-v7a,arm64-v8a,x86,x86_64')
+  .toString().split(',').collect { it.trim() }.findAll { it }
+
+def buildRust = tasks.register('buildRust', Exec) {
+  description = 'Builds crates/aries-p2p for the ABIs the app is built for'
+  doFirst {
+    def minSdk = android.defaultConfig.minSdkVersion?.apiLevel ?: 24
+    commandLine(['sh', file('../build-rust.sh').absolutePath, 'android', android.ndkDirectory.absolutePath,
+      String.valueOf(minSdk), rustOut.get().asFile.absolutePath] + rustAbis)
+  }
+}
+tasks.named('preBuild') { dependsOn buildRust }

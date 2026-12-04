@@ -3,4 +3,4 @@
 # the apps are TypeScript (desktop/, mobile/, packages/).
 [workspace]
 resolver = "3"
-members = ["crates/aries-service", "crates/aries-push"]
+members = ["crates/aries-service", "crates/aries-push", "crates/aries-p2p"]

@@ -13,7 +13,16 @@
 // folder. Nothing of the real `~/.aries`, `~/.paseo` or any relay is used.
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -51,6 +60,11 @@ const { b64 } = await import('@aries/bridge/channel')
 const { Bridge } = await import('../../src/main/bridge/bridge')
 const { discoverIn } = await import('../../src/main/bridge/config')
 const { formatPairingLink, parsePairingLink, formatRelayOffer } = await import('@aries/bridge/links')
+const { DEFAULT_P2P_RELAY, idOf } = await import('../../src/main/bridge/p2p')
+const { connectHost: connectHostShared } = await import('@aries/bridge/host')
+const { withP2p } = await import('@aries/bridge/links')
+type HostEnv = import('@aries/bridge/host').HostEnv
+type WebSocketLike = import('@aries/bridge/socket').WebSocketLike
 const { PushRecord, open, seal } = await import('../../src/main/bridge/push')
 const { connectHost, handshake, RemoteProxy, requestPair } = await import('../../src/main/bridge/remote')
 const { Socket } = await import('../../src/main/bridge/socket')
@@ -190,7 +204,22 @@ beforeAll(async () => {
   await serviceRequest('project.add.request', { cwd: project })
   realProject = realpathSync(project)
 
-  bridge = new Bridge({ host: '127.0.0.1', bonjour: false, pushEvery: 300, silenceMs: 4000, refusedMs: 1500 })
+  // What stands for `aries-p2p` (crates/aries-p2p has its own tests): it
+  // says what it was started with, and stays until its input ends.
+  const p2pProgram = join(root, 'aries-p2p')
+  writeFileSync(
+    p2pProgram,
+    `#!/bin/sh\necho "$@" > "${root}/p2p-args"\nIFS= read -r key\necho "$key" > "${root}/p2p-key"\necho '{"online":true}'\ncat >/dev/null\n`,
+  )
+  chmodSync(p2pProgram, 0o755)
+  bridge = new Bridge({
+    host: '127.0.0.1',
+    bonjour: false,
+    pushEvery: 300,
+    silenceMs: 4000,
+    refusedMs: 1500,
+    p2pProgram,
+  })
   // Each event with the connections as they were then.
   bridge.on('event', (e) => events.push({ ...e, connections: bridge.connections() } as never))
   await bridge.start()
@@ -431,6 +460,110 @@ describe('this app (TypeScript) through this bridge', () => {
     const plain = await wire(`ws://127.0.0.1:${bridge.port}/ws`, true)
     expect(typeof plain).toBe('string')
     expect((plain as string).length).toBeGreaterThan(pad.length)
+  })
+})
+
+describe('peer to peer, through this bridge', () => {
+  it('its endpoint is started with the kept key and its loopback port; links name it; a device there is served and told', async () => {
+    await until(() => existsSync(join(root, 'p2p-key')))
+    const key = bridgeFile().p2p as string
+    expect(readFileSync(join(root, 'p2p-key'), 'utf8').trim()).toBe(key)
+    // The local relay hosts no relay for peer to peer: Aries's own.
+    const [mode, port, relay] = readFileSync(join(root, 'p2p-args'), 'utf8').trim().split(' ')
+    expect([mode, relay]).toEqual(['host', DEFAULT_P2P_RELAY])
+    const id = idOf(new Uint8Array(Buffer.from(key, 'base64')))
+    expect(parsePairingLink((await bridge.pairingLink())!)).toMatchObject({ p2p: id, p2pRelay: DEFAULT_P2P_RELAY })
+
+    // What `aries-p2p` hands the bridge, byte for byte: a device's WebSocket.
+    const socket = await Socket.connect(`ws://127.0.0.1:${port}/ws`, 3000)
+    const channel = await handshake(socket, bridge.publicKey, 10_000, { deflate: true })
+    const token = bridgeFile().token as string
+    socket.send(
+      channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token, device: 'P2P Phone', p2p: true })),
+    )
+    const opened = async () => JSON.parse(String(channel.receiver.open((await socket.recv(5000))!)))
+    expect(await opened()).toEqual({ type: 'aries_bridge_p2p', id, relay: DEFAULT_P2P_RELAY })
+    socket.send(channel.sender.seal(JSON.stringify({ type: 'hello', protocolVersion: 1 })))
+    const list = { type: 'project.list.request', requestId: 'p2p-1', pad: 'again and again. '.repeat(200) }
+    const sealed = channel.sender.seal(JSON.stringify({ type: 'session', message: list }))
+    // Away from the LAN, records are deflated.
+    expect(sealed).toBeInstanceOf(Uint8Array)
+    socket.send(sealed)
+    for (;;) {
+      const v = await opened()
+      if (v.message?.payload?.requestId !== 'p2p-1') continue
+      expect(v.message.payload.projects.map((p: { projectRootPath: string }) => p.projectRootPath)).toEqual([
+        realProject,
+      ])
+      break
+    }
+    expect(bridge.connections()).toMatchObject([{ device: 'P2P Phone', relayed: false, p2p: true }])
+    socket.close()
+    await until(() => bridge.connections().length === 0)
+  })
+
+  it('a phone away from the LAN comes peer to peer before the relay, and learns how from a link that did not say', async () => {
+    const key = bridgeFile().p2p as string
+    const port = readFileSync(join(root, 'p2p-args'), 'utf8').trim().split(' ')[1]
+    const id = idOf(new Uint8Array(Buffer.from(key, 'base64')))
+    const offer = formatRelayOffer(bridgeFile().relayId, bridge.publicKey, `127.0.0.1:${relayPort}`, false)
+    const lan = { addrs: '127.0.0.1:1', key: bridge.publicKey, token: bridgeFile().token as string }
+    const asked: [string, string | null, number][] = []
+    const told: [string, string | null][] = []
+    // As the phone's: `p2p` stands for modules/aries-p2p, whose loopback port reaches the bridge's.
+    const env: HostEnv = {
+      webSocket: (url) => new WebSocket(url) as unknown as WebSocketLike,
+      deviceName: () => 'Away P2P Phone',
+      reachable: async () => false,
+      p2p: async (p2pId, relay, ms) => {
+        asked.push([p2pId, relay, ms])
+        return `127.0.0.1:${port}`
+      },
+    }
+    const projects = async (upstream: Awaited<ReturnType<typeof connectHostShared>>) => {
+      const got = new Promise<Record<string, any>>((resolve) => {
+        upstream.onFrame((f) => {
+          const v = JSON.parse(String(f))
+          if (v.type === 'aries_bridge_p2p') throw new Error('the bridge’s word reached the app')
+          if (v.message?.type === 'project.list.response') resolve(v.message.payload)
+        })
+      })
+      upstream.send(JSON.stringify({ type: 'hello', protocolVersion: 1 }))
+      upstream.send(JSON.stringify({ type: 'session', message: { type: 'project.list.request', requestId: 'ap-1' } }))
+      return (await got).projects.map((p: { projectRootPath: string }) => p.projectRootPath)
+    }
+    const onP2p = (i: string, r: string | null) => told.push([i, r])
+
+    // Paired before the bridge had an endpoint: the relay, and the bridge says how it is reached.
+    const before = formatPairingLink(lan, offer, 'Mac')
+    const relayed = await connectHostShared(env, before, { onP2p })
+    expect(relayed.via).toBe('relay')
+    expect(await projects(relayed)).toEqual([realProject])
+    relayed.close()
+    expect(asked).toEqual([])
+    expect(told).toEqual([[id, DEFAULT_P2P_RELAY]])
+
+    // With it kept: peer to peer, before the relay.
+    const after = withP2p(before, ...told[0])!
+    const direct = await connectHostShared(env, after, { onP2p })
+    expect(direct.via).toBe('p2p')
+    expect(asked).toEqual([[id, DEFAULT_P2P_RELAY, 8000]])
+    expect(await projects(direct)).toEqual([realProject])
+    direct.close()
+
+    // Peer to peer not reached: the relay still.
+    const failed: string[] = []
+    const failing: HostEnv = {
+      ...env,
+      p2p: async () => Promise.reject(new Error('not reached')),
+      p2pFailed: (i) => failed.push(i),
+    }
+    const fallback = await connectHostShared(failing, after)
+    expect(fallback.via).toBe('relay')
+    expect(failed).toEqual([id])
+    expect(await projects(fallback)).toEqual([realProject])
+    fallback.close()
+    await until(() => bridge.connections().length === 0)
   })
 })
 

@@ -9,7 +9,7 @@ import { useStore } from 'zustand'
 import { ServiceClient } from '@aries/core/client'
 import { createSession, emptySession, type Session, type SessionState } from '@aries/core/session'
 import { readCache, writeCache } from './cache'
-import { opener } from './connection'
+import { opener, p2pAgain } from './connection'
 import { type Host, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
 import { setGithubTransport } from '@/features/github/api'
@@ -108,7 +108,10 @@ export function startApp(): void {
   AppState.addEventListener('change', (state) => {
     const was = foreground
     foreground = state === 'active'
-    if (foreground && !was) useActive.getState().session?.client.check()
+    if (foreground && !was) {
+      p2pAgain()
+      useActive.getState().session?.client.check()
+    }
   })
   // Another network, or the network back: at once, not after the backoff.
   let lastType: string | undefined
@@ -117,7 +120,10 @@ export function startApp(): void {
     const online = net.isConnected !== false
     setOnline(online)
     const changed = lastType !== undefined && (net.type !== lastType || (online && lastOnline === false))
-    if (changed) useActive.getState().session?.client.check()
+    if (changed) {
+      p2pAgain()
+      useActive.getState().session?.client.check()
+    }
     lastType = net.type
     lastOnline = online
   })
