@@ -71,8 +71,10 @@ import {
   pluginOf,
   runOf,
   type Schedule,
+  type ScheduleOrchestrationPolicy,
   type ScheduleRun,
   scheduleOf,
+  scheduleOrchestrationOf,
 } from './records'
 import { Badge, Input, Segmented, Spinner, Switch } from '@/components/blocks'
 
@@ -107,6 +109,15 @@ interface Template {
   limit?: number
   /** A command it runs, for one that came set up so. */
   command?: string
+  /** Optional inherited orchestration policy from a plugin automation or shared file. */
+  orchestration?: ScheduleOrchestrationPolicy
+}
+
+/** Formats persisted run-timeout seconds into an exact minute string without rounding away sub-minute values. */
+function formatTimeoutMinutes(secs?: number): string {
+  if (!secs || secs <= 0) return ''
+  const mins = secs / 60
+  return Number.isInteger(mins) ? String(mins) : String(Number(mins.toFixed(4)))
 }
 
 const SCRATCH: Template = {
@@ -266,6 +277,7 @@ export function openHandedAutomation(v: unknown): void {
         madeOf: s('plugin') ? [s('plugin'), s('template')] : undefined,
         said: [...said('triggerOptions', 'trigger'), ...said('options', 'automation')],
         limit,
+        orchestration: scheduleOrchestrationOf(o(v).orchestration),
       },
     },
   })
@@ -317,6 +329,7 @@ function templates(plugins: Plugin[]): Template[] {
         review: automation.category === 'review',
         madeOf: [plugin.id, automation.id],
         said: [],
+        orchestration: automation.orchestration,
       })
     }
   }
@@ -662,14 +675,14 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   // What one there is runs on, picked again: until then it stays as it was made.
   const [repicking, setRepicking] = useState(false)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
+  const baseOrch = existing?.orchestration ?? template.orchestration
+  const initialRunTimeoutText = formatTimeoutMinutes(baseOrch?.runTimeoutSecs)
   const [limit, setLimit] = useState(String(existing?.dailyLimit ?? template.limit ?? ''))
-  const [allowOrch, setAllowOrch] = useState<boolean>(existing?.orchestration?.allowOrchestration ?? true)
+  const [allowOrch, setAllowOrch] = useState<boolean>(baseOrch?.allowOrchestration ?? true)
   const [orchMaxWorkers, setOrchMaxWorkers] = useState(
-    existing?.orchestration?.maxWorkers !== undefined ? String(existing.orchestration.maxWorkers) : '',
+    baseOrch?.maxWorkers !== undefined ? String(baseOrch.maxWorkers) : '',
   )
-  const [orchRunTimeoutMin, setOrchRunTimeoutMin] = useState(
-    existing?.orchestration?.runTimeoutSecs ? String(Math.round(existing.orchestration.runTimeoutSecs / 60)) : '',
-  )
+  const [orchRunTimeoutMin, setOrchRunTimeoutMin] = useState(initialRunTimeoutText)
   const [repeat, setRepeat] = useState<Repeat>(
     was?.kind === 'every' ? 'every' : was?.kind === 'weekly' ? 'weekly' : was?.kind === 'custom' ? 'custom' : 'daily',
   )
@@ -753,26 +766,31 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
       Number(orchMaxWorkers.trim()) <= 64
         ? Number(orchMaxWorkers.trim())
         : undefined
-    const parsedRunTimeoutSecs =
-      orchRunTimeoutMin.trim() !== '' &&
-      Number.isFinite(Number(orchRunTimeoutMin.trim())) &&
-      Number(orchRunTimeoutMin.trim()) >= 0
-        ? Math.round(Number(orchRunTimeoutMin.trim()) * 60)
-        : undefined
-    const orchChanged =
-      !allowOrch || parsedMaxWorkers !== undefined || parsedRunTimeoutSecs !== undefined || !!existing?.orchestration
-    const orchestrationPayload: Json | undefined =
-      !commanding && orchChanged
-        ? {
-            allowOrchestration: allowOrch,
-            ...(existing?.orchestration?.maxDepth !== undefined ? { maxDepth: existing.orchestration.maxDepth } : {}),
-            ...(existing?.orchestration?.workerTimeoutSecs !== undefined
-              ? { workerTimeoutSecs: existing.orchestration.workerTimeoutSecs }
-              : {}),
-            ...(parsedMaxWorkers !== undefined ? { maxWorkers: parsedMaxWorkers } : {}),
-            ...(parsedRunTimeoutSecs !== undefined ? { runTimeoutSecs: parsedRunTimeoutSecs } : {}),
-          }
-        : undefined
+    const runTimeoutEdited = orchRunTimeoutMin.trim() !== initialRunTimeoutText.trim()
+    const parsedRunTimeoutSecs = !runTimeoutEdited
+      ? baseOrch?.runTimeoutSecs
+      : orchRunTimeoutMin.trim() === ''
+        ? undefined
+        : Number.isFinite(Number(orchRunTimeoutMin.trim())) && Number(orchRunTimeoutMin.trim()) >= 0
+          ? Number(orchRunTimeoutMin.trim()) === 0
+            ? 0
+            : Math.max(1, Math.round(Number(orchRunTimeoutMin.trim()) * 60))
+          : baseOrch?.runTimeoutSecs
+    const orchDirty =
+      allowOrch !== (baseOrch?.allowOrchestration ?? true) ||
+      parsedMaxWorkers !== baseOrch?.maxWorkers ||
+      parsedRunTimeoutSecs !== baseOrch?.runTimeoutSecs
+    const shouldSendOrch =
+      !commanding && (orchDirty || !!existing?.orchestration || (!!template.orchestration && !madeOf))
+    const orchestrationPayload: Json | undefined = shouldSendOrch
+      ? {
+          allowOrchestration: allowOrch,
+          ...(baseOrch?.maxDepth !== undefined ? { maxDepth: baseOrch.maxDepth } : {}),
+          ...(baseOrch?.workerTimeoutSecs !== undefined ? { workerTimeoutSecs: baseOrch.workerTimeoutSecs } : {}),
+          ...(parsedMaxWorkers !== undefined ? { maxWorkers: parsedMaxWorkers } : {}),
+          ...(parsedRunTimeoutSecs !== undefined ? { runTimeoutSecs: parsedRunTimeoutSecs } : {}),
+        }
+      : undefined
     const provider = choice.provider || 'claude'
     // The mode the editor shows: auto where none was chosen, since nobody is there to answer a run. Left to a plugin to say, for one made from it.
     const mode = choice.modeId ?? (plugin ? undefined : 'auto')

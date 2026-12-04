@@ -112,6 +112,44 @@ describe('the island', () => {
     expect(state.rows[0]).toMatchObject({ permissionId: 'p-w1', detail: 'rm -rf dist' })
     expect(state.rows.find((r) => r.id === 'notifyingWorker')).toBeUndefined()
   })
+
+  it('respects non-notifying worker boundaries while keeping uninterrupted notifying chains running', () => {
+    const state = islandStateOf(
+      {
+        // Root finished unread, with a non-notifying child A whose own grandchild B is notifying & running:
+        // B reports to A, not root -> root MUST stay `done`, NOT `running`.
+        doneRoot: agent('doneRoot', { status: 'idle', requiresAttention: true }),
+        nonNotifyingA: agent('nonNotifyingA', {
+          parentId: 'doneRoot',
+          status: 'idle',
+          lineage: { parentAgentId: 'doneRoot', role: 'reviewer', visibility: 'supervised', notifyParent: false },
+        }),
+        grandchildB: agent('grandchildB', {
+          parentId: 'nonNotifyingA',
+          status: 'running',
+          lineage: { parentAgentId: 'nonNotifyingA', role: 'worker', visibility: 'supervised', notifyParent: true },
+        }),
+        // Root idle with an uninterrupted notifying chain -> root MUST stay `running`.
+        waitingRoot: agent('waitingRoot', { status: 'idle' }),
+        notifyingA: agent('notifyingA', {
+          parentId: 'waitingRoot',
+          status: 'idle',
+          lineage: { parentAgentId: 'waitingRoot', role: 'worker', visibility: 'supervised', notifyParent: true },
+        }),
+        notifyingB: agent('notifyingB', {
+          parentId: 'notifyingA',
+          status: 'running',
+          lineage: { parentAgentId: 'notifyingA', role: 'worker', visibility: 'supervised', notifyParent: true },
+        }),
+      },
+      [],
+      false,
+    )
+    expect(state.rows.map((r) => [r.id, r.stage])).toEqual([
+      ['waitingRoot', 'running'],
+      ['doneRoot', 'done'],
+    ])
+  })
 })
 
 describe('what the island sounds', () => {

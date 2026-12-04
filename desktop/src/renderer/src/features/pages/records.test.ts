@@ -70,8 +70,28 @@ describe('records', () => {
       id: 'rev',
       kind: 'plugin',
       requires: [{ id: 'gh', name: 'GitHub', installed: true, ready: false }],
+      automations: [
+        {
+          id: 'triage',
+          name: 'Triage',
+          prompt: 'Look safely',
+          orchestration: { allowOrchestration: false, maxDepth: 1, workerTimeoutSecs: 60, runTimeoutSecs: 15 },
+        },
+      ],
     })!
     expect(pluginStanding(plugin).label).toBe('Needs an integration')
+    expect(plugin.automations[0].orchestration).toEqual({
+      allowOrchestration: false,
+      maxDepth: 1,
+      workerTimeoutSecs: 60,
+      runTimeoutSecs: 15,
+    })
+    expect(
+      scheduleOf({
+        id: 's-orch',
+        orchestration: { allowOrchestration: true, maxWorkers: 2, runTimeoutSecs: 15 },
+      })!.orchestration,
+    ).toEqual({ allowOrchestration: true, maxWorkers: 2, runTimeoutSecs: 15 })
   })
 
   it('reads usage windows, used from remaining', () => {

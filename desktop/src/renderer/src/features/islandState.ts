@@ -3,14 +3,7 @@
 // failed or ended unread, most pressing first (`./island.ts` sends it).
 
 import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import {
-  type Agent,
-  isRunning,
-  isSupervisedWorker,
-  type Provider,
-  providerFamily,
-  supervisedWorkersOf,
-} from '@aries/core/model'
+import { type Agent, isRunning, isSupervisedWorker, type Provider, providerFamily } from '@aries/core/model'
 import type { IslandRow, IslandStage, IslandState } from '../../../shared/island'
 
 /** How many rows it carries at most. */
@@ -20,12 +13,35 @@ const ORDER: Record<IslandStage, number> = { waiting: 0, question: 0, running: 1
 
 const time = (iso: string | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
+/**
+ * Mirrors service `has_active_notifying_subtree`: walks only uninterrupted chains
+ * of supervised notifying workers (`notifyParent !== false`), stopping at any
+ * non-notifying boundary (`notifyParent === false`) so workers reporting to a
+ * paused/review branch never hold the top-level root falsely in `running`.
+ */
+function hasActiveNotifyingSubtree(agents: Record<string, Agent>, parentId: string): boolean {
+  const all = Object.values(agents)
+  const visited = new Set<string>([parentId])
+  const queue: string[] = [parentId]
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    for (const child of all) {
+      if (child.archived || visited.has(child.id) || child.lineage?.role === 'handoff') continue
+      if (child.parentId !== cur && child.lineage?.parentAgentId !== cur) continue
+      if (!isSupervisedWorker(child)) continue
+      if (child.lineage?.notifyParent === false) continue
+      if (isRunning(child)) return true
+      visited.add(child.id)
+      queue.push(child.id)
+    }
+  }
+  return false
+}
+
 function isWaitingOnWorkers(agent: Agent, agents?: Record<string, Agent>): boolean {
   if ((agent.waitingOnWorkers ?? 0) > 0) return true
   if (!agents) return false
-  return supervisedWorkersOf(agents, agent.id).some(
-    (w) => isSupervisedWorker(w) && isRunning(w) && w.lineage?.notifyParent !== false,
-  )
+  return hasActiveNotifyingSubtree(agents, agent.id)
 }
 
 export function islandRowOf(
