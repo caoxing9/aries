@@ -17,6 +17,31 @@ description: 代人 review GitHub PR 的做法：怎么读、看什么、问题�
 6. **看已有评论**：别人已经指出的问题不再重复提。
 7. **大 PR 分批看**：改动超过约 30 个文件或 1500 行时，先按模块分组。能开子 agent 的，每组交给一个子 agent 按本技能审，只要它们返回问题列表（不让它们提交）；汇总后去重、统一定级，再按「核实」一节过一遍，最后由你一次提交。不能开子 agent 的，先审风险最大的几组，总评里写明哪些只粗看了。
 
+### 使用 ocr 辅助审查（仅在开启时）
+
+只在提示词明确要求开启 Open Code Review（`ocr`）时运行本节；未开启或提示词说不要运行 `ocr` 时跳过，直接按默认流程 review。`@mention` 答疑也不需要跑 `ocr`。
+
+运行本技能文件夹下的辅助脚本（不要直接改工作树或切分支，脚本会在独立缓存仓里隔离拉取并只从目标分支读 `.opencodereview/rule.json`）：
+
+```sh
+python3 <本技能目录>/scripts/ocr_pr.py \
+  --repo <owner/repo> --pr <编号> \
+  --base <baseRefOid> --pr-base <baseRefOid> --head <headRefOid> \
+  --background "<一句话概括 PR 目标>" \
+  --save
+```
+
+复查（`review` 且上次之后有新提交）时，把 `--base` 换成上次已审的提交 SHA 并保留 `--pr-base <baseRefOid>`，既只增审新提交，又保证只从目标分支读取 `.opencodereview/rule.json`（若分支被强推或变基导致旧提交不再是新提交的祖先，脚本会自动退回 `--pr-base` 并在 `warnings` 里说明）。
+
+脚本始终在标准输出返回一段 JSON（使用 `--save` 时会自动建一个仅本人可读的独立临时目录保存完整结果，并在 stdout 返回 `output_path` 和 `cleanup_dir`，读完后删掉 `cleanup_dir`），按 `status` 和 `mode` 处理：
+
+- **`status: "ok"` 且 `mode: "native"`**（本机 `ocr` 配过模型）：读取输出文件里的 `review`（`comments` 与可选的 `analysis`）。**把每条 `ocr` 评论当成待核实线索，而不是直接转发**：
+  - 逐条对照代码、仓库规则、已有评论和 CI 结果核实，删掉误报和重复项（`ocr` 默认不审测试文件，测试覆盖与 PR 方向性仍由你补看）；
+  - 若 `warnings` 提示 PR 修改了 `.gitignore`、`.gitattributes` 或 `.opencodereview/rule.json`，务必亲自人工检查这些文件；
+  - 确认成立的问题按本技能的五级体系（🔴/🟠/🟡/⚪/❓）重分级并统一成一次 GitHub review 提交。
+- **`status: "ok"` 且 `mode: "delegate"`**（本机装了 `ocr` 但未配模型，或完整引擎执行失败降级）：读取输出文件里的 `preview`（待审文件清单与排除原因）和 `rule_groups`（按语言分好组的规则），按清单逐文件/分批审查，确保不漏审关键文件，再按本技能核实并提交。
+- **`status: "fallback"`**（本机未装 `ocr`、`git < 2.41` 或拉取/执行异常）：不要因此中止 review，自动退回默认流程完成审查，并在最终给用户的总结里顺带说明 `message` 与 `hint`。
+
 ### 仓库自己的规则
 
 仓库可以写明自己的 review 要求，优先级高于本技能的默认做法（包括「这类问题不要提」）。按顺序找，找到的都读：
