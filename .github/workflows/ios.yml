@@ -176,22 +176,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" mobile/build/*.ipa --clobber
 
-  # No email and no notification from TestFlight for the build: the testers
-  # get it all the same, in TestFlight and by its automatic updates. Set
-  # while the build is still processing, which is when TestFlight would tell
-  # them. A job of its own, so that the wait is not a Mac's; one that fails
-  # says so and leaves the run (and the build) as it was.
+  # The build handed to its testers without TestFlight's email and
+  # notification: its "notify testers automatically" turned off, then, once
+  # it is processed, the build put into the internal groups
+  # (mobile/scripts/asc-testflight.mjs). The groups' "automatic distribution"
+  # has to be off in App Store Connect, or Apple hands the build out,
+  # announced, before this does (a group that has it on is named in a
+  # warning). A job of its own, so that the wait is not a Mac's; one that
+  # fails says so and leaves the run as it was: the build is then on
+  # TestFlight but in no group, until it is added by hand.
   quiet:
     needs: build
     if: needs.build.outputs.uploaded != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: mobile/scripts
-      - name: Not announced by TestFlight
+      - name: To the testers, not announced
         env:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
