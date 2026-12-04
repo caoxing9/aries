@@ -24,6 +24,8 @@ p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8
 # find each other and punch through NATs here, no one else's servers.
 iroh-relay = { version = "1.5", features = ["server"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+# RS256 for the GitHub App token /feedback files issues with (ring: already rustls's).
+ring = "0.17"
 
 [dev-dependencies]
 rcgen = "0.14"

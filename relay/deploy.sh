@@ -17,11 +17,17 @@
 # NotConfigured. The service reads the .p8 as a systemd credential (see
 # aries-relay.service); run by hand, set APNS_KEY_FILE to its path.
 # Issues reported from Aries without a GitHub account (/feedback) are filed
-# with a token of the relay's: a fine-grained token with Issues: write on
-# caoxing9/aries alone (best under a bot account), once:
-#   ssh root@1.2.3.4 'echo FEEDBACK_GITHUB_TOKEN=github_pat_... >> /etc/aries-relay.env
+# as a GitHub App (shown as <app name>[bot]) installed on caoxing9/aries
+# alone with Issues: Read and write. Give the server its private key and id
+# once:
+#   scp aries-feedback.*.private-key.pem root@1.2.3.4:/etc/aries-relay-github-app.pem
+#   ssh root@1.2.3.4 'chmod 600 /etc/aries-relay-github-app.pem
+#     echo FEEDBACK_GITHUB_APP_ID=123456 >> /etc/aries-relay.env
 #     chmod 600 /etc/aries-relay.env; systemctl restart aries-relay'
-# Without it reports are answered NotConfigured and the app offers GitHub.
+# Or, without an app, a fine-grained token with Issues: write on the
+# repository alone, filing as its account: FEEDBACK_GITHUB_TOKEN=github_pat_...
+# in /etc/aries-relay.env. With neither, reports are answered NotConfigured
+# and the app offers GitHub.
 # The gateway's own key is /var/lib/aries-relay/push.key, made on the first
 # start: keep it when moving the server, computers refuse a gateway whose
 # key changed.
@@ -80,8 +86,9 @@ ssh "$@" "$HOST" "cd '$stage' && sh -se" <<'INSTALL'
   fi
   sudo install -m 755 aries-relay /usr/local/bin/aries-relay
   sudo install -m 644 aries-relay.service /etc/systemd/system/aries-relay.service
-  # The unit loads the APNs key as a credential: empty until one is given.
+  # The unit loads the APNs and GitHub App keys as credentials: empty until given.
   [ -e /etc/aries-relay-apns.p8 ] || sudo install -m 600 /dev/null /etc/aries-relay-apns.p8
+  [ -e /etc/aries-relay-github-app.pem ] || sudo install -m 600 /dev/null /etc/aries-relay-github-app.pem
   sudo systemctl daemon-reload
   sudo systemctl enable aries-relay
   sudo systemctl restart aries-relay
