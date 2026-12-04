@@ -4791,10 +4791,11 @@ done
         "expected maxWorkers limit error, got: {res_b}"
     );
 
-    // Release Spawn A & root so run 1 completes cleanly.
+    // Release Spawn A first so it finishes Step 2 while the automation run is still active,
+    // then release root so run 1 completes cleanly.
     fs::write(&release, "go").unwrap();
-    fs::write(&root_release, "go").unwrap();
     let (mut sock1, res_a) = spawn_a.await.unwrap();
+    fs::write(&root_release, "go").unwrap();
     assert_eq!(
         res_a["type"], "agent.worker.spawn.response",
         "Spawn A should succeed: {res_a}"
