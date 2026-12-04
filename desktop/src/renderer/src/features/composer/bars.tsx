@@ -249,9 +249,8 @@ export function ContextMeter({ agent }: { agent: Agent }) {
       <TooltipTrigger asChild>
         <button
           type="button"
-          onClick={() => showPage('usage')}
           aria-label={tf('{}% context used', pct.toFixed(0))}
-          className={cn('flex h-7 shrink-0 items-center gap-[5px] rounded-full px-2 hover:bg-accent/70', tone(pct))}
+          className={cn('flex h-7 shrink-0 cursor-default items-center gap-[5px] rounded-full px-2', tone(pct))}
         >
           <Ring pct={pct} />
           <span className="font-mono text-[12px]">{label}</span>

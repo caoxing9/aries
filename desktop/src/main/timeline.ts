@@ -6,10 +6,11 @@
 // Local files are shown through `aries-file://` (previews of pictures,
 // pages and PDFs), not `file://`.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { ipcMain, net, protocol, shell } from 'electron'
 import { dataDir } from './bridge/files'
 
@@ -250,6 +251,23 @@ export function registerTimeline(): void {
     const file = await net.fetch(`file://${encodeURI(path).replace(/#/g, '%23').replace(/\?/g, '%3F')}`)
     const headers = new Headers(file.headers)
     headers.set('Access-Control-Allow-Origin', '*')
+    headers.set('Accept-Ranges', 'bytes')
+    // A video or a sound seeks by asking for a range of the file: that part, else it plays only from the start.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range') ?? '')
+    if (file.ok && range) {
+      void file.body?.cancel()
+      const size = statSync(path).size
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+      if (start >= size || start > end) {
+        headers.set('Content-Range', `bytes */${size}`)
+        return new Response(null, { status: 416, headers })
+      }
+      headers.set('Content-Range', `bytes ${start}-${end}/${size}`)
+      headers.set('Content-Length', String(end - start + 1))
+      const body = Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream
+      return new Response(body, { status: 206, headers })
+    }
     return new Response(file.body, { status: file.status, statusText: file.statusText, headers })
   })
   ipcMain.handle('files:stat', (_event, list: unknown) => (Array.isArray(list) ? list.map((p) => stat(String(p))) : []))

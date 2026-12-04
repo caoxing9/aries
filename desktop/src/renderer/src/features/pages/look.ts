@@ -328,6 +328,7 @@ const SIMPLE = {
   bubbleSide: { of: ['right', 'left'] },
   bubbleRadius: { min: 4, max: 24 },
   tableZebra: 'bool',
+  usageSummary: 'bool',
   timestamps: 'bool',
   radius: { min: 0, max: 16 },
   composerShape: { of: ['round', 'soft', 'square'] },

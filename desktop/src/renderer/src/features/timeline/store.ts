@@ -7,7 +7,7 @@
 import { create } from 'zustand'
 import { t } from '@/i18n'
 import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
-import { EXPLORER_FITS, openPanel } from '@/store/layout'
+import { closeExplorerTab, EXPLORER_FITS, openPanel, useLayout } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
 import { isMainWindow } from '@/lib/window'
 import { share } from '@/store/share'
@@ -67,8 +67,8 @@ interface TimelineUi {
   artifactsKind: string | null
   pickedArtifact: string | null
   viewing: { list: Artifact[]; at: number } | null
-  /** The file a reply named, shown in the right panel's Preview tab. */
-  preview: Artifact | null
+  /** The file a reply named, shown in the right panel's Preview tab: each conversation its own, by agent. */
+  previews: Record<string, Artifact>
   /** A message's pictures found on this Mac, by `messageId|text`. */
   pictures: Record<string, string[]>
   /** The row asked to be gone to (the rail, the outline). */
@@ -88,7 +88,7 @@ export const useTimelineUi = create<TimelineUi>(() => ({
   artifactsKind: null,
   pickedArtifact: null,
   viewing: null,
-  preview: null,
+  previews: {},
   pictures: {},
   goTo: null,
 }))
@@ -223,9 +223,34 @@ export function showPathBeside(path: string): void {
     previewPath(path)
     return
   }
-  set({ preview: artifactOfPath(path) })
+  const agentId = openAgentId()
+  if (!agentId) return
+  set((s) => ({ previews: { ...s.previews, [agentId]: artifactOfPath(path) } }))
   openPanel(PREVIEW_PANEL, 'right')
 }
+
+// The Preview tab is the open conversation's: another conversation shown, it
+// goes (or comes back with that one's file); closed by hand, the file goes.
+useApp.subscribe((s, prev) => {
+  const id = s.view.kind === 'workspace' ? s.view.agentId : undefined
+  const was = prev.view.kind === 'workspace' ? prev.view.agentId : undefined
+  if (id === was) return
+  if (!id || !get().previews[id]) return closeExplorerTab(PREVIEW_PANEL)
+  useLayout.setState((l) => ({
+    explorerOpen: true,
+    explorerTabs: l.explorerTabs.includes(PREVIEW_PANEL) ? l.explorerTabs : [...l.explorerTabs, PREVIEW_PANEL],
+    explorerTab: PREVIEW_PANEL,
+  }))
+})
+useLayout.subscribe((l, prev) => {
+  const id = openAgentId()
+  if (!id || l.explorerTabs.includes(PREVIEW_PANEL) || !prev.explorerTabs.includes(PREVIEW_PANEL)) return
+  if (!get().previews[id]) return
+  set((s) => {
+    const { [id]: _, ...rest } = s.previews
+    return { previews: rest }
+  })
+})
 
 /** Opens `path` (a file a reply names) in its own app; `reveal`: shows it in the Finder. */
 export function openPath(path: string, reveal = false): void {

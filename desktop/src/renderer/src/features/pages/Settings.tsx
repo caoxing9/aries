@@ -925,7 +925,7 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
       onChange={(v) => updateSettings({ [key]: v })}
     />
   )
-  const toggle = (key: 'compact' | 'tableZebra' | 'timestamps' | 'vibrancy', label: string) => (
+  const toggle = (key: 'compact' | 'tableZebra' | 'timestamps' | 'vibrancy' | 'usageSummary', label: string) => (
     <Switch checked={s[key]} onCheckedChange={(on) => updateSettings({ [key]: on })} aria-label={t(label)} />
   )
   const tabs: [CustomizeTab, string][] = [
@@ -1154,6 +1154,7 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                     {s.contentWidth === 'wide' &&
                       row(t('Wide width'), <WidePercentControl />, t('Never narrower than Standard'))}
                     {row(t('Compact'), toggle('compact', 'Compact'), t('Tighter rows and gaps: more on screen'))}
+                    {row(t('Usage left this week'), toggle('usageSummary', 'Usage left this week'))}
                   </>,
                 )}
                 {group(

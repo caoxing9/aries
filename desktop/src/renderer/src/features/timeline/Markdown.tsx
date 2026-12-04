@@ -15,6 +15,7 @@ import { useApp } from '@/store/app'
 import { type Settings, useSettings } from '@/store/settings'
 import { openPullRequestInApp, useInbox, viewKey } from '../github/store'
 import { openPath, openWebLink, showPathBeside, statPaths, useTimelineUi } from './store'
+import { FileContextMenu } from './Cards'
 import { colorOf, extOf, fileOf, fileOfLink, fileUrl, folderOf, isPath, isPicture, nameOf } from '@aries/core/text'
 
 // One highlighter for the app, loaded on first use; a language is loaded
@@ -24,16 +25,27 @@ const loaded = new Set<string>()
 
 /** Settings › Appearance › Customize › Code block colours: each a light and a dark Shiki theme, and the block's own background when it has one. */
 const CODE_THEMES = {
-  github: { light: 'github-light-default', dark: 'github-dark-default', bg: null },
+  github: {
+    light: 'github-light-default',
+    dark: 'github-dark-default',
+    bg: null,
+  },
   dracula: { light: 'dracula', dark: 'dracula', bg: '#282a36' },
-  solarized: { light: 'solarized-light', dark: 'solarized-dark', bg: 'var(--code-solarized)' },
+  solarized: {
+    light: 'solarized-light',
+    dark: 'solarized-dark',
+    bg: 'var(--code-solarized)',
+  },
   nord: { light: 'nord', dark: 'nord', bg: '#2e3440' },
 } as const satisfies Record<Settings['codeTheme'], { light: BundledTheme; dark: BundledTheme; bg: string | null }>
 const themesLoaded = new Set<string>(['github-light-default', 'github-dark-default'])
 
 async function highlight(code: string, lang: string, theme: Settings['codeTheme'] = 'github'): Promise<string | null> {
   const shiki = await import('shiki')
-  highlighter ??= shiki.createHighlighter({ themes: ['github-light-default', 'github-dark-default'], langs: [] })
+  highlighter ??= shiki.createHighlighter({
+    themes: ['github-light-default', 'github-dark-default'],
+    langs: [],
+  })
   const h = await highlighter
   const pair = CODE_THEMES[theme] ?? CODE_THEMES.github
   for (const name of [pair.light, pair.dark]) {
@@ -137,31 +149,33 @@ export function FileChip({ path }: { path: string }) {
   const ext = extOf(name)
   const [light, dark] = colorOf(ext)
   return (
-    <button
-      type="button"
-      title={`${folderOf(file)}  ·  ${t('⌘-click to open in its app')}`}
-      aria-label={t('Open')}
-      onClick={(e) => (e.metaKey ? openPath(path) : showPathBeside(path))}
-      className="mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-baseline hover:bg-foreground/[0.08]"
-    >
-      {dir ? (
-        <Folder className="size-[13px] shrink-0 text-muted-foreground" />
-      ) : isPicture(ext) && !file.startsWith('~') ? (
-        <img src={fileUrl(file)} alt="" className="size-3.5 shrink-0 rounded-[3px] object-cover" />
-      ) : (
-        <span
-          className="flex h-[15px] shrink-0 items-center rounded-[3px] px-[3px] text-[9px] font-bold"
-          style={{
-            color: `light-dark(${light}, ${dark})`,
-            background: `color-mix(in oklab, light-dark(${light}, ${dark}) 18%, transparent)`,
-          }}
-        >
-          {ext ? ext.toUpperCase().slice(0, 4) : 'FILE'}
-        </span>
-      )}
-      {/* The name sets the chip's baseline, so it sits on the sentence's line whatever the font (a middle alignment drifts with it). */}
-      <span className="self-baseline truncate text-[14px] leading-[18px] font-medium text-foreground">{name}</span>
-    </button>
+    <FileContextMenu path={file}>
+      <button
+        type="button"
+        title={`${folderOf(file)}  ·  ${t('⌘-click to open in its app')}`}
+        aria-label={t('Open')}
+        onClick={(e) => (e.metaKey ? openPath(path) : showPathBeside(path))}
+        className="mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-baseline hover:bg-foreground/[0.08]"
+      >
+        {dir ? (
+          <Folder className="size-[13px] shrink-0 text-muted-foreground" />
+        ) : isPicture(ext) && !file.startsWith('~') ? (
+          <img src={fileUrl(file)} alt="" className="size-3.5 shrink-0 rounded-[3px] object-cover" />
+        ) : (
+          <span
+            className="flex h-[15px] shrink-0 items-center rounded-[3px] px-[3px] text-[9px] font-bold"
+            style={{
+              color: `light-dark(${light}, ${dark})`,
+              background: `color-mix(in oklab, light-dark(${light}, ${dark}) 18%, transparent)`,
+            }}
+          >
+            {ext ? ext.toUpperCase().slice(0, 4) : 'FILE'}
+          </span>
+        )}
+        {/* The name sets the chip's baseline, so it sits on the sentence's line whatever the font (a middle alignment drifts with it). */}
+        <span className="self-baseline truncate text-[14px] leading-[18px] font-medium text-foreground">{name}</span>
+      </button>
+    </FileContextMenu>
   )
 }
 
@@ -345,7 +359,8 @@ const components: Components = {
   a: ({ href, children }) => {
     const pr = href ? parsePullRequestUrl(href) : null
     if (pr) return <PullRequestLink pr={pr}>{children}</PullRequestLink>
-    return (
+    const path = href ? fileOfLink(href.trim(), linkBase()) : null
+    const link = (
       <a
         href={href}
         onClick={(e) => {
@@ -357,6 +372,7 @@ const components: Components = {
         <InLink.Provider value>{children}</InLink.Provider>
       </a>
     )
+    return path ? <FileContextMenu path={fileOf(path)}>{link}</FileContextMenu> : link
   },
   table: ({ children }) => (
     <div className="scroll-thin my-3 overflow-x-auto rounded-lg border">
