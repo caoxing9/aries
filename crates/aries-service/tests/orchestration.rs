@@ -3401,8 +3401,31 @@ done
         .as_str()
         .unwrap()
         .to_owned();
-    wait_turn_done(&mut sock, &w_prom_id).await;
-    wait_turn_done(&mut sock, &w_unprom_id).await;
+    // Poll until both concurrent isolated-dir workers settle (avoids WS frame-ordering races).
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let listed = ask(
+            &mut sock,
+            json!({"type": "agent.worker.list.request", "parentAgentId": root_id}),
+        )
+        .await;
+        let ws = listed["payload"]["workers"].as_array().unwrap();
+        let both_idle = [&w_prom_id, &w_unprom_id].iter().all(|id| {
+            ws.iter().any(|w| {
+                w["id"].as_str() == Some(id.as_str())
+                    && w["status"] == "idle"
+                    && w["lineage"]["settling"] != true
+            })
+        });
+        if both_idle {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for isolated-dir workers to settle: {ws:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // Partial copy of 1 of 2 isolated-dir artifacts with `removeWorktree: true`:
     // MUST NOT set appliedAt and MUST NOT delete `runDir`.
