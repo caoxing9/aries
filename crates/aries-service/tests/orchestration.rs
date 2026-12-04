@@ -1444,7 +1444,7 @@ async fn delegated_reviewer_wakes_parent_and_single_worker_cancel_unblocks_cohor
         if let (Some(f), Some(s)) = (fast, slow) {
             // Also verify worktree coding worker from default-mode (rank 1) parent gets Codex `auto`, NOT `read-only`!
             assert_eq!(f["currentModeId"], "auto", "worktree worker from default parent must not clamp to read-only");
-            if f["status"] == "idle" && s["status"] == "running" {
+            if f["status"] == "idle" && f["lineage"]["settling"] != true && s["status"] == "running" {
                 break s["id"].as_str().unwrap().to_owned();
             }
         }
