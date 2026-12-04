@@ -209,13 +209,25 @@ export function segments(text: string): Segment[] {
 // ---------------------------------------------------------------------------
 // Edits
 
-/** A state of plain `text` for composer `key`, the caret at its end. */
+/** The chips a draft's text has by its words alone: the other conversations it mentions (`@conversation:<id>`). */
+function conversationChips(doc: string): StateEffect<{ from: number; to: number; data: ChipData }[]>[] {
+  const chips = [...doc.matchAll(/@(conversation:[\w-]+)/g)].map((m) => ({
+    from: m.index,
+    to: m.index + m[0].length,
+    data: { kind: 'mention' as const, path: m[1], dir: false },
+  }))
+  return chips.length ? [addChips.of(chips)] : []
+}
+
+/** A state of `text` for composer `key`, the caret at its end. */
 export function createState(key: string, text: string, extensions: Extension): EditorState {
-  return EditorState.create({
+  const state = EditorState.create({
     doc: text,
     selection: EditorSelection.cursor(text.length),
     extensions: [composerKey.of(key), chipField, extensions],
   })
+  const effects = conversationChips(text)
+  return effects.length ? state.update({ effects }).state : state
 }
 
 /** Replaces the whole text with plain `text`, the caret at its end. */
@@ -366,8 +378,10 @@ export function draftChangeSpec(state: EditorState, next: string) {
   const from = docPos(state, a, a === cur.length)
   const to = Math.max(from, docPos(state, cur.length - b, false))
   const insert = next.slice(a, next.length - b)
+  const doc = state.doc.toString()
   return {
     changes: { from, to, insert },
+    effects: conversationChips(doc.slice(0, from) + insert + doc.slice(to)),
     selection: EditorSelection.cursor(from + insert.length),
     scrollIntoView: true,
   }

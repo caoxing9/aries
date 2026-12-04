@@ -72,7 +72,8 @@ try {
   const prompt = page.getByPlaceholder('What should the agent do?')
   await prompt.fill('Create a notes file here, then list the files.')
   await prompt.press('Enter')
-  await page.locator('main header').waitFor({ timeout: 30_000 })
+  // Open, not only starting (which has a header too): one that opens after New is pressed takes its place.
+  await page.getByTestId('title-menu').waitFor({ timeout: 30_000 })
   await page.getByRole('button', { name: 'New', exact: true }).first().click()
   await page.getByPlaceholder('What should the agent do?').waitFor()
 

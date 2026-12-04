@@ -4,6 +4,7 @@
 
 import {
   Activity,
+  AppWindow,
   ArrowDownUp,
   Bell,
   Bot,
@@ -57,7 +58,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -105,6 +106,7 @@ import {
   workspaceTitle,
 } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
+import { openInNewWindow } from '@/lib/window'
 import {
   archiveAgent,
   client,
@@ -966,7 +968,7 @@ function Row({
   testId,
 }: {
   selected: boolean
-  onOpen: () => void
+  onOpen: (event: MouseEvent) => void
   leading?: ReactNode
   title: string
   status: RowStatus
@@ -1092,7 +1094,9 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
       <Row
         testId="conversation-row"
         selected={selected}
-        onOpen={() => {
+        onOpen={(e) => {
+          // ⌘-click: in a window of its own.
+          if (e.metaKey) return openInNewWindow(agent.id)
           closeWorkerView()
           openAgent(agent.id)
         }}
@@ -1132,6 +1136,11 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
               label={pinned ? t('Unpin') : t('Pin')}
               onSelect={() => pinRow({ agent, workspace }, !pinned)}
             />
+            <MenuRow
+              icon={<AppWindow />}
+              label={t('Open conversation in new window')}
+              onSelect={() => openInNewWindow(agent.id)}
+            />
             <MenuRow icon={<Archive />} label={t('Archive')} onSelect={() => archiveAgent(agent.id)} />
           </>
         }
@@ -1161,7 +1170,8 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
       <Row
         testId="workspace-row"
         selected={selected}
-        onOpen={() => {
+        onOpen={(e) => {
+          if (e.metaKey && shown) return openInNewWindow(shown.id)
           closeWorkerView()
           openWorkspace(w.id)
         }}
@@ -1227,6 +1237,13 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
                 else openFrameDialog({ kind: 'rename-workspace', id: w.id, name: w.name })
               }}
             />
+            {shown && (
+              <MenuRow
+                icon={<AppWindow />}
+                label={t('Open conversation in new window')}
+                onSelect={() => openInNewWindow(shown.id)}
+              />
+            )}
             <MenuLine />
             <MenuRow icon={<Archive />} danger label={t('Archive workspace')} onSelect={archive} />
           </>

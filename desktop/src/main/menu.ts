@@ -2,6 +2,7 @@
 // items use their roles; the app's actions are sent to the renderer as a
 // `menu` message with a command id, and the renderer runs the registry
 // command with that id (`lib/registry.ts`, `features/shell/commands.ts`).
+// It goes to the window in front; with none, the main one comes forward.
 //
 // The ids sent, and their shortcuts:
 //
@@ -29,7 +30,7 @@ import { app, Menu, type MenuItemConstructorOptions, shell } from 'electron'
 import { onLanguage, t, tf } from './i18n'
 import { serviceHome } from './service'
 import { checkForUpdatesFromMenu, installUpdate, onUpdateState, updateState } from './updates'
-import { mainWindow, sendToRenderer, showMainWindow } from './window'
+import { focusedWindow, mainWindow, sendToWindow, showMainWindow } from './window'
 
 const REPOSITORY = 'https://github.com/caoxing9/aries'
 
@@ -44,10 +45,7 @@ function command(
     id,
     label: t(label),
     accelerator,
-    click: () => {
-      showMainWindow()
-      sendToRenderer('menu', id)
-    },
+    click: () => sendToWindow(focusedWindow() ?? showMainWindow(), 'menu', id),
     ...extra,
   }
 }
@@ -86,7 +84,8 @@ function template(): MenuItemConstructorOptions[] {
                 // Asked twice, as Chrome does: the page shows "Press ⌘Q again to quit Aries".
                 click: () => {
                   // Not with the window put away: nothing would show the hint.
-                  if (mainWindow()?.isVisible()) sendToRenderer('menu', 'app.quit')
+                  const window = focusedWindow() ?? mainWindow()
+                  if (window?.isVisible()) sendToWindow(window, 'menu', 'app.quit')
                   else app.quit()
                 },
               },

@@ -43,6 +43,7 @@ import {
 } from './hosts'
 import { deviceName } from './net'
 import { readPrefs, writePrefs } from '../prefs'
+import { showMainWindow } from '../window'
 import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 
 /** Tests and screenshots: the bridge kept to this machine, nothing said to the LAN or the system. */
@@ -205,14 +206,7 @@ function devices(): DevicesState {
 function notifySystem(title: string, body: string): void {
   if (isolated || !Notification.isSupported()) return
   const n = new Notification({ title, body })
-  n.on('click', () => {
-    const w = BrowserWindow.getAllWindows()[0]
-    if (w) {
-      if (w.isMinimized()) w.restore()
-      w.show()
-      w.focus()
-    }
-  })
+  n.on('click', () => showMainWindow())
   n.show()
 }
 
@@ -373,6 +367,8 @@ export function startHosts(): void {
   handle('hosts:pairing', pairing)
   handle('hosts:answerPairing', (id: number, allow: boolean, spaceId: string | null) => {
     if (pending?.id === id) pending = null
+    // Asked in every window, answered in one.
+    send({ type: 'pairEnded', id })
     if (!bridge) return
     if (!allow) return bridge.answerPairing(id, null)
     const space = spaceId ? spaces().find((s) => s.id === spaceId) : undefined

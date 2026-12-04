@@ -22,7 +22,14 @@ import { hostEndpoint, startHosts } from './bridge'
 import { gitRunner, moveEarlierData, renameBundle } from './migrate'
 import { stopNow } from './service'
 import { setUpUpdates, updateState } from './updates'
-import { createMainWindow, mainWindow, setPageZoom, showMainWindow, windowState } from './window'
+import {
+  createConversationWindow,
+  createMainWindow,
+  mainWindow,
+  setPageZoom,
+  showMainWindow,
+  windowState,
+} from './window'
 import './claude'
 import './usage'
 import { registerSettings } from './settings'
@@ -169,6 +176,10 @@ function start(): void {
   ipcMain.on('window:zoom', (event, zoom: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (window && typeof zoom === 'number') setPageZoom(window, zoom)
+  })
+  ipcMain.on('window:conversation', (event, agentId: unknown) => {
+    if (typeof agentId === 'string' && agentId)
+      createConversationWindow(agentId, BrowserWindow.fromWebContents(event.sender))
   })
   ipcMain.handle('window:state', (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)

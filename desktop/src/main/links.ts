@@ -4,7 +4,7 @@
 // has loaded wait here until its preload asks for them.
 
 import { app, ipcMain } from 'electron'
-import { sendToRenderer, showMainWindow } from './window'
+import { mainWindow, sendToRenderer, showMainWindow } from './window'
 
 export const SCHEME = 'aries'
 
@@ -42,8 +42,9 @@ export function setUpLinks(): void {
   })
   pending.push(...urlsIn(process.argv))
 
-  // The page's preload asks as it loads: what came before is its now.
-  ipcMain.handle('app:pending-urls', () => {
+  // Each page's preload asks as it loads: what came before is the main window's now.
+  ipcMain.handle('app:pending-urls', (event) => {
+    if (event.sender !== mainWindow()?.webContents) return []
     listening = true
     return pending.splice(0)
   })

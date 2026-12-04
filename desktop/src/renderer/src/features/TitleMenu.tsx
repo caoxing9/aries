@@ -6,6 +6,7 @@
 // show in the header, at its right.
 
 import {
+  AppWindow,
   Archive,
   ArrowRightLeft,
   Bot,
@@ -35,6 +36,7 @@ import {
 import { t, tf, useZh } from '@/i18n'
 import type { Agent, Workspace } from '@aries/core/model'
 import { tildify } from '@/lib/utils'
+import { openInNewWindow } from '@/lib/window'
 import { archiveAgent, renameAgent, useApp } from '@/store/app'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { fork, openSubagent, useConversation } from './conversation/store'
@@ -141,6 +143,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
         d: () => openDelegateDialog(agent),
         s: () => openSideChatDialog(agent),
         f: () => void fork(agent),
+        w: () => openInNewWindow(agent.id),
         a: () => archiveAgent(agent.id),
       }
     : {}
@@ -193,7 +196,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="start"
-          className="w-60"
+          className="w-72"
           data-testid="where-menu"
           onKeyDown={(e) => {
             const key = e.key.toLowerCase()
@@ -285,6 +288,12 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
               {/* Every sub-agent, done ones too, each opening its conversation (the ones at work are also the line at the conversation's end). */}
               <Subagents agent={agent} />
               <DropdownMenuSeparator />
+              <Lettered
+                icon={<AppWindow />}
+                label={t('Open conversation in new window')}
+                letter="W"
+                onSelect={() => openInNewWindow(agent.id)}
+              />
               <Lettered icon={<Archive />} label={t('Archive')} letter="A" onSelect={() => archiveAgent(agent.id)} />
             </>
           )}

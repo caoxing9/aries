@@ -5,7 +5,9 @@
 import './serviceUpgrade'
 import './frame'
 import { alertsBetween, notificationText, placeName, waitingCount } from '@aries/core/attention'
+import { conversationTitle } from '@aries/core/sidebar'
 import { registerCommands, useRegistry } from '@/lib/registry'
+import { isMainWindow, openInNewWindow } from '@/lib/window'
 import {
   addProject,
   newChatHere,
@@ -19,8 +21,10 @@ import {
 import { toggleSidebar } from '@/store/layout'
 import { useSettings } from '@/store/settings'
 import { goBack, goForward, startShell } from '@/store/shell'
+import { seenNow, watchPresence } from './presence'
 
 const bridge = typeof window !== 'undefined' ? window.aries : undefined
+type AriesBridge = NonNullable<typeof bridge>
 
 registerCommands([
   { id: 'sidebar.toggle', label: 'Toggle Sidebar', group: 'View', shortcut: '⌘B', run: toggleSidebar },
@@ -34,6 +38,16 @@ registerCommands([
     shortcut: '⌘T',
     keywords: ['agent', 'tab'],
     run: newChatHere,
+  },
+  {
+    id: 'conversation.window',
+    label: 'Open conversation in new window',
+    group: 'Conversation',
+    when: () => !!openAgentId(),
+    run: () => {
+      const id = openAgentId()
+      if (id) openInNewWindow(id)
+    },
   },
   {
     id: 'project.add',
@@ -95,6 +109,25 @@ if (bridge?.onMenu) {
     if (useApp.getState().agents[agentId]) openAgent(agentId)
   })
 
+  // The sidebar shows the window's material through: on macOS only, where there is one.
+  if (bridge.platform === 'darwin') document.documentElement.classList.add('vibrant')
+
+  watchPresence()
+  if (isMainWindow) startAppWide(bridge)
+  else
+    // The Window menu and Mission Control tell the windows apart by it.
+    useApp.subscribe((state, before) => {
+      if (state.view === before.view && state.agents === before.agents) return
+      const id = openAgentId()
+      const agent = id ? state.agents[id] : undefined
+      document.title = agent ? conversationTitle(agent) : 'Aries'
+    })
+
+  startShell()
+}
+
+/** What is done once for the whole app, by the main window: the Dock's icon and badge, the notifications. */
+function startAppWide(bridge: AriesBridge): void {
   // The window, the menus and `prefers-color-scheme`: `applyLook` (pages/look) sets them,
   // so a background of one's own and the Theme setting never pull against each other.
   // The Dock's icon too (the main process shows the one kept before this page loads).
@@ -103,20 +136,9 @@ if (bridge?.onMenu) {
     if (settings.appIcon !== before.appIcon) bridge.setAppIcon?.(settings.appIcon)
   })
 
-  // The sidebar shows the window's material through: on macOS only, where there is one.
-  if (bridge.platform === 'darwin') document.documentElement.classList.add('vibrant')
-
   // Notifications when an agent finishes or asks for something, unless it
   // is the one in front of you; the Dock's badge counts those that ask.
   let badge = 0
-  // Someone is here: the window in front, and used in the last five
-  // minutes (as the phone's pushes count it); one left in front while
-  // its person is away still notifies.
-  let usedAt = Date.now()
-  for (const event of ['keydown', 'pointerdown', 'pointermove', 'wheel'] as const) {
-    window.addEventListener(event, () => (usedAt = Date.now()), { capture: true, passive: true })
-  }
-  const here = () => document.hasFocus() && Date.now() - usedAt < 5 * 60_000
   useApp.subscribe((state, before) => {
     if (state.agents === before.agents) return
     const waiting = waitingCount(state.agents)
@@ -135,10 +157,10 @@ if (bridge?.onMenu) {
             ? (settings.notifyApproval ?? settings.notifyOnAttention)
             : settings.notifyOnAttention
       if (!wanted) continue
-      // Unless it is the conversation someone is looking at (a finished
-      // turn: unless always): one finished in another tab, or while no one
-      // is here, says so.
-      const onScreen = here() && openAgentId() === alert.agent.id
+      // Unless it is the conversation someone is looking at, in any window
+      // (a finished turn: unless always): one finished in another tab, or
+      // while no one is here (the window left in front), says so.
+      const onScreen = seenNow(alert.agent.id)
       if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && onScreen) continue
       if (approval && onScreen) continue
       const workspace = alert.agent.workspaceId ? state.workspaces[alert.agent.workspaceId] : undefined
@@ -151,6 +173,4 @@ if (bridge?.onMenu) {
       })
     }
   })
-
-  startShell()
 }

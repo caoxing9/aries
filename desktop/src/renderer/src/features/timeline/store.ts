@@ -9,6 +9,8 @@ import { t } from '@/i18n'
 import { client, notify, onServiceEvent, openAgentId, useApp } from '@/store/app'
 import { EXPLORER_FITS, openPanel } from '@/store/layout'
 import { updateSettings, useSettings } from '@/store/settings'
+import { isMainWindow } from '@/lib/window'
+import { share } from '@/store/share'
 import { messagePictures } from '@aries/core/conversation'
 import { extOf, fileOf, isPicture, nameOf, type Note } from '@aries/core/text'
 
@@ -93,6 +95,8 @@ export const useTimelineUi = create<TimelineUi>(() => ({
 
 const set = useTimelineUi.setState
 const get = useTimelineUi.getState
+
+share('notes', useTimelineUi, { keys: ['notes'] })
 
 export function setFold(agentId: string, id: string, open: boolean): void {
   set((s) => ({ folds: { ...s.folds, [agentId]: { ...s.folds[agentId], [id]: open } } }))
@@ -452,6 +456,7 @@ async function follow(): Promise<void> {
 let following: ReturnType<typeof setInterval> | null = null
 
 export function startFollowing(): void {
+  if (!isMainWindow) return
   // The test harness's records are its own: nothing goes on outside it.
   following ??= setInterval(() => void follow(), EVERY)
 }

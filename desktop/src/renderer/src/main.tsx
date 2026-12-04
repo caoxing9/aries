@@ -5,9 +5,13 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { setLang, useZh } from '@/i18n'
 import { useSettings } from '@/store/settings'
+import { catchUp } from '@/store/share'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import './features'
 import './styles.css'
+
+// A window opened after the main one: what is typed and queued in it, every store being there.
+catchUp()
 
 // The language before the first render, and again whenever it is changed.
 setLang(useSettings.getState().language)

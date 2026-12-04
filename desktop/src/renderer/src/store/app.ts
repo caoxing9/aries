@@ -18,6 +18,7 @@ import {
 } from '@aries/core/model'
 import { applyLive, type Cursor, cutBefore, type Item, itemOf, joinLive, pageOf, settled } from '@aries/core/timeline'
 import { type NoticeAction, showNotice } from './notice'
+import { share } from './share'
 
 type Json = Record<string, unknown>
 
@@ -117,6 +118,11 @@ function loadChoice(): NewAgentChoice | null {
     return null
   }
 }
+
+/** A new conversation's composer (`new`, `new:<workspace>`), not one's that is there: each window has its own. */
+export const isNewComposer = (key: string): boolean => key === 'new' || key.startsWith('new:')
+
+share('app', useApp, { keys: ['drafts'], own: isNewComposer })
 
 export function setDraft(key: string, text: string): void {
   useApp.setState((s) => ({ drafts: { ...s.drafts, [key]: text } }))

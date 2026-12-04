@@ -1,7 +1,8 @@
 // What the frame does for the whole app, in the page:
 //
 // - launching (and switching host) opens the workspace open last; with
-//   nothing to open, the new conversation opens by itself
+//   nothing to open, the new conversation opens by itself. A conversation's
+//   own window opens that conversation
 // - `aries://prompt?text=&workspace=` links open as a draft, never sent
 //   and the draft on screen can be copied as one
 // - the Mac kept awake while its agents run
@@ -14,6 +15,7 @@ import { create } from 'zustand'
 import { t } from '@/i18n'
 import { isRunning } from '@aries/core/model'
 import { registerCommands } from '@/lib/registry'
+import { isMainWindow, ownConversation } from '@/lib/window'
 import { draftAgent, notify, openAgent, openWorkspace, setDraft, showNewWorkspace, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
 import { openReportIssue } from './Feedback'
@@ -44,6 +46,12 @@ let restored = false
 function restoreLastOpen(): void {
   restored = true
   const { workspaces, agents } = useApp.getState()
+  if (ownConversation) {
+    const own = agents[ownConversation]
+    if (own?.workspaceId && !own.archived) openAgent(own.id)
+    else showNewWorkspace()
+    return
+  }
   const last = readLastOpen()
   if (last.workspace && workspaces[last.workspace] && !workspaces[last.workspace].archiving) {
     const agent = last.agent ? agents[last.agent] : undefined
@@ -57,7 +65,7 @@ function restoreLastOpen(): void {
 function watchHome(): void {
   useApp.subscribe((state, before) => {
     // Kept as it changes.
-    if (state.view !== before.view && state.view.kind === 'workspace') {
+    if (isMainWindow && state.view !== before.view && state.view.kind === 'workspace') {
       localStorage.setItem(LAST_OPEN, JSON.stringify({ workspace: state.view.workspaceId, agent: state.view.agentId }))
     }
     // A host switched to: its lists come anew, and what was open there last opens.
@@ -317,6 +325,29 @@ function start(): void {
     }
   })
 
+  if (isMainWindow) startAppWide()
+
+  applyFonts()
+  useSettings.subscribe((s, b) => {
+    if (s.fontFamily !== b.fontFamily || s.monoFontFamily !== b.monoFontFamily || s.fontSize !== b.fontSize)
+      applyFonts()
+  })
+
+  // The page's errors, kept.
+  window.addEventListener('error', (e) => bridge?.log?.('ERROR', 'page', `${e.message} (${e.filename}:${e.lineno})`))
+  window.addEventListener('unhandledrejection', (e) =>
+    bridge?.log?.('ERROR', 'page', `unhandled: ${String((e.reason as Error)?.stack ?? e.reason)}`),
+  )
+  useApp.subscribe((s, b) => {
+    if (s.conn.status !== b.conn.status) {
+      const why = 'error' in s.conn && s.conn.error ? `: ${s.conn.error}` : ''
+      bridge?.log?.(s.conn.status === 'closed' ? 'WARN' : 'INFO', 'connection', `${s.conn.status}${why}`)
+    }
+  })
+}
+
+/** What the main process is told once for the whole app, not by each window. */
+function startAppWide(): void {
   // Awake while an agent of this Mac's runs, as the settings say (the lid closed too: the app decides by the power).
   let last: string | undefined
   let lastLid: string | undefined
@@ -345,24 +376,6 @@ function start(): void {
   tellEvery()
   useSettings.subscribe((s, b) => s.updateEvery !== b.updateEvery && tellEvery())
   awake()
-
-  applyFonts()
-  useSettings.subscribe((s, b) => {
-    if (s.fontFamily !== b.fontFamily || s.monoFontFamily !== b.monoFontFamily || s.fontSize !== b.fontSize)
-      applyFonts()
-  })
-
-  // The page's errors, kept.
-  window.addEventListener('error', (e) => bridge?.log?.('ERROR', 'page', `${e.message} (${e.filename}:${e.lineno})`))
-  window.addEventListener('unhandledrejection', (e) =>
-    bridge?.log?.('ERROR', 'page', `unhandled: ${String((e.reason as Error)?.stack ?? e.reason)}`),
-  )
-  useApp.subscribe((s, b) => {
-    if (s.conn.status !== b.conn.status) {
-      const why = 'error' in s.conn && s.conn.error ? `: ${s.conn.error}` : ''
-      bridge?.log?.(s.conn.status === 'closed' ? 'WARN' : 'INFO', 'connection', `${s.conn.status}${why}`)
-    }
-  })
 }
 
 registerCommands([

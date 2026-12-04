@@ -5,6 +5,7 @@ import { create } from 'zustand'
 
 import { type AppIconId, DEFAULT_APP_ICON, isAppIconId } from '@aries/core/appIcons'
 import type { Lang } from '@/i18n'
+import { share } from './share'
 
 export type SendBehavior = 'steer' | 'interrupt' | 'queue'
 
@@ -227,6 +228,8 @@ function load(): Settings {
 }
 
 export const useSettings = create<Settings>(load)
+
+share('settings', useSettings)
 
 useSettings.subscribe((settings) => {
   try {
