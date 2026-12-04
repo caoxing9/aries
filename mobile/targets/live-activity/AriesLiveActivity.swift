@@ -70,8 +70,8 @@ extension EnvironmentValues {
 /// star {8/3}, as `@aries/core/mark` has them (the runes, a texture this
 /// small, left out). In the colours of the phone's Home Screen icon
 /// (`MARK_LOOKS`: its neon on a dark ground, its deeper stops on a light
-/// one), as the app's `WorkingMark`; the slime icons', the pet's and the
-/// lotus's drawn as the circle too. Its lines thicker the smaller it is.
+/// one), as the app's `WorkingMark`; the slime icons', the pet's, the
+/// lotus's and the suspenders' drawn as the circle too. Its lines thicker the smaller it is.
 struct MagicCircle: View {
   var size: CGFloat = 16
   @Environment(\.colorScheme) private var scheme
@@ -94,6 +94,7 @@ struct MagicCircle: View {
     "inky": ([0xf59a6a, 0xe06a40, 0xb8482a], [0xffe6d3, 0xf6a073, 0xe06a40]),
     "lotus": ([0xf0a04a, 0x8a6be0, 0x3f86d8], [0xffe9c0, 0xe6dcff, 0xa9e6ff]),
     "ivory": ([0x5a3a2c, 0x3a2620, 0x1c1310], [0xfffdf8, 0xf4efe6, 0xd9cdbb]),
+    "suspenders": ([0x121214, 0x6e6e73, 0xff7a1a], [0xf2f1ed, 0xa3a3a8, 0xff7a1a]),
   ]
   /// `DEFAULT_APP_ICON`: an older computer's says none.
   private static let fallback = "synthwave"
