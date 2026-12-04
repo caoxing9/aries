@@ -663,6 +663,13 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const [repicking, setRepicking] = useState(false)
   const [choice, setChoice] = useState<NewAgentChoice>(() => initialChoice(providers, lastChoice))
   const [limit, setLimit] = useState(String(existing?.dailyLimit ?? template.limit ?? ''))
+  const [allowOrch, setAllowOrch] = useState<boolean>(existing?.orchestration?.allowOrchestration ?? true)
+  const [orchMaxWorkers, setOrchMaxWorkers] = useState(
+    existing?.orchestration?.maxWorkers !== undefined ? String(existing.orchestration.maxWorkers) : '',
+  )
+  const [orchRunTimeoutMin, setOrchRunTimeoutMin] = useState(
+    existing?.orchestration?.runTimeoutSecs ? String(Math.round(existing.orchestration.runTimeoutSecs / 60)) : '',
+  )
   const [repeat, setRepeat] = useState<Repeat>(
     was?.kind === 'every' ? 'every' : was?.kind === 'weekly' ? 'weekly' : was?.kind === 'custom' ? 'custom' : 'daily',
   )
@@ -739,6 +746,33 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
     const scripted = !integration && !plugin
     const cmd = commanding ? command.trim() : ''
     const dailyLimit = Number(limit.trim()) > 0 && Number.isInteger(Number(limit.trim())) ? Number(limit.trim()) : null
+    const parsedMaxWorkers =
+      orchMaxWorkers.trim() !== '' &&
+      Number.isInteger(Number(orchMaxWorkers.trim())) &&
+      Number(orchMaxWorkers.trim()) >= 0 &&
+      Number(orchMaxWorkers.trim()) <= 64
+        ? Number(orchMaxWorkers.trim())
+        : undefined
+    const parsedRunTimeoutSecs =
+      orchRunTimeoutMin.trim() !== '' &&
+      Number.isFinite(Number(orchRunTimeoutMin.trim())) &&
+      Number(orchRunTimeoutMin.trim()) >= 0
+        ? Math.round(Number(orchRunTimeoutMin.trim()) * 60)
+        : undefined
+    const orchChanged =
+      !allowOrch || parsedMaxWorkers !== undefined || parsedRunTimeoutSecs !== undefined || !!existing?.orchestration
+    const orchestrationPayload: Json | undefined =
+      !commanding && orchChanged
+        ? {
+            allowOrchestration: allowOrch,
+            ...(existing?.orchestration?.maxDepth !== undefined ? { maxDepth: existing.orchestration.maxDepth } : {}),
+            ...(existing?.orchestration?.workerTimeoutSecs !== undefined
+              ? { workerTimeoutSecs: existing.orchestration.workerTimeoutSecs }
+              : {}),
+            ...(parsedMaxWorkers !== undefined ? { maxWorkers: parsedMaxWorkers } : {}),
+            ...(parsedRunTimeoutSecs !== undefined ? { runTimeoutSecs: parsedRunTimeoutSecs } : {}),
+          }
+        : undefined
     const provider = choice.provider || 'claude'
     // The mode the editor shows: auto where none was chosen, since nobody is there to answer a run. Left to a plugin to say, for one made from it.
     const mode = choice.modeId ?? (plugin ? undefined : 'auto')
@@ -760,6 +794,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           options: stands(automationParams),
           command: cmd,
           dailyLimit,
+          ...(orchestrationPayload ? { orchestration: orchestrationPayload } : {}),
         }
         // Only a schedule that starts an agent has a folder to change.
         if (!noFolder && path)
@@ -786,6 +821,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
         const msg: Json = { prompt: commanding ? '' : prompt, cadence, target: { type: 'new-agent', config } }
         if (name.trim()) msg.name = name.trim()
         if (dailyLimit) msg.dailyLimit = dailyLimit
+        if (orchestrationPayload) msg.orchestration = orchestrationPayload
         const triggerOptions = stands(triggerParams)
         const options = stands(automationParams)
         if (Object.keys(options).length) msg.options = options
@@ -1336,6 +1372,43 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             ]}
           />
         </SettingRow>
+      )}
+      {!commanding && (
+        <>
+          <SettingRow
+            title={t('Cross-model subtasks')}
+            hint={t('Allow this automation to delegate parallel work or reviews to other providers')}
+            border
+          >
+            <Switch checked={allowOrch} onCheckedChange={setAllowOrch} aria-label={t('Cross-model subtasks')} />
+          </SettingRow>
+          {allowOrch && (
+            <SettingRow
+              title={t('Subtask limits')}
+              hint={t('Maximum workers per run (default 4) and optional run timeout in minutes')}
+              border
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  className={cn(short, 'w-[72px]')}
+                  value={orchMaxWorkers}
+                  onChange={(e) => setOrchMaxWorkers(e.target.value)}
+                  placeholder="4"
+                  aria-label={t('Max workers')}
+                />
+                <span className="text-[12px] text-muted-foreground">{t('workers')}</span>
+                <Input
+                  className={cn(short, 'w-[76px]')}
+                  value={orchRunTimeoutMin}
+                  onChange={(e) => setOrchRunTimeoutMin(e.target.value)}
+                  placeholder="∞"
+                  aria-label={t('Run timeout (min)')}
+                />
+                <span className="text-[12px] text-muted-foreground">{t('min')}</span>
+              </div>
+            </SettingRow>
+          )}
+        </>
       )}
     </div>
   )

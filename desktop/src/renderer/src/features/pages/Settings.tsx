@@ -247,6 +247,10 @@ function LidRow() {
 
 function OrchestrationSettingsCard() {
   const display = useSettings((s) => s.orchestrationDisplay)
+  const config = usePages((s) => s.config)
+  const rawTimeout = config ? configAt(config, '/orchestration/workerTimeoutSecs') : undefined
+  const timeoutSecs = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) ? rawTimeout : 1800
+  const timeoutChoice = timeoutSecs === 0 ? '0' : timeoutSecs <= 900 ? '900' : timeoutSecs <= 1800 ? '1800' : '3600'
   return (
     <SCard>
       <SRow title={t('Subtasks display')} hint={t('Where delegated workers, reviews, and side chats appear')}>
@@ -257,6 +261,22 @@ function OrchestrationSettingsCard() {
           options={[
             { id: 'inline', label: t('In conversation') },
             { id: 'sidebar-tree', label: t('Sidebar tree') },
+          ]}
+        />
+      </SRow>
+      <SRow
+        title={t('Worker timeout')}
+        hint={t('Stop stalled delegated workers after this long so the main thread never hangs')}
+      >
+        <Seg<'900' | '1800' | '3600' | '0'>
+          label={t('Worker timeout')}
+          value={timeoutChoice}
+          onChange={(v) => void setConfig('/orchestration/workerTimeoutSecs', Number(v))}
+          options={[
+            { id: '900', label: t('15 min') },
+            { id: '1800', label: t('30 min') },
+            { id: '3600', label: t('60 min') },
+            { id: '0', label: t('Off') },
           ]}
         />
       </SRow>

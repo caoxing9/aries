@@ -364,7 +364,11 @@ export function openWorkerView(parentId: string, workerId: string): void {
   setPinnedWatchAgent(workerId)
   void loadTimeline(workerId)
   if (canDockWorkerRight()) {
-    if (useLayout.getState().rightWidth < 400) useLayout.setState({ rightWidth: 440 })
+    const winW = typeof window !== 'undefined' ? window.innerWidth : 1440
+    const ideal = Math.max(460, Math.min(620, Math.round(winW * 0.42), winW - 600))
+    if (useLayout.getState().rightWidth < Math.min(520, ideal)) {
+      useLayout.setState({ rightWidth: ideal })
+    }
     showExplorerTab(WORKERS_PANEL_ID)
   }
 }

@@ -672,20 +672,35 @@ export const isRunning = (a: Agent): boolean => a.status === 'running' || a.stat
 /** True when `a` is a supervised child worker rolled up under its parent instead of cluttering the sidebar. */
 export const isSupervisedWorker = (a: Agent): boolean => !!a.parentId && a.lineage?.visibility !== 'promoted'
 
-/** Active (non-archived) supervised child workers of `parentId`, oldest first. */
+/**
+ * Active (non-archived) supervised worker subtree under `parentId`, oldest first.
+ * Traverses recursively through nested supervised workers (`root -> worker -> grandchild`)
+ * with cycle protection while stopping recursion at promoted standalone conversations.
+ */
 export function supervisedWorkersOf(agents: Record<string, Agent>, parentId: string): Agent[] {
-  return Object.values(agents)
-    .filter(
-      (a) =>
-        !a.archived &&
-        (a.parentId === parentId || a.lineage?.parentAgentId === parentId) &&
-        a.lineage?.role !== 'handoff',
-    )
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const all = Object.values(agents)
+  const out: Agent[] = []
+  const visited = new Set<string>([parentId])
+  const queue: string[] = [parentId]
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    for (const a of all) {
+      if (a.archived || visited.has(a.id) || a.lineage?.role === 'handoff') continue
+      if (a.parentId !== cur && a.lineage?.parentAgentId !== cur) continue
+      // Only include promoted children directly attached to the queried `parentId`;
+      // never descend into promoted standalone threads' subtrees.
+      if (cur !== parentId && !isSupervisedWorker(a)) continue
+      visited.add(a.id)
+      out.push(a)
+      if (isSupervisedWorker(a)) queue.push(a.id)
+    }
+  }
+  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 /**
- * Pending permissions for `agentId` plus any bubbled up from its supervised child workers.
+ * Pending permissions for `agentId` plus any bubbled up recursively from its supervised
+ * worker subtree (`root -> worker -> grandchild`).
  * Pass `excludeWorkerId` when that worker is already visibly docked beside the main thread
  * so the same permission card is never rendered twice side-by-side.
  */

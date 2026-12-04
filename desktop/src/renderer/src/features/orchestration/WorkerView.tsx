@@ -23,7 +23,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -39,6 +39,7 @@ import { client, loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } fr
 import { Mark } from '../composer/marks'
 import { StatusDot } from '../StatusDot'
 import { TimelineActionsContext } from '../conversation/MessageActions'
+import { Markdown } from '../timeline/Markdown'
 import { Timeline } from '../timeline/Timeline'
 import { PermissionCard } from '../agent/PermissionCard'
 import {
@@ -82,11 +83,11 @@ function WorkerModePicker({ workerId, modeId, modes }: { workerId: string; modeI
           aria-label={t('Permissions')}
           title={t('Permissions')}
           data-testid="worker-mode-picker"
-          className="flex h-5 shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-muted px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          <Shield className="size-2.5 shrink-0" />
-          <span className="max-w-24 truncate">{t(current.label)}</span>
-          <ChevronDown className="size-2.5 shrink-0 opacity-70" />
+          <Shield className="size-3 shrink-0" />
+          <span className="max-w-32 truncate">{t(current.label)}</span>
+          <ChevronDown className="size-3 shrink-0 opacity-70" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={4} className="max-w-[calc(100vw-24px)] min-w-56 p-1">
@@ -188,12 +189,12 @@ function WorkerArtifactsStrip({
   }
 
   return (
-    <div className="shrink-0 border-t bg-muted/25 px-3 py-2" data-testid="worker-artifacts-strip">
+    <div className="shrink-0 border-t bg-muted/25 px-3.5 py-2.5" data-testid="worker-artifacts-strip">
       <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12px] font-medium text-foreground"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12.5px] font-medium text-foreground"
         >
           <ChevronDown
             className={cn('size-3.5 text-muted-foreground transition-transform', !expanded && '-rotate-90')}
@@ -204,11 +205,11 @@ function WorkerArtifactsStrip({
         {!running && (
           <Button
             size="sm"
-            className="h-6 px-2 text-[11px]"
+            className="h-7 px-2.5 text-[12px]"
             disabled={copying || selected.size === 0}
             onClick={() => void copyFiles(false)}
           >
-            {copying ? <Loader2 className="size-3 animate-spin" /> : <Copy className="size-3" />}
+            {copying ? <Loader2 className="size-3.5 animate-spin" /> : <Copy className="size-3.5" />}
             {selected.size === artifacts.length
               ? t('Copy to workspace')
               : tf(selected.size === 1 ? 'Copy {} file' : 'Copy {} files', selected.size)}
@@ -217,7 +218,7 @@ function WorkerArtifactsStrip({
       </div>
 
       {conflictError && (
-        <div className="mt-1.5 flex items-center gap-2 rounded-md border border-(--dot-warning)/40 bg-(--warn)/10 px-2 py-1 text-[11.5px] text-foreground">
+        <div className="mt-2 flex items-center gap-2 rounded-lg border border-(--dot-warning)/40 bg-(--warn)/10 px-2.5 py-1.5 text-[12px] text-foreground">
           <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
           <span className="min-w-0 flex-1 truncate" title={conflictError}>
             {conflictError}
@@ -225,7 +226,7 @@ function WorkerArtifactsStrip({
           <Button
             size="sm"
             variant="secondary"
-            className="h-5 shrink-0 px-2 text-[10.5px]"
+            className="h-6 shrink-0 px-2 text-[11px]"
             disabled={copying}
             onClick={() => void copyFiles(true)}
           >
@@ -235,8 +236,8 @@ function WorkerArtifactsStrip({
       )}
 
       {expanded && (
-        <div className="mt-1.5 flex flex-col gap-1">
-          <div className="scroll-thin max-h-32 overflow-y-auto rounded-lg border bg-background/80 p-1">
+        <div className="mt-2 flex flex-col gap-1.5">
+          <div className="scroll-thin max-h-44 overflow-y-auto rounded-lg border bg-background/80 p-1">
             {artifacts.map((art) => {
               const active = previewPath === art.relativePath
               const isApplied = appliedPathSet.has(art.relativePath)
@@ -244,7 +245,7 @@ function WorkerArtifactsStrip({
                 <div
                   key={art.relativePath}
                   className={cn(
-                    'flex items-center gap-1.5 rounded px-1.5 py-1 text-[11.5px] transition-colors hover:bg-accent/60',
+                    'flex items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors hover:bg-accent/60',
                     active && 'bg-accent',
                   )}
                 >
@@ -253,21 +254,21 @@ function WorkerArtifactsStrip({
                     checked={selected.has(art.relativePath)}
                     onChange={() => toggle(art.relativePath)}
                     aria-label={art.relativePath}
-                    className="size-3 shrink-0 accent-primary"
+                    className="size-3.5 shrink-0 accent-primary"
                   />
                   <button
                     type="button"
                     onClick={() => openPreview(art.relativePath)}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
-                    <FileText className="size-3 shrink-0 text-muted-foreground" />
+                    <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate font-mono text-foreground">{art.relativePath}</span>
                     {isApplied && (
-                      <span className="shrink-0 rounded bg-(--ok)/12 px-1 py-0 text-[9.5px] font-medium text-(--ok)">
+                      <span className="shrink-0 rounded bg-(--ok)/12 px-1.5 py-0 text-[10px] font-medium text-(--ok)">
                         {t('Applied')}
                       </span>
                     )}
-                    <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
                       {formatSize(art.sizeBytes)}
                     </span>
                   </button>
@@ -278,7 +279,7 @@ function WorkerArtifactsStrip({
 
           {previewPath && (
             <div className="rounded-lg border bg-background">
-              <div className="flex items-center justify-between border-b px-2.5 py-1 text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11.5px] text-muted-foreground">
                 <span className="truncate font-mono">{previewPath}</span>
                 <button
                   type="button"
@@ -286,27 +287,33 @@ function WorkerArtifactsStrip({
                   onClick={() => setPreviewPath(null)}
                   className="rounded p-0.5 hover:bg-accent hover:text-foreground"
                 >
-                  <X className="size-3" />
+                  <X className="size-3.5" />
                 </button>
               </div>
-              <div className="scroll-thin max-h-44 overflow-y-auto p-2.5">
+              <div className="scroll-thin max-h-64 overflow-y-auto p-3">
                 {previewLoading ? (
-                  <span className="text-[11.5px] text-muted-foreground">{t('Loading…')}</span>
+                  <span className="text-[12px] text-muted-foreground">{t('Loading…')}</span>
                 ) : previewError ? (
-                  <span className="text-[11.5px] text-(--danger)">{previewError}</span>
+                  <span className="text-[12px] text-(--danger)">{previewError}</span>
                 ) : previewBinary ? (
-                  <span className="text-[11.5px] text-muted-foreground">
+                  <span className="text-[12px] text-muted-foreground">
                     {t('Binary file cannot be previewed inline')}
                   </span>
-                ) : (
+                ) : previewContent ? (
                   <>
-                    <pre className="selectable font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
-                      {previewContent || t('Empty file')}
-                    </pre>
+                    {previewPath.endsWith('.md') ? (
+                      <Markdown text={previewContent} className="text-[12.5px] leading-relaxed" />
+                    ) : (
+                      <pre className="selectable font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                        {previewContent}
+                      </pre>
+                    )}
                     {previewTruncated && (
-                      <p className="mt-1.5 text-[10.5px] text-muted-foreground">{t('Preview truncated')}</p>
+                      <p className="mt-2 text-[11px] text-muted-foreground">{t('Preview truncated')}</p>
                     )}
                   </>
+                ) : (
+                  <span className="text-[12px] text-muted-foreground">{t('Empty file')}</span>
                 )}
               </div>
             </div>
@@ -337,6 +344,14 @@ export function WorkerView({
   const [applying, setApplying] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [published, setPublished] = useState(false)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`
+  }, [replyText])
 
   useEffect(() => {
     // `openWorkerView` already kicks off `loadTimeline`; only fetch if missing (e.g. direct mount).
@@ -419,98 +434,30 @@ export function WorkerView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="worker-view" data-embedded={embedded || undefined}>
-      {/* Compact header bar */}
+      {/* Two-tier structured header: title + metadata on top, spacious actions below when needed */}
       <div
-        className={cn(
-          'flex shrink-0 flex-wrap items-center gap-1.5 border-b',
-          embedded ? 'px-3 py-1.5' : 'min-h-10 gap-2 px-4 py-1.5',
-        )}
+        className={cn('flex shrink-0 flex-col gap-2 border-b bg-card/40', embedded ? 'px-3.5 py-2.5' : 'px-5 py-2.5')}
       >
-        {!embedded && (
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-muted-foreground"
-              onClick={() => closeWorkerView(true)}
-            >
-              <ArrowLeft className="size-3.5" />
-              {t('Back')}
-            </Button>
-            <div className="h-4 w-px bg-border" />
-          </>
-        )}
-        <Mark provider={worker.provider} size={14} />
-        <span className="max-w-44 truncate text-[12.5px] font-medium text-foreground">
-          {lineage?.label || worker.title}
-        </span>
-        <span
-          className="rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
-          title={
-            lineage?.role === 'side' && lineage.contextMode === 'fork'
-              ? t('Forked from parent conversation')
-              : lineage?.role === 'side' && lineage.contextMode === 'brief'
-                ? t('Carries parent conversation context summary')
-                : undefined
-          }
-        >
-          {roleLabel(lineage?.role)}
-        </span>
-        {!embedded && (
-          <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-            {worker.model || providerLabel}
+        <div className="flex flex-wrap items-center gap-2">
+          {!embedded && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-muted-foreground"
+                onClick={() => closeWorkerView(true)}
+              >
+                <ArrowLeft className="size-3.5" />
+                {t('Back')}
+              </Button>
+              <div className="h-4 w-px bg-border" />
+            </>
+          )}
+          <Mark provider={worker.provider} size={15} />
+          <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-foreground">
+            {lineage?.label || worker.title}
           </span>
-        )}
-        {lineage?.routeReason && (
-          <span
-            className="flex max-w-44 items-center gap-0.5 truncate rounded-md bg-primary/8 px-1.5 py-0.5 text-[10.5px] text-primary"
-            title={lineage.routeReason}
-            data-testid="worker-route-reason"
-          >
-            <Route className="size-2.5 shrink-0" />
-            <span className="truncate">{lineage.routeReason}</span>
-          </span>
-        )}
-        {isReadOnly && (
-          <span className="flex items-center gap-0.5 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-            <ShieldCheck className="size-3" />
-            {t('Read-only')}
-          </span>
-        )}
-        {isWorktree && (
-          <span
-            className="flex items-center gap-0.5 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
-            title={lineage?.fromDirty ? t('Dirty snapshot baseline') : undefined}
-          >
-            <GitBranch className="size-3" />
-            WT
-          </span>
-        )}
-        {isIsolatedDir && (
-          <span className="flex items-center gap-0.5 rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-            <FolderOutput className="size-3" />
-            {t('Isolated')}
-          </span>
-        )}
-        {!isReadOnly && <WorkerModePicker workerId={worker.id} modeId={worker.modeId} modes={workerModes} />}
-        {hasDiff && diff && (
-          <button
-            type="button"
-            disabled={!canPreviewDiff}
-            onClick={() => canPreviewDiff && openWorkerDiffDialog(worker)}
-            title={t('Preview diff')}
-            className={cn(
-              'flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[10.5px]',
-              canPreviewDiff && 'hover:bg-accent',
-            )}
-          >
-            <span className="text-success">+{diff.additions}</span>
-            <span className="text-destructive">−{diff.deletions}</span>
-          </button>
-        )}
-
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <span className="mr-0.5 flex items-center">
+          <span className="flex shrink-0 items-center gap-1.5">
             <StatusDot
               status={
                 worker.pending.length
@@ -522,103 +469,179 @@ export function WorkerView({
                       : 'done'
               }
             />
+            {running ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-[12px]"
+                onClick={() => stopAgent(worker.id)}
+              >
+                <Square className="size-3" />
+                {t('Stop')}
+              </Button>
+            ) : (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 text-muted-foreground hover:text-(--danger)"
+                title={t('Archive worker')}
+                aria-label={t('Archive worker')}
+                onClick={() => void cleanupWorker(worker.id)}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            )}
           </span>
-          {canSendBack && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-6 px-2 text-[11.5px]"
-              onClick={() => {
-                const reply = latestReply || lastAssistantReply(worker.id)
-                sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
-              }}
+        </div>
+
+        {/* Metadata pills + 1-click actions */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+            title={
+              lineage?.role === 'side' && lineage.contextMode === 'fork'
+                ? t('Forked from parent conversation')
+                : lineage?.role === 'side' && lineage.contextMode === 'brief'
+                  ? t('Carries parent conversation context summary')
+                  : undefined
+            }
+          >
+            {roleLabel(lineage?.role)}
+          </span>
+          <span className="max-w-44 truncate rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+            {worker.model || providerLabel}
+          </span>
+          {lineage?.routeReason && (
+            <span
+              className="flex max-w-56 items-center gap-1 truncate rounded-md bg-primary/8 px-2 py-0.5 text-[11px] text-primary"
+              title={lineage.routeReason}
+              data-testid="worker-route-reason"
             >
-              <MessageSquareReply className="size-3" />
-              {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
-            </Button>
+              <Route className="size-3 shrink-0" />
+              <span className="truncate">{lineage.routeReason}</span>
+            </span>
           )}
-          {canForward && parent && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-6 px-2 text-[11.5px]"
-              title={t('Forward to another model')}
-              onClick={() => openForwardWorkerDialog(parent, worker, latestReply || lastAssistantReply(worker.id))}
-              data-testid="worker-forward-btn"
-            >
-              <Forward className="size-3" />
-              {t('Forward…')}
-            </Button>
+          {isReadOnly && (
+            <span className="flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+              <ShieldCheck className="size-3" />
+              {t('Read-only')}
+            </span>
           )}
-          {canPublish && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-6 px-2 text-[11.5px]"
-              disabled={publishing}
-              title={t('Publish to board')}
-              onClick={() => void handlePublish()}
-              data-testid="worker-publish-board-btn"
+          {isWorktree && (
+            <span
+              className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
+              title={lineage?.fromDirty ? t('Dirty snapshot baseline') : undefined}
             >
-              {publishing ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : published ? (
-                <Check className="size-3 text-success" />
-              ) : (
-                <BookmarkPlus className="size-3" />
+              <GitBranch className="size-3" />
+              WT
+            </span>
+          )}
+          {isIsolatedDir && (
+            <span className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+              <FolderOutput className="size-3" />
+              {t('Isolated')}
+            </span>
+          )}
+          {!isReadOnly && <WorkerModePicker workerId={worker.id} modeId={worker.modeId} modes={workerModes} />}
+          {hasDiff && diff && (
+            <button
+              type="button"
+              disabled={!canPreviewDiff}
+              onClick={() => canPreviewDiff && openWorkerDiffDialog(worker)}
+              title={t('Preview diff')}
+              className={cn(
+                'flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px]',
+                canPreviewDiff && 'hover:bg-accent',
               )}
-              {published ? t('Published') : t('Publish to board')}
-            </Button>
-          )}
-          {canPreviewDiff && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-6 px-2 text-[11.5px]"
-              onClick={() => openWorkerDiffDialog(worker)}
-              data-testid="worker-preview-diff-btn"
             >
-              <FileDiff className="size-3" />
-              {t('Diff')}
-            </Button>
-          )}
-          {canApply && (
-            <Button
-              size="sm"
-              className="h-6 px-2 text-[11.5px]"
-              disabled={applying}
-              onClick={async () => {
-                setApplying(true)
-                await applyWorkerChanges(worker, false)
-                setApplying(false)
-              }}
-            >
-              <Check className="size-3" />
-              {t('Apply changes')}
-            </Button>
+              <span className="text-success">+{diff.additions}</span>
+              <span className="text-destructive">−{diff.deletions}</span>
+            </button>
           )}
           {lineage?.appliedAt && (
-            <span className="flex items-center gap-0.5 text-[11px] font-medium text-success">
+            <span className="flex items-center gap-1 rounded-md bg-(--ok)/12 px-2 py-0.5 text-[11px] font-medium text-(--ok)">
               <Check className="size-3" />
               {t('Applied')}
             </span>
           )}
-          {running ? (
-            <Button size="sm" variant="outline" className="h-6 px-2 text-[11.5px]" onClick={() => stopAgent(worker.id)}>
-              <Square className="size-2.5" />
-              {t('Stop')}
-            </Button>
-          ) : (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-6 text-muted-foreground hover:text-(--danger)"
-              title={t('Archive worker')}
-              aria-label={t('Archive worker')}
-              onClick={() => void cleanupWorker(worker.id)}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
+
+          {(canSendBack || canForward || canPublish || canPreviewDiff || canApply) && (
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              {canSendBack && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 px-2.5 text-[12px]"
+                  onClick={() => {
+                    const reply = latestReply || lastAssistantReply(worker.id)
+                    sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
+                  }}
+                >
+                  <MessageSquareReply className="size-3.5" />
+                  {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
+                </Button>
+              )}
+              {canForward && parent && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 px-2.5 text-[12px]"
+                  title={t('Forward to another model')}
+                  onClick={() => openForwardWorkerDialog(parent, worker, latestReply || lastAssistantReply(worker.id))}
+                  data-testid="worker-forward-btn"
+                >
+                  <Forward className="size-3.5" />
+                  {t('Forward…')}
+                </Button>
+              )}
+              {canPublish && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 px-2.5 text-[12px]"
+                  disabled={publishing}
+                  title={t('Publish to board')}
+                  onClick={() => void handlePublish()}
+                  data-testid="worker-publish-board-btn"
+                >
+                  {publishing ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : published ? (
+                    <Check className="size-3.5 text-success" />
+                  ) : (
+                    <BookmarkPlus className="size-3.5" />
+                  )}
+                  {published ? t('Published') : t('Publish to board')}
+                </Button>
+              )}
+              {canPreviewDiff && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 px-2.5 text-[12px]"
+                  onClick={() => openWorkerDiffDialog(worker)}
+                  data-testid="worker-preview-diff-btn"
+                >
+                  <FileDiff className="size-3.5" />
+                  {t('Diff')}
+                </Button>
+              )}
+              {canApply && (
+                <Button
+                  size="sm"
+                  className="h-7 px-2.5 text-[12px]"
+                  disabled={applying}
+                  onClick={async () => {
+                    setApplying(true)
+                    await applyWorkerChanges(worker, false)
+                    setApplying(false)
+                  }}
+                >
+                  <Check className="size-3.5" />
+                  {t('Apply changes')}
+                </Button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -635,13 +658,20 @@ export function WorkerView({
         <WorkerArtifactsStrip worker={worker} artifacts={artifacts} running={running} />
       )}
 
-      {/* Bottom permissions + quick follow-up input */}
-      <div className={cn('mx-auto w-full', embedded ? 'px-3 pb-3' : 'max-w-[var(--content-width,868px)] px-6 pb-4')}>
+      {/* Bottom permissions + multiline follow-up composer */}
+      <div
+        className={cn(
+          'mx-auto w-full',
+          embedded ? 'px-3.5 pt-2 pb-3.5' : 'max-w-[var(--content-width,868px)] px-6 pt-2 pb-4',
+        )}
+      >
         {worker.pending[0] && (
           <PermissionCard key={worker.pending[0].id} agentId={worker.id} permission={worker.pending[0]} />
         )}
-        <div className="flex items-center gap-1.5 rounded-xl border bg-card px-2.5 py-1 shadow-sm focus-within:border-primary/60">
-          <input
+        <div className="flex items-end gap-2 rounded-2xl border bg-card px-3.5 py-2 shadow-sm focus-within:border-primary/60">
+          <textarea
+            ref={inputRef}
+            rows={2}
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
             onKeyDown={(e) => {
@@ -651,11 +681,11 @@ export function WorkerView({
               }
             }}
             placeholder={tf('Follow up with {}…', providerLabel)}
-            className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="scroll-thin max-h-36 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-1 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
           />
           <Button
             size="sm"
-            className="h-6 px-2.5 text-[11.5px]"
+            className="mb-0.5 h-8 shrink-0 px-3.5 text-[12.5px]"
             disabled={!replyText.trim() || sending}
             onClick={() => void sendFollowUp()}
           >

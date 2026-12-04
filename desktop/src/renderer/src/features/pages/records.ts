@@ -26,6 +26,14 @@ const present = <T>(x: T | null | undefined): x is T => x !== null && x !== unde
 // ---------------------------------------------------------------------------
 // Schedules
 
+export interface ScheduleOrchestrationPolicy {
+  allowOrchestration?: boolean
+  maxDepth?: number
+  maxWorkers?: number
+  workerTimeoutSecs?: number
+  runTimeoutSecs?: number
+}
+
 export interface Schedule {
   id: string
   /** Its name, or "Untitled automation". */
@@ -70,6 +78,8 @@ export interface Schedule {
   /** What its trigger found when it began, left aside: a run asked for by hand takes them. */
   skipped: number
   probeError?: string
+  /** Optional cross-provider orchestration guardrails (`schedule["orchestration"]`). */
+  orchestration?: ScheduleOrchestrationPolicy
 }
 
 /** A JSON object of strings as pairs (`triggerOptions`, `options`). */
@@ -128,6 +138,22 @@ export function scheduleOf(v: unknown): Schedule | null {
     reply: s(v, 'reply') ?? '',
     skipped: list(v, 'skipped').length,
     probeError: filled(s(v, 'probeError')),
+    orchestration: (() => {
+      const orch = o(o(v).orchestration)
+      if (!Object.keys(orch).length) return undefined
+      const allowOrchestration = typeof orch.allowOrchestration === 'boolean' ? orch.allowOrchestration : undefined
+      const maxDepth = n(orch, 'maxDepth')
+      const maxWorkers = n(orch, 'maxWorkers')
+      const workerTimeoutSecs = n(orch, 'workerTimeoutSecs')
+      const runTimeoutSecs = n(orch, 'runTimeoutSecs')
+      return {
+        ...(allowOrchestration !== undefined ? { allowOrchestration } : {}),
+        ...(maxDepth !== undefined ? { maxDepth } : {}),
+        ...(maxWorkers !== undefined ? { maxWorkers } : {}),
+        ...(workerTimeoutSecs !== undefined ? { workerTimeoutSecs } : {}),
+        ...(runTimeoutSecs !== undefined ? { runTimeoutSecs } : {}),
+      }
+    })(),
   }
 }
 

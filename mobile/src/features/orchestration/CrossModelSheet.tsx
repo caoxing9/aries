@@ -411,7 +411,7 @@ export function CrossModelSheet() {
           </View>
 
           {/* Prompt & optional label */}
-          <View className="gap-2.5 rounded-2xl bg-card p-3.5">
+          <View className="gap-3 rounded-2xl bg-card p-4">
             <TextInput
               value={prompt}
               onChangeText={setPrompt}
@@ -423,14 +423,14 @@ export function CrossModelSheet() {
               placeholderTextColor={c['muted-foreground']}
               multiline
               textAlignVertical="top"
-              className="min-h-[88px] rounded-xl bg-secondary px-3 py-2.5 text-sm text-foreground"
+              className="min-h-[116px] rounded-xl bg-secondary px-3.5 py-3 text-sm leading-5 text-foreground"
             />
             <TextInput
               value={label}
               onChangeText={setLabel}
               placeholder={t('Label (optional)')}
               placeholderTextColor={c['muted-foreground']}
-              className="h-10 rounded-xl bg-secondary px-3 text-sm text-foreground"
+              className="h-11 rounded-xl bg-secondary px-3.5 text-sm text-foreground"
             />
           </View>
 
@@ -526,7 +526,7 @@ export function CrossModelSheet() {
                 placeholderTextColor={c['muted-foreground']}
                 multiline
                 textAlignVertical="top"
-                className="min-h-[110px] rounded-xl bg-secondary px-3 py-2.5 text-xs leading-[18px] text-foreground"
+                className="min-h-[168px] rounded-xl bg-secondary px-3.5 py-3 text-[13px] leading-5 text-foreground"
               />
             )}
             <TextInput
@@ -534,7 +534,7 @@ export function CrossModelSheet() {
               onChangeText={setInitialPrompt}
               placeholder={t('Next instruction (optional)')}
               placeholderTextColor={c['muted-foreground']}
-              className="h-10 rounded-xl bg-secondary px-3 text-sm text-foreground"
+              className="h-11 rounded-xl bg-secondary px-3.5 text-sm text-foreground"
             />
           </View>
 
@@ -563,17 +563,19 @@ function SegmentButton({ active, label, onPress }: { active: boolean; label: str
   return (
     <Pressable
       onPress={onPress}
-      className={`h-9 flex-1 items-center justify-center rounded-lg ${active ? 'bg-card' : ''}`}
+      className={`h-10 flex-1 items-center justify-center rounded-lg ${active ? 'bg-card' : ''}`}
     >
-      <Text className={`text-xs font-semibold ${active ? 'text-foreground' : 'text-muted-foreground'}`}>{label}</Text>
+      <Text className={`text-[13px] font-semibold ${active ? 'text-foreground' : 'text-muted-foreground'}`}>
+        {label}
+      </Text>
     </Pressable>
   )
 }
 
 function SmallPill({ active, label, onPress }: { active: boolean; label: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} className={`rounded-md px-2.5 py-1 ${active ? 'bg-card' : ''}`}>
-      <Text className={`text-[11px] font-semibold ${active ? 'text-primary' : 'text-muted-foreground'}`}>{label}</Text>
+    <Pressable onPress={onPress} className={`rounded-md px-3 py-1.5 ${active ? 'bg-card' : ''}`}>
+      <Text className={`text-xs font-semibold ${active ? 'text-primary' : 'text-muted-foreground'}`}>{label}</Text>
     </Pressable>
   )
 }
@@ -593,11 +595,11 @@ function ChoiceChip({
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      className={`rounded-xl border px-3 py-2 ${
+      className={`min-h-[38px] items-center justify-center rounded-xl border px-3.5 py-2 ${
         active ? 'border-primary bg-primary/10' : 'border-border bg-secondary'
       } ${disabled ? 'opacity-40' : 'active:opacity-75'}`}
     >
-      <Text className={`text-xs font-medium ${active ? 'text-primary' : 'text-foreground'}`}>{label}</Text>
+      <Text className={`text-[13px] font-medium ${active ? 'text-primary' : 'text-foreground'}`}>{label}</Text>
     </Pressable>
   )
 }

@@ -122,64 +122,64 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
       data-testid={`compare-column-${worker.id}`}
     >
       {/* Column header */}
-      <div className="flex shrink-0 flex-col gap-1.5 border-b bg-muted/25 px-3 py-2.5">
-        <div className="flex items-center gap-1.5">
-          {activeRun ? <Spark size={12} /> : <StatusDot status={dot} />}
-          <Mark provider={worker.provider} size={15} />
+      <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/25 px-4 py-3">
+        <div className="flex items-center gap-2">
+          {activeRun ? <Spark size={13} /> : <StatusDot status={dot} />}
+          <Mark provider={worker.provider} size={16} />
           <button
             type="button"
             onClick={() => {
               openWorkerView(parent.id, worker.id)
               closeWorkersCompare()
             }}
-            className="flex min-w-0 flex-1 items-center gap-1 text-left hover:underline"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:underline"
             title={t('Open')}
           >
-            <span className="truncate text-[13px] font-semibold text-foreground">
+            <span className="truncate text-[14px] font-semibold text-foreground">
               {lineage?.label || conversationTitle(worker)}
             </span>
-            <ExternalLink className="size-3 shrink-0 text-muted-foreground opacity-70" />
+            <ExternalLink className="size-3.5 shrink-0 text-muted-foreground opacity-70" />
           </button>
           {activeRun && elapsed && (
-            <span className="shrink-0 font-mono text-[11px] text-primary tabular-nums">{elapsed}</span>
+            <span className="shrink-0 font-mono text-[11.5px] text-primary tabular-nums">{elapsed}</span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
             {worker.model || providerLabel}
           </span>
           {isReadOnly && (
-            <span className="flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
-              <ShieldCheck className="size-2.5" />
+            <span className="flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+              <ShieldCheck className="size-3" />
               {t('Read-only')}
             </span>
           )}
           {isWorktree && (
-            <span className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-              <GitBranch className="size-2.5" />
+            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+              <GitBranch className="size-3" />
               WT
             </span>
           )}
           {isIsolatedDir && (
-            <span className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-              <FolderOutput className="size-2.5" />
+            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+              <FolderOutput className="size-3" />
               {t('Isolated')}
             </span>
           )}
           {lineage?.appliedAt && (
-            <span className="flex items-center gap-0.5 rounded bg-(--ok)/12 px-1.5 py-0.5 text-[10.5px] font-medium text-(--ok)">
-              <Check className="size-2.5" />
+            <span className="flex items-center gap-1 rounded bg-(--ok)/12 px-2 py-0.5 text-[11px] font-medium text-(--ok)">
+              <Check className="size-3" />
               {t('Applied')}
             </span>
           )}
           {lineage?.routeReason && (
             <span
-              className="flex max-w-full items-center gap-0.5 truncate rounded bg-primary/8 px-1.5 py-0.5 text-[10.5px] text-primary"
+              className="flex max-w-full items-center gap-1 truncate rounded bg-primary/8 px-2 py-0.5 text-[11px] text-primary"
               title={lineage.routeReason}
               data-testid="compare-route-reason"
             >
-              <Route className="size-2.5 shrink-0" />
+              <Route className="size-3 shrink-0" />
               <span className="truncate">{lineage.routeReason}</span>
             </span>
           )}
@@ -187,30 +187,30 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
       </div>
 
       {/* Scrollable reply body */}
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
         {latestReply ? (
-          <Markdown text={latestReply} className="text-[12.5px] leading-relaxed" />
+          <Markdown text={latestReply} className="text-[13px] leading-relaxed" />
         ) : running ? (
-          <div className="flex items-center gap-2 py-6 text-[12.5px] text-muted-foreground">
+          <div className="flex items-center gap-2 py-8 text-[13px] text-muted-foreground">
             <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
             <span className="truncate">{activity}</span>
           </div>
         ) : lastError ? (
-          <div className="flex items-start gap-2 rounded-lg border border-(--danger)/30 bg-(--danger)/8 px-2.5 py-2 text-[12px] text-(--danger)">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          <div className="flex items-start gap-2 rounded-lg border border-(--danger)/30 bg-(--danger)/8 px-3 py-2.5 text-[12.5px] text-(--danger)">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
             <span className="break-words">{lastError}</span>
           </div>
         ) : (
-          <p className="py-6 text-center text-[12.5px] text-muted-foreground">{t('No output yet')}</p>
+          <p className="py-8 text-center text-[13px] text-muted-foreground">{t('No output yet')}</p>
         )}
       </div>
 
       {/* Diff / Artifact summary strip */}
       {(hasDiff || artifacts.length > 0) && (
-        <div className="flex shrink-0 flex-col gap-1 border-t bg-muted/20 px-3 py-2 text-[11.5px]">
+        <div className="flex shrink-0 flex-col gap-1.5 border-t bg-muted/20 px-4 py-2.5 text-[12px]">
           {hasDiff && diff && (
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+              <span className="flex items-center gap-1.5 font-mono text-[11.5px] tabular-nums">
                 <span className="text-success">+{diff.additions}</span>
                 <span className="text-destructive">−{diff.deletions}</span>
                 <span className="text-muted-foreground">
@@ -221,28 +221,28 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
                 <button
                   type="button"
                   onClick={() => openWorkerDiffDialog(worker)}
-                  className="flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                  className="flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11.5px] font-medium text-foreground hover:bg-accent"
                   data-testid={`compare-preview-diff-${worker.id}`}
                 >
-                  <FileDiff className="size-3" />
+                  <FileDiff className="size-3.5" />
                   {t('Preview diff')}
                 </button>
               )}
             </div>
           )}
           {artifacts.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
-              <FolderOutput className="size-3 shrink-0 text-primary" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <FolderOutput className="size-3.5 shrink-0 text-primary" />
               <span className="font-medium text-foreground">
                 {tf(artifacts.length === 1 ? 'Produced {} file' : 'Produced {} files', artifacts.length)}
               </span>
               {artifacts.slice(0, 3).map((art) => (
                 <span
                   key={art.relativePath}
-                  className="inline-flex max-w-36 items-center gap-1 truncate rounded bg-background px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+                  className="inline-flex max-w-52 items-center gap-1 truncate rounded bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
                   title={art.relativePath}
                 >
-                  <FileText className="size-2.5 shrink-0" />
+                  <FileText className="size-3 shrink-0" />
                   <span className="truncate">{art.relativePath}</span>
                 </span>
               ))}
@@ -252,73 +252,73 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
       )}
 
       {/* Column footer 1-click actions */}
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t bg-card/80 px-2.5 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-card/80 px-3 py-2.5">
         <Button
           size="sm"
           variant="secondary"
-          className="h-6 px-2 text-[11px]"
+          className="h-7 px-2.5 text-[12px]"
           disabled={running || !latestReply}
           onClick={() => {
             sendWorkerFeedbackToParent(parent.id, worker, latestReply, false)
             closeWorkersCompare()
           }}
         >
-          <MessageSquareReply className="size-3" />
+          <MessageSquareReply className="size-3.5" />
           {t('Send to main')}
         </Button>
         <Button
           size="sm"
           variant="secondary"
-          className="h-6 px-2 text-[11px]"
+          className="h-7 px-2.5 text-[12px]"
           disabled={running || (!latestReply && artifacts.length === 0)}
           onClick={() => {
             closeWorkersCompare()
             openForwardWorkerDialog(parent, worker, latestReply)
           }}
         >
-          <Forward className="size-3" />
+          <Forward className="size-3.5" />
           {t('Forward…')}
         </Button>
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+          className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground"
           disabled={running || !latestReply || publishing}
           title={t('Publish to board')}
           onClick={() => void handlePublish()}
         >
           {publishing ? (
-            <Loader2 className="size-3 animate-spin" />
+            <Loader2 className="size-3.5 animate-spin" />
           ) : published ? (
-            <Check className="size-3 text-success" />
+            <Check className="size-3.5 text-success" />
           ) : (
-            <BookmarkPlus className="size-3" />
+            <BookmarkPlus className="size-3.5" />
           )}
           {t('Publish')}
         </Button>
         <span className="flex-1" />
         {canApplyDiff ? (
-          <Button size="sm" className="h-6 px-2 text-[11px]" disabled={applying} onClick={() => void handleApply()}>
-            {applying ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
+          <Button size="sm" className="h-7 px-2.5 text-[12px]" disabled={applying} onClick={() => void handleApply()}>
+            {applying ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
             {t('Apply')}
           </Button>
         ) : canCopyArtifacts ? (
-          <Button size="sm" className="h-6 px-2 text-[11px]" disabled={applying} onClick={() => void handleApply()}>
-            {applying ? <Loader2 className="size-3 animate-spin" /> : <Copy className="size-3" />}
+          <Button size="sm" className="h-7 px-2.5 text-[12px]" disabled={applying} onClick={() => void handleApply()}>
+            {applying ? <Loader2 className="size-3.5 animate-spin" /> : <Copy className="size-3.5" />}
             {t('Copy to workspace')}
           </Button>
         ) : (
           <Button
             size="sm"
             variant="outline"
-            className="h-6 px-2 text-[11px]"
+            className="h-7 px-2.5 text-[12px]"
             disabled={!latestReply}
             onClick={() => {
               void navigator.clipboard.writeText(latestReply)
               notify(t('Copied'))
             }}
           >
-            <Copy className="size-3" />
+            <Copy className="size-3.5" />
             {t('Copy reply')}
           </Button>
         )}
@@ -361,23 +361,29 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
 
   const gridCols =
     visibleWorkers.length >= 3 ? 'grid-cols-3' : visibleWorkers.length === 2 ? 'grid-cols-2' : 'grid-cols-1'
+  const dialogWidth =
+    visibleWorkers.length >= 3
+      ? 'w-[min(95vw,1420px)]'
+      : visibleWorkers.length === 2
+        ? 'w-[min(92vw,1120px)]'
+        : 'w-[min(86vw,780px)]'
 
   return (
     <Dialog open onOpenChange={(open) => !open && closeWorkersCompare()}>
       <DialogContent
-        className="flex h-[84vh] w-[92vw] max-w-[1260px] flex-col gap-0 overflow-hidden p-0"
+        className={cn('flex h-[min(88vh,860px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-none', dialogWidth)}
         data-testid="workers-compare-dialog"
       >
-        <DialogHeader className="flex-row flex-wrap items-center gap-2 border-b px-4 py-3 pr-10">
+        <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3.5 pr-12">
           <Columns2 className="size-4 shrink-0 text-primary" />
-          <DialogTitle className="text-[14.5px] font-semibold">{t('Compare workers')}</DialogTitle>
-          <DialogDescription className="text-[12px] text-muted-foreground">
+          <DialogTitle className="text-[15px] font-semibold">{t('Compare workers')}</DialogTitle>
+          <DialogDescription className="text-[12.5px] text-muted-foreground">
             {t('Select up to 3 workers to compare side by side')}
           </DialogDescription>
         </DialogHeader>
 
         {/* Worker selector pill bar */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b bg-muted/20 px-4 py-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/20 px-5 py-2.5">
           {workers.map((w) => {
             const active = visibleWorkers.some((v) => v.id === w.id)
             const running = isRunning(w)
@@ -389,23 +395,23 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
                 aria-pressed={active}
                 onClick={() => setSelectedIds((prev) => toggleCompareWorker(prev, w.id, 3))}
                 className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
+                  'flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors',
                   active
                     ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                     : 'border-border bg-background/70 text-muted-foreground hover:bg-accent hover:text-foreground',
                 )}
               >
                 <StatusDot status={dot} />
-                <Mark provider={w.provider} size={13} />
-                <span className="max-w-36 truncate">{w.lineage?.label || conversationTitle(w)}</span>
-                {active && <Check className="size-3 text-primary" />}
+                <Mark provider={w.provider} size={14} />
+                <span className="max-w-48 truncate">{w.lineage?.label || conversationTitle(w)}</span>
+                {active && <Check className="size-3.5 text-primary" />}
               </button>
             )
           })}
         </div>
 
         {/* Multi-column comparison grid */}
-        <div className={cn('grid min-h-0 flex-1 gap-3 overflow-hidden p-3.5', gridCols)}>
+        <div className={cn('grid min-h-0 flex-1 gap-4 overflow-hidden p-4', gridCols)}>
           {visibleWorkers.map((w) => (
             <CompareColumn key={w.id} parent={parent} worker={w} />
           ))}

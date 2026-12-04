@@ -15,13 +15,13 @@
 
 import { create } from 'zustand'
 
-export const SUMMARY_CARD_WIDTH = 324
-/** Right padding reserved for a pinned floating card (324px card + 12px edge + 12px gap). */
-export const SUMMARY_PIN_RESERVE = 348
+export const SUMMARY_CARD_WIDTH = 372
+/** Right padding reserved for a pinned floating card (372px card + 12px edge + 12px gap). */
+export const SUMMARY_PIN_RESERVE = 396
 /** Below this conversation-pane width, a pinned card auto-hides. */
-export const SUMMARY_PIN_HIDE_BELOW = 940
+export const SUMMARY_PIN_HIDE_BELOW = 980
 /** At or above this conversation-pane width, a pinned card can show / auto-restore. */
-export const SUMMARY_PIN_SHOW_AT = 980
+export const SUMMARY_PIN_SHOW_AT = 1020
 
 export interface SummaryState {
   /** Whether the conversation pane currently has room for a pinned card. */

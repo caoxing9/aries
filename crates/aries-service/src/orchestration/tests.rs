@@ -1,0 +1,990 @@
+use super::*;
+use crate::state::State;
+
+#[test]
+fn mcp_tool_schema_stays_well_under_1kb_antigravity_limit() {
+    let schema = mcp_tool_schema();
+    let bytes = serde_json::to_string(&schema).unwrap().len();
+    assert!(bytes < 950, "MCP tool schema too large ({bytes} bytes)");
+    let actions: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        actions,
+        vec![
+            "targets",
+            "delegate",
+            "status",
+            "send",
+            "read",
+            "diff",
+            "artifacts",
+            "cancel",
+            "board"
+        ]
+    );
+    let desc = schema["description"].as_str().unwrap().to_ascii_lowercase();
+    assert!(
+        desc.contains("native"),
+        "schema should mention native subagent boundary: {desc}"
+    );
+    assert!(
+        !desc.contains("coding"),
+        "schema should be domain-agnostic: {desc}"
+    );
+}
+
+#[test]
+fn isolation_defaults_protect_readonly_reviews_and_isolate_writes() {
+    assert_eq!(
+        normalize_isolation(None, "reviewer", true),
+        "shared-readonly"
+    );
+    assert_eq!(
+        normalize_isolation(Some("worktree"), "reviewer", true),
+        "shared-readonly"
+    );
+    assert_eq!(normalize_isolation(None, "side", true), "shared-readonly");
+    assert_eq!(normalize_isolation(None, "worker", true), "worktree");
+    assert_eq!(normalize_isolation(None, "worker", false), "isolated-dir");
+    assert_eq!(
+        normalize_isolation(Some("isolated"), "worker", true),
+        "worktree"
+    );
+    assert_eq!(
+        normalize_isolation(Some("isolated"), "worker", false),
+        "isolated-dir"
+    );
+    assert_eq!(
+        normalize_isolation(Some("isolated-dir"), "worker", true),
+        "isolated-dir"
+    );
+    assert_eq!(
+        normalize_isolation(Some("readonly"), "worker", true),
+        "shared-readonly"
+    );
+    assert_eq!(
+        normalize_isolation(Some("shared"), "worker", true),
+        "shared-rw"
+    );
+    assert_eq!(
+        normalize_isolation(Some("shared"), "worker", false),
+        "shared-rw"
+    );
+}
+
+#[test]
+fn permission_ceiling_never_exceeds_parent_rank() {
+    assert_eq!(provider::read_only_mode("codex"), "read-only");
+    assert_eq!(provider::read_only_mode("claude"), "plan");
+    assert_eq!(provider::read_only_mode("antigravity"), "plan");
+    assert_eq!(provider::read_only_mode("grok"), "plan");
+    // Parent in read-only (rank 0): child requesting bypassPermissions is clamped to plan/read-only.
+    assert_eq!(
+        provider::cap_mode("claude", Some("bypassPermissions"), 0),
+        "plan"
+    );
+    assert_eq!(
+        provider::cap_mode("codex", Some("full-access"), 0),
+        "read-only"
+    );
+    // Parent in default (rank 1): child requesting bypassPermissions clamps to default / read-only.
+    assert_eq!(
+        provider::cap_mode("claude", Some("bypassPermissions"), 1),
+        "default"
+    );
+    assert_eq!(
+        provider::cap_mode("codex", Some("full-access"), 1),
+        "read-only"
+    );
+    // Parent in acceptEdits (rank 2): codex full-access clamps to codex default permissions ("auto", rank 2).
+    assert_eq!(provider::cap_mode("codex", Some("full-access"), 2), "auto");
+    // Parent in auto (rank 3): codex full-access clamps to reviewer-guarded "auto-review" (rank 3).
+    assert_eq!(
+        provider::cap_mode("codex", Some("full-access"), 3),
+        "auto-review"
+    );
+}
+
+#[test]
+fn target_resolution_supports_provider_model_and_custom_extends() {
+    let cfg = json!({
+        "providers": {
+            "work-claude": {
+                "extends": "claude",
+                "enabled": true,
+                "models": [
+                    {"id": "claude-sonnet-test", "label": "Sonnet Test", "isDefault": true}
+                ]
+            },
+            "disabled-codex": { "extends": "codex", "enabled": false }
+        }
+    });
+    let (p, f, m) = resolve_target(&cfg, "work-claude:sonnet").unwrap();
+    assert_eq!(
+        (p.as_str(), f, m.as_deref()),
+        ("work-claude", "claude", Some("claude-sonnet-test"))
+    );
+    let (p_raw, f_raw, m_raw) = resolve_target(&cfg, "work-claude:exact-slug").unwrap();
+    assert_eq!(
+        (p_raw.as_str(), f_raw, m_raw.as_deref()),
+        ("work-claude", "claude", Some("exact-slug"))
+    );
+    let (p2, f2, _) = resolve_target(&cfg, "codex").unwrap();
+    assert_eq!((p2.as_str(), f2), ("codex", "codex"));
+    assert!(resolve_target(&cfg, "disabled-codex").is_err());
+}
+
+#[test]
+fn ancestor_and_depth_checks_prevent_reverse_chat() {
+    let mut state = State::default();
+    state.agents.insert("root".into(), json!({"id":"root"}));
+    state.agents.insert(
+        "child".into(),
+        json!({"id":"child","parentAgentId":"root","lineage":{"parentAgentId":"root","rootAgentId":"root","depth":1}}),
+    );
+    state.agents.insert(
+        "grand".into(),
+        json!({"id":"grand","parentAgentId":"child","lineage":{"parentAgentId":"child","rootAgentId":"root","depth":2}}),
+    );
+    assert_eq!(root_of(&state, "grand"), "root");
+    assert_eq!(depth_of(&state, "grand"), 2);
+    assert!(is_ancestor(&state, "grand", "child"));
+    assert!(is_ancestor(&state, "grand", "root"));
+    assert!(!is_ancestor(&state, "root", "grand"));
+}
+
+#[test]
+fn orchestration_skill_discovery_guards_readonly_and_generates_claude_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = ensure_claude_plugin(dir.path()).expect("plugin dir");
+    assert!(plugin.join(".claude-plugin/plugin.json").is_file());
+    assert!(plugin.join("skills/aries-orchestration/SKILL.md").is_file());
+    let mcp_json: Value =
+        serde_json::from_str(&fs::read_to_string(plugin.join(".mcp.json")).unwrap()).unwrap();
+    assert_eq!(
+        mcp_json["mcpServers"]["aries_orch"]["command"],
+        dir.path().join("bin/aries").display().to_string()
+    );
+    assert_eq!(
+        mcp_json["mcpServers"]["aries_orch"]["args"],
+        json!(["mcp-orch", "--home", dir.path().display().to_string()])
+    );
+    // Skill & manifest are de-biased (no coding-only anchoring, no hardcoded vendor lists)
+    // and explicitly respect Layer-1 native subagents.
+    let skill_low = SKILL_CONTENT.to_ascii_lowercase();
+    assert!(skill_low.contains("native subagent"));
+    assert!(!skill_low.contains("coding agent"));
+    assert!(!skill_low.contains("ordinary single-agent coding"));
+    assert!(!skill_low.contains("claude, codex"));
+
+    let mut state = State::default();
+    state.agents.insert("root".into(), json!({"id":"root"}));
+    state.agents.insert(
+        "side".into(),
+        json!({"id":"side","lineage":{"role":"side","isolation":"shared-readonly","depth":1}}),
+    );
+    state.agents.insert(
+        "rev".into(),
+        json!({"id":"rev","lineage":{"role":"reviewer","isolation":"shared-readonly","depth":1}}),
+    );
+    state.agents.insert(
+        "deep".into(),
+        json!({"id":"deep","lineage":{"role":"worker","isolation":"worktree","depth":MAX_DEPTH}}),
+    );
+    assert!(can_orchestrate(&state, "root"));
+    assert!(!can_orchestrate(&state, "side"));
+    assert!(!can_orchestrate(&state, "rev"));
+    assert!(!can_orchestrate(&state, "deep"));
+
+    let hint = system_prompt_hint(dir.path(), &json!({}), &state, "root").expect("hint");
+    assert!(hint.contains("aries-orchestration/SKILL.md"));
+    assert!(hint.contains("aries_orch"));
+    assert!(hint.to_ascii_lowercase().contains("native subagent"));
+    assert!(!hint.to_ascii_lowercase().contains("single-agent coding"));
+    assert!(system_prompt_hint(dir.path(), &json!({}), &state, "side").is_none());
+}
+
+#[test]
+fn aries_cli_classifier_allows_safe_orchestration_and_rejects_injections() {
+    use crate::provider::policy::is_safe_aries_orch_cli;
+    // Safe `aries delegate` / `aries worker` CLI calls
+    assert!(is_safe_aries_orch_cli(
+        "aries delegate --to codex --group g1 --label tests \"Write tests\" >/dev/null"
+    ));
+    assert!(is_safe_aries_orch_cli(
+        "aries delegate --to codex --label w1 <<'EOF'\nWrite unit tests for auth.ts\nEOF"
+    ));
+    assert!(is_safe_aries_orch_cli("aries worker read w1 --tail 20"));
+
+    // Reject shell chaining or double-EOF injection attempts
+    assert!(!is_safe_aries_orch_cli(
+        "aries delegate --to codex hi && rm -rf /"
+    ));
+    assert!(!is_safe_aries_orch_cli(
+        "aries delegate --to codex <<'EOF'\nhi\nEOF\nrm -rf /\nEOF"
+    ));
+    assert!(!is_safe_aries_orch_cli(
+        "aries delegate --to codex <<EOF\n$(rm -rf /)\nEOF"
+    ));
+    assert!(!is_safe_aries_orch_cli("echo ok"));
+}
+
+#[test]
+fn strip_internal_fields_removes_fork_and_worker_instruction_metadata() {
+    let mut record = json!({
+        "id": "w1",
+        "agentToken": "secret",
+        "pendingHandoff": "brief",
+        "forkFrom": "parent-sid",
+        "forkFallbackContext": "context",
+        "workerInstructions": "readonly rules",
+        "title": "Side chat"
+    });
+    strip_internal_fields(&mut record);
+    assert!(record.get("agentToken").is_none());
+    assert!(record.get("pendingHandoff").is_none());
+    assert!(record.get("forkFrom").is_none());
+    assert!(record.get("forkFallbackContext").is_none());
+    assert!(record.get("workerInstructions").is_none());
+    assert_eq!(record["title"], "Side chat");
+}
+
+#[test]
+fn mode_for_rank_inherits_parent_permission_tier_across_providers() {
+    assert_eq!(provider::mode_for_rank("claude", 4), "bypassPermissions");
+    assert_eq!(provider::mode_for_rank("codex", 4), "full-access");
+    assert_eq!(provider::mode_for_rank("gemini", 4), "yolo");
+    assert_eq!(provider::mode_for_rank("codex", 3), "auto-review");
+    assert_eq!(provider::mode_for_rank("claude", 3), "auto");
+    assert_eq!(provider::mode_for_rank("claude", 2), "acceptEdits");
+    assert_eq!(provider::mode_for_rank("codex", 2), "auto");
+    assert_eq!(provider::mode_for_rank("codex", 0), "read-only");
+    assert_eq!(provider::mode_for_rank("claude", 0), "plan");
+
+    // Worktree delegation from Antigravity/Gemini `default` (rank 1) must NOT collapse
+    // Codex to `read-only` or leave Claude/ACP at rank 1 without worktree edit autonomy.
+    assert_eq!(
+        provider::worktree_mode_for_parent("codex", 1, false),
+        "auto"
+    );
+    assert_eq!(
+        provider::worktree_mode_for_parent("claude", 1, false),
+        "acceptEdits"
+    );
+    assert_eq!(
+        provider::worktree_mode_for_parent("antigravity", 1, false),
+        "acceptEdits"
+    );
+    assert_eq!(
+        provider::worktree_mode_for_parent("grok", 1, false),
+        "acceptEdits"
+    );
+    assert_eq!(
+        provider::worktree_mode_for_parent("gemini", 1, false),
+        "autoEdit"
+    );
+    assert_eq!(
+        provider::worktree_mode_for_parent("codex", 0, false),
+        "read-only"
+    );
+    assert_eq!(provider::worktree_mode_for_parent("codex", 0, true), "auto");
+
+    // Handoff preserves permission tier >= 2 across providers instead of dropping to default.
+    assert_eq!(
+        provider::inherit_handoff_mode("antigravity", 3, false),
+        "auto"
+    );
+    assert_eq!(
+        provider::inherit_handoff_mode("gemini", 3, false),
+        "autoEdit"
+    );
+    assert_eq!(
+        provider::inherit_handoff_mode("antigravity", 2, false),
+        "acceptEdits"
+    );
+    assert_eq!(
+        provider::inherit_handoff_mode("codex", 4, false),
+        "full-access"
+    );
+    assert_eq!(provider::inherit_handoff_mode("claude", 0, true), "auto");
+    assert_eq!(provider::inherit_handoff_mode("claude", 0, false), "plan");
+}
+
+#[test]
+fn auto_answer_permission_enforces_deterministic_readonly_and_worktree_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::default();
+    state.agents.insert(
+        "root".into(),
+        json!({"id":"root","provider":"claude","cwd":"/repo","currentModeId":"auto"}),
+    );
+    state.agents.insert(
+        "side".into(),
+        json!({
+            "id":"side","parentAgentId":"root","provider":"antigravity","cwd":"/repo","currentModeId":"plan",
+            "lineage":{"parentAgentId":"root","rootAgentId":"root","role":"side","visibility":"supervised","isolation":"shared-readonly","depth":1}
+        }),
+    );
+    state.agents.insert(
+        "wt".into(),
+        json!({
+            "id":"wt","parentAgentId":"root","provider":"claude","cwd":"/wt/1","currentModeId":"acceptEdits",
+            "lineage":{"parentAgentId":"root","rootAgentId":"root","role":"worker","visibility":"supervised","isolation":"worktree","worktreeDir":"/wt/1","depth":1}
+        }),
+    );
+
+    // Parent: regular `echo ok` MUST still ask the user; `aries delegate` auto-allows.
+    assert!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "root",
+            &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"echo ok"}})
+        )
+        .is_none()
+    );
+    assert_eq!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "root",
+            &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"aries delegate --to codex \"do x\""}})
+        )
+        .unwrap()["behavior"],
+        "allow"
+    );
+
+    // /btw side chat (zero-popup hard read-only contract across all providers):
+    // structured reads & strictly read-only inspection shell auto-allow; writes,
+    // ExitPlanMode, and mutating/unverified shell auto-deny (NEVER pop up); `question` still asks.
+    assert_eq!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "side",
+            &json!({"kind":"tool","name":"read_file","detail":{"type":"read","filePath":"/repo/a.ts"}})
+        )
+        .unwrap()["behavior"],
+        "allow"
+    );
+    assert_eq!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "side",
+            &json!({"kind":"tool","name":"shell","detail":{"type":"shell","command":"git log -n 5"}})
+        )
+        .unwrap()["behavior"],
+        "allow"
+    );
+    assert_eq!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "side",
+            &json!({"kind":"tool","name":"shell","detail":{"type":"shell","command":"git log -n 5 && git stash drop"}})
+        )
+        .unwrap()["behavior"],
+        "deny"
+    );
+    assert_eq!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "side",
+            &json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":"/repo/a.ts"}})
+        )
+        .unwrap()["behavior"],
+        "deny"
+    );
+    assert_eq!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "side",
+            &json!({"kind":"plan","name":"ExitPlanMode"})
+        )
+        .unwrap()["behavior"],
+        "deny"
+    );
+    assert!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "side",
+            &json!({"kind":"question","name":"AskUserQuestion"})
+        )
+        .is_none()
+    );
+
+    // Worktree worker: edits & safe dev/test commands inside worktreeDir auto-allow;
+    // edits outside worktreeDir or risky commands (`git push`) still ask.
+    assert_eq!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "wt",
+            &json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":"/wt/1/src/a.ts"}})
+        )
+        .unwrap()["behavior"],
+        "allow"
+    );
+    assert_eq!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "wt",
+            &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"cargo test --workspace","cwd":"/wt/1"}})
+        )
+        .unwrap()["behavior"],
+        "allow"
+    );
+    assert!(auto_answer_permission_in(
+        dir.path(),
+        &state,
+        "wt",
+        &json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":"/repo/outside.ts"}})
+    )
+    .is_none());
+    assert!(
+        auto_answer_permission_in(
+            dir.path(),
+            &state,
+            "wt",
+            &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"git push origin main","cwd":"/wt/1"}})
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn resolve_target_matches_normalized_model_names_and_lists_targets() {
+    let cfg = json!({
+        "providers": {
+            "codex": {
+                "enabled": true,
+                "models": [
+                    {"id": "auto/gpt-6-astra", "label": "GPT 6 Astra", "isDefault": true},
+                    {"id": "teable-ai-gateway/gpt-6.2-astra", "label": "GPT 6.2 Astra", "isDefault": false}
+                ]
+            }
+        }
+    });
+    let (p, f, m) = resolve_target(&cfg, "GPT 6.2 Astra").unwrap();
+    assert_eq!(
+        (p.as_str(), f, m.as_deref()),
+        ("codex", "codex", Some("teable-ai-gateway/gpt-6.2-astra"))
+    );
+    let (_, _, m2) = resolve_target(&cfg, "codex:gpt-6.2-astra").unwrap();
+    assert_eq!(m2.as_deref(), Some("teable-ai-gateway/gpt-6.2-astra"));
+    let (_, _, m3) = resolve_target(&cfg, "6.2 astra").unwrap();
+    assert_eq!(m3.as_deref(), Some("teable-ai-gateway/gpt-6.2-astra"));
+
+    let listed = list_targets(&cfg);
+    let codex_entry = listed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["provider"] == "codex")
+        .expect("codex entry");
+    assert_eq!(codex_entry["family"], "codex");
+    assert_eq!(codex_entry["enabled"], true);
+    assert!(codex_entry["signedIn"].is_boolean());
+    assert_eq!(codex_entry["capabilities"]["hasReadOnlySandbox"], true);
+    assert_eq!(codex_entry["capabilities"]["supportsMcp"], true);
+}
+
+#[test]
+fn worker_timeout_secs_respects_per_worker_config_and_zero_disable() {
+    let default_cfg = json!({});
+    let custom_cfg = json!({"orchestration": {"workerTimeoutSecs": 600}});
+    let disabled_cfg = json!({"orchestration": {"workerTimeoutSecs": 0}});
+
+    let plain_worker = json!({"id": "w1", "lineage": {"role": "worker"}});
+    assert_eq!(
+        worker_timeout_secs(&default_cfg, &plain_worker),
+        DEFAULT_WORKER_TIMEOUT_SECS
+    );
+    assert_eq!(worker_timeout_secs(&custom_cfg, &plain_worker), 600);
+    assert_eq!(worker_timeout_secs(&disabled_cfg, &plain_worker), 0);
+
+    let override_worker = json!({"id": "w2", "lineage": {"role": "worker", "timeoutSecs": 45}});
+    assert_eq!(worker_timeout_secs(&custom_cfg, &override_worker), 45);
+
+    let disabled_worker = json!({"id": "w3", "lineage": {"role": "worker", "timeoutSecs": 0}});
+    assert_eq!(worker_timeout_secs(&custom_cfg, &disabled_worker), 0);
+}
+
+#[test]
+fn tree_stats_rolls_up_workers_cost_and_duration_and_omits_single_chats() {
+    let mut state = State::default();
+    state.agents.insert(
+        "root".into(),
+        json!({
+            "id": "root",
+            "status": "idle",
+            "lastUsage": {"totalCostUsd": 0.12},
+            "totalDurationMs": 5_000,
+        }),
+    );
+    // Single-agent conversation has no `orchStats`.
+    assert!(tree_stats(&state, "root").is_none());
+
+    state.agents.insert(
+        "w1".into(),
+        json!({
+            "id": "w1",
+            "parentAgentId": "root",
+            "status": "idle",
+            "lastUsage": {"totalCostUsd": 0.08},
+            "totalDurationMs": 3_000,
+            "lineage": {"parentAgentId": "root", "rootAgentId": "root", "role": "worker", "visibility": "supervised"}
+        }),
+    );
+    state.agents.insert(
+        "w2".into(),
+        json!({
+            "id": "w2",
+            "parentAgentId": "w1",
+            "status": "running",
+            "totalDurationMs": 1_000,
+            "lineage": {"parentAgentId": "w1", "rootAgentId": "root", "role": "reviewer", "visibility": "supervised"}
+        }),
+    );
+    // Archived and promoted children must NOT be counted in root's rollup.
+    state.agents.insert(
+        "archived".into(),
+        json!({
+            "id": "archived",
+            "parentAgentId": "root",
+            "status": "idle",
+            "archivedAt": "2026-01-01T00:00:00Z",
+            "lastUsage": {"totalCostUsd": 9.99},
+            "totalDurationMs": 99_000,
+            "lineage": {"parentAgentId": "root", "rootAgentId": "root", "role": "worker", "visibility": "supervised"}
+        }),
+    );
+    state.agents.insert(
+        "promoted".into(),
+        json!({
+            "id": "promoted",
+            "parentAgentId": "root",
+            "status": "running",
+            "lastUsage": {"totalCostUsd": 5.0},
+            "lineage": {"parentAgentId": "root", "rootAgentId": "root", "role": "worker", "visibility": "promoted"}
+        }),
+    );
+
+    let stats = tree_stats(&state, "root").expect("rollup stats");
+    assert_eq!(stats["totalWorkers"], 2);
+    assert_eq!(stats["activeWorkers"], 1);
+    assert_eq!(stats["totalCostUsd"], 0.2);
+    assert_eq!(stats["totalDurationMs"], 9_000);
+}
+
+#[test]
+fn last_turn_reply_combines_multiple_assistant_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tl = crate::timeline::Timeline::load(dir.path().join("tl.jsonl")).unwrap();
+    tl.push(&json!({"type": "user_message", "text": "Review changes"}));
+    tl.push(&json!({"type": "assistant_message", "text": "Finding 1: race condition in foo.rs"}));
+    tl.push(&json!({"type": "tool_call", "name": "read_file"}));
+    tl.push(&json!({"type": "assistant_message", "text": "Summary: please fix Finding 1."}));
+    let joined = tl.last_turn_reply().unwrap();
+    assert!(joined.contains("Finding 1: race condition in foo.rs"));
+    assert!(joined.contains("Summary: please fix Finding 1."));
+}
+
+#[test]
+fn copy_isolated_dir_artifacts_noclobber_prevents_concurrent_overwrite() {
+    use std::sync::{Arc, Barrier};
+    for iter in 0..20 {
+        let tmp = tempfile::tempdir().unwrap();
+        let run_a = tmp.path().join("run_a");
+        let run_b = tmp.path().join("run_b");
+        let target = tmp.path().join("workspace");
+        fs::create_dir_all(&run_a).unwrap();
+        fs::create_dir_all(&run_b).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        let content_a = format!("winner-a-iter-{iter}\n");
+        let content_b = format!("winner-b-iter-{iter}\n");
+        fs::write(run_a.join("report.md"), &content_a).unwrap();
+        fs::write(run_b.join("report.md"), &content_b).unwrap();
+
+        let barrier = Arc::new(Barrier::new(2));
+        let ba = Arc::clone(&barrier);
+        let ta = target.clone();
+        let h1 = std::thread::spawn(move || {
+            ba.wait();
+            copy_isolated_dir_artifacts(&run_a, &ta, None, false)
+        });
+        let bb = Arc::clone(&barrier);
+        let tb = target.clone();
+        let h2 = std::thread::spawn(move || {
+            bb.wait();
+            copy_isolated_dir_artifacts(&run_b, &tb, None, false)
+        });
+        let r1 = h1.join().unwrap();
+        let r2 = h2.join().unwrap();
+
+        // Exactly one writer must win and the other must fail with a conflict error
+        // without silently clobbering the winner's file.
+        assert_ne!(
+            r1.is_ok(),
+            r2.is_ok(),
+            "iter {iter}: expected one Ok and one Err, got r1={r1:?} r2={r2:?}"
+        );
+        let final_text = fs::read_to_string(target.join("report.md")).unwrap();
+        if r1.is_ok() {
+            assert_eq!(final_text, content_a);
+            let err = r2.unwrap_err();
+            assert!(err.contains("already exist"), "unexpected err: {err}");
+        } else {
+            assert_eq!(final_text, content_b);
+            let err = r1.unwrap_err();
+            assert!(err.contains("already exist"), "unexpected err: {err}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn meta_router_strategies_quota_capabilities_and_opt_in_fallback() {
+    let cfg = json!({
+        "providers": {
+            "claude": {
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"ANTHROPIC_API_KEY": "k1"},
+                "models": [{"id": "claude-main", "label": "Claude Main", "isDefault": true}]
+            },
+            "work-claude": {
+                "extends": "claude",
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"ANTHROPIC_API_KEY": "k2"},
+                "models": [{"id": "claude-work", "label": "Claude Work", "isDefault": true}]
+            },
+            "codex": {
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"OPENAI_API_KEY": "k3"},
+                "models": [{"id": "codex-default", "label": "Codex Default", "isDefault": true}]
+            },
+            "custom-codex": {
+                "extends": "codex",
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"OPENAI_API_KEY": "k4"},
+                "models": [{"id": "codex-alt", "label": "Codex Alt", "isDefault": true}]
+            },
+            "grok": {
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"XAI_API_KEY": "k5"},
+                "models": [{"id": "grok-1", "label": "Grok 1", "isDefault": true}]
+            },
+            "antigravity": { "enabled": false },
+            "disabled-codex": {
+                "extends": "codex",
+                "enabled": false,
+                "command": ["/bin/sh"]
+            },
+            "unsigned-claude": {
+                "extends": "claude",
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"CLAUDE_CONFIG_DIR": "/nonexistent-aries-test-dir-for-unsigned"}
+            }
+        }
+    });
+
+    // 1. `different_provider` from `work-claude` excludes ONLY `work-claude`, allowing `claude` (same family).
+    let diff_prov = resolve_route_with_quota(
+        &cfg,
+        Some("work-claude"),
+        &RouteSpec {
+            strategy: "different_provider".into(),
+            exclude_providers: vec!["codex".into(), "custom-codex".into(), "grok".into()],
+            ..Default::default()
+        },
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(diff_prov.provider, "claude");
+    assert_eq!(diff_prov.family, "claude");
+    assert!(!diff_prov.used_fallback);
+
+    // 2. `different_family` from `work-claude` (custom extends of claude) excludes ALL claude-family accounts!
+    let diff_fam = resolve_route_with_quota(
+        &cfg,
+        Some("work-claude"),
+        &RouteSpec {
+            strategy: "different_family".into(),
+            ..Default::default()
+        },
+        |_| None,
+    )
+    .unwrap();
+    assert_ne!(diff_fam.family, "claude");
+    assert!(diff_fam.reason.contains("different_family"));
+    assert!(!diff_fam.used_fallback);
+
+    // 3. `preferQuota`: ranks highest minimum remaining % across windows first;
+    //    providers without cached quota rank neutrally at 50% (beating low-quota 10%, losing to 82%).
+    let quota_fn = |prov: &str| -> Option<Value> {
+        match prov {
+            "codex" => Some(json!({
+                "windows": [
+                    {"id": "5h", "usedPct": 90.0},
+                    {"id": "weekly", "usedPct": 20.0}
+                ]
+            })),
+            "custom-codex" => Some(json!({
+                "windows": [
+                    {"id": "5h", "usedPct": 18.0},
+                    {"id": "weekly", "usedPct": 12.0}
+                ]
+            })),
+            "grok" => None, // No cached quota -> neutral 50%
+            _ => None,
+        }
+    };
+    let best_quota = resolve_route_with_quota(
+        &cfg,
+        Some("work-claude"),
+        &RouteSpec {
+            strategy: "different_family".into(),
+            prefer_quota: true,
+            ..Default::default()
+        },
+        quota_fn,
+    )
+    .unwrap();
+    assert_eq!(best_quota.provider, "custom-codex");
+    assert_eq!(best_quota.model.as_deref(), Some("codex-alt"));
+    assert!(
+        best_quota.reason.contains("82%"),
+        "expected 82% min remaining quota in reason: {}",
+        best_quota.reason
+    );
+
+    // Exclude `custom-codex` (82%): `grok` (no cached quota = neutral 50%) MUST beat `codex` (10% min remaining)!
+    let neutral_beats_low = resolve_route_with_quota(
+        &cfg,
+        Some("work-claude"),
+        &RouteSpec {
+            strategy: "different_family".into(),
+            prefer_quota: true,
+            exclude_providers: vec!["custom-codex".into()],
+            ..Default::default()
+        },
+        quota_fn,
+    )
+    .unwrap();
+    assert_eq!(neutral_beats_low.provider, "grok");
+
+    // 4. `requireCapabilities`: filters strictly against provider::capabilities(family).
+    let need_rewind = resolve_route_with_quota(
+        &cfg,
+        Some("codex"),
+        &RouteSpec {
+            strategy: "different_family".into(),
+            require_capabilities: vec!["canRewindFiles".into()],
+            ..Default::default()
+        },
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(need_rewind.family, "claude");
+
+    let need_sandbox = resolve_route_with_quota(
+        &cfg,
+        Some("claude"),
+        &RouteSpec {
+            strategy: "different_family".into(),
+            require_capabilities: vec!["hasReadOnlySandbox".into()],
+            ..Default::default()
+        },
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(need_sandbox.family, "codex");
+
+    // 5. Unsatisfiable route WITHOUT fallback MUST fail (zero silent fallback).
+    let no_fb = resolve_route_with_quota(
+        &cfg,
+        Some("claude"),
+        &RouteSpec {
+            strategy: "different_family".into(),
+            require_capabilities: vec!["canRewindFiles".into()],
+            ..Default::default()
+        },
+        |_| None,
+    );
+    assert!(
+        no_fb.is_err(),
+        "must not silently fall back when fallback is absent"
+    );
+
+    // 6. Same unsatisfiable route WITH opt-in `fallback` skips disabled entries and picks first ready fallback.
+    let with_fb = resolve_route_with_quota(
+        &cfg,
+        Some("claude"),
+        &RouteSpec {
+            strategy: "different_family".into(),
+            require_capabilities: vec!["canRewindFiles".into()],
+            fallback: vec!["disabled-codex".into(), "custom-codex:codex-alt".into()],
+            ..Default::default()
+        },
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(with_fb.provider, "custom-codex");
+    assert_eq!(with_fb.model.as_deref(), Some("codex-alt"));
+    assert!(with_fb.used_fallback);
+    assert!(with_fb.reason.contains("fallback"));
+
+    // 7. Explicit `to` + opt-in `route.fallback` falls back ONLY when fallback is explicitly provided.
+    let disabled_no_fb = resolve_target_or_route_with_quota(
+        &cfg,
+        Some("claude"),
+        Some("disabled-codex"),
+        None,
+        |_| None,
+    );
+    assert!(disabled_no_fb.is_err());
+
+    let (fb_p, fb_f, _, fb_m, fb_reason, fb_used, _) = resolve_target_or_route_with_quota(
+        &cfg,
+        Some("claude"),
+        Some("disabled-codex"),
+        Some(&json!({"fallback": ["codex"]})),
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(
+        (fb_p.as_str(), fb_f, fb_m.as_deref()),
+        ("codex", "codex", Some("codex-default"))
+    );
+    assert!(fb_used);
+    assert!(fb_reason.unwrap().contains("fallback"));
+
+    // 8. Signed-in candidates preferred over unsigned candidates even when unsigned has high quota.
+    if std::env::var("ANTHROPIC_API_KEY").is_err()
+        && std::env::var("ANTHROPIC_AUTH_TOKEN").is_err()
+        && std::env::var("ANTHROPIC_BASE_URL").is_err()
+    {
+        let signed_pref = resolve_route_with_quota(
+            &cfg,
+            Some("codex"),
+            &RouteSpec {
+                strategy: "different_family".into(),
+                prefer_quota: true,
+                exclude_providers: vec!["grok".into(), "work-claude".into()],
+                ..Default::default()
+            },
+            |p| match p {
+                "unsigned-claude" => Some(json!({"windows": [{"id": "5h", "usedPct": 1.0}]})),
+                "claude" => Some(json!({"windows": [{"id": "5h", "usedPct": 70.0}]})),
+                _ => None,
+            },
+        )
+        .unwrap();
+        assert_eq!(signed_pref.provider, "claude");
+    }
+}
+
+#[test]
+fn route_shorthand_parses_directives_and_rejects_unknown_tokens() {
+    assert_eq!(parse_route_shorthand("codex").unwrap(), None);
+    let s1 = parse_route_shorthand("route:different_provider")
+        .unwrap()
+        .unwrap();
+    assert_eq!(s1.strategy, "different_provider");
+    assert!(!s1.prefer_quota);
+
+    let s2 = parse_route_shorthand(
+        "route:different_family+prefer_quota,cap:enforcesReadOnly,fallback:codex",
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(s2.strategy, "different_family");
+    assert!(s2.prefer_quota);
+    assert_eq!(s2.require_capabilities, vec!["enforcesReadOnly"]);
+    assert_eq!(s2.fallback, vec!["codex"]);
+
+    assert!(parse_route_shorthand("route:").is_err());
+    assert!(parse_route_shorthand("route:unknown_mode").is_err());
+    assert!(crate::provider::policy::is_safe_aries_orch_cli(
+        "aries delegate --route different_family --prefer-quota --require enforcesReadOnly --fallback codex --context clean --attach README.md --no-notify \"Check\""
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn context_file_attachment_validates_allowed_roots_and_blocks_traversal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("workspace");
+    let outside = tmp.path().join("outside");
+    let board_shared = board_shared_dir(&home, "root-1");
+    let board_run = board_runs_dir(&home, "root-1").join("w1");
+    let other_board = board_shared_dir(&home, "root-other");
+    for d in [&ws, &outside, &board_shared, &board_run, &other_board] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(ws.join("notes.md"), "Workspace note content").unwrap();
+    fs::write(board_shared.join("shared.md"), "Shared board content").unwrap();
+    fs::write(board_run.join("draft.md"), "Isolated run draft").unwrap();
+    fs::write(outside.join("secret.txt"), "TOP SECRET").unwrap();
+    fs::write(other_board.join("other.md"), "OTHER BOARD SECRET").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.txt"), ws.join("leak.txt")).unwrap();
+
+    let ws_str = ws.to_str().unwrap();
+    // Allowed: relative inside workspace, abs inside board/shared, abs inside board/runs
+    let ok_ws = read_attached_context_file(&home, "root-1", ws_str, "notes.md").unwrap();
+    assert!(ok_ws.contains("Workspace note content"));
+    let ok_shared = read_attached_context_file(
+        &home,
+        "root-1",
+        ws_str,
+        board_shared.join("shared.md").to_str().unwrap(),
+    )
+    .unwrap();
+    assert!(ok_shared.contains("Shared board content"));
+    let ok_run = read_attached_context_file(
+        &home,
+        "root-1",
+        ws_str,
+        board_run.join("draft.md").to_str().unwrap(),
+    )
+    .unwrap();
+    assert!(ok_run.contains("Isolated run draft"));
+
+    // Rejected: .. traversal, absolute outside path, symlink escape, other conversation's board
+    assert!(read_attached_context_file(&home, "root-1", ws_str, "../outside/secret.txt").is_err());
+    assert!(
+        read_attached_context_file(
+            &home,
+            "root-1",
+            ws_str,
+            outside.join("secret.txt").to_str().unwrap()
+        )
+        .is_err()
+    );
+    assert!(read_attached_context_file(&home, "root-1", ws_str, "leak.txt").is_err());
+    assert!(
+        read_attached_context_file(
+            &home,
+            "root-1",
+            ws_str,
+            other_board.join("other.md").to_str().unwrap()
+        )
+        .is_err()
+    );
+}

@@ -2,7 +2,15 @@
 // phone's Live Activity is: the conversations that wait for you, run,
 // failed or ended unread, most pressing first (`./island.ts` sends it).
 
-import { type Agent, isRunning, isSupervisedWorker, type Provider, providerFamily } from '@aries/core/model'
+import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
+import {
+  type Agent,
+  isRunning,
+  isSupervisedWorker,
+  type Provider,
+  providerFamily,
+  supervisedWorkersOf,
+} from '@aries/core/model'
 import type { IslandRow, IslandStage, IslandState } from '../../../shared/island'
 
 /** How many rows it carries at most. */
@@ -12,11 +20,25 @@ const ORDER: Record<IslandStage, number> = { waiting: 0, question: 0, running: 1
 
 const time = (iso: string | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
 
-export function islandRowOf(agent: Agent, providers: readonly Provider[]): IslandRow | null {
-  if (agent.archived || isSupervisedWorker(agent)) return null
+function isWaitingOnWorkers(agent: Agent, agents?: Record<string, Agent>): boolean {
+  if ((agent.waitingOnWorkers ?? 0) > 0) return true
+  if (!agents) return false
+  return supervisedWorkersOf(agents, agent.id).some(
+    (w) => isSupervisedWorker(w) && isRunning(w) && w.lineage?.notifyParent !== false,
+  )
+}
+
+export function islandRowOf(
+  agent: Agent,
+  providers: readonly Provider[],
+  agents?: Record<string, Agent>,
+): IslandRow | null {
+  if (agent.archived) return null
+  const supervised = isSupervisedWorker(agent)
+  const title = (supervised ? agent.lineage?.label : undefined) || agent.title || 'Untitled'
   const base = {
     id: agent.id,
-    title: agent.title || 'Untitled',
+    title,
     provider: providerFamily(agent.provider, providers),
     at: time(agent.updatedAt) || Date.now(),
   }
@@ -31,9 +53,25 @@ export function islandRowOf(agent: Agent, providers: readonly Provider[]): Islan
       ...(question ? {} : { permissionId: pending.id }),
     }
   }
+  // Supervised workers without pending approvals only surface when non-notifying
+  // (e.g. Review or "Pause for my review"); notifying workers stay rolled up under
+  // their parent so the island mirrors mobile Live Activity without flicker.
+  if (supervised) {
+    if (agent.lineage?.notifyParent !== false) return null
+    if (isRunning(agent)) return { ...base, stage: 'running', detail: '', at: time(agent.lastUserMessageAt) || base.at }
+    if (agent.status === 'error' && agent.requiresAttention) {
+      return { ...base, stage: 'failed', detail: agent.attentionReason ?? '' }
+    }
+    if (agent.requiresAttention) return { ...base, stage: 'done', detail: '' }
+    return null
+  }
   if (isRunning(agent)) return { ...base, stage: 'running', detail: '', at: time(agent.lastUserMessageAt) || base.at }
-  if (agent.status === 'error' && agent.requiresAttention) {
-    return { ...base, stage: 'failed', detail: agent.attentionReason ?? '' }
+  const breakerTripped = (agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+  if ((agent.status === 'error' || breakerTripped) && agent.requiresAttention) {
+    return { ...base, stage: 'failed', detail: agent.attentionReason ?? (breakerTripped ? 'circuit-breaker' : '') }
+  }
+  if (isWaitingOnWorkers(agent, agents)) {
+    return { ...base, stage: 'running', detail: '', at: time(agent.lastUserMessageAt) || base.at }
   }
   if (agent.requiresAttention) return { ...base, stage: 'done', detail: '' }
   return null
@@ -42,7 +80,7 @@ export function islandRowOf(agent: Agent, providers: readonly Provider[]): Islan
 /** Every row it could show, most pressing first. */
 export function islandRowsOf(agents: Record<string, Agent>, providers: readonly Provider[]): IslandRow[] {
   return Object.values(agents)
-    .map((a) => islandRowOf(a, providers))
+    .map((a) => islandRowOf(a, providers, agents))
     .filter((r): r is IslandRow => r !== null)
     .sort((a, b) => ORDER[a.stage] - ORDER[b.stage] || b.at - a.at)
 }

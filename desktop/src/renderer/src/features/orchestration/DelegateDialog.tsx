@@ -218,9 +218,12 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && closeDelegateDialog()}>
-      <DialogContent className="max-w-[580px] gap-3.5" data-testid="delegate-dialog">
+      <DialogContent
+        className="scroll-thin flex max-h-[88vh] w-[min(92vw,720px)] flex-col gap-4 overflow-y-auto sm:max-w-none"
+        data-testid="delegate-dialog"
+      >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-[15px]">
+          <DialogTitle className="flex items-center gap-2 text-[16px]">
             <GitFork className="size-4 text-primary" />
             {state.title || t('Delegate a parallel subtask')}
           </DialogTitle>
@@ -230,14 +233,14 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
         </DialogHeader>
 
         {/* Target selection: Multi-select providers OR Auto-route */}
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setAutoRoute((v) => !v)}
               data-testid="delegate-autoroute-toggle"
               className={cn(
-                'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
+                'flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors',
                 autoRoute
                   ? 'border-primary bg-primary/12 font-medium text-primary'
                   : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
@@ -257,7 +260,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   data-testid={`delegate-provider-${p.id}`}
                   aria-pressed={selected}
                   className={cn(
-                    'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
+                    'flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors',
                     selected
                       ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                       : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
@@ -265,12 +268,12 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                 >
                   <Mark provider={p.id} size={14} />
                   <span>{p.label}</span>
-                  {selected && selectedProviders.length > 1 && <Check className="size-3 text-primary" />}
+                  {selected && selectedProviders.length > 1 && <Check className="size-3.5 text-primary" />}
                 </button>
               )
             })}
             {!autoRoute && selectedProviders.length > 1 && (
-              <span className="ml-auto rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+              <span className="ml-auto rounded-full bg-primary/10 px-2.5 py-1 text-[11.5px] font-medium text-primary">
                 {tf('Parallel · {} models', selectedProviders.length)}
               </span>
             )}
@@ -281,7 +284,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                 onChange={(e) =>
                   setModelsByProvider((prev) => ({ ...prev, [primaryProvider.id]: e.target.value || undefined }))
                 }
-                className="ml-auto h-7 max-w-[210px] rounded-md border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary/60"
+                className="ml-auto h-8 max-w-[250px] rounded-lg border bg-background px-2.5 text-[12.5px] text-foreground outline-none focus:border-primary/60"
               >
                 {singleModels.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -295,17 +298,17 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
           {/* Auto-route controls + live Meta-Router preview */}
           {autoRoute && (
             <div
-              className="flex flex-col gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2"
+              className="flex flex-col gap-2.5 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2.5"
               data-testid="delegate-autoroute-panel"
             >
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {(['different_family', 'different_provider'] as const).map((strat) => (
                   <button
                     key={strat}
                     type="button"
                     onClick={() => setRouteStrategy(strat)}
                     className={cn(
-                      'rounded-md border px-2 py-0.5 text-[11.5px] transition-colors',
+                      'rounded-md border px-2.5 py-1 text-[12px] transition-colors',
                       routeStrategy === strat
                         ? 'border-primary/60 bg-background font-medium text-foreground'
                         : 'border-transparent text-muted-foreground hover:bg-background/70 hover:text-foreground',
@@ -314,7 +317,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                     {strat === 'different_family' ? t('Different family') : t('Different provider')}
                   </button>
                 ))}
-                <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11.5px] text-muted-foreground select-none">
+                <label className="ml-auto flex cursor-pointer items-center gap-2 text-[12px] text-muted-foreground select-none">
                   <input
                     type="checkbox"
                     checked={preferQuota}
@@ -324,7 +327,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   <span>{t('Prefer highest quota')}</span>
                 </label>
               </div>
-              <div className="flex items-center gap-2 text-[12px]">
+              <div className="flex items-center gap-2 text-[12.5px]">
                 {routeLoading ? (
                   <span className="flex items-center gap-1.5 text-muted-foreground">
                     <Loader2 className="size-3.5 animate-spin" />
@@ -337,15 +340,15 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   </span>
                 ) : routePreview ? (
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                    <Mark provider={routePreview.provider} size={14} />
+                    <Mark provider={routePreview.provider} size={15} />
                     <span className="font-medium text-foreground">{routePreview.label}</span>
                     {routePreview.model && (
-                      <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                      <span className="rounded bg-background/80 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
                         {routePreview.model}
                       </span>
                     )}
                     {routePreview.reason && (
-                      <span className="truncate text-[11px] text-muted-foreground">· {routePreview.reason}</span>
+                      <span className="truncate text-[11.5px] text-muted-foreground">· {routePreview.reason}</span>
                     )}
                   </div>
                 ) : null}
@@ -355,18 +358,18 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
 
           {/* Compact per-provider model selectors when running >1 providers in parallel */}
           {!autoRoute && selectedProviders.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/25 px-2.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/25 px-3 py-2">
               {selectedProviders.map((pid) => {
                 const p = ordered.find((x) => x.id === pid)
                 if (!p || p.models.length <= 1) return null
                 return (
-                  <div key={pid} className="flex items-center gap-1">
-                    <Mark provider={pid} size={12} />
+                  <div key={pid} className="flex items-center gap-1.5">
+                    <Mark provider={pid} size={13} />
                     <select
                       aria-label={`${p.label} ${t('Model')}`}
                       value={modelsByProvider[pid] ?? ''}
                       onChange={(e) => setModelsByProvider((prev) => ({ ...prev, [pid]: e.target.value || undefined }))}
-                      className="h-6 max-w-[165px] rounded border bg-background px-1.5 text-[11px] text-foreground outline-none focus:border-primary/60"
+                      className="h-7 max-w-[210px] rounded-md border bg-background px-2 text-[12px] text-foreground outline-none focus:border-primary/60"
                     >
                       {p.models.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -382,9 +385,9 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
         </div>
 
         {/* Composable context mode pills + delivery (`notifyParent`) toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 text-[11.5px] font-medium text-muted-foreground">{t('Context')}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[12px] font-medium text-muted-foreground">{t('Context')}</span>
             {contextOptions.map((opt) => (
               <button
                 key={opt.id}
@@ -392,7 +395,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                 onClick={() => setContextMode(opt.id)}
                 data-testid={`delegate-context-${opt.id}`}
                 className={cn(
-                  'h-6 rounded-md border px-2 text-[11.5px] transition-colors',
+                  'h-7 rounded-md border px-2.5 text-[12px] transition-colors',
                   effectiveContextMode === opt.id
                     ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                     : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
@@ -403,13 +406,13 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
             ))}
           </div>
 
-          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[11.5px]">
+          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[12px]">
             <button
               type="button"
               onClick={() => setNotifyParent(true)}
               data-testid="delegate-notify-true"
               className={cn(
-                'rounded-md px-2 py-0.5 transition-colors',
+                'rounded-md px-2.5 py-1 transition-colors',
                 notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
               )}
             >
@@ -420,7 +423,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
               onClick={() => setNotifyParent(false)}
               data-testid="delegate-notify-false"
               className={cn(
-                'rounded-md px-2 py-0.5 transition-colors',
+                'rounded-md px-2.5 py-1 transition-colors',
                 !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
               )}
             >
@@ -432,10 +435,10 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
         {/* Attached context preview strip */}
         {effectiveContextMode === 'attach' && attachments.length > 0 && (
           <div
-            className="flex items-start gap-2 rounded-lg border bg-muted/30 px-2.5 py-1.5 text-[11.5px] text-muted-foreground"
+            className="flex items-start gap-2.5 rounded-xl border bg-muted/30 px-3 py-2 text-[12px] text-muted-foreground"
             data-testid="delegate-attached-preview"
           >
-            <Paperclip className="mt-0.5 size-3.5 shrink-0 text-primary" />
+            <Paperclip className="mt-0.5 size-4 shrink-0 text-primary" />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="font-medium text-foreground">
                 {tf(attachments.length === 1 ? '{} attachment' : '{} attachments', attachments.length)}
@@ -443,7 +446,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
               {attachments.slice(0, 3).map((att, idx) => (
                 <span key={idx} className="truncate">
                   {att.kind === 'message'
-                    ? `${att.label ? `${att.label}: ` : ''}${att.text.replace(/\s+/g, ' ').slice(0, 110)}`
+                    ? `${att.label ? `${att.label}: ` : ''}${att.text.replace(/\s+/g, ' ').slice(0, 140)}`
                     : att.kind === 'file'
                       ? att.path.split('/').slice(-2).join('/')
                       : `board:${att.itemId}`}
@@ -454,25 +457,21 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
         )}
 
         {/* Domain-agnostic isolation mode toggle */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={() => setIsolation('isolated')}
             data-testid="delegate-isolation-isolated"
             className={cn(
-              'flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors',
+              'flex flex-col gap-1 rounded-xl border px-3.5 py-2.5 text-left transition-colors',
               isolation === 'isolated' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
             )}
           >
-            <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-              {isGit ? (
-                <GitBranch className="size-3.5 text-primary" />
-              ) : (
-                <FolderOutput className="size-3.5 text-primary" />
-              )}
+            <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+              {isGit ? <GitBranch className="size-4 text-primary" /> : <FolderOutput className="size-4 text-primary" />}
               {isGit ? t('Isolated worktree') : t('Isolated folder')}
             </span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-[11.5px] leading-snug text-muted-foreground">
               {isGit
                 ? t('Edits on a separate branch; apply back when ready')
                 : t('Writes to a separate output folder; copy files back when ready')}
@@ -483,23 +482,23 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
             onClick={() => setIsolation('readonly')}
             data-testid="delegate-isolation-readonly"
             className={cn(
-              'flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors',
+              'flex flex-col gap-1 rounded-xl border px-3.5 py-2.5 text-left transition-colors',
               isolation === 'readonly' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
             )}
           >
-            <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-              <ShieldCheck className="size-3.5 text-primary" />
+            <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+              <ShieldCheck className="size-4 text-primary" />
               {t('Read-only')}
             </span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-[11.5px] leading-snug text-muted-foreground">
               {t('Inspects files without modifying the workspace')}
             </span>
           </button>
         </div>
 
         {/* Optional short worker label + worktree/isolated permission mode */}
-        <div className="flex items-end gap-2">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex items-end gap-2.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <label htmlFor="delegate-label" className="text-[12px] font-medium text-muted-foreground">
               {t('Label (optional)')}
             </label>
@@ -508,11 +507,11 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               placeholder={t('e.g. auth-tests, api-refactor')}
-              className="h-8 rounded-lg border bg-background px-3 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+              className="h-9 rounded-lg border bg-background px-3 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
             />
           </div>
           {isolation === 'isolated' && singleMode && singleWorktreeModes.length > 0 && (
-            <div className="flex shrink-0 flex-col gap-1">
+            <div className="flex shrink-0 flex-col gap-1.5">
               <label htmlFor="delegate-mode" className="text-[12px] font-medium text-muted-foreground">
                 {t('Permissions')}
               </label>
@@ -523,7 +522,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                 onChange={(e) =>
                   setModesByProvider((prev) => ({ ...prev, [primaryProvider.id]: e.target.value || undefined }))
                 }
-                className="h-8 max-w-[190px] rounded-lg border bg-background px-2.5 text-[12px] text-foreground outline-none focus:border-primary/60"
+                className="h-9 max-w-[210px] rounded-lg border bg-background px-3 text-[12.5px] text-foreground outline-none focus:border-primary/60"
               >
                 {singleWorktreeModes.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -538,7 +537,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
         {/* Focused instructions */}
         <textarea
           autoFocus
-          rows={4}
+          rows={5}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
@@ -550,14 +549,20 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
           placeholder={
             selectedProviders.length > 1 ? t('What should these models do?') : t('What should this worker do?')
           }
-          className="scroll-thin w-full resize-y rounded-lg border bg-background px-3 py-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+          className="scroll-thin min-h-[124px] w-full resize-y rounded-xl border bg-background px-3.5 py-2.5 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
         />
 
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={closeDelegateDialog}>
+        <div className="flex items-center justify-end gap-2.5">
+          <Button variant="secondary" size="sm" className="h-8 px-3.5 text-[12.5px]" onClick={closeDelegateDialog}>
             {t('Cancel')}
           </Button>
-          <Button size="sm" disabled={!canSubmit} onClick={() => void submit()} data-testid="delegate-submit-btn">
+          <Button
+            size="sm"
+            className="h-8 px-4 text-[12.5px]"
+            disabled={!canSubmit}
+            onClick={() => void submit()}
+            data-testid="delegate-submit-btn"
+          >
             {submitting && <Loader2 className="size-3.5 animate-spin" />}
             {submitLabel}
           </Button>

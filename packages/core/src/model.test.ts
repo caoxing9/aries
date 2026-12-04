@@ -163,6 +163,61 @@ describe('agentOf', () => {
     ])
   })
 
+  it('supervisedWorkersOf and bubbledPendingOf traverse nested grandchildren safely without crossing promoted threads or cycles', () => {
+    const root = agentOf({ id: 'r1', provider: 'claude', cwd: '/repo', createdAt: '2026-12-04T00:00:00Z' })!
+    const child = agentOf({
+      id: 'c1',
+      parentAgentId: 'r1',
+      provider: 'codex',
+      cwd: '/repo',
+      createdAt: '2026-12-04T00:01:00Z',
+      lineage: { parentAgentId: 'r1', rootAgentId: 'r1', role: 'worker', visibility: 'supervised', depth: 1 },
+    })!
+    const grandchild = agentOf({
+      id: 'g1',
+      parentAgentId: 'c1',
+      provider: 'gemini',
+      cwd: '/repo',
+      createdAt: '2026-12-04T00:02:00Z',
+      lineage: { parentAgentId: 'c1', rootAgentId: 'r1', role: 'reviewer', visibility: 'supervised', depth: 2 },
+      pendingPermissions: [{ id: 'perm-g1', kind: 'tool', name: 'read', actions: [] }],
+    })!
+    const promoted = agentOf({
+      id: 'pr1',
+      parentAgentId: 'r1',
+      provider: 'codex',
+      cwd: '/repo',
+      createdAt: '2026-12-04T00:03:00Z',
+      lineage: { parentAgentId: 'r1', rootAgentId: 'r1', role: 'worker', visibility: 'promoted', depth: 1 },
+    })!
+    const promotedChild = agentOf({
+      id: 'pr1-child',
+      parentAgentId: 'pr1',
+      provider: 'claude',
+      cwd: '/repo',
+      createdAt: '2026-12-04T00:04:00Z',
+      lineage: { parentAgentId: 'pr1', rootAgentId: 'r1', role: 'worker', visibility: 'supervised', depth: 2 },
+      pendingPermissions: [{ id: 'perm-pr-child', kind: 'tool', name: 'bash', actions: [] }],
+    })!
+    // Synthetic cycle between c1 <-> g2 must terminate cleanly.
+    const cyclic = agentOf({
+      id: 'cyc',
+      parentAgentId: 'g1',
+      provider: 'claude',
+      cwd: '/repo',
+      createdAt: '2026-12-04T00:05:00Z',
+      lineage: { parentAgentId: 'g1', rootAgentId: 'r1', role: 'worker', visibility: 'supervised', depth: 3 },
+    })!
+    const cyclicRoot = { ...root, parentId: 'cyc' }
+
+    const map = { r1: cyclicRoot, c1: child, g1: grandchild, pr1: promoted, 'pr1-child': promotedChild, cyc: cyclic }
+    expect(supervisedWorkersOf(map, 'r1').map((a) => a.id)).toEqual(['c1', 'g1', 'pr1', 'cyc'])
+    expect(bubbledPendingOf(map, 'r1')).toMatchObject([
+      { agent: { id: 'g1' }, permission: { id: 'perm-g1' }, fromWorker: true },
+    ])
+    expect(bubbledPendingOf(map, 'r1', 'g1')).toEqual([])
+  })
+
   it('providerTrailOf collapses consecutive duplicate providers while preserving handoff order', () => {
     const a = agentOf({
       id: 'p2',

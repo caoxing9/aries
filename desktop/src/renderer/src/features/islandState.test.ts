@@ -54,6 +54,64 @@ describe('the island', () => {
     expect(state.rows[0]).toMatchObject({ stage: 'question', detail: 'Which?' })
     expect(state.rows[0].permissionId).toBeUndefined()
   })
+
+  it('aligns orchestration semantics with mobile Live Activity: surfaces worker approvals, keeps waiting parents running, and surfaces breaker trips', () => {
+    const state = islandStateOf(
+      {
+        parent: agent('parent', { status: 'idle', waitingOnWorkers: 1 }),
+        notifyingWorker: agent('notifyingWorker', {
+          parentId: 'parent',
+          status: 'running',
+          lineage: {
+            parentAgentId: 'parent',
+            role: 'worker',
+            visibility: 'supervised',
+            notifyParent: true,
+            label: 'Build',
+          },
+        }),
+        blockedWorker: agent('blockedWorker', {
+          parentId: 'parent',
+          status: 'running',
+          lineage: {
+            parentAgentId: 'parent',
+            role: 'worker',
+            visibility: 'supervised',
+            notifyParent: true,
+            label: 'Migrate',
+          },
+          pending: [{ id: 'p-w1', kind: 'tool', title: 'Bash', description: 'rm -rf dist', actions: [] }],
+        }),
+        reviewWorker: agent('reviewWorker', {
+          parentId: 'parent',
+          status: 'idle',
+          requiresAttention: true,
+          lineage: {
+            parentAgentId: 'parent',
+            role: 'reviewer',
+            visibility: 'supervised',
+            notifyParent: false,
+            label: 'Code Review',
+          },
+        }),
+        trippedParent: agent('trippedParent', {
+          status: 'idle',
+          requiresAttention: true,
+          consecutiveWorkerFailures: 3,
+        }),
+      },
+      [],
+      false,
+    )
+    expect(state.rows.map((r) => [r.id, r.stage, r.title])).toEqual([
+      ['blockedWorker', 'waiting', 'Migrate'],
+      ['parent', 'running', 'parent'],
+      ['trippedParent', 'failed', 'trippedParent'],
+      ['reviewWorker', 'done', 'Code Review'],
+    ])
+    expect(state.rows[0]).toMatchObject({ permissionId: 'p-w1', detail: 'rm -rf dist' })
+    expect(state.rows.find((r) => r.id === 'notifyingWorker')).toBeUndefined()
+  })
 })
 
 describe('what the island sounds', () => {
