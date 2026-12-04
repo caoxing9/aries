@@ -1638,11 +1638,20 @@ fn session(
         .is_none()
         .then(|| field("forkFallbackContext"))
         .flatten();
-    let access_policy = crate::orchestration::access_policy_for(&config, agent);
+    let access_policy =
+        crate::orchestration::access_policy_for(&host.home, &config, &host.state, agent);
     let orchestration = provider::OrchestrationContext {
         can_orchestrate: crate::orchestration::can_orchestrate(&host.state, agent_id),
         aries_home: Some(host.home.clone()),
     };
+    let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
+    if let Some(board_shared) =
+        crate::orchestration::board_shared_dir_if_exists(&host.home, &host.state, agent_id)
+        && board_shared != cwd.trim_end_matches('/')
+        && !additional_directories.iter().any(|d| d == &board_shared)
+    {
+        additional_directories.push(board_shared);
+    }
     let start = provider::Start {
         family,
         cwd: cwd.clone(),
@@ -1663,7 +1672,7 @@ fn session(
                 .join(format!("{agent_id}.jsonl")),
         ),
         append_system_prompt,
-        additional_directories: normalize_dirs(&agent["additionalDirectories"], &cwd),
+        additional_directories,
         features: feature_values_of(agent),
         fork_from,
         fork_fallback_context,
@@ -2530,6 +2539,121 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             }
             .await
         }
+        // Conversations deleted for good, out of the archive: all of them
+        // or, when one is not in it (restored meanwhile), none. Also garbage-collects
+        // associated git worktrees, `aries/worker-*` branches, isolated run directories,
+        // and collaboration boards owned by permanently deleted root agents.
+        "delete_agents_request" => async {
+            let (gone, git_cleanups) = {
+                let mut host = shared.borrow_mut();
+                let mut gone: Vec<String> = Vec::new();
+                for id in request["agentIds"].as_array().ok_or("Missing agentIds")? {
+                    let id = id.as_str().ok_or("Invalid agentIds")?;
+                    // One deleted already, from another client, is as asked.
+                    let Some(agent) = host.state.agents.get(id) else {
+                        continue;
+                    };
+                    if agent["archivedAt"].is_null() {
+                        return Err("Only an archived conversation can be deleted".into());
+                    }
+                    for id in std::iter::once(id.to_owned())
+                        .chain(crate::orchestration::workers_under(&host.state, id))
+                    {
+                        if !gone.contains(&id) {
+                            gone.push(id);
+                        }
+                    }
+                }
+
+                // Collect associated git worktrees/branches, isolated run dirs, and root boards
+                // BEFORE `host.forget(&gone)` removes agent metadata.
+                let mut git_cleanups: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+                let mut run_dirs: Vec<String> = Vec::new();
+                let mut board_roots: Vec<String> = Vec::new();
+                for id in &gone {
+                    if let Some(agent) = host.state.agents.get(id) {
+                        let wt_dir = agent
+                            .pointer("/lineage/worktreeDir")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                        let wt_branch = agent
+                            .pointer("/lineage/worktreeBranch")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                        if wt_dir.is_some() || wt_branch.is_some() {
+                            let repo_root = agent
+                                .pointer("/lineage/repoRoot")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| {
+                                    agent
+                                        .pointer("/lineage/workspaceDir")
+                                        .and_then(Value::as_str)
+                                        .filter(|s| !s.is_empty())
+                                })
+                                .or(wt_dir.as_deref())
+                                .unwrap_or_default()
+                                .to_owned();
+                            if !repo_root.is_empty() {
+                                git_cleanups.push((repo_root, wt_dir, wt_branch));
+                            }
+                        }
+                        if let Some(run_dir) = agent
+                            .pointer("/lineage/runDir")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                        {
+                            run_dirs.push(run_dir.to_owned());
+                        }
+                    }
+                    if host.state.boards.contains_key(id)
+                        || crate::orchestration::board_dir(&host.home, id).exists()
+                    {
+                        board_roots.push(id.clone());
+                    }
+                }
+
+                let mut removed_boards: Vec<String> = Vec::new();
+                let home = host.home.clone();
+                for board_id in board_roots {
+                    if crate::orchestration::remove_board_for_root(
+                        &home,
+                        &mut host.state,
+                        &board_id,
+                    ) {
+                        removed_boards.push(board_id);
+                    }
+                }
+                for run_dir in run_dirs {
+                    crate::orchestration::remove_isolated_run_dir(&home, &run_dir);
+                }
+
+                // Archived in Codex with its conversation, a thread would be in
+                // neither: listed by Codex no more, and not to be imported.
+                tell_codex(&host, &gone, &Told::Archived(false));
+                host.forget(&gone).map_err(|error| error.to_string())?;
+                for agent in &gone {
+                    host.publish("agent_update", json!({"kind":"remove","agentId":agent}));
+                }
+                for board_id in removed_boards {
+                    host.publish("board_update", json!({"kind":"remove","boardId":board_id}));
+                }
+                (gone, git_cleanups)
+            };
+
+            for (root, wt_dir, wt_branch) in git_cleanups {
+                if let Some(dir) = wt_dir {
+                    let _ = crate::git::remove_worker_worktree(&root, &dir, true).await;
+                }
+                if let Some(branch) = wt_branch {
+                    let _ = crate::git::delete_worker_branch(&root, &branch).await;
+                }
+            }
+            Ok(reply(json!({"agentIds": gone})))
+        }
+        .await,
         _ => return None,
     })
 }
@@ -3083,34 +3207,8 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             host.update_agent(agent_id);
             json!({"agent":enrich_agent(&host.home, &host.state, &host.state.agents[agent_id])})
         }
-        // Conversations deleted for good, out of the archive: all of them
-        // or, when one is not in it (restored meanwhile), none.
-        "delete_agents_request" => {
-            let mut gone: Vec<String> = Vec::new();
-            for id in request["agentIds"].as_array().ok_or("Missing agentIds")? {
-                let id = id.as_str().ok_or("Invalid agentIds")?;
-                // One deleted already, from another client, is as asked.
-                let Some(agent) = host.state.agents.get(id) else { continue };
-                if agent["archivedAt"].is_null() {
-                    return Err("Only an archived conversation can be deleted".into());
-                }
-                for id in std::iter::once(id.to_owned())
-                    .chain(crate::orchestration::workers_under(&host.state, id))
-                {
-                    if !gone.contains(&id) {
-                        gone.push(id);
-                    }
-                }
-            }
-            // Archived in Codex with its conversation, a thread would be in
-            // neither: listed by Codex no more, and not to be imported.
-            tell_codex(&host, &gone, &Told::Archived(false));
-            host.forget(&gone).map_err(|error| error.to_string())?;
-            for agent in &gone {
-                host.publish("agent_update", json!({"kind":"remove","agentId":agent}));
-            }
-            json!({"agentIds":gone})
-        }
+        // `delete_agents_request` is handled asynchronously in `host::slow` so
+        // git worktree/branch garbage collection never blocks the event loop.
         // The client's answer to what an agent asked. The session says
         // when it is settled; with no session left to tell (the service
         // started again since), it is settled here.

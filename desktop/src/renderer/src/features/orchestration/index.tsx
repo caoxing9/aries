@@ -6,6 +6,7 @@ import './WorkersPanel'
 import { DelegateDialog } from './DelegateDialog'
 import { HandoffDialog } from './HandoffDialog'
 import { ReviewPromptDialog, SideChatDialog } from './ReviewWithMenu'
+import { BoardItemPreviewDialog, WorkerDiffDialog } from './WorkerDiffDialog'
 
 export { MultiProviderReadyCard } from './OnboardingCards'
 export { ProviderStack } from './ProviderStack'
@@ -27,10 +28,12 @@ export {
   cleanupWorker,
   closeWorkerView,
   globalAttentionSummary,
+  openBoardItemPreview,
   openDelegateDialog,
   openHandoffDialog,
   openReviewDialog,
   openSideChatDialog,
+  openWorkerDiffDialog,
   openWorkerView,
   resumeCollaboration,
   spawnDelegatedWorker,
@@ -47,6 +50,8 @@ export function OrchestrationOverlays() {
       <DelegateDialog />
       <ReviewPromptDialog />
       <SideChatDialog />
+      <WorkerDiffDialog />
+      <BoardItemPreviewDialog />
     </>
   )
 }

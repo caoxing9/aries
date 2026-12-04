@@ -48,6 +48,21 @@ describe('globalAttentionSummary', () => {
         diffStat: { additions: 14, deletions: 2, files: ['src/foo.ts'] },
       },
     })
+    const readyIsoWorker = makeAgent({
+      id: 'w-iso-done',
+      parentId: 'p1',
+      provider: 'claude',
+      status: 'idle',
+      updatedAt: '2026-12-03T00:30:00Z',
+      lineage: {
+        parentAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'isolated-dir',
+        runDir: '/boards/p1/runs/w-iso-done',
+        artifacts: [{ relativePath: 'notes.md', sizeBytes: 120, modifiedAt: '2026-12-03T00:30:00Z' }],
+      },
+    })
     const appliedWorker = makeAgent({
       id: 'w-applied',
       parentId: 'p1',
@@ -77,6 +92,7 @@ describe('globalAttentionSummary', () => {
       p1: parent,
       'w-ask': waitingWorker,
       'w-done': readyWorker,
+      'w-iso-done': readyIsoWorker,
       'w-applied': appliedWorker,
       'top-done': finishedTop,
       arch: archived,
@@ -86,7 +102,7 @@ describe('globalAttentionSummary', () => {
     expect(summary.decisions[0].agent.id).toBe('w-ask')
     expect(summary.decisions[0].parent?.id).toBe('p1')
     expect(summary.problems.map((a) => a.id)).toEqual(['p1'])
-    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-done'])
+    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-iso-done', 'w-done'])
     expect(summary.doneConversations.map((a) => a.id)).toEqual(['top-done'])
   })
 })

@@ -2488,3 +2488,568 @@ done
         "aborted slow-startup session must never reach turn/start"
     );
 }
+
+#[tokio::test]
+async fn shared_board_lazy_lifecycle_publish_read_inbox_index_and_root_delete_gc() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace_dir = dir.path().join("notes-workspace");
+    fs::create_dir_all(&workspace_dir).unwrap();
+    fs::write(workspace_dir.join("brief.md"), "Architecture notes\nLine 2\n").unwrap();
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    // Mock Codex that publishes a verdict via `aries board publish` and checks `aries board list`.
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{log}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            printf 'THREAD:%s\n' "$line" >> "$LOG"
+            say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-board-1\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            printf 'TURN:%s\n' "$line" >> "$LOG"
+            aries board publish --title "Security Verdict" --kind verdict --summary "No high-severity findings" "Full detailed security review body across modules." >/dev/null
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"Published verdict to board."}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            log = codex_log.display(),
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let home = svc.0.path().to_path_buf();
+    let mut sock = svc.connect().await;
+
+    // 1. Ordinary single-agent conversation must NOT create any board on disk.
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": workspace_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Single-agent check"
+            }
+        }),
+    )
+    .await;
+    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    assert!(
+        !home.join("boards").join(&root_id).exists(),
+        "ordinary single-agent chat must not lazily create board dir"
+    );
+    let empty_list = ask(
+        &mut sock,
+        json!({"type": "agent.board.list.request", "agentId": root_id}),
+    )
+    .await;
+    assert!(empty_list["payload"]["board"].is_null());
+    assert_eq!(empty_list["payload"]["items"], json!([]));
+
+    // 2. Publish file from workspace via `sourcePath` AND verify traversal rejection.
+    let bad_src = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": root_id,
+            "title": "Escape",
+            "sourcePath": "/etc/hosts"
+        }),
+    )
+    .await;
+    assert_eq!(bad_src["type"], "rpc_error");
+
+    let pub_file = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": root_id,
+            "title": "Workspace Brief",
+            "kind": "file",
+            "sourcePath": "brief.md"
+        }),
+    )
+    .await;
+    assert_eq!(pub_file["type"], "agent.board.publish.response");
+    let item1_id = pub_file["payload"]["item"]["id"].as_str().unwrap().to_owned();
+    let abs_path = pub_file["payload"]["absolutePath"].as_str().unwrap().to_owned();
+    assert!(Path::new(&abs_path).is_file());
+    assert!(abs_path.contains(&format!("boards/{root_id}/shared/")));
+
+    // Read full & bounded-truncated content.
+    let read_full = ask(
+        &mut sock,
+        json!({"type": "agent.board.read.request", "agentId": root_id, "itemId": item1_id}),
+    )
+    .await;
+    assert_eq!(read_full["payload"]["content"], "Architecture notes\nLine 2\n");
+    assert_eq!(read_full["payload"]["truncated"], false);
+
+    // Publish large note and test bounded truncation with maxBytes=1024.
+    let big_body = "x".repeat(3000);
+    let pub_big = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": root_id,
+            "title": "Long Report",
+            "kind": "note",
+            "content": big_body,
+        }),
+    )
+    .await;
+    let big_id = pub_big["payload"]["item"]["id"].as_str().unwrap().to_owned();
+    let read_trunc = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.read.request",
+            "agentId": root_id,
+            "itemId": big_id,
+            "maxBytes": 1024
+        }),
+    )
+    .await;
+    assert_eq!(read_trunc["payload"]["truncated"], true);
+    assert_eq!(
+        read_trunc["payload"]["content"].as_str().unwrap().len(),
+        1024
+    );
+
+    // 3. Cross-provider worker publishes to board via CLI, and parent's coalesced inbox
+    //    envelope receives the `### Shared Board` index + absolute paths.
+    let spawned = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "isolated",
+            "notifyParent": true,
+            "label": "sec-review",
+            "prompt": "Publish verdict"
+        }),
+    )
+    .await;
+    assert_eq!(spawned["type"], "agent.worker.spawn.response");
+    // Board shared dir must be attached read-only in worker's additionalDirectories.
+    let extra_dirs = spawned["payload"]["agent"]["additionalDirectories"]
+        .as_array()
+        .unwrap();
+    assert!(
+        extra_dirs
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|d| d.ends_with(&format!("boards/{root_id}/shared"))),
+        "board shared dir should be mounted: {extra_dirs:?}"
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("Shared Board") && log.contains("Security Verdict") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for board index in parent inbox; log: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // 4. Archive & permanently delete root -> board metadata and `<home>/boards/<rootId>` are GC'd.
+    let archived = ask(
+        &mut sock,
+        json!({"type": "archive_agent_request", "agentId": root_id}),
+    )
+    .await;
+    assert_eq!(archived["type"], "archive_agent_response");
+    let deleted = ask(
+        &mut sock,
+        json!({"type": "delete_agents_request", "agentIds": [root_id]}),
+    )
+    .await;
+    assert_eq!(deleted["type"], "delete_agents_response");
+    assert!(
+        !home.join("boards").join(&root_id).exists(),
+        "board directory must be cleaned up on root permanent delete"
+    );
+    let after_list = ask(
+        &mut sock,
+        json!({"type": "agent.board.list.request", "boardId": root_id}),
+    )
+    .await;
+    assert!(after_list["payload"]["board"].is_null());
+}
+
+#[tokio::test]
+async fn non_git_parallel_isolated_dir_workers_produce_artifacts_preview_and_safe_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let non_git_dir = dir.path().join("research-folder");
+    fs::create_dir_all(&non_git_dir).unwrap();
+    fs::write(non_git_dir.join("existing.md"), "original workspace content\n").unwrap();
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    // Mock Codex worker that writes files into its own cwd (`runDir`), sleeps briefly so
+    // both non-git isolated-dir workers genuinely overlap concurrently, then finishes.
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{log}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*)
+            printf 'THREAD:%s\n' "$line" >> "$LOG"
+            say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-iso\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            printf 'TURN:%s\n' "$line" >> "$LOG"
+            sleep 1
+            if printf '%s' "$line" | grep -q "TRACK_A"; then
+                printf '# Track A Report\nSummary of A\n' > report-a.md
+                printf 'different content\n' > existing.md
+            else
+                mkdir -p sub
+                printf '# Track B Report\nSummary of B\n' > sub/report-b.md
+            fi
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"Wrote output files."}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            log = codex_log.display(),
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": non_git_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Non-git parallel research"
+            }
+        }),
+    )
+    .await;
+    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    // Spawn TWO concurrent workers in the non-git folder (default isolation -> `isolated-dir`).
+    let w1 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "wakeGroupId": "ng-g1",
+            "notifyParent": true,
+            "label": "track-a",
+            "prompt": "TRACK_A"
+        }),
+    )
+    .await;
+    assert_eq!(w1["type"], "agent.worker.spawn.response", "{w1}");
+    assert_eq!(w1["payload"]["isolation"], "isolated-dir");
+    let w1_id = w1["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    let w2 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "wakeGroupId": "ng-g1",
+            "notifyParent": true,
+            "label": "track-b",
+            "prompt": "TRACK_B"
+        }),
+    )
+    .await;
+    // Must succeed concurrently with ZERO "Another shared-rw worker is already running" error!
+    assert_eq!(w2["type"], "agent.worker.spawn.response", "{w2}");
+    assert_eq!(w2["payload"]["isolation"], "isolated-dir");
+    let w2_id = w2["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    let run1 = w1["payload"]["agent"]["lineage"]["runDir"].as_str().unwrap();
+    let run2 = w2["payload"]["agent"]["lineage"]["runDir"].as_str().unwrap();
+    assert_ne!(run1, run2);
+    assert_eq!(w1["payload"]["agent"]["cwd"], run1);
+    assert_eq!(w2["payload"]["agent"]["cwd"], run2);
+
+    // Wait for coalesced parent delivery containing both workers' produced artifacts.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("report-a.md") && log.contains("sub/report-b.md") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for isolated-dir artifacts in parent inbox; log: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Verify `agent.worker.artifacts.request` lists and previews files safely, rejecting traversal.
+    let bad_art = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.artifacts.request",
+            "workerId": w1_id,
+            "path": "../escape.txt"
+        }),
+    )
+    .await;
+    assert_eq!(bad_art["type"], "rpc_error");
+
+    let art1 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.artifacts.request",
+            "workerId": w1_id,
+            "path": "report-a.md"
+        }),
+    )
+    .await;
+    assert_eq!(art1["type"], "agent.worker.artifacts.response");
+    assert_eq!(art1["payload"]["file"]["content"], "# Track A Report\nSummary of A\n");
+    assert_eq!(art1["payload"]["file"]["truncated"], false);
+
+    // Copying ALL files of w1 WITHOUT overwrite must fail cleanly on `existing.md` conflict
+    // and leave `report-a.md` uncopied (atomic pre-flight!).
+    let conflict = ask(
+        &mut sock,
+        json!({"type": "agent.worker.apply.request", "workerId": w1_id}),
+    )
+    .await;
+    assert_eq!(conflict["type"], "rpc_error");
+    assert!(!non_git_dir.join("report-a.md").exists());
+    assert_eq!(
+        fs::read_to_string(non_git_dir.join("existing.md")).unwrap(),
+        "original workspace content\n"
+    );
+
+    // Selective copy of `report-a.md` succeeds cleanly without touching `existing.md`.
+    let sel = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.apply.request",
+            "workerId": w1_id,
+            "paths": ["report-a.md"]
+        }),
+    )
+    .await;
+    assert_eq!(sel["type"], "agent.worker.apply.response");
+    assert_eq!(sel["payload"]["copiedFiles"], json!(["report-a.md"]));
+    assert_eq!(
+        fs::read_to_string(non_git_dir.join("report-a.md")).unwrap(),
+        "# Track A Report\nSummary of A\n"
+    );
+    assert_eq!(
+        fs::read_to_string(non_git_dir.join("existing.md")).unwrap(),
+        "original workspace content\n"
+    );
+
+    // Copy w2 nested file (`sub/report-b.md`) creates parent dir cleanly.
+    let copy_b = ask(
+        &mut sock,
+        json!({"type": "agent.worker.apply.request", "workerId": w2_id}),
+    )
+    .await;
+    assert_eq!(copy_b["type"], "agent.worker.apply.response");
+    assert_eq!(
+        fs::read_to_string(non_git_dir.join("sub/report-b.md")).unwrap(),
+        "# Track B Report\nSummary of B\n"
+    );
+}
+
+#[tokio::test]
+async fn git_worktree_dirty_snapshot_diff_rpc_handles_and_delete_gc() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+    // Add an uncommitted dirty modification before spawning worker.
+    fs::write(repo_dir.join("hello.txt"), "initial\ndirty-parent-line\n").unwrap();
+
+    let claude_log = dir.path().join("claude.log");
+    install_mock_claude(dir.path(), &claude_log);
+    // Mock Codex that edits `hello.txt` and creates `feature.txt` in its worktree.
+    install(
+        dir.path(),
+        "codex",
+        r#"#!/bin/sh
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() { printf '%s\n' "$1"; }
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"codex-wt-m2\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            printf 'worker-line\n' >> hello.txt
+            printf 'feature-content\n' > feature.txt
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t1\"}}}"
+            say '{"method":"turn/started","params":{"turn":{"id":"t1"}}}'
+            say '{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m1","text":"Updated hello.txt and added feature.txt"}}}'
+            say '{"method":"turn/completed","params":{"turn":{"id":"t1","status":"completed"}}}' ;;
+    esac
+done
+"#,
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Test dirty snapshot and diff"
+            }
+        }),
+    )
+    .await;
+    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    let spawned = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": root_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "isolated",
+            "notifyParent": false,
+            "label": "wt-m2",
+            "prompt": "Add feature"
+        }),
+    )
+    .await;
+    assert_eq!(spawned["type"], "agent.worker.spawn.response");
+    let worker_id = spawned["payload"]["workerId"].as_str().unwrap().to_owned();
+    let wt_dir = spawned["payload"]["agent"]["lineage"]["worktreeDir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let wt_branch = spawned["payload"]["agent"]["lineage"]["worktreeBranch"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(spawned["payload"]["agent"]["lineage"]["fromDirty"], true);
+    wait_turn_done(&mut sock, &worker_id).await;
+
+    // `git::handles` must allow inspecting active `lineage.worktreeDir` directly.
+    let wt_status = ask(
+        &mut sock,
+        json!({"type": "checkout_status_request", "cwd": wt_dir}),
+    )
+    .await;
+    assert_eq!(wt_status["type"], "checkout_status_response");
+    assert_eq!(wt_status["payload"]["isGit"], true);
+
+    // `agent.worker.diff.request` returns visual `DiffFile[]` against the dirty snapshot baseline.
+    let diff = ask(
+        &mut sock,
+        json!({"type": "agent.worker.diff.request", "workerId": worker_id}),
+    )
+    .await;
+    assert_eq!(diff["type"], "agent.worker.diff.response");
+    assert_eq!(diff["payload"]["fromDirty"], true);
+    let paths: Vec<&str> = diff["payload"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["path"].as_str())
+        .collect();
+    assert!(paths.contains(&"hello.txt"), "{paths:?}");
+    assert!(paths.contains(&"feature.txt"), "{paths:?}");
+
+    // Selective apply ONLY `feature.txt`.
+    let applied = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.apply.request",
+            "workerId": worker_id,
+            "paths": ["feature.txt"]
+        }),
+    )
+    .await;
+    assert_eq!(applied["type"], "agent.worker.apply.response");
+    assert_eq!(
+        fs::read_to_string(repo_dir.join("feature.txt")).unwrap(),
+        "feature-content\n"
+    );
+    assert_eq!(
+        fs::read_to_string(repo_dir.join("hello.txt")).unwrap(),
+        "initial\ndirty-parent-line\n"
+    );
+
+    // Archive and permanently delete root -> worktree folder AND `aries/worker-*` branch GC'd!
+    let _ = ask(
+        &mut sock,
+        json!({"type": "archive_agent_request", "agentId": root_id}),
+    )
+    .await;
+    let deleted = ask(
+        &mut sock,
+        json!({"type": "delete_agents_request", "agentIds": [root_id]}),
+    )
+    .await;
+    assert_eq!(deleted["type"], "delete_agents_response");
+    assert!(
+        !Path::new(&wt_dir).exists(),
+        "worktree dir must be removed on permanent delete: {wt_dir}"
+    );
+    let branch_out = Command::new("git")
+        .current_dir(&repo_dir)
+        .args(["branch", "--list", &wt_branch])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&branch_out.stdout).trim(),
+        "",
+        "temporary worker branch must be deleted on permanent delete"
+    );
+}

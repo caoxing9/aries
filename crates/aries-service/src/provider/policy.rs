@@ -5,17 +5,19 @@
 //! plus the host safety net:
 //! - [`AccessPolicy::ReadOnly`]: hard zero-popup read-only contract for `/btw`
 //!   side chats, cross-model reviews, and read-only delegations.
-//! - [`AccessPolicy::IsolatedWorktree`]: autonomous development inside an
-//!   isolated git worktree (allow reads, edits strictly inside the worktree,
-//!   and safe local dev/test/git commands; still prompt on destructive,
-//!   remote-push, or worktree-escaping operations).
+//! - [`AccessPolicy::IsolatedDir`]: autonomous work inside an isolated run
+//!   directory (`run_dir`, either a git worktree or a non-git per-worker run
+//!   directory under `<home>/boards/<boardId>/runs/<workerId>`): allows reads in
+//!   `run_dir`, `workspace_dir`, and `board_shared_dir`, edits strictly inside
+//!   `run_dir`, and safe local dev/script/git commands; still prompts on
+//!   destructive, remote-push, or `run_dir`-escaping writes/operations.
 //! - [`AccessPolicy::SharedWorkspace`]: supervised worker sharing the parent's
 //!   real working directory (allow reads, verified read-only inspection shell,
 //!   and workspace edits when mode rank >= 2; mutating shell still follows mode).
 //! - [`AccessPolicy::Standard`]: ordinary interactive conversation governed by
 //!   `Start.mode`, plus auto-approval of Aries's own orchestration CLI
-//!   (`aries delegate` / `aries worker`), `aries_orch` MCP tool, and reading
-//!   Aries's orchestration skill file for eligible agents.
+//!   (`aries delegate` / `aries worker` / `aries board`), `aries_orch` MCP tool,
+//!   and reading Aries's orchestration skill file for eligible agents.
 
 use super::{Start, mode_rank};
 use serde_json::{Value, json};
@@ -41,15 +43,23 @@ pub enum AccessPolicy {
     ///   structured reads & strictly verified read-only inspection shell, deterministic
     ///   deny for writes/edits/plan-exit/mutating commands/other tools.
     ReadOnly,
-    /// Supervised worker running inside an isolated git worktree (`worktree_dir`).
+    /// Supervised worker running inside an isolated writable directory (`run_dir`),
+    /// either a git worktree (`git_dir` present) or a non-git per-worker run
+    /// directory (`<home>/boards/<boardId>/runs/<workerId>`, `git_dir = None`).
+    /// - `run_dir`: the sole autonomous writable directory.
+    /// - `workspace_dir`: the parent conversation's main workspace (read-only).
+    /// - `board_shared_dir`: optional shared collaboration board directory
+    ///   (`<home>/boards/<boardId>/shared`, read-only).
     /// - `git_dir`: optional worktree-specific `.git/worktrees/<id>` metadata dir
     ///   so Codex's OS sandbox allows local git metadata writes without touching
     ///   the main repository's working tree.
-    /// - `autonomous`: true when the worker's mode rank allows autonomous worktree
-    ///   work (`rank >= 2`). When false (user explicitly chose Always Ask / Plan),
-    ///   only structured reads are auto-approved.
-    IsolatedWorktree {
-        worktree_dir: String,
+    /// - `autonomous`: true when the worker's mode rank allows autonomous work
+    ///   inside `run_dir` (`rank >= 2`). When false (user explicitly chose
+    ///   Always Ask / Plan), only structured reads are auto-approved.
+    IsolatedDir {
+        run_dir: String,
+        workspace_dir: String,
+        board_shared_dir: Option<String>,
         git_dir: Option<String>,
         autonomous: bool,
     },
@@ -302,11 +312,21 @@ pub fn evaluate(start: &Start, req: &ToolRequest<'_>, is_acp: bool) -> Decision 
     // 2. Enforce session-wide `AccessPolicy`.
     match &start.access_policy {
         AccessPolicy::ReadOnly => evaluate_readonly(req),
-        AccessPolicy::IsolatedWorktree {
-            worktree_dir,
+        AccessPolicy::IsolatedDir {
+            run_dir,
+            workspace_dir,
+            board_shared_dir,
+            git_dir,
             autonomous,
-            ..
-        } => evaluate_worktree(start, req, worktree_dir, *autonomous),
+        } => evaluate_isolated_dir(
+            start,
+            req,
+            run_dir,
+            workspace_dir,
+            board_shared_dir.as_deref(),
+            git_dir.is_some(),
+            *autonomous,
+        ),
         AccessPolicy::SharedWorkspace { workspace_dir } => {
             evaluate_shared_workspace(start, req, workspace_dir)
         }
@@ -364,10 +384,13 @@ fn evaluate_readonly(req: &ToolRequest<'_>) -> Decision {
     }
 }
 
-fn evaluate_worktree(
+fn evaluate_isolated_dir(
     start: &Start,
     req: &ToolRequest<'_>,
-    worktree_dir: &str,
+    run_dir: &str,
+    workspace_dir: &str,
+    board_shared_dir: Option<&str>,
+    is_git_worktree: bool,
     autonomous: bool,
 ) -> Decision {
     if is_read_tool(req) {
@@ -381,17 +404,24 @@ fn evaluate_worktree(
         return Decision::Ask;
     }
     if is_write_tool(req) {
-        if writes_within_roots(req, worktree_dir, &start.additional_directories) {
+        // Strictly allow writes ONLY inside `run_dir`; `workspace_dir`,
+        // `board_shared_dir`, and any extra read-only directories are never auto-writable.
+        if writes_within_roots(req, run_dir, &[]) {
             return Decision::Allow;
         }
         return Decision::Ask;
     }
     if is_shell_tool(req) {
-        if req
-            .command
-            .as_deref()
-            .is_some_and(|cmd| is_safe_worktree_shell(cmd, req.command_cwd, worktree_dir))
-        {
+        if req.command.as_deref().is_some_and(|cmd| {
+            is_safe_isolated_shell(
+                cmd,
+                req.command_cwd,
+                run_dir,
+                workspace_dir,
+                board_shared_dir,
+                is_git_worktree,
+            )
+        }) {
             return Decision::Allow;
         }
         return Decision::Ask;
@@ -1226,9 +1256,10 @@ fn is_aries_orch_argv(argv: &[String]) -> bool {
         ["delegate", ..]
             | [
                 "worker",
-                "status" | "list" | "read" | "send" | "cancel",
+                "status" | "list" | "read" | "send" | "cancel" | "diff" | "artifacts",
                 ..
             ]
+            | ["board", "list" | "read" | "publish", ..]
     )
 }
 
@@ -1304,7 +1335,8 @@ fn is_safe_readonly_segment(argv: &[String]) -> bool {
         "aries" | "aries-service" => matches!(
             rest,
             ["--version"]
-                | ["worker", "status" | "list" | "read", ..]
+                | ["worker", "status" | "list" | "read" | "diff" | "artifacts", ..]
+                | ["board", "list" | "read", ..]
                 | ["delegate", "--help" | "-h"]
         ),
         _ => false,
@@ -1467,25 +1499,55 @@ fn parse_git_subcommand<'a>(
 }
 
 /// Verifies a shell command is safe to auto-approve inside an isolated
-/// git worktree worker (`worktree_dir`):
-/// - Rejects any command whose explicit `cmd_cwd` escapes `worktree_dir`
+/// worker directory (`run_dir`, either a git worktree or a non-git run dir):
+/// - Rejects any command whose explicit `cmd_cwd` escapes `run_dir` (except
+///   strictly read-only inspection in `workspace_dir` / `board_shared_dir` for
+///   non-git isolated-dir workers)
 /// - Rejects privilege escalation, remote/publish commands, network downloaders,
 ///   command substitutions, or file mutations/redirections targeting paths
-///   outside `worktree_dir` (and `/tmp`)
-/// - Allows standard read/inspection, local git worktree ops, build/test/lint/
-///   format toolchains, and local file ops strictly within `worktree_dir`.
-pub fn is_safe_worktree_shell(cmd: &str, cmd_cwd: Option<&str>, worktree_dir: &str) -> bool {
-    let wt = Path::new(worktree_dir);
+///   outside `run_dir` (and `/tmp`)
+/// - Allows standard read/inspection across `run_dir`, `workspace_dir`, and
+///   `board_shared_dir`, local git ops inside `run_dir`, build/test/lint/script
+///   toolchains, and local file ops strictly writing within `run_dir`.
+pub fn is_safe_isolated_shell(
+    cmd: &str,
+    cmd_cwd: Option<&str>,
+    run_dir: &str,
+    workspace_dir: &str,
+    board_shared_dir: Option<&str>,
+    is_git_worktree: bool,
+) -> bool {
+    let run_p = Path::new(run_dir);
+    let tmp = Path::new("/tmp");
+    let mut read_roots: Vec<&Path> = vec![run_p, tmp];
+    let mut ro_roots: Vec<&Path> = Vec::new();
+    let ws = workspace_dir.trim();
+    if !ws.is_empty() && ws != run_dir {
+        let p = Path::new(ws);
+        read_roots.push(p);
+        ro_roots.push(p);
+    }
+    if let Some(board) = board_shared_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = Path::new(board);
+        read_roots.push(p);
+        if board != run_dir {
+            ro_roots.push(p);
+        }
+    }
     if let Some(cwd) = cmd_cwd.map(str::trim).filter(|s| !s.is_empty())
-        && !path_within_any(cwd, &[wt], true)
+        && !path_within_any(cwd, &[run_p], true)
     {
+        if !is_git_worktree
+            && path_within_any(cwd, &read_roots, false)
+            && is_safe_readonly_shell(cmd)
+        {
+            return true;
+        }
         return false;
     }
     let Some(stmts) = parse_shell_statements(cmd) else {
         return false;
     };
-    let tmp = Path::new("/tmp");
-    let wt_roots = [wt, tmp];
     for stmt in &stmts {
         for seg in &stmt.pipeline {
             if seg.has_unsafe_expansion || !is_safe_env_assignments(&seg.env_vars) {
@@ -1498,16 +1560,37 @@ pub fn is_safe_worktree_shell(cmd: &str, cmd_cwd: Option<&str>, worktree_dir: &s
                 if op == "<" {
                     continue;
                 }
-                if !path_within_any(target, &wt_roots, true) {
+                if !is_allowed_write_path(target, run_p, &ro_roots, true) {
                     return false;
                 }
             }
-            if !is_safe_worktree_segment(&seg.argv, &seg.env_vars, wt) {
+            if !is_safe_isolated_segment(&seg.argv, &seg.env_vars, run_p, &read_roots, &ro_roots) {
                 return false;
             }
         }
     }
     true
+}
+
+/// Returns true iff `target` is safe to mutate in an isolated directory:
+/// - Always allowed inside `run_p` (even when `run_p` lives under `/tmp` or
+///   `workspace_dir`)
+/// - Explicitly denied inside any read-only root (`workspace_dir` /
+///   `board_shared_dir`), even when those roots live under `/tmp`
+/// - Allowed for scratch files elsewhere in `/tmp`.
+fn is_allowed_write_path(
+    target: &str,
+    run_p: &Path,
+    ro_roots: &[&Path],
+    allow_relative: bool,
+) -> bool {
+    if path_within_any(target, &[run_p], allow_relative) {
+        return true;
+    }
+    if !ro_roots.is_empty() && path_within_any(target, ro_roots, false) {
+        return false;
+    }
+    path_within_any(target, &[Path::new("/tmp")], false)
 }
 
 fn is_safe_env_assignments(vars: &[String]) -> bool {
@@ -1536,7 +1619,13 @@ fn is_safe_env_assignments(vars: &[String]) -> bool {
     })
 }
 
-fn is_safe_worktree_segment(argv: &[String], env_vars: &[String], wt: &Path) -> bool {
+fn is_safe_isolated_segment(
+    argv: &[String],
+    env_vars: &[String],
+    wt: &Path,
+    read_roots: &[&Path],
+    ro_roots: &[&Path],
+) -> bool {
     if !is_safe_env_assignments(env_vars) {
         return false;
     }
@@ -1546,7 +1635,7 @@ fn is_safe_worktree_segment(argv: &[String], env_vars: &[String], wt: &Path) -> 
     };
     let bin = binary_basename(first);
     // Validate `cd` and `git` BEFORE falling back to `is_safe_readonly_segment` so
-    // chained commands cannot `cd` or `git -C` outside the worktree.
+    // chained commands cannot `cd` or `git -C` outside the isolated run directory.
     if bin == "cd" {
         return rest.len() == 1 && path_within_any(rest[0], &[wt], true);
     }
@@ -1574,7 +1663,7 @@ fn is_safe_worktree_segment(argv: &[String], env_vars: &[String], wt: &Path) -> 
                 return true;
             }
             let inner: Vec<String> = rest[idx..].iter().map(|s| (*s).to_owned()).collect();
-            is_safe_worktree_segment(&inner, &[], wt)
+            is_safe_isolated_segment(&inner, &[], wt, read_roots, ro_roots)
         }
         "timeout" => {
             let mut idx = 0;
@@ -1587,19 +1676,40 @@ fn is_safe_worktree_segment(argv: &[String], env_vars: &[String], wt: &Path) -> 
                 return false;
             }
             let inner: Vec<String> = rest[idx..].iter().map(|s| (*s).to_owned()).collect();
-            is_safe_worktree_segment(&inner, &[], wt)
+            is_safe_isolated_segment(&inner, &[], wt, read_roots, ro_roots)
         }
         "echo" | "printf" | "test" | "[" | "awk" | "jq" | "sed" => {
-            // Allow `sed` (including `-i`) only when no argument escapes the worktree.
+            // Allow `sed` (including `-i`) only when no argument escapes `run_dir`.
             if bin == "sed"
                 && rest.iter().any(|a| *a == "-i" || a.starts_with("-i") || *a == "--in-place")
             {
-                return paths_stay_in_worktree(rest, wt);
+                return paths_stay_in_worktree(rest, wt, ro_roots);
             }
             true
         }
-        // Local file operations strictly inside worktree or /tmp (never deleting wt or /tmp root).
-        "mkdir" | "touch" | "cp" | "mv" | "rm" | "tee" => {
+        // `cp` may read from read-only roots (`workspace_dir`, `board_shared_dir`)
+        // as long as the destination stays strictly inside `run_dir` (or scratch `/tmp`
+        // outside read-only roots).
+        "cp" => {
+            let path_args: Vec<&str> = rest
+                .iter()
+                .copied()
+                .filter(|a| !a.starts_with('-'))
+                .collect();
+            if path_args.len() < 2 {
+                return false;
+            }
+            let (sources, dest) = path_args.split_at(path_args.len() - 1);
+            let dst = dest[0];
+            !matches!(dst, "/" | "~")
+                && is_allowed_write_path(dst, wt, ro_roots, true)
+                && sources
+                    .iter()
+                    .all(|s| !matches!(*s, "/" | "~") && path_within_any(s, read_roots, true))
+        }
+        // Local file mutations strictly inside `run_dir` or scratch `/tmp` (never deleting root
+        // or writing into read-only workspace/board dirs).
+        "mkdir" | "touch" | "mv" | "rm" | "tee" => {
             let path_args: Vec<&str> = rest
                 .iter()
                 .copied()
@@ -1611,7 +1721,7 @@ fn is_safe_worktree_segment(argv: &[String], env_vars: &[String], wt: &Path) -> 
                     let pp = Path::new(*p);
                     !matches!(*p, "/" | "~" | ".")
                         && (bin != "rm" || (pp != wt && pp != tmp))
-                        && path_within_any(p, &[wt, tmp], true)
+                        && is_allowed_write_path(p, wt, ro_roots, true)
                 })
         }
         // Build, test, typecheck, lint & format toolchains (no publish/login/global/remote mutations).
@@ -1621,7 +1731,7 @@ fn is_safe_worktree_segment(argv: &[String], env_vars: &[String], wt: &Path) -> 
                     *a,
                     "publish" | "login" | "logout" | "owner" | "yank" | "install" | "uninstall"
                 )
-            }) && paths_stay_in_worktree(rest, wt)
+            }) && paths_stay_in_worktree(rest, wt, ro_roots)
         }
         "npm" | "pnpm" | "yarn" | "bun" => {
             !rest.iter().any(|a| {
@@ -1640,23 +1750,23 @@ fn is_safe_worktree_segment(argv: &[String], env_vars: &[String], wt: &Path) -> 
                         | "-g"
                         | "--global"
                 )
-            }) && paths_stay_in_worktree(rest, wt)
+            }) && paths_stay_in_worktree(rest, wt, ro_roots)
         }
         "npx" | "bunx" | "node" | "tsx" | "ts-node" | "vitest" | "jest" | "mocha" | "tsc"
         | "eslint" | "oxlint" | "oxfmt" | "prettier" | "biome" | "vite" | "esbuild" | "webpack"
         | "turbo" | "rustc" | "rustfmt" | "clippy-driver" | "pytest" | "python" | "python3"
         | "ruff" | "mypy" | "flake8" | "black" | "isort" | "make" | "cmake" | "ninja"
         | "gradle" | "gradlew" | "mvn" | "swift" | "xcodebuild" | "gofmt" | "golangci-lint"
-        | "playwright" => paths_stay_in_worktree(rest, wt),
+        | "playwright" => paths_stay_in_worktree(rest, wt, ro_roots),
         "uv" | "poetry" => {
             !rest.iter().any(|a| matches!(*a, "publish" | "self"))
-                && paths_stay_in_worktree(rest, wt)
+                && paths_stay_in_worktree(rest, wt, ro_roots)
         }
         "go" => {
             matches!(
                 rest.first().copied(),
                 Some("test" | "build" | "vet" | "fmt" | "run" | "list" | "doc" | "mod" | "env" | "version" | "generate")
-            ) && paths_stay_in_worktree(rest, wt)
+            ) && paths_stay_in_worktree(rest, wt, ro_roots)
         }
         // Explicitly reject anything else (sudo, curl, wget, ssh, gh, docker, unknown binaries).
         _ => false,
@@ -1709,8 +1819,8 @@ fn is_safe_worktree_git(args: &[&str], wt: &Path) -> bool {
 }
 
 /// Ensures no path-looking argument in `args` uses `..` traversal or targets a
-/// sensitive host location outside `wt` / `/tmp`.
-fn paths_stay_in_worktree(args: &[&str], wt: &Path) -> bool {
+/// sensitive host location (or read-only workspace/board root) outside `wt` / scratch `/tmp`.
+fn paths_stay_in_worktree(args: &[&str], wt: &Path, ro_roots: &[&Path]) -> bool {
     for &arg in args {
         if arg.starts_with('-') {
             continue;
@@ -1721,9 +1831,8 @@ fn paths_stay_in_worktree(args: &[&str], wt: &Path) -> bool {
         if arg.contains("../") || arg == ".." || arg.ends_with("/..") {
             return false;
         }
-        if arg.starts_with('/') && !path_within_any(arg, &[wt, Path::new("/tmp")], false) {
-            // Allow invoking binaries or flags? Standard paths outside wt/tmp are rejected
-            // except harmless `/dev/null`.
+        if arg.starts_with('/') && !is_allowed_write_path(arg, wt, ro_roots, false) {
+            // Allow harmless `/dev/null`.
             if arg != "/dev/null" {
                 return false;
             }
@@ -1946,9 +2055,11 @@ mod tests {
         let start = make_start(
             "claude",
             "acceptEdits",
-            AccessPolicy::IsolatedWorktree {
-                worktree_dir: wt.into(),
-                git_dir: None,
+            AccessPolicy::IsolatedDir {
+                run_dir: wt.into(),
+                workspace_dir: "/repo".into(),
+                board_shared_dir: Some("/boards/root/shared".into()),
+                git_dir: Some("/repo/.git/worktrees/1".into()),
                 autonomous: true,
             },
         );
@@ -2040,9 +2151,11 @@ mod tests {
         let manual = make_start(
             "claude",
             "default",
-            AccessPolicy::IsolatedWorktree {
-                worktree_dir: wt.into(),
-                git_dir: None,
+            AccessPolicy::IsolatedDir {
+                run_dir: wt.into(),
+                workspace_dir: "/repo".into(),
+                board_shared_dir: None,
+                git_dir: Some("/repo/.git/worktrees/1".into()),
                 autonomous: false,
             },
         );
@@ -2217,5 +2330,108 @@ mod tests {
             ),
             Decision::Ask
         );
+    }
+
+    #[test]
+    fn isolated_dir_policy_allows_run_dir_writes_and_readonly_workspace_board_reads() {
+        let run_dir = "/tmp/aries-boards/root/runs/w1";
+        let ws_dir = "/tmp/aries-notes";
+        let board_dir = "/tmp/aries-boards/root/shared";
+        let mut start = make_start(
+            "claude",
+            "acceptEdits",
+            AccessPolicy::IsolatedDir {
+                run_dir: run_dir.into(),
+                workspace_dir: ws_dir.into(),
+                board_shared_dir: Some(board_dir.into()),
+                git_dir: None,
+                autonomous: true,
+            },
+        );
+        start.additional_directories = vec![ws_dir.into(), board_dir.into()];
+        start.orchestration.can_orchestrate = true;
+
+        // Reads in workspace_dir and board_shared_dir auto-allow.
+        for path in ["/tmp/aries-notes/spec.md", "/tmp/aries-boards/root/shared/a.md"] {
+            assert_eq!(
+                evaluate_asked(
+                    &start,
+                    &json!({"kind":"tool","name":"Read","detail":{"type":"read","filePath":path}}),
+                    false
+                ),
+                Decision::Allow
+            );
+        }
+        // Writes strictly inside run_dir auto-allow.
+        assert_eq!(
+            evaluate_asked(
+                &start,
+                &json!({"kind":"tool","name":"Write","detail":{"type":"write","filePath":"/tmp/aries-boards/root/runs/w1/report.md"}}),
+                false
+            ),
+            Decision::Allow
+        );
+        // Writes inside workspace_dir or board_shared_dir MUST NOT auto-allow (must ask).
+        for ro_target in ["/tmp/aries-notes/spec.md", "/tmp/aries-boards/root/shared/a.md"] {
+            assert_eq!(
+                evaluate_asked(
+                    &start,
+                    &json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":ro_target}}),
+                    false
+                ),
+                Decision::Ask,
+                "write to read-only root must not auto-allow: {ro_target}"
+            );
+        }
+        // Safe shell reading from workspace/board and copying into run_dir auto-allows;
+        // copying or redirecting back into workspace_dir MUST ask.
+        assert_eq!(
+            evaluate_asked(
+                &start,
+                &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"cp /tmp/aries-notes/spec.md /tmp/aries-boards/root/runs/w1/copy.md","cwd":run_dir}}),
+                false
+            ),
+            Decision::Allow
+        );
+        assert_eq!(
+            evaluate_asked(
+                &start,
+                &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"cp /tmp/aries-boards/root/runs/w1/copy.md /tmp/aries-notes/overwrite.md","cwd":run_dir}}),
+                false
+            ),
+            Decision::Ask
+        );
+        assert_eq!(
+            evaluate_asked(
+                &start,
+                &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"echo hi > /tmp/aries-notes/pwn.md","cwd":run_dir}}),
+                false
+            ),
+            Decision::Ask
+        );
+        assert_eq!(
+            evaluate_asked(
+                &start,
+                &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"rm /tmp/aries-boards/root/shared/a.md","cwd":run_dir}}),
+                false
+            ),
+            Decision::Ask
+        );
+        assert_eq!(
+            evaluate_asked(
+                &start,
+                &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"ls /tmp/aries-boards/root/shared","cwd":ws_dir}}),
+                false
+            ),
+            Decision::Allow
+        );
+        // Board & diff/artifacts CLI commands auto-allow for orchestrating agents.
+        assert!(is_safe_aries_orch_cli("aries board list --json"));
+        assert!(is_safe_aries_orch_cli("aries board read item-1"));
+        assert!(is_safe_aries_orch_cli(
+            "aries board publish --title 'Findings' --kind verdict 'All checks passed'"
+        ));
+        assert!(is_safe_aries_orch_cli("aries worker diff w1 --json"));
+        assert!(is_safe_aries_orch_cli("aries worker artifacts w1 --path report.md"));
     }
 }

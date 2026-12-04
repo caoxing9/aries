@@ -373,6 +373,67 @@ export interface WorkerDiffStat {
   files: string[]
 }
 
+export interface WorkerArtifact {
+  relativePath: string
+  sizeBytes: number
+  modifiedAt: string
+}
+
+export interface BoardItem {
+  id: string
+  /** `note` | `file` | `diff` | `verdict` */
+  kind: string
+  title: string
+  summary: string
+  path: string
+  authorAgentId?: string
+  provider?: string
+  model?: string
+  sizeBytes?: number
+  createdAt: string
+}
+
+export interface CollabBoard {
+  id: string
+  workspaceDir: string
+  createdAt: string
+  updatedAt?: string
+  items: BoardItem[]
+}
+
+export function boardItemOf(v: unknown): BoardItem | null {
+  const id = str(v, 'id')
+  const title = str(v, 'title')
+  const path = str(v, 'path')
+  if (!id || !title || !path) return null
+  return {
+    id,
+    kind: str(v, 'kind') ?? 'note',
+    title,
+    summary: str(v, 'summary') ?? '',
+    path,
+    authorAgentId: str(v, 'authorAgentId'),
+    provider: str(v, 'provider'),
+    model: str(v, 'model'),
+    sizeBytes: num(v, 'sizeBytes'),
+    createdAt: str(v, 'createdAt') ?? '',
+  }
+}
+
+export function boardOf(v: unknown): CollabBoard | null {
+  const id = str(v, 'id')
+  if (!id) return null
+  return {
+    id,
+    workspaceDir: str(v, 'workspaceDir') ?? '',
+    createdAt: str(v, 'createdAt') ?? '',
+    updatedAt: str(v, 'updatedAt'),
+    items: arr(v, 'items')
+      .map(boardItemOf)
+      .filter((item): item is BoardItem => !!item),
+  }
+}
+
 export interface AgentLineage {
   parentAgentId?: string
   rootAgentId?: string
@@ -380,7 +441,7 @@ export interface AgentLineage {
   role?: string
   /** `supervised` | `promoted` */
   visibility?: string
-  /** `shared-readonly` | `worktree` | `shared-rw` */
+  /** `shared-readonly` | `worktree` | `isolated-dir` | `shared-rw` */
   isolation?: string
   depth?: number
   label?: string
@@ -389,9 +450,13 @@ export interface AgentLineage {
   worktreeDir?: string
   worktreeBranch?: string
   baseSha?: string
+  fromDirty?: boolean
+  runDir?: string
+  workspaceDir?: string
   appliedAt?: string
   worktreeRemoved?: boolean
   diffStat?: WorkerDiffStat
+  artifacts?: WorkerArtifact[]
   /** How parent context was inherited for side chats: `'fork'` (native) | `'brief'` (portable). */
   contextMode?: string
 }
@@ -473,6 +538,17 @@ function lineageOf(v: unknown): AgentLineage | undefined {
         files: arr(ds, 'files').filter((f): f is string => typeof f === 'string'),
       }
     : undefined
+  const artifacts: WorkerArtifact[] = arr(l, 'artifacts')
+    .map((entry): WorkerArtifact | null => {
+      const relativePath = str(entry, 'relativePath')
+      if (!relativePath) return null
+      return {
+        relativePath,
+        sizeBytes: num(entry, 'sizeBytes') ?? 0,
+        modifiedAt: str(entry, 'modifiedAt') ?? '',
+      }
+    })
+    .filter((a): a is WorkerArtifact => !!a)
   return {
     parentAgentId: str(l, 'parentAgentId'),
     rootAgentId: str(l, 'rootAgentId'),
@@ -486,10 +562,14 @@ function lineageOf(v: unknown): AgentLineage | undefined {
     worktreeDir: str(l, 'worktreeDir'),
     worktreeBranch: str(l, 'worktreeBranch'),
     baseSha: str(l, 'baseSha'),
+    fromDirty: bool(l, 'fromDirty'),
+    runDir: str(l, 'runDir'),
+    workspaceDir: str(l, 'workspaceDir'),
     appliedAt: str(l, 'appliedAt'),
     worktreeRemoved: bool(l, 'worktreeRemoved'),
     contextMode: str(l, 'contextMode'),
     ...(diffStat ? { diffStat } : {}),
+    ...(artifacts.length ? { artifacts } : {}),
   }
 }
 

@@ -8,6 +8,9 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  Copy,
+  FileDiff,
+  FolderOutput,
   GitBranch,
   Play,
   Sparkles,
@@ -20,7 +23,13 @@ import { conversationTitle } from '@aries/core/sidebar'
 import { goBack, openAgent, showPage, useApp } from '@/store/app'
 import { PermissionCard } from '../agent/PermissionCard'
 import { Mark } from '../composer/marks'
-import { applyWorkerChanges, globalAttentionSummary, openWorkerView, resumeCollaboration } from './store'
+import {
+  applyWorkerChanges,
+  globalAttentionSummary,
+  openWorkerDiffDialog,
+  openWorkerView,
+  resumeCollaboration,
+} from './store'
 
 function DecisionsPage() {
   useZh()
@@ -175,6 +184,8 @@ function DecisionsPage() {
               </h2>
               {readyWorkers.map((w) => {
                 const diff = w.lineage?.diffStat
+                const artifacts = w.lineage?.artifacts ?? []
+                const isIsoDir = w.lineage?.isolation === 'isolated-dir'
                 const parent = w.parentId ? agents[w.parentId] : undefined
                 return (
                   <div key={w.id} className="flex items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5">
@@ -190,16 +201,42 @@ function DecisionsPage() {
                             {t('Worktree')}
                           </span>
                         )}
+                        {isIsoDir && (
+                          <span className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                            <FolderOutput className="size-2.5" />
+                            {t('Isolated')}
+                          </span>
+                        )}
                       </div>
                       <span className="truncate text-[11.5px] text-muted-foreground">
                         {parent ? tf('in {}', conversationTitle(parent)) : workspaceLabel(w.workspaceId)}
                         {diff && ` · +${diff.additions} −${diff.deletions}`}
+                        {isIsoDir &&
+                          artifacts.length > 0 &&
+                          ` · ${tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)}`}
                       </span>
                     </div>
                     {w.lineage?.isolation === 'worktree' && !w.lineage.appliedAt && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 px-2.5 text-[12px]"
+                          onClick={() => openWorkerDiffDialog(w)}
+                        >
+                          <FileDiff className="size-3.5" />
+                          {t('Preview diff')}
+                        </Button>
+                        <Button size="sm" className="h-7 px-2.5 text-[12px]" onClick={() => void applyWorkerChanges(w)}>
+                          <Check className="size-3.5" />
+                          {t('Apply changes')}
+                        </Button>
+                      </>
+                    )}
+                    {isIsoDir && !w.lineage?.appliedAt && artifacts.length > 0 && (
                       <Button size="sm" className="h-7 px-2.5 text-[12px]" onClick={() => void applyWorkerChanges(w)}>
-                        <Check className="size-3.5" />
-                        {t('Apply changes')}
+                        <Copy className="size-3.5" />
+                        {t('Copy to workspace')}
                       </Button>
                     )}
                     <Button

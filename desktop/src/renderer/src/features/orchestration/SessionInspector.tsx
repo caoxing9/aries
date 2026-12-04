@@ -22,11 +22,13 @@ import {
   CornerUpLeft,
   FileDiff,
   Folder,
+  FolderOutput,
   GitBranch,
   GitFork,
   GitPullRequest,
   Globe,
   Laptop,
+  Layers,
   MessageSquareDashed,
   Play,
   ShieldCheck,
@@ -65,9 +67,11 @@ import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
 import {
   applyWorkerChanges,
+  openBoardItemPreview,
   openDelegateDialog,
   openHandoffDialog,
   openSideChatDialog,
+  openWorkerDiffDialog,
   openWorkerView,
   resumeCollaboration,
 } from './store'
@@ -143,14 +147,14 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
   const activity = useApp((s) => (activeRun || waiting ? workerActivitySummary(w, s.timelines[w.id]?.items) : ''))
   const lineage = w.lineage
   const diff = lineage?.diffStat
+  const artifacts = lineage?.artifacts ?? []
   const isWt = lineage?.isolation === 'worktree'
+  const isIsoDir = lineage?.isolation === 'isolated-dir'
   const isRo = lineage?.isolation === 'shared-readonly' || lineage?.role === 'reviewer' || lineage?.role === 'side'
-  const canApply =
-    isWt &&
-    !running &&
-    !lineage?.appliedAt &&
-    !lineage?.worktreeRemoved &&
-    ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
+  const hasDiff = (diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0
+  const canApply = isWt && !running && !lineage?.appliedAt && !lineage?.worktreeRemoved && hasDiff
+  const canCopyArtifacts =
+    isIsoDir && !running && !lineage?.appliedAt && !lineage?.worktreeRemoved && artifacts.length > 0
   const statusWord = waiting
     ? t('Waiting approval')
     : activeRun
@@ -161,7 +165,9 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
         ? t('Failed')
         : lineage?.appliedAt
           ? t('Applied')
-          : t('Completed')
+          : isIsoDir && artifacts.length > 0
+            ? tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)
+            : t('Completed')
 
   return (
     <div className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70">
@@ -223,6 +229,7 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
         <span className="mt-0.5 flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
           {activeRun && <Spark size={11} />}
           {!activeRun && isWt && <GitBranch className="size-3 opacity-75" />}
+          {!activeRun && isIsoDir && <FolderOutput className="size-3 opacity-75" />}
           {!activeRun && isRo && <ShieldCheck className="size-3 text-primary/75" />}
           <span
             className={cn(
@@ -248,12 +255,35 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
         </button>
       )}
       {canApply && (
+        <>
+          <button
+            type="button"
+            title={t('Preview diff')}
+            aria-label={t('Preview diff')}
+            onClick={() => {
+              openWorkerDiffDialog(w)
+              onOpen?.()
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <FileDiff className="size-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void applyWorkerChanges(w, false)}
+            className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+          >
+            {t('Apply')}
+          </button>
+        </>
+      )}
+      {canCopyArtifacts && (
         <button
           type="button"
           onClick={() => void applyWorkerChanges(w, false)}
           className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
         >
-          {t('Apply')}
+          {t('Copy')}
         </button>
       )}
     </div>
@@ -273,6 +303,7 @@ function SessionInspectorBody({
   const [editors, setEditors] = useState<PreferredEditor[]>(() => editorsCache ?? ['cursor', 'vscode', 'zed'])
   const preferredEditor = useSettings((s) => s.preferredEditor)
   const agents = useApp((s) => s.agents)
+  const boards = useApp((s) => s.boards)
   const providers = useApp((s) => s.providers)
   const host = useHostLabel()
   const cwd = workspace.directory || agent?.cwd || ''
@@ -283,6 +314,9 @@ function SessionInspectorBody({
   const busy = useReview((s) => (cwd ? s.busy[cwd] : undefined))
 
   const workers = useMemo(() => (agent ? supervisedWorkersOf(agents, agent.id) : []), [agents, agent])
+  const rootBoardId = agent?.lineage?.rootAgentId || agent?.id
+  const board = rootBoardId ? boards[rootBoardId] : undefined
+  const boardItems = useMemo(() => (board ? [...board.items].slice(-8).reverse() : []), [board])
   const rawSubs = useConversation((s) => (agent ? (s.subagents[agent.id] ?? NO_SUBS) : NO_SUBS))
   const subs = useMemo(() => sortSubagents(rawSubs), [rawSubs])
   const parentAgent = agent?.lineage?.parentAgentId ? agents[agent.lineage.parentAgentId] : undefined
@@ -759,33 +793,80 @@ function SessionInspectorBody({
             </div>
           )}
 
-          {/* Empty relationships hint: quick actions */}
-          {!parentAgent && trail.length <= 1 && workers.length === 0 && subs.length === 0 && (
-            <div className="flex items-center gap-1.5 pt-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  openHandoffDialog(agent)
-                  onOverlayNavigate?.()
-                }}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
-              >
-                <ArrowRightLeft className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{t('Handoff to another model…')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  openDelegateDialog(agent)
-                  onOverlayNavigate?.()
-                }}
-                className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
-              >
-                <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{t('Delegate subtask…')}</span>
-              </button>
+          {/* Shared Collaboration Board items (shown lazily only when items exist) */}
+          {board && boardItems.length > 0 && (
+            <div className="mt-1 flex flex-col gap-1 border-t border-border/60 pt-2" data-testid="inspector-board">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
+                  <Layers className="size-3.5 text-primary/80" />
+                  {t('Shared board')}
+                </span>
+                <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                  {board.items.length}
+                </span>
+              </div>
+              <div className="-mx-1.5 flex flex-col gap-0.5">
+                {boardItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      openBoardItemPreview(board.id, item)
+                      onOverlayNavigate?.()
+                    }}
+                    className="flex items-start gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-accent/70"
+                  >
+                    <span className="mt-0.5 shrink-0 rounded bg-primary/10 px-1 py-0.5 font-mono text-[9.5px] font-medium text-primary uppercase">
+                      {item.kind}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-[12.5px] font-medium text-foreground">{item.title}</span>
+                      {item.summary && (
+                        <span className="truncate text-[11px] text-muted-foreground">{item.summary}</span>
+                      )}
+                    </span>
+                    {item.provider && (
+                      <span className="mt-0.5 shrink-0">
+                        <Mark provider={item.provider} size={12} />
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
+
+          {/* Empty relationships hint: quick actions */}
+          {!parentAgent &&
+            trail.length <= 1 &&
+            workers.length === 0 &&
+            subs.length === 0 &&
+            boardItems.length === 0 && (
+              <div className="flex items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    openHandoffDialog(agent)
+                    onOverlayNavigate?.()
+                  }}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
+                >
+                  <ArrowRightLeft className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{t('Handoff to another model…')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openDelegateDialog(agent)
+                    onOverlayNavigate?.()
+                  }}
+                  className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
+                >
+                  <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{t('Delegate subtask…')}</span>
+                </button>
+              </div>
+            )}
         </div>
       )}
     </>

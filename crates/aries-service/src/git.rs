@@ -407,90 +407,9 @@ pub async fn execute(kind: &str, cwd: &str, request: &Value) -> Result<Value, St
             } else {
                 git(&["hash-object", "-t", "tree", "--stdin"]).await?
             };
-            // Each file's counts first: they say which are worth
-            // reading, before anything large is read.
-            let stats = git(&["diff", "--no-renames", "--numstat", "-z", &base, "--"]).await?;
-            let mut files = Vec::new();
-            let mut budget = PATCHES;
-            for row in stats.split('\0').filter(|row| !row.is_empty()) {
-                if files.len() == 200 {
-                    payload["diffTooLarge"] = json!(true);
-                    break;
-                }
-                let mut fields = row.splitn(3, '\t');
-                let (Some(added), Some(removed), Some(path)) =
-                    (fields.next(), fields.next(), fields.next())
-                else {
-                    continue;
-                };
-                // Counted in lines, or `-` for what has none.
-                let Some((added, removed)) =
-                    added.parse::<u64>().ok().zip(removed.parse::<u64>().ok())
-                else {
-                    files.push(unshown(path, "binary", 0, 0));
-                    continue;
-                };
-                let patch = if added + removed > LINES || budget == 0 {
-                    None
-                } else {
-                    capped(
-                        cwd,
-                        "git",
-                        &[
-                            "diff",
-                            "--no-renames",
-                            "--no-ext-diff",
-                            "--no-textconv",
-                            &base,
-                            "--",
-                            path,
-                        ],
-                        PATCH.min(budget),
-                    )
-                    .await?
-                };
-                files.push(match patch {
-                    Some(patch) => {
-                        budget -= patch.len();
-                        diff(path, &patch)
-                    }
-                    None => unshown(path, "too_large", added, removed),
-                });
-            }
-            for path in git(&["ls-files", "--others", "--exclude-standard", "-z"])
-                .await?
-                .split('\0')
-                .filter(|path| !path.is_empty())
-            {
-                if files.len() >= 200 {
-                    payload["diffTooLarge"] = json!(true);
-                    break;
-                }
-                let full = Path::new(cwd).join(path);
-                let mut file = diff(path, "new file mode 100644");
-                let size = std::fs::symlink_metadata(&full)
-                    .ok()
-                    .filter(|meta| meta.is_file())
-                    .map(|meta| meta.len() as usize);
-                match size {
-                    Some(size) if size < 512_000 && size <= budget => {
-                        match tokio::fs::read_to_string(full).await {
-                            Ok(content) => {
-                                budget -= size;
-                                let lines: Vec<_> = content
-                                    .lines()
-                                    .map(|line| json!({"type":"add","content":line}))
-                                    .collect();
-                                file["additions"] = json!(lines.len());
-                                file["hunks"] = json!([{"oldStart":0,"oldCount":0,"newStart":1,"newCount":lines.len(),"lines":lines}]);
-                            }
-                            Err(_) => file["status"] = json!("binary"),
-                        }
-                    }
-                    Some(_) => file["status"] = json!("too_large"),
-                    None => {}
-                }
-                files.push(file);
+            let (files, diff_too_large) = diff_files_against(cwd, &base).await?;
+            if diff_too_large {
+                payload["diffTooLarge"] = json!(true);
             }
             payload["files"] = json!(files);
             payload["subscriptionId"] = json!(cwd);
@@ -602,17 +521,279 @@ pub async fn head_sha(cwd: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+/// Builds the structured `DiffFile[]` array (tracked changes vs `base` plus
+/// untracked files) bounded by `LINES`, `PATCH`, `PATCHES`, and 200 files.
+async fn diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool), String> {
+    let stats = command(
+        cwd,
+        "git",
+        &["diff", "--no-renames", "--numstat", "-z", base, "--"],
+    )
+    .await?;
+    let mut files = Vec::new();
+    let mut budget = PATCHES;
+    let mut diff_too_large = false;
+    for row in stats.split('\0').filter(|row| !row.is_empty()) {
+        if files.len() == 200 {
+            diff_too_large = true;
+            break;
+        }
+        let mut fields = row.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let Some((added, removed)) = added.parse::<u64>().ok().zip(removed.parse::<u64>().ok())
+        else {
+            files.push(unshown(path, "binary", 0, 0));
+            continue;
+        };
+        let patch = if added + removed > LINES || budget == 0 {
+            None
+        } else {
+            capped(
+                cwd,
+                "git",
+                &[
+                    "diff",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    base,
+                    "--",
+                    path,
+                ],
+                PATCH.min(budget),
+            )
+            .await?
+        };
+        files.push(match patch {
+            Some(patch) => {
+                budget -= patch.len();
+                diff(path, &patch)
+            }
+            None => unshown(path, "too_large", added, removed),
+        });
+    }
+    for path in command(cwd, "git", &["ls-files", "--others", "--exclude-standard", "-z"])
+        .await?
+        .split('\0')
+        .filter(|path| !path.is_empty())
+    {
+        if files.len() >= 200 {
+            diff_too_large = true;
+            break;
+        }
+        let full = Path::new(cwd).join(path);
+        let mut file = diff(path, "new file mode 100644");
+        let size = std::fs::symlink_metadata(&full)
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len() as usize);
+        match size {
+            Some(size) if size < 512_000 && size <= budget => {
+                match tokio::fs::read_to_string(full).await {
+                    Ok(content) => {
+                        budget -= size;
+                        let lines: Vec<_> = content
+                            .lines()
+                            .map(|line| json!({"type":"add","content":line}))
+                            .collect();
+                        file["additions"] = json!(lines.len());
+                        file["hunks"] = json!([{"oldStart":0,"oldCount":0,"newStart":1,"newCount":lines.len(),"lines":lines}]);
+                    }
+                    Err(_) => file["status"] = json!("binary"),
+                }
+            }
+            Some(_) => file["status"] = json!("too_large"),
+            None => {}
+        }
+        files.push(file);
+    }
+    Ok((files, diff_too_large))
+}
+
+/// Visual diff preview for a delegated worker worktree against its `base_sha`,
+/// returning the exact `DiffFile[]` structure consumed by Desktop `DiffFiles`.
+pub async fn worker_diff(worker_cwd: &str, base_sha: &str) -> Result<Value, String> {
+    if !Path::new(worker_cwd).is_dir() {
+        return Err("Worker worktree folder no longer exists".into());
+    }
+    if base_sha.is_empty() || base_sha.starts_with('-') {
+        return Err("Missing worker base commit".into());
+    }
+    let (files, diff_too_large) = diff_files_against(worker_cwd, base_sha).await?;
+    let stat = diff_summary(worker_cwd, Some(base_sha))
+        .await
+        .unwrap_or_else(|| json!({"additions": 0, "deletions": 0, "files": []}));
+    Ok(json!({
+        "baseSha": base_sha,
+        "diffStat": stat,
+        "files": files,
+        "diffTooLarge": diff_too_large,
+    }))
+}
+
+async fn command_env(
+    cwd: &str,
+    program: &str,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Result<String, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let output = timeout(Duration::from_secs(90), cmd.output())
+        .await
+        .map_err(|_| format!("{program} timed out"))?
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_end_matches('\n')
+        .to_owned())
+}
+
+/// Builds an anonymous snapshot commit of `root`'s current dirty working tree
+/// (tracked edits, staged changes, and non-ignored untracked files) using an
+/// isolated temporary `GIT_INDEX_FILE` so `root`'s working tree and `.git/index`
+/// are never mutated. Returns `Ok(Some(snapshot_sha))` when dirty changes
+/// differ from `head_sha`, or `Ok(None)` when clean.
+async fn create_dirty_snapshot_commit(root: &str, head_sha: &str) -> Result<Option<String>, String> {
+    let status = command(root, "git", &["status", "--porcelain"]).await?;
+    if status.trim().is_empty() {
+        return Ok(None);
+    }
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let idx = tmp.path().join("index");
+    let idx_str = idx.to_string_lossy().into_owned();
+    let env = [("GIT_INDEX_FILE", idx_str.as_str())];
+    command_env(root, "git", &["read-tree", head_sha], &env).await?;
+    command_env(root, "git", &["add", "-A", "--", "."], &env).await?;
+    let tree_sha = command_env(root, "git", &["write-tree"], &env).await?;
+    let head_tree = command(root, "git", &["rev-parse", &format!("{head_sha}^{{tree}}")])
+        .await
+        .unwrap_or_default();
+    if tree_sha.trim().is_empty() || tree_sha.trim() == head_tree.trim() {
+        return Ok(None);
+    }
+    let snapshot_sha = command(
+        root,
+        "git",
+        &[
+            "-c",
+            "user.name=Aries",
+            "-c",
+            "user.email=aries@local",
+            "-c",
+            "commit.gpgsign=false",
+            "commit-tree",
+            "--no-gpg-sign",
+            tree_sha.trim(),
+            "-p",
+            head_sha,
+            "-m",
+            "Aries dirty baseline snapshot",
+        ],
+    )
+    .await?;
+    let trimmed = snapshot_sha.trim();
+    Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
+}
+
+/// Runs optional `"worktreeSetup"` shell hook configured in `<repoRoot>/aries.json`
+/// (with fallback to `sophon.json`) inside the newly created worker worktree.
+/// Never fails worktree creation; returns structured `{ ok, warning?, output? }`.
+async fn run_worktree_setup(source_root: &str, worktree_dir: &str) -> Option<Value> {
+    let root_path = Path::new(source_root);
+    let config_path = if root_path.join("aries.json").is_file() {
+        root_path.join("aries.json")
+    } else if root_path.join("sophon.json").is_file() {
+        root_path.join("sophon.json")
+    } else {
+        return None;
+    };
+    let bytes = std::fs::read(&config_path).ok()?;
+    let doc: Value = serde_json::from_slice(&bytes).ok()?;
+    let hook = doc["worktreeSetup"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let output = match timeout(
+        Duration::from_secs(60),
+        Command::new("sh")
+            .args(["-c", hook])
+            .current_dir(worktree_dir)
+            .env("ARIES_SOURCE_DIR", source_root)
+            .env("ARIES_WORKTREE_DIR", worktree_dir)
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    {
+        Ok(Ok(out)) => out,
+        Ok(Err(err)) => {
+            return Some(json!({
+                "ok": false,
+                "warning": format!("worktreeSetup failed to start: {err}"),
+            }));
+        }
+        Err(_) => {
+            return Some(json!({
+                "ok": false,
+                "warning": "worktreeSetup timed out after 60s",
+            }));
+        }
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if output.status.success() {
+        let mut res = json!({ "ok": true });
+        if !stdout.is_empty() {
+            res["output"] = json!(stdout.chars().take(1000).collect::<String>());
+        }
+        Some(res)
+    } else {
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("exited with {}", output.status)
+        };
+        let snippet: String = detail.chars().take(500).collect();
+        Some(json!({
+            "ok": false,
+            "warning": format!("worktreeSetup hook failed: {snippet}"),
+        }))
+    }
+}
+
 /// Creates a dedicated temporary git worktree for a delegated worker starting
-/// from `base` (or `HEAD` of `source_cwd`). Returns `{ id, path, branch, baseSha, repoRoot }`.
+/// from `base`, a dirty-tree snapshot (when `base.is_none() && from_dirty` and
+/// `source_cwd` has uncommitted changes), or `HEAD` of `source_cwd`.
+/// Returns `{ id, path, gitDir, branch, baseSha, repoRoot, fromDirty, setupResult? }`.
 pub async fn worktree_for_worker(
     home: &Path,
     source_cwd: &str,
     base: Option<&str>,
     label: &str,
+    from_dirty: bool,
 ) -> Result<Value, String> {
     let root = repo_root(source_cwd)
         .await
         .ok_or("Not a git repository: cannot create an isolated worktree")?;
+    let mut used_dirty_snapshot = false;
     let base_ref = match base.map(str::trim).filter(|s| !s.is_empty()) {
         Some(b) => {
             if b.starts_with('-') {
@@ -620,9 +801,21 @@ pub async fn worktree_for_worker(
             }
             command(source_cwd, "git", &["rev-parse", "--verify", b]).await?
         }
-        None => head_sha(source_cwd)
-            .await
-            .ok_or("Repository has no commits yet: cannot create a worktree")?,
+        None => {
+            let head = head_sha(source_cwd)
+                .await
+                .ok_or("Repository has no commits yet: cannot create a worktree")?;
+            if from_dirty {
+                if let Some(snap) = create_dirty_snapshot_commit(&root, &head).await? {
+                    used_dirty_snapshot = true;
+                    snap
+                } else {
+                    head
+                }
+            } else {
+                head
+            }
+        }
     };
     let id = crate::state::id();
     let slug: String = label
@@ -669,14 +862,20 @@ pub async fn worktree_for_worker(
     }
     let path_str = target.display().to_string();
     let git_dir = crate::provider::policy::resolve_worktree_git_dir(&path_str);
-    Ok(json!({
+    let setup_result = run_worktree_setup(&root, &path_str).await;
+    let mut out = json!({
         "id": id,
         "path": path_str,
         "gitDir": git_dir,
         "branch": branch,
         "baseSha": base_ref,
         "repoRoot": root,
-    }))
+        "fromDirty": used_dirty_snapshot,
+    });
+    if let Some(setup) = setup_result {
+        out["setupResult"] = setup;
+    }
+    Ok(out)
 }
 
 /// Bounded diff summary (`additions`, `deletions`, `files`) of `cwd` relative
@@ -887,14 +1086,68 @@ pub async fn review_diff_context(cwd: &str, max_bytes: usize) -> Option<ReviewDi
     }
 }
 
-/// Applies all changes made inside a worker worktree (both committed commits
-/// since `base_sha` and uncommitted tracked/untracked files) into `target_cwd`
-/// using `git apply --3way`, keeping `target_cwd` uncommitted so the user stays
-/// in full control of commits.
+fn validate_relative_git_path(path: &str) -> Result<&str, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains('\0') {
+        return Err(format!("Invalid file path: {path}"));
+    }
+    let p = Path::new(trimmed);
+    if p.is_absolute()
+        || p.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!("Path traversal not allowed: {path}"));
+    }
+    Ok(trimmed)
+}
+
+async fn run_git_apply(
+    cwd: &str,
+    args: &[&str],
+    patch: &[u8],
+    extra_env: Option<(&str, &str)>,
+) -> Result<std::process::Output, String> {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(cwd)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some((k, v)) = extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().map_err(|error| error.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        stdin
+            .write_all(patch)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    timeout(Duration::from_secs(90), child.wait_with_output())
+        .await
+        .map_err(|_| "Applying worker changes timed out".to_owned())?
+        .map_err(|error| error.to_string())
+}
+
+/// Applies all or selected `paths` made inside a worker worktree (both committed
+/// commits since `base_sha` and uncommitted tracked/untracked files) into
+/// `target_cwd`, running conflict pre-flight checks first so a conflicting apply
+/// NEVER mutates `target_cwd` or leaves `<<<<<<<` conflict markers behind.
 pub async fn apply_worker_worktree(
     target_cwd: &str,
     worker_cwd: &str,
     base_sha: &str,
+    paths: Option<&[String]>,
 ) -> Result<Value, String> {
     if !Path::new(worker_cwd).is_dir() {
         return Err("Worker worktree folder no longer exists".into());
@@ -902,6 +1155,22 @@ pub async fn apply_worker_worktree(
     if base_sha.is_empty() || base_sha.starts_with('-') {
         return Err("Missing worker base commit".into());
     }
+    let selected: Option<Vec<&str>> = match paths {
+        Some(list) => {
+            if list.is_empty() {
+                return Err("No files selected to apply".into());
+            }
+            let mut valid = Vec::with_capacity(list.len());
+            for raw in list {
+                let clean = validate_relative_git_path(raw)?;
+                if !valid.contains(&clean) {
+                    valid.push(clean);
+                }
+            }
+            Some(valid)
+        }
+        None => None,
+    };
     // Snapshot any uncommitted edits onto the throwaway worker branch so
     // `git diff --binary base_sha..HEAD` captures tracked and untracked files alike.
     let dirty = command(worker_cwd, "git", &["status", "--porcelain"]).await?;
@@ -915,6 +1184,8 @@ pub async fn apply_worker_worktree(
                 "user.name=Aries",
                 "-c",
                 "user.email=aries@local",
+                "-c",
+                "commit.gpgsign=false",
                 "commit",
                 "--no-verify",
                 "-m",
@@ -923,44 +1194,162 @@ pub async fn apply_worker_worktree(
         )
         .await?;
     }
-    let summary = diff_summary(worker_cwd, Some(base_sha))
-        .await
-        .unwrap_or_else(|| json!({"additions":0,"deletions":0,"files":[]}));
     let range = format!("{base_sha}..HEAD");
-    let patch = capped(
-        worker_cwd,
-        "git",
-        &["diff", "--binary", "--no-ext-diff", "--no-textconv", &range],
-        16 * 1024 * 1024,
-    )
-    .await?
-    .ok_or("Worker diff exceeds 16 MiB limit; inspect and merge its branch manually")?;
+    let mut numstat_args = vec!["diff", "--no-renames", "--numstat", &range, "--"];
+    let mut diff_args = vec![
+        "diff",
+        "--binary",
+        "--no-ext-diff",
+        "--no-textconv",
+        &range,
+        "--",
+    ];
+    if let Some(ref sel) = selected {
+        numstat_args.extend(sel.iter().copied());
+        diff_args.extend(sel.iter().copied());
+    }
+    let mut additions: u64 = 0;
+    let mut deletions: u64 = 0;
+    let mut files: Vec<String> = Vec::new();
+    if let Ok(stats) = command(worker_cwd, "git", &numstat_args).await {
+        for row in stats.lines() {
+            let mut fields = row.splitn(3, '\t');
+            let (Some(add), Some(del), Some(path)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            additions += add.parse::<u64>().unwrap_or(0);
+            deletions += del.parse::<u64>().unwrap_or(0);
+            if files.len() < 200 {
+                files.push(path.to_owned());
+            }
+        }
+    }
+    let summary = json!({
+        "additions": additions,
+        "deletions": deletions,
+        "files": files,
+    });
+    let patch = capped(worker_cwd, "git", &diff_args, 16 * 1024 * 1024)
+        .await?
+        .ok_or("Worker diff exceeds 16 MiB limit; inspect and merge its branch manually")?;
     if patch.trim().is_empty() {
         return Err("This worker has no changes to apply".into());
     }
-    let mut child = Command::new("git")
-        .current_dir(target_cwd)
-        .args(["apply", "--3way", "--whitespace=nowarn", "-"])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        use tokio::io::AsyncWriteExt;
-        stdin
-            .write_all(patch.as_bytes())
-            .await
-            .map_err(|error| error.to_string())?;
+
+    // 1. Pre-flight direct working-tree check (zero mutation; works seamlessly for
+    //    both clean repos and dirty-baseline snapshots).
+    let direct_check = run_git_apply(
+        target_cwd,
+        &["apply", "--check", "--whitespace=nowarn", "-"],
+        patch.as_bytes(),
+        None,
+    )
+    .await?;
+    if direct_check.status.success() {
+        let applied = run_git_apply(
+            target_cwd,
+            &["apply", "--whitespace=nowarn", "-"],
+            patch.as_bytes(),
+            None,
+        )
+        .await?;
+        if !applied.status.success() {
+            let stderr = String::from_utf8_lossy(&applied.stderr).trim().to_owned();
+            return Err(if stderr.is_empty() {
+                "Could not apply worker patch cleanly".into()
+            } else {
+                stderr
+            });
+        }
+        return Ok(summary);
     }
-    let output = timeout(Duration::from_secs(90), child.wait_with_output())
+
+    // 2. Direct check failed: verify in an isolated temporary index whether a 3-way
+    //    merge applies with ZERO conflicts before ever touching `target_cwd`.
+    let direct_err = String::from_utf8_lossy(&direct_check.stderr)
+        .trim()
+        .to_owned();
+    let real_index_raw = command(target_cwd, "git", &["rev-parse", "--git-path", "index"])
         .await
-        .map_err(|_| "Applying worker changes timed out".to_owned())?
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        .map_err(|_| {
+            if direct_err.is_empty() {
+                "Could not apply worker patch cleanly".to_owned()
+            } else {
+                direct_err.clone()
+            }
+        })?;
+    let real_index = {
+        let p = Path::new(real_index_raw.trim());
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            Path::new(target_cwd).join(p)
+        }
+    };
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let tmp_index = tmp.path().join("index");
+    if real_index.is_file() {
+        std::fs::copy(&real_index, &tmp_index).map_err(|e| e.to_string())?;
+    }
+    let tmp_index_str = tmp_index.to_string_lossy().into_owned();
+    // `git apply --cached --3way` against a temp copy of the index exits non-zero
+    // on ANY merge conflict without touching `target_cwd` or its real `.git/index`.
+    let cached_3way = run_git_apply(
+        target_cwd,
+        &["apply", "--cached", "--3way", "--whitespace=nowarn", "-"],
+        patch.as_bytes(),
+        Some(("GIT_INDEX_FILE", &tmp_index_str)),
+    )
+    .await?;
+    if !cached_3way.status.success() {
+        let stderr = String::from_utf8_lossy(&cached_3way.stderr)
+            .trim()
+            .to_owned();
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !direct_err.is_empty() {
+            direct_err
+        } else {
+            "Patch conflicts with current workspace changes".to_owned()
+        };
+        return Err(format!(
+            "Could not apply worker changes cleanly (workspace left untouched): {detail}"
+        ));
+    }
+    // Also verify the working tree matches the index for the target files without writing.
+    let wt_check_3way = run_git_apply(
+        target_cwd,
+        &["apply", "--check", "--3way", "--whitespace=nowarn", "-"],
+        patch.as_bytes(),
+        None,
+    )
+    .await?;
+    let wt_check_err = String::from_utf8_lossy(&wt_check_3way.stderr)
+        .trim()
+        .to_owned();
+    if !wt_check_3way.status.success() || wt_check_err.contains("with conflicts") {
+        let detail = if !wt_check_err.is_empty() {
+            wt_check_err
+        } else if !direct_err.is_empty() {
+            direct_err
+        } else {
+            "Patch conflicts with uncommitted changes in workspace".to_owned()
+        };
+        return Err(format!(
+            "Could not apply worker changes cleanly (workspace left untouched): {detail}"
+        ));
+    }
+    let applied = run_git_apply(
+        target_cwd,
+        &["apply", "--3way", "--whitespace=nowarn", "-"],
+        patch.as_bytes(),
+        None,
+    )
+    .await?;
+    if !applied.status.success() {
+        let stderr = String::from_utf8_lossy(&applied.stderr).trim().to_owned();
         return Err(if stderr.is_empty() {
             "Could not apply worker patch cleanly".into()
         } else {
@@ -972,22 +1361,23 @@ pub async fn apply_worker_worktree(
 
 /// Safely removes a worker worktree directory. Unless `force` is true, any
 /// uncommitted files are committed onto the worker's branch first so work is
-/// never silently lost.
+/// never silently lost. Returns `Ok(true)` when a backup commit was written.
 pub async fn remove_worker_worktree(
     root: &str,
     worker_cwd: &str,
     force: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !Path::new(worker_cwd).is_dir() {
         let _ = command(root, "git", &["worktree", "prune"]).await;
-        return Ok(());
+        return Ok(false);
     }
+    let mut saved_backup = false;
     if !force
         && let Ok(dirty) = command(worker_cwd, "git", &["status", "--porcelain"]).await
         && !dirty.trim().is_empty()
     {
         let _ = command(worker_cwd, "git", &["add", "-A", "--", "."]).await;
-        let _ = command(
+        if command(
             worker_cwd,
             "git",
             &[
@@ -995,16 +1385,37 @@ pub async fn remove_worker_worktree(
                 "user.name=Aries",
                 "-c",
                 "user.email=aries@local",
+                "-c",
+                "commit.gpgsign=false",
                 "commit",
                 "--no-verify",
                 "-m",
                 "Aries backup before cleanup",
             ],
         )
-        .await;
+        .await
+        .is_ok()
+        {
+            saved_backup = true;
+        }
     }
     command(root, "git", &["worktree", "remove", "--force", worker_cwd]).await?;
-    Ok(())
+    Ok(saved_backup)
+}
+
+/// Deletes a temporary Aries worker branch (`aries/worker-*`) from `root`.
+/// Refuses to delete any branch outside the `aries/worker-` prefix.
+pub async fn delete_worker_branch(root: &str, branch: &str) -> Result<(), String> {
+    let trimmed = branch.trim();
+    if !trimmed.starts_with("aries/worker-") || trimmed.starts_with('-') {
+        return Ok(());
+    }
+    let _ = command(root, "git", &["worktree", "prune"]).await;
+    match command(root, "git", &["branch", "-D", "--", trimmed]).await {
+        Ok(_) => Ok(()),
+        Err(err) if err.contains("not found") => Ok(()),
+        Err(err) => Err(err),
+    }
 }
 
 #[cfg(test)]
@@ -1136,5 +1547,170 @@ mod tests {
         let full = truncated.full_patch.expect("full patch preserved");
         assert!(full.contains("+world"));
         assert!(truncated.total_bytes > 40);
+    }
+
+    #[tokio::test]
+    async fn dirty_snapshot_baseline_visual_diff_selective_apply_and_worktree_setup() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("base.txt"), "line1\nline2\nline3\nline4\n").unwrap();
+        run(&repo, &["add", "base.txt"]);
+        run(&repo, &["commit", "-q", "-m", "initial"]);
+
+        // Configure optional `aries.json` worktreeSetup hook.
+        std::fs::write(
+            repo.join("aries.json"),
+            r#"{"worktreeSetup": "printf '%s|%s' \"$ARIES_SOURCE_DIR\" \"$ARIES_WORKTREE_DIR\" > .setup-marker"}"#,
+        )
+        .unwrap();
+        // Dirty tracked file + untracked file in parent repo.
+        std::fs::write(repo.join("base.txt"), "line1_dirty\nline2\nline3\nline4\n").unwrap();
+        std::fs::write(repo.join("notes.txt"), "parent draft\n").unwrap();
+        let status_before = run(&repo, &["status", "--porcelain"]);
+        let head_before = run(&repo, &["rev-parse", "HEAD"]);
+
+        let home = dir.path().join("home");
+        let wt = worktree_for_worker(&home, repo.to_str().unwrap(), None, "m2-test", true)
+            .await
+            .expect("dirty snapshot worktree");
+        assert_eq!(wt["fromDirty"], true);
+        assert_eq!(wt["setupResult"]["ok"], true);
+        // Parent HEAD, working tree, and index must remain completely untouched.
+        assert_eq!(run(&repo, &["rev-parse", "HEAD"]), head_before);
+        assert_eq!(run(&repo, &["status", "--porcelain"]), status_before);
+
+        let wt_dir = PathBuf::from(wt["path"].as_str().unwrap());
+        let base_sha = wt["baseSha"].as_str().unwrap();
+        let branch = wt["branch"].as_str().unwrap();
+        // Worktree received parent's dirty edits + untracked files AND ran setup hook.
+        assert_eq!(
+            std::fs::read_to_string(wt_dir.join("base.txt")).unwrap(),
+            "line1_dirty\nline2\nline3\nline4\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt_dir.join("notes.txt")).unwrap(),
+            "parent draft\n"
+        );
+        let marker = std::fs::read_to_string(wt_dir.join(".setup-marker")).unwrap();
+        assert!(marker.contains(wt["repoRoot"].as_str().unwrap()));
+        assert!(marker.contains(wt["path"].as_str().unwrap()));
+        // Remove untracked setup marker before worker edits so diff stays clean.
+        std::fs::remove_file(wt_dir.join(".setup-marker")).unwrap();
+
+        // Worker edits `base.txt` and creates `added.txt`.
+        std::fs::write(
+            wt_dir.join("base.txt"),
+            "line1_dirty\nline2\nline3\nline4_worker\n",
+        )
+        .unwrap();
+        std::fs::write(wt_dir.join("added.txt"), "new file from worker\n").unwrap();
+
+        // `worker_diff` captures ONLY incremental changes since dirty snapshot.
+        let preview = worker_diff(wt_dir.to_str().unwrap(), base_sha)
+            .await
+            .expect("worker diff");
+        let diff_paths: Vec<&str> = preview["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["path"].as_str())
+            .collect();
+        assert!(diff_paths.contains(&"base.txt"));
+        assert!(diff_paths.contains(&"added.txt"));
+        assert!(!diff_paths.contains(&"notes.txt"));
+
+        // Selective per-file apply: apply ONLY `added.txt` first.
+        let sel = apply_worker_worktree(
+            repo.to_str().unwrap(),
+            wt_dir.to_str().unwrap(),
+            base_sha,
+            Some(&["added.txt".to_owned()]),
+        )
+        .await
+        .expect("selective apply");
+        assert_eq!(sel["files"], json!(["added.txt"]));
+        assert_eq!(
+            std::fs::read_to_string(repo.join("added.txt")).unwrap(),
+            "new file from worker\n"
+        );
+        // `base.txt` was not selected, so it still holds parent's dirty content.
+        assert_eq!(
+            std::fs::read_to_string(repo.join("base.txt")).unwrap(),
+            "line1_dirty\nline2\nline3\nline4\n"
+        );
+
+        // Apply `base.txt` onto parent's still-dirty working tree cleanly.
+        apply_worker_worktree(
+            repo.to_str().unwrap(),
+            wt_dir.to_str().unwrap(),
+            base_sha,
+            Some(&["base.txt".to_owned()]),
+        )
+        .await
+        .expect("incremental dirty apply");
+        assert_eq!(
+            std::fs::read_to_string(repo.join("base.txt")).unwrap(),
+            "line1_dirty\nline2\nline3\nline4_worker\n"
+        );
+
+        // Cleanup removes worktree and temporary `aries/worker-*` branch, never `main`.
+        remove_worker_worktree(repo.to_str().unwrap(), wt_dir.to_str().unwrap(), true)
+            .await
+            .expect("remove worktree");
+        assert!(!wt_dir.exists());
+        delete_worker_branch(repo.to_str().unwrap(), branch)
+            .await
+            .expect("delete worker branch");
+        delete_worker_branch(repo.to_str().unwrap(), "main")
+            .await
+            .expect("main must be ignored");
+        let branches = run(&repo, &["branch", "--list"]);
+        assert!(branches.contains("main"));
+        assert!(!branches.contains(branch));
+    }
+
+    #[tokio::test]
+    async fn conflicting_apply_fails_and_leaves_target_clean_with_zero_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        run(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("conflict.txt"), "alpha\nbeta\ngamma\n").unwrap();
+        run(&repo, &["add", "conflict.txt"]);
+        run(&repo, &["commit", "-q", "-m", "base"]);
+
+        let home = dir.path().join("home");
+        let wt = worktree_for_worker(&home, repo.to_str().unwrap(), None, "conflict", false)
+            .await
+            .expect("worktree");
+        let wt_dir = PathBuf::from(wt["path"].as_str().unwrap());
+        let base_sha = wt["baseSha"].as_str().unwrap();
+
+        // Worker modifies line 1.
+        std::fs::write(wt_dir.join("conflict.txt"), "alpha_worker\nbeta\ngamma\n").unwrap();
+        // Parent independently commits a conflicting change to line 1.
+        std::fs::write(repo.join("conflict.txt"), "alpha_main\nbeta\ngamma\n").unwrap();
+        run(&repo, &["add", "conflict.txt"]);
+        run(&repo, &["commit", "-q", "-m", "main change"]);
+
+        let err = apply_worker_worktree(
+            repo.to_str().unwrap(),
+            wt_dir.to_str().unwrap(),
+            base_sha,
+            None,
+        )
+        .await
+        .expect_err("conflicting apply must fail");
+        assert!(
+            err.contains("untouched") || err.contains("conflict") || err.contains("patch"),
+            "unexpected error: {err}"
+        );
+        // Target workspace MUST be completely unmodified with ZERO conflict markers.
+        let after = std::fs::read_to_string(repo.join("conflict.txt")).unwrap();
+        assert_eq!(after, "alpha_main\nbeta\ngamma\n");
+        assert!(!after.contains("<<<<<<<"));
+        assert_eq!(run(&repo, &["status", "--porcelain"]), "");
     }
 }
