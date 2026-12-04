@@ -613,6 +613,7 @@ impl Acp {
             } else {
                 None
             };
+            let mcp_servers = super::acp_orch_mcp_servers(&self.start);
             let mut signed = false;
             loop {
                 let opened = match wanted.as_deref().filter(|_| loads) {
@@ -620,7 +621,7 @@ impl Acp {
                         let loaded = self
                             .call(
                                 "session/load",
-                                json!({"sessionId":session,"cwd":cwd,"mcpServers":[]}),
+                                json!({"sessionId":session,"cwd":cwd,"mcpServers":mcp_servers}),
                             )
                             .await?;
                         // A session Gemini no longer has: a new one, told what
@@ -650,7 +651,7 @@ impl Acp {
                                     } else {
                                         earlier
                                     };
-                                self.call("session/new", json!({"cwd":cwd,"mcpServers":[]}))
+                                self.call("session/new", json!({"cwd":cwd,"mcpServers":mcp_servers}))
                                     .await?
                                     .map(|result| {
                                         (
@@ -672,7 +673,7 @@ impl Acp {
                             match self
                                 .call(
                                     "session/fork",
-                                    json!({"sessionId":parent,"cwd":cwd,"mcpServers":[]}),
+                                    json!({"sessionId":parent,"cwd":cwd,"mcpServers":mcp_servers}),
                                 )
                                 .await?
                             {
@@ -687,7 +688,7 @@ impl Acp {
                                         "gemini: session/fork from {parent} failed ({said}); falling back to portable context"
                                     );
                                     let mode = fallback_context.is_some().then_some("brief");
-                                    self.call("session/new", json!({"cwd":cwd,"mcpServers":[]}))
+                                    self.call("session/new", json!({"cwd":cwd,"mcpServers":mcp_servers}))
                                         .await?
                                         .map(|result| {
                                             (
@@ -705,7 +706,7 @@ impl Acp {
                             }
                         } else {
                             let mode = fallback_context.is_some().then_some("brief");
-                            self.call("session/new", json!({"cwd":cwd,"mcpServers":[]}))
+                            self.call("session/new", json!({"cwd":cwd,"mcpServers":mcp_servers}))
                                 .await?
                                 .map(|result| {
                                     (
@@ -791,7 +792,8 @@ impl Acp {
             let supports_fork = initialized
                 .pointer("/agentCapabilities/sessionCapabilities/fork")
                 .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
-            let mut params = json!({"cwd":cwd,"mcpServers":[],
+            let mcp_servers = super::acp_orch_mcp_servers(&self.start);
+            let mut params = json!({"cwd":cwd,"mcpServers":mcp_servers,
                 "_meta":grok::session_meta(&self.grok_client, &self.start.mode)});
             let (session, opened, context_mode) = if let Some(session) = self.session.clone() {
                 if initialized["agentCapabilities"]["loadSession"] != true {

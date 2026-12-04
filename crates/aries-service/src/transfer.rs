@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 use tempfile::NamedTempFile;
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
 const LIMIT: u64 = 64 * 1024 * 1024;
@@ -124,8 +124,8 @@ pub fn prune(home: &Path) {
     }
 }
 
-pub async fn download(
-    socket: &mut WebSocketStream<TcpStream>,
+pub async fn download<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
     cwd: &str,
     request: &Value,
 ) -> Result<(), Error> {

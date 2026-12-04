@@ -382,6 +382,69 @@ impl Start {
     }
 }
 
+/// Host-managed stdio MCP server spec for `aries mcp-orch`, injected ONLY for
+/// sessions where `start.orchestration.can_orchestrate` is `true`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OrchMcpSpec {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// Resolves the host-managed `aries mcp-orch` stdio MCP server config for an
+/// eligible session (`can_orchestrate == true`). Returns `None` for read-only
+/// workers, side chats, or agents at `MAX_DEPTH`.
+pub(crate) fn orch_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
+    if !start.orchestration.can_orchestrate {
+        return None;
+    }
+    let home = start.orchestration.aries_home.as_deref()?;
+    let candidate = home.join("bin").join("aries");
+    #[cfg(unix)]
+    let bin = candidate;
+    #[cfg(not(unix))]
+    let bin = if candidate.is_file() {
+        candidate
+    } else {
+        std::env::current_exe().unwrap_or(candidate)
+    };
+    let home_str = home.display().to_string();
+    let mut env = Vec::new();
+    for key in ["ARIES_AGENT_TOKEN", "ARIES_AGENT_ID", "ARIES_SERVICE_HOME"] {
+        if let Some((_, val)) = start.env.iter().find(|(k, _)| k == key) {
+            env.push((key.to_owned(), val.clone()));
+        } else if key == "ARIES_SERVICE_HOME" {
+            env.push((key.to_owned(), home_str.clone()));
+        }
+    }
+    Some(OrchMcpSpec {
+        command: bin.display().to_string(),
+        args: vec!["mcp-orch".to_owned(), "--home".to_owned(), home_str],
+        env,
+    })
+}
+
+/// Formats `orch_mcp_spec(start)` as an ACP `mcpServers` stdio entry.
+pub(crate) fn acp_orch_mcp_server(start: &Start) -> Option<Value> {
+    let spec = orch_mcp_spec(start)?;
+    let env: Vec<Value> = spec
+        .env
+        .into_iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect();
+    Some(json!({
+        "name": "aries_orch",
+        "command": spec.command,
+        "args": spec.args,
+        "env": env,
+    }))
+}
+
+/// ACP `mcpServers` list containing `aries_orch` if eligible, else empty.
+pub(crate) fn acp_orch_mcp_servers(start: &Start) -> Vec<Value> {
+    acp_orch_mcp_server(start).into_iter().collect()
+}
+
 /// Combines two optional instruction fragments cleanly with a blank line separator.
 pub(crate) fn join_instructions(a: Option<&str>, b: Option<&str>) -> Option<String> {
     match (
@@ -432,19 +495,23 @@ pub fn earlier(record: &std::path::Path, limit: usize) -> Option<String> {
 pub type Emit = Box<dyn FnMut(Event)>;
 
 /// Starts the agent's session on this thread's `LocalSet`; it ends when
-/// the sender is dropped, and its process with it.
-pub fn start(start: Start, emit: Emit) -> mpsc::UnboundedSender<Command> {
+/// the sender is dropped or the returned task handle is aborted, and its
+/// process with it.
+pub fn start(
+    start: Start,
+    emit: Emit,
+) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
     let (commands, inbox) = mpsc::unbounded_channel();
-    if start.family == "codex" {
-        tokio::task::spawn_local(codex::run(start, inbox, emit));
+    let task = if start.family == "codex" {
+        tokio::task::spawn_local(codex::run(start, inbox, emit))
     } else if matches!(start.family, "gemini" | "grok") {
-        tokio::task::spawn_local(acp::run(start, inbox, emit));
+        tokio::task::spawn_local(acp::run(start, inbox, emit))
     } else if start.family == "antigravity" {
-        tokio::task::spawn_local(antigravity::run(start, inbox, emit));
+        tokio::task::spawn_local(antigravity::run(start, inbox, emit))
     } else {
-        tokio::task::spawn_local(claude::run(start, inbox, emit));
-    }
-    commands
+        tokio::task::spawn_local(claude::run(start, inbox, emit))
+    };
+    (commands, task)
 }
 
 /// The commands `family`'s CLI offers in `cwd`, as a client lists them
@@ -813,7 +880,7 @@ pub fn capabilities(family: &str) -> Value {
         "canRewindConversation": matches!(family, "claude" | "codex"),
         "canRewindFiles": family == "claude",
         "supportsSubagents": matches!(family, "claude" | "codex" | "antigravity"),
-        "supportsMcp": matches!(family, "claude" | "antigravity" | "codex"),
+        "supportsMcp": matches!(family, "claude" | "antigravity" | "codex" | "gemini" | "grok"),
         "supportsNativeFork": matches!(family, "claude" | "codex"),
         "hasReadOnlySandbox": family == "codex",
         "hasNativeToolRestriction": family == "claude",

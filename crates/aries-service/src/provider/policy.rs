@@ -452,7 +452,11 @@ fn evaluate_acp_standard(start: &Start, req: &ToolRequest<'_>) -> Decision {
 }
 
 fn is_aries_orch_mcp_tool(name: &str) -> bool {
-    name == "aries_orch" || name.ends_with("__aries_orch") || name.ends_with(".aries_orch")
+    name == "aries_orch"
+        || name.ends_with("__aries_orch")
+        || name.ends_with(".aries_orch")
+        || name.ends_with("/aries_orch")
+        || name.ends_with(":aries_orch")
 }
 
 fn is_plan_exit(req: &ToolRequest<'_>) -> bool {
@@ -2157,6 +2161,52 @@ mod tests {
                 false
             ),
             Decision::Allow
+        );
+        for tool_name in [
+            "aries_orch",
+            "mcp__aries_orch__aries_orch",
+            "mcp__plugin_aries-orchestration_aries_orch__aries_orch",
+            "aries_orch.aries_orch",
+            "aries_orch/aries_orch",
+            "aries_orch:aries_orch",
+        ] {
+            assert_eq!(
+                evaluate_asked(
+                    &start,
+                    &json!({"kind":"tool","name":tool_name,"detail":{"type":"unknown"}}),
+                    false
+                ),
+                Decision::Allow,
+                "eligible agent should auto-allow {tool_name}"
+            );
+        }
+        // Ineligible agent (read-only worker): `aries_orch` MUST be denied deterministically.
+        let mut ro_start = make_start("codex", "read-only", AccessPolicy::ReadOnly);
+        ro_start.orchestration = OrchestrationContext {
+            can_orchestrate: false,
+            aries_home: Some(dir.path().to_path_buf()),
+        };
+        assert!(matches!(
+            evaluate_asked(
+                &ro_start,
+                &json!({"kind":"tool","name":"mcp__aries_orch__aries_orch","detail":{"type":"unknown"}}),
+                false
+            ),
+            Decision::Deny { .. }
+        ));
+        // Agent at MAX_DEPTH (`can_orchestrate == false`, Standard policy) does NOT auto-allow.
+        let mut deep_start = make_start("codex", "auto", AccessPolicy::Standard);
+        deep_start.orchestration = OrchestrationContext {
+            can_orchestrate: false,
+            aries_home: Some(dir.path().to_path_buf()),
+        };
+        assert_eq!(
+            evaluate_asked(
+                &deep_start,
+                &json!({"kind":"tool","name":"aries_orch","detail":{"type":"unknown"}}),
+                false
+            ),
+            Decision::Ask
         );
         // Unrelated file read outside workspace still asks on non-ACP Standard
         assert_eq!(

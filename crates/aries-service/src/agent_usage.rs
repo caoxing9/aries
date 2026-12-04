@@ -49,6 +49,29 @@ const FRESH: Duration = Duration::from_secs(60);
 /// The last reading, with the settings it was read with.
 static KEPT: Mutex<Option<(Instant, String, Vec<Value>)>> = Mutex::new(None);
 
+/// Fast, non-blocking lookup of the last cached Antigravity/Grok quota entry for `name`
+/// (never spawns CLIs).
+pub fn cached(name: &str) -> Option<Value> {
+    let guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (at, _, entries) = guard.as_ref()?;
+    let age = at.elapsed();
+    if age > Duration::from_secs(30 * 60) {
+        return None;
+    }
+    let entry = entries
+        .iter()
+        .find(|e| e["providerId"].as_str() == Some(name) && e["error"].is_null())?;
+    let windows = entry["windows"].as_array().filter(|w| !w.is_empty())?;
+    let mut out = json!({
+        "windows": windows,
+        "cachedAgeSecs": age.as_secs(),
+    });
+    if let Some(plan) = entry["planLabel"].as_str().filter(|s| !s.is_empty()) {
+        out["planLabel"] = json!(plan);
+    }
+    Some(out)
+}
+
 /// The entries of each Antigravity and Grok provider that is there.
 /// `home`: the service's, where the copies of tokens are kept.
 pub async fn read(config: &Value, home: &Path) -> Vec<Value> {

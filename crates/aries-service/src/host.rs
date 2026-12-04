@@ -117,12 +117,30 @@ async fn follow(shared: &Shared, agent: &str) -> Result<(), String> {
     host.went_on(agent, said, end)
 }
 
+/// A live provider session owned by [`Host`], pairing its command channel with
+/// the spawned `LocalSet` task and a monotonically increasing generation counter
+/// so stale events after `drop_session` / respawn are ignored and dropping the
+/// session immediately aborts any in-flight startup or turn.
+struct LiveSession {
+    commands: UnboundedSender<Command>,
+    task: tokio::task::JoinHandle<()>,
+    generation: u64,
+}
+
+impl Drop for LiveSession {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 pub struct Host {
     pub home: PathBuf,
     pub state: State,
     pub events: broadcast::Sender<Value>,
-    /// Each agent's session, once it has had something to do.
-    sessions: HashMap<String, UnboundedSender<Command>>,
+    /// Each agent's live provider session, once it has had something to do.
+    sessions: HashMap<String, LiveSession>,
+    /// Monotonically increasing counter assigned to each newly spawned session.
+    next_session_gen: u64,
     /// Agents told to stop and not stopped yet: told again, their
     /// process goes.
     stopping: HashSet<String>,
@@ -371,6 +389,10 @@ impl Host {
             if let Some(lineage) = agent["lineage"].as_object_mut() {
                 lineage.remove("settling");
             }
+            if let Some(obj) = agent.as_object_mut() {
+                obj.remove("turnStartedAt");
+                obj.remove("timeoutBaseAt");
+            }
             agent["pendingPermissions"] = json!([]);
             let provider = agent["provider"].as_str().unwrap_or_default();
             if let Some(family) = provider::family(provider, &config["providers"][provider]) {
@@ -414,6 +436,7 @@ impl Host {
             state,
             events: broadcast::channel(4096).0,
             sessions: HashMap::new(),
+            next_session_gen: 0,
             stopping: HashSet::new(),
             creating: HashSet::new(),
             commands: HashMap::new(),
@@ -505,7 +528,9 @@ impl Host {
     }
 
     pub(crate) fn drop_session(&mut self, agent: &str) {
-        self.sessions.remove(agent);
+        if let Some(session) = self.sessions.remove(agent) {
+            session.task.abort();
+        }
         if let Some(active) = self.active_turns.remove(agent)
             && let Some(wake) = active.wake
         {
@@ -541,11 +566,11 @@ impl Host {
                 && self
                     .sessions
                     .get(agent)
-                    .is_some_and(|commands| commands.send(Command::Interrupt).is_ok());
+                    .is_some_and(|session| session.commands.send(Command::Interrupt).is_ok());
             if told {
                 self.stopping.insert(agent.to_owned());
             } else {
-                self.sessions.remove(agent);
+                self.drop_session(agent);
                 self.finished(agent, &Outcome::Canceled);
                 return true;
             }
@@ -573,8 +598,8 @@ impl Host {
             .cloned()
             .collect();
         for id in waiting {
-            if let Some(commands) = self.sessions.get(&id) {
-                let _ = commands.send(Command::KeepAlive);
+            if let Some(session) = self.sessions.get(&id) {
+                let _ = session.commands.send(Command::KeepAlive);
             }
         }
     }
@@ -827,7 +852,7 @@ impl Host {
             self.state.agents.remove(agent);
             self.state.subagents.remove(agent);
             self.state.inbox.remove(agent);
-            self.sessions.remove(agent);
+            self.drop_session(agent);
             self.stopping.remove(agent);
             self.background.remove(agent);
             self.rewinds.remove(agent);
@@ -1010,14 +1035,11 @@ impl Host {
     }
 
     /// The turn the agent was in is over. Returns `Some(reply)` when the agent
-    /// actually transitioned out of `running`.
-    fn finished(&mut self, agent: &str, outcome: &Outcome) -> Option<Option<String>> {
-        if self
-            .state
-            .agents
-            .get(agent)
-            .is_none_or(|record| record["status"] != "running")
-        {
+    /// actually transitioned out of `running` or `initializing`.
+    pub(crate) fn finished(&mut self, agent: &str, outcome: &Outcome) -> Option<Option<String>> {
+        if self.state.agents.get(agent).is_none_or(|record| {
+            !matches!(record["status"].as_str(), Some("running" | "initializing"))
+        }) {
             return None;
         }
         self.stopping.remove(agent);
@@ -1075,6 +1097,20 @@ impl Host {
                     .is_some_and(|queue| !queue.is_empty()));
         let record = self.state.agents.get_mut(agent).unwrap();
         let quiet_worker_done = crate::orchestration::is_notifying_worker(record);
+        if let Some(started) = record["turnStartedAt"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        {
+            let elapsed_ms = (chrono::Utc::now() - started.to_utc())
+                .num_milliseconds()
+                .max(0) as u64;
+            let prev = record["totalDurationMs"].as_u64().unwrap_or(0);
+            record["totalDurationMs"] = json!(prev.saturating_add(elapsed_ms));
+        }
+        if let Some(obj) = record.as_object_mut() {
+            obj.remove("turnStartedAt");
+            obj.remove("timeoutBaseAt");
+        }
         record["status"] = json!(if ended == "failed" { "error" } else { "idle" });
         record["pendingPermissions"] = json!([]);
         record["updatedAt"] = now();
@@ -1269,7 +1305,10 @@ impl Host {
                 if record["status"] == "running" {
                     return;
                 }
+                let started_at = now();
                 record["status"] = json!("running");
+                record["turnStartedAt"] = started_at.clone();
+                record["timeoutBaseAt"] = started_at;
                 record["readTo"] = Value::Null;
                 record["requiresAttention"] = json!(false);
                 self.stopping.remove(agent);
@@ -1364,8 +1403,12 @@ impl Host {
                     return;
                 };
                 asked.retain(|request| request["id"] != permission.as_str());
-                if asked.is_empty() && record["attentionReason"] == "permission" {
+                let empty = asked.is_empty();
+                if empty && record["attentionReason"] == "permission" {
                     record["requiresAttention"] = json!(false);
+                }
+                if empty && matches!(record["status"].as_str(), Some("running" | "initializing")) {
+                    record["timeoutBaseAt"] = now();
                 }
                 self.publish(
                     "agent_stream",
@@ -1442,6 +1485,9 @@ fn enrich_agent(home: &std::path::Path, state: &State, agent: &Value) -> Value {
         if waiting > 0 {
             out["waitingOnWorkers"] = json!(waiting);
         }
+        if let Some(stats) = crate::orchestration::tree_stats(state, &id) {
+            out["orchStats"] = stats;
+        }
     }
     if let Some(provider) = out["provider"].as_str().map(str::to_owned) {
         let cwd = out["cwd"].as_str().map(str::to_owned);
@@ -1458,15 +1504,31 @@ pub(crate) fn enrich(home: &std::path::Path, state: &State, agent: &Value) -> Va
     enrich_agent(home, state, agent)
 }
 
-/// Dispatches provider session events into `Host`, then invokes orchestration hooks
-/// outside the mutable `Host` borrow so async worktree/inbox tasks can spawn cleanly.
-fn handle_event(shared: &Shared, agent: &str, event: Event) {
+/// Dispatches provider session events into `Host`, ignoring any late/stale
+/// events whose `generation` no longer matches the agent's active session, then
+/// invokes orchestration hooks outside the mutable `Host` borrow so async
+/// worktree/inbox tasks can spawn cleanly.
+fn handle_event(shared: &Shared, agent: &str, generation: u64, event: Event) {
+    if shared
+        .borrow()
+        .sessions
+        .get(agent)
+        .is_none_or(|live| live.generation != generation)
+    {
+        return;
+    }
     match event {
         Event::Asked(request) => {
             let auto = {
                 let host = shared.borrow();
-                crate::orchestration::auto_answer_permission(&host, agent, &request)
-                    .and_then(|response| host.sessions.get(agent).cloned().map(|tx| (tx, response)))
+                crate::orchestration::auto_answer_permission(&host, agent, &request).and_then(
+                    |response| {
+                        host.sessions
+                            .get(agent)
+                            .filter(|live| live.generation == generation)
+                            .map(|live| (live.commands.clone(), response))
+                    },
+                )
             };
             if let Some((commands, response)) = auto {
                 let id = request["id"].as_str().unwrap_or_default().to_owned();
@@ -1514,12 +1576,12 @@ fn session(
     {
         host.sessions.remove(agent_id);
     }
-    if let Some(commands) = host
+    if let Some(session) = host
         .sessions
         .get(agent_id)
-        .filter(|commands| !commands.is_closed())
+        .filter(|session| !session.commands.is_closed())
     {
-        return Ok(commands.clone());
+        return Ok(session.commands.clone());
     }
     if !host.state.agents.contains_key(agent_id) {
         return Err("Unknown agent".into());
@@ -1608,12 +1670,24 @@ fn session(
         access_policy,
         orchestration,
     };
+    host.next_session_gen = host.next_session_gen.wrapping_add(1);
+    if host.next_session_gen == 0 {
+        host.next_session_gen = 1;
+    }
+    let generation = host.next_session_gen;
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
-    let commands = provider::start(
+    let (commands, task) = provider::start(
         start,
-        Box::new(move |event| handle_event(&shared, &agent, event)),
+        Box::new(move |event| handle_event(&shared, &agent, generation, event)),
     );
-    host.sessions.insert(agent_id.to_owned(), commands.clone());
+    host.sessions.insert(
+        agent_id.to_owned(),
+        LiveSession {
+            commands: commands.clone(),
+            task,
+            generation,
+        },
+    );
     host.behind.remove(agent_id);
     Ok(commands)
 }
@@ -1734,11 +1808,16 @@ pub(crate) fn send_turn(
     if record["title"].as_str().is_none_or(str::is_empty) {
         record["title"] = json!(prompt.chars().take(72).collect::<String>());
     }
+    let ts = now();
     record["status"] = json!("running");
+    if !running || record["turnStartedAt"].is_null() {
+        record["turnStartedAt"] = ts.clone();
+        record["timeoutBaseAt"] = ts.clone();
+    }
     record["readTo"] = Value::Null;
     record["requiresAttention"] = json!(false);
-    record["lastUserMessageAt"] = now();
-    record["updatedAt"] = now();
+    record["lastUserMessageAt"] = ts.clone();
+    record["updatedAt"] = ts;
     host.persist().map_err(|error| error.to_string())?;
     host.update_agent(agent_id);
     if !running {
@@ -2508,7 +2587,7 @@ fn archive_workspace_agents(
         changed.push(agent_id.clone());
     }
     for agent_id in &changed {
-        host.sessions.remove(agent_id);
+        host.drop_session(agent_id);
         crate::orchestration::on_parent_archive(host, agent_id);
     }
     changed
@@ -2700,7 +2779,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let told = host
                 .sessions
                 .get(agent_id)
-                .is_some_and(|commands| commands.send(Command::StopTask(task.to_owned())).is_ok());
+                .is_some_and(|session| session.commands.send(Command::StopTask(task.to_owned())).is_ok());
             if !told {
                 return Err("Nothing of this agent's is running".into());
             }
@@ -2847,8 +2926,8 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             // Told to the agent's session if it has one; one started
             // later starts with what its record says.
             let tell = |command: Command| {
-                if let Some(commands) = host.sessions.get(agent_id) {
-                    let _ = commands.send(command);
+                if let Some(session) = host.sessions.get(agent_id) {
+                    let _ = session.commands.send(command);
                 }
             };
             let chosen = |key: &str| {
@@ -2875,7 +2954,6 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                     agent["archivedAt"] = now();
                     agent["status"] = json!("idle");
                     agent["pendingPermissions"] = json!([]);
-                    host.sessions.remove(agent_id);
                     archived = true;
                 }
                 "set_agent_model_request" => {
@@ -2962,6 +3040,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
                 }
             }
             if archived {
+                host.drop_session(agent_id);
                 crate::orchestration::on_parent_archive(host, agent_id);
                 if let Some(parent_id) = archived_parent {
                     flush_parents.push(parent_id);
@@ -3038,8 +3117,9 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         "agent_permission_response" => {
             let agent_id = text(request, "agentId")?.to_owned();
             let permission = text(request, "requestId")?.to_owned();
-            let told = host.sessions.get(&agent_id).is_some_and(|commands| {
-                commands
+            let told = host.sessions.get(&agent_id).is_some_and(|session| {
+                session
+                    .commands
                     .send(Command::Answer {
                         id: permission.clone(),
                         response: request["response"].clone(),
@@ -3917,5 +3997,106 @@ mod tests {
             Some("example.org:443")
         );
         assert_eq!(host_port_of_url(""), None);
+    }
+
+    #[tokio::test]
+    async fn drop_session_aborts_inflight_task_and_ignores_stale_generation_events() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let dir = tempfile::tempdir().unwrap();
+                let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+                let agent_id = "agent-gen-test".to_owned();
+                host.state.agents.insert(
+                    agent_id.clone(),
+                    json!({
+                        "id": agent_id,
+                        "provider": "codex",
+                        "cwd": dir.path().display().to_string(),
+                        "status": "running",
+                        "pendingPermissions": [],
+                    }),
+                );
+                let shared: Shared = Rc::new(RefCell::new(host));
+
+                // Simulate a provider task parked in slow startup before emitting any event.
+                struct DropFlag(Arc<AtomicBool>);
+                impl Drop for DropFlag {
+                    fn drop(&mut self) {
+                        self.0.store(true, Ordering::SeqCst);
+                    }
+                }
+                let aborted = Arc::new(AtomicBool::new(false));
+                let flag = DropFlag(aborted.clone());
+                let task1 = tokio::task::spawn_local(async move {
+                    let _guard = flag;
+                    std::future::pending::<()>().await;
+                });
+                let (tx1, _rx1) = tokio::sync::mpsc::unbounded_channel();
+                shared.borrow_mut().sessions.insert(
+                    agent_id.clone(),
+                    LiveSession {
+                        commands: tx1,
+                        task: task1,
+                        generation: 1,
+                    },
+                );
+
+                // Dropping the session must immediately abort the in-flight startup task.
+                shared.borrow_mut().drop_session(&agent_id);
+                for _ in 0..4 {
+                    tokio::task::yield_now().await;
+                }
+                assert!(
+                    aborted.load(Ordering::SeqCst),
+                    "drop_session must abort an in-flight provider startup task"
+                );
+                assert!(!shared.borrow().sessions.contains_key(&agent_id));
+
+                // Simulate timeout marking the worker `error`, then replay late events from gen 1.
+                shared.borrow_mut().state.agents.get_mut(&agent_id).unwrap()["status"] =
+                    json!("error");
+                handle_event(&shared, &agent_id, 1, Event::Busy);
+                handle_event(&shared, &agent_id, 1, Event::Idle(Outcome::Completed));
+                assert_eq!(
+                    shared.borrow().state.agents[&agent_id]["status"],
+                    "error",
+                    "stale events after drop_session must not resurrect a timed-out agent"
+                );
+
+                // Even after a newer session (generation 2) is installed, gen 1 events stay ignored.
+                shared.borrow_mut().state.agents.get_mut(&agent_id).unwrap()["status"] =
+                    json!("idle");
+                let task2 = tokio::task::spawn_local(std::future::pending::<()>());
+                let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
+                shared.borrow_mut().sessions.insert(
+                    agent_id.clone(),
+                    LiveSession {
+                        commands: tx2,
+                        task: task2,
+                        generation: 2,
+                    },
+                );
+                handle_event(&shared, &agent_id, 1, Event::Busy);
+                assert_eq!(
+                    shared.borrow().state.agents[&agent_id]["status"],
+                    "idle",
+                    "stale generation 1 event must be ignored once generation 2 is active"
+                );
+
+                // Matching generation 2 event is accepted normally.
+                handle_event(&shared, &agent_id, 2, Event::Busy);
+                assert_eq!(
+                    shared.borrow().state.agents[&agent_id]["status"],
+                    "running",
+                    "active generation 2 event must be processed"
+                );
+            })
+            .await;
     }
 }

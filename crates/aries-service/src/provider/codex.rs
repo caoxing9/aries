@@ -622,6 +622,29 @@ fn server_args(settings: &Value) -> io::Result<Vec<String>> {
     Ok(args)
 }
 
+/// Builds `codex app-server` arguments for a live session, attaching inline
+/// `-c mcp_servers.aries_orch.*` TOML overrides ONLY when `can_orchestrate`
+/// is true (uses `env_vars` so `ARIES_AGENT_TOKEN` stays out of process argv).
+fn server_args_for(start: &Start) -> io::Result<Vec<String>> {
+    let mut args = server_args(&start.settings)?;
+    if let Some(spec) = super::orch_mcp_spec(start) {
+        let app_server = args.pop().unwrap_or_else(|| "app-server".to_owned());
+        let cmd = serde_json::to_string(&spec.command).map_err(io::Error::other)?;
+        let mcp_args = serde_json::to_string(&spec.args).map_err(io::Error::other)?;
+        let env_keys: Vec<&str> = spec.env.iter().map(|(k, _)| k.as_str()).collect();
+        let env_vars = serde_json::to_string(&env_keys).map_err(io::Error::other)?;
+        for option in [
+            format!("mcp_servers.aries_orch.command={cmd}"),
+            format!("mcp_servers.aries_orch.args={mcp_args}"),
+            format!("mcp_servers.aries_orch.env_vars={env_vars}"),
+        ] {
+            args.extend(["-c".to_owned(), option]);
+        }
+        args.push(app_server);
+    }
+    Ok(args)
+}
+
 /// Starts Codex as the provider's settings say, another account's folder
 /// given the usual one's rules and skills first ([`share`]).
 fn spawn(settings: &Value, cwd: &str, args: &[String], env: &[(&str, &str)]) -> io::Result<Process> {
@@ -867,7 +890,7 @@ impl Codex {
             return Ok(());
         }
         let settings = &self.start.settings;
-        let args = server_args(settings)?;
+        let args = server_args_for(&self.start)?;
         let env: Vec<_> = self
             .start
             .env
@@ -2020,5 +2043,46 @@ mod tests {
         let interactive_params = thread_base_params(&start);
         assert_eq!(interactive_params["sandbox"], "read-only");
         assert_eq!(interactive_params["approvalPolicy"], "on-request");
+    }
+
+    #[test]
+    fn server_args_injects_aries_orch_mcp_only_when_can_orchestrate() {
+        let mut start = Start {
+            family: "codex",
+            cwd: "/repo".into(),
+            settings: json!({}),
+            session: None,
+            model: None,
+            thinking: None,
+            mode: "auto".into(),
+            cost: 0.0,
+            env: vec![
+                ("ARIES_AGENT_TOKEN".into(), "secret-tok".into()),
+                ("ARIES_AGENT_ID".into(), "agent-1".into()),
+                ("ARIES_SERVICE_HOME".into(), "/tmp/aries home".into()),
+            ],
+            plugins: Vec::new(),
+            record: None,
+            append_system_prompt: None,
+            additional_directories: Vec::new(),
+            features: Value::Null,
+            fork_from: None,
+            fork_fallback_context: None,
+            access_policy: super::super::AccessPolicy::Standard,
+            orchestration: super::super::OrchestrationContext {
+                can_orchestrate: false,
+                aries_home: Some(std::path::PathBuf::from("/tmp/aries home")),
+            },
+        };
+        assert_eq!(server_args_for(&start).unwrap(), vec!["app-server"]);
+
+        start.orchestration.can_orchestrate = true;
+        let args = server_args_for(&start).unwrap();
+        assert_eq!(args.last().map(String::as_str), Some("app-server"));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.aries_orch.command="/tmp/aries home/bin/aries""#));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.aries_orch.args=["mcp-orch","--home","/tmp/aries home"]"#));
+        assert!(args.iter().any(|a| a == r#"mcp_servers.aries_orch.env_vars=["ARIES_AGENT_TOKEN","ARIES_AGENT_ID","ARIES_SERVICE_HOME"]"#));
+        // Secret token must NEVER appear directly in CLI arguments.
+        assert!(!args.iter().any(|a| a.contains("secret-tok")));
     }
 }

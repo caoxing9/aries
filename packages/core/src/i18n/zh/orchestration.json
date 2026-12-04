@@ -152,5 +152,7 @@
   "{} result queued": "{} 条结果待回传",
   "{} results queued": "{} 条结果待回传",
   "{} running": "{} 运行中",
-  "{} worker results delivered": "已汇总 {} 个子任务结果"
+  "{} worker": "{} 个子任务",
+  "{} worker results delivered": "已汇总 {} 个子任务结果",
+  "{} workers": "{} 个子任务"
 }
