@@ -251,9 +251,9 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
           title={t('Stop worker')}
           aria-label={t('Stop worker')}
           onClick={() => stopAgent(w.id)}
-          className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-(--danger) hover:opacity-100"
+          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-(--danger) hover:opacity-100"
         >
-          <Square className="size-2.5 fill-current" />
+          <Square className="size-3 fill-current" />
         </button>
       )}
       {canApply && (
@@ -266,14 +266,14 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
               openWorkerDiffDialog(w)
               onOpen?.()
             }}
-            className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <FileDiff className="size-3" />
+            <FileDiff className="size-3.5" />
           </button>
           <button
             type="button"
             onClick={() => void applyWorkerChanges(w, false)}
-            className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+            className="h-6 shrink-0 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
           >
             {t('Apply')}
           </button>
@@ -283,7 +283,7 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
         <button
           type="button"
           onClick={() => void applyWorkerChanges(w, false)}
-          className="shrink-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+          className="h-6 shrink-0 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
         >
           {t('Copy')}
         </button>
@@ -596,7 +596,7 @@ function SessionInspectorBody({
         <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
           <div className="flex items-center justify-between">
             <span className="text-[11.5px] font-medium text-muted-foreground">{t('Session relationships')}</span>
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center gap-1">
               {workers.length >= 2 && (
                 <button
                   type="button"
@@ -607,9 +607,9 @@ function SessionInspectorBody({
                     openWorkersCompare(agent.id)
                     onOverlayNavigate?.()
                   }}
-                  className="mr-0.5 flex h-6 items-center gap-1 rounded-md border border-border bg-background px-1.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                  className="mr-0.5 flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
                 >
-                  <Columns2 className="size-3 text-primary" />
+                  <Columns2 className="size-3.5 text-primary" />
                   <span>{t('Compare')}</span>
                 </button>
               )}
@@ -621,9 +621,9 @@ function SessionInspectorBody({
                   openHandoffDialog(agent)
                   onOverlayNavigate?.()
                 }}
-                className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                <ArrowRightLeft className="size-3.5" />
+                <ArrowRightLeft className="size-4" />
               </button>
               <button
                 type="button"
@@ -633,9 +633,9 @@ function SessionInspectorBody({
                   openDelegateDialog(agent)
                   onOverlayNavigate?.()
                 }}
-                className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                <GitFork className="size-3.5" />
+                <GitFork className="size-4" />
               </button>
               <button
                 type="button"
@@ -645,9 +645,9 @@ function SessionInspectorBody({
                   openSideChatDialog(agent)
                   onOverlayNavigate?.()
                 }}
-                className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                <MessageSquareDashed className="size-3.5" />
+                <MessageSquareDashed className="size-4" />
               </button>
             </div>
           </div>
@@ -860,17 +860,17 @@ function SessionInspectorBody({
             workers.length === 0 &&
             subs.length === 0 &&
             boardItems.length === 0 && (
-              <div className="flex items-center gap-1.5 pt-0.5">
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => {
                     openHandoffDialog(agent)
                     onOverlayNavigate?.()
                   }}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
+                  className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
                 >
                   <ArrowRightLeft className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{t('Handoff to another model…')}</span>
+                  <span className="truncate">{t('Handoff')}</span>
                 </button>
                 <button
                   type="button"
@@ -878,7 +878,7 @@ function SessionInspectorBody({
                     openDelegateDialog(agent)
                     onOverlayNavigate?.()
                   }}
-                  className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 py-1.5 text-[12px] text-foreground transition-colors hover:bg-accent"
+                  className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
                 >
                   <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="truncate">{t('Delegate subtask…')}</span>
@@ -915,16 +915,18 @@ export function SessionInspectorTrigger({
     let needs = 0
     let running = 0
     let ready = 0
-    for (const a of Object.values(s.agents)) {
-      if (a.archived || a.lineage?.role === 'handoff') continue
-      if (a.parentId !== agentId && a.lineage?.parentAgentId !== agentId) continue
+    for (const a of supervisedWorkersOf(s.agents, agentId)) {
       if (a.pending.length > 0) needs++
       if (isRunning(a)) running++
       else if (
-        a.lineage?.isolation === 'worktree' &&
-        !a.lineage.appliedAt &&
-        !a.lineage.worktreeRemoved &&
-        ((a.lineage.diffStat?.files.length ?? 0) > 0 || (a.lineage.diffStat?.additions ?? 0) > 0)
+        (a.lineage?.isolation === 'worktree' &&
+          !a.lineage.appliedAt &&
+          !a.lineage.worktreeRemoved &&
+          ((a.lineage.diffStat?.files.length ?? 0) > 0 || (a.lineage.diffStat?.additions ?? 0) > 0)) ||
+        (a.lineage?.isolation === 'isolated-dir' &&
+          !a.lineage.appliedAt &&
+          !a.lineage.worktreeRemoved &&
+          (a.lineage.artifacts?.length ?? 0) > 0)
       ) {
         ready++
       }
@@ -1036,7 +1038,7 @@ export function SessionInspectorCard({
       data-testid="session-inspector"
       data-summary-mode={mode}
       className={cn(
-        'scroll-thin absolute top-2 right-3 z-30 max-h-[min(calc(100%-1rem),560px)] w-[324px] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl bg-popover p-0 text-popover-foreground animate-in fade-in-0 zoom-in-[0.98] duration-150',
+        'scroll-thin absolute top-2 right-3 z-30 max-h-[calc(100%-1rem)] w-[372px] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl bg-popover p-0 text-popover-foreground animate-in fade-in-0 zoom-in-[0.98] duration-150',
         mode === 'pinned'
           ? 'border border-border/80 shadow-sm'
           : 'border border-border shadow-xl ring-1 ring-black/[0.04] dark:ring-white/[0.06]',

@@ -4620,17 +4620,15 @@ async fn automation_async_spawn_serializes_max_workers_and_aborts_cleanly_on_can
     let entered = svc.0.path().join("setup.entered");
     let release = svc.0.path().join("setup.release");
     let wt_path_file = svc.0.path().join("setup.wt_path");
+    let setup_cmd = format!(
+        "printf '%s' \"$ARIES_WORKTREE_DIR\" > \"{}\"; touch \"{}\"; i=0; while [ ! -f \"{}\" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done",
+        wt_path_file.display(),
+        entered.display(),
+        release.display()
+    );
     fs::write(
         repo.join("aries.json"),
-        json!({
-            "worktreeSetup": format!(
-                "printf '%s' \"$ARIES_WORKTREE_DIR\" > \"{}\"; touch \"{}\"; i=0; while [ ! -f \"{}\" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done",
-                wt_path_file.display(),
-                entered.display(),
-                release.display()
-            )
-        })
-        .to_string(),
+        json!({ "worktreeSetup": setup_cmd }).to_string(),
     )
     .unwrap();
     // Commit `aries.json` so every worker worktree sees it.
@@ -4686,12 +4684,21 @@ done
             release = root_release.display(),
         ),
     );
+    let canonical_repo = fs::canonicalize(&repo)
+        .unwrap_or_else(|_| repo.clone())
+        .display()
+        .to_string();
     fs::write(
         svc.0.path().join("config.json"),
         json!({
             "providers": {
                 "claude": { "enabled": true, "command": svc.0.path().join("claude") },
                 "codex": { "enabled": true, "command": svc.0.path().join("codex") }
+            },
+            "orchestration": {
+                "trustedWorktreeSetup": {
+                    canonical_repo: setup_cmd
+                }
             }
         })
         .to_string(),

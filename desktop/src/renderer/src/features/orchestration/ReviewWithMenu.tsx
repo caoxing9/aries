@@ -53,7 +53,7 @@ function ProviderChoiceList({
     return <p className="px-2 py-2 text-[12px] text-muted-foreground">{t('No ready providers available')}</p>
   }
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-1">
       {ordered.map((p) => {
         const def = p.models.find((m) => m.isDefault) ?? p.models[0]
         const other = p.id !== currentProvider
@@ -62,13 +62,13 @@ function ProviderChoiceList({
             key={p.id}
             type="button"
             onClick={() => onPick(p.id, def?.id)}
-            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] hover:bg-(--hl)"
+            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-(--hl)"
           >
-            <Mark provider={p.id} size={15} />
+            <Mark provider={p.id} size={16} />
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">{p.label}</span>
-            {def && <span className="max-w-28 truncate text-[11px] text-muted-foreground">{def.label}</span>}
+            {def && <span className="max-w-40 truncate text-[11.5px] text-muted-foreground">{def.label}</span>}
             {other && (
-              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
                 {t('2nd opinion')}
               </span>
             )}
@@ -122,25 +122,25 @@ export function ReviewWithButton({
       <PopoverContent
         align="end"
         sideOffset={6}
-        className="w-[290px] p-2"
+        className="w-[360px] max-w-[calc(100vw-24px)] p-3"
         data-summary-portal={inSummary ? 'true' : undefined}
       >
-        <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[11.5px] text-muted-foreground">
-          <ShieldCheck className="size-3.5 text-primary" />
+        <div className="mb-2 flex items-center gap-1.5 px-1 text-[12px] text-muted-foreground">
+          <ShieldCheck className="size-3.5 shrink-0 text-primary" />
           <span>{t('Read-only review on current uncommitted changes')}</span>
         </div>
         <input
           value={focus}
           onChange={(e) => setFocus(e.target.value)}
           placeholder={t('Optional focus (e.g. edge cases, security)…')}
-          className="mb-1.5 h-7 w-full rounded-md border bg-background px-2 text-[12px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+          className="mb-2 h-8 w-full rounded-lg border bg-background px-2.5 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
         />
-        <div className="mb-2 flex items-center rounded-md border bg-muted/40 p-0.5 text-[11px]">
+        <div className="mb-2.5 flex items-center rounded-lg border bg-muted/40 p-0.5 text-[11.5px]">
           <button
             type="button"
             onClick={() => setNotifyParent(false)}
             className={cn(
-              'flex-1 rounded px-1.5 py-0.5 transition-colors',
+              'flex-1 rounded-md px-2 py-1 transition-colors',
               !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
             )}
           >
@@ -150,7 +150,7 @@ export function ReviewWithButton({
             type="button"
             onClick={() => setNotifyParent(true)}
             className={cn(
-              'flex-1 rounded px-1.5 py-0.5 transition-colors',
+              'flex-1 rounded-md px-2 py-1 transition-colors',
               notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
             )}
           >
@@ -176,9 +176,9 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
   const [notifyParent, setNotifyParent] = useState(false)
   return (
     <Dialog open onOpenChange={(open) => !open && closeReviewDialog()}>
-      <DialogContent className="max-w-[400px] gap-3">
+      <DialogContent className="w-[min(92vw,540px)] gap-4 sm:max-w-none">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-[15px]">
+          <DialogTitle className="flex items-center gap-2 text-[16px]">
             <ScanEye className="size-4 text-primary" />
             {t('Review changes with…')}
           </DialogTitle>
@@ -190,14 +190,14 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
           value={focus}
           onChange={(e) => setFocus(e.target.value)}
           placeholder={t('Optional focus (e.g. edge cases, security)…')}
-          className="h-8 w-full rounded-md border bg-background px-2.5 text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+          className="h-9 w-full rounded-lg border bg-background px-3 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
         />
-        <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[11.5px]">
+        <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[12px]">
           <button
             type="button"
             onClick={() => setNotifyParent(false)}
             className={cn(
-              'flex-1 rounded-md px-2 py-1 transition-colors',
+              'flex-1 rounded-md px-2.5 py-1.5 transition-colors',
               !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
             )}
           >
@@ -207,7 +207,7 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
             type="button"
             onClick={() => setNotifyParent(true)}
             className={cn(
-              'flex-1 rounded-md px-2 py-1 transition-colors',
+              'flex-1 rounded-md px-2.5 py-1.5 transition-colors',
               notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
             )}
           >
@@ -248,9 +248,9 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && closeSideChatDialog()}>
-      <DialogContent className="max-w-[480px] gap-3">
+      <DialogContent className="w-[min(92vw,600px)] gap-4 sm:max-w-none">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-[15px]">
+          <DialogTitle className="flex items-center gap-2 text-[16px]">
             <MessageSquareDashed className="size-4 text-primary" />
             {t('Read-only side chat (/btw)')}
           </DialogTitle>
@@ -258,14 +258,14 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
             {t('Ask a quick question in this workspace without modifying files or polluting the main thread.')}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-1.5">
           {providers.map((p) => (
             <button
               key={p.id}
               type="button"
               onClick={() => setChosenProvider(p.id)}
               className={cn(
-                'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
+                'flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors',
                 chosenProvider === p.id
                   ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                   : 'border-border text-muted-foreground hover:bg-(--hl)',
@@ -278,7 +278,7 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
         </div>
         <textarea
           autoFocus
-          rows={3}
+          rows={4}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
@@ -287,14 +287,14 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
               submit()
             }
           }}
-          placeholder={t('Ask anything about this codebase…')}
-          className="w-full resize-none rounded-lg border bg-background px-3 py-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+          placeholder={t('Ask anything about this workspace…')}
+          className="scroll-thin min-h-[108px] w-full resize-y rounded-xl border bg-background px-3.5 py-2.5 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
         />
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={closeSideChatDialog}>
+        <div className="flex justify-end gap-2.5">
+          <Button variant="secondary" size="sm" className="h-8 px-3.5 text-[12.5px]" onClick={closeSideChatDialog}>
             {t('Cancel')}
           </Button>
-          <Button size="sm" disabled={!prompt.trim()} onClick={submit}>
+          <Button size="sm" className="h-8 px-4 text-[12.5px]" disabled={!prompt.trim()} onClick={submit}>
             {tf('Ask {}', providers.find((p) => p.id === chosenProvider)?.label ?? chosenProvider)}
           </Button>
         </div>

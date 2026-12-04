@@ -8,7 +8,7 @@ import { useMemo } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import { type Agent, providerFamily } from '@aries/core/model'
+import { type Agent, isSupervisedWorker, providerFamily } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
@@ -34,6 +34,24 @@ export function DecisionsScreen() {
   }
 
   const jumpTo = (agent: Agent, parent?: Agent) => {
+    if (isSupervisedWorker(agent)) {
+      let cur = agent
+      const seen = new Set<string>([cur.id])
+      let topParentId: string | undefined = parent?.id || agent.parentId
+      while (isSupervisedWorker(cur)) {
+        const nextId = cur.parentId || cur.lineage?.parentAgentId
+        if (!nextId || seen.has(nextId)) break
+        seen.add(nextId)
+        const next = agents[nextId]
+        if (!next || next.archived) break
+        topParentId = next.id
+        cur = next
+      }
+      if (topParentId && agents[topParentId] && !agents[topParentId].archived) {
+        router.push({ pathname: '/worker', params: { parentId: topParentId, workerId: agent.id } })
+        return
+      }
+    }
     const pid = parent?.id || agent.parentId
     if (pid && agents[pid] && !agents[pid].archived) {
       router.push({ pathname: '/worker', params: { parentId: pid, workerId: agent.id } })
@@ -122,21 +140,21 @@ export function DecisionsScreen() {
                       </Text>
                     </View>
                   </View>
-                  <View className="flex-row gap-2">
+                  <View className="flex-row gap-2.5">
                     {paused && (
                       <Pressable
                         onPress={() => void resumeCollaboration(a.id)}
-                        className="h-9 flex-1 flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-3 active:opacity-75"
+                        className="h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 active:opacity-75"
                       >
                         <Icon sf="play.fill" md="play-arrow" size={12} color="primary-foreground" />
-                        <Text className="text-xs font-semibold text-primary-foreground">{t('Resume')}</Text>
+                        <Text className="text-[13px] font-semibold text-primary-foreground">{t('Resume')}</Text>
                       </Pressable>
                     )}
                     <Pressable
                       onPress={() => jumpTo(a)}
-                      className="h-9 flex-1 items-center justify-center rounded-full bg-secondary px-3 active:opacity-75"
+                      className="h-10 flex-1 items-center justify-center rounded-full bg-secondary px-3.5 active:opacity-75"
                     >
-                      <Text className="text-xs font-semibold text-foreground">{t('Open')}</Text>
+                      <Text className="text-[13px] font-semibold text-foreground">{t('Open')}</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -192,30 +210,32 @@ export function DecisionsScreen() {
                       </Text>
                     </View>
                   </View>
-                  <View className="flex-row gap-2">
+                  <View className="flex-row gap-2.5">
                     {canApplyWorktree && (
                       <Pressable
                         onPress={() => void applyWorkerChanges(w)}
-                        className="h-9 flex-1 flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-3 active:opacity-75"
+                        className="h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 active:opacity-75"
                       >
-                        <Icon sf="checkmark" md="check" size={12} color="primary-foreground" />
-                        <Text className="text-xs font-semibold text-primary-foreground">{t('Apply changes')}</Text>
+                        <Icon sf="checkmark" md="check" size={13} color="primary-foreground" />
+                        <Text className="text-[13px] font-semibold text-primary-foreground">{t('Apply changes')}</Text>
                       </Pressable>
                     )}
                     {canCopyArtifacts && (
                       <Pressable
                         onPress={() => void applyWorkerChanges(w)}
-                        className="h-9 flex-1 flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-3 active:opacity-75"
+                        className="h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 active:opacity-75"
                       >
-                        <Icon sf="doc.on.doc" md="content-copy" size={12} color="primary-foreground" />
-                        <Text className="text-xs font-semibold text-primary-foreground">{t('Copy to workspace')}</Text>
+                        <Icon sf="doc.on.doc" md="content-copy" size={13} color="primary-foreground" />
+                        <Text className="text-[13px] font-semibold text-primary-foreground">
+                          {t('Copy to workspace')}
+                        </Text>
                       </Pressable>
                     )}
                     <Pressable
                       onPress={() => jumpTo(w, parent)}
-                      className="h-9 flex-1 items-center justify-center rounded-full bg-secondary px-3 active:opacity-75"
+                      className="h-10 flex-1 items-center justify-center rounded-full bg-secondary px-3.5 active:opacity-75"
                     >
-                      <Text className="text-xs font-semibold text-foreground">{t('Inspect')}</Text>
+                      <Text className="text-[13px] font-semibold text-foreground">{t('Inspect')}</Text>
                     </Pressable>
                   </View>
                 </View>

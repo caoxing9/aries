@@ -3,6 +3,7 @@
 // for you, run, failed or ended unread, most pressing first; and what is
 // pressed on it (open one, answer an approval) done here.
 
+import { isSupervisedWorker } from '@aries/core/model'
 import { onLang } from '@aries/core/i18n'
 import { isZh } from '@/i18n'
 import { answerPermission, newChatHere, openAgent, useApp } from '@/store/app'
@@ -10,6 +11,7 @@ import { create } from 'zustand'
 import { menuBarIconOn, notchIslandOn, useSettings } from '@/store/settings'
 import { playTune } from '@/lib/chiptune'
 import { limitWindow, useLimits } from './composer/bars'
+import { openWorkerView } from './orchestration/store'
 import type { IslandRow, IslandState } from '../../../shared/island'
 import { islandRowsOf, islandSound, islandStateOf } from './islandState'
 
@@ -87,8 +89,31 @@ if (bridge) {
   })
 
   bridge.onAsk((ask) => {
-    if (ask.kind === 'open') openAgent(ask.agentId)
-    else if (ask.kind === 'new') newChatHere()
+    if (ask.kind === 'open') {
+      const agents = useApp.getState().agents
+      const target = agents[ask.agentId]
+      if (target && isSupervisedWorker(target)) {
+        // Walk up to the top-level non-supervised ancestor (cycle-safe) so nested grandchildren open under their main thread.
+        let cur = target
+        const seen = new Set<string>([cur.id])
+        let topParentId: string | undefined
+        while (isSupervisedWorker(cur)) {
+          const nextId = cur.parentId || cur.lineage?.parentAgentId
+          if (!nextId || seen.has(nextId)) break
+          seen.add(nextId)
+          const next = agents[nextId]
+          if (!next || next.archived) break
+          topParentId = next.id
+          cur = next
+        }
+        if (topParentId) {
+          openAgent(topParentId)
+          openWorkerView(topParentId, ask.agentId)
+          return
+        }
+      }
+      openAgent(ask.agentId)
+    } else if (ask.kind === 'new') newChatHere()
     else answerPermission(ask.agentId, ask.permissionId, ask.allow, ask.actionId ? { actionId: ask.actionId } : {})
   })
 }

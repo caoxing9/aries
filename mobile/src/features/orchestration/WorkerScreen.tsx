@@ -374,18 +374,18 @@ function ActionChip({
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      className={`flex-row items-center gap-1 rounded-full px-3 py-1.5 ${
+      className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
         primary ? 'bg-primary' : destructive ? 'bg-destructive/12' : 'bg-secondary'
       } ${disabled ? 'opacity-40' : 'active:opacity-75'}`}
     >
       <Icon
         sf={sf}
         md={md}
-        size={12}
+        size={13}
         color={primary ? 'primary-foreground' : destructive ? 'destructive' : 'foreground'}
       />
       <Text
-        className={`text-xs font-medium ${
+        className={`text-[13px] font-medium ${
           primary ? 'text-primary-foreground' : destructive ? 'text-destructive' : 'text-foreground'
         }`}
       >
@@ -498,8 +498,8 @@ function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => vo
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              className="max-h-12 border-b border-border bg-card"
-              contentContainerClassName="flex-row items-center gap-1.5 px-3 py-2"
+              className="max-h-14 border-b border-border bg-card"
+              contentContainerClassName="flex-row items-center gap-2 px-3.5 py-2.5"
             >
               {data.files.map((f) => {
                 const on = selected.has(f.path)
@@ -508,18 +508,18 @@ function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => vo
                   <Pressable
                     key={f.path}
                     onPress={() => toggleFile(f.path)}
-                    className={`flex-row items-center gap-1 rounded-full border px-2.5 py-1 ${
+                    className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
                       on ? 'border-primary bg-primary/10' : 'border-border bg-secondary'
                     }`}
                   >
                     <Icon
                       sf={on ? 'checkmark.circle.fill' : 'circle'}
                       md={on ? 'check-circle' : 'radio-button-unchecked'}
-                      size={12}
+                      size={13}
                       color={on ? 'primary' : 'faint'}
                     />
-                    <Text className="font-mono text-[11px] font-semibold text-muted-foreground">{badge}</Text>
-                    <Text className="max-w-[160px] font-mono text-[11px] text-foreground" numberOfLines={1}>
+                    <Text className="font-mono text-xs font-semibold text-muted-foreground">{badge}</Text>
+                    <Text className="max-w-[220px] font-mono text-xs text-foreground" numberOfLines={1}>
                       {f.path.split('/').pop() || f.path}
                     </Text>
                   </Pressable>

@@ -26,6 +26,31 @@ const present = <T>(x: T | null | undefined): x is T => x !== null && x !== unde
 // ---------------------------------------------------------------------------
 // Schedules
 
+export interface ScheduleOrchestrationPolicy {
+  allowOrchestration?: boolean
+  maxDepth?: number
+  maxWorkers?: number
+  workerTimeoutSecs?: number
+  runTimeoutSecs?: number
+}
+
+export function scheduleOrchestrationOf(v: unknown): ScheduleOrchestrationPolicy | undefined {
+  const orch = o(v)
+  if (!Object.keys(orch).length) return undefined
+  const allowOrchestration = typeof orch.allowOrchestration === 'boolean' ? orch.allowOrchestration : undefined
+  const maxDepth = n(orch, 'maxDepth')
+  const maxWorkers = n(orch, 'maxWorkers')
+  const workerTimeoutSecs = n(orch, 'workerTimeoutSecs')
+  const runTimeoutSecs = n(orch, 'runTimeoutSecs')
+  return {
+    ...(allowOrchestration !== undefined ? { allowOrchestration } : {}),
+    ...(maxDepth !== undefined ? { maxDepth } : {}),
+    ...(maxWorkers !== undefined ? { maxWorkers } : {}),
+    ...(workerTimeoutSecs !== undefined ? { workerTimeoutSecs } : {}),
+    ...(runTimeoutSecs !== undefined ? { runTimeoutSecs } : {}),
+  }
+}
+
 export interface Schedule {
   id: string
   /** Its name, or "Untitled automation". */
@@ -70,6 +95,8 @@ export interface Schedule {
   /** What its trigger found when it began, left aside: a run asked for by hand takes them. */
   skipped: number
   probeError?: string
+  /** Optional cross-provider orchestration guardrails (`schedule["orchestration"]`). */
+  orchestration?: ScheduleOrchestrationPolicy
 }
 
 /** A JSON object of strings as pairs (`triggerOptions`, `options`). */
@@ -128,6 +155,7 @@ export function scheduleOf(v: unknown): Schedule | null {
     reply: s(v, 'reply') ?? '',
     skipped: list(v, 'skipped').length,
     probeError: filled(s(v, 'probeError')),
+    orchestration: scheduleOrchestrationOf(o(v).orchestration),
   }
 }
 
@@ -270,6 +298,8 @@ export interface PluginAutomation {
   trigger: string
   prompt: string
   params: PluginParam[]
+  /** Optional default cross-provider orchestration policy from the plugin manifest. */
+  orchestration?: ScheduleOrchestrationPolicy
 }
 
 function paramOf(v: unknown, of: PluginParam['of'] = { kind: 'own' }): PluginParam {
@@ -330,6 +360,7 @@ export function pluginOf(v: unknown): Plugin | null {
       trigger: s(o(a).trigger, 'id') ?? '',
       prompt: s(a, 'prompt') ?? '',
       params: list(a, 'params').map((p) => paramOf(p, { kind: 'automation', id: s(a, 'id') ?? '' })),
+      orchestration: scheduleOrchestrationOf(o(a).orchestration),
     })),
     triggers: list(v, 'triggers').map((t) => ({
       id: s(t, 'id') ?? '',

@@ -6,8 +6,11 @@ import {
   CircleDashed,
   CircleDot,
   Clock,
+  Columns2,
+  Copy,
   ChevronDown,
   ChevronRight,
+  FolderOutput,
   GitBranch,
   ListTodo,
   LoaderCircle,
@@ -37,7 +40,7 @@ import {
 } from '@aries/core/conversation'
 import { runTime } from '@aries/core/text'
 import { Mark } from '../composer/marks'
-import { applyWorkerChanges, openWorkerView, resumeCollaboration } from '../orchestration'
+import { applyWorkerChanges, openWorkersCompare, openWorkerView, resumeCollaboration } from '../orchestration'
 import { useElapsed, workerActivitySummary } from '../orchestration/activity'
 import { Spark } from '../shell/StatusMark'
 import { StatusDot } from '../StatusDot'
@@ -165,7 +168,7 @@ export function WorkTracks({ agent }: { agent: Agent }) {
         </div>
       )}
       {open && (
-        <div className="scroll-thin mt-0.5 max-h-[200px] overflow-y-auto rounded-xl border bg-card p-1 shadow-sm">
+        <div className="scroll-thin mt-1 max-h-[300px] overflow-y-auto rounded-xl border bg-card p-1.5 shadow-sm">
           {open === 'todo' && todos && (
             <TodoRows lines={todos} running={running} all={allTodos} onToggle={() => setAllTodos(!allTodos)} />
           )}
@@ -177,25 +180,40 @@ export function WorkTracks({ agent }: { agent: Agent }) {
   )
 }
 
-/** Interactive board of Aries-orchestrated supervised workers (cross-provider review, side chats, worktree workers). */
+/** Interactive board of Aries-orchestrated supervised workers (cross-provider review, side chats, worktree/isolated workers). */
 function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers: Agent[] }) {
   return (
-    <div className="flex flex-col gap-0.5" data-testid="workers-board">
+    <div className="flex flex-col gap-1" data-testid="workers-board">
+      {workers.length >= 2 && (
+        <div className="flex items-center justify-end px-2 pt-0.5 pb-1">
+          <button
+            type="button"
+            onClick={() => openWorkersCompare(parentId)}
+            className="flex h-6 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
+          >
+            <Columns2 className="size-3 text-primary" />
+            <span>{t('Compare workers')}</span>
+          </button>
+        </div>
+      )}
       {workers.map((w) => {
         const running = isRunning(w)
         const dot = w.pending.length ? 'needs-you' : running ? 'running' : w.status === 'error' ? 'failed' : 'done'
         const lineage = w.lineage
         const diff = lineage?.diffStat
+        const artifacts = lineage?.artifacts ?? []
+        const isIsoDir = lineage?.isolation === 'isolated-dir'
         const canApply =
           lineage?.isolation === 'worktree' &&
           !running &&
           !lineage.appliedAt &&
           !lineage.worktreeRemoved &&
           ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
+        const canCopy = isIsoDir && !running && !lineage?.appliedAt && !lineage?.worktreeRemoved && artifacts.length > 0
         return (
           <div
             key={w.id}
-            className="group/w flex min-h-[30px] w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] hover:bg-(--hl)"
+            className="group/w flex min-h-[34px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] hover:bg-(--hl)"
           >
             <button
               type="button"
@@ -203,43 +221,60 @@ function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers:
               className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
             >
               <StatusDot status={dot} />
-              <Mark provider={w.provider} size={14} />
-              <span className="max-w-44 truncate font-medium text-foreground">{lineage?.label || w.title}</span>
+              <Mark provider={w.provider} size={15} />
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground">{lineage?.label || w.title}</span>
               {w.model && (
-                <span className="hidden max-w-28 truncate font-mono text-[10.5px] text-muted-foreground sm:inline">
+                <span className="hidden max-w-44 shrink-0 truncate font-mono text-[11px] text-muted-foreground sm:inline">
                   {w.model}
                 </span>
               )}
               {lineage?.isolation === 'shared-readonly' && (
-                <span className="flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">
-                  <ShieldCheck className="size-2.5" />
+                <span className="flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">
+                  <ShieldCheck className="size-3" />
                   RO
                 </span>
               )}
               {lineage?.isolation === 'worktree' && (
-                <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
-                  <GitBranch className="size-2.5" />
+                <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                  <GitBranch className="size-3" />
                   WT
                 </span>
               )}
+              {isIsoDir && (
+                <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                  <FolderOutput className="size-3" />
+                  {t('Isolated')}
+                </span>
+              )}
               {diff && (diff.additions > 0 || diff.deletions > 0) && (
-                <span className="shrink-0 font-mono text-[10.5px]">
+                <span className="shrink-0 font-mono text-[11px]">
                   <span className="text-(--success)">+{diff.additions}</span>{' '}
                   <span className="text-(--danger)">−{diff.deletions}</span>
                 </span>
               )}
-              {lineage?.appliedAt && <span className="shrink-0 text-[10.5px] text-(--success)">{t('Applied')}</span>}
+              {lineage?.appliedAt && <span className="shrink-0 text-[11px] text-(--success)">{t('Applied')}</span>}
             </button>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1.5">
               {canApply && (
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="h-5 px-1.5 text-[11px]"
+                  className="h-6 px-2 text-[11.5px]"
                   onClick={() => void applyWorkerChanges(w)}
                 >
                   <Check className="size-3" />
                   {t('Apply')}
+                </Button>
+              )}
+              {canCopy && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-[11.5px]"
+                  onClick={() => void applyWorkerChanges(w)}
+                >
+                  <Copy className="size-3" />
+                  {t('Copy')}
                 </Button>
               )}
               {running && (
@@ -248,9 +283,9 @@ function ManagedWorkersBoard({ parentId, workers }: { parentId: string; workers:
                   title={t('Stop')}
                   aria-label={t('Stop')}
                   onClick={() => stopAgent(w.id)}
-                  className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-(--danger)"
+                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-(--danger)"
                 >
-                  <Square className="size-2.5 fill-current" />
+                  <Square className="size-3 fill-current" />
                 </button>
               )}
             </div>

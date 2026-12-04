@@ -54,7 +54,7 @@ export function CollabBar({ agent }: { agent: Agent }) {
     <View className="mx-3 mb-2 overflow-hidden rounded-2xl border border-border bg-card">
       <Pressable
         onPress={() => setOpen((was) => !was)}
-        className="flex-row items-center gap-2 px-3 py-2 active:bg-accent"
+        className="flex-row items-center gap-2.5 px-3.5 py-2.5 active:bg-accent"
       >
         {paused ? (
           <Icon sf="exclamationmark.triangle.fill" md="warning" size={14} color="destructive" />
@@ -66,29 +66,27 @@ export function CollabBar({ agent }: { agent: Agent }) {
 
         <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
           <Text
-            className={`text-xs font-semibold ${paused ? 'text-destructive' : 'text-foreground'}`}
+            className={`text-[13px] font-semibold ${paused ? 'text-destructive' : 'text-foreground'}`}
             numberOfLines={1}
           >
             {headline}
           </Text>
           {!paused && runningCount > 0 && (
-            <Text className="text-[11px] font-medium text-primary">{tf('{} running', runningCount)}</Text>
+            <Text className="text-xs font-medium text-primary">{tf('{} running', runningCount)}</Text>
           )}
           {needsApproval > 0 && (
-            <View className="rounded-full bg-warning/15 px-1.5 py-0.5">
-              <Text className="text-[10.5px] font-semibold text-warning">{tf('{} needs you', needsApproval)}</Text>
+            <View className="rounded-full bg-warning/15 px-2 py-0.5">
+              <Text className="text-[11px] font-semibold text-warning">{tf('{} needs you', needsApproval)}</Text>
             </View>
           )}
-          {!paused && queued > 0 && (
-            <Text className="text-[11px] text-muted-foreground">{tf('{} queued', queued)}</Text>
-          )}
+          {!paused && queued > 0 && <Text className="text-xs text-muted-foreground">{tf('{} queued', queued)}</Text>}
           {!paused && boardItems.length > 0 && workers.length > 0 && (
-            <Text className="text-[11px] text-muted-foreground">
+            <Text className="text-xs text-muted-foreground">
               {t('Shared board')} · {boardItems.length}
             </Text>
           )}
           {!paused && !!statsLabel && (
-            <Text className="text-[11px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
+            <Text className="text-xs text-faint" style={{ fontVariant: ['tabular-nums'] }}>
               {statsLabel}
             </Text>
           )}
@@ -117,7 +115,7 @@ export function CollabBar({ agent }: { agent: Agent }) {
       </Pressable>
 
       {open && (
-        <ScrollView className="max-h-60 border-t border-border" contentContainerClassName="gap-1 px-3 py-2">
+        <ScrollView className="max-h-80 border-t border-border" contentContainerClassName="gap-1.5 px-3 py-2.5">
           {workers.map((w) => {
             const fam = providerFamily(w.provider, providers)
             const diff = w.lineage?.diffStat
@@ -127,14 +125,14 @@ export function CollabBar({ agent }: { agent: Agent }) {
               <Pressable
                 key={w.id}
                 onPress={() => router.push({ pathname: '/worker', params: { parentId: agent.id, workerId: w.id } })}
-                className="flex-row items-center gap-2.5 rounded-xl px-2 py-2 active:bg-accent"
+                className="flex-row items-center gap-2.5 rounded-xl px-2.5 py-2.5 active:bg-accent"
               >
-                <ProviderMark family={fam} size={15} />
+                <ProviderMark family={fam} size={16} />
                 <View className="min-w-0 flex-1">
-                  <Text className="text-xs font-medium text-foreground" numberOfLines={1}>
+                  <Text className="text-[13px] font-medium text-foreground" numberOfLines={1}>
                     {w.lineage?.label || w.title}
                   </Text>
-                  <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>
+                  <Text className="text-xs text-muted-foreground" numberOfLines={1}>
                     {w.model || providers.find((p) => p.id === w.provider)?.label || w.provider}
                     {diff && (diff.additions > 0 || diff.deletions > 0)
                       ? ` · +${diff.additions} −${diff.deletions}`
@@ -197,10 +195,10 @@ export function CollabBar({ agent }: { agent: Agent }) {
               setOpen(false)
               openCrossModelSheet({ agentId: agent.id })
             }}
-            className="mt-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-secondary py-2 active:opacity-75"
+            className="mt-1.5 flex-row items-center justify-center gap-1.5 rounded-xl bg-secondary py-2.5 active:opacity-75"
           >
-            <Icon sf="sparkles" md="auto-awesome" size={13} color="primary" />
-            <Text className="text-xs font-semibold text-primary">{t('Ask another model…')}</Text>
+            <Icon sf="sparkles" md="auto-awesome" size={14} color="primary" />
+            <Text className="text-[13px] font-semibold text-primary">{t('Ask another model…')}</Text>
           </Pressable>
         </ScrollView>
       )}

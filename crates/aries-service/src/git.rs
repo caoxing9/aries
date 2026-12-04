@@ -710,10 +710,55 @@ async fn create_dirty_snapshot_commit(root: &str, head_sha: &str) -> Result<Opti
     Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
 }
 
+/// Returns the canonical repository key used to store `worktreeSetup` trust entries.
+fn canonical_repo_key(source_root: &str) -> String {
+    std::fs::canonicalize(source_root)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| source_root.to_owned())
+}
+
+/// Checks whether `hook` in `<source_root>/aries.json` (or `sophon.json`) has been
+/// explicitly trusted in `<home>/config.json` (`orchestration.trustedWorktreeSetup`).
+/// Requires an exact match on both canonical repo root and hook command so any edit
+/// to `aries.json` after `git pull` must be re-approved before executing.
+pub fn is_worktree_setup_trusted(home: &Path, source_root: &str, hook: &str) -> bool {
+    let Ok(cfg) = crate::config::read(home) else {
+        return false;
+    };
+    let Some(map) = cfg
+        .pointer("/orchestration/trustedWorktreeSetup")
+        .and_then(Value::as_object)
+    else {
+        return false;
+    };
+    let canonical = canonical_repo_key(source_root);
+    map.get(&canonical)
+        .or_else(|| map.get(source_root))
+        .and_then(Value::as_str)
+        .is_some_and(|trusted| trusted.trim() == hook.trim())
+}
+
+/// Records explicit user trust for `hook` in `source_root` inside `<home>/config.json`.
+#[cfg(test)]
+pub fn trust_worktree_setup(home: &Path, source_root: &str, hook: &str) -> std::io::Result<Value> {
+    let key = canonical_repo_key(source_root);
+    crate::config::update(
+        home,
+        &json!({
+            "orchestration": {
+                "trustedWorktreeSetup": {
+                    key: hook.trim(),
+                }
+            }
+        }),
+    )
+}
+
 /// Runs optional `"worktreeSetup"` shell hook configured in `<repoRoot>/aries.json`
-/// (with fallback to `sophon.json`) inside the newly created worker worktree.
-/// Never fails worktree creation; returns structured `{ ok, warning?, output? }`.
-async fn run_worktree_setup(source_root: &str, worktree_dir: &str) -> Option<Value> {
+/// (with fallback to `sophon.json`) inside the newly created worker worktree ONLY
+/// when the exact repo + hook command has been explicitly trusted in `<home>/config.json`.
+/// Never fails worktree creation; returns structured `{ ok, skipped?, requiresTrust?, warning?, output? }`.
+async fn run_worktree_setup(home: &Path, source_root: &str, worktree_dir: &str) -> Option<Value> {
     let root_path = Path::new(source_root);
     let config_path = if root_path.join("aries.json").is_file() {
         root_path.join("aries.json")
@@ -728,6 +773,16 @@ async fn run_worktree_setup(source_root: &str, worktree_dir: &str) -> Option<Val
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
+    if !is_worktree_setup_trusted(home, source_root, hook) {
+        return Some(json!({
+            "ok": false,
+            "skipped": true,
+            "requiresTrust": true,
+            "repoRoot": canonical_repo_key(source_root),
+            "command": hook,
+            "warning": "Skipped untrusted worktreeSetup hook in aries.json — approve this repo's setup command before executing",
+        }));
+    }
     let output = match timeout(
         Duration::from_secs(60),
         Command::new("sh")
@@ -862,7 +917,7 @@ pub async fn worktree_for_worker(
     }
     let path_str = target.display().to_string();
     let git_dir = crate::provider::policy::resolve_worktree_git_dir(&path_str);
-    let setup_result = run_worktree_setup(&root, &path_str).await;
+    let setup_result = run_worktree_setup(home, &root, &path_str).await;
     let mut out = json!({
         "id": id,
         "path": path_str,
@@ -1625,9 +1680,11 @@ mod tests {
         run(&repo, &["commit", "-q", "-m", "initial"]);
 
         // Configure optional `aries.json` worktreeSetup hook.
+        let hook_cmd =
+            r#"printf '%s|%s' "$ARIES_SOURCE_DIR" "$ARIES_WORKTREE_DIR" > .setup-marker"#;
         std::fs::write(
             repo.join("aries.json"),
-            r#"{"worktreeSetup": "printf '%s|%s' \"$ARIES_SOURCE_DIR\" \"$ARIES_WORKTREE_DIR\" > .setup-marker"}"#,
+            serde_json::to_string(&json!({ "worktreeSetup": hook_cmd })).unwrap(),
         )
         .unwrap();
         // Dirty tracked file + untracked file in parent repo.
@@ -1637,11 +1694,38 @@ mod tests {
         let head_before = run(&repo, &["rev-parse", "HEAD"]);
 
         let home = dir.path().join("home");
+        // Untrusted repo hook must NEVER execute automatically.
+        let untrusted_wt =
+            worktree_for_worker(&home, repo.to_str().unwrap(), None, "m2-untrusted", true)
+                .await
+                .expect("untrusted worktree");
+        assert_eq!(untrusted_wt["setupResult"]["ok"], false);
+        assert_eq!(untrusted_wt["setupResult"]["skipped"], true);
+        assert_eq!(untrusted_wt["setupResult"]["requiresTrust"], true);
+        assert!(!PathBuf::from(untrusted_wt["path"].as_str().unwrap())
+            .join(".setup-marker")
+            .exists());
+        remove_worker_worktree(
+            repo.to_str().unwrap(),
+            untrusted_wt["path"].as_str().unwrap(),
+            true,
+        )
+        .await
+        .expect("cleanup untrusted wt");
+
+        // Explicitly trust this repo + exact hook command, then create the worker worktree.
+        trust_worktree_setup(&home, repo.to_str().unwrap(), hook_cmd).expect("trust hook");
         let wt = worktree_for_worker(&home, repo.to_str().unwrap(), None, "m2-test", true)
             .await
             .expect("dirty snapshot worktree");
         assert_eq!(wt["fromDirty"], true);
         assert_eq!(wt["setupResult"]["ok"], true);
+        // If `aries.json` changes the hook later, trust must no longer match.
+        assert!(!is_worktree_setup_trusted(
+            &home,
+            repo.to_str().unwrap(),
+            "echo tampered > .setup-marker"
+        ));
         // Parent HEAD, working tree, and index must remain completely untouched.
         assert_eq!(run(&repo, &["rev-parse", "HEAD"]), head_before);
         assert_eq!(run(&repo, &["status", "--porcelain"]), status_before);
