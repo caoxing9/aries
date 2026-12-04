@@ -25,7 +25,8 @@ in [`packages/`](packages).
 
 > **The name.** Aries, the Ram: the first sign of the zodiac, and a fire sign. The spring equinox is called the First
 > Point of Aries (♈): the origin every star's position is measured from. The icon is a magic circle of stars drawn in
-> that fire, its centre left empty for that origin, for the agents to turn round.
+> neon on the night sky, its centre left empty for that origin, for the agents to turn round. Settings has it in other
+> lights too: Ember, the circle drawn in the Ram's fire, among them.
 
 ## Features
 

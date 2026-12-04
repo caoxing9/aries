@@ -21,7 +21,8 @@ Aries 通过自带的 Rust 服务运行电脑上的 Claude Code、Codex 和 Grok
 服务用 Rust 编写（[`crates/aries-service/`](crates/aries-service)），Mac 应用用 Electron 和 React 编写（[`desktop/`](desktop/README.md)），手机应用（iPhone 和 Android）用 Expo 和 React Native 编写（[`mobile/`](mobile/README.md)），两端共用的代码在 [`packages/`](packages)。
 
 > **名字的由来。** Aries 是白羊座：黄道十二宫的第一宫，火象星座。春分点也叫「白羊点」（♈），是天球坐标的原点，
-> 每一颗星的位置都从这里量起。图标是一座用火焰般的光画成的星辰魔法阵，正中留空：那里就是这个原点，智能体围着它转。
+> 每一颗星的位置都从这里量起。图标是一座在夜空里用霓虹画成的星辰魔法阵，正中留空：那里就是这个原点，智能体围着它转。
+> 设置里还能换成别的配色，比如用白羊的火焰画成的「余烬」。
 
 ## 功能
 
