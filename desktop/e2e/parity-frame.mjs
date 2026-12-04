@@ -134,7 +134,36 @@ async function pass(lang) {
     await more.press('Enter')
     await page.getByRole('menuitem', { name: T('Archive workspace', '归档对话') }).waitFor()
     await shot('07-row-menu')
+    const fromMore = await page.getByRole('menuitem').allInnerTexts()
     await page.keyboard.press('Escape')
+    await page.getByRole('menu').waitFor({ state: 'detached' })
+
+    // A right-click on a row: the same menu, at the pointer; the row is not opened by it.
+    const openBefore = await sidebar.locator('[data-selected]').innerText()
+    const at = await row.boundingBox()
+    await row.click({ button: 'right', position: { x: 60, y: 16 } })
+    const menu = page.getByRole('menu')
+    await menu.waitFor()
+    await shot('07b-row-right-click')
+    check(
+      JSON.stringify(await page.getByRole('menuitem').allInnerTexts()) === JSON.stringify(fromMore),
+      'a right-click on a row opens the menu its "…" does',
+    )
+    const where = await menu.boundingBox()
+    check(Math.abs(where.x - (at.x + 60)) < 12 && where.y >= at.y, 'the right-click menu opens at the pointer')
+    check(
+      (await sidebar.locator('[data-selected]').innerText()) === openBefore,
+      'a right-click leaves the open row open',
+    )
+    await page.getByRole('menuitem', { name: T('Rename', '重命名') }).click()
+    await page.getByRole('dialog').getByRole('textbox').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    // A conversation's own row (its workspace has several) has it too.
+    await sidebar.getByTestId('conversation-row').first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: T('Archive', '归档'), exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('menu').waitFor({ state: 'detached' })
 
     // A project's +: a new conversation in it, its draft row first in its list.
     const billing = page.locator('[data-project-row]').filter({ hasText: 'billing-api' })

@@ -57,8 +57,15 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -293,6 +300,9 @@ function RowButton({
   )
 }
 
+/** A row's menu is the same from its "…" and from a right-click: whether it is the right-click's, for its rows to be that menu's. */
+const RightClicked = createContext(false)
+
 /** A menu's row: its icon, its words and a line under them, a check when it is the one chosen. */
 function MenuRow({
   icon,
@@ -309,16 +319,22 @@ function MenuRow({
   danger?: boolean
   onSelect: () => void
 }) {
+  const Item = useContext(RightClicked) ? ContextMenuItem : DropdownMenuItem
   return (
-    <DropdownMenuItem variant={danger ? 'destructive' : 'default'} onSelect={onSelect} className="items-start">
+    <Item variant={danger ? 'destructive' : 'default'} onSelect={onSelect} className="items-start">
       {icon && <span className="mt-0.5 flex [&>svg]:size-4">{icon}</span>}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{label}</span>
         {description && <span className="truncate text-[11.5px] text-muted-foreground">{description}</span>}
       </span>
       {checked && <Check className="mt-0.5 ml-2 size-4" />}
-    </DropdownMenuItem>
+    </Item>
   )
+}
+
+/** The line between a row's menu's groups. */
+function MenuLine() {
+  return useContext(RightClicked) ? <ContextMenuSeparator /> : <DropdownMenuSeparator />
 }
 
 // ---------------------------------------------------------------------------
@@ -934,7 +950,8 @@ function NumberBadge({ n }: { n?: number }) {
 /**
  * The frame of a row (a conversation's, a workspace's): its fill when chosen,
  * the pointer's over it; its actions under the pointer and while its menu is
- * open, its mark at its end otherwise (none while ⌘ shows its number).
+ * open, its mark at its end otherwise (none while ⌘ shows its number). A
+ * right-click anywhere on it opens the same menu where the pointer is.
  */
 function Row({
   selected,
@@ -967,56 +984,63 @@ function Row({
       data-status={status}
       data-selected={selected || undefined}
     >
-      <div className="group flex items-center rounded-lg pr-1 transition-colors hover:bg-sidebar-accent/60">
-        <button
-          type="button"
-          onClick={onOpen}
-          className={cn(
-            'flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left',
-            status === 'idle' && !badge && !extra && 'pr-1',
-          )}
-        >
-          {leading}
-          <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{title}</span>
-          <NumberBadge n={badge} />
-        </button>
-        {extra}
-        {!badge && (
-          <div
-            className={cn(
-              'flex shrink-0 items-center overflow-hidden transition-opacity',
-              // Under the pointer, and while the keyboard is on the row (its actions are reached by Tab).
-              menuOpen
-                ? 'max-w-[200px] opacity-100'
-                : 'max-w-0 opacity-0 group-focus-within:max-w-[200px] group-focus-within:opacity-100 group-hover:max-w-[200px] group-hover:opacity-100',
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div className="group flex items-center rounded-lg pr-1 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60">
+            <button
+              type="button"
+              onClick={onOpen}
+              className={cn(
+                'flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left',
+                status === 'idle' && !badge && !extra && 'pr-1',
+              )}
+            >
+              {leading}
+              <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">{title}</span>
+              <NumberBadge n={badge} />
+            </button>
+            {extra}
+            {!badge && (
+              <div
+                className={cn(
+                  'flex shrink-0 items-center overflow-hidden transition-opacity',
+                  // Under the pointer, and while the keyboard is on the row (its actions are reached by Tab).
+                  menuOpen
+                    ? 'max-w-[200px] opacity-100'
+                    : 'max-w-0 opacity-0 group-focus-within:max-w-[200px] group-focus-within:opacity-100 group-hover:max-w-[200px] group-hover:opacity-100',
+                )}
+              >
+                {actions}
+                <DropdownMenu onOpenChange={setMenuOpen}>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={t('More')}
+                      className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07]"
+                    >
+                      <Ellipsis className="size-3.5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             )}
-          >
-            {actions}
-            <DropdownMenu onOpenChange={setMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t('More')}
-                  className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07]"
-                >
-                  <Ellipsis className="size-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
-            </DropdownMenu>
+            {!badge && status !== 'idle' && (
+              <span
+                className={cn(
+                  'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-focus-within:max-w-0 group-focus-within:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
+                  menuOpen ? 'max-w-0 opacity-0' : 'max-w-[19.5px]',
+                )}
+              >
+                <StatusMark status={status} className="mr-[4.5px]" />
+              </span>
+            )}
           </div>
-        )}
-        {!badge && status !== 'idle' && (
-          <span
-            className={cn(
-              'pointer-events-none flex shrink-0 items-center overflow-hidden transition-opacity group-focus-within:max-w-0 group-focus-within:opacity-0 group-hover:max-w-0 group-hover:opacity-0',
-              menuOpen ? 'max-w-0 opacity-0' : 'max-w-[19.5px]',
-            )}
-          >
-            <StatusMark status={status} className="mr-[4.5px]" />
-          </span>
-        )}
-      </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <RightClicked.Provider value>{menu}</RightClicked.Provider>
+        </ContextMenuContent>
+      </ContextMenu>
     </div>
   )
 }
@@ -1203,7 +1227,7 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
                 else openFrameDialog({ kind: 'rename-workspace', id: w.id, name: w.name })
               }}
             />
-            <DropdownMenuSeparator />
+            <MenuLine />
             <MenuRow icon={<Archive />} danger label={t('Archive workspace')} onSelect={archive} />
           </>
         }
