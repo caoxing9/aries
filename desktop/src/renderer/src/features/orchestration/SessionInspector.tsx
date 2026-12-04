@@ -60,7 +60,7 @@ import { checkTone, prIsOpen, prTone, scriptsOf } from '../review/git'
 import { openDialog, refreshGit, runGit, useReview } from '../review/store'
 import { Spark } from '../shell/StatusMark'
 import { openInBrowser } from '../timeline/store'
-import { useElapsed, workerActivitySummary } from './activity'
+import { formatElapsed, useElapsed, workerActivitySummary } from './activity'
 import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
 import {
@@ -291,6 +291,17 @@ function SessionInspectorBody({
   const activeNotifyingWorkers = workers.filter((w) => isRunning(w) && w.lineage?.notifyParent).length
   const pendingInbox = agent?.pendingInboxCount ?? 0
   const paused = !!agent?.collaborationStopped || (agent?.consecutiveWorkerFailures ?? 0) >= 3
+  const orchStatsSummary = useMemo(() => {
+    const stats = agent?.orchStats
+    if (!stats || stats.totalWorkers <= 0) return ''
+    const parts: string[] = [tf(stats.totalWorkers === 1 ? '{} worker' : '{} workers', stats.totalWorkers)]
+    if (stats.activeWorkers > 0) parts.push(tf('{} running', stats.activeWorkers))
+    if (stats.totalDurationMs && stats.totalDurationMs >= 1000) parts.push(formatElapsed(stats.totalDurationMs))
+    if (stats.totalCostUsd !== undefined && stats.totalCostUsd > 0) {
+      parts.push(stats.totalCostUsd < 0.01 ? '<$0.01' : `$${stats.totalCostUsd.toFixed(2)}`)
+    }
+    return parts.join(' · ')
+  }, [agent?.orchStats])
 
   useEffect(() => {
     let alive = true
@@ -687,6 +698,14 @@ function SessionInspectorBody({
               {workers.map((w) => (
                 <InspectorWorkerRow key={w.id} parentId={agent.id} worker={w} onOpen={onOverlayNavigate} />
               ))}
+            </div>
+          )}
+          {orchStatsSummary && (
+            <div
+              data-testid="inspector-orch-stats"
+              className="flex items-center justify-between px-0.5 pt-0.5 text-[11px] text-muted-foreground tabular-nums"
+            >
+              <span className="truncate">{orchStatsSummary}</span>
             </div>
           )}
 

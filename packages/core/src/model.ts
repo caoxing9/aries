@@ -404,6 +404,13 @@ export interface AgentSegment {
   summary?: string
 }
 
+export interface AgentOrchStats {
+  totalWorkers: number
+  activeWorkers: number
+  totalCostUsd?: number
+  totalDurationMs?: number
+}
+
 export interface Agent {
   id: string
   workspaceId?: string
@@ -451,6 +458,8 @@ export interface Agent {
   pendingInboxCount?: number
   /** Number of active (running/settling) notifying child workers this parent is waiting on. */
   waitingOnWorkers?: number
+  /** Rolled-up orchestration tree stats when this conversation has supervised workers. */
+  orchStats?: AgentOrchStats
 }
 
 function lineageOf(v: unknown): AgentLineage | undefined {
@@ -500,6 +509,22 @@ function segmentsOf(v: unknown): AgentSegment[] {
     .filter((s): s is AgentSegment => !!s)
 }
 
+function orchStatsOf(v: unknown): AgentOrchStats | undefined {
+  const s = obj(v, 'orchStats')
+  if (!s) return undefined
+  const totalWorkers = num(s, 'totalWorkers')
+  const activeWorkers = num(s, 'activeWorkers')
+  if (totalWorkers === undefined || activeWorkers === undefined) return undefined
+  const totalCostUsd = num(s, 'totalCostUsd')
+  const totalDurationMs = num(s, 'totalDurationMs')
+  return {
+    totalWorkers,
+    activeWorkers,
+    ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
+    ...(totalDurationMs !== undefined ? { totalDurationMs } : {}),
+  }
+}
+
 export function agentOf(v: unknown): Agent | null {
   const id = str(v, 'id')
   if (!id) return null
@@ -514,6 +539,7 @@ export function agentOf(v: unknown): Agent | null {
   const consecutiveWorkerFailures = num(v, 'consecutiveWorkerFailures')
   const pendingInboxCount = num(v, 'pendingInboxCount')
   const waitingOnWorkers = num(v, 'waitingOnWorkers')
+  const orchStats = orchStatsOf(v)
   return {
     id,
     workspaceId: str(v, 'workspaceId'),
@@ -551,6 +577,7 @@ export function agentOf(v: unknown): Agent | null {
     ...(consecutiveWorkerFailures ? { consecutiveWorkerFailures } : {}),
     ...(pendingInboxCount ? { pendingInboxCount } : {}),
     ...(waitingOnWorkers ? { waitingOnWorkers } : {}),
+    ...(orchStats ? { orchStats } : {}),
   }
 }
 

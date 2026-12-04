@@ -223,6 +223,26 @@ fn kept<T>(key: &str, with: impl FnOnce(&mut Kept) -> T) -> T {
     with(&mut all.iter_mut().find(|(known, _)| known == key).expect("just added").1)
 }
 
+/// Fast, non-blocking lookup of the last cached quota windows for Claude provider `name`
+/// (never spawns subprocesses or makes network requests).
+pub fn cached(name: &str) -> Option<Value> {
+    let all = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (at, windows) = all
+        .iter()
+        .find(|(known, _)| known == name)?
+        .1
+        .read
+        .as_ref()?;
+    let age = at.elapsed();
+    if age > Duration::from_secs(30 * 60) || windows.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "windows": windows,
+        "cachedAgeSecs": age.as_secs(),
+    }))
+}
+
 /// Asks Anthropic with `token`: the answer, or what to tell the person.
 async fn ask(token: &str) -> Result<Value, (String, Option<Duration>)> {
     // The token goes to curl on its input, not among its arguments, which

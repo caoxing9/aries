@@ -109,6 +109,7 @@ describe('agentOf', () => {
       consecutiveWorkerFailures: 2,
       pendingInboxCount: 1,
       waitingOnWorkers: 2,
+      orchStats: { totalWorkers: 2, activeWorkers: 1, totalCostUsd: 0.24, totalDurationMs: 42_000 },
     })!
     const worker = agentOf({
       id: 'w1',
@@ -139,6 +140,13 @@ describe('agentOf', () => {
     expect(parent.consecutiveWorkerFailures).toBe(2)
     expect(parent.pendingInboxCount).toBe(1)
     expect(parent.waitingOnWorkers).toBe(2)
+    expect(parent.orchStats).toEqual({
+      totalWorkers: 2,
+      activeWorkers: 1,
+      totalCostUsd: 0.24,
+      totalDurationMs: 42_000,
+    })
+    expect(worker.orchStats).toBeUndefined()
     expect(isSupervisedWorker(worker)).toBe(true)
     expect(isSupervisedWorker(promoted)).toBe(false)
     const map = { p1: parent, w1: worker, w2: promoted }

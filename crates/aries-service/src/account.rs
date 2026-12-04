@@ -1,11 +1,67 @@
 use crate::provider;
 use serde_json::{Value, json};
-use std::{io, path::Path, process::Stdio, time::Duration};
+use std::{
+    collections::HashMap,
+    io,
+    path::Path,
+    process::Stdio,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
     time::timeout,
 };
+
+const QUOTA_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+
+/// Last successfully fetched usage entries keyed by `providerId` so orchestration
+/// target discovery can surface cached quota snapshots without spawning any CLIs.
+static CACHED_QUOTA: Mutex<Option<HashMap<String, (Instant, Value)>>> = Mutex::new(None);
+
+fn record_cached_quota(entries: &[Value]) {
+    let now = Instant::now();
+    let mut guard = CACHED_QUOTA
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    for entry in entries {
+        if entry["error"].is_string() {
+            continue;
+        }
+        let Some(provider_id) = entry["providerId"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(windows) = entry["windows"].as_array().filter(|w| !w.is_empty()) else {
+            continue;
+        };
+        let mut snapshot = json!({ "windows": windows });
+        if let Some(plan) = entry["planLabel"].as_str().filter(|s| !s.is_empty()) {
+            snapshot["planLabel"] = json!(plan);
+        }
+        map.insert(provider_id.to_owned(), (now, snapshot));
+    }
+}
+
+/// Fast, non-blocking read-only lookup of any already-cached quota snapshot for
+/// `provider_id`. Never spawns CLIs or performs network requests.
+pub fn cached_quota(provider_id: &str) -> Option<Value> {
+    {
+        let guard = CACHED_QUOTA
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((at, snapshot)) = guard.as_ref().and_then(|map| map.get(provider_id)) {
+            let age = at.elapsed();
+            if age <= QUOTA_CACHE_TTL {
+                let mut out = snapshot.clone();
+                out["cachedAgeSecs"] = json!(age.as_secs());
+                return Some(out);
+            }
+        }
+    }
+    crate::agent_usage::cached(provider_id).or_else(|| crate::claude_usage::cached(provider_id))
+}
 
 async fn codex(method: &str, params: &Value) -> Result<Value, String> {
     let binary = provider::binary("codex").ok_or("Codex is not installed")?;
@@ -154,6 +210,7 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
                     providers.push(entry);
                 }
             }
+            record_cached_quota(&providers);
             Ok(json!({"providers":providers}))
         }
         Some("provider.credits.list.request") => {
@@ -199,6 +256,27 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_quota_stores_valid_windows_and_skips_errors() {
+        record_cached_quota(&[
+            json!({
+                "providerId": "test-cached-ok",
+                "planLabel": "Pro",
+                "windows": [{"id": "primary", "label": "Session", "usedPct": 15.0}],
+            }),
+            json!({
+                "providerId": "test-cached-err",
+                "windows": [],
+                "error": "rate limited",
+            }),
+        ]);
+        let hit = cached_quota("test-cached-ok").expect("cached quota");
+        assert_eq!(hit["planLabel"], "Pro");
+        assert_eq!(hit["windows"][0]["usedPct"], 15.0);
+        assert!(hit["cachedAgeSecs"].as_u64().is_some());
+        assert!(cached_quota("test-cached-err").is_none());
+    }
 
     #[test]
     fn available_credits_group_by_kind_and_spend_first_expiry() {

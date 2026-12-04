@@ -1082,6 +1082,20 @@ fn session_mcp_servers(
     out
 }
 
+/// Builds the ACP `mcpServers` list for a live Antigravity session: project
+/// `.mcp.json` / `.gemini/mcp_config.json` servers plus the host-managed
+/// `aries_orch` stdio server when `start.orchestration.can_orchestrate` is true
+/// (never persisted to profile config or exposed in `list_mcp_servers`).
+fn session_mcp_servers_for(start: &Start, supports_http: bool, supports_sse: bool) -> Vec<Value> {
+    let mut out = session_mcp_servers(&start.settings, &start.cwd, supports_http, supports_sse);
+    if let Some(orch) = super::acp_orch_mcp_server(start)
+        && !out.iter().any(|s| s["name"] == "aries_orch")
+    {
+        out.push(orch);
+    }
+    out
+}
+
 /// Collects ACP `session/load` replayed `session/update` notifications into
 /// normalized Aries timeline items.
 #[derive(Default)]
@@ -4130,7 +4144,7 @@ impl Antigravity {
                 started.pointer("/agentCapabilities/mcpCapabilities/http") == Some(&Value::Bool(true));
             let supports_sse =
                 started.pointer("/agentCapabilities/mcpCapabilities/sse") == Some(&Value::Bool(true));
-            let mcp_servers = session_mcp_servers(&settings, &cwd, supports_http, supports_sse);
+            let mcp_servers = session_mcp_servers_for(&self.start, supports_http, supports_sse);
             let supports_append_prompt = started
                 .pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
                 == Some(&Value::Bool(true));
@@ -6491,6 +6505,60 @@ mod tests {
         // Removing profile server leaves project servers intact.
         let after_rm = mutate_mcp_server(&settings, "remove", &json!({"name": "my-api"}), Some(&cwd)).unwrap();
         assert!(!after_rm.iter().any(|s| s["name"] == "my-api"));
+
+        // Host-managed `aries_orch` MCP server is injected ONLY when `can_orchestrate` is true
+        // and never pollutes `list_mcp_servers`.
+        let mut start = Start {
+            family: "antigravity",
+            cwd: cwd.clone(),
+            settings: settings.clone(),
+            session: None,
+            model: None,
+            thinking: None,
+            mode: "default".into(),
+            cost: 0.0,
+            env: vec![
+                ("ARIES_AGENT_TOKEN".into(), "tok-1".into()),
+                ("ARIES_AGENT_ID".into(), "ag-1".into()),
+                ("ARIES_SERVICE_HOME".into(), "/tmp/aries-svc".into()),
+            ],
+            plugins: Vec::new(),
+            record: None,
+            append_system_prompt: None,
+            additional_directories: Vec::new(),
+            features: Value::Null,
+            fork_from: None,
+            fork_fallback_context: None,
+            access_policy: super::super::AccessPolicy::Standard,
+            orchestration: super::super::OrchestrationContext {
+                can_orchestrate: false,
+                aries_home: Some(PathBuf::from("/tmp/aries-svc")),
+            },
+        };
+        let without_orch = session_mcp_servers_for(&start, false, false);
+        assert!(!without_orch.iter().any(|s| s["name"] == "aries_orch"));
+
+        start.orchestration.can_orchestrate = true;
+        let with_orch = session_mcp_servers_for(&start, false, false);
+        let orch = with_orch
+            .iter()
+            .find(|s| s["name"] == "aries_orch")
+            .expect("injected aries_orch");
+        assert_eq!(orch["command"], "/tmp/aries-svc/bin/aries");
+        assert_eq!(orch["args"], json!(["mcp-orch", "--home", "/tmp/aries-svc"]));
+        assert_eq!(
+            orch["env"],
+            json!([
+                {"name": "ARIES_AGENT_TOKEN", "value": "tok-1"},
+                {"name": "ARIES_AGENT_ID", "value": "ag-1"},
+                {"name": "ARIES_SERVICE_HOME", "value": "/tmp/aries-svc"}
+            ])
+        );
+        assert!(
+            !list_mcp_servers(&settings, Some(&cwd))
+                .iter()
+                .any(|s| s["name"] == "aries_orch")
+        );
     }
 
     #[test]

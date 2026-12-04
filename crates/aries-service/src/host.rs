@@ -371,6 +371,10 @@ impl Host {
             if let Some(lineage) = agent["lineage"].as_object_mut() {
                 lineage.remove("settling");
             }
+            if let Some(obj) = agent.as_object_mut() {
+                obj.remove("turnStartedAt");
+                obj.remove("timeoutBaseAt");
+            }
             agent["pendingPermissions"] = json!([]);
             let provider = agent["provider"].as_str().unwrap_or_default();
             if let Some(family) = provider::family(provider, &config["providers"][provider]) {
@@ -1010,14 +1014,11 @@ impl Host {
     }
 
     /// The turn the agent was in is over. Returns `Some(reply)` when the agent
-    /// actually transitioned out of `running`.
-    fn finished(&mut self, agent: &str, outcome: &Outcome) -> Option<Option<String>> {
-        if self
-            .state
-            .agents
-            .get(agent)
-            .is_none_or(|record| record["status"] != "running")
-        {
+    /// actually transitioned out of `running` or `initializing`.
+    pub(crate) fn finished(&mut self, agent: &str, outcome: &Outcome) -> Option<Option<String>> {
+        if self.state.agents.get(agent).is_none_or(|record| {
+            !matches!(record["status"].as_str(), Some("running" | "initializing"))
+        }) {
             return None;
         }
         self.stopping.remove(agent);
@@ -1075,6 +1076,20 @@ impl Host {
                     .is_some_and(|queue| !queue.is_empty()));
         let record = self.state.agents.get_mut(agent).unwrap();
         let quiet_worker_done = crate::orchestration::is_notifying_worker(record);
+        if let Some(started) = record["turnStartedAt"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        {
+            let elapsed_ms = (chrono::Utc::now() - started.to_utc())
+                .num_milliseconds()
+                .max(0) as u64;
+            let prev = record["totalDurationMs"].as_u64().unwrap_or(0);
+            record["totalDurationMs"] = json!(prev.saturating_add(elapsed_ms));
+        }
+        if let Some(obj) = record.as_object_mut() {
+            obj.remove("turnStartedAt");
+            obj.remove("timeoutBaseAt");
+        }
         record["status"] = json!(if ended == "failed" { "error" } else { "idle" });
         record["pendingPermissions"] = json!([]);
         record["updatedAt"] = now();
@@ -1269,7 +1284,10 @@ impl Host {
                 if record["status"] == "running" {
                     return;
                 }
+                let started_at = now();
                 record["status"] = json!("running");
+                record["turnStartedAt"] = started_at.clone();
+                record["timeoutBaseAt"] = started_at;
                 record["readTo"] = Value::Null;
                 record["requiresAttention"] = json!(false);
                 self.stopping.remove(agent);
@@ -1364,8 +1382,12 @@ impl Host {
                     return;
                 };
                 asked.retain(|request| request["id"] != permission.as_str());
-                if asked.is_empty() && record["attentionReason"] == "permission" {
+                let empty = asked.is_empty();
+                if empty && record["attentionReason"] == "permission" {
                     record["requiresAttention"] = json!(false);
+                }
+                if empty && matches!(record["status"].as_str(), Some("running" | "initializing")) {
+                    record["timeoutBaseAt"] = now();
                 }
                 self.publish(
                     "agent_stream",
@@ -1441,6 +1463,9 @@ fn enrich_agent(home: &std::path::Path, state: &State, agent: &Value) -> Value {
         let waiting = crate::orchestration::active_notifying_workers(state, &id);
         if waiting > 0 {
             out["waitingOnWorkers"] = json!(waiting);
+        }
+        if let Some(stats) = crate::orchestration::tree_stats(state, &id) {
+            out["orchStats"] = stats;
         }
     }
     if let Some(provider) = out["provider"].as_str().map(str::to_owned) {
@@ -1734,11 +1759,16 @@ pub(crate) fn send_turn(
     if record["title"].as_str().is_none_or(str::is_empty) {
         record["title"] = json!(prompt.chars().take(72).collect::<String>());
     }
+    let ts = now();
     record["status"] = json!("running");
+    if !running || record["turnStartedAt"].is_null() {
+        record["turnStartedAt"] = ts.clone();
+        record["timeoutBaseAt"] = ts.clone();
+    }
     record["readTo"] = Value::Null;
     record["requiresAttention"] = json!(false);
-    record["lastUserMessageAt"] = now();
-    record["updatedAt"] = now();
+    record["lastUserMessageAt"] = ts.clone();
+    record["updatedAt"] = ts;
     host.persist().map_err(|error| error.to_string())?;
     host.update_agent(agent_id);
     if !running {

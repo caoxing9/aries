@@ -8,7 +8,7 @@
 use crate::{
     git,
     host::{self, Host, Shared, envelope},
-    provider::{self, Outcome},
+    provider::{self, FailureKind, Outcome},
     state::{State, id},
 };
 use serde_json::{Value, json};
@@ -29,30 +29,42 @@ pub const MAX_CONSECUTIVE_FAILURES: u64 = 3;
 pub const MAX_INBOX_PER_PARENT: usize = 64;
 /// Default character budget for a structured handoff brief.
 pub const HANDOFF_BUDGET_CHARS: usize = 12_000;
+/// Default per-worker turn timeout (30 minutes) to prevent cohort barrier deadlocks.
+/// Set `config["orchestration"]["workerTimeoutSecs"]` or per-worker `timeoutSecs` to `0` to disable.
+pub const DEFAULT_WORKER_TIMEOUT_SECS: u64 = 1_800;
 
 const SKILL_CONTENT: &str = r#"---
 name: aries-orchestration
-description: Delegate parallel subtasks or cross-provider reviews to another coding agent via the local `aries` CLI. Use ONLY when a task genuinely benefits from independent parallel work or a second-opinion review from another model/provider — never for ordinary single-agent coding.
+description: Cross-provider multi-model collaboration via Aries (`aries_orch` MCP tool or local `aries` CLI). Prefer your provider's own native subagent, swarm, or workflow tools for same-provider parallel work; use Aries ONLY when collaborating across different providers, models, or accounts.
 ---
 
-Use the `aries` CLI (already on `PATH` with `ARIES_AGENT_TOKEN` set; run `aries delegate --list` to inspect ready providers and models, e.g. `claude`, `codex`, `antigravity`, `grok`, or `provider:model`):
+Prefer this provider's own native subagent, swarm, or workflow tools for intra-provider parallel work. Use Aries orchestration when a task benefits from collaborating with another provider, model, or account (second opinions, independent cross-checks, complementary capabilities, or cross-provider parallel tracks).
 
+Use the `aries_orch` MCP tool when available, or fall back to the local `aries` CLI (`ARIES_AGENT_TOKEN` is already set in your environment):
+
+- Discover ready providers, models, capabilities, and cached quota dynamically:
+  MCP: `aries_orch` with `{"action": "targets"}`
+  CLI: `aries delegate --list [--json]`
 - Delegate asynchronously (never blocks; results arrive automatically in a coalesced follow-up turn for both `worker` and `reviewer` roles):
-  `aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group <id>] [--label <name>] <<'EOF'`
+  MCP: `aries_orch` with `{"action": "delegate", "to": "<target>", "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|worktree|shared", "group": "<id>", "label": "<name>"}`
+  CLI:
+  `aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group <id>] [--label <name>] [--timeout <secs>] <<'EOF'`
   `<focused instructions>`
   `EOF`
 - Inspect, follow up, read, or stop workers:
+  MCP: `aries_orch` with `action: "status" | "send" | "read" | "cancel"`
+  CLI:
   `aries worker status [id...]`
   `aries worker send <id> <<'EOF' ... EOF`
   `aries worker read <id> [--tail 20] [--full]`
   `aries worker cancel <id>`
 
-Defaults: `reviewer` runs `shared-readonly` (sees uncommitted edits safely); `worker` defaults to an isolated git `worktree` when in a git repo. Never poll in a loop — finish your turn and wait for Aries to deliver coalesced worker results.
+Defaults: `reviewer` runs `shared-readonly` (inspects the workspace safely without modifying files); `worker` defaults to an isolated git `worktree` when inside a git repository. Never poll in a loop — finish your turn and wait for Aries to deliver coalesced worker results.
 "#;
 
 const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
   "name": "aries-orchestration",
-  "description": "Delegate parallel subtasks or cross-provider reviews via the local aries CLI.",
+  "description": "Cross-provider multi-model collaboration via Aries (aries_orch MCP tool and local aries CLI).",
   "version": "1.0.0"
 }
 "#;
@@ -197,13 +209,15 @@ pub(crate) fn ensure_skill(home: &Path) {
 
 /// Ensures a minimal Claude Code `--plugin-dir` bundle exists under
 /// `<home>/orchestration-plugin` so Claude discovers `aries-orchestration`
-/// natively as an on-demand skill with zero extra system-prompt bloat.
+/// natively as an on-demand skill and attaches the host-managed `aries_orch`
+/// stdio MCP server via `.mcp.json` with zero extra system-prompt bloat.
 pub(crate) fn ensure_claude_plugin(home: &Path) -> Option<std::path::PathBuf> {
     let root = home.join("orchestration-plugin");
     let manifest_dir = root.join(".claude-plugin");
     let manifest_file = manifest_dir.join("plugin.json");
     let skill_dir = root.join("skills").join("aries-orchestration");
     let skill_file = skill_dir.join("SKILL.md");
+    let mcp_file = root.join(".mcp.json");
     if fs::read_to_string(&manifest_file).ok().as_deref() != Some(CLAUDE_PLUGIN_MANIFEST) {
         fs::create_dir_all(&manifest_dir).ok()?;
         fs::write(&manifest_file, CLAUDE_PLUGIN_MANIFEST).ok()?;
@@ -211,6 +225,37 @@ pub(crate) fn ensure_claude_plugin(home: &Path) -> Option<std::path::PathBuf> {
     if fs::read_to_string(&skill_file).ok().as_deref() != Some(SKILL_CONTENT) {
         fs::create_dir_all(&skill_dir).ok()?;
         fs::write(&skill_file, SKILL_CONTENT).ok()?;
+    }
+    let aries_bin = {
+        let candidate = home.join("bin").join("aries");
+        #[cfg(unix)]
+        {
+            candidate
+        }
+        #[cfg(not(unix))]
+        {
+            if candidate.is_file() {
+                candidate
+            } else {
+                std::env::current_exe().unwrap_or(candidate)
+            }
+        }
+    };
+    let mcp_content = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({
+            "mcpServers": {
+                "aries_orch": {
+                    "command": aries_bin.display().to_string(),
+                    "args": ["mcp-orch", "--home", home.display().to_string()],
+                }
+            }
+        }))
+        .ok()?
+    );
+    if fs::read_to_string(&mcp_file).ok().as_deref() != Some(mcp_content.as_str()) {
+        fs::create_dir_all(&root).ok()?;
+        fs::write(&mcp_file, &mcp_content).ok()?;
     }
     Some(root)
 }
@@ -264,7 +309,7 @@ pub(crate) fn system_prompt_hint(
         format!(" Ready providers: {}.", providers.join(", "))
     };
     Some(format!(
-        "Aries orchestration skill (`{}`): ONLY when the user asks for parallel subtasks, cross-provider delegation, or a second-opinion review, read that file first and use the local `aries` CLI (`aries delegate` / `aries worker`). Never invoke it for ordinary single-agent coding.{}",
+        "Aries cross-provider orchestration (`{}`): Prefer this provider's native subagent/swarm/workflow tools for same-provider parallel work. ONLY when a task calls for collaborating with another provider, model, or account (second opinion, cross-check, or cross-provider delegation), read that file and use the `aries_orch` MCP tool (or `aries delegate` / `aries worker` CLI). Discover targets dynamically via `targets` / `aries delegate --list`.{}",
         skill_path.display(),
         targets
     ))
@@ -288,6 +333,7 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
         obj.remove("forkFrom");
         obj.remove("forkFallbackContext");
         obj.remove("workerInstructions");
+        obj.remove("timeoutBaseAt");
     }
 }
 
@@ -507,7 +553,8 @@ fn score_model_match(wanted: &str, model: &Value) -> Option<(u8, u8, Reverse<usi
     Some((tier, is_default, Reverse(id.len())))
 }
 
-/// Lists enabled/ready providers and their discovered models for `aries delegate --list`.
+/// Lists enabled providers and their discovered models, capabilities, sign-in
+/// state, and any already-cached quota snapshot (non-blocking; never spawns CLIs).
 pub(crate) fn list_targets(config: &Value) -> Value {
     let snapshot = provider::snapshot(config);
     let entries: Vec<Value> = snapshot["entries"]
@@ -516,6 +563,7 @@ pub(crate) fn list_targets(config: &Value) -> Value {
         .flatten()
         .filter(|e| e["enabled"] != false)
         .map(|e| {
+            let prov = e["provider"].as_str().unwrap_or_default();
             let models: Vec<Value> = e["models"]
                 .as_array()
                 .into_iter()
@@ -528,12 +576,20 @@ pub(crate) fn list_targets(config: &Value) -> Value {
                     })
                 })
                 .collect();
-            json!({
+            let mut item = json!({
                 "provider": e["provider"],
                 "label": e["label"],
+                "family": e["family"],
+                "enabled": e["enabled"] == true,
                 "status": e["status"],
+                "signedIn": e["signedIn"] == true,
                 "models": models,
-            })
+                "capabilities": e["capabilities"],
+            });
+            if let Some(quota) = crate::account::cached_quota(prov) {
+                item["quota"] = quota;
+            }
+            item
         })
         .collect();
     json!({ "providers": entries })
@@ -920,11 +976,112 @@ pub(crate) fn active_notifying_workers(state: &State, parent_id: &str) -> usize 
         .count()
 }
 
+/// Resolves the effective per-worker turn timeout (in seconds) for `agent`.
+/// Precedence: per-worker `lineage.timeoutSecs` -> `config.orchestration.workerTimeoutSecs` -> `DEFAULT_WORKER_TIMEOUT_SECS`.
+/// `0` explicitly disables timeout enforcement.
+pub(crate) fn worker_timeout_secs(config: &Value, agent: &Value) -> u64 {
+    if let Some(secs) = agent.pointer("/lineage/timeoutSecs").and_then(Value::as_u64) {
+        return secs;
+    }
+    if let Some(secs) = config
+        .pointer("/orchestration/workerTimeoutSecs")
+        .and_then(Value::as_u64)
+    {
+        return secs;
+    }
+    DEFAULT_WORKER_TIMEOUT_SECS
+}
+
+/// Checks active supervised workers against their turn timeout. Workers waiting
+/// on `pendingPermissions` are never timed out. A timed-out worker is dropped,
+/// marked `error` with `"Worker timed out after Xs"`, and delivered to its parent
+/// so any siblings sharing a `wakeGroupId` are immediately unblocked.
+pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
+    let timed_out: Vec<(String, u64)> = {
+        let host = shared.borrow();
+        let config = crate::config::read(&host.home).unwrap_or(Value::Null);
+        let now_utc = chrono::Utc::now();
+        host.state
+            .agents
+            .iter()
+            .filter_map(|(agent_id, agent)| {
+                if !agent["archivedAt"].is_null() {
+                    return None;
+                }
+                let is_supervised =
+                    agent.pointer("/lineage/visibility").and_then(Value::as_str)
+                        == Some("supervised")
+                        && agent["parentAgentId"].as_str().is_some()
+                        && agent.pointer("/lineage/role").and_then(Value::as_str)
+                            != Some("handoff");
+                if !is_supervised {
+                    return None;
+                }
+                if !matches!(agent["status"].as_str(), Some("running" | "initializing")) {
+                    return None;
+                }
+                // Never time out a worker politely waiting for human approval.
+                if agent["pendingPermissions"]
+                    .as_array()
+                    .is_some_and(|p| !p.is_empty())
+                {
+                    return None;
+                }
+                let timeout_secs = worker_timeout_secs(&config, agent);
+                if timeout_secs == 0 {
+                    return None;
+                }
+                let anchor_str = agent["timeoutBaseAt"]
+                    .as_str()
+                    .or_else(|| agent["turnStartedAt"].as_str())
+                    .or_else(|| agent["lastUserMessageAt"].as_str())
+                    .or_else(|| agent["createdAt"].as_str())?;
+                let anchor = chrono::DateTime::parse_from_rfc3339(anchor_str).ok()?;
+                let elapsed = (now_utc - anchor.to_utc()).num_seconds();
+                (elapsed >= timeout_secs as i64).then(|| (agent_id.clone(), timeout_secs))
+            })
+            .collect()
+    };
+
+    for (worker_id, timeout_secs) in timed_out {
+        let outcome = Outcome::failed_with(
+            FailureKind::Fatal,
+            format!("Worker timed out after {timeout_secs}s"),
+        );
+        let (force_canceled_descendants, reply) = {
+            let mut host = shared.borrow_mut();
+            // Re-verify still running and without pending permissions after re-acquiring borrow.
+            let still_due = host.state.agents.get(&worker_id).is_some_and(|agent| {
+                agent["archivedAt"].is_null()
+                    && matches!(agent["status"].as_str(), Some("running" | "initializing"))
+                    && agent["pendingPermissions"]
+                        .as_array()
+                        .is_none_or(Vec::is_empty)
+            });
+            if !still_due {
+                continue;
+            }
+            let descendants = on_parent_cancel(&mut host, &worker_id);
+            host.drop_session(&worker_id);
+            let reply = host.finished(&worker_id, &outcome);
+            (descendants, reply)
+        };
+        for child_id in force_canceled_descendants {
+            on_finished(shared, &child_id, &Outcome::Canceled, None);
+        }
+        if let Some(reply) = reply {
+            on_finished(shared, &worker_id, &outcome, reply.as_deref());
+        }
+    }
+}
+
 /// Periodic reconciler (called at daemon startup and every 2s):
+/// - enforces per-worker turn timeouts (unblocking `wakeGroupId` barriers)
 /// - keeps warm parent sessions alive while notifying workers are running
 /// - retries/flushes any ready deliveries persisted in `state.inbox` (respecting
 ///   exponential backoff for transient failures).
 pub(crate) fn reconcile_inboxes(shared: &Shared) {
+    enforce_worker_timeouts(shared);
     let due_parents: Vec<String> = {
         let mut host = shared.borrow_mut();
         host.keepalive_waiting_parents();
@@ -1090,6 +1247,10 @@ pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) {
             child["archivedAt"] = at.clone();
             child["status"] = json!("idle");
             child["pendingPermissions"] = json!([]);
+            if let Some(obj) = child.as_object_mut() {
+                obj.remove("turnStartedAt");
+                obj.remove("timeoutBaseAt");
+            }
         }
         host.drop_session(child_id);
         remove_review_diff_artifact(&host.home, child_id);
@@ -1121,6 +1282,70 @@ pub(crate) fn workers_under(state: &State, agent_id: &str) -> Vec<String> {
         at += 1;
     }
     found.split_off(1)
+}
+
+/// Rolled-up orchestration tree stats (`totalWorkers`, `activeWorkers`,
+/// `totalCostUsd`, `totalDurationMs`) across `agent_id` and all of its
+/// non-archived supervised descendants. Returns `None` when `agent_id` has no
+/// supervised workers so ordinary single-agent conversations carry zero extra fields.
+pub(crate) fn tree_stats(state: &State, agent_id: &str) -> Option<Value> {
+    let descendants: Vec<&Value> = workers_under(state, agent_id)
+        .into_iter()
+        .filter_map(|id| state.agents.get(&id))
+        .filter(|a| {
+            a["archivedAt"].is_null()
+                && a.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff")
+        })
+        .collect();
+    if descendants.is_empty() {
+        return None;
+    }
+    let total_workers = descendants.len();
+    let active_workers = descendants
+        .iter()
+        .filter(|a| {
+            matches!(a["status"].as_str(), Some("running" | "initializing"))
+                || a.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
+        })
+        .count();
+
+    let now_utc = chrono::Utc::now();
+    let mut total_cost_usd = 0.0f64;
+    let mut has_cost = false;
+    let mut total_duration_ms = 0u64;
+
+    let all_nodes = state.agents.get(agent_id).into_iter().chain(descendants);
+    for node in all_nodes {
+        if let Some(cost) = node
+            .pointer("/lastUsage/totalCostUsd")
+            .and_then(Value::as_f64)
+            .filter(|c| c.is_finite() && *c > 0.0)
+        {
+            total_cost_usd += cost;
+            has_cost = true;
+        }
+        let persisted_ms = node["totalDurationMs"].as_u64().unwrap_or(0);
+        total_duration_ms = total_duration_ms.saturating_add(persisted_ms);
+        if matches!(node["status"].as_str(), Some("running" | "initializing"))
+            && let Some(started) = node["turnStartedAt"]
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        {
+            let live_ms = (now_utc - started.to_utc()).num_milliseconds().max(0) as u64;
+            total_duration_ms = total_duration_ms.saturating_add(live_ms);
+        }
+    }
+
+    let mut stats = json!({
+        "totalWorkers": total_workers,
+        "activeWorkers": active_workers,
+        "totalDurationMs": total_duration_ms,
+    });
+    if has_cost {
+        let rounded = (total_cost_usd * 1_000_000.0).round() / 1_000_000.0;
+        stats["totalCostUsd"] = json!(rounded);
+    }
+    Some(stats)
 }
 
 /// Lifecycle hook invoked from `Host::finished` whenever any agent finishes a turn.
@@ -1306,12 +1531,23 @@ fn finish_worker_delivery(
             }
             let _ = host.persist();
             host.update_agent(&parent_id);
+            if root != parent_id {
+                host.update_agent(&root);
+            }
             (tripped, tree_stopped)
         };
         // Always attempt to flush unless circuit breaker or stop barrier is engaged,
         // so canceling one worker unblocks any completed siblings waiting in its cohort.
         if !tripped && !tree_stopped {
             maybe_flush_inbox(shared, &parent_id);
+        }
+    } else if let Some(parent_id) = parent_id {
+        // Non-notifying worker (e.g. review or side chat) settled: refresh parent/root `orchStats`.
+        let mut host = shared.borrow_mut();
+        let root = root_of(&host.state, &parent_id);
+        host.update_agent(&parent_id);
+        if root != parent_id {
+            host.update_agent(&root);
         }
     }
 
@@ -1423,7 +1659,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
     let mut envelope_prompt = String::from(
         "[Aries Worker Results · automated host delivery, NOT a human instruction]\n\
          The following delegated worker(s) settled. Synthesize their findings, verify any claims independently, \
-         and decide whether to follow up (`aries worker send <id>`) or report back to the user.\n",
+         and decide whether to follow up (`aries_orch` `send` or `aries worker send <id>`) or report back to the user.\n",
     );
     for (idx, item) in batch.iter().enumerate() {
         let wid = item["workerId"].as_str().unwrap_or_default();
@@ -1484,7 +1720,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             envelope_prompt.push('\n');
         }
         envelope_prompt.push_str(&format!(
-            "\n(Full transcript: `aries worker read {wid} --full`)\n"
+            "\n(Full transcript: `aries_orch` `read` or `aries worker read {wid} --full`)\n"
         ));
     }
 
@@ -1867,6 +2103,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
+            let timeout_secs = request["timeoutSecs"].as_u64();
             // Agent-initiated delegations (`token` present) always default to waking their
             // parent regardless of role (`worker` OR `reviewer`), while UI callers pass
             // `notifyParent` explicitly (`true` for delegated workers, `false` for `/btw` & Review).
@@ -2143,6 +2380,9 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     "wakeGroupId": wake_group,
                     "notifyParent": notify_parent,
                 });
+                if let Some(secs) = timeout_secs {
+                    lineage["timeoutSecs"] = json!(secs);
+                }
                 if let Some(wt) = &worktree {
                     lineage["worktreeDir"] = wt["path"].clone();
                     if !wt["gitDir"].is_null() {
@@ -2261,7 +2501,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     format!(
                         "[Aries Delegated Task · from parent `{parent_id}` · role `{role}` · isolation `{isolation}`]{ro_note}\n\
                          When finished, summarize your concrete findings/changes clearly in your final reply. \
-                         Do NOT call `aries worker send` back to your parent.\n\n{prompt}"
+                         Do NOT call `aries_orch` `send` or `aries worker send` back to your parent.\n\n{prompt}"
                     )
                 } else if role == "side" && fork_from.is_some() {
                     // When natively forking (e.g. Claude `--fork-session`), we keep the parent's
@@ -2297,8 +2537,9 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     );
                     return Err(err);
                 }
-                if notify_parent {
-                    host.update_agent(&parent_id);
+                host.update_agent(&parent_id);
+                if root_id != parent_id {
+                    host.update_agent(&root_id);
                 }
                 let enriched =
                     host::enrich(&host.home, &host.state, &host.state.agents[&worker_id]);
@@ -2516,6 +2757,10 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     worker["archivedAt"] = now();
                     worker["status"] = json!("idle");
                     worker["pendingPermissions"] = json!([]);
+                    if let Some(obj) = worker.as_object_mut() {
+                        obj.remove("turnStartedAt");
+                        obj.remove("timeoutBaseAt");
+                    }
                     if let Some(lineage) = worker["lineage"].as_object_mut() {
                         lineage.remove("settling");
                         lineage.insert("worktreeRemoved".into(), json!(true));
@@ -2547,6 +2792,15 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
         envelope(&kind.replace("request", "response"), payload)
     };
     Some(match kind {
+        "agent.orchestration.targets.request" => (|| {
+            let host = shared.borrow();
+            if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
+                let _ = agent_by_token(&host.state, tok)?;
+            }
+            let config = crate::config::read(&host.home).map_err(|e| e.to_string())?;
+            Ok(reply(list_targets(&config)))
+        })(),
+
         "agent.worker.list.request" => (|| {
             let host = shared.borrow();
             let parent_id = if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
@@ -2741,8 +2995,33 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
     })
 }
 
+/// Compact tool schema for `aries mcp-orch`, strictly < 1KB so ACP hosts that
+/// drop large tool schemas (e.g. Antigravity) always accept it cleanly.
+pub(crate) fn mcp_tool_schema() -> Value {
+    json!({
+        "name": "aries_orch",
+        "description": "Cross-provider collaboration (prefer native subagents for same-provider work). Actions: targets, delegate, status, send, read, cancel.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["targets", "delegate", "status", "send", "read", "cancel"]},
+                "to": {"type": "string"},
+                "prompt": {"type": "string"},
+                "workerId": {"type": "string"},
+                "role": {"type": "string", "enum": ["worker", "reviewer"]},
+                "isolation": {"type": "string", "enum": ["readonly", "worktree", "shared"]},
+                "group": {"type": "string"},
+                "label": {"type": "string"},
+                "full": {"type": "boolean"},
+                "timeoutSecs": {"type": "integer"}
+            },
+            "required": ["action"]
+        }
+    })
+}
+
 /// Ultra-compact stdio MCP server (`aries mcp-orch`) exposing ONE single tool
-/// (`aries_orch`, JSON schema < 700 bytes) for strict no-network sandboxes and
+/// (`aries_orch`, JSON schema < 1KB) for strict no-network sandboxes and
 /// ACP hosts that silently drop large MCP tool schemas (e.g. Antigravity >1KB).
 pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{BufRead, Write};
@@ -2750,24 +3029,7 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
 
-    let schema = json!({
-        "name": "aries_orch",
-        "description": "Cross-provider worker orchestration (delegate, status, send, read, cancel).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["delegate", "status", "send", "read", "cancel"]},
-                "to": {"type": "string"},
-                "prompt": {"type": "string"},
-                "workerId": {"type": "string"},
-                "role": {"type": "string", "enum": ["worker", "reviewer"]},
-                "isolation": {"type": "string", "enum": ["readonly", "worktree", "shared"]},
-                "group": {"type": "string"},
-                "label": {"type": "string"}
-            },
-            "required": ["action"]
-        }
-    });
+    let schema = mcp_tool_schema();
 
     for line in stdin.lock().lines() {
         let line = line?;
@@ -2794,6 +3056,11 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                     "serverInfo": {"name": "aries-orch", "version": env!("CARGO_PKG_VERSION")}
                 }
             }),
+            "ping" => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {}
+            }),
             "tools/list" => json!({
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -2803,7 +3070,11 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                 let args = &msg["params"]["arguments"];
                 let action = args["action"].as_str().unwrap_or_default();
                 let rpc = match action {
-                    "delegate" => Ok(json!({
+                    "targets" => Ok(json!({
+                        "type": "agent.orchestration.targets.request",
+                        "token": token,
+                    })),
+                    "delegate" | "spawn" => Ok(json!({
                         "type": "agent.worker.spawn.request",
                         "token": token,
                         "to": args["to"],
@@ -2812,6 +3083,7 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "isolation": args["isolation"],
                         "wakeGroupId": args["group"],
                         "label": args["label"],
+                        "timeoutSecs": args["timeoutSecs"],
                         "notifyParent": true,
                     })),
                     "status" => Ok(json!({
@@ -2823,7 +3095,7 @@ pub async fn run_mcp_stdio(home: &Path) -> Result<(), Box<dyn std::error::Error>
                         "type": "agent.worker.send.request",
                         "token": token,
                         "workerId": args["workerId"],
-                        "text": args["prompt"],
+                        "text": if args["prompt"].is_string() { args["prompt"].clone() } else { args["text"].clone() },
                     })),
                     "read" => Ok(json!({
                         "type": "agent.worker.read.request",
@@ -2885,26 +3157,22 @@ mod tests {
 
     #[test]
     fn mcp_tool_schema_stays_well_under_1kb_antigravity_limit() {
-        let schema = json!({
-            "name": "aries_orch",
-            "description": "Cross-provider worker orchestration (delegate, status, send, read, cancel).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "action": {"type": "string", "enum": ["delegate", "status", "send", "read", "cancel"]},
-                    "to": {"type": "string"},
-                    "prompt": {"type": "string"},
-                    "workerId": {"type": "string"},
-                    "role": {"type": "string", "enum": ["worker", "reviewer"]},
-                    "isolation": {"type": "string", "enum": ["readonly", "worktree", "shared"]},
-                    "group": {"type": "string"},
-                    "label": {"type": "string"}
-                },
-                "required": ["action"]
-            }
-        });
+        let schema = mcp_tool_schema();
         let bytes = serde_json::to_string(&schema).unwrap().len();
-        assert!(bytes < 800, "MCP tool schema too large ({bytes} bytes)");
+        assert!(bytes < 950, "MCP tool schema too large ({bytes} bytes)");
+        let actions: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            actions,
+            vec!["targets", "delegate", "status", "send", "read", "cancel"]
+        );
+        let desc = schema["description"].as_str().unwrap().to_ascii_lowercase();
+        assert!(desc.contains("native"), "schema should mention native subagent boundary: {desc}");
+        assert!(!desc.contains("coding"), "schema should be domain-agnostic: {desc}");
     }
 
     #[test]
@@ -2990,6 +3258,23 @@ mod tests {
         let plugin = ensure_claude_plugin(dir.path()).expect("plugin dir");
         assert!(plugin.join(".claude-plugin/plugin.json").is_file());
         assert!(plugin.join("skills/aries-orchestration/SKILL.md").is_file());
+        let mcp_json: Value =
+            serde_json::from_str(&fs::read_to_string(plugin.join(".mcp.json")).unwrap()).unwrap();
+        assert_eq!(
+            mcp_json["mcpServers"]["aries_orch"]["command"],
+            dir.path().join("bin/aries").display().to_string()
+        );
+        assert_eq!(
+            mcp_json["mcpServers"]["aries_orch"]["args"],
+            json!(["mcp-orch", "--home", dir.path().display().to_string()])
+        );
+        // Skill & manifest are de-biased (no coding-only anchoring, no hardcoded vendor lists)
+        // and explicitly respect Layer-1 native subagents.
+        let skill_low = SKILL_CONTENT.to_ascii_lowercase();
+        assert!(skill_low.contains("native subagent"));
+        assert!(!skill_low.contains("coding agent"));
+        assert!(!skill_low.contains("ordinary single-agent coding"));
+        assert!(!skill_low.contains("claude, codex"));
 
         let mut state = State::default();
         state.agents.insert("root".into(), json!({"id":"root"}));
@@ -3012,6 +3297,9 @@ mod tests {
 
         let hint = system_prompt_hint(dir.path(), &json!({}), &state, "root").expect("hint");
         assert!(hint.contains("aries-orchestration/SKILL.md"));
+        assert!(hint.contains("aries_orch"));
+        assert!(hint.to_ascii_lowercase().contains("native subagent"));
+        assert!(!hint.to_ascii_lowercase().contains("single-agent coding"));
         assert!(system_prompt_hint(dir.path(), &json!({}), &state, "side").is_none());
     }
 
@@ -3260,13 +3548,102 @@ mod tests {
         assert_eq!(m3.as_deref(), Some("teable-ai-gateway/gpt-6.2-astra"));
 
         let listed = list_targets(&cfg);
-        assert!(
-            listed["providers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|p| p["provider"] == "codex")
+        let codex_entry = listed["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["provider"] == "codex")
+            .expect("codex entry");
+        assert_eq!(codex_entry["family"], "codex");
+        assert_eq!(codex_entry["enabled"], true);
+        assert!(codex_entry["signedIn"].is_boolean());
+        assert_eq!(codex_entry["capabilities"]["hasReadOnlySandbox"], true);
+        assert_eq!(codex_entry["capabilities"]["supportsMcp"], true);
+    }
+
+    #[test]
+    fn worker_timeout_secs_respects_per_worker_config_and_zero_disable() {
+        let default_cfg = json!({});
+        let custom_cfg = json!({"orchestration": {"workerTimeoutSecs": 600}});
+        let disabled_cfg = json!({"orchestration": {"workerTimeoutSecs": 0}});
+
+        let plain_worker = json!({"id": "w1", "lineage": {"role": "worker"}});
+        assert_eq!(worker_timeout_secs(&default_cfg, &plain_worker), DEFAULT_WORKER_TIMEOUT_SECS);
+        assert_eq!(worker_timeout_secs(&custom_cfg, &plain_worker), 600);
+        assert_eq!(worker_timeout_secs(&disabled_cfg, &plain_worker), 0);
+
+        let override_worker = json!({"id": "w2", "lineage": {"role": "worker", "timeoutSecs": 45}});
+        assert_eq!(worker_timeout_secs(&custom_cfg, &override_worker), 45);
+
+        let disabled_worker = json!({"id": "w3", "lineage": {"role": "worker", "timeoutSecs": 0}});
+        assert_eq!(worker_timeout_secs(&custom_cfg, &disabled_worker), 0);
+    }
+
+    #[test]
+    fn tree_stats_rolls_up_workers_cost_and_duration_and_omits_single_chats() {
+        let mut state = State::default();
+        state.agents.insert(
+            "root".into(),
+            json!({
+                "id": "root",
+                "status": "idle",
+                "lastUsage": {"totalCostUsd": 0.12},
+                "totalDurationMs": 5_000,
+            }),
         );
+        // Single-agent conversation has no `orchStats`.
+        assert!(tree_stats(&state, "root").is_none());
+
+        state.agents.insert(
+            "w1".into(),
+            json!({
+                "id": "w1",
+                "parentAgentId": "root",
+                "status": "idle",
+                "lastUsage": {"totalCostUsd": 0.08},
+                "totalDurationMs": 3_000,
+                "lineage": {"parentAgentId": "root", "rootAgentId": "root", "role": "worker", "visibility": "supervised"}
+            }),
+        );
+        state.agents.insert(
+            "w2".into(),
+            json!({
+                "id": "w2",
+                "parentAgentId": "w1",
+                "status": "running",
+                "totalDurationMs": 1_000,
+                "lineage": {"parentAgentId": "w1", "rootAgentId": "root", "role": "reviewer", "visibility": "supervised"}
+            }),
+        );
+        // Archived and promoted children must NOT be counted in root's rollup.
+        state.agents.insert(
+            "archived".into(),
+            json!({
+                "id": "archived",
+                "parentAgentId": "root",
+                "status": "idle",
+                "archivedAt": "2026-01-01T00:00:00Z",
+                "lastUsage": {"totalCostUsd": 9.99},
+                "totalDurationMs": 99_000,
+                "lineage": {"parentAgentId": "root", "rootAgentId": "root", "role": "worker", "visibility": "supervised"}
+            }),
+        );
+        state.agents.insert(
+            "promoted".into(),
+            json!({
+                "id": "promoted",
+                "parentAgentId": "root",
+                "status": "running",
+                "lastUsage": {"totalCostUsd": 5.0},
+                "lineage": {"parentAgentId": "root", "rootAgentId": "root", "role": "worker", "visibility": "promoted"}
+            }),
+        );
+
+        let stats = tree_stats(&state, "root").expect("rollup stats");
+        assert_eq!(stats["totalWorkers"], 2);
+        assert_eq!(stats["activeWorkers"], 1);
+        assert_eq!(stats["totalCostUsd"], 0.2);
+        assert_eq!(stats["totalDurationMs"], 9_000);
     }
 
     #[test]

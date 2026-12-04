@@ -38,15 +38,76 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    net::{TcpListener, TcpStream},
+    io::{AsyncRead, AsyncWrite},
+    net::TcpListener,
     sync::{broadcast, mpsc},
     time::{MissedTickBehavior, interval, timeout},
 };
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
+use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
 
 type Error = Box<dyn std::error::Error>;
 
-async fn session(stream: TcpStream, shared: Shared, token: Rc<String>) -> Result<(), Error> {
+#[cfg(unix)]
+struct UnixSocketGuard(Option<PathBuf>);
+
+#[cfg(unix)]
+impl UnixSocketGuard {
+    fn cleanup(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for UnixSocketGuard {
+    fn drop(&mut self) {
+        self.cleanup();
+    }
+}
+
+#[cfg(unix)]
+fn bind_unix_socket(home: &Path) -> Option<(UnixListener, UnixSocketGuard, PathBuf)> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = home.join("aries.sock");
+    let _ = fs::remove_file(&path);
+    match UnixListener::bind(&path) {
+        Ok(listener) => {
+            if let Err(error) = fs::set_permissions(&path, fs::Permissions::from_mode(0o600)) {
+                eprintln!("Could not set permissions on {}: {error}", path.display());
+            }
+            Some((listener, UnixSocketGuard(Some(path.clone())), path))
+        }
+        Err(error) => {
+            eprintln!(
+                "Unix socket {} unavailable ({error}); using loopback TCP only",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn accept_unix(listener: &Option<UnixListener>) -> io::Result<UnixStream> {
+    match listener {
+        Some(listener) => listener.accept().await.map(|(stream, _)| stream),
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(not(unix))]
+async fn accept_unix(_listener: &Option<()>) -> io::Result<tokio::net::TcpStream> {
+    std::future::pending().await
+}
+
+async fn session<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    shared: Shared,
+    token: Rc<String>,
+) -> Result<(), Error> {
     let mut socket = timeout(Duration::from_secs(8), accept_async(stream)).await??;
     let first = timeout(Duration::from_secs(8), socket.next())
         .await?
@@ -419,6 +480,13 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     }
     let listener = TcpListener::bind(address).await?;
     let address = listener.local_addr()?;
+    #[cfg(unix)]
+    let (unix_listener, mut unix_guard, unix_socket_path) = match bind_unix_socket(&home) {
+        Some((listener, guard, path)) => (Some(listener), Some(guard), Some(path)),
+        None => (None, None, None),
+    };
+    #[cfg(not(unix))]
+    let unix_listener: Option<()> = None;
     // Before anything is read: what the old service kept for this home.
     import::adopt(&home);
     let mut kept = state::State::load(&home)?;
@@ -430,11 +498,12 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
     transfer::prune(&home);
     let token = Rc::new(state::id());
     state::write(&home, "local-credential", token.as_bytes())?;
-    state::write(
-        &home,
-        "aries.pid",
-        &serde_json::to_vec(&json!({"listen":address.to_string(),"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION")}))?,
-    )?;
+    let mut pid_doc = json!({"listen":address.to_string(),"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION")});
+    #[cfg(unix)]
+    if let Some(ref sock) = unix_socket_path {
+        pid_doc["socket"] = json!(sock.display().to_string());
+    }
+    state::write(&home, "aries.pid", &serde_json::to_vec(&pid_doc)?)?;
     // `aries` for the agents of automations: this program, under the
     // name their prompts are told.
     #[cfg(unix)]
@@ -492,6 +561,20 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             },
+            result = accept_unix(&unix_listener) => match result {
+                Ok(stream) => {
+                    let (host, token) = (host.clone(), token.clone());
+                    tokio::task::spawn_local(async move {
+                        if let Err(error) = session(stream, host, token).await {
+                            eprintln!("A unix connection ended: {error}");
+                        }
+                    });
+                }
+                Err(error) => {
+                    eprintln!("A unix connection was not taken: {error}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            },
             _ = poll.tick() => {
                 if fs::read_to_string(home.join("stop")).ok().as_deref() == Some(token.as_str()) {
                     break;
@@ -503,6 +586,13 @@ async fn serve(home: PathBuf) -> Result<(), Error> {
                     break;
                 }
             }
+        }
+    }
+    #[cfg(unix)]
+    {
+        drop(unix_listener);
+        if let Some(mut guard) = unix_guard.take() {
+            guard.cleanup();
         }
     }
     fs::remove_file(home.join("aries.pid"))?;
@@ -532,22 +622,11 @@ pub(crate) async fn request_service(home: &Path, message: Value) -> Result<Value
     request(home, message).await
 }
 
-/// One request of the service running in `home`, as a client of it,
-/// and its answer.
-async fn request(home: &Path, mut message: Value) -> Result<Value, Error> {
-    let pid: Value = serde_json::from_slice(
-        &fs::read(home.join("aries.pid")).map_err(|_| "The Aries service is not running")?,
-    )?;
-    let token = fs::read_to_string(home.join("local-credential"))?;
-    let url = format!(
-        "ws://{}/ws",
-        pid["listen"].as_str().ok_or("No service address")?
-    );
-    let (mut socket, _) = timeout(
-        Duration::from_secs(8),
-        tokio_tungstenite::connect_async(url),
-    )
-    .await??;
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    mut socket: WebSocketStream<S>,
+    token: &str,
+    mut message: Value,
+) -> Result<Value, Error> {
     let hello =
         json!({"type":"hello","protocolVersion":1,"auth":{"kind":"localCredential","token":token}});
     socket.send(Message::text(hello.to_string())).await?;
@@ -590,6 +669,41 @@ async fn request(home: &Path, mut message: Value) -> Result<Value, Error> {
             .into());
     }
     Ok(answer["payload"].clone())
+}
+
+/// One request of the service running in `home`, as a client of it,
+/// and its answer. Prefers `<home>/aries.sock` on Unix (sandbox-safe,
+/// zero loopback TCP needed) and falls back to `ws://<listen>/ws`.
+async fn request(home: &Path, message: Value) -> Result<Value, Error> {
+    let token = fs::read_to_string(home.join("local-credential"))
+        .map_err(|_| "The Aries service is not running")?;
+    #[cfg(unix)]
+    {
+        let sock_path = home.join("aries.sock");
+        if sock_path.exists()
+            && let Ok(Ok(stream)) = timeout(Duration::from_secs(4), UnixStream::connect(&sock_path)).await
+            && let Ok(Ok((socket, _))) = timeout(
+                Duration::from_secs(8),
+                tokio_tungstenite::client_async("ws://localhost/ws", stream),
+            )
+            .await
+        {
+            return exchange(socket, &token, message).await;
+        }
+    }
+    let pid: Value = serde_json::from_slice(
+        &fs::read(home.join("aries.pid")).map_err(|_| "The Aries service is not running")?,
+    )?;
+    let url = format!(
+        "ws://{}/ws",
+        pid["listen"].as_str().ok_or("No service address")?
+    );
+    let (socket, _) = timeout(
+        Duration::from_secs(8),
+        tokio_tungstenite::connect_async(url),
+    )
+    .await??;
+    exchange(socket, &token, message).await
 }
 
 /// What a file handed on holds, a line each: its packages (and whether
@@ -834,6 +948,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut isolation: Option<String> = None;
     let mut group: Option<String> = None;
     let mut label: Option<String> = None;
+    let mut timeout_secs: Option<u64> = None;
     let mut prompt_file: Option<String> = None;
     let mut parent: Option<String> = None;
     let mut as_json = false;
@@ -844,8 +959,8 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group ID] [--label NAME] [--prompt-file FILE] [--json] [PROMPT...]\n\
-                     Use `aries delegate --list` to list ready providers and models.\n\
+                    "Usage: aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|worktree|shared] [--group ID] [--label NAME] [--timeout SECS] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                     Use `aries delegate --list [--json]` to list ready providers, models, capabilities, and cached quota.\n\
                      Reads prompt from stdin when piped."
                 );
                 return Ok(());
@@ -861,6 +976,14 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             "--group" => group = Some(rest.next().ok_or("--group needs a value")?.clone()),
             "--label" => label = Some(rest.next().ok_or("--label needs a value")?.clone()),
+            "--timeout" => {
+                timeout_secs = Some(
+                    rest.next()
+                        .ok_or("--timeout needs seconds")?
+                        .parse::<u64>()
+                        .map_err(|_| "--timeout must be a non-negative integer (seconds)")?,
+                );
+            }
             "--prompt-file" => {
                 prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
             }
@@ -870,8 +993,22 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         }
     }
     if list_only {
-        let cfg = config::read(home)?;
-        let targets = orchestration::list_targets(&cfg);
+        let token = environment::var("ARIES_AGENT_TOKEN").ok();
+        let targets = match request(
+            home,
+            json!({
+                "type": "agent.orchestration.targets.request",
+                "token": token,
+            }),
+        )
+        .await
+        {
+            Ok(answer) if answer["providers"].is_array() => answer,
+            _ => {
+                let cfg = config::read(home)?;
+                orchestration::list_targets(&cfg)
+            }
+        };
         if as_json {
             println!("{}", serde_json::to_string_pretty(&targets)?);
         } else {
@@ -922,6 +1059,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "isolation": isolation,
             "wakeGroupId": group,
             "label": label,
+            "timeoutSecs": timeout_secs,
             "prompt": prompt,
             "notifyParent": true,
         }),

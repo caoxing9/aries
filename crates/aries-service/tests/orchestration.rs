@@ -1565,3 +1565,591 @@ async fn daemon_restart_recovers_running_worker_and_wakes_parent() {
     .await;
     assert_eq!(worker_after["payload"]["agent"]["status"], "error");
 }
+
+#[tokio::test]
+async fn uds_ipc_mcp_orch_targets_and_auto_injection_across_providers() {
+    // Use `/tmp` directly so `<home>/aries.sock` stays well under macOS's 104-byte
+    // `sun_path` limit even when `TMPDIR` points inside a deep sandbox path.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_args_log = dir.path().join("codex.args");
+    let gemini_rpc_log = dir.path().join("gemini.rpc");
+
+    install_mock_claude(dir.path(), &claude_log);
+
+    // Mock Codex logging its CLI args so we can verify `-c mcp_servers.aries_orch.*`.
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+printf 'ARGS:%s\n' "$*" >> "{}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-m1\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"method":"turn/start"'*)
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"Codex ok"}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            codex_args_log.display()
+        ),
+    );
+
+    // Mock Gemini ACP logging `session/new` payloads so we can inspect `mcpServers`.
+    install(
+        dir.path(),
+        "gemini",
+        &format!(
+            r#"#!/bin/sh
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*)
+            say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{\"loadSession\":false}}}}}}" ;;
+        *'"method":"session/new"'*)
+            printf '%s\n' "$line" >> "{}"
+            say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"gem-m1\",\"modes\":{{\"currentModeId\":\"default\",\"availableModes\":[{{\"id\":\"default\"}},{{\"id\":\"plan\"}}]}}}}}}" ;;
+        *'"method":"session/set_mode"'*)
+            say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"session/prompt"'*)
+            say '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"gem-m1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Gemini ok"}}}}}}}}'
+            say "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}" ;;
+    esac
+done
+"#,
+            gemini_rpc_log.display()
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+
+    // 1. Verify Unix domain socket `<home>/aries.sock` exists with 0o600 permissions.
+    let sock_path = svc.0.path().join("aries.sock");
+    assert!(sock_path.exists(), "expected UDS at {}", sock_path.display());
+    let mode = fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "aries.sock must be 0o600, got {:o}", mode);
+
+    let mut sock = svc.connect().await;
+
+    // 2. Start a Claude parent, a Codex parent, and a Gemini parent; plus read-only reviewers.
+    let claude_parent = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Hello Claude"
+            }
+        }),
+    )
+    .await;
+    let claude_id = claude_parent["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &claude_id).await;
+
+    let codex_parent = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "codex", "modeId": "auto" },
+                "initialPrompt": "Hello Codex"
+            }
+        }),
+    )
+    .await;
+    let codex_id = codex_parent["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &codex_id).await;
+
+    let gemini_parent = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "gemini", "modeId": "default" },
+                "initialPrompt": "Hello Gemini"
+            }
+        }),
+    )
+    .await;
+    let gemini_id = gemini_parent["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &gemini_id).await;
+
+    // Read-only reviewers on Codex and Gemini MUST NOT receive `aries_orch` MCP injection.
+    let ro_codex = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": claude_id,
+            "to": "codex",
+            "role": "reviewer",
+            "notifyParent": false,
+            "prompt": "Review only"
+        }),
+    )
+    .await;
+    wait_turn_done(&mut sock, ro_codex["payload"]["workerId"].as_str().unwrap()).await;
+
+    let ro_gemini = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": claude_id,
+            "to": "gemini",
+            "role": "reviewer",
+            "notifyParent": false,
+            "prompt": "Review only"
+        }),
+    )
+    .await;
+    wait_turn_done(&mut sock, ro_gemini["payload"]["workerId"].as_str().unwrap()).await;
+
+    // Check Claude plugin `.mcp.json` and `--plugin-dir`.
+    let claude_args = fs::read_to_string(claude_log.with_extension("log.args")).unwrap();
+    assert!(claude_args.contains("--plugin-dir"), "{claude_args}");
+    assert!(
+        svc.0.path().join("orchestration-plugin/.mcp.json").is_file(),
+        "Claude orchestration plugin should include .mcp.json"
+    );
+
+    // Check Codex args: parent line has `mcp_servers.aries_orch`, reviewer line does NOT.
+    let codex_lines: Vec<String> = fs::read_to_string(&codex_args_log)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        codex_lines
+            .iter()
+            .any(|l| l.contains("mcp_servers.aries_orch.command=") && l.contains("mcp_servers.aries_orch.env_vars=")),
+        "expected eligible Codex session to inject aries_orch MCP: {codex_lines:?}"
+    );
+    assert!(
+        codex_lines
+            .iter()
+            .any(|l| !l.contains("mcp_servers.aries_orch")),
+        "expected read-only Codex reviewer NOT to inject aries_orch MCP: {codex_lines:?}"
+    );
+
+    // Check Gemini ACP `session/new`: parent line has `aries_orch` in `mcpServers`, reviewer has `[]`.
+    let gemini_lines: Vec<Value> = fs::read_to_string(&gemini_rpc_log)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(gemini_lines.len(), 2, "{gemini_lines:?}");
+    assert!(
+        gemini_lines[0]["params"]["mcpServers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "aries_orch"),
+        "expected eligible Gemini parent to receive aries_orch in mcpServers: {}",
+        gemini_lines[0]
+    );
+    assert!(
+        gemini_lines[1]["params"]["mcpServers"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "expected read-only Gemini reviewer to receive empty mcpServers: {}",
+        gemini_lines[1]
+    );
+
+    // 3. Verify `agent.orchestration.targets.request` RPC returns enriched fields.
+    let targets_rpc = ask(&mut sock, json!({"type": "agent.orchestration.targets.request"})).await;
+    let providers = targets_rpc["payload"]["providers"].as_array().unwrap();
+    let codex_target = providers.iter().find(|p| p["provider"] == "codex").unwrap();
+    assert_eq!(codex_target["family"], "codex");
+    assert_eq!(codex_target["enabled"], true);
+    assert_eq!(codex_target["status"], "ready");
+    assert!(codex_target["signedIn"].is_boolean());
+    assert_eq!(codex_target["capabilities"]["supportsMcp"], true);
+
+    // 4. Prove CLI + `aries mcp-orch` communicate over UDS `<home>/aries.sock` WITHOUT TCP loopback:
+    // poison `aries.pid`'s TCP address to an unreachable port while leaving `aries.sock` intact!
+    let saved_pid = fs::read(svc.0.path().join("aries.pid")).unwrap();
+    fs::write(
+        svc.0.path().join("aries.pid"),
+        json!({"listen": "127.0.0.1:1", "pid": 999999}).to_string(),
+    )
+    .unwrap();
+
+    // `aries delegate --list --json` succeeds via UDS despite broken TCP port in `aries.pid`!
+    let list_out = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .args(["delegate", "--list", "--json", "--home"])
+        .arg(svc.0.path())
+        .output()
+        .unwrap();
+    assert!(
+        list_out.status.success(),
+        "delegate --list failed over UDS: {}",
+        String::from_utf8_lossy(&list_out.stderr)
+    );
+    let listed_json: Value = serde_json::from_slice(&list_out.stdout).unwrap();
+    assert!(
+        listed_json["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["provider"] == "codex" && p["capabilities"]["hasReadOnlySandbox"] == true)
+    );
+
+    // `aries mcp-orch` stdio calls `targets`, `spawn` alias, and `status` cleanly over UDS!
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let parent_token = state_json["agents"][&claude_id]["agentToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .args(["mcp-orch", "--home"])
+        .arg(svc.0.path())
+        .env("ARIES_AGENT_TOKEN", &parent_token)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = mcp.stdin.as_mut().unwrap();
+        writeln!(stdin, "{}", json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})).unwrap();
+        writeln!(stdin, "{}", json!({"jsonrpc":"2.0","id":2,"method":"ping","params":{}})).unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"targets"}}})
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"spawn","to":"codex","role":"reviewer","label":"via-mcp","prompt":"Check via MCP"}}})
+        )
+        .unwrap();
+    }
+    let mcp_out = mcp.wait_with_output().unwrap();
+    assert!(mcp_out.status.success());
+    let mcp_lines: Vec<Value> = String::from_utf8(mcp_out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(mcp_lines.len(), 4);
+    assert_eq!(mcp_lines[1]["result"], json!({}));
+    assert!(mcp_lines[2]["result"]["isError"].is_null());
+    let targets_text = mcp_lines[2]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(targets_text.contains("\"capabilities\""), "{targets_text}");
+    assert!(mcp_lines[3]["result"]["isError"].is_null(), "{}", mcp_lines[3]);
+    let spawn_text = mcp_lines[3]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(spawn_text.contains("\"workerId\""), "{spawn_text}");
+
+    // Restore `aries.pid` and verify `daemon stop` cleans up `aries.sock`.
+    fs::write(svc.0.path().join("aries.pid"), saved_pid).unwrap();
+    drop(sock);
+    let stop = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .args(["daemon", "stop", "--home"])
+        .arg(svc.0.path())
+        .output()
+        .unwrap();
+    assert!(stop.status.success());
+    assert!(!sock_path.exists(), "aries.sock should be removed on shutdown");
+}
+
+#[tokio::test]
+async fn worker_timeout_guard_unblocks_wake_group_and_spares_pending_permissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    // Custom mock Codex supporting `SLOW_WORKER` (hangs forever) AND `ASK_FOREVER` (waits on approval).
+    install(
+        dir.path(),
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+LOG="{}"
+case " $* " in *" app-server "*) ;; *) exit 2 ;; esac
+say() {{ printf '%s\n' "$1"; }}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{{\"id\":$id,\"result\":{{}}}}" ;;
+        *'"method":"thread/start"'*) say "{{\"id\":$id,\"result\":{{\"thread\":{{\"id\":\"codex-to\"}}}}}}" ;;
+        *'"method":"skills/list"'*) say "{{\"id\":$id,\"result\":{{\"data\":[]}}}}" ;;
+        *'"id":701'*'"decision"'*)
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m2","text":"Approved after wait"}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+        *'"method":"turn/start"'*)
+            printf '%s\n' "$line" >> "$LOG"
+            if printf '%s' "$line" | grep -q "SLOW_WORKER"; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+                continue
+            elif printf '%s' "$line" | grep -q "ASK_FOREVER"; then
+                say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+                say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+                say '{{"id":701,"method":"item/commandExecution/requestApproval","params":{{"command":"git push origin main","cwd":"/repo","reason":"Needs approval"}}}}'
+                continue
+            fi
+            say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t1\"}}}}}}"
+            say '{{"method":"turn/started","params":{{"turn":{{"id":"t1"}}}}}}'
+            say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"Fast sibling done"}}}}}}'
+            say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}' ;;
+    esac
+done
+"#,
+            codex_log.display()
+        ),
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Coordinate timeout test"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // 1. Spawn a cohort (`g-to`) with 1 fast worker + 1 hung worker (`timeoutSecs: 1`).
+    let fast = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "readonly",
+            "wakeGroupId": "g-to",
+            "notifyParent": true,
+            "label": "fast",
+            "prompt": "Fast task"
+        }),
+    )
+    .await;
+    assert!(fast["payload"]["workerId"].is_string());
+
+    let hung = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "readonly",
+            "wakeGroupId": "g-to",
+            "notifyParent": true,
+            "label": "hung",
+            "timeoutSecs": 1,
+            "prompt": "SLOW_WORKER"
+        }),
+    )
+    .await;
+    let hung_id = hung["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    // Reconciler (2s tick) must time out `hung`, mark it `error`, and unblock parent with BOTH results!
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if log.contains("Worker timed out after 1s") && log.contains("Fast sibling done") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for timeout guard to unblock cohort; claude log: {log}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let hung_after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": hung_id}),
+    )
+    .await;
+    assert_eq!(hung_after["payload"]["agent"]["status"], "error");
+    assert!(hung_after["payload"]["agent"]["turnStartedAt"].is_null());
+
+    // 2. Worker waiting on human permission MUST NOT time out even past `timeoutSecs: 1`!
+    let waiting = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "worker",
+            "isolation": "worktree",
+            "modeId": "auto-review",
+            "notifyParent": false,
+            "label": "needs-approval",
+            "timeoutSecs": 1,
+            "prompt": "ASK_FOREVER"
+        }),
+    )
+    .await;
+    let wait_id = waiting["payload"]["workerId"].as_str().unwrap().to_owned();
+
+    // Wait until permission is pending.
+    let perm_id = loop {
+        let fetched = ask(
+            &mut sock,
+            json!({"type": "fetch_agent_request", "agentId": wait_id}),
+        )
+        .await;
+        if let Some(pid) = fetched["payload"]["agent"]["pendingPermissions"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|p| p["id"].as_str())
+        {
+            break pid.to_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    // Wait 3.2 seconds (> 1s timeout + > 2s reconciler tick) while permission is pending.
+    tokio::time::sleep(Duration::from_millis(3_200)).await;
+    let still_waiting = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": wait_id}),
+    )
+    .await;
+    assert_eq!(
+        still_waiting["payload"]["agent"]["status"], "running",
+        "worker awaiting human approval must NOT time out: {still_waiting}"
+    );
+
+    // Approve the pending permission -> completes cleanly!
+    sock.send(Message::text(
+        json!({
+            "type": "session",
+            "message": {
+                "type": "agent_permission_response",
+                "agentId": wait_id,
+                "requestId": perm_id,
+                "response": {"behavior": "allow"}
+            }
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    wait_turn_done(&mut sock, &wait_id).await;
+}
+
+#[tokio::test]
+async fn orch_stats_rolls_up_workers_cost_and_duration_on_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    // Mock Claude reporting `total_cost_usd` (0.15 for root, 0.05 for worker).
+    install(
+        dir.path(),
+        "claude",
+        r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+say '{"type":"system","subtype":"init","session_id":"c-cost"}'
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"control_request"'*)
+            rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            say "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$rid\",\"response\":{}}}"
+            ;;
+        *'"type":"user"'*)
+            cost="0.15"
+            if printf '%s' "$line" | grep -q "CHILD_COST"; then cost="0.05"; fi
+            say '{"type":"assistant","message":{"content":[{"type":"text","text":"Costed reply"}]}}'
+            say "{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"c-cost\",\"total_cost_usd\":$cost}"
+            ;;
+    esac
+done
+"#,
+    );
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // Single conversation without workers must NOT carry `orchStats`.
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": { "provider": "claude", "modeId": "auto" },
+                "initialPrompt": "Root task"
+            }
+        }),
+    )
+    .await;
+    let root_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &root_id).await;
+
+    let before = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": root_id}),
+    )
+    .await;
+    assert!(before["payload"]["agent"]["orchStats"].is_null());
+
+    // Spawn 2 supervised Claude workers under root.
+    for label in ["w1", "w2"] {
+        let spawned = ask(
+            &mut sock,
+            json!({
+                "type": "agent.worker.spawn.request",
+                "parentAgentId": root_id,
+                "to": "claude",
+                "role": "reviewer",
+                "notifyParent": false,
+                "label": label,
+                "prompt": "CHILD_COST"
+            }),
+        )
+        .await;
+        wait_turn_done(&mut sock, spawned["payload"]["workerId"].as_str().unwrap()).await;
+    }
+
+    let after = ask(
+        &mut sock,
+        json!({"type": "fetch_agent_request", "agentId": root_id}),
+    )
+    .await;
+    let stats = &after["payload"]["agent"]["orchStats"];
+    assert_eq!(stats["totalWorkers"], 2, "{stats}");
+    assert_eq!(stats["activeWorkers"], 0, "{stats}");
+    assert_eq!(stats["totalCostUsd"], 0.25, "{stats}");
+    assert!(stats["totalDurationMs"].as_u64().is_some(), "{stats}");
+}
