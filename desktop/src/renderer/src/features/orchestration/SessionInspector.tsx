@@ -17,6 +17,7 @@ import {
   ChevronDown,
   CircleDashed,
   Clock,
+  Columns2,
   Copy,
   CornerDownRight,
   CornerUpLeft,
@@ -72,6 +73,7 @@ import {
   openHandoffDialog,
   openSideChatDialog,
   openWorkerDiffDialog,
+  openWorkersCompare,
   openWorkerView,
   resumeCollaboration,
 } from './store'
@@ -595,6 +597,22 @@ function SessionInspectorBody({
           <div className="flex items-center justify-between">
             <span className="text-[11.5px] font-medium text-muted-foreground">{t('Session relationships')}</span>
             <div className="flex items-center gap-0.5">
+              {workers.length >= 2 && (
+                <button
+                  type="button"
+                  title={t('Compare workers')}
+                  aria-label={t('Compare')}
+                  data-testid="inspector-compare-btn"
+                  onClick={() => {
+                    openWorkersCompare(agent.id)
+                    onOverlayNavigate?.()
+                  }}
+                  className="mr-0.5 flex h-6 items-center gap-1 rounded-md border border-border bg-background px-1.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                >
+                  <Columns2 className="size-3 text-primary" />
+                  <span>{t('Compare')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 title={t('Handoff to another model…')}

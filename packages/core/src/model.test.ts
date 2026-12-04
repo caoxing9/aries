@@ -253,9 +253,11 @@ describe('agentOf', () => {
         role: 'worker',
         isolation: 'worktree',
         appliedPaths: ['src/a.ts', 42, 'src/b.ts'],
+        routeReason: 'different_family · highest remaining quota (82%)',
       },
     })
     expect(a?.lineage?.appliedPaths).toEqual(['src/a.ts', 'src/b.ts'])
     expect(a?.lineage?.appliedAt).toBeUndefined()
+    expect(a?.lineage?.routeReason).toBe('different_family · highest remaining quota (82%)')
   })
 })

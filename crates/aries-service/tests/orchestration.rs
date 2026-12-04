@@ -3494,3 +3494,693 @@ done
         "board dir should be GC'd once last surviving promoted worker is deleted"
     );
 }
+
+#[tokio::test]
+async fn meta_router_rpc_spawn_extends_fallback_and_cli_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install_mock_codex(dir.path(), &codex_log);
+
+    // Configure custom `extends` accounts + a disabled account so dynamic discovery
+    // and family-level exclusion are exercised end-to-end.
+    fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string_pretty(&json!({
+            "providers": {
+                "work-claude": {
+                    "extends": "claude",
+                    "enabled": true,
+                    "command": [dir.path().join("claude").display().to_string()],
+                    "env": {"ANTHROPIC_API_KEY": "test-key"},
+                    "models": [{"id": "claude-work-v1", "label": "Claude Work", "isDefault": true}]
+                },
+                "codex": {
+                    "enabled": true,
+                    "command": [dir.path().join("codex").display().to_string()],
+                    "env": {"OPENAI_API_KEY": "test-key"},
+                    "models": [
+                        {"id": "codex-v1", "label": "Codex V1", "isDefault": true},
+                        {"id": "codex-alt-v2", "label": "Codex Alt V2", "isDefault": false}
+                    ]
+                },
+                "off-codex": {
+                    "extends": "codex",
+                    "enabled": false
+                },
+                "antigravity": {"enabled": false},
+                "grok": {"enabled": false}
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // 1. Start a parent conversation on custom `extends` provider `work-claude` (family = `claude`).
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "work-claude", "modeId": "auto"},
+                "initialPrompt": "Initial analysis"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // 2. Dry-run `agent.orchestration.route.request`: `different_family` from `work-claude`
+    //    MUST exclude BOTH `work-claude` and built-in `claude`, choosing `codex`.
+    let preview = ask(
+        &mut sock,
+        json!({
+            "type": "agent.orchestration.route.request",
+            "agentId": parent_id,
+            "route": {"strategy": "different_family", "preferQuota": true}
+        }),
+    )
+    .await;
+    assert_eq!(preview["type"], "agent.orchestration.route.response");
+    assert_eq!(preview["payload"]["provider"], "codex");
+    assert_eq!(preview["payload"]["family"], "codex");
+    assert_eq!(preview["payload"]["usedFallback"], false);
+    assert!(
+        preview["payload"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("different_family")
+    );
+    assert!(preview["payload"]["candidates"].as_array().unwrap().len() >= 2);
+
+    // 3. Spawn via `route` object -> chooses `codex` and persists `lineage.routeReason`.
+    let routed = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "route": {"strategy": "different_family", "requireCapabilities": ["hasReadOnlySandbox"]},
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "routed-check",
+            "prompt": "Independent check"
+        }),
+    )
+    .await;
+    assert_eq!(routed["type"], "agent.worker.spawn.response");
+    assert_eq!(routed["payload"]["agent"]["provider"], "codex");
+    let reason = routed["payload"]["agent"]["lineage"]["routeReason"]
+        .as_str()
+        .expect("persisted routeReason");
+    assert!(reason.contains("different_family") && reason.contains("hasReadOnlySandbox"), "{reason}");
+    wait_turn_done(&mut sock, routed["payload"]["workerId"].as_str().unwrap()).await;
+
+    // 4. Spawn via compact `to: "route:different_family"` shorthand!
+    let shorthand = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "route:different_family+prefer_quota",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "shorthand-check",
+            "prompt": "Check via shorthand"
+        }),
+    )
+    .await;
+    assert_eq!(shorthand["type"], "agent.worker.spawn.response");
+    assert_eq!(shorthand["payload"]["agent"]["provider"], "codex");
+    assert!(shorthand["payload"]["routeReason"].is_string());
+    wait_turn_done(&mut sock, shorthand["payload"]["workerId"].as_str().unwrap()).await;
+
+    // 5. Disabled primary WITHOUT fallback MUST fail; WITH explicit fallback succeeds & records `usedFallback: true`.
+    let no_fb = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "off-codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "prompt": "Should fail"
+        }),
+    )
+    .await;
+    assert_eq!(no_fb["type"], "rpc_error");
+
+    // Regression: when fallback is used, the failed primary's explicit `model`,
+    // `thinkingOptionId`, and `modeId` MUST NOT override the fallback provider's model/defaults.
+    let with_fb = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "off-codex",
+            "model": "claude-only-primary-model",
+            "thinkingOptionId": "primary-only-thinking",
+            "modeId": "bypassPermissions",
+            "route": {"fallback": ["codex"]},
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "fallback-worker",
+            "prompt": "Run via fallback"
+        }),
+    )
+    .await;
+    assert_eq!(with_fb["type"], "agent.worker.spawn.response");
+    assert_eq!(with_fb["payload"]["agent"]["provider"], "codex");
+    assert_eq!(with_fb["payload"]["usedFallback"], true);
+    assert_eq!(
+        with_fb["payload"]["agent"]["model"], "codex-v1",
+        "fallback must use fallback provider's resolved model, not primary request.model: {with_fb}"
+    );
+    assert!(
+        with_fb["payload"]["agent"]["thinkingOptionId"].is_null(),
+        "fallback must ignore primary request.thinkingOptionId: {with_fb}"
+    );
+    assert!(
+        with_fb["payload"]["agent"]["lineage"]["routeReason"]
+            .as_str()
+            .unwrap()
+            .contains("fallback")
+    );
+    wait_turn_done(&mut sock, with_fb["payload"]["workerId"].as_str().unwrap()).await;
+
+    // Fallback entry with its own explicit `:model` uses that fallback model, not primary `request.model`.
+    let with_fb_model = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "off-codex",
+            "model": "claude-only-primary-model",
+            "route": {"fallback": ["codex:codex-alt-v2"]},
+            "isolation": "readonly",
+            "notifyParent": false,
+            "label": "fallback-explicit-model",
+            "prompt": "Run via fallback explicit model"
+        }),
+    )
+    .await;
+    assert_eq!(with_fb_model["type"], "agent.worker.spawn.response");
+    assert_eq!(with_fb_model["payload"]["agent"]["provider"], "codex");
+    assert_eq!(with_fb_model["payload"]["usedFallback"], true);
+    assert_eq!(with_fb_model["payload"]["agent"]["model"], "codex-alt-v2");
+    wait_turn_done(&mut sock, with_fb_model["payload"]["workerId"].as_str().unwrap()).await;
+
+    // 6. CLI `aries delegate` with `--route`, `--prefer-quota`, `--require`, `--no-notify`, `--context`, `--attach`.
+    fs::write(repo_dir.join("brief.txt"), "CLI_ATTACHED_BRIEF_CONTENT\n").unwrap();
+    let cli_out = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .env_remove("ARIES_AGENT_TOKEN")
+        .args([
+            "delegate",
+            "--home",
+            svc.0.path().to_str().unwrap(),
+            "--parent",
+            &parent_id,
+            "--route",
+            "different_family",
+            "--prefer-quota",
+            "--require",
+            "hasReadOnlySandbox",
+            "--isolation",
+            "readonly",
+            "--no-notify",
+            "--context",
+            "attach",
+            "--attach",
+            "brief.txt",
+            "--json",
+            "Inspect brief",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        cli_out.status.success(),
+        "cli delegate failed: {}",
+        String::from_utf8_lossy(&cli_out.stderr)
+    );
+    let cli_json: Value = serde_json::from_slice(&cli_out.stdout).unwrap();
+    assert_eq!(cli_json["agent"]["provider"], "codex");
+    assert_eq!(cli_json["agent"]["lineage"]["notifyParent"], false);
+    assert!(cli_json["routeReason"].as_str().unwrap().contains("different_family"));
+    wait_turn_done(&mut sock, cli_json["workerId"].as_str().unwrap()).await;
+    let codex_rpc = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap();
+    assert!(
+        codex_rpc.contains("CLI_ATTACHED_BRIEF_CONTENT"),
+        "expected CLI attached file in codex developerInstructions: {codex_rpc}"
+    );
+}
+
+#[tokio::test]
+async fn composable_context_modes_and_path_traversal_rejection() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    let outside_dir = dir.path().join("outside");
+    fs::create_dir_all(&repo_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+    init_git_repo(&repo_dir);
+    fs::write(repo_dir.join("notes.txt"), "ATTACHED_FILE_MARKER_42\n").unwrap();
+    fs::write(repo_dir.join("hello.txt"), "initial\nUNCOMMITTED_DIFF_MARKER_99\n").unwrap();
+    fs::write(outside_dir.join("secret.txt"), "OUTSIDE_SECRET_DO_NOT_READ\n").unwrap();
+    std::os::unix::fs::symlink(outside_dir.join("secret.txt"), repo_dir.join("escape_link.txt"))
+        .unwrap();
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install_mock_codex(dir.path(), &codex_log);
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "claude", "modeId": "auto"},
+                "initialPrompt": "PARENT_CONVERSATION_GOAL_TOKEN_777"
+            }
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    // Publish a board item on root's Shared Board.
+    let published = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.publish.request",
+            "agentId": parent_id,
+            "title": "Research Finding",
+            "kind": "note",
+            "content": "BOARD_ITEM_MARKER_888"
+        }),
+    )
+    .await;
+    assert_eq!(published["type"], "agent.board.publish.response");
+    let board_item_id = published["payload"]["item"]["id"].as_str().unwrap().to_owned();
+
+    let rpc_log_path = codex_log.with_extension("log.rpc");
+    let rpc_len = || fs::read_to_string(&rpc_log_path).map(|s| s.len()).unwrap_or(0);
+    let rpc_since = |offset: usize| {
+        fs::read_to_string(&rpc_log_path)
+            .unwrap_or_default()
+            .get(offset..)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    // 1. `context.mode == "clean"` on a reviewer: MUST NOT inject parent brief OR git diff!
+    let off = rpc_len();
+    let clean_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "role": "reviewer",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "context": {"mode": "clean"},
+            "prompt": "Fresh unbiased eyes"
+        }),
+    )
+    .await;
+    assert_eq!(clean_w["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, clean_w["payload"]["workerId"].as_str().unwrap()).await;
+    let clean_rpc = rpc_since(off);
+    assert!(!clean_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{clean_rpc}");
+    assert!(!clean_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{clean_rpc}");
+
+    // 2. `context.mode == "brief"` (includeDiff omitted/false): injects parent brief, NO git diff!
+    let off = rpc_len();
+    let brief_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "context": {"mode": "brief"},
+            "prompt": "Continue with brief"
+        }),
+    )
+    .await;
+    assert_eq!(brief_w["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, brief_w["payload"]["workerId"].as_str().unwrap()).await;
+    let brief_rpc = rpc_since(off);
+    assert!(brief_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{brief_rpc}");
+    assert!(!brief_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{brief_rpc}");
+
+    // 3. `context.mode == "attach"` with message + file + board item!
+    let off = rpc_len();
+    let attach_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "context": {
+                "mode": "attach",
+                "attachments": [
+                    {"kind": "message", "label": "Draft A", "text": "ATTACHED_MSG_MARKER_111"},
+                    {"kind": "file", "path": "notes.txt"},
+                    {"kind": "board", "itemId": board_item_id}
+                ]
+            },
+            "prompt": "Synthesize attachments"
+        }),
+    )
+    .await;
+    assert_eq!(attach_w["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, attach_w["payload"]["workerId"].as_str().unwrap()).await;
+    let attach_rpc = rpc_since(off);
+    assert!(attach_rpc.contains("ATTACHED_MSG_MARKER_111"), "{attach_rpc}");
+    assert!(attach_rpc.contains("ATTACHED_FILE_MARKER_42"), "{attach_rpc}");
+    assert!(attach_rpc.contains("BOARD_ITEM_MARKER_888"), "{attach_rpc}");
+    assert!(!attach_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"), "{attach_rpc}");
+
+    // 4. `context.mode == "diff"`: attaches uncommitted git diff!
+    let off = rpc_len();
+    let diff_w = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_id,
+            "to": "codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "context": {"mode": "diff"},
+            "prompt": "Check diff"
+        }),
+    )
+    .await;
+    assert_eq!(diff_w["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, diff_w["payload"]["workerId"].as_str().unwrap()).await;
+    let diff_rpc = rpc_since(off);
+    assert!(diff_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"), "{diff_rpc}");
+
+    // 5. Security: path traversal (`../outside/secret.txt`), absolute escape, and symlink escape MUST be rejected!
+    for bad_path in [
+        "../outside/secret.txt".to_owned(),
+        outside_dir.join("secret.txt").display().to_string(),
+        "escape_link.txt".to_owned(),
+    ] {
+        let rejected = ask(
+            &mut sock,
+            json!({
+                "type": "agent.worker.spawn.request",
+                "parentAgentId": parent_id,
+                "to": "codex",
+                "isolation": "readonly",
+                "notifyParent": false,
+                "context": {
+                    "mode": "attach",
+                    "attachments": [{"kind": "file", "path": bad_path}]
+                },
+                "prompt": "Should be rejected"
+            }),
+        )
+        .await;
+        assert_eq!(
+            rejected["type"], "rpc_error",
+            "expected path traversal rejection for {bad_path}: {rejected}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cli_parent_flag_preserves_agent_token_guardrails_and_rejects_impersonation() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = dir.path().join("claude.log");
+    let codex_log = dir.path().join("codex.log");
+    install_mock_claude(dir.path(), &claude_log);
+    install_mock_codex(dir.path(), &codex_log);
+
+    let svc = Service(dir);
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    // Create two independent parent conversations (`parent_a` and `parent_b`).
+    let created_a = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "claude", "modeId": "auto"},
+                "initialPrompt": "Parent A"
+            }
+        }),
+    )
+    .await;
+    let parent_a = created_a["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_a).await;
+
+    let created_b = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {
+                "config": {"provider": "claude", "modeId": "auto"},
+                "initialPrompt": "Parent B"
+            }
+        }),
+    )
+    .await;
+    let parent_b = created_b["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    wait_turn_done(&mut sock, &parent_b).await;
+
+    // Spawn one supervised worker under `parent_a` so `cancel_agent_request` engages `collaborationStopped`.
+    let w1 = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request",
+            "parentAgentId": parent_a,
+            "to": "codex",
+            "isolation": "readonly",
+            "notifyParent": false,
+            "prompt": "Initial child"
+        }),
+    )
+    .await;
+    assert_eq!(w1["type"], "agent.worker.spawn.response");
+    wait_turn_done(&mut sock, w1["payload"]["workerId"].as_str().unwrap()).await;
+
+    let state_json: Value =
+        serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
+    let token_a = state_json["agents"][&parent_a]["agentToken"]
+        .as_str()
+        .expect("parent_a agentToken")
+        .to_owned();
+
+    // 1. CLI `aries delegate --parent <parent_b>` while authenticated as `parent_a` MUST fail (no impersonation).
+    let imp_delegate = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .env("ARIES_AGENT_TOKEN", &token_a)
+        .args([
+            "delegate",
+            "--home",
+            svc.0.path().to_str().unwrap(),
+            "--parent",
+            &parent_b,
+            "--to",
+            "codex",
+            "--isolation",
+            "readonly",
+            "Impersonation attempt",
+        ])
+        .output()
+        .unwrap();
+    assert!(!imp_delegate.status.success(), "mismatched --parent must be rejected");
+    let imp_stderr = String::from_utf8_lossy(&imp_delegate.stderr);
+    assert!(
+        imp_stderr.contains("parentAgentId does not match authenticated agent token"),
+        "expected impersonation rejection, got: {imp_stderr}"
+    );
+
+    // 2. CLI `aries worker status --parent <parent_b>` and `aries board publish --agent <parent_b>`
+    //    with `ARIES_AGENT_TOKEN=<token_a>` MUST also reject mismatched IDs.
+    let imp_worker_list = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .env("ARIES_AGENT_TOKEN", &token_a)
+        .args([
+            "worker",
+            "status",
+            "--home",
+            svc.0.path().to_str().unwrap(),
+            "--parent",
+            &parent_b,
+        ])
+        .output()
+        .unwrap();
+    assert!(!imp_worker_list.status.success());
+    assert!(
+        String::from_utf8_lossy(&imp_worker_list.stderr)
+            .contains("parentAgentId does not match authenticated agent token")
+    );
+
+    let imp_board_pub = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .env("ARIES_AGENT_TOKEN", &token_a)
+        .args([
+            "board",
+            "publish",
+            "--home",
+            svc.0.path().to_str().unwrap(),
+            "--agent",
+            &parent_b,
+            "--title",
+            "Spoofed",
+            "Body",
+        ])
+        .output()
+        .unwrap();
+    assert!(!imp_board_pub.status.success());
+    assert!(
+        String::from_utf8_lossy(&imp_board_pub.stderr)
+            .contains("agentId does not match authenticated agent token")
+    );
+
+    // 3. RPC handlers (`route`, `board.list`, `board.read`) MUST also reject token + mismatched ID.
+    let imp_route = ask(
+        &mut sock,
+        json!({
+            "type": "agent.orchestration.route.request",
+            "token": token_a,
+            "agentId": parent_b,
+            "route": {"strategy": "different_family"}
+        }),
+    )
+    .await;
+    assert_eq!(imp_route["type"], "rpc_error");
+    assert!(
+        imp_route["payload"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not match authenticated agent token"),
+        "unexpected route error: {imp_route}"
+    );
+
+    let imp_board_list = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.list.request",
+            "token": token_a,
+            "agentId": parent_b
+        }),
+    )
+    .await;
+    assert_eq!(imp_board_list["type"], "rpc_error");
+    assert!(
+        imp_board_list["payload"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not match authenticated agent token"),
+        "unexpected board.list error: {imp_board_list}"
+    );
+
+    let imp_board_read = ask(
+        &mut sock,
+        json!({
+            "type": "agent.board.read.request",
+            "token": token_a,
+            "agentId": parent_b,
+            "itemId": "item-1"
+        }),
+    )
+    .await;
+    assert_eq!(imp_board_read["type"], "rpc_error");
+    assert!(
+        imp_board_read["payload"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not match authenticated agent token"),
+        "unexpected board.read error: {imp_board_read}"
+    );
+
+    // 4. Engage `collaborationStopped` stop barrier on `parent_a`:
+    //    `aries delegate --parent <parent_a>` WITH `ARIES_AGENT_TOKEN=<token_a>` MUST STILL enforce
+    //    agent guardrails (never drop the token!).
+    let _ = ask(
+        &mut sock,
+        json!({"type": "cancel_agent_request", "agentId": parent_a}),
+    )
+    .await;
+
+    let blocked = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .env("ARIES_AGENT_TOKEN", &token_a)
+        .args([
+            "delegate",
+            "--home",
+            svc.0.path().to_str().unwrap(),
+            "--parent",
+            &parent_a,
+            "--to",
+            "codex",
+            "--isolation",
+            "readonly",
+            "Must be blocked by stop barrier",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !blocked.status.success(),
+        "passing --parent with ARIES_AGENT_TOKEN set must NOT bypass collaborationStopped guardrail"
+    );
+    let blocked_stderr = String::from_utf8_lossy(&blocked.stderr);
+    assert!(
+        blocked_stderr.contains("Collaboration was stopped"),
+        "expected Collaboration was stopped guardrail error, got: {blocked_stderr}"
+    );
+
+    // 5. Conversely, a genuine human CLI call (NO `ARIES_AGENT_TOKEN` in env) with `--parent <parent_a>`
+    //    succeeds cleanly.
+    let human_ok = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .env_remove("ARIES_AGENT_TOKEN")
+        .args([
+            "delegate",
+            "--home",
+            svc.0.path().to_str().unwrap(),
+            "--parent",
+            &parent_a,
+            "--to",
+            "codex",
+            "--isolation",
+            "readonly",
+            "--no-notify",
+            "--json",
+            "Human CLI delegation",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        human_ok.status.success(),
+        "human CLI call without ARIES_AGENT_TOKEN should succeed: {}",
+        String::from_utf8_lossy(&human_ok.stderr)
+    );
+    let human_json: Value = serde_json::from_slice(&human_ok.stdout).unwrap();
+    wait_turn_done(&mut sock, human_json["workerId"].as_str().unwrap()).await;
+}

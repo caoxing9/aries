@@ -8,12 +8,24 @@ import {
   type Agent,
   agentOf,
   type BoardItem,
+  boardItemOf,
+  boardOf,
   isSupervisedWorker,
   type Provider,
   providerAvailable,
   providerFamily,
 } from '@aries/core/model'
-import { client, failed, loadTimeline, notify, openAgent, setPinnedWatchAgent, upsertAgent, useApp } from '@/store/app'
+import {
+  client,
+  failed,
+  loadTimeline,
+  notify,
+  openAgent,
+  setPinnedWatchAgent,
+  upsertAgent,
+  upsertBoard,
+  useApp,
+} from '@/store/app'
 import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
 import { viewOf } from '../composer/editor'
 import { reloadChanges } from '../review/store'
@@ -50,7 +62,72 @@ export interface SideChatDialogState {
   prompt: string
 }
 
-export interface DelegateDialogState {
+export type RouteStrategy = 'different_provider' | 'different_family' | 'any'
+
+export interface RouteSpec {
+  strategy?: RouteStrategy
+  preferQuota?: boolean
+  requireCapabilities?: string[]
+  excludeProviders?: string[]
+  fallback?: string[]
+}
+
+export interface RouteCandidatePreview {
+  provider: string
+  family?: string
+  label: string
+  model?: string
+  signedIn: boolean
+  remainingQuotaPct?: number
+  eligible: boolean
+  excludedReason?: string
+}
+
+export interface RoutePreview {
+  provider: string
+  family?: string
+  label: string
+  model?: string
+  reason: string
+  usedFallback: boolean
+  candidates: RouteCandidatePreview[]
+}
+
+export type ContextMode = 'clean' | 'brief' | 'attach' | 'diff'
+
+export type ContextAttachment =
+  | { kind: 'message'; text: string; label?: string }
+  | { kind: 'file'; path: string }
+  | { kind: 'board'; itemId: string }
+
+export interface WorkerContextSpec {
+  mode: ContextMode
+  attachments?: ContextAttachment[]
+  includeDiff?: boolean
+}
+
+export interface DelegateTargetChoice {
+  provider: string
+  model?: string
+  modeId?: string
+}
+
+export interface DelegateDialogOptions {
+  prompt?: string
+  title?: string
+  label?: string
+  isolation?: 'isolated' | 'readonly'
+  contextMode?: ContextMode
+  attachments?: ContextAttachment[]
+  includeDiff?: boolean
+  notifyParent?: boolean
+  defaultProviders?: string[]
+  autoRoute?: boolean
+  autoRouteStrategy?: 'different_provider' | 'different_family'
+  sourceWorkerId?: string
+}
+
+export interface DelegateDialogState extends DelegateDialogOptions {
   agent: Agent
   prompt: string
 }
@@ -64,6 +141,11 @@ export interface BoardPreviewState {
   item: BoardItem
 }
 
+export interface WorkersCompareDialogState {
+  parentId: string
+  workerIds?: string[]
+}
+
 interface OrchestrationState {
   handoff: HandoffDraft | null
   openWorker: { parentId: string; workerId: string } | null
@@ -72,6 +154,7 @@ interface OrchestrationState {
   delegateDialog: DelegateDialogState | null
   workerDiffDialog: WorkerDiffDialogState | null
   boardPreview: BoardPreviewState | null
+  compareDialog: WorkersCompareDialogState | null
 }
 
 export const useOrchestration = create<OrchestrationState>(() => ({
@@ -82,6 +165,7 @@ export const useOrchestration = create<OrchestrationState>(() => ({
   delegateDialog: null,
   workerDiffDialog: null,
   boardPreview: null,
+  compareDialog: null,
 }))
 
 const set = useOrchestration.setState
@@ -324,8 +408,15 @@ export function closeSideChatDialog(): void {
   set({ sideChatDialog: null })
 }
 
-export function openDelegateDialog(agent: Agent, prompt = ''): void {
-  set({ delegateDialog: { agent, prompt } })
+export function openDelegateDialog(agent: Agent, promptOrOpts?: string | DelegateDialogOptions): void {
+  const opts: DelegateDialogOptions = typeof promptOrOpts === 'string' ? { prompt: promptOrOpts } : (promptOrOpts ?? {})
+  set({
+    delegateDialog: {
+      ...opts,
+      agent,
+      prompt: opts.prompt ?? '',
+    },
+  })
 }
 
 export function closeDelegateDialog(): void {
@@ -348,7 +439,268 @@ export function closeBoardItemPreview(): void {
   set({ boardPreview: null })
 }
 
-/** Spawns a supervised parallel worker (isolated worktree or read-only) docked beside the main thread. */
+export function openWorkersCompare(parentId: string, workerIds?: string[]): void {
+  set({ compareDialog: { parentId, workerIds } })
+}
+
+export function closeWorkersCompare(): void {
+  set({ compareDialog: null })
+}
+
+/** Parses `agent.orchestration.route.response` payload cleanly. */
+export function parseRoutePreview(payload: Record<string, unknown>): RoutePreview | null {
+  const provider = typeof payload.provider === 'string' ? payload.provider : ''
+  if (!provider) return null
+  const rawCandidates = Array.isArray(payload.candidates) ? payload.candidates : []
+  const candidates: RouteCandidatePreview[] = rawCandidates
+    .map((entry): RouteCandidatePreview | null => {
+      if (!entry || typeof entry !== 'object') return null
+      const c = entry as Record<string, unknown>
+      const p = typeof c.provider === 'string' ? c.provider : ''
+      if (!p) return null
+      return {
+        provider: p,
+        family: typeof c.family === 'string' ? c.family : undefined,
+        label: typeof c.label === 'string' && c.label ? c.label : p,
+        model: typeof c.model === 'string' ? c.model : undefined,
+        signedIn: c.signedIn === true,
+        remainingQuotaPct: typeof c.remainingQuotaPct === 'number' ? c.remainingQuotaPct : undefined,
+        eligible: c.eligible === true,
+        excludedReason: typeof c.excludedReason === 'string' ? c.excludedReason : undefined,
+      }
+    })
+    .filter((c): c is RouteCandidatePreview => !!c)
+  return {
+    provider,
+    family: typeof payload.family === 'string' ? payload.family : undefined,
+    label: typeof payload.label === 'string' && payload.label ? payload.label : provider,
+    model: typeof payload.model === 'string' ? payload.model : undefined,
+    reason: typeof payload.reason === 'string' ? payload.reason : '',
+    usedFallback: payload.usedFallback === true,
+    candidates,
+  }
+}
+
+/** Dry-run Meta-Router preview via `agent.orchestration.route.request`. */
+export async function previewRoute(agent: Agent, route: RouteSpec): Promise<RoutePreview> {
+  const payload = await client.request(
+    'agent.orchestration.route.request',
+    {
+      agentId: agent.id,
+      callerProvider: agent.provider,
+      route,
+    },
+    15_000,
+  )
+  const parsed = parseRoutePreview(payload)
+  if (!parsed) throw new Error(t('No matching provider available'))
+  return parsed
+}
+
+/** Builds clean forward attachments from a worker's reply and any isolated-dir produced artifacts. */
+export function buildForwardAttachments(worker: Agent, reply: string, providerLabel?: string): ContextAttachment[] {
+  const out: ContextAttachment[] = []
+  const clean = reply.trim()
+  if (clean) {
+    const who = providerLabel || worker.model || worker.provider
+    const name = worker.lineage?.label || worker.title
+    out.push({
+      kind: 'message',
+      label: name ? `${who} · ${name}` : who,
+      text: clean,
+    })
+  }
+  const runDir = worker.lineage?.runDir?.replace(/\/+$/, '')
+  const artifacts = worker.lineage?.artifacts ?? []
+  if (worker.lineage?.isolation === 'isolated-dir' && runDir && artifacts.length > 0) {
+    for (const art of artifacts.slice(0, 4)) {
+      if (art.relativePath) {
+        out.push({ kind: 'file', path: `${runDir}/${art.relativePath}` })
+      }
+    }
+  }
+  return out
+}
+
+/** Opens the cross-model dialog pre-attached with a message excerpt (Research / Writing / Analysis / Coding). */
+export function openAskAnotherModelDialog(agent: Agent, text: string, label?: string): void {
+  const clean = text.trim()
+  if (!clean) return
+  const other = defaultOtherProvider(agent.provider)
+  openDelegateDialog(agent, {
+    title: t('Ask another model'),
+    isolation: 'readonly',
+    contextMode: 'attach',
+    attachments: [{ kind: 'message', text: clean, label }],
+    notifyParent: false,
+    defaultProviders: other ? [other.provider] : undefined,
+  })
+}
+
+/** Opens the cross-model dialog pre-attached with a worker's latest reply + artifacts for 1-click A -> B -> C relay. */
+export function openForwardWorkerDialog(parent: Agent, worker: Agent, reply: string): void {
+  const providers = useApp.getState().providers
+  const pLabel = providers.find((p) => p.id === worker.provider)?.label ?? worker.provider
+  const attachments = buildForwardAttachments(worker, reply, pLabel)
+  const other = defaultOtherProvider(worker.provider)
+  openDelegateDialog(parent, {
+    title: t('Forward to another model'),
+    isolation: 'readonly',
+    contextMode: attachments.length > 0 ? 'attach' : 'clean',
+    attachments,
+    notifyParent: false,
+    defaultProviders: other ? [other.provider] : undefined,
+    sourceWorkerId: worker.id,
+  })
+}
+
+/** Builds 1 or N `agent.worker.spawn.request` payloads (assigning a shared `wakeGroupId` for multi-target fan-out). */
+export function planDelegateSpawns(opts: {
+  parent: Agent
+  prompt: string
+  label?: string
+  isolation: 'isolated' | 'readonly'
+  notifyParent: boolean
+  context?: WorkerContextSpec
+  targets?: readonly DelegateTargetChoice[]
+  route?: RouteSpec
+  providers?: readonly Provider[]
+  groupIdSeed?: string
+}): Record<string, unknown>[] {
+  const trimmed = opts.prompt.trim()
+  if (!trimmed) return []
+  const isolation = opts.isolation === 'readonly' ? 'shared-readonly' : 'isolated'
+  const contextPayload = opts.context
+    ? {
+        mode: opts.context.mode,
+        ...(opts.context.attachments && opts.context.attachments.length > 0
+          ? { attachments: opts.context.attachments }
+          : {}),
+        ...(opts.context.includeDiff ? { includeDiff: true } : {}),
+      }
+    : undefined
+
+  if (opts.route) {
+    return [
+      {
+        parentAgentId: opts.parent.id,
+        route: opts.route,
+        role: 'worker',
+        isolation,
+        notifyParent: opts.notifyParent,
+        label: opts.label?.trim() || trimmed.slice(0, 42),
+        prompt: trimmed,
+        ...(contextPayload ? { context: contextPayload } : {}),
+      },
+    ]
+  }
+
+  const targets = opts.targets ?? []
+  if (targets.length === 0) return []
+  const multi = targets.length > 1
+  const wakeGroupId = multi ? `grp-${opts.groupIdSeed || Date.now().toString(36)}` : undefined
+  const baseLabel = opts.label?.trim()
+  const labelFor = (providerId: string) => {
+    const pLabel = opts.providers?.find((p) => p.id === providerId)?.label ?? providerId
+    if (!multi) return baseLabel || trimmed.slice(0, 42)
+    return baseLabel ? `${baseLabel} · ${pLabel}` : `${pLabel} · ${trimmed.slice(0, 28)}`
+  }
+
+  return targets.map((target) => ({
+    parentAgentId: opts.parent.id,
+    to: target.model ? `${target.provider}:${target.model}` : target.provider,
+    role: 'worker',
+    isolation,
+    ...(opts.isolation === 'isolated' && target.modeId ? { modeId: target.modeId } : {}),
+    ...(wakeGroupId ? { wakeGroupId } : {}),
+    notifyParent: opts.notifyParent,
+    label: labelFor(target.provider),
+    prompt: trimmed,
+    ...(contextPayload ? { context: contextPayload } : {}),
+  }))
+}
+
+/** Picks up to `maxCols` default workers for the side-by-side Compare dialog (preferring the latest parallel cohort). */
+export function pickDefaultCompareWorkers(workers: readonly Agent[], maxCols = 3): string[] {
+  if (workers.length <= maxCols) return workers.map((w) => w.id)
+  const latest = workers[workers.length - 1]
+  const latestGroup = latest?.lineage?.wakeGroupId
+  if (latestGroup) {
+    const cohort = workers.filter((w) => w.lineage?.wakeGroupId === latestGroup)
+    if (cohort.length >= 2) return cohort.slice(-maxCols).map((w) => w.id)
+  }
+  return workers.slice(-maxCols).map((w) => w.id)
+}
+
+/** Toggles a worker inside the Compare selection while keeping between 1 and `maxCols` columns active. */
+export function toggleCompareWorker(selected: readonly string[], workerId: string, maxCols = 3): string[] {
+  if (selected.includes(workerId)) {
+    if (selected.length <= 1) return [...selected]
+    return selected.filter((id) => id !== workerId)
+  }
+  if (selected.length < maxCols) return [...selected, workerId]
+  return [...selected.slice(1), workerId]
+}
+
+/** Spawns 1 or more supervised workers (explicit multi-target fan-out OR Meta-Router auto-route). */
+export async function spawnDelegatedWorkers(
+  parent: Agent,
+  opts: {
+    prompt: string
+    label?: string
+    isolation: 'isolated' | 'readonly'
+    notifyParent: boolean
+    context?: WorkerContextSpec
+    targets?: readonly DelegateTargetChoice[]
+    route?: RouteSpec
+  },
+): Promise<Agent[]> {
+  const providers = useApp.getState().providers
+  const requests = planDelegateSpawns({
+    parent,
+    prompt: opts.prompt,
+    label: opts.label,
+    isolation: opts.isolation,
+    notifyParent: opts.notifyParent,
+    context: opts.context,
+    targets: opts.targets,
+    route: opts.route,
+    providers,
+  })
+  if (requests.length === 0) return []
+
+  const results = await Promise.allSettled(
+    requests.map((body) => client.request('agent.worker.spawn.request', body, 60_000)),
+  )
+  const created: Agent[] = []
+  let firstError: unknown = null
+  for (const res of results) {
+    if (res.status === 'fulfilled') {
+      const worker = agentOf(res.value.agent)
+      if (worker) {
+        upsertAgent(worker)
+        created.push(worker)
+      }
+    } else if (!firstError) {
+      firstError = res.reason
+    }
+  }
+  if (created.length > 0) {
+    openWorkerView(parent.id, created[0].id)
+    if (created.length === 1) {
+      const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
+      notify(tf('Delegated to {}', pLabel))
+    } else {
+      notify(tf('Delegated to {} models', created.length))
+    }
+  }
+  if (firstError) {
+    failed(t('Could not delegate subtask'))(firstError)
+  }
+  return created
+}
+
+/** Spawns a supervised parallel worker (isolated worktree/folder or read-only) docked beside the main thread. */
 export async function spawnDelegatedWorker(
   parent: Agent,
   opts: {
@@ -357,36 +709,53 @@ export async function spawnDelegatedWorker(
     modeId?: string
     prompt: string
     label?: string
-    isolation: 'worktree' | 'readonly'
+    isolation: 'worktree' | 'isolated' | 'readonly'
+    notifyParent?: boolean
+    context?: WorkerContextSpec
   },
 ): Promise<Agent | null> {
-  const trimmed = opts.prompt.trim()
-  if (!trimmed) return null
-  const pLabel = useApp.getState().providers.find((p) => p.id === opts.provider)?.label ?? opts.provider
+  const created = await spawnDelegatedWorkers(parent, {
+    prompt: opts.prompt,
+    label: opts.label,
+    isolation: opts.isolation === 'readonly' ? 'readonly' : 'isolated',
+    notifyParent: opts.notifyParent ?? true,
+    context: opts.context,
+    targets: [{ provider: opts.provider, model: opts.model, modeId: opts.modeId }],
+  })
+  return created[0] ?? null
+}
+
+/** Publishes a note, verdict, or file onto the conversation's Shared Collaboration Board. */
+export async function publishBoardItem(
+  agent: Agent,
+  opts: {
+    title: string
+    kind?: 'note' | 'file' | 'diff' | 'verdict'
+    summary?: string
+    content?: string
+    sourcePath?: string
+  },
+): Promise<BoardItem | null> {
   try {
     const payload = await client.request(
-      'agent.worker.spawn.request',
+      'agent.board.publish.request',
       {
-        parentAgentId: parent.id,
-        to: opts.model ? `${opts.provider}:${opts.model}` : opts.provider,
-        role: 'worker',
-        isolation: opts.isolation === 'readonly' ? 'shared-readonly' : 'isolated',
-        ...(opts.isolation === 'worktree' && opts.modeId ? { modeId: opts.modeId } : {}),
-        notifyParent: true,
-        label: opts.label?.trim() || trimmed.slice(0, 42),
-        prompt: trimmed,
+        agentId: agent.id,
+        title: opts.title,
+        kind: opts.kind ?? 'note',
+        ...(opts.summary ? { summary: opts.summary } : {}),
+        ...(opts.content !== undefined ? { content: opts.content } : {}),
+        ...(opts.sourcePath ? { sourcePath: opts.sourcePath } : {}),
       },
-      60_000,
+      30_000,
     )
-    const worker = agentOf(payload.agent)
-    if (worker) {
-      upsertAgent(worker)
-      openWorkerView(parent.id, worker.id)
-      notify(tf('Delegated to {}', pLabel))
-    }
-    return worker
+    const board = boardOf(payload.board)
+    if (board) upsertBoard(board)
+    const item = boardItemOf(payload.item)
+    notify(t('Published to shared board'))
+    return item
   } catch (error) {
-    failed(t('Could not delegate subtask'))(error)
+    failed(t('Could not publish to board'))(error)
     return null
   }
 }
@@ -398,6 +767,7 @@ export async function spawnReviewWorker(
   model?: string,
   focus?: string,
   paths?: string[],
+  notifyParent = false,
 ): Promise<Agent | null> {
   const scopeNote =
     paths && paths.length > 0
@@ -425,7 +795,7 @@ export async function spawnReviewWorker(
         to: model ? `${provider}:${model}` : provider,
         role: 'reviewer',
         isolation: 'shared-readonly',
-        notifyParent: false,
+        notifyParent,
         label: `Review · ${pLabel}`,
         prompt,
       },

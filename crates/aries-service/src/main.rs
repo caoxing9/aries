@@ -957,15 +957,23 @@ fn read_cli_prompt(
     Err("Prompt is required (pass inline words, --prompt-file FILE, or pipe via stdin)".into())
 }
 
-/// `aries delegate --to TARGET [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--group ID] [--label NAME] [--prompt-file FILE] [PROMPT...]`
+/// `aries delegate (--to TARGET | --route STRATEGY) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE] [--notify|--no-notify] [--group ID] [--label NAME] [--prompt-file FILE] [PROMPT...]`
 async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut to: Option<String> = None;
+    let mut route_strategy: Option<String> = None;
+    let mut prefer_quota = false;
+    let mut require_caps: Vec<String> = Vec::new();
+    let mut exclude_providers: Vec<String> = Vec::new();
+    let mut fallbacks: Vec<String> = Vec::new();
     let mut role: Option<String> = None;
     let mut isolation: Option<String> = None;
     let mut group: Option<String> = None;
     let mut label: Option<String> = None;
     let mut timeout_secs: Option<u64> = None;
     let mut from_dirty: Option<bool> = None;
+    let mut notify_parent = true;
+    let mut context_mode: Option<String> = None;
+    let mut attachments: Vec<Value> = Vec::new();
     let mut prompt_file: Option<String> = None;
     let mut parent: Option<String> = None;
     let mut as_json = false;
@@ -976,7 +984,7 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: aries delegate --to <provider|provider:model> [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--group ID] [--label NAME] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                    "Usage: aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
                      Use `aries delegate --list [--json]` to list ready providers, models, capabilities, and cached quota.\n\
                      Reads prompt from stdin when piped."
                 );
@@ -987,6 +995,28 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             "--list" => list_only = true,
             "--to" => to = Some(rest.next().ok_or("--to needs a value")?.clone()),
+            "--route" => {
+                route_strategy = Some(rest.next().ok_or("--route needs a value")?.clone())
+            }
+            "--prefer-quota" => prefer_quota = true,
+            "--require" => {
+                let raw = rest.next().ok_or("--require needs a capability name")?;
+                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    require_caps.push(part.to_owned());
+                }
+            }
+            "--exclude" => {
+                let raw = rest.next().ok_or("--exclude needs a provider name")?;
+                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    exclude_providers.push(part.to_owned());
+                }
+            }
+            "--fallback" => {
+                let raw = rest.next().ok_or("--fallback needs one or more targets")?;
+                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    fallbacks.push(part.to_owned());
+                }
+            }
             "--role" => role = Some(rest.next().ok_or("--role needs a value")?.clone()),
             "--isolation" => {
                 isolation = Some(rest.next().ok_or("--isolation needs a value")?.clone())
@@ -1003,6 +1033,19 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             "--from-dirty" => from_dirty = Some(true),
             "--no-from-dirty" => from_dirty = Some(false),
+            "--notify" => notify_parent = true,
+            "--no-notify" => notify_parent = false,
+            "--context" => {
+                context_mode = Some(rest.next().ok_or("--context needs a value")?.clone())
+            }
+            "--attach" => {
+                let raw = rest.next().ok_or("--attach needs a file path")?.trim();
+                if let Some(item_id) = raw.strip_prefix("board:") {
+                    attachments.push(json!({"kind": "board", "itemId": item_id.trim()}));
+                } else {
+                    attachments.push(json!({"kind": "file", "path": raw}));
+                }
+            }
             "--prompt-file" => {
                 prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
             }
@@ -1067,6 +1110,44 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
                 .into(),
         );
     }
+    let route_val = if route_strategy.is_some()
+        || prefer_quota
+        || !require_caps.is_empty()
+        || !exclude_providers.is_empty()
+        || !fallbacks.is_empty()
+    {
+        let mut r = json!({});
+        if let Some(ref strat) = route_strategy {
+            r["strategy"] = json!(strat);
+        }
+        if prefer_quota {
+            r["preferQuota"] = json!(true);
+        }
+        if !require_caps.is_empty() {
+            r["requireCapabilities"] = json!(require_caps);
+        }
+        if !exclude_providers.is_empty() {
+            r["excludeProviders"] = json!(exclude_providers);
+        }
+        if !fallbacks.is_empty() {
+            r["fallback"] = json!(fallbacks);
+        }
+        r
+    } else {
+        Value::Null
+    };
+    let context_val = if context_mode.is_some() || !attachments.is_empty() {
+        let mode = context_mode
+            .clone()
+            .unwrap_or_else(|| "attach".to_owned());
+        let mut c = json!({ "mode": mode });
+        if !attachments.is_empty() {
+            c["attachments"] = json!(attachments);
+        }
+        c
+    } else {
+        Value::Null
+    };
     let answer = request(
         home,
         json!({
@@ -1074,6 +1155,8 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "token": token,
             "parentAgentId": parent,
             "to": to,
+            "route": route_val,
+            "context": context_val,
             "role": role,
             "isolation": isolation,
             "wakeGroupId": group,
@@ -1081,15 +1164,19 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
             "timeoutSecs": timeout_secs,
             "fromDirty": from_dirty,
             "prompt": prompt,
-            "notifyParent": true,
+            "notifyParent": notify_parent,
         }),
     )
     .await?;
     if as_json {
         println!("{}", serde_json::to_string_pretty(&answer)?);
     } else {
+        let route_note = answer["routeReason"]
+            .as_str()
+            .map(|r| format!(", route={r}"))
+            .unwrap_or_default();
         println!(
-            "Delegated worker {} ({} / {}, isolation={}, remainingDepth={})",
+            "Delegated worker {} ({} / {}, isolation={}, remainingDepth={}{route_note})",
             answer["workerId"].as_str().unwrap_or_default(),
             answer.pointer("/agent/provider").and_then(Value::as_str).unwrap_or_default(),
             answer.pointer("/agent/model").and_then(Value::as_str).unwrap_or("default"),
