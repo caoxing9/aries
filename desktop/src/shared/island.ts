@@ -2,6 +2,10 @@
 // it to show, and what it asks back. The page works it out from its agents,
 // as the phone's Live Activity is worked out by the service.
 
+/** In English and Chinese, said alike on the island and in the menu of Aries's mark in the menu bar. */
+export const OPEN_ARIES = ['Open Aries', '打开 Aries'] as const
+export const NEW_CONVERSATION = ['New conversation', '新建会话'] as const
+
 /** `waiting` for an approval, `question` for an answer, `running`, `failed`, `done` (finished, not read). */
 export type IslandStage = 'waiting' | 'question' | 'running' | 'failed' | 'done'
 
@@ -58,6 +62,8 @@ export interface IslandBridge {
   /** The pointer is over the island (it takes clicks) or not (they go through to what is under it). */
   setInteractive: (on: boolean) => void
   ask: (ask: IslandAsk) => void
+  /** Aries's window in front, as it was left. */
+  openAries: () => void
   /** Listening: the latest state and place, again. */
   ready: () => void
   /** In the menu bar's popover: how tall what it draws is (its window follows). */
