@@ -61,6 +61,11 @@ describe('agents', () => {
     expect(defaultDir('antigravity', 'work')).toBe('~/.aries/providers/antigravity/work')
     expect(sameFolder(cfg, 'claude', '/h/.claude-work/')).toBe('a')
     expect(sameFolder(cfg, 'codex', '/h/.claude-work')).toBeNull()
+    // Grok Build's other accounts: a `GROK_HOME` of their own beside `~/.grok`.
+    expect(accountIdAndDir('grok', 'Work', ['grok'], null, '/h')).toEqual(['work', '~/.grok-work'])
+    const grok = { providers: { g: { extends: 'grok', env: { GROK_HOME: '/h/.grok-work' } } } }
+    expect(accountIdAndDir('grok', 'Work', [], grok, '/h')).toEqual(['work', '~/.grok-work-2'])
+    expect(sameFolder(grok, 'grok', '/h/.grok-work')).toBe('g')
   })
 
   it('writes patches', () => {
@@ -74,6 +79,17 @@ describe('agents', () => {
     )
     expect(loginCommand('codex', '/a b')).toBe("mkdir -p '/a b' && CODEX_HOME='/a b' codex login")
     expect(loginCommand('gemini', '/h/g')).toBe('mkdir -p /h/g && GEMINI_CLI_HOME=/h/g gemini')
+    expect(loginCommand('grok', '/h/.grok-work')).toBe('GROK_HOME=/h/.grok-work grok login')
+    expect(accountPatch('work', 'grok', 'Grok Build (Work)', '/h/.grok-work')).toEqual({
+      providers: {
+        work: {
+          extends: 'grok',
+          label: 'Grok Build (Work)',
+          description: 'Added by Aries',
+          env: { GROK_HOME: '/h/.grok-work' },
+        },
+      },
+    })
     const agy = loginCommand('antigravity', '/h/.aries/providers/antigravity/w')
     expect(
       agy.endsWith('agy acp --gemini-dir /h/.aries/providers/antigravity/w --app-data-dir antigravity-acp --login'),

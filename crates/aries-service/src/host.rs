@@ -2053,6 +2053,13 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                             .map_err(|error| error.to_string())?;
                     (started, pending, submit, signing)
                 }
+                // Grok Build's own, with a code confirmed on xAI's page.
+                Some("grok") => {
+                    let (started, signing) = provider::grok::login(&settings)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    (started, None, None, Box::pin(signing))
+                }
                 _ => return Err(format!("{name} does not sign in from here")),
             };
             let (done, outcome) = tokio::sync::watch::channel(None);
@@ -2155,6 +2162,7 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             tokio::task::yield_now().await;
             match family {
                 Some("antigravity") => provider::antigravity::logout(&settings).await?,
+                Some("grok") => provider::grok::logout(&settings).await?,
                 _ => return Err(format!("{name} does not sign out from here")),
             }
             if let Ok(config) = crate::config::read(&shared.borrow().home) {

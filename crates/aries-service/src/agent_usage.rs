@@ -397,6 +397,11 @@ async fn grok_usage(name: &str, settings: &Value) -> Vec<Value> {
     let Some(grok) = provider::executable("grok", settings) else {
         return Vec::new();
     };
+    // An older Grok Build takes `acp` (below) for a prompt: it is asked
+    // nothing.
+    if provider::grok::check(&grok, settings).await.is_err() {
+        return Vec::new();
+    }
     let mut asked = command(&grok, settings, &[]);
     asked.args(["usage", "--json"]);
     let (said, why) = match output(asked, Duration::from_secs(25)).await {
