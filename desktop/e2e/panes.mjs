@@ -91,19 +91,20 @@ try {
   await sidebar.getByText('Read the readme again, in short').click()
   await page.getByTestId('explorer').waitFor()
 
-  // At the header's right: what is left of each plan this week, and under the chevron each window.
+  // At the header's right: what is left of each plan this week, and with the pointer resting on it each window.
   const usage = page.getByTestId('usage-summary')
   await usage.getByText('Codex').waitFor({ timeout: 60_000 })
   check(
     (await usage.innerText()).includes('58%'),
     `what is left of Codex's week: ${(await usage.innerText()).replace(/\s+/g, ' ')}`,
   )
-  await usage.getByRole('button', { name: 'Usage details' }).click()
+  await usage.hover()
   const details = page.getByTestId('usage-details')
   await details.getByText('80%').waitFor()
   check((await details.innerText()).includes('58%'), 'the 5 hours and the week, each with what is left')
   await t.shot('panes-usage')
-  await page.keyboard.press('Escape')
+  // The pointer gone, the card goes.
+  await page.mouse.move(0, 400)
   await details.waitFor({ state: 'detached' })
   const explorerBefore = await width('explorer')
   await drag(page.getByTestId('explorer-edge'), 60)

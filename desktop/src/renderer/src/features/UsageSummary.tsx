@@ -2,18 +2,13 @@
 // Code's): "This week left", then each agent
 // with a reading, its ring and what is left of its weekly limit (else of its
 // 5-hour one). Green while there is plenty, amber under 25%, red under 10%.
-// The chevron opens each one's windows and when they start again; a press
-// on the readings opens the usage page.
+// The pointer resting on it opens each one's windows and when they start
+// again (and stays open while the pointer is in it); a press on the
+// readings opens the usage page.
 
-import { Activity, ChevronDown, RotateCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { Activity, RotateCw } from 'lucide-react'
+import { HoverCard } from 'radix-ui'
+import { type ReactNode, useEffect, useState } from 'react'
 import { t, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { showPage } from '@/store/app'
@@ -74,36 +69,36 @@ export function UsageSummary() {
   const list = useReadings()
   if (!list.length) return null
   return (
-    <div
-      className="no-drag flex h-7 min-w-0 shrink items-center overflow-hidden rounded-full border bg-card"
-      data-testid="usage-summary"
-    >
-      <button
-        type="button"
-        aria-label={t('Usage')}
-        onClick={() => showPage('usage')}
-        className="flex h-full min-w-0 items-center gap-2.5 overflow-hidden rounded-full pr-1 pl-3 hover:bg-accent/60"
-      >
-        <span className="shrink-0 text-[11px] text-(--fg-faint)">{t('This week left')}</span>
-        {list.map((u) => (
-          <span key={u.id} className="flex shrink-0 items-center gap-[5px]">
-            <Ring pct={u.left} className={tone(u.left)} />
-            <span className="max-w-28 truncate text-[12.5px] font-medium">{u.name}</span>
-            <span className={cn('font-mono text-[12.5px]', tone(u.left))}>{Math.round(u.left)}%</span>
-          </span>
-        ))}
-      </button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+    <HoverCard.Root openDelay={120} closeDelay={180}>
+      <HoverCard.Trigger asChild>
+        <div
+          className="no-drag flex h-7 min-w-0 shrink items-center overflow-hidden rounded-full border bg-card"
+          data-testid="usage-summary"
+        >
           <button
             type="button"
-            aria-label={t('Usage details')}
-            className="mr-px flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent data-[state=open]:bg-accent"
+            aria-label={t('Usage')}
+            onClick={() => showPage('usage')}
+            className="flex h-full min-w-0 items-center gap-2.5 overflow-hidden rounded-full pr-3 pl-3 hover:bg-accent/60"
           >
-            <ChevronDown className="size-[13px]" />
+            <span className="shrink-0 text-[11px] text-(--fg-faint)">{t('This week left')}</span>
+            {list.map((u) => (
+              <span key={u.id} className="flex shrink-0 items-center gap-[5px]">
+                <Ring pct={u.left} className={tone(u.left)} />
+                <span className="max-w-28 truncate text-[12.5px] font-medium">{u.name}</span>
+                <span className={cn('font-mono text-[12.5px]', tone(u.left))}>{Math.round(u.left)}%</span>
+              </span>
+            ))}
           </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-[300px] p-2" data-testid="usage-details">
+        </div>
+      </HoverCard.Trigger>
+      <HoverCard.Portal>
+        <HoverCard.Content
+          align="end"
+          sideOffset={6}
+          className="z-50 flex w-[300px] flex-col rounded-xl border bg-popover p-2 text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+          data-testid="usage-details"
+        >
           {list.map((u) => (
             <div key={u.id} className="flex flex-col gap-1.5 px-2 py-2">
               <span className="text-[13px] font-semibold">{u.name}</span>
@@ -123,17 +118,25 @@ export function UsageSummary() {
               ))}
             </div>
           ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => showPage('usage')}>
-            <Activity />
-            {t('Open usage')}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => useLimits.refresh()}>
-            <RotateCw />
-            {t('Refresh')}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+          <div className="mx-1 my-1.5 h-px bg-border" />
+          <Action icon={<Activity />} label={t('Open usage')} onClick={() => showPage('usage')} />
+          <Action icon={<RotateCw />} label={t('Refresh')} onClick={() => useLimits.refresh()} />
+        </HoverCard.Content>
+      </HoverCard.Portal>
+    </HoverCard.Root>
+  )
+}
+
+/** A row at the card's foot, as a menu's item. */
+function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+    >
+      {icon}
+      {label}
+    </button>
   )
 }
