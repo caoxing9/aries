@@ -13,9 +13,9 @@ describe('planPicked', () => {
   })
 
   it('uploads a video from the library as a file', () => {
-    expect(planPicked({ type: 'video', mimeType: 'video/quicktime', fileName: 'IMG_0001.MOV', fileSize: 1000 })).toEqual(
-      { kind: 'video', name: 'IMG_0001.MOV', mime: 'video/quicktime' },
-    )
+    expect(
+      planPicked({ type: 'video', mimeType: 'video/quicktime', fileName: 'IMG_0001.MOV', fileSize: 1000 }),
+    ).toEqual({ kind: 'video', name: 'IMG_0001.MOV', mime: 'video/quicktime' })
     expect(planPicked({ type: 'video' })).toEqual({ kind: 'video', name: 'video.mov', mime: 'video/quicktime' })
     expect(planPicked({ mimeType: 'video/mp4' })).toEqual({ kind: 'video', name: 'video.mp4', mime: 'video/mp4' })
   })
