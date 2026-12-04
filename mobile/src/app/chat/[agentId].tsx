@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { foldAs, rowKey } from '@aries/core/fold'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, bubbledPendingOf, isRunning } from '@aries/core/model'
 import { agentsOfWorkspace } from '@aries/core/session'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
@@ -30,6 +30,8 @@ import { Composer, restingBottom } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { TaskDock } from '@/features/chat/TaskDock'
+import { CollabBar } from '@/features/orchestration/CollabBar'
+import { openCrossModelSheet } from '@/features/orchestration/store'
 import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
 import { rememberPlace } from '@/features/projects/store'
 import { session, useActive, useApp } from '@/lib/app'
@@ -40,8 +42,13 @@ import { WorkingMark } from '@/components/WorkingMark'
 const NO_ITEMS: Item[] = []
 const NO_SUBS: Subagent[] = []
 
-/** What once stood beside the menu in the bar, now at its head: a new conversation here, the project's pull requests. */
-type Firsts = { newHere?: () => void; pulls?: () => void }
+/** What once stood beside the menu in the bar, now at its head: a new conversation here, the project's pull requests, cross-model actions. */
+type Firsts = {
+  newHere?: () => void
+  pulls?: () => void
+  askOther?: () => void
+  reviewChanges?: () => void
+}
 
 /** A fork carries on this conversation's work: in its place, its worktree included (New conversation leaves that). */
 function forkHere(agent: Agent): void {
@@ -55,6 +62,8 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): 
   const s = session()
   const actions = [
     ...(firsts.newHere ? [{ label: t('New conversation'), run: firsts.newHere }] : []),
+    ...(firsts.askOther ? [{ label: t('Ask another model…'), run: firsts.askOther }] : []),
+    ...(firsts.reviewChanges ? [{ label: t('Review changes with…'), run: firsts.reviewChanges }] : []),
     ...(agent.workspaceId ? [{ label: t('Fork into new agent'), run: () => forkHere(agent) }] : []),
     ...(firsts.pulls ? [{ label: t('Pull requests'), run: firsts.pulls }] : []),
     ...(others.length
@@ -154,6 +163,26 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
             label: t('New conversation'),
             icon: sf('square.and.pencil'),
             onPress: firsts.newHere,
+          },
+        ]
+      : []),
+    ...(firsts.askOther
+      ? [
+          {
+            type: 'action' as const,
+            label: t('Ask another model…'),
+            icon: sf('sparkles'),
+            onPress: firsts.askOther,
+          },
+        ]
+      : []),
+    ...(firsts.reviewChanges
+      ? [
+          {
+            type: 'action' as const,
+            label: t('Review changes with…'),
+            icon: sf('doc.text.magnifyingglass'),
+            onPress: firsts.reviewChanges,
           },
         ]
       : []),
@@ -348,9 +377,45 @@ export default function Chat() {
   const pulls = () => {
     if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })
   }
-  const firsts: Firsts = { newHere: agent.workspaceId ? newHere : undefined, pulls: gitRoot ? pulls : undefined }
+  const askOther = () => {
+    void KeyboardController.dismiss()
+    openCrossModelSheet({ agentId: agent.id })
+  }
+  const reviewChanges = () => {
+    void KeyboardController.dismiss()
+    openCrossModelSheet({
+      agentId: agent.id,
+      title: t('Review changes with…'),
+      role: 'reviewer',
+      isolation: 'readonly',
+      contextMode: 'diff',
+      includeDiff: true,
+      notifyParent: false,
+      prompt:
+        'Review the current uncommitted changes in this workspace. Focus on real bugs, logic regressions, edge cases, and security issues.',
+    })
+  }
+  const firsts: Firsts = {
+    newHere: agent.workspaceId ? newHere : undefined,
+    pulls: gitRoot ? pulls : undefined,
+    askOther,
+    reviewChanges: gitRoot ? reviewChanges : undefined,
+  }
   const attach = (text: string) =>
     setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
+  const askOtherMessage = (text: string) => {
+    const clean = text.trim()
+    if (!clean) return
+    openCrossModelSheet({
+      agentId: agent.id,
+      title: t('Ask another model'),
+      isolation: 'readonly',
+      contextMode: 'attach',
+      attachments: [{ kind: 'message', text: clean }],
+      notifyParent: false,
+    })
+  }
+  const activePending = bubbledPendingOf(agents, agent.id)[0]
 
   return (
     <View className="flex-1 bg-background" onLayout={(e) => setColumnWidth(e.nativeEvent.layout.width)}>
@@ -448,6 +513,7 @@ export default function Chat() {
                 agent={agent}
                 onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))}
                 onAttach={attach}
+                onAskOther={askOtherMessage}
               />
             )}
           />
@@ -463,9 +529,33 @@ export default function Chat() {
         <EdgeFade edge="bottom" height={composerHeight + 24} />
         <View style={{ paddingHorizontal: side - 16 }}>
           <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
+          <CollabBar agent={agent} />
           <TaskDock agentId={agent.id} items={items} running={running} />
-          {agent.pending[0] && (
-            <PermissionCard key={agent.pending[0].id} agentId={agent.id} permission={agent.pending[0]} />
+          {activePending && (
+            <View>
+              {activePending.fromWorker && (
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: '/worker',
+                      params: { parentId: agent.id, workerId: activePending.agent.id },
+                    })
+                  }
+                  className="mx-4 mb-1 flex-row items-center gap-1.5"
+                >
+                  <Icon sf="person.2.fill" md="groups" size={12} color="warning" />
+                  <Text className="flex-1 text-xs font-medium text-warning" numberOfLines={1}>
+                    {tf('Waiting approval: {}', activePending.agent.lineage?.label || activePending.agent.title)}
+                  </Text>
+                  <Text className="text-xs font-semibold text-primary">{t('Inspect')}</Text>
+                </Pressable>
+              )}
+              <PermissionCard
+                key={`${activePending.agent.id}:${activePending.permission.id}`}
+                agentId={activePending.agent.id}
+                permission={activePending.permission}
+              />
+            </View>
           )}
           <Composer agent={agent} bottom={restingBottom(insets.bottom)} />
         </View>

@@ -4,13 +4,13 @@
 
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
+import { globalAttentionSummary } from '@aries/core/attention'
 import {
   type Agent,
   agentOf,
   type BoardItem,
   boardItemOf,
   boardOf,
-  isSupervisedWorker,
   type Provider,
   providerAvailable,
   providerFamily,
@@ -950,52 +950,7 @@ export function lastAssistantReply(agentId: string): string {
   return ''
 }
 
-/** Computes all attention items across non-archived conversations and supervised workers. */
-export function globalAttentionSummary(agents: Record<string, Agent>): {
-  decisions: { agent: Agent; parent?: Agent; permission: Agent['pending'][number] }[]
-  problems: Agent[]
-  readyWorkers: Agent[]
-  doneConversations: Agent[]
-} {
-  const decisions: { agent: Agent; parent?: Agent; permission: Agent['pending'][number] }[] = []
-  const problems: Agent[] = []
-  const readyWorkers: Agent[] = []
-  const doneConversations: Agent[] = []
-
-  for (const a of Object.values(agents)) {
-    if (a.archived) continue
-    const parent = a.parentId ? agents[a.parentId] : undefined
-    for (const permission of a.pending) {
-      decisions.push({ agent: a, parent, permission })
-    }
-    const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= 3
-    if ((a.requiresAttention && a.status === 'error') || a.collaborationStopped || breakerTripped) {
-      problems.push(a)
-    }
-    const isSupervised = isSupervisedWorker(a)
-    if (isSupervised && a.status === 'idle') {
-      const hasUnappliedWorktree =
-        a.lineage?.isolation === 'worktree' &&
-        !a.lineage.appliedAt &&
-        !a.lineage.worktreeRemoved &&
-        ((a.lineage.diffStat?.files.length ?? 0) > 0 || (a.lineage.diffStat?.additions ?? 0) > 0)
-      const hasUnappliedArtifacts =
-        a.lineage?.isolation === 'isolated-dir' &&
-        !a.lineage.appliedAt &&
-        !a.lineage.worktreeRemoved &&
-        (a.lineage.artifacts?.length ?? 0) > 0
-      if (hasUnappliedWorktree || hasUnappliedArtifacts || (a.lineage?.role === 'reviewer' && a.requiresAttention)) {
-        readyWorkers.push(a)
-      }
-    } else if (!isSupervised && a.requiresAttention && a.status === 'idle' && a.pending.length === 0) {
-      doneConversations.push(a)
-    }
-  }
-  problems.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  readyWorkers.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  doneConversations.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  return { decisions, problems, readyWorkers, doneConversations }
-}
+export { globalAttentionSummary }
 
 /** Sends a follow-up message directly to a supervised worker (`agent.worker.send.request`). */
 export async function sendToWorker(workerId: string, text: string): Promise<boolean> {

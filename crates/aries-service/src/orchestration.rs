@@ -881,7 +881,7 @@ fn auto_answer_permission_in(
         fork_fallback_context: None,
         access_policy: access_policy_for(home, &config, state, agent),
         orchestration: provider::OrchestrationContext {
-            can_orchestrate: can_orchestrate(state, agent_id),
+            can_orchestrate: can_orchestrate_in(Some(home), state, agent_id),
             aries_home: Some(home.to_path_buf()),
         },
     };
@@ -955,9 +955,19 @@ pub(crate) fn ensure_claude_plugin(home: &Path) -> Option<std::path::PathBuf> {
 }
 
 /// Whether `agent_id` is eligible to delegate child workers (not read-only
-/// reviewer/side-chat and below `MAX_DEPTH`).
-pub(crate) fn can_orchestrate(state: &State, agent_id: &str) -> bool {
-    if depth_of(state, agent_id) >= MAX_DEPTH {
+/// reviewer/side-chat, enabled by any owning automation's orchestration policy,
+/// and below its effective causal depth cap).
+pub(crate) fn can_orchestrate_in(home: Option<&Path>, state: &State, agent_id: &str) -> bool {
+    let max_depth = match crate::schedule::orchestration_policy_in(home, state, agent_id) {
+        Some(policy) => {
+            if !policy.allow_orchestration || policy.max_workers == 0 {
+                return false;
+            }
+            policy.max_depth.min(MAX_DEPTH)
+        }
+        None => MAX_DEPTH,
+    };
+    if depth_of(state, agent_id) >= max_depth {
         return false;
     }
     let Some(agent) = state.agents.get(agent_id) else {
@@ -966,6 +976,11 @@ pub(crate) fn can_orchestrate(state: &State, agent_id: &str) -> bool {
     let role = agent.pointer("/lineage/role").and_then(Value::as_str);
     let isolation = agent.pointer("/lineage/isolation").and_then(Value::as_str);
     !matches!(role, Some("side" | "reviewer")) && isolation != Some("shared-readonly")
+}
+
+#[cfg(test)]
+pub(crate) fn can_orchestrate(state: &State, agent_id: &str) -> bool {
+    can_orchestrate_in(None, state, agent_id)
 }
 
 /// Ready, enabled provider IDs from `config` (for `--to` discovery).
@@ -988,7 +1003,7 @@ pub(crate) fn system_prompt_hint(
     state: &State,
     agent_id: &str,
 ) -> Option<String> {
-    if !can_orchestrate(state, agent_id) {
+    if !can_orchestrate_in(Some(home), state, agent_id) {
         return None;
     }
     ensure_skill(home);
@@ -1034,13 +1049,21 @@ pub(crate) fn strip_internal_fields(agent: &mut Value) {
 /// Builds process environment variables for an agent session, combining automation
 /// env (`schedule::environment`) with orchestration token & `<home>/bin` on `PATH`.
 pub(crate) fn environment(host: &mut Host, agent_id: &str) -> Vec<(String, String)> {
-    ensure_skill(&host.home);
+    let orch_disabled =
+        crate::schedule::orchestration_policy_in(Some(&host.home), &host.state, agent_id)
+            .is_some_and(|p| !p.allow_orchestration);
+    if !orch_disabled {
+        ensure_skill(&host.home);
+    }
     let mut env = {
         let Some(agent) = host.state.agents.get(agent_id) else {
             return Vec::new();
         };
         crate::schedule::environment(host, agent)
     };
+    if orch_disabled {
+        return env;
+    }
     let token = {
         let Some(agent) = host.state.agents.get_mut(agent_id) else {
             return env;
@@ -2535,21 +2558,181 @@ pub(crate) fn is_notifying_worker(agent: &Value) -> bool {
             .is_some_and(|p| !p.is_empty())
 }
 
-/// Number of active (running, initializing, or settling) supervised child workers
-/// under `parent_id` that are configured to automatically wake `parent_id`.
+/// Returns `true` if `agent_id` can still be automatically woken by deliveries
+/// from notifying child workers (not archived, not errored, not collaboration-stopped,
+/// and circuit breaker not tripped).
+fn can_auto_wake_from_workers(state: &State, agent_id: &str) -> bool {
+    let Some(agent) = state.agents.get(agent_id) else {
+        return false;
+    };
+    agent["archivedAt"].is_null()
+        && agent["status"] != "error"
+        && !is_collaboration_stopped(state, agent_id)
+        && agent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) < MAX_CONSECUTIVE_FAILURES
+}
+
+/// Returns `true` if `worker_id` (a direct notifying child of some parent) is
+/// still in progress from its parent's perspective:
+/// - running, initializing, or settling (computing worktree diff / artifacts), OR
+/// - waiting on its own active notifying subtree to settle and synthesize.
+fn is_notifying_worker_busy(
+    state: &State,
+    worker_id: &str,
+    visited: &mut std::collections::HashSet<String>,
+) -> bool {
+    let Some(agent) = state.agents.get(worker_id) else {
+        return false;
+    };
+    if !agent["archivedAt"].is_null()
+        || agent.pointer("/lineage/visibility").and_then(Value::as_str) == Some("promoted")
+        || !is_notifying_worker(agent)
+    {
+        return false;
+    }
+    if matches!(agent["status"].as_str(), Some("running" | "initializing"))
+        || agent.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
+    {
+        return true;
+    }
+    has_active_notifying_subtree_inner(state, worker_id, visited)
+}
+
+fn has_active_notifying_subtree_inner(
+    state: &State,
+    agent_id: &str,
+    visited: &mut std::collections::HashSet<String>,
+) -> bool {
+    if !visited.insert(agent_id.to_owned()) {
+        return false;
+    }
+    if !can_auto_wake_from_workers(state, agent_id) {
+        return false;
+    }
+    if state.inbox.get(agent_id).is_some_and(|q| !q.is_empty()) {
+        return true;
+    }
+    for (child_id, child) in &state.agents {
+        if child["archivedAt"].is_null()
+            && child.pointer("/lineage/parentAgentId").and_then(Value::as_str) == Some(agent_id)
+            && child.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+            && is_notifying_worker(child)
+            && is_notifying_worker_busy(state, child_id, visited)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `agent_id` is still waiting on its supervised notifying
+/// subtree (either queued inbox items on `agent_id`, or any notifying descendant
+/// chain that is running, initializing, settling, or waiting on its own inbox)
+/// while still eligible to wake up (not stopped, errored, or breaker-tripped).
+pub(crate) fn has_active_notifying_subtree(state: &State, agent_id: &str) -> bool {
+    let mut visited = std::collections::HashSet::new();
+    has_active_notifying_subtree_inner(state, agent_id, &mut visited)
+}
+
+/// Number of active supervised child workers under `parent_id` that are
+/// configured to automatically wake `parent_id` — including direct notifying
+/// children that are running, initializing, settling, or waiting on their own
+/// active notifying descendants to synthesize.
 pub(crate) fn active_notifying_workers(state: &State, parent_id: &str) -> usize {
     state
         .agents
-        .values()
-        .filter(|a| {
+        .iter()
+        .filter(|(child_id, a)| {
             a["archivedAt"].is_null()
                 && a.pointer("/lineage/parentAgentId").and_then(Value::as_str) == Some(parent_id)
                 && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
                 && is_notifying_worker(a)
-                && (matches!(a["status"].as_str(), Some("running" | "initializing"))
-                    || a.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true))
+                && {
+                    let mut visited = std::collections::HashSet::new();
+                    visited.insert(parent_id.to_owned());
+                    is_notifying_worker_busy(state, child_id, &mut visited)
+                }
         })
         .count()
+}
+
+/// Counts non-archived, non-handoff workers under `root_id`, scoped to
+/// `automation_run_id` when present so threaded follow-up automation runs get a
+/// fresh `maxWorkers` budget.
+fn count_automation_run_workers(
+    state: &State,
+    root_id: &str,
+    automation_run_id: Option<&str>,
+) -> usize {
+    workers_under(state, root_id)
+        .into_iter()
+        .filter_map(|wid| state.agents.get(&wid))
+        .filter(|a| {
+            a["archivedAt"].is_null()
+                && a.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff")
+                && match automation_run_id {
+                    Some(rid) => {
+                        a.pointer("/lineage/automationRunId").and_then(Value::as_str) == Some(rid)
+                    }
+                    None => true,
+                }
+        })
+        .count()
+}
+
+fn has_pending_worker_spawns_for_root(host: &Host, root_id: &str) -> bool {
+    host.pending_worker_spawns
+        .iter()
+        .any(|((root, _), count)| root == root_id && *count > 0)
+}
+
+fn decrement_pending_spawn(host: &mut Host, key: &(String, Option<String>)) {
+    if let Some(count) = host.pending_worker_spawns.get_mut(key) {
+        if *count <= 1 {
+            host.pending_worker_spawns.remove(key);
+        } else {
+            *count -= 1;
+        }
+    }
+}
+
+/// RAII reservation tracking an in-flight async worker spawn across Step 2 `.await`
+/// boundaries so concurrent spawns cannot bypass `maxWorkers` and cancellation sees
+/// pending spawns even before the child record is inserted.
+struct SpawnReservation {
+    shared: Shared,
+    key: (String, Option<String>),
+    active: bool,
+}
+
+impl SpawnReservation {
+    fn acquire(shared: &Shared, host: &mut Host, key: (String, Option<String>)) -> Self {
+        *host.pending_worker_spawns.entry(key.clone()).or_insert(0) += 1;
+        Self {
+            shared: shared.clone(),
+            key,
+            active: true,
+        }
+    }
+
+    fn release_with(&mut self, host: &mut Host) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        decrement_pending_spawn(host, &self.key);
+    }
+}
+
+impl Drop for SpawnReservation {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        if let Ok(mut host) = self.shared.try_borrow_mut() {
+            decrement_pending_spawn(&mut host, &self.key);
+        }
+    }
 }
 
 /// Resolves the effective per-worker turn timeout (in seconds) for `agent`.
@@ -2568,8 +2751,90 @@ pub(crate) fn worker_timeout_secs(config: &Value, agent: &Value) -> u64 {
     DEFAULT_WORKER_TIMEOUT_SECS
 }
 
+/// Resolves per-worker timeout with any owning automation's `workerTimeoutSecs` cap applied.
+pub(crate) fn effective_worker_timeout_secs(
+    home: &Path,
+    config: &Value,
+    state: &State,
+    agent: &Value,
+) -> u64 {
+    let base = worker_timeout_secs(config, agent);
+    let agent_id = agent["id"].as_str().unwrap_or_default();
+    let Some(policy) = (!agent_id.is_empty())
+        .then(|| crate::schedule::orchestration_policy_in(Some(home), state, agent_id))
+        .flatten()
+    else {
+        return base;
+    };
+    let cap = match policy.worker_timeout_secs {
+        Some(0) => return base,
+        Some(explicit) => explicit,
+        None => crate::schedule::DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS,
+    };
+    if base == 0 { cap } else { base.min(cap) }
+}
+
+/// Immediately cancels and drops all running/initializing supervised descendants
+/// of `root_agent_id` when an automation run ends, fails, times out, or is
+/// canceled — leaving ZERO orphaned workers behind.
+pub(crate) fn teardown_automation_children(
+    host: &mut Host,
+    root_agent_id: &str,
+    stop_parent: bool,
+) -> Vec<String> {
+    let descendants: Vec<String> = host
+        .state
+        .agents
+        .iter()
+        .filter(|(id, a)| {
+            id.as_str() != root_agent_id
+                && a["archivedAt"].is_null()
+                && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
+                && is_ancestor(&host.state, id, root_agent_id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+
+    let has_pending_spawns = has_pending_worker_spawns_for_root(host, root_agent_id);
+    host.state.inbox.remove(root_agent_id);
+    host.inbox_retry.remove(root_agent_id);
+    if stop_parent
+        && (!descendants.is_empty() || has_pending_spawns)
+        && let Some(root) = host.state.agents.get_mut(root_agent_id)
+    {
+        root["collaborationStopped"] = json!(true);
+    }
+
+    let mut canceled = Vec::new();
+    for child_id in descendants {
+        host.state.inbox.remove(&child_id);
+        host.inbox_retry.remove(&child_id);
+        let is_active = if let Some(child) = host.state.agents.get_mut(&child_id) {
+            let active = matches!(child["status"].as_str(), Some("running" | "initializing"));
+            if active {
+                if !child["lineage"].is_object() {
+                    child["lineage"] = json!({});
+                }
+                if let Some(lineage) = child["lineage"].as_object_mut() {
+                    lineage.insert("canceledByParent".into(), json!(true));
+                }
+            }
+            active
+        } else {
+            false
+        };
+        if is_active {
+            host.drop_session(&child_id);
+            if host.finished(&child_id, &Outcome::Canceled).is_some() {
+                canceled.push(child_id);
+            }
+        }
+    }
+    canceled
+}
+
 /// True if `agent_id` or any ancestor up to root has `collaborationStopped == true`.
-fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
+pub(crate) fn is_collaboration_stopped(state: &State, agent_id: &str) -> bool {
     let mut cur = agent_id;
     for _ in 0..=MAX_DEPTH + 2 {
         let Some(agent) = state.agents.get(cur) else {
@@ -2683,7 +2948,8 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
                 {
                     return None;
                 }
-                let timeout_secs = worker_timeout_secs(&config, agent);
+                let timeout_secs =
+                    effective_worker_timeout_secs(&host.home, &config, &host.state, agent);
                 if timeout_secs == 0 {
                     return None;
                 }
@@ -2737,6 +3003,7 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
 /// - retries/flushes any ready deliveries persisted in `state.inbox` (respecting
 ///   exponential backoff for transient failures).
 pub(crate) fn reconcile_inboxes(shared: &Shared) {
+    crate::schedule::enforce_run_timeouts(shared);
     enforce_worker_timeouts(shared);
     let due_parents: Vec<String> = {
         let mut host = shared.borrow_mut();
@@ -2814,7 +3081,7 @@ pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) -> Vec<String> {
                 && a.pointer("/lineage/rootAgentId").and_then(Value::as_str) == Some(root.as_str())
                 && a.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
                 && a["id"].as_str() != Some(root.as_str())
-        });
+        }) || has_pending_worker_spawns_for_root(host, &root);
         if has_children
             && let Some(root_agent) = host.state.agents.get_mut(&root)
         {
@@ -3019,6 +3286,12 @@ pub(crate) fn on_finished(
 ) {
     let (notify_parent, parent_id, canceled_by_parent, worktree_info, run_dir_info, worker_summary) = {
         let mut host = shared.borrow_mut();
+        // When a notifying worker finishes an intermediate turn while waiting on its own
+        // active notifying children (or already-queued child deliveries in its own inbox),
+        // defer reporting up to its parent until those children settle and this worker
+        // completes its final synthesis turn.
+        let defer_to_own_subtree = matches!(outcome, Outcome::Completed)
+            && has_active_notifying_subtree(&host.state, agent_id);
         let Some(agent) = host.state.agents.get_mut(agent_id) else {
             return;
         };
@@ -3026,7 +3299,7 @@ pub(crate) fn on_finished(
             .pointer("/lineage/parentAgentId")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let notify_parent = is_notifying_worker(agent);
+        let notify_parent = is_notifying_worker(agent) && !defer_to_own_subtree;
         let canceled_by_parent = agent
             .pointer("/lineage/canceledByParent")
             .and_then(Value::as_bool)
@@ -3036,21 +3309,26 @@ pub(crate) fn on_finished(
         {
             lineage.remove("canceledByParent");
         }
-        let wt = agent
-            .pointer("/lineage/worktreeDir")
-            .and_then(Value::as_str)
-            .filter(|d| !d.is_empty())
-            .map(|dir| {
-                (
-                    dir.to_owned(),
-                    agent
-                        .pointer("/lineage/baseSha")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                )
-            });
-        let run_dir = (agent.pointer("/lineage/isolation").and_then(Value::as_str)
-            == Some("isolated-dir"))
+        let wt = (!defer_to_own_subtree)
+            .then(|| {
+                agent
+                    .pointer("/lineage/worktreeDir")
+                    .and_then(Value::as_str)
+                    .filter(|d| !d.is_empty())
+                    .map(|dir| {
+                        (
+                            dir.to_owned(),
+                            agent
+                                .pointer("/lineage/baseSha")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                        )
+                    })
+            })
+            .flatten();
+        let run_dir = (!defer_to_own_subtree
+            && agent.pointer("/lineage/isolation").and_then(Value::as_str)
+                == Some("isolated-dir"))
         .then(|| {
             agent
                 .pointer("/lineage/runDir")
@@ -3199,7 +3477,7 @@ fn finish_worker_delivery(
     {
         let failed = delivery["status"] == "failed";
         let canceled = delivery["status"] == "canceled";
-        let (tripped, parent_stopped) = {
+        let (tripped, parent_stopped, canceled_children, nested_escalation) = {
             let mut host = shared.borrow_mut();
             let exists = host
                 .state
@@ -3241,24 +3519,125 @@ fn finish_worker_delivery(
                     parent["consecutiveWorkerFailures"] = json!(0);
                 }
             }
+            let mut canceled_children: Vec<String> = Vec::new();
+            let mut nested_escalation: Option<(String, Value)> = None;
             if tripped {
+                let msg = format!(
+                    "Worker circuit breaker paused automatic wakeups after {MAX_CONSECUTIVE_FAILURES} consecutive failures. Review worker logs or resume collaboration."
+                );
                 let _ = host.append(
                     &parent_id,
                     json!({
                         "type": "notification",
-                        "message": format!(
-                            "Worker circuit breaker paused automatic wakeups after {MAX_CONSECUTIVE_FAILURES} consecutive failures. Review worker logs or resume collaboration."
-                        )
+                        "message": msg,
                     }),
                 );
+                let is_scheduled_root = host
+                    .state
+                    .agents
+                    .get(&parent_id)
+                    .and_then(|p| p.pointer("/labels/aries.schedule-id"))
+                    .is_some_and(|v| !v.is_null());
+                if is_scheduled_root {
+                    crate::schedule::fail_run(&mut host, &parent_id, &msg);
+                    canceled_children =
+                        teardown_automation_children(&mut host, &parent_id, true);
+                    let root_active = host.state.agents.get(&parent_id).is_some_and(|p| {
+                        matches!(p["status"].as_str(), Some("running" | "initializing"))
+                    });
+                    if root_active {
+                        host.drop_session(&parent_id);
+                        let outcome = Outcome::failed_with(
+                            crate::provider::FailureKind::Fatal,
+                            msg.clone(),
+                        );
+                        let _ = host.finished(&parent_id, &outcome);
+                    } else if let Some(parent) = host.state.agents.get_mut(&parent_id) {
+                        parent["status"] = json!("error");
+                        parent["requiresAttention"] = json!(true);
+                        parent["attentionReason"] = json!("error");
+                        parent["updatedAt"] = now();
+                    }
+                } else if let Some(parent_snapshot) = host.state.agents.get(&parent_id).cloned()
+                    && is_notifying_worker(&parent_snapshot)
+                    && let Some(grandparent_id) = parent_snapshot
+                        .pointer("/lineage/parentAgentId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                {
+                    // If a nested notifying worker's own circuit breaker trips, tear down
+                    // its remaining children, stop it if active, and report its failure up
+                    // to its parent so an automation or waiting root never stalls.
+                    canceled_children =
+                        teardown_automation_children(&mut host, &parent_id, true);
+                    let parent_active = matches!(
+                        parent_snapshot["status"].as_str(),
+                        Some("running" | "initializing")
+                    );
+                    if parent_active {
+                        host.drop_session(&parent_id);
+                        let outcome = Outcome::failed_with(
+                            crate::provider::FailureKind::Fatal,
+                            msg.clone(),
+                        );
+                        let _ = host.finished(&parent_id, &outcome);
+                    } else if let Some(parent) = host.state.agents.get_mut(&parent_id) {
+                        parent["status"] = json!("error");
+                        parent["requiresAttention"] = json!(true);
+                        parent["attentionReason"] = json!("error");
+                        parent["updatedAt"] = now();
+                    }
+                    let escalated = json!({
+                        "id": id(),
+                        "workerId": parent_id,
+                        "provider": parent_snapshot["provider"],
+                        "model": parent_snapshot["model"],
+                        "role": parent_snapshot.pointer("/lineage/role").cloned().unwrap_or_else(|| json!("worker")),
+                        "label": parent_snapshot.pointer("/lineage/label").cloned().unwrap_or_else(|| parent_snapshot["title"].clone()),
+                        "isolation": parent_snapshot.pointer("/lineage/isolation").cloned().unwrap_or_else(|| json!("shared-readonly")),
+                        "wakeGroupId": parent_snapshot.pointer("/lineage/wakeGroupId").cloned().unwrap_or(Value::Null),
+                        "worktreeDir": parent_snapshot.pointer("/lineage/worktreeDir").cloned().unwrap_or(Value::Null),
+                        "worktreeBranch": parent_snapshot.pointer("/lineage/worktreeBranch").cloned().unwrap_or(Value::Null),
+                        "runDir": parent_snapshot.pointer("/lineage/runDir").cloned().unwrap_or(Value::Null),
+                        "status": "failed",
+                        "error": msg,
+                        "reply": "",
+                        "at": now(),
+                    });
+                    nested_escalation = Some((grandparent_id, escalated));
+                }
+                // Notify immediately AFTER any `host.finished(...)` call so `note_now`
+                // clears any delayed failure push and sends exactly one immediate alert.
+                if let Some(note) = crate::push::note_of(
+                    &host.state,
+                    &parent_id,
+                    aries_push::Kind::Failed,
+                    msg,
+                    None,
+                ) {
+                    host.push.note_now(note);
+                }
             }
             let _ = host.persist();
             host.update_agent(&parent_id);
             if root != parent_id {
                 host.update_agent(&root);
             }
-            (tripped, parent_stopped)
+            (tripped, parent_stopped, canceled_children, nested_escalation)
         };
+        for child_id in canceled_children {
+            on_finished(shared, &child_id, &Outcome::Canceled, None);
+        }
+        if let Some((grandparent_id, escalated)) = nested_escalation {
+            finish_worker_delivery(
+                shared,
+                &parent_id,
+                true,
+                Some(grandparent_id),
+                false,
+                escalated,
+            );
+        }
         // Always attempt to flush unless circuit breaker or stop barrier is engaged,
         // so canceling one worker unblocks any completed siblings waiting in its cohort.
         if !tripped && !parent_stopped {
@@ -3332,18 +3711,23 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             return;
         }
 
-        // Cohort Barrier: collect wake groups that still have active or settling workers.
+        // Cohort Barrier: collect wake groups that still have active, settling, or
+        // nested-subtree-waiting workers.
         let mut active_groups: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for a in host.state.agents.values() {
-            let busy = matches!(a["status"].as_str(), Some("running" | "initializing"))
-                || a.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true);
+        for (child_id, a) in &host.state.agents {
             if a["archivedAt"].is_null()
-                && busy
                 && a.pointer("/lineage/parentAgentId").and_then(Value::as_str) == Some(parent_id)
                 && let Some(g) = a.pointer("/lineage/wakeGroupId").and_then(Value::as_str)
                 && !g.is_empty()
             {
-                active_groups.insert(g.to_owned());
+                let mut visited = std::collections::HashSet::new();
+                visited.insert(parent_id.to_owned());
+                let busy = matches!(a["status"].as_str(), Some("running" | "initializing"))
+                    || a.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
+                    || is_notifying_worker_busy(&host.state, child_id, &mut visited);
+                if busy {
+                    active_groups.insert(g.to_owned());
+                }
             }
         }
 
@@ -3926,9 +4310,15 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 home,
                 parent_id,
                 root_id,
+                automation_run_id,
+                automation_run_was_running,
+                stopped_at_step1,
+                mut spawn_reservation,
                 parent_cwd,
                 workspace_id,
                 parent_depth,
+                effective_max_depth,
+                effective_timeout_secs,
                 parent_rank,
                 parent_provider,
                 parent_session_id,
@@ -3969,27 +4359,109 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     return Err("Parent conversation is archived".into());
                 }
                 let root_id = root_of(&host.state, &parent_id);
+                let automation_run_id = host
+                    .state
+                    .agents
+                    .get(&root_id)
+                    .and_then(|r| r.pointer("/labels/aries.run-id"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let automation_schedule_id = host
+                    .state
+                    .agents
+                    .get(&root_id)
+                    .and_then(|r| r.pointer("/labels/aries.schedule-id"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let automation_run_status = crate::schedule::run_status(
+                    &host.state,
+                    &root_id,
+                    automation_run_id.as_deref(),
+                );
+                let automation_run_was_running =
+                    automation_run_status.as_deref() == Some("running");
+                let stopped_at_step1 = is_collaboration_stopped(&host.state, &parent_id);
                 let parent_depth = depth_of(&host.state, &parent_id);
+                let auto_policy = crate::schedule::orchestration_policy_in(
+                    Some(&host.home),
+                    &host.state,
+                    &parent_id,
+                );
+                let effective_max_depth =
+                    auto_policy.map_or(MAX_DEPTH, |p| p.max_depth.min(MAX_DEPTH));
+                let effective_timeout_secs = match auto_policy {
+                    Some(policy) => match policy.worker_timeout_secs {
+                        Some(0) => timeout_secs,
+                        other => {
+                            let cap = other
+                                .unwrap_or(crate::schedule::DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS);
+                            match timeout_secs {
+                                Some(0) | None => Some(cap),
+                                Some(req) => Some(req.min(cap)),
+                            }
+                        }
+                    },
+                    None => timeout_secs,
+                };
+                let reservation_key = (root_id.clone(), automation_run_id.clone());
                 if from_token.is_some() {
-                    if is_collaboration_stopped(&host.state, &parent_id) {
+                    if let Some(policy) = auto_policy
+                        && !policy.allow_orchestration
+                    {
+                        return Err("Orchestration is disabled for this automation".into());
+                    }
+                    if let Some(ref sid) = automation_schedule_id {
+                        let schedule_gone = !host.state.schedules.contains_key(sid);
+                        if schedule_gone
+                            || matches!(
+                                automation_run_status.as_deref(),
+                                Some("canceled" | "failed")
+                            )
+                        {
+                            return Err("Automation run is no longer running".into());
+                        }
+                    }
+                    if stopped_at_step1 {
                         return Err(
                             "Collaboration was stopped by the user; wait for the next human message"
                                 .into(),
                         );
                     }
-                    if parent_depth >= MAX_DEPTH {
+                    if parent_depth >= effective_max_depth {
                         let _ = host.append(
                             &parent_id,
                             json!({
                                 "type": "notification",
                                 "message": format!(
-                                    "Delegation stopped: reached maximum causal depth ({MAX_DEPTH}). Continue directly or start a new turn."
+                                    "Delegation stopped: reached maximum causal depth ({effective_max_depth}). Continue directly or start a new turn."
                                 )
                             }),
                         );
                         return Err(format!(
-                            "Maximum delegation depth ({MAX_DEPTH}) reached"
+                            "Maximum delegation depth ({effective_max_depth}) reached"
                         ));
+                    }
+                    if let Some(policy) = auto_policy {
+                        let existing_workers = count_automation_run_workers(
+                            &host.state,
+                            &root_id,
+                            automation_run_id.as_deref(),
+                        );
+                        let pending_workers = host
+                            .pending_worker_spawns
+                            .get(&reservation_key)
+                            .copied()
+                            .unwrap_or(0);
+                        if policy.max_workers == 0
+                            || existing_workers.saturating_add(pending_workers) >= policy.max_workers
+                        {
+                            return Err(format!(
+                                "Automation reached maximum worker limit ({})",
+                                policy.max_workers
+                            ));
+                        }
                     }
                     if parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
                         >= MAX_CONSECUTIVE_FAILURES
@@ -4096,13 +4568,21 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                         }
                     }
                 }
+                let spawn_reservation =
+                    SpawnReservation::acquire(shared, &mut host, reservation_key);
                 (
                     host.home.clone(),
                     parent_id,
                     root_id,
+                    automation_run_id,
+                    automation_run_was_running,
+                    stopped_at_step1,
+                    spawn_reservation,
                     cwd,
                     ws_id,
                     parent_depth,
+                    effective_max_depth,
+                    effective_timeout_secs,
                     parent_rank,
                     parent_prov.to_owned(),
                     parent_session_id,
@@ -4162,11 +4642,106 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 None
             };
 
-            // Step 3: create child Agent with `lineage` and start its turn.
+            // Step 3: re-verify parent/run/quota invariants after Step 2 `.await`s,
+            // create child Agent with `lineage`, and start its turn.
             // Scope `host` borrow strictly inside this block so no RefMut is ever held across `.await`.
             let mut allocated_run_dir: Option<String> = None;
             let spawn_result: Result<Value, String> = (|| {
                 let mut host = shared.borrow_mut();
+                let parent_now = host
+                    .state
+                    .agents
+                    .get(&parent_id)
+                    .ok_or("Parent conversation no longer exists")?
+                    .clone();
+                if !parent_now["archivedAt"].is_null() {
+                    return Err("Parent conversation is archived".into());
+                }
+                if (from_token.is_some() || !stopped_at_step1)
+                    && is_collaboration_stopped(&host.state, &parent_id)
+                {
+                    return Err(
+                        "Collaboration was stopped by the user; wait for the next human message"
+                            .into(),
+                    );
+                }
+                if automation_run_was_running
+                    && !crate::schedule::is_run_running(
+                        &host.state,
+                        &root_id,
+                        automation_run_id.as_deref(),
+                    )
+                {
+                    return Err("Automation run is no longer running".into());
+                }
+                if from_token.is_some() {
+                    let step3_policy = crate::schedule::orchestration_policy_in(
+                        Some(&host.home),
+                        &host.state,
+                        &parent_id,
+                    );
+                    if let Some(policy) = step3_policy {
+                        if !policy.allow_orchestration {
+                            return Err("Orchestration is disabled for this automation".into());
+                        }
+                        if let Some(sid) = host
+                            .state
+                            .agents
+                            .get(&root_id)
+                            .and_then(|r| r.pointer("/labels/aries.schedule-id"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                        {
+                            let status = crate::schedule::run_status(
+                                &host.state,
+                                &root_id,
+                                automation_run_id.as_deref(),
+                            );
+                            if !host.state.schedules.contains_key(sid)
+                                || matches!(status.as_deref(), Some("canceled" | "failed"))
+                            {
+                                return Err("Automation run is no longer running".into());
+                            }
+                        }
+                        let existing_workers = count_automation_run_workers(
+                            &host.state,
+                            &root_id,
+                            automation_run_id.as_deref(),
+                        );
+                        if policy.max_workers == 0 || existing_workers >= policy.max_workers {
+                            return Err(format!(
+                                "Automation reached maximum worker limit ({})",
+                                policy.max_workers
+                            ));
+                        }
+                    }
+                    if parent_now["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
+                        >= MAX_CONSECUTIVE_FAILURES
+                    {
+                        return Err(format!(
+                            "Circuit breaker active after {MAX_CONSECUTIVE_FAILURES} consecutive worker failures; user must resume"
+                        ));
+                    }
+                    if let Some(ref g) = wake_group {
+                        let group_count = host
+                            .state
+                            .agents
+                            .values()
+                            .filter(|a| {
+                                a["archivedAt"].is_null()
+                                    && a.pointer("/lineage/parentAgentId").and_then(Value::as_str)
+                                        == Some(parent_id.as_str())
+                                    && a.pointer("/lineage/wakeGroupId").and_then(Value::as_str)
+                                        == Some(g.as_str())
+                            })
+                            .count();
+                        if group_count >= MAX_WORKERS_PER_GROUP {
+                            return Err(format!(
+                                "Wake group '{g}' already reached limit of {MAX_WORKERS_PER_GROUP} workers"
+                            ));
+                        }
+                    }
+                }
                 if isolation == "shared-rw" {
                     let conflicting_writer = host.state.agents.values().any(|a| {
                         a["archivedAt"].is_null()
@@ -4303,7 +4878,10 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     "wakeGroupId": wake_group,
                     "notifyParent": notify_parent,
                 });
-                if let Some(secs) = timeout_secs {
+                if let Some(ref run_id) = automation_run_id {
+                    lineage["automationRunId"] = json!(run_id);
+                }
+                if let Some(secs) = effective_timeout_secs {
                     lineage["timeoutSecs"] = json!(secs);
                 }
                 if let Some(ref reason) = route_reason {
@@ -4489,7 +5067,11 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     child["workerInstructions"] = json!(instructions);
                 }
                 host.state.agents.insert(worker_id.clone(), child);
-                host.persist().map_err(|e| e.to_string())?;
+                spawn_reservation.release_with(&mut host);
+                if let Err(err) = host.persist() {
+                    host.state.agents.remove(&worker_id);
+                    return Err(err.to_string());
+                }
                 host.update_agent(&worker_id);
 
                 // Wrap delegated prompts with non-human provenance + read-only/isolated reminder when applicable.
@@ -4555,7 +5137,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                     "workerId": worker_id,
                     "agent": enriched,
                     "isolation": isolation,
-                    "remainingDepth": MAX_DEPTH.saturating_sub(child_depth),
+                    "remainingDepth": effective_max_depth.saturating_sub(child_depth),
                 });
                 if let Some(ref reason) = route_reason {
                     out["routeReason"] = json!(reason);
@@ -4565,6 +5147,7 @@ pub(crate) async fn handle_async(shared: &Shared, request: &Value) -> Option<Res
                 }
                 Ok(out)
             })();
+            drop(spawn_reservation);
 
             match spawn_result {
                 Ok(body) => Ok(reply(body)),

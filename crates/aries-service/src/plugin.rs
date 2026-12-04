@@ -382,6 +382,13 @@ fn automations(
             "reply":text(&automation, "reply"),
             "modeId":text(&automation, "modeId"),
             "concurrency":automation["concurrency"].as_u64().filter(|count| *count > 0),
+            "orchestration": match automation.get("orchestration") {
+                Some(value) if !value.is_null() => {
+                    crate::schedule::validate_orchestration_policy(value)
+                        .map_err(|error| format!("{file}: {error}"))?
+                }
+                _ => Value::Null,
+            },
             "params":params(&automation["params"], &file)?}));
     }
     Ok(found)

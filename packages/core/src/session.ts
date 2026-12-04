@@ -10,6 +10,8 @@ import {
   type Agent,
   agentOf,
   agentsOf,
+  type CollabBoard,
+  boardOf,
   type Project,
   projectOf,
   type Provider,
@@ -41,6 +43,7 @@ export interface SessionState {
   projects: Record<string, Project>
   workspaces: Record<string, Workspace>
   agents: Record<string, Agent>
+  boards: Record<string, CollabBoard>
   providers: Provider[]
   timelines: Record<string, Timeline>
   /** The lists have come since the last (re)connect. */
@@ -120,6 +123,7 @@ export const emptySession = (): SessionState => ({
   projects: {},
   workspaces: {},
   agents: {},
+  boards: {},
   providers: [],
   timelines: {},
   loaded: false,
@@ -142,6 +146,13 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     set((s) => {
       const { [id]: _gone, ...agents } = s.agents
       return { agents }
+    })
+  const upsertBoard = (board: CollabBoard) => set((s) => ({ boards: { ...s.boards, [board.id]: board } }))
+  const removeBoard = (id: string) =>
+    set((s) => {
+      if (!(id in s.boards)) return s
+      const { [id]: _gone, ...boards } = s.boards
+      return { boards }
     })
   const patchTimeline = (agentId: string, patch: (t: Timeline) => Partial<Timeline>) =>
     set((s) => {
@@ -225,6 +236,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
           'agent_permission_resolved',
           'agent_attention_required',
           'providers_snapshot_update',
+          'board_update',
         ],
       })
       .catch(() => {})
@@ -241,6 +253,13 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         set({ agents: byId(agentsOf(p)) })
       }),
       client.request('get_providers_snapshot_request').then(setProviders),
+      client
+        .request('agent.board.list.request')
+        .then((p) => {
+          const list = Array.isArray(p.boards) ? p.boards : []
+          set({ boards: byId(list.map(boardOf).filter((b): b is CollabBoard => !!b)) })
+        })
+        .catch(() => {}),
     ])
       .catch(failed('Could not load'))
       .finally(() => client.state.status === 'open' && set({ loaded: true }))
@@ -315,6 +334,15 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
           if (agent) upsertAgent(agent)
         } else if (payload.kind === 'remove' && agentId) {
           removeAgent(agentId)
+        }
+        return
+      }
+      case 'board_update': {
+        if (payload.kind === 'upsert') {
+          const board = boardOf(payload.board)
+          if (board) upsertBoard(board)
+        } else if (payload.kind === 'remove' && typeof payload.boardId === 'string') {
+          removeBoard(payload.boardId)
         }
         return
       }
@@ -609,6 +637,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     openAgent,
     clearAttention,
     upsertAgent,
+    upsertBoard,
     sendMessage,
     stopAgent,
     answerPermission,

@@ -43,6 +43,7 @@ Each line: feature — daemon messages — priority/size. `[x]` done, `[~]` part
 - [x] PR create, status badge with checks, merge / squash — `checkout_pr_*` (timeline panel todo)
 - [x] Commits list (Explorer tab) with per-commit file diffs — `checkout.commits.list.request`, `checkout.commits.file_diff.request`
 - [x] Sub-agents track + read-only sub-agent tabs, live — `agent.provider_subagents.*` (detach todo)
+- [x] Cross-provider meta-orchestration v2 (Desktop + Mobile): in-place & clean-chat handoff, Meta-Router (`different_provider` / `different_family` / `preferQuota` / opt-in `fallback`), composable context (`clean` / `brief` / `attach` / `diff`) & `notifyParent` control, Shared Collaboration Board (`agent.board.*`), domain-agnostic `IsolatedDir` artifacts + git worktree visual diff & selective apply, global "Needs you" decisions inbox, mobile worker detail & cross-model sheet, Push & Live Activity cohort aggregation, and bounded automation orchestration (`schedule["orchestration"]`) — `agent.handoff.*`, `agent.worker.*`, `agent.board.*`, `agent.orchestration.*`, `agent.inbox.resume.request`, `board_update`
 - [x] Background work track with stop — `agent.background_work.*`
 - [~] Attachments: images via picker or clipboard paste (`images`) — file uploads, issue/PR todo
 - [x] Rewind (conversation / files / both) and fork into a new agent — `agent.rewind.request`, `agent.fork_context.request`

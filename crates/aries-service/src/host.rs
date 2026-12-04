@@ -178,6 +178,10 @@ pub struct Host {
     /// Exponential backoff for retrying failed orchestration inbox deliveries:
     /// `(attempt_count, next_retry_at)` keyed by parent agent id.
     pub(crate) inbox_retry: HashMap<String, (u32, Instant)>,
+    /// In-flight async worker spawn reservations keyed by `(root_agent_id, automation_run_id)`.
+    /// Serializes `maxWorkers` across async Step 2 `.await` boundaries and lets cancellation
+    /// detect in-flight worker spawns before the child record is inserted.
+    pub(crate) pending_worker_spawns: HashMap<(String, Option<String>), usize>,
     /// Last time waiting parent sessions were sent `Command::KeepAlive`.
     last_keepalive: Instant,
 }
@@ -453,6 +457,7 @@ impl Host {
             active_turns: HashMap::new(),
             push: crate::push::Pusher::new(home_for_push),
             inbox_retry: HashMap::new(),
+            pending_worker_spawns: HashMap::new(),
             last_keepalive: Instant::now(),
         };
         // A run the last service left underway ended with it: it would
@@ -592,7 +597,7 @@ impl Host {
                 self.state.agents.get(*id).is_some_and(|agent| {
                     agent["archivedAt"].is_null()
                         && agent["status"] != "running"
-                        && crate::orchestration::active_notifying_workers(&self.state, id) > 0
+                        && crate::orchestration::has_active_notifying_subtree(&self.state, id)
                 })
             })
             .cloned()
@@ -1089,12 +1094,7 @@ impl Host {
             timeline.last_turn_reply()
         });
         let waiting_workers = ended == "completed"
-            && (crate::orchestration::active_notifying_workers(&self.state, agent) > 0
-                || self
-                    .state
-                    .inbox
-                    .get(agent)
-                    .is_some_and(|queue| !queue.is_empty()));
+            && crate::orchestration::has_active_notifying_subtree(&self.state, agent);
         let record = self.state.agents.get_mut(agent).unwrap();
         let quiet_worker_done = crate::orchestration::is_notifying_worker(record);
         if let Some(started) = record["turnStartedAt"]
@@ -1131,7 +1131,9 @@ impl Host {
                 aries_push::Kind::Finished,
                 aries_push::excerpt(reply.as_deref().unwrap_or_default()),
             )),
-            Outcome::Failed { message, .. } => Some((aries_push::Kind::Failed, message.clone())),
+            Outcome::Failed { message, .. } if !quiet_worker_done => {
+                Some((aries_push::Kind::Failed, message.clone()))
+            }
             _ => None,
         };
         if let Some((kind, words)) = told
@@ -1142,31 +1144,57 @@ impl Host {
         }
         let record = self.state.agents.get_mut(agent).unwrap();
         let mut closed = None;
-        if let Some(schedule) = record
+        let is_scheduled_root = record
             .pointer("/labels/aries.schedule-id")
             .and_then(Value::as_str)
-            .map(str::to_owned)
-            && let Some(run) = self
-                .state
-                .runs
-                .get_mut(&schedule)
-                .and_then(|runs| runs.iter_mut().rev().find(|run| run["agentId"] == agent))
+            .is_some();
+        let run_id_label = record
+            .pointer("/labels/aries.run-id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if !waiting_workers
+            && let Some(schedule) = record
+                .pointer("/labels/aries.schedule-id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            && let Some(run) = self.state.runs.get_mut(&schedule).and_then(|runs| {
+                let idx = run_id_label
+                    .as_deref()
+                    .and_then(|rid| runs.iter().rposition(|run| run["id"] == rid))
+                    .or_else(|| runs.iter().rposition(|run| run["agentId"] == agent))?;
+                runs.get_mut(idx)
+            })
         {
-            // Its first end is the run's; a turn the user adds to its
-            // conversation later is theirs.
-            let first = run["status"] == "running";
-            run["endedAt"] = now();
-            run["status"] = json!(ended);
-            run["output"] = json!(reply.clone().unwrap_or_default());
-            if let Some(message) = outcome.failure_message() {
-                run["error"] = json!(message);
+            // Its first final end is the run's (turns that pause waiting on
+            // delegated notifying subtrees keep the run open until synthesis
+            // finishes); a turn the user adds to its conversation later is theirs.
+            // Never overwrite a run that has already reached a terminal status
+            // (`completed` / `failed` / `canceled`).
+            if run["agentId"].is_null() {
+                run["agentId"] = json!(agent);
             }
-            if first {
+            if run["status"] == "running" {
+                run["endedAt"] = now();
+                run["status"] = json!(ended);
+                run["output"] = json!(reply.clone().unwrap_or_default());
+                if let Some(message) = outcome.failure_message() {
+                    run["error"] = json!(message);
+                }
                 closed = Some((schedule, run.clone()));
             }
         }
         if let Some((schedule, run)) = closed {
             crate::schedule::ended(self, &schedule, &run);
+        }
+        // When an automation run terminates (fails, cancels, or completes with
+        // no pending notifying workers), tear down any lingering supervised
+        // child workers immediately so zero orphans remain.
+        if is_scheduled_root && !waiting_workers {
+            let _ = crate::orchestration::teardown_automation_children(
+                self,
+                agent,
+                ended != "completed",
+            );
         }
         if let Err(error) = self.persist() {
             eprintln!("Saving a turn: {error}");
@@ -1607,8 +1635,9 @@ fn session(
     } else {
         Vec::new()
     };
+    let can_orch = crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
     if family == "claude"
-        && crate::orchestration::can_orchestrate(&host.state, agent_id)
+        && can_orch
         && let Some(dir) = crate::orchestration::ensure_claude_plugin(&host.home)
     {
         plugins.push(dir.display().to_string());
@@ -1641,7 +1670,7 @@ fn session(
     let access_policy =
         crate::orchestration::access_policy_for(&host.home, &config, &host.state, agent);
     let orchestration = provider::OrchestrationContext {
-        can_orchestrate: crate::orchestration::can_orchestrate(&host.state, agent_id),
+        can_orchestrate: can_orch,
         aries_home: Some(host.home.clone()),
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
@@ -3725,10 +3754,25 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
         // process goes and the turn is over as of now.
         "cancel_agent_request" => {
             let agent = text(request, "agentId")?.to_owned();
+            let is_scheduled_root = host
+                .state
+                .agents
+                .get(&agent)
+                .and_then(|a| a.pointer("/labels/aries.schedule-id"))
+                .and_then(Value::as_str)
+                .is_some();
+            if is_scheduled_root {
+                force_canceled.extend(crate::orchestration::teardown_automation_children(
+                    &mut host, &agent, true,
+                ));
+                crate::schedule::cancel_run(&mut host, &agent);
+            }
             if host.cancel_single(&agent) {
                 force_canceled.push(agent.clone());
             }
-            force_canceled.extend(crate::orchestration::on_parent_cancel(&mut host, &agent));
+            if !is_scheduled_root {
+                force_canceled.extend(crate::orchestration::on_parent_cancel(&mut host, &agent));
+            }
             let _ = host.persist();
             host.update_agent(&agent);
             json!({"agentId":agent})

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { alertsBetween, notificationText, placeName, waitingCount } from './attention'
+import {
+  alertsBetween,
+  globalAttentionCount,
+  globalAttentionSummary,
+  notificationText,
+  placeName,
+  waitingCount,
+} from './attention'
 import type { Agent, Permission, Workspace } from './model'
 
 const agent = (over: Partial<Agent> = {}): Agent => ({
@@ -120,5 +127,131 @@ describe('placeName', () => {
 
   it("adds a worktree's branch", () => {
     expect(placeName(ws({ kind: 'worktree', branch: 'feat' }), projects)).toBe('aries / feat')
+  })
+})
+
+describe('globalAttentionSummary', () => {
+  it('aggregates decisions, problems, worktree diffs, isolated-dir artifacts, unread worker outputs, and done chats', () => {
+    const parent = agent({
+      id: 'p1',
+      collaborationStopped: true,
+      updatedAt: '2026-12-04T01:00:00Z',
+    })
+    const breakerParent = agent({
+      id: 'p2',
+      consecutiveWorkerFailures: 3,
+      updatedAt: '2026-12-04T02:00:00Z',
+    })
+    const waitingWorker = agent({
+      id: 'w-ask',
+      parentId: 'p1',
+      status: 'running',
+      lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised', isolation: 'worktree' },
+      pending: [permission({ id: 'perm-1', kind: 'question', title: 'Question' })],
+    })
+    const worktreeDeletionsOnly = agent({
+      id: 'w-del',
+      parentId: 'p1',
+      status: 'idle',
+      updatedAt: '2026-12-04T01:10:00Z',
+      lineage: {
+        parentAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'worktree',
+        diffStat: { additions: 0, deletions: 8, files: ['dead.ts'] },
+      },
+    })
+    const isoArtifacts = agent({
+      id: 'w-iso',
+      parentId: 'p1',
+      status: 'idle',
+      updatedAt: '2026-12-04T01:20:00Z',
+      lineage: {
+        parentAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'isolated-dir',
+        runDir: '/boards/p1/runs/w-iso',
+        artifacts: [{ relativePath: 'report.md', sizeBytes: 512, modifiedAt: '2026-12-04T01:20:00Z' }],
+      },
+    })
+    const unreadNonNotifying = agent({
+      id: 'w-pause',
+      parentId: 'p1',
+      status: 'idle',
+      requiresAttention: true,
+      attentionReason: 'finished',
+      updatedAt: '2026-12-04T01:30:00Z',
+      lineage: {
+        parentAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'shared-readonly',
+        notifyParent: false,
+      },
+    })
+    const notifyingCompletedNoArtifacts = agent({
+      id: 'w-notify-done',
+      parentId: 'p1',
+      status: 'idle',
+      requiresAttention: true,
+      attentionReason: 'finished',
+      lineage: {
+        parentAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'shared-readonly',
+        notifyParent: true,
+      },
+    })
+    const appliedWorker = agent({
+      id: 'w-applied',
+      parentId: 'p1',
+      status: 'idle',
+      lineage: {
+        parentAgentId: 'p1',
+        role: 'worker',
+        visibility: 'supervised',
+        isolation: 'worktree',
+        appliedAt: '2026-12-04T01:40:00Z',
+        diffStat: { additions: 10, deletions: 0, files: ['ok.ts'] },
+      },
+    })
+    const doneTop = agent({
+      id: 'top-done',
+      status: 'idle',
+      requiresAttention: true,
+      attentionReason: 'finished',
+      updatedAt: '2026-12-04T01:50:00Z',
+    })
+    const archived = agent({
+      id: 'arch',
+      archived: true,
+      requiresAttention: true,
+      pending: [permission({ id: 'perm-arch' })],
+    })
+
+    const map = {
+      p1: parent,
+      p2: breakerParent,
+      'w-ask': waitingWorker,
+      'w-del': worktreeDeletionsOnly,
+      'w-iso': isoArtifacts,
+      'w-pause': unreadNonNotifying,
+      'w-notify-done': notifyingCompletedNoArtifacts,
+      'w-applied': appliedWorker,
+      'top-done': doneTop,
+      arch: archived,
+    }
+    const summary = globalAttentionSummary(map)
+    expect(summary.decisions.map((d) => `${d.agent.id}:${d.permission.id}:${d.parent?.id}`)).toEqual([
+      'w-ask:perm-1:p1',
+    ])
+    expect(summary.problems.map((a) => a.id)).toEqual(['p2', 'p1'])
+    expect(summary.readyWorkers.map((a) => a.id)).toEqual(['w-pause', 'w-iso', 'w-del'])
+    expect(summary.doneConversations.map((a) => a.id)).toEqual(['top-done'])
+    expect(summary.total).toBe(7)
+    expect(globalAttentionCount(map)).toBe(7)
   })
 })

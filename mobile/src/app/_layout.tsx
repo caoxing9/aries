@@ -13,6 +13,7 @@ import { useEffect } from 'react'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { NoticeView } from '@/components/NoticeView'
+import { BoardPreviewModal } from '@/features/orchestration/BoardPreviewModal'
 import { Shell } from '@/features/layout/Shell'
 import { SidebarButton } from '@/features/layout/SidebarButton'
 import { LayoutProvider, useLayout } from '@/lib/useLayout'
@@ -36,6 +37,8 @@ const GROUPED = new Set([
   'add-project',
   'changes/[workspaceId]',
   'inbox',
+  'decisions',
+  'cross-model',
   'files/[workspaceId]',
   'hosts',
   'agent-options',
@@ -72,6 +75,7 @@ export default function RootLayout() {
             </Shell>
           </ThemeProvider>
           <NoticeView />
+          <BoardPreviewModal />
           {/* The app's look, not the device's: a light theme on a phone in dark mode wants dark text up there. */}
           <StatusBar style={theme.dark ? 'light' : 'dark'} />
         </KeyboardProvider>
@@ -124,6 +128,9 @@ function Screens() {
       <Stack.Screen name="hosts" options={{ ...sheet, sheetAllowedDetents: 'fitToContents' }} />
       <Stack.Screen name="feedback" options={sheet} />
       <Stack.Screen name="background" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
+      <Stack.Screen name="decisions" />
+      <Stack.Screen name="worker" />
+      <Stack.Screen name="cross-model" options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }} />
     </Stack>
   )
 }

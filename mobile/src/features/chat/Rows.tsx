@@ -45,6 +45,7 @@ import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
 import { isZh, t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
+import { parseDeliveryHeadline } from '@/features/orchestration/helpers'
 import { rewind } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -109,14 +110,77 @@ const REWIND_LABELS: Record<RewindMode, string> = {
   both: 'Rewind conversation and files',
 }
 
+function OrchestrationDeliveryRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
+  const [expanded, setExpanded] = useState(false)
+  const firstLine = item.text.split('\n')[0] || ''
+  const hasMore = item.text.includes('\n')
+  const parsed = parseDeliveryHeadline(firstLine)
+  const headline =
+    parsed.kind === 'single'
+      ? tf('Worker result · {}', parsed.label ?? '')
+      : parsed.kind === 'multi'
+        ? tf('{} worker results delivered', parsed.count ?? 0)
+        : firstLine || t('Worker results delivered')
+  const statusLabel =
+    parsed.status === 'completed'
+      ? t('Completed')
+      : parsed.status === 'failed'
+        ? t('Failed')
+        : parsed.status === 'canceled'
+          ? t('Stopped')
+          : null
+  const statusTone =
+    parsed.status === 'completed'
+      ? 'bg-success/15 text-success'
+      : parsed.status === 'failed'
+        ? 'bg-destructive/15 text-destructive'
+        : 'bg-secondary text-muted-foreground'
+
+  return (
+    <View className="my-1.5">
+      <Pressable
+        onPress={hasMore ? () => setExpanded((was) => !was) : undefined}
+        className="flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 active:opacity-80"
+      >
+        <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
+        <Text className="min-w-0 flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
+          {headline}
+        </Text>
+        {statusLabel && (
+          <View className={`rounded-md px-1.5 py-0.5 ${statusTone.split(' ')[0]}`}>
+            <Text className={`text-[10.5px] font-semibold ${statusTone.split(' ')[1]}`}>{statusLabel}</Text>
+          </View>
+        )}
+        {hasMore && (
+          <Icon
+            sf={expanded ? 'chevron.down' : 'chevron.right'}
+            md={expanded ? 'expand-more' : 'chevron-right'}
+            size={11}
+            color="faint"
+          />
+        )}
+      </Pressable>
+      {expanded && hasMore && (
+        <View className="mt-1 rounded-xl border border-border bg-secondary/60 px-3 py-2">
+          <Text selectable className="text-xs leading-[18px] text-muted-foreground">
+            {item.text}
+          </Text>
+        </View>
+      )}
+    </View>
+  )
+}
+
 function UserBubble({
   item,
   agent,
   onAttach,
+  onAskOther,
 }: {
   item: Extract<Item, { kind: 'user' }>
   agent: Agent
   onAttach: (text: string) => void
+  onAskOther?: (text: string) => void
 }) {
   // Kept on this phone when it sent them, else asked of the computer (sent from the Mac or another phone).
   const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
@@ -134,6 +198,7 @@ function UserBubble({
   const actions: Record<string, () => void> = {
     copy: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')),
     attach: () => onAttach(item.text),
+    ...(onAskOther ? { askOther: () => onAskOther(item.text) } : {}),
   }
   const modes = item.messageId ? rewindModes(agent.provider) : []
   for (const mode of modes) actions[`rewind:${mode}`] = () => void rewind(agent.id, item.messageId!, mode)
@@ -156,6 +221,7 @@ function UserBubble({
           actions={[
             { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
             { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
+            ...(onAskOther ? [{ id: 'askOther', title: t('Ask another model'), image: 'sparkles' }] : []),
             ...modes.map((mode) => ({
               id: `rewind:${mode}`,
               title: t(REWIND_LABELS[mode]),
@@ -292,12 +358,14 @@ function Reply({
   footer,
   agentId,
   onAttach,
+  onAskOther,
 }: {
   text: string
   streaming: boolean
   footer?: string
   agentId: string
   onAttach: (text: string) => void
+  onAskOther?: (text: string) => void
 }) {
   const menu = useMemo(
     () => [
@@ -306,8 +374,17 @@ function Reply({
         icon: 'text.quote',
         onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text),
       },
+      ...(onAskOther
+        ? [
+            {
+              text: t('Ask another model'),
+              icon: 'sparkles',
+              onPress: ({ text: picked }: { text: string }) => onAskOther(picked.trim() || text),
+            },
+          ]
+        : []),
     ],
-    [onAttach, text],
+    [onAttach, onAskOther, text],
   )
   return (
     <View className="py-1.5">
@@ -526,6 +603,7 @@ export function RowView({
   agent,
   onToggle,
   onAttach,
+  onAskOther,
   subId,
 }: {
   row: Row
@@ -533,6 +611,7 @@ export function RowView({
   agent: Agent
   onToggle: (id: string) => void
   onAttach: (text: string) => void
+  onAskOther?: (text: string) => void
   /** A sub-agent's conversation: its rows open its own calls. */
   subId?: string
 }) {
@@ -647,7 +726,11 @@ export function RowView({
       if (!item) return null
       switch (item.kind) {
         case 'user':
-          return <UserBubble item={item} agent={agent} onAttach={onAttach} />
+          return item.source === 'orchestration' ? (
+            <OrchestrationDeliveryRow item={item} />
+          ) : (
+            <UserBubble item={item} agent={agent} onAttach={onAttach} onAskOther={onAskOther} />
+          )
         case 'assistant': {
           const footer =
             row.turnEnd && row.turnTook !== undefined ? turnStats(items, row.index, isZh(), true) : undefined
@@ -658,6 +741,7 @@ export function RowView({
               footer={footer}
               agentId={agent.id}
               onAttach={onAttach}
+              onAskOther={onAskOther}
             />
           )
         }

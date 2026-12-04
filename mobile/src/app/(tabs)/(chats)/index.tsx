@@ -2,23 +2,29 @@
 // search over their titles and workspaces. On a wide window the list is the
 // sidebar beside this tab, which then says what to do.
 
-import { Stack } from 'expo-router'
-import { useState } from 'react'
-import { Platform, Pressable, View } from 'react-native'
+import { router, Stack } from 'expo-router'
+import { useMemo, useState } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
+import { globalAttentionCount } from '@aries/core/attention'
 import { HostChip } from '@/components/HostChip'
 import { hostFirst } from '@/components/TabStack'
 import { Icon } from '@/components/Icon'
 import { ChatList, compose } from '@/features/chats/ChatList'
 import { EmptyDetail } from '@/features/layout/EmptyDetail'
+import { useApp } from '@/lib/app'
 import { usePullToSearch } from '@/lib/pullToSearch'
 import { t, useZh } from '@/lib/i18n'
 import { useLayout } from '@/lib/useLayout'
+
+const openDecisions = () => router.push('/decisions')
 
 export default function Chats() {
   useZh()
   const [query, setQuery] = useState('')
   const pull = usePullToSearch('chats')
   const { mode } = useLayout()
+  const agents = useApp((s) => s.agents)
+  const attentionCount = useMemo(() => globalAttentionCount(agents), [agents])
   if (mode !== 'phone') return <EmptyDetail />
 
   return (
@@ -28,9 +34,15 @@ export default function Chats() {
       <Stack.Screen
         options={{
           title: t('Chats'),
-          // iOS: the computer, then a new conversation; search comes with a pull on the list.
+          // iOS: the computer, Needs you (with badge when non-empty), then a new conversation.
           unstable_headerRightItems: () =>
             hostFirst([
+              {
+                type: 'button',
+                label: t('Needs you'),
+                icon: { type: 'sfSymbol', name: attentionCount > 0 ? 'bell.badge' : 'bell' },
+                onPress: openDecisions,
+              },
               {
                 type: 'button',
                 label: t('New conversation'),
@@ -38,7 +50,7 @@ export default function Chats() {
                 onPress: compose,
               },
             ]),
-          headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions />,
+          headerRight: Platform.OS === 'ios' ? undefined : () => <AndroidActions badge={attentionCount} />,
           // iOS: none taking room under the title; a pull on the list opens the search over it. Android: in the bar.
           headerSearchBarOptions:
             Platform.OS === 'ios'
@@ -55,10 +67,25 @@ export default function Chats() {
   )
 }
 
-function AndroidActions() {
+function AndroidActions({ badge }: { badge: number }) {
   return (
     <View className="flex-row items-center gap-2">
       <HostChip />
+      <Pressable
+        onPress={openDecisions}
+        accessibilityRole="button"
+        accessibilityLabel={badge > 0 ? `${t('Needs you')} (${badge})` : t('Needs you')}
+        className="size-9 items-center justify-center rounded-full bg-secondary active:opacity-60"
+      >
+        <Icon sf="bell" md="notifications-none" size={17} />
+        {badge > 0 && (
+          <View className="absolute -top-0.5 -right-0.5 min-w-4 items-center justify-center rounded-full bg-destructive px-1">
+            <Text className="text-[10px] font-bold text-primary-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+              {badge > 99 ? '99+' : badge}
+            </Text>
+          </View>
+        )}
+      </Pressable>
       <Pressable
         onPress={compose}
         accessibilityRole="button"
