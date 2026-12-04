@@ -310,7 +310,7 @@ every record travels as binary, when both ends offer it in the handshake
 are as they were. A device the bridge refuses (a revoked token, an app from
 before Aries) is told so (`hello.rejected`) and kept waiting a minute before
 it is let go, so that one which tries again at once does not come twice a
-second. A phone's GitHub (its pull requests) is this Mac's `gh`
+second; `aries.log` names it, once an hour. A phone's GitHub (its pull requests) is this Mac's `gh`
 (`aries_github_request`, `src/main/github.ts`).
 
 ### Phones and hosts, tested against the earlier phone app's code

@@ -340,6 +340,9 @@ describe('a phone (Rust) through this bridge', () => {
   })
 
   it('a device with no pairing here is told so and kept waiting, not dropped at once', async () => {
+    const said: string[] = []
+    const warn = console.warn
+    console.warn = (...args: unknown[]) => void said.push(args.join(' '))
     // A token that opens nothing; and the right one in a frame from before Aries.
     for (const auth of [
       { type: 'aries_bridge_auth', token: 'revoked-long-ago', device: 'Stale Phone' },
@@ -364,6 +367,10 @@ describe('a phone (Rust) through this bridge', () => {
     socket.send(channel.sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: 'no', device: 'Gone' })))
     await socket.recv(3000)
     socket.close()
+    console.warn = warn
+    // Named in the log, each once: which device it is.
+    expect(said.filter((l) => l.includes('"Stale Phone" (aries_bridge_auth)'))).toHaveLength(1)
+    expect(said.filter((l) => l.includes('"Earlier Phone" (sophon_bridge_auth)'))).toHaveLength(1)
   })
 
   it('a phone gone silent is let go', async () => {

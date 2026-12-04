@@ -204,6 +204,8 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   private readonly refusedMs: number
   /** The refused devices kept waiting now. */
   private refused = 0
+  /** When each refused device was last named in the log. */
+  private readonly refusedSaid = new Map<string, number>()
 
   constructor(private readonly options: BridgeOptions = {}) {
     super()
@@ -602,7 +604,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     }
     const who =
       first.type === 'aries_bridge_auth' || first.type === 'victor_bridge_auth' ? this.authorize(pairing, said) : null
-    if (!who) return this.refuse(phone, sender)
+    if (!who) return this.refuse(phone, sender, `"${said}" (${str(first.type) ?? 'no type'})`, relayed)
     // A device asking how it reaches the bridge peer to peer is told
     // nothing: this bridge has no peer to peer endpoint (yet); it keeps the
     // LAN and the relay.
@@ -633,8 +635,17 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
    * back within half a second, for as long as it runs: twice a second
    * through the relay, each time a socket there and a handshake here.
    */
-  private async refuse(phone: Socket, sender: Sender): Promise<void> {
+  private async refuse(phone: Socket, sender: Sender, who: string, relayed: boolean): Promise<void> {
     phone.send(sender.seal(JSON.stringify({ type: 'hello.rejected', reason: NOT_PAIRED })))
+    // In the log once an hour for each: which device it is, for whoever looks for it.
+    const name = who.replace(/[^\x20-\x7e\u00a0-\uffff]/g, '').slice(0, 120)
+    if (Date.now() - (this.refusedSaid.get(name) ?? 0) > 3_600_000) {
+      if (this.refusedSaid.size >= 64) this.refusedSaid.clear()
+      this.refusedSaid.set(name, Date.now())
+      console.warn(
+        `the bridge refused a device with no pairing here, ${relayed ? 'through the relay' : 'on the LAN'}: ${name}`,
+      )
+    }
     if (this.refused >= REFUSED_AT_ONCE) return
     this.refused += 1
     // What it sends meanwhile is read and dropped; its leaving ends the wait.
