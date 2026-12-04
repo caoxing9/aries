@@ -1,0 +1,61 @@
+// The island at the notch (`src/main/island.ts`): what the app's page tells
+// it to show, and what it asks back. The page works it out from its agents,
+// as the phone's Live Activity is worked out by the service.
+
+/** `waiting` for an approval, `question` for an answer, `running`, `failed`, `done` (finished, not read). */
+export type IslandStage = 'waiting' | 'question' | 'running' | 'failed' | 'done'
+
+export interface IslandRow {
+  /** The agent's id. */
+  id: string
+  title: string
+  stage: IslandStage
+  /** The agent's provider family (`claude`, `codex`…), for its mark. */
+  provider: string
+  /** What it waits on (the command, the question); else empty. */
+  detail: string
+  /** The approval it waits for, answered from the island. */
+  permissionId?: string
+  /** That approval's actions other than allow and deny, as buttons (a question's options). */
+  options?: { id: string; label: string }[]
+  /** When its turn began (running, waiting) or ended (ms). */
+  at: number
+}
+
+export interface IslandState {
+  rows: IslandRow[]
+  waiting: number
+  running: number
+  done: number
+  /** The page's language. */
+  zh: boolean
+  /** Counts up with each change that is heard (the island gives a little bounce). */
+  bump: number
+  /** What is left of each plan (its week, else its 5 hours), in percent. */
+  usage: { id: string; name: string; left: number }[]
+}
+
+/** Where the island sits: over the notch, or (no notch) under the menu bar. */
+export interface IslandPlace {
+  notch: boolean
+  /** The notch's width and the menu bar's height, in points. */
+  notchWidth: number
+  barHeight: number
+}
+
+/** What the island asks of the app's page. */
+export type IslandAsk =
+  | { kind: 'open'; agentId: string }
+  | { kind: 'new' }
+  | { kind: 'answer'; agentId: string; permissionId: string; allow: boolean; actionId?: string }
+
+/** The island page's bridge (`src/preload/island.ts`). */
+export interface IslandBridge {
+  onState: (listener: (state: IslandState) => void) => () => void
+  onPlace: (listener: (place: IslandPlace) => void) => () => void
+  /** The pointer is over the island (it takes clicks) or not (they go through to what is under it). */
+  setInteractive: (on: boolean) => void
+  ask: (ask: IslandAsk) => void
+  /** Listening: the latest state and place, again. */
+  ready: () => void
+}

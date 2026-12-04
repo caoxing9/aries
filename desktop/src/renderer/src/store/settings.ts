@@ -135,6 +135,10 @@ export interface Settings {
   preferredEditor: PreferredEditor
   /** The plans left out of the usage pill at the top right (their ids): they keep a line in its card, to bring back. */
   hiddenUsage: string[]
+  /** The agents at the notch (macOS; `src/main/island.ts`): on unless turned off. */
+  notchIsland: boolean
+  /** …and its 8-bit sounds when something waits for you, ends or fails. */
+  notchSound: boolean
 }
 
 const KEY = 'aries.settings'
@@ -196,6 +200,8 @@ export const defaultSettings: Settings = {
   orchestrationDisplay: 'inline',
   preferredEditor: 'cursor',
   hiddenUsage: [],
+  notchIsland: true,
+  notchSound: true,
 }
 
 function load(): Settings {

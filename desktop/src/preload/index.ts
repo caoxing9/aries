@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron'
 import type { SettingsBridge, AriesBridge, UpdateState, WindowState } from '../shared/bridge'
 import type { HostsBridge, HostsEvent } from '../shared/hosts'
+import type { IslandAsk } from '../shared/island'
 
 /** A listener on a channel the main process sends to; returns the unsubscribe. */
 function on<T>(channel: string, listener: (value: T) => void): () => void {
@@ -162,6 +163,11 @@ const bridge: AriesBridge = {
   },
   followStamps: (list) => ipcRenderer.invoke('follow:stamps', list),
   hosts,
+  island: {
+    push: (state) => ipcRenderer.send('island:push', state),
+    setEnabled: (on) => ipcRenderer.send('island:enabled', on),
+    onAsk: (listener) => on<IslandAsk>('island:ask', listener),
+  },
 }
 
 contextBridge.exposeInMainWorld('aries', bridge)

@@ -4,6 +4,7 @@
 
 import type { AppIconId } from '@aries/core/appIcons'
 import type { HostsBridge } from './hosts'
+import type { IslandAsk, IslandState } from './island'
 import type { GithubAnswer, GithubOp } from './github'
 import type { McpServer } from './mcp'
 import type { LocalModel } from './models'
@@ -224,6 +225,13 @@ export interface AriesBridge {
   pathForFile?(file: File): string
   /** Phones paired with this Mac, other computers, and spaces. */
   hosts: HostsBridge
+  /** The island at the notch (`src/main/island.ts`): what it shows, and what is pressed on it. */
+  island: {
+    push(state: IslandState): void
+    /** Shows the island, or takes it away (Settings › Notch). */
+    setEnabled(on: boolean): void
+    onAsk(listener: (ask: IslandAsk) => void): () => void
+  }
   /** This computer's session logs, and the spaces' monthly caps. */
   usage: UsageBridge
   /** Runs a command in a Terminal window on this Mac (a sign-in, Claude Code's `/limit-reset`). */

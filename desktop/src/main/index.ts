@@ -7,6 +7,7 @@ import type { Appearance, EditorId } from '../shared/bridge'
 import { setUpAppIcon } from './appIcon'
 import { setUpDiagnostics } from './diagnostics'
 import { setUpFrame } from './frame'
+import { setUpIsland } from './island'
 import { setUpLid } from './lid'
 import { openUrl, setUpLinks, urlsIn } from './links'
 import { registerLanguage } from './i18n'
@@ -188,6 +189,7 @@ function start(): void {
 
   setUpNotifications()
   setUpDiagnostics()
+  setUpIsland()
 
   app.whenReady().then(() => {
     startHosts()

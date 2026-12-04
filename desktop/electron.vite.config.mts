@@ -27,9 +27,27 @@ export default defineConfig({
       },
     },
   },
-  preload: {},
+  // The app's preload, and the island's at the notch (`src/main/island.ts`).
+  preload: {
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve(import.meta.dirname, 'src/preload/index.ts'),
+          island: resolve(import.meta.dirname, 'src/preload/island.ts'),
+        },
+      },
+    },
+  },
   renderer: {
     resolve: { alias: { '@': resolve(import.meta.dirname, 'src/renderer/src') } },
     plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve(import.meta.dirname, 'src/renderer/index.html'),
+          island: resolve(import.meta.dirname, 'src/renderer/island.html'),
+        },
+      },
+    },
   },
 })
