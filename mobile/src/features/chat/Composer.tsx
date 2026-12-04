@@ -40,15 +40,19 @@ import {
   suggestFiles,
   useChat,
 } from './store'
+import { planPicked } from './picked'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 import { newConversationPlace } from '@/features/projects/newPlace'
 
 const NO_LIST: never[] = []
 
-/** Pictures from the library or the camera, as the service takes them (base64). */
-async function pickImages(key: string, camera: boolean): Promise<void> {
+/**
+ * Pictures from the library or the camera, as the service takes them (base64);
+ * videos from the library, uploaded to the computer as files are.
+ */
+async function pickMedia(key: string, camera: boolean): Promise<void> {
   const options: ImagePicker.ImagePickerOptions = {
-    mediaTypes: ['images'],
+    mediaTypes: camera ? ['images'] : ['images', 'videos'],
     base64: true,
     quality: 0.8,
     allowsMultipleSelection: !camera,
@@ -63,14 +67,19 @@ async function pickImages(key: string, camera: boolean): Promise<void> {
     : await ImagePicker.launchImageLibraryAsync(options)
   if (result.canceled) return
   for (const asset of result.assets) {
-    if (!asset.base64) continue
-    const mime = asset.mimeType ?? 'image/jpeg'
-    addImage(key, {
-      name: asset.fileName ?? `image.${mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`,
-      mime,
-      data: asset.base64,
-      uri: asset.uri,
-    })
+    const plan = planPicked(asset)
+    if (plan.kind === 'too-large') {
+      notify(tf('“{}” is too large to attach', plan.name), 'error')
+    } else if (plan.kind === 'video') {
+      try {
+        const bytes = new Uint8Array(await new File(asset.uri).arrayBuffer())
+        void addFile(key, { name: plan.name, mime: plan.mime, bytes })
+      } catch (error) {
+        notify(tf('Could not upload “{}”: {}', plan.name, (error as Error).message), 'error')
+      }
+    } else if (asset.base64) {
+      addImage(key, { name: plan.name, mime: plan.mime, data: asset.base64, uri: asset.uri })
+    }
   }
 }
 
@@ -187,11 +196,11 @@ function Queue({ agent }: { agent: Agent }) {
   )
 }
 
-/** The pill's +: a picture from the library or the camera, or files, into composer `chatKey` (the system's menu). */
+/** The pill's +: a picture or video from the library, a picture from the camera, or files, into composer `chatKey` (the system's menu). */
 export function AttachButton({ chatKey }: { chatKey: string }) {
   const run: Record<string, () => void> = {
-    library: () => void pickImages(chatKey, false),
-    camera: () => void pickImages(chatKey, true),
+    library: () => void pickMedia(chatKey, false),
+    camera: () => void pickMedia(chatKey, true),
     files: () => void pickFiles(chatKey),
   }
   return (
