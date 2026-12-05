@@ -1,14 +1,15 @@
-// The computer in use, how it is reached and whether it answers; pressed,
+// The computer in use, how it is reached and how well (`LinkDot`); pressed,
 // the sheet that switches computers. On iOS 26 a Liquid Glass capsule of its
 // own, apart from the bar's buttons; elsewhere a fill of its own.
 
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect'
 import { router } from 'expo-router'
-import { Platform, Pressable, Text, View } from 'react-native'
+import { Platform, Pressable, Text } from 'react-native'
 import { currentHost, useHosts } from '@/lib/hosts'
 import { useZh } from '@/lib/i18n'
 import { useLink } from '@/lib/link'
 import { Icon } from './Icon'
+import { LinkDot } from './LinkDot'
 
 const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable()
 
@@ -18,16 +19,15 @@ export function HostChip({ ownGlass = false }: { ownGlass?: boolean }) {
   const link = useLink()
   useHosts((s) => s.current)
   const host = currentHost()
-  const dot = link.tone === 'success' ? 'bg-success' : link.tone === 'warning' ? 'bg-warning' : 'bg-destructive'
   const via = link.conn.status === 'open' ? link.conn.via : undefined
   const chip = (
     <Pressable
       onPress={() => router.push('/hosts')}
       className={`max-w-[200px] flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70 ${GLASS ? '' : 'bg-secondary'}`}
       accessibilityRole="button"
-      accessibilityLabel={`${host?.name ?? ''}, ${link.label}`}
+      accessibilityLabel={`${host?.name ?? ''}, ${link.label}${link.latencyMs !== undefined ? `, ${link.latencyMs} ms` : ''}`}
     >
-      <View className={`size-2 rounded-full ${dot}`} />
+      <LinkDot link={link} />
       <Text className="shrink text-sm font-medium text-foreground" numberOfLines={1}>
         {host?.name ?? ''}
       </Text>

@@ -30,6 +30,50 @@ describe('ServiceClient', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
+  it('knows the round trip from its pings: at once when open, the median of the last few, gone with the link', async () => {
+    let listener: (frame: string | Uint8Array) => void = () => {}
+    let end: () => void = () => {}
+    const delays = [40, 400, 50, 60, 2000, 45]
+    const link: Link = {
+      send(frame) {
+        const type = (JSON.parse(frame as string) as { type: string }).type
+        if (type === 'hello')
+          void Promise.resolve().then(() =>
+            listener(
+              JSON.stringify({ type: 'session', message: { type: 'status', payload: { status: 'server_info' } } }),
+            ),
+          )
+        if (type === 'ping') setTimeout(() => listener(JSON.stringify({ type: 'pong' })), delays.shift() ?? 50)
+      },
+      onFrame: (l) => (listener = l),
+      close: () => end(),
+      closed: new Promise<void>((resolve) => (end = resolve)),
+    }
+    let first = true
+    const client = new ServiceClient(
+      async () => {
+        if (!first) throw new Error('gone')
+        first = false
+        return opened(link)
+      },
+      { pingMs: 10_000, deadMs: 60_000 },
+    )
+    const seen: (number | undefined)[] = []
+    client.onLatency((ms) => seen.push(ms))
+    client.start()
+    await vi.advanceTimersByTimeAsync(40)
+    expect(client.latency).toBe(40)
+    // 40, 400 → 400 (the upper of two); then 40, 50, 60, 400, 2000 → 60: one slow pong does not take it.
+    for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(10_000)
+    expect(client.latency).toBe(60)
+    expect(seen).toContain(400)
+    link.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.latency).toBeUndefined()
+    expect(seen.at(-1)).toBeUndefined()
+    client.stop()
+  })
+
   it('reads a short outage as connecting, and only a long one as closed', async () => {
     const first = fakeLink()
     let calls = 0
