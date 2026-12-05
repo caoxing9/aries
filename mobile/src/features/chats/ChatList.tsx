@@ -4,24 +4,24 @@
 // rows the width of their column, as T3 Code's phone app lists threads.
 
 import { router } from 'expo-router'
-import { useMemo, type ComponentProps } from 'react'
+import { memo, useCallback, useMemo, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
-import { globalAttentionSummary } from '@aries/core/attention'
-import { conversationTitle, hiddenRuns, rowStatus } from '@aries/core/sidebar'
-import { ago } from '@aries/core/time'
+import { conversationTitle, hiddenRuns, type RowStatus } from '@aries/core/sidebar'
 import type { Agent } from '@aries/core/model'
+import { AgoText } from '@/components/AgoText'
 import { Icon } from '@/components/Icon'
 import { StatusGlyph } from '@/components/StatusGlyph'
 import { SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
 import { archiveWithUndo } from '@/features/chat/store'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
-import { summarizeConversationSquad } from '@/features/orchestration/store'
+import { indexSupervisedWorkers, rowStatusFromWorkers, summarizeSquadFromWorkers } from '@/features/orchestration/store'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useLink } from '@/lib/link'
-import { useSidebar } from '@/lib/useLayout'
+
+const NO_WORKERS: Agent[] = []
 
 /** A new conversation, pushed over what is open. */
 export function compose() {
@@ -77,66 +77,83 @@ export function ChatList({
   const workspaces = useApp((s) => s.workspaces)
   const link = useLink()
   const loaded = useApp((s) => s.loaded)
-  const attention = useMemo(() => globalAttentionSummary(agents), [agents])
-  const showNeedsYou = !query.trim() && attention.total > 0
+  const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
+
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: Section }) =>
+      section.title ? (
+        <Text className="px-5 pt-4 pb-1 text-sm font-semibold text-muted-foreground" accessibilityRole="header">
+          {t(section.title)}
+        </Text>
+      ) : null,
+    [],
+  )
+
+  const renderItem = useCallback(
+    ({ item, index, section }: { item: Agent; index: number; section: Section }) => {
+      const childWorkers = workersByParent.get(item.id) ?? NO_WORKERS
+      const status = rowStatusFromWorkers(item, childWorkers)
+      const squad = summarizeSquadFromWorkers(item, childWorkers)
+      const hasSquad = squad.workers.length > 0 || squad.paused
+
+      let squadText = ''
+      let squadTone = 'text-muted-foreground'
+      if (squad.paused) {
+        squadText = t('Paused')
+        squadTone = 'font-medium text-destructive'
+      } else if (squad.waitingCount > 0) {
+        squadText = tf('{} needs you', squad.waitingCount)
+        squadTone = 'font-medium text-warning'
+      } else if (squad.runningCount > 0) {
+        squadText = tf('{} running', squad.runningCount)
+        squadTone = 'font-medium text-primary'
+      } else if (squad.failedCount > 0) {
+        squadText = t('Failed')
+        squadTone = 'font-medium text-destructive'
+      } else if (squad.workers.length > 0) {
+        const countLabel = tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
+        squadText =
+          squad.additions > 0 || squad.deletions > 0
+            ? `${countLabel} · +${squad.additions} −${squad.deletions}`
+            : countLabel
+      }
+
+      return (
+        <Row
+          agentId={item.id}
+          title={conversationTitle(item)}
+          timestamp={item.updatedAt || item.createdAt}
+          ownPinned={item.pinned}
+          pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
+          workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''}
+          status={status}
+          hasSquad={hasSquad}
+          squadText={squadText}
+          squadTone={squadTone}
+          participantKey={squad.participantProviders.slice(0, 3).join(',')}
+          last={index === section.data.length - 1}
+          selected={item.id === selected}
+          onOpen={onOpen}
+        />
+      )
+    },
+    [workersByParent, workspaces, selected, onOpen],
+  )
+
   return (
     <SectionList
       className="flex-1 bg-background"
       sections={sections}
-      keyExtractor={(a) => a.id}
+      keyExtractor={keyOf}
       keyboardDismissMode="on-drag"
       stickySectionHeadersEnabled={false}
       contentContainerClassName="pb-8"
-      ListHeaderComponent={
-        showNeedsYou ? (
-          <Pressable
-            onPress={() => {
-              useSidebar.setState({ open: false })
-              router.push('/decisions')
-            }}
-            className="mx-4 mt-2 mb-1 flex-row items-center gap-2.5 rounded-2xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 active:opacity-75"
-          >
-            <Icon sf="bell.badge.fill" md="notifications-active" size={16} color="primary" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm font-semibold text-foreground">{t('Needs you')}</Text>
-              <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                {[
-                  attention.decisions.length > 0 && `${t('Decisions')} ${attention.decisions.length}`,
-                  attention.problems.length > 0 && `${t('Problems')} ${attention.problems.length}`,
-                  attention.readyWorkers.length + attention.doneConversations.length > 0 &&
-                    `${t('Ready to review')} ${attention.readyWorkers.length + attention.doneConversations.length}`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-            </View>
-            <View className="rounded-full bg-primary px-2 py-0.5">
-              <Text className="text-xs font-bold text-primary-foreground" style={{ fontVariant: ['tabular-nums'] }}>
-                {tf('{}', attention.total)}
-              </Text>
-            </View>
-            <Icon sf="chevron.right" md="chevron-right" size={13} color="primary" />
-          </Pressable>
-        ) : undefined
-      }
-      renderSectionHeader={({ section }) =>
-        section.title ? (
-          <Text className="px-5 pt-4 pb-1 text-sm font-semibold text-muted-foreground" accessibilityRole="header">
-            {t(section.title)}
-          </Text>
-        ) : null
-      }
-      renderItem={({ item, index, section }) => (
-        <Row
-          agent={item}
-          agents={agents}
-          last={index === section.data.length - 1}
-          selected={item.id === selected}
-          onOpen={onOpen}
-          pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
-          workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''}
-        />
-      )}
+      windowSize={9}
+      maxToRenderPerBatch={12}
+      updateCellsBatchingPeriod={40}
+      initialNumToRender={16}
+      renderSectionHeader={renderSectionHeader}
+      renderItem={renderItem}
       ListEmptyComponent={
         <View className="items-center gap-3 px-8 pt-20">
           {link.conn.status !== 'open' || !loaded ? (
@@ -163,6 +180,7 @@ export function ChatList({
   )
 }
 
+const keyOf = (a: Agent) => a.id
 const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', params: { agentId: id } })
 
 /**
@@ -171,71 +189,70 @@ const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', pa
  * under it. Pinned ones carry a pin. Picked (open beside the sidebar): on a
  * rounded fill, as a sidebar's selection is drawn.
  */
-function Row({
-  agent,
-  agents,
+const Row = memo(function Row({
+  agentId,
+  title,
+  timestamp,
+  ownPinned,
+  pinned,
+  workspaceName,
+  status,
+  hasSquad,
+  squadText,
+  squadTone,
+  participantKey,
   last,
   selected,
   onOpen,
-  pinned,
-  workspaceName,
 }: {
-  agent: Agent
-  agents: Record<string, Agent>
+  agentId: string
+  title: string
+  timestamp: string
+  ownPinned: boolean
+  pinned: boolean
+  workspaceName: string
+  status: RowStatus
+  hasSquad: boolean
+  squadText: string
+  squadTone: string
+  participantKey: string
   last: boolean
   selected: boolean
   onOpen: (id: string) => void
-  pinned: boolean
-  workspaceName: string
 }) {
-  const s = session()
-  const status = rowStatus(agent, agents)
-  const squad = useMemo(() => summarizeConversationSquad(agent, agents), [agent, agents])
-  const hasSquad = squad.workers.length > 0 || squad.paused
-
-  let squadText = ''
-  let squadTone = 'text-muted-foreground'
-  if (squad.paused) {
-    squadText = t('Paused')
-    squadTone = 'font-medium text-destructive'
-  } else if (squad.waitingCount > 0) {
-    squadText = tf('{} needs you', squad.waitingCount)
-    squadTone = 'font-medium text-warning'
-  } else if (squad.runningCount > 0) {
-    squadText = tf('{} running', squad.runningCount)
-    squadTone = 'font-medium text-primary'
-  } else if (squad.failedCount > 0) {
-    squadText = t('Failed')
-    squadTone = 'font-medium text-destructive'
-  } else if (squad.workers.length > 0) {
-    const countLabel = tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
-    squadText =
-      squad.additions > 0 || squad.deletions > 0
-        ? `${countLabel} · +${squad.additions} −${squad.deletions}`
-        : countLabel
-  }
+  useZh()
+  const pinLabel = ownPinned ? t('Unpin') : t('Pin')
+  const archiveLabel = t('Archive')
+  const participantProviders = useMemo(() => (participantKey ? participantKey.split(',') : []), [participantKey])
+  const leading = useMemo(
+    () => [
+      {
+        label: pinLabel,
+        icon: ownPinned
+          ? { sf: 'pin.slash.fill' as const, md: 'push-pin' as const }
+          : { sf: 'pin.fill' as const, md: 'push-pin' as const },
+        tone: 'bg-primary',
+        run: () => session()?.pinAgent(agentId, !ownPinned),
+      },
+    ],
+    [agentId, ownPinned, pinLabel],
+  )
+  const trailing = useMemo(
+    () => [
+      {
+        label: archiveLabel,
+        icon: { sf: 'archivebox.fill' as const, md: 'archive' as const },
+        tone: 'bg-destructive',
+        run: () => void archiveWithUndo(agentId),
+      },
+    ],
+    [agentId, archiveLabel],
+  )
 
   return (
-    <SwipeRow
-      leading={[
-        {
-          label: agent.pinned ? t('Unpin') : t('Pin'),
-          icon: agent.pinned ? { sf: 'pin.slash.fill', md: 'push-pin' } : { sf: 'pin.fill', md: 'push-pin' },
-          tone: 'bg-primary',
-          run: () => s?.pinAgent(agent.id, !agent.pinned),
-        },
-      ]}
-      trailing={[
-        {
-          label: t('Archive'),
-          icon: { sf: 'archivebox.fill', md: 'archive' },
-          tone: 'bg-destructive',
-          run: () => void archiveWithUndo(agent.id),
-        },
-      ]}
-    >
+    <SwipeRow leading={leading} trailing={trailing}>
       <Pressable
-        onPress={() => onOpen(agent.id)}
+        onPress={() => onOpen(agentId)}
         className="bg-background active:bg-accent"
         accessibilityState={{ selected }}
       >
@@ -247,13 +264,11 @@ function Row({
                   <Icon sf="pin.fill" md="push-pin" size={11} color="muted-foreground" />{' '}
                 </>
               )}
-              {conversationTitle(agent)}
+              {title}
             </Text>
             <View className="h-[22px] min-w-5 items-end justify-center">
               {status === 'idle' ? (
-                <Text className="text-[13px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
-                  {ago(agent.updatedAt || agent.createdAt)}
-                </Text>
+                <AgoText at={timestamp} className="text-[13px] text-faint" />
               ) : (
                 <StatusGlyph status={status} />
               )}
@@ -269,9 +284,9 @@ function Row({
               {!!workspaceName && hasSquad && <Text className="text-[13px] text-faint">·</Text>}
               {hasSquad && (
                 <View className="flex-row items-center gap-1.5">
-                  {squad.participantProviders.length > 0 && (
+                  {participantProviders.length > 0 && (
                     <ProviderStack
-                      providerIds={squad.participantProviders}
+                      providerIds={participantProviders}
                       size={12}
                       ringClass={selected ? 'border-accent' : 'border-background'}
                     />
@@ -292,4 +307,4 @@ function Row({
       </Pressable>
     </SwipeRow>
   )
-}
+})

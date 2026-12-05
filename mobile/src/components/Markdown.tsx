@@ -4,7 +4,7 @@
 
 import { router } from 'expo-router'
 import * as WebBrowser from 'expo-web-browser'
-import { useMemo } from 'react'
+import { memo, useCallback, useMemo } from 'react'
 import { EnrichedMarkdownText, type MarkdownStyle, type TextContextMenuItem } from 'react-native-enriched-markdown'
 import { useCSSVariable, useUniwind } from 'uniwind'
 import { parsePullRequestUrl, shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
@@ -17,6 +17,9 @@ const MONO = 'Menlo'
 // space or `([{`, so the text's own are found too. ASCII only (it ends where Chinese starts), and not ending in
 // the sentence's punctuation.
 const BARE_URL = /https?:\/\/[A-Za-z0-9_.~:/?#@!$&*+,;=%-]+[A-Za-z0-9_~/#=&%-]/
+const LINK_RECOGNITION = { text: BARE_URL }
+const COLOR_NAMES = ['foreground', 'muted-foreground', 'faint', 'primary', 'secondary', 'border', 'background'] as const
+const COLOR_VARS = COLOR_NAMES.map((n) => `--color-${n}`)
 
 // A pull request's link, as on the Mac: a chip with its repository and number (`aries#244`), its page here.
 const PULL_REQUEST = '^https?://(www\\.)?github\\.com/[^/]+/[^/]+/pull/\\d+'
@@ -66,20 +69,20 @@ const SYNTAX_LIGHT = {
 }
 
 function useColors() {
-  const names = ['foreground', 'muted-foreground', 'faint', 'primary', 'secondary', 'border', 'background'] as const
-  const values = useCSSVariable(names.map((n) => `--color-${n}`))
-  const key = values.join('|')
+  const values = useCSSVariable(COLOR_VARS)
+  const key = values.map((v) => String(v ?? '')).join('|')
   // A new array each render: the same colours, the same object (or every reply's style is made again).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(
-    () =>
-      Object.fromEntries(names.map((n, i) => [n, String(values[i] ?? '')])) as Record<(typeof names)[number], string>,
-    [key],
-  )
+  return useMemo(() => {
+    const parts = key.split('|')
+    return Object.fromEntries(COLOR_NAMES.map((n, i) => [n, parts[i] ?? ''])) as Record<
+      (typeof COLOR_NAMES)[number],
+      string
+    >
+  }, [key])
 }
 
 /** `menu`: items of ours in the system's selection menu, after its own (Copy, Look Up…). */
-export function Markdown({
+export const Markdown = memo(function Markdown({
   text,
   streaming,
   menu,
@@ -187,11 +190,31 @@ export function Markdown({
       thematicBreak: { color: c.border },
     }
   }, [c, k, dark])
+  const handleLinkPress = useCallback(
+    ({ url }: { url: string }) => {
+      const pr = parsePullRequestUrl(url)
+      if (pr) {
+        router.push({
+          pathname: '/pr',
+          params: {
+            repo: pr.repo,
+            number: String(pr.number),
+            ...(pr.tab ? { tab: pr.tab } : {}),
+            url: pr.url,
+            ...(agentId ? { agentId } : {}),
+          },
+        })
+        return
+      }
+      void WebBrowser.openBrowserAsync(url)
+    },
+    [agentId],
+  )
   return (
     <EnrichedMarkdownText
       markdown={text}
       flavor="github"
-      linkRecognition={{ text: BARE_URL }}
+      linkRecognition={LINK_RECOGNITION}
       linkPillContent={chips}
       markdownStyle={style}
       selectable
@@ -199,23 +222,7 @@ export function Markdown({
       selectionColor={c.primary}
       streamingAnimation={streaming}
       allowTrailingMargin={false}
-      onLinkPress={({ url }) => {
-        const pr = parsePullRequestUrl(url)
-        if (pr) {
-          router.push({
-            pathname: '/pr',
-            params: {
-              repo: pr.repo,
-              number: String(pr.number),
-              ...(pr.tab ? { tab: pr.tab } : {}),
-              url: pr.url,
-              ...(agentId ? { agentId } : {}),
-            },
-          })
-          return
-        }
-        void WebBrowser.openBrowserAsync(url)
-      }}
+      onLinkPress={handleLinkPress}
     />
   )
-}
+})

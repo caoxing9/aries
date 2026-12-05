@@ -11,6 +11,7 @@ import { type BackgroundItem, backgroundWork, type Subagent, type WorkPiece } fr
 import type { Agent } from '@aries/core/model'
 import { runTime } from '@aries/core/text'
 import { Icon } from '@/components/Icon'
+import { subscribeTick } from '@/features/orchestration/activity'
 import { t, useZh } from '@/lib/i18n'
 import { stopBackground, useChat } from './store'
 
@@ -42,8 +43,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   const [, tick] = useState(0)
   useEffect(() => {
     if (!only) return
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
+    return subscribeTick(() => tick((n) => n + 1))
   }, [only])
   if (!work) return null
   const commandsOnly = work.pieces.every((p) => p.kind === 'command')

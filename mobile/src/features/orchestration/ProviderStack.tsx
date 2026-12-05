@@ -1,6 +1,7 @@
 // Compact overlapped provider marks for multi-agent list rows, collaboration
 // status pills, and coalesced delivery cards on mobile.
 
+import { memo } from 'react'
 import { View } from 'react-native'
 import { providerFamily } from '@aries/core/model'
 import { ProviderMark } from '@/components/ProviderMark'
@@ -8,7 +9,7 @@ import { useApp } from '@/lib/app'
 
 const MAX_STACK = 3
 
-export function ProviderStack({
+export const ProviderStack = memo(function ProviderStack({
   providerIds,
   size = 14,
   ringClass = 'border-background',
@@ -54,4 +55,4 @@ export function ProviderStack({
       ))}
     </View>
   )
-}
+})

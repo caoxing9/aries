@@ -7,7 +7,7 @@
 import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
   useAnimatedStyle,
@@ -42,6 +42,7 @@ import { Image } from 'expo-image'
 import { Markdown } from '@/components/Markdown'
 import { ProviderMark } from '@/components/ProviderMark'
 import { WorkingMark } from '@/components/WorkingMark'
+import { subscribeTick } from '@/features/orchestration/activity'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
 import {
   conciseReplyExcerpt,
@@ -53,7 +54,7 @@ import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
 import { useApp } from '@/lib/app'
-import { isZh, t, tf } from '@/lib/i18n'
+import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { rewind } from './store'
 
@@ -547,10 +548,7 @@ function WorkingLine({
 }) {
   const [mounted] = useState(() => Date.now())
   const [, tick] = useState(0)
-  useEffect(() => {
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
-  }, [])
+  useEffect(() => subscribeTick(() => tick((n) => n + 1)), [])
   const lead = items[start - 1]
   const label = workingLabel(secondsSince(lead?.kind === 'user' ? lead.at : undefined, mounted), isZh())
   return (
@@ -746,14 +744,7 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   )
 }
 
-export function RowView({
-  row,
-  items,
-  agent,
-  onToggle,
-  onAttach,
-  subId,
-}: {
+interface RowViewProps {
   row: Row
   items: Item[]
   agent: Agent
@@ -761,7 +752,95 @@ export function RowView({
   onAttach: (text: string) => void
   /** A sub-agent's conversation: its rows open its own calls. */
   subId?: string
-}) {
+}
+
+function sameSlice(a: readonly Item[], b: readonly Item[], start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
+  if (
+    prev.row.kind !== next.row.kind ||
+    prev.agent.id !== next.agent.id ||
+    prev.agent.provider !== next.agent.provider ||
+    prev.onToggle !== next.onToggle ||
+    prev.onAttach !== next.onAttach ||
+    prev.subId !== next.subId
+  ) {
+    return false
+  }
+  switch (prev.row.kind) {
+    case 'live':
+      return false
+    case 'time':
+      return prev.row.at === (next.row as Extract<Row, { kind: 'time' }>).at
+    case 'elapsed': {
+      const n = next.row as Extract<Row, { kind: 'elapsed' }>
+      if (
+        prev.row.id !== n.id ||
+        prev.row.start !== n.start ||
+        prev.row.end !== n.end ||
+        prev.row.took !== n.took ||
+        prev.row.open !== n.open ||
+        prev.row.hasThought !== n.hasThought ||
+        prev.row.live !== n.live
+      ) {
+        return false
+      }
+      return prev.row.live ? prev.items[prev.row.start - 1] === next.items[n.start - 1] : true
+    }
+    case 'group':
+    case 'work': {
+      const n = next.row as Extract<Row, { kind: 'group' | 'work' }>
+      const pg = prev.row.group
+      const ng = n.group
+      return (
+        pg.id === ng.id &&
+        pg.start === ng.start &&
+        pg.end === ng.end &&
+        pg.live === ng.live &&
+        pg.open === ng.open &&
+        pg.took === ng.took &&
+        sameSlice(prev.items, next.items, pg.start, pg.end)
+      )
+    }
+    case 'changes':
+    case 'made':
+    case 'artifacts': {
+      const n = next.row as Extract<Row, { kind: 'changes' | 'made' | 'artifacts' }>
+      return (
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
+      )
+    }
+    case 'item': {
+      const n = next.row as Extract<Row, { kind: 'item' }>
+      if (
+        prev.row.index !== n.index ||
+        prev.row.grouped !== n.grouped ||
+        prev.row.turnEnd !== n.turnEnd ||
+        prev.row.turnTook !== n.turnTook
+      ) {
+        return false
+      }
+      const prevItem = prev.items[prev.row.index]
+      const nextItem = next.items[n.index]
+      if (prevItem !== nextItem) return false
+      const prevIsLast = prev.row.index === prev.items.length - 1
+      const nextIsLast = n.index === next.items.length - 1
+      if (prevIsLast !== nextIsLast) return false
+      if (prevItem?.kind === 'retry' && isRunning(prev.agent) !== isRunning(next.agent)) return false
+      return true
+    }
+  }
+}
+
+export const RowView = memo(function RowView({ row, items, agent, onToggle, onAttach, subId }: RowViewProps) {
+  useZh()
   switch (row.kind) {
     case 'time': {
       const label = chatTime(row.at, undefined, isZh())
@@ -920,4 +999,4 @@ export function RowView({
       }
     }
   }
-}
+}, areRowPropsEqual)

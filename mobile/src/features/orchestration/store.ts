@@ -18,6 +18,10 @@ import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import {
   type BoardItemReadPayload,
+  type BubbledPendingEntry,
+  cachedAttentionCount,
+  cachedBubbledPending,
+  cachedWorkspaceAgents,
   conciseReplyExcerpt,
   type ContextAttachment,
   type ContextMode,
@@ -28,6 +32,7 @@ import {
   type DeliveryStatus,
   formatBytes,
   formatOrchStats,
+  indexSupervisedWorkers,
   matchDeliveredWorker,
   parseDeliveryHeadline,
   parseDeliveryMessage,
@@ -37,8 +42,10 @@ import {
   resolveWorkerPrimaryAction,
   type RouteSpec,
   type RouteStrategy,
+  rowStatusFromWorkers,
   sortWorkersForDisplay,
   summarizeConversationSquad,
+  summarizeSquadFromWorkers,
   type WorkerArtifactPreview,
   type WorkerArtifactsPayload,
   type WorkerContextSpec,
@@ -46,11 +53,16 @@ import {
   workerHasUnappliedArtifacts,
   workerHasUnappliedDiff,
   type WorkerPrimaryAction,
+  type WorkerSubtreeIndex,
 } from './helpers'
 
 export {
   type AttentionDecision,
   type BoardItemReadPayload,
+  type BubbledPendingEntry,
+  cachedAttentionCount,
+  cachedBubbledPending,
+  cachedWorkspaceAgents,
   conciseReplyExcerpt,
   type ContextAttachment,
   type ContextMode,
@@ -64,6 +76,7 @@ export {
   globalAttentionCount,
   globalAttentionSummary,
   type GlobalAttentionSummary,
+  indexSupervisedWorkers,
   matchDeliveredWorker,
   parseDeliveryHeadline,
   parseDeliveryMessage,
@@ -73,8 +86,10 @@ export {
   resolveWorkerPrimaryAction,
   type RouteSpec,
   type RouteStrategy,
+  rowStatusFromWorkers,
   sortWorkersForDisplay,
   summarizeConversationSquad,
+  summarizeSquadFromWorkers,
   type WorkerArtifactPreview,
   type WorkerArtifactsPayload,
   type WorkerContextSpec,
@@ -82,6 +97,7 @@ export {
   workerHasUnappliedArtifacts,
   workerHasUnappliedDiff,
   type WorkerPrimaryAction,
+  type WorkerSubtreeIndex,
 }
 
 export interface BoardPreviewState {

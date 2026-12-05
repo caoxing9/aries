@@ -10,9 +10,10 @@
 // dark one. Its lines thicker the smaller it is. Still when
 // the system asks for less motion. Paths and timings: @aries/core/mark.
 
-import { useEffect, useId } from 'react'
+import { memo, useEffect, useId } from 'react'
 import { Platform, View } from 'react-native'
 import Animated, {
+  cancelAnimation,
   Easing,
   type SharedValue,
   useAnimatedProps,
@@ -37,6 +38,7 @@ import Svg, {
 } from 'react-native-svg'
 import { useCSSVariable, useUniwind } from 'uniwind'
 import * as mark from '@aries/core/mark'
+import { useAppActive } from '@/lib/app'
 import { useAppIcon } from '@/lib/appIcon'
 
 const AnimatedPath = Animated.createAnimatedComponent(Path)
@@ -55,7 +57,7 @@ interface Paint {
   runes: string
 }
 
-export function WorkingMark({ size = 16 }: { size?: number }) {
+export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: number }) {
   const icon = useAppIcon((s) => s.id)
   const look = mark.markLook(icon)
   const primary = useCSSVariable('--color-primary')
@@ -65,7 +67,9 @@ export function WorkingMark({ size = 16 }: { size?: number }) {
   const paint: Paint = palette
     ? { lines: palette.lines, solid: palette.lines[1], runes: palette.runes }
     : { lines: null, solid: accent, runes: accent }
-  const still = useReducedMotion()
+  const reducedMotion = useReducedMotion()
+  const active = useAppActive()
+  const still = reducedMotion || !active
   const box = { width: size, height: size }
   return (
     <View style={box} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -82,18 +86,20 @@ export function WorkingMark({ size = 16 }: { size?: number }) {
       )}
     </View>
   )
-}
+})
 
 /** A value going 0 → `to` over `ms`, again and again (left at `rest` when still). */
 function useLoop(ms: number, still: boolean, rest = 0, to = 1): SharedValue<number> {
   const v = useSharedValue(still ? rest : 0)
   useEffect(() => {
     if (still) {
+      cancelAnimation(v)
       v.value = rest
       return
     }
     v.value = 0
     v.value = withRepeat(withTiming(to, { duration: ms, easing: Easing.linear }), -1, false)
+    return () => cancelAnimation(v)
   }, [still, ms, rest, to, v])
   return v
 }
@@ -116,8 +122,9 @@ function useGradient(paint: Paint) {
 /** The magic circle: the app's own icon, Synthwave, Ivory. */
 function CircleMark({ size, paint, still }: { size: number; paint: Paint; still: boolean }) {
   const { id, fill, defs } = useGradient(paint)
+  const showRunes = size > 20
   const rings = useLoop(mark.MARK_TIMING.rings, still, 0, 360)
-  const runes = useLoop(mark.MARK_TIMING.runes, still, 0, 360)
+  const runes = useLoop(mark.MARK_TIMING.runes, still || !showRunes, 0, 360)
   const dashed = useLoop(mark.MARK_TIMING.dashed, still, 0, 360)
   const cast = useLoop(mark.MARK_TIMING.cast, still, mark.CAST.drawn)
 
@@ -164,23 +171,25 @@ function CircleMark({ size, paint, still }: { size: number; paint: Paint; still:
           />
         </Svg>
       </Animated.View>
-      <Animated.View style={[layer, runesStyle]}>
-        <Svg {...svg}>
-          <Defs>
-            <Path id={`${id}-runes`} d={mark.RUNES_PATH} />
-          </Defs>
-          <SvgText
-            fill={paint.runes}
-            fillOpacity={mark.OPACITY.runes}
-            fontFamily={MONO}
-            fontSize={mark.runesSize(m)}
-            fontWeight="700"
-            letterSpacing={mark.RUNES_SPACING}
-          >
-            <TextPath href={`#${id}-runes`}>{mark.RUNES}</TextPath>
-          </SvgText>
-        </Svg>
-      </Animated.View>
+      {showRunes && (
+        <Animated.View style={[layer, runesStyle]}>
+          <Svg {...svg}>
+            <Defs>
+              <Path id={`${id}-runes`} d={mark.RUNES_PATH} />
+            </Defs>
+            <SvgText
+              fill={paint.runes}
+              fillOpacity={mark.OPACITY.runes}
+              fontFamily={MONO}
+              fontSize={mark.runesSize(m)}
+              fontWeight="700"
+              letterSpacing={mark.RUNES_SPACING}
+            >
+              <TextPath href={`#${id}-runes`}>{mark.RUNES}</TextPath>
+            </SvgText>
+          </Svg>
+        </Animated.View>
+      )}
       <Animated.View style={[layer, dashedStyle]}>
         <Svg {...svg}>
           <Defs>{defs('dashed')}</Defs>

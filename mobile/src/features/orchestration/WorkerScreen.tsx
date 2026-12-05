@@ -83,6 +83,18 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   }, [items, running, open, display])
 
   const hasReply = useMemo(() => items.some((it) => it.kind === 'assistant' && it.text.trim().length > 0), [items])
+  const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
+  const handleAttach = useCallback(
+    (text: string) => setFollowUp((prev) => (prev ? `${prev}\n> ${text}` : `> ${text}\n\n`)),
+    [],
+  )
+  const renderRow = useCallback(
+    ({ item }: { item: (typeof rows)[number] }) =>
+      worker ? (
+        <RowView row={item} items={items} agent={worker} onToggle={handleToggle} onAttach={handleAttach} />
+      ) : null,
+    [items, worker, handleToggle, handleAttach],
+  )
 
   if (!worker) {
     return (
@@ -283,16 +295,12 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
             keyExtractor={rowKey}
             keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
+            windowSize={9}
+            maxToRenderPerBatch={8}
+            updateCellsBatchingPeriod={40}
+            initialNumToRender={16}
             contentContainerClassName="px-4 pt-4 pb-6"
-            renderItem={({ item }) => (
-              <RowView
-                row={item}
-                items={items}
-                agent={worker}
-                onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))}
-                onAttach={(text) => setFollowUp((prev) => (prev ? `${prev}\n> ${text}` : `> ${text}\n\n`))}
-              />
-            )}
+            renderItem={renderRow}
           />
         )}
       </View>

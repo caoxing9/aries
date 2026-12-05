@@ -154,9 +154,43 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       const { [id]: _gone, ...boards } = s.boards
       return { boards }
     })
+  const STREAM_COALESCE_MS = 32
+  const pendingStream = new Map<string, Timeline>()
+  let streamTimer: ReturnType<typeof setTimeout> | null = null
+  let lastStreamFlushAt = 0
+
+  function flushStream(): void {
+    if (streamTimer) {
+      clearTimeout(streamTimer)
+      streamTimer = null
+    }
+    if (pendingStream.size === 0) return
+    lastStreamFlushAt = Date.now()
+    const batch = Object.fromEntries(pendingStream)
+    pendingStream.clear()
+    set((s) => ({ timelines: { ...s.timelines, ...batch } }))
+  }
+
+  function queueStreamTimeline(agentId: string, next: Timeline): void {
+    const now = Date.now()
+    if (pendingStream.size === 0 && now - lastStreamFlushAt >= STREAM_COALESCE_MS) {
+      lastStreamFlushAt = now
+      set((s) => ({ timelines: { ...s.timelines, [agentId]: next } }))
+      return
+    }
+    pendingStream.set(agentId, next)
+    if (!streamTimer) {
+      const wait = Math.max(4, STREAM_COALESCE_MS - (now - lastStreamFlushAt))
+      streamTimer = setTimeout(flushStream, wait)
+    }
+  }
+
   const patchTimeline = (agentId: string, patch: (t: Timeline) => Partial<Timeline>) =>
     set((s) => {
-      const current = s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
+      const buffered = pendingStream.get(agentId)
+      if (buffered) pendingStream.delete(agentId)
+      const current = buffered ??
+        s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
       return { timelines: { ...s.timelines, [agentId]: { ...current, ...patch(current) } } }
     })
 
@@ -361,15 +395,16 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         switch (event.type) {
           case 'timeline': {
             const item = itemOf(event.item)
-            const t = get().timelines[agentId]
+            const t = pendingStream.get(agentId) ?? get().timelines[agentId]
             const next = item && t ? joinLive(t, item, payload) : null
-            if (next) patchTimeline(agentId, () => next)
+            if (next) queueStreamTimeline(agentId, { ...t, ...next })
             return
           }
           // A finished turn: the service's own record replaces the rows the deltas built.
           case 'turn_completed':
           case 'turn_failed':
           case 'turn_canceled':
+            if (pendingStream.has(agentId)) flushStream()
             if (hooks.watching(agentId)) {
               void loadTimeline(agentId, { quiet: true })
               clearAttention(agentId)
@@ -665,7 +700,11 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     client,
     messagePictures: (agentId: string, messageId: string) => messagePictures(client, agentId, messageId),
     start,
-    stop: () => client.stop(),
+    flushStream,
+    stop: () => {
+      flushStream()
+      client.stop()
+    },
     onServiceEvent,
     onConnected,
     loadTimeline,
