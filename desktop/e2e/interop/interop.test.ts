@@ -502,7 +502,7 @@ describe('peer to peer, through this bridge', () => {
     await until(() => bridge.connections().length === 0)
   })
 
-  it('a phone away from the LAN comes peer to peer before the relay, and learns how from a link that did not say', async () => {
+  it('a phone away from the LAN takes the relay first, peer to peer when the relay does not answer, and learns how from a link that did not say', async () => {
     const key = bridgeFile().p2p as string
     const port = readFileSync(join(root, 'p2p-args'), 'utf8').trim().split(' ')[1]
     const id = idOf(new Uint8Array(Buffer.from(key, 'base64')))
@@ -543,26 +543,38 @@ describe('peer to peer, through this bridge', () => {
     expect(asked).toEqual([])
     expect(told).toEqual([[id, DEFAULT_P2P_RELAY]])
 
-    // With it kept: peer to peer, before the relay.
+    // With it kept, and the relay answering: the relay still, peer to peer not asked.
     const after = withP2p(before, ...told[0])!
-    const direct = await connectHostShared(env, after, { onP2p })
+    const again = await connectHostShared(env, after, { onP2p })
+    expect(again.via).toBe('relay')
+    expect(asked).toEqual([])
+    again.close()
+
+    // The relay not answering: peer to peer, after it.
+    const deadOffer = formatRelayOffer(bridgeFile().relayId, bridge.publicKey, '127.0.0.1:1', false)
+    const deadRelay = formatPairingLink(lan, deadOffer, 'Mac', { id, relay: DEFAULT_P2P_RELAY })
+    const direct = await connectHostShared(env, deadRelay, { onP2p })
     expect(direct.via).toBe('p2p')
     expect(asked).toEqual([[id, DEFAULT_P2P_RELAY, 8000]])
     expect(await projects(direct)).toEqual([realProject])
     direct.close()
 
-    // Peer to peer not reached: the relay still.
+    // No relay set: peer to peer straight after the LAN.
+    const noRelay = formatPairingLink(lan, null, 'Mac', { id, relay: DEFAULT_P2P_RELAY })
+    const only = await connectHostShared(env, noRelay, { onP2p })
+    expect(only.via).toBe('p2p')
+    expect(asked).toHaveLength(2)
+    only.close()
+
+    // Neither: an error, and peer to peer rests.
     const failed: string[] = []
     const failing: HostEnv = {
       ...env,
       p2p: async () => Promise.reject(new Error('not reached')),
       p2pFailed: (i) => failed.push(i),
     }
-    const fallback = await connectHostShared(failing, after)
-    expect(fallback.via).toBe('relay')
+    await expect(connectHostShared(failing, deadRelay)).rejects.toThrow('not reached')
     expect(failed).toEqual([id])
-    expect(await projects(fallback)).toEqual([realProject])
-    fallback.close()
     await until(() => bridge.connections().length === 0)
   })
 })

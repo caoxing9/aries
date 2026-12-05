@@ -48,10 +48,10 @@ macOS 应用包自带 `aries-service`，按需启动。源码开发时先运行 
 
 项目、工作区和对话时间线保存在运行 `aries-service` 的 Mac 上。iPhone 显示当前所选宿主的会话。切换宿主后，侧边栏会显示另一份列表；切回原宿主即可继续查看原来的对话。局域网直连和中继只是到达同一宿主的两条路径。
 
-| 宿主 | Mac 上的数据目录 |
-|---|---|
-| 使用 Paseo 的旧版 | `~/.paseo/` |
-| Rust 服务 | 默认 `~/.aries/service/` |
+| 宿主                 | Mac 上的数据目录                                                      |
+| -------------------- | --------------------------------------------------------------------- |
+| 使用 Paseo 的旧版    | `~/.paseo/`                                                           |
+| Rust 服务            | 默认 `~/.aries/service/`                                              |
 | 单独安装的本地测试版 | 可用 `ARIES_SERVICE_HOME` 指定独立目录，例如 `~/.aries-beta/service/` |
 
 **从 Paseo 迁移。** 先保留旧目录，再将项目、工作区和会话 ID 导入空的目标服务。提供商的本地会话仍在时，可以接着聊。迁移前的逐条消息和定时任务仍需通过旧宿主查看。[导入步骤](docs/native-service.md#导入旧数据)
@@ -83,26 +83,26 @@ curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh
 > Aries 用 Developer ID 签名，并通过了 Apple 公证：下载后双击即可打开，不需要先在系统设置里放行。
 
 **更新**：Aries 启动后不久以及之后每 6 小时检查一次 GitHub Releases。有新版本时，侧边栏底部会出现
-*Update to x.y.z* 按钮，点一下即可下载、校验、替换并重启。Homebrew cask 安装的始终是最新版本，之后由应用自己更新（想从 Homebrew 更新可以用 `brew upgrade --cask --greedy aries`）。
+_Update to x.y.z_ 按钮，点一下即可下载、校验、替换并重启。Homebrew cask 安装的始终是最新版本，之后由应用自己更新（想从 Homebrew 更新可以用 `brew upgrade --cask --greedy aries`）。
 
 ### iPhone 和 Android
 
-要从源码装到自己的 iPhone 上，在 Xcode 登录 Apple ID（*Settings → Accounts*），连上 iPhone，打开
-*开发者模式*（*设置 → 隐私与安全性*），准备好构建工具（见下文），然后运行
+要从源码装到自己的 iPhone 上，在 Xcode 登录 Apple ID（_Settings → Accounts_），连上 iPhone，打开
+_开发者模式_（_设置 → 隐私与安全性_），准备好构建工具（见下文），然后运行
 
 ```sh
 cd mobile
 npx expo run:ios --device --configuration Release
 ```
 
-第一次 Xcode 会要求选择签名团队：在 *Signing & Capabilities* 里选你的（用免费 Apple ID 时，还要在那里给应用换一个
-自己的 bundle identifier）。然后在 iPhone 上信任你的 Apple ID（*设置 → 通用 → VPN与设备管理*）。免费签名 7 天有效，到期后再运行一次即可。
+第一次 Xcode 会要求选择签名团队：在 _Signing & Capabilities_ 里选你的（用免费 Apple ID 时，还要在那里给应用换一个
+自己的 bundle identifier）。然后在 iPhone 上信任你的 Apple ID（_设置 → 通用 → VPN与设备管理_）。免费签名 7 天有效，到期后再运行一次即可。
 
 Android 上，安装 Android 工作流构建的 APK（Actions → Android → Run workflow），或者连上手机后运行 `npx expo run:android`。
 
-**连接 Mac。** 在要连接的 Mac 应用中打开 *设置 → 配对设备*，用 iPhone 扫描二维码。正式版与 Beta 并排运行时，请扫对应版本的码。之后轻点手机首页的主机名称，即可从底部列表切换已配对的电脑。
+**连接 Mac。** 在要连接的 Mac 应用中打开 _设置 → 配对设备_，用 iPhone 扫描二维码。正式版与 Beta 并排运行时，请扫对应版本的码。之后轻点手机首页的主机名称，即可从底部列表切换已配对的电脑。
 
-同一局域网可以直连。在其他网络时，手机会点对点连到 Mac，无需任何设置：能打洞就直连，打不通就经过点对点中继转发（默认用 Aries 自己的，或你自托管的 `aries-relay` 提供的）。如果还想走中继，请先在对应 Mac 应用的设置里填入自托管 `aries-relay` 地址，再扫码，让配对链接带上中继信息。已有的 v2 中继可以继续使用。
+同一局域网可以直连。在其他网络时，手机会点对点连到 Mac，无需任何设置：能打洞就直连，打不通就经过点对点中继转发（默认用 Aries 自己的，或你自托管的 `aries-relay` 提供的）。如果还想走中继，请先在对应 Mac 应用的设置里填入自托管 `aries-relay` 地址，再扫码，让配对链接带上中继信息；配了中继的配对优先走中继，中继连不上才点对点。已有的 v2 中继可以继续使用。
 
 ## 从源码构建
 
@@ -141,19 +141,19 @@ cargo test --workspace --locked  # 服务和推送
 
 ### 目录结构
 
-| 路径 | 内容 |
-|---|---|
-| `crates/aries-service/` | 宿主服务（守护进程）：运行 Claude Code 和 Codex，保存会话，操作文件、Git 和终端 |
-| `desktop/` | Mac 应用：Electron 主进程（`src/main/`，负责服务、窗口、供手机连接的局域网桥）和 React 界面（`src/renderer/`） |
-| `mobile/` | 手机应用（iPhone 和 Android）：Expo、React Native、expo-router；界面在 `src/app/`，功能在 `src/features/` |
-| `packages/core/` | 两端共用：服务的数据模型和客户端、对话流和折叠、会话、中英文文案 |
-| `packages/bridge/` | 手机和电脑之间的加密通道（Noise NK）、配对链接、连接电脑、加密封装 |
-| `relay/` | 中继服务：在手机和电脑之间转发端到端加密的连接，可自托管 |
-| `crates/aries-push/` | 推送通知的共用部分（加密封装、网关连接），服务和中继都用 |
-| `crates/aries-p2p/` | 手机和 Mac 桥之间的点对点连接（iroh）：Mac 上的 `aries-p2p` 程序和手机端的原生库 |
-| `assets/app-icon/` | 应用图标：SVG 源文件，`build.sh` 重新生成所有尺寸 |
-| `package.json` | npm workspace，以及各端共用的版本号 |
-| `Casks/`、`install.sh`、`scripts/` | Homebrew cask、安装脚本、版本与发布辅助脚本 |
+| 路径                               | 内容                                                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `crates/aries-service/`            | 宿主服务（守护进程）：运行 Claude Code 和 Codex，保存会话，操作文件、Git 和终端                                |
+| `desktop/`                         | Mac 应用：Electron 主进程（`src/main/`，负责服务、窗口、供手机连接的局域网桥）和 React 界面（`src/renderer/`） |
+| `mobile/`                          | 手机应用（iPhone 和 Android）：Expo、React Native、expo-router；界面在 `src/app/`，功能在 `src/features/`      |
+| `packages/core/`                   | 两端共用：服务的数据模型和客户端、对话流和折叠、会话、中英文文案                                               |
+| `packages/bridge/`                 | 手机和电脑之间的加密通道（Noise NK）、配对链接、连接电脑、加密封装                                             |
+| `relay/`                           | 中继服务：在手机和电脑之间转发端到端加密的连接，可自托管                                                       |
+| `crates/aries-push/`               | 推送通知的共用部分（加密封装、网关连接），服务和中继都用                                                       |
+| `crates/aries-p2p/`                | 手机和 Mac 桥之间的点对点连接（iroh）：Mac 上的 `aries-p2p` 程序和手机端的原生库                               |
+| `assets/app-icon/`                 | 应用图标：SVG 源文件，`build.sh` 重新生成所有尺寸                                                              |
+| `package.json`                     | npm workspace，以及各端共用的版本号                                                                            |
+| `Casks/`、`install.sh`、`scripts/` | Homebrew cask、安装脚本、版本与发布辅助脚本                                                                    |
 
 ## 发布
 
@@ -167,12 +167,12 @@ Auto release → Run workflow。
 [发布工作流](.github/workflows/release.yml) 会构建 Mac 应用（Apple 芯片和 Intel）并发布 GitHub Release。Homebrew cask 不随版本改写，
 它按每个版本都带的固定文件名下载最新版本。每个版本包含：
 
-| 文件 | 用途 |
-|---|---|
-| `Aries-<v>-macos-{aarch64,x86_64}.dmg` | 手动安装 |
-| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | 安装脚本 |
-| `Aries-macos-{aarch64,x86_64}.tar.gz` | 同一个安装包，供 Homebrew cask 下载 |
-| `Aries-<v>-mac-{arm64,x64}.zip`、`latest-mac.yml` | Mac 应用自动更新 |
+| 文件                                              | 用途                                |
+| ------------------------------------------------- | ----------------------------------- |
+| `Aries-<v>-macos-{aarch64,x86_64}.dmg`            | 手动安装                            |
+| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz`         | 安装脚本                            |
+| `Aries-macos-{aarch64,x86_64}.tar.gz`             | 同一个安装包，供 Homebrew cask 下载 |
+| `Aries-<v>-mac-{arm64,x64}.zip`、`latest-mac.yml` | Mac 应用自动更新                    |
 
 配置了 App Store 签名密钥（`IOS_CERT_P12`、`IOS_CERT_PASSWORD`、`IOS_PROFILE`、`ASC_APP_ID`、`ASC_ISSUER_ID`、
 `ASC_KEY_ID`、`ASC_KEY_P8`）后，还会构建手机应用的签名 `Aries.ipa`（[`mobile/scripts/ios-release.sh`](mobile/scripts/ios-release.sh)）并上传到 TestFlight，然后由 CI 自己把构建发给内部测试员，并关掉 TestFlight 的邮件和通知（[`mobile/scripts/asc-testflight.mjs`](mobile/scripts/asc-testflight.mjs)）：App Store Connect 里内部测试组的「自动分发」要保持关闭，否则 TestFlight 会抢先把每个构建通知出去。Android 的 APK 手动构建：Actions → Android → Run workflow。

@@ -1,8 +1,8 @@
 // Reaching a computer's service, as a phone does: a pairing link's LAN
 // bridge when it answers here (found by Bonjour or at an address pairing
-// gave), else the bridge peer to peer (when the platform can), else its
-// place at the relay, all end to end encrypted with the pairing token as
-// the first frame; or an address reached directly (LAN, Tailscale, a
+// gave), else its place at the relay when the link has one, else the
+// bridge peer to peer (when the platform can), all end to end encrypted
+// with the pairing token as the first frame; or an address reached directly (LAN, Tailscale, a
 // tunnel) with the service's password. The Mac app uses it to reach another
 // computer, the phone app to reach every one.
 
@@ -43,7 +43,7 @@ export interface HostEnv {
   p2pFailed?(id: string): void
 }
 
-/** How long the computer is given to answer peer to peer before the relay is tried. */
+/** How long the computer is given to answer peer to peer. */
 export const P2P_MS = 8000
 
 /** A saved host's address as a WebSocket URL: a bare `host:port` gets `ws://…/ws`. */
@@ -203,8 +203,9 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
     const errors: string[] = []
     const lan = link.lan
     const p2p = lan && link.p2p && env.p2p && !options.skipP2p ? { id: link.p2p, relay: link.p2pRelay } : null
-    // Joining the relay for peer to peer takes a moment: better spent while the LAN is looked at.
-    if (p2p) env.p2pWarm?.(p2p.relay)
+    // Joining the relay for peer to peer takes a moment: better spent while
+    // the LAN is looked at, when peer to peer is what comes next.
+    if (p2p && !link.relay) env.p2pWarm?.(p2p.relay)
     if (lan && !options.skipLan) {
       const found = await lanNow(env, lan.addrs, lan.key)
       if (found) {
@@ -215,8 +216,25 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
         }
       }
     }
-    // Away from its LAN: the bridge peer to peer, directly when the two
-    // punch through, else through the relay for peer to peer.
+    // Away from its LAN: its place at the relay, when one is set (the
+    // relay comes first: it is what the person set up).
+    if (link.relay) {
+      const offer: RelayOffer = link.relay
+      // Aries's own place at the relay (the LAN bridge's key): the device
+      // authenticates to it as on the LAN.
+      const token = lan && b64(lan.key) === b64(offer.daemonKey) ? lan.token : null
+      const relayed = viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000, options.onP2p)
+      // Nothing after it: its error is the one to say, as it always was.
+      if (!p2p) return relayed
+      try {
+        return await relayed
+      } catch (error) {
+        errors.push((error as Error).message)
+      }
+    }
+    // The relay not set, or not reaching it: the bridge peer to peer,
+    // directly when the two punch through, else through the relay for peer
+    // to peer.
     if (lan && p2p && env.p2p) {
       try {
         const at = await env.p2p(p2p.id, p2p.relay, P2P_MS)
@@ -226,15 +244,11 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
         errors.push((error as Error).message)
       }
     }
-    // Else its place at the relay.
-    if (link.relay) {
-      const offer: RelayOffer = link.relay
-      // Aries's own place at the relay (the LAN bridge's key): the device
-      // authenticates to it as on the LAN.
-      const token = lan && b64(lan.key) === b64(offer.daemonKey) ? lan.token : null
-      return viaBridge(env, offerUrl(offer), offer.daemonKey, token, 'relay', 10_000, options.onP2p)
-    }
-    throw new Error(errors[0] ?? 'The computer is not on this network, and its pairing has no relay')
+    throw new Error(
+      link.relay || p2p
+        ? (errors.at(-1) ?? 'The computer did not answer')
+        : (errors[0] ?? 'The computer is not on this network, and its pairing has no relay'),
+    )
   }
   const socket = await Socket.connect(env.webSocket, wsUrl(url), 10_000)
   return {

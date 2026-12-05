@@ -1,6 +1,6 @@
 //! Peer to peer between a device and its paired computer (iroh: QUIC, hole
-//! punching, through a relay when it cannot be direct). Tried before Aries's
-//! relay, whose bandwidth every device shares.
+//! punching, through a relay when it cannot be direct). Tried after the LAN,
+//! and after Aries's relay when the pairing has one and it did not answer.
 //!
 //! What goes over it is what the bridge serves on the LAN, byte for byte:
 //! one bidirectional stream per session, a WebSocket over it, then the

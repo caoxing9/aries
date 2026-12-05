@@ -59,11 +59,11 @@ To use Grok Build, install the [Grok Build 2.x CLI](https://docs.grok.com/build/
 
 The Mac running `aries-service` keeps the projects, workspaces and conversation timelines. Your iPhone shows the conversations on the selected host. Switch back to the original host to see its history again. A LAN connection and a relay connection to the same host show the same conversations.
 
-| Host | Data directory on the Mac |
-|---|---|
-| Older builds using Paseo | `~/.paseo/` |
-| Rust service | `~/.aries/service/` by default |
-| Side-by-side local beta | A separate directory set with `ARIES_SERVICE_HOME`, for example `~/.aries-beta/service/` |
+| Host                     | Data directory on the Mac                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| Older builds using Paseo | `~/.paseo/`                                                                              |
+| Rust service             | `~/.aries/service/` by default                                                           |
+| Side-by-side local beta  | A separate directory set with `ARIES_SERVICE_HOME`, for example `~/.aries-beta/service/` |
 
 **Migrating from Paseo.** Keep the old directory and import projects, workspaces and session IDs into an empty destination. You can resume a conversation if the provider still has its local session. Use the old host to read messages and schedules from before the migration. [Import instructions](docs/native-service.md#导入旧数据)
 
@@ -96,29 +96,29 @@ launch it afterwards.
 > Aries is signed with a Developer ID and notarized by Apple: it opens with a double-click, nothing to allow first.
 
 **Updates**: Aries checks GitHub Releases shortly after launch and every 6 hours. When a newer version is out, an
-*Update to x.y.z* button appears at the bottom of the sidebar; one press downloads it, verifies its checksum, replaces
+_Update to x.y.z_ button appears at the bottom of the sidebar; one press downloads it, verifies its checksum, replaces
 the app and restarts it. The cask installs whichever release is newest and leaves updating to the app (`brew upgrade --cask --greedy aries` does it from Homebrew).
 
 ### iPhone and Android
 
-To install from source on your own iPhone, sign in to Xcode (*Settings → Accounts*), plug in the iPhone, turn on
-*Developer Mode* (*Settings → Privacy & Security*), set up the build tools (below) and run
+To install from source on your own iPhone, sign in to Xcode (_Settings → Accounts_), plug in the iPhone, turn on
+_Developer Mode_ (_Settings → Privacy & Security_), set up the build tools (below) and run
 
 ```sh
 cd mobile
 npx expo run:ios --device --configuration Release
 ```
 
-Xcode asks for a signing team the first time: pick yours in *Signing & Capabilities* (with a free Apple ID, also give
-the app a bundle identifier of your own there). Then trust your Apple ID on the iPhone (*Settings → General → VPN &
-Device Management*). Free signing lasts 7 days: run it again then.
+Xcode asks for a signing team the first time: pick yours in _Signing & Capabilities_ (with a free Apple ID, also give
+the app a bundle identifier of your own there). Then trust your Apple ID on the iPhone (_Settings → General → VPN &
+Device Management_). Free signing lasts 7 days: run it again then.
 
 On Android, install the APK the Android workflow builds (Actions → Android → Run workflow), or `npx expo run:android`
 with the phone plugged in.
 
-**Connect to your Mac.** Open *Settings → Pair a device* in the Mac app you want to reach and scan its QR code with your iPhone. If you run the stable and beta apps side by side, each has its own code. To switch between paired hosts, tap the host name on the phone's home screen and choose one from the bottom sheet.
+**Connect to your Mac.** Open _Settings → Pair a device_ in the Mac app you want to reach and scan its QR code with your iPhone. If you run the stable and beta apps side by side, each has its own code. To switch between paired hosts, tap the host name on the phone's home screen and choose one from the bottom sheet.
 
-On the same LAN, the phone can connect directly. From another network it reaches the Mac peer to peer, with nothing to set up: the two punch through to each other when they can, and go through a relay for peer to peer when they cannot (Aries's own, or the one your self-hosted `aries-relay` hosts). To have a relay as well, enter your self-hosted `aries-relay` address in the Mac app's settings before scanning its QR code so the pairing link includes it. An existing v2 relay works with the Rust host.
+On the same LAN, the phone can connect directly. From another network it reaches the Mac peer to peer, with nothing to set up: the two punch through to each other when they can, and go through a relay for peer to peer when they cannot (Aries's own, or the one your self-hosted `aries-relay` hosts). To have a relay as well, enter your self-hosted `aries-relay` address in the Mac app's settings before scanning its QR code so the pairing link includes it; a pairing with a relay goes through it first, and peer to peer only when the relay does not answer. An existing v2 relay works with the Rust host.
 
 ## Build from source
 
@@ -158,19 +158,19 @@ cargo test --workspace --locked  # the service and push
 
 ### Project layout
 
-| Path | What it is |
-|---|---|
-| `crates/aries-service/` | The host service (the daemon): runs Claude Code and Codex, keeps conversations, works on files, git and terminals |
-| `desktop/` | The Mac app: Electron's main process (`src/main/`, the service, the window, the LAN bridge for phones) and the React UI (`src/renderer/`) |
-| `mobile/` | The phone app (iPhone and Android): Expo, React Native, expo-router; its screens in `src/app/`, features in `src/features/` |
-| `packages/core/` | What both apps share: the service's model and client, the timeline and its folding, the session, the strings in both languages |
-| `packages/bridge/` | The encrypted channel between a phone and a computer (Noise NK), pairing links, reaching a host, sealing |
-| `relay/` | The relay: forwards end-to-end encrypted connections between a phone and a computer; self-hostable |
-| `crates/aries-push/` | Push notifications' shared part (sealing, the gateway's socket), the service's and the relay's |
-| `crates/aries-p2p/` | Peer to peer (iroh) between a phone and the Mac's bridge: the Mac's `aries-p2p` and the phones' native library |
-| `assets/app-icon/` | The app icon: SVG sources, `build.sh` regenerates every size |
-| `package.json` | The npm workspace, and the version every build takes |
-| `Casks/`, `install.sh`, `scripts/` | Homebrew cask, installer, versioning and release helpers |
+| Path                               | What it is                                                                                                                                |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/aries-service/`            | The host service (the daemon): runs Claude Code and Codex, keeps conversations, works on files, git and terminals                         |
+| `desktop/`                         | The Mac app: Electron's main process (`src/main/`, the service, the window, the LAN bridge for phones) and the React UI (`src/renderer/`) |
+| `mobile/`                          | The phone app (iPhone and Android): Expo, React Native, expo-router; its screens in `src/app/`, features in `src/features/`               |
+| `packages/core/`                   | What both apps share: the service's model and client, the timeline and its folding, the session, the strings in both languages            |
+| `packages/bridge/`                 | The encrypted channel between a phone and a computer (Noise NK), pairing links, reaching a host, sealing                                  |
+| `relay/`                           | The relay: forwards end-to-end encrypted connections between a phone and a computer; self-hostable                                        |
+| `crates/aries-push/`               | Push notifications' shared part (sealing, the gateway's socket), the service's and the relay's                                            |
+| `crates/aries-p2p/`                | Peer to peer (iroh) between a phone and the Mac's bridge: the Mac's `aries-p2p` and the phones' native library                            |
+| `assets/app-icon/`                 | The app icon: SVG sources, `build.sh` regenerates every size                                                                              |
+| `package.json`                     | The npm workspace, and the version every build takes                                                                                      |
+| `Casks/`, `install.sh`, `scripts/` | Homebrew cask, installer, versioning and release helpers                                                                                  |
 
 ## Release
 
@@ -186,12 +186,12 @@ The [release workflow](.github/workflows/release.yml) builds the Mac app (Apple 
 Release. The Homebrew cask is not rewritten: it downloads the newest release by a name every release carries. Each
 release has:
 
-| Asset | For |
-|---|---|
-| `Aries-<v>-macos-{aarch64,x86_64}.dmg` | Installing by hand |
-| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | The installer |
-| `Aries-macos-{aarch64,x86_64}.tar.gz` | The same archives, for the Homebrew cask |
-| `Aries-<v>-mac-{arm64,x64}.zip`, `latest-mac.yml` | The Mac app updating itself |
+| Asset                                             | For                                      |
+| ------------------------------------------------- | ---------------------------------------- |
+| `Aries-<v>-macos-{aarch64,x86_64}.dmg`            | Installing by hand                       |
+| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz`         | The installer                            |
+| `Aries-macos-{aarch64,x86_64}.tar.gz`             | The same archives, for the Homebrew cask |
+| `Aries-<v>-mac-{arm64,x64}.zip`, `latest-mac.yml` | The Mac app updating itself              |
 
 With App Store signing secrets set (`IOS_CERT_P12`, `IOS_CERT_PASSWORD`, `IOS_PROFILE`, `ASC_APP_ID`,
 `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_KEY_P8`), it also builds the phone app's signed `.ipa`

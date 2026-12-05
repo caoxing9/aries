@@ -22,9 +22,10 @@ Peer to peer is `modules/aries-p2p`: `crates/aries-p2p` built in Rust as
 the app is (`build-rust.sh`, from the pod's build phase and the module's
 Gradle task), so a native build needs [Rust](https://rustup.rs); missing
 targets are added with rustup, and Android builds with the NDK's clang.
-Away from the LAN the app tries the computer peer to peer for up to 8 s
-before the relay (and not again for 10 minutes after it failed, until the
-network changes or the app comes back); the bridge tells a device how it
+Away from the LAN the app takes the relay first when the pairing has one,
+and tries the computer peer to peer (up to 8 s) only when the relay did not
+answer, or when there is no relay (and not again for 10 minutes after it
+failed, until the network changes or the app comes back); the bridge tells a device how it
 is reached peer to peer, kept with the host (`Host.p2p`).
 
 A computer to try it against, on a throwaway home: `node desktop/e2e/phone-host.mjs`
