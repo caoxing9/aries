@@ -11,7 +11,7 @@ import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { memo, useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { applyPick, filterCommands, type Queued, relativeTo, sentSegments, triggerAt } from '@aries/core/conversation'
 import { filterMentionableProviders, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Agent, isRunning, type Model, type Provider, providerFamily } from '@aries/core/model'
@@ -44,6 +44,8 @@ import {
   useChat,
 } from './store'
 import { planPicked } from './picked'
+import { cancelDictation, useDictation } from './dictation'
+import { DictationBar, DictationWords, MicButton, useDictating } from './DictationBar'
 import { SentChip } from './Rows'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 import { newConversationPlace } from '@/features/projects/newPlace'
@@ -363,31 +365,56 @@ export const FIELD = 52
 /**
  * A composer's row: one glass pill, the + at its start, the field, then what
  * goes at its end (the model, the microphone, send / stop), the ends kept at
- * the last line as the field grows. 16 from each side of the screen.
+ * the last line as the field grows. 16 from each side of the screen. While
+ * composer `chatKey` is dictated into, the pill is the recording instead
+ * (`DictationBar.tsx`), what was said so far over it; the field stays under it
+ * (and keeps the keyboard), unseen.
  */
 export function ComposerBar({
+  chatKey,
   attach,
   field,
   trailing,
 }: {
+  chatKey?: string
   attach: React.ReactNode
   field: React.ReactNode
   trailing: React.ReactNode
 }) {
+  const dictating = useDictating(chatKey)
+  // Gone (another screen, another conversation) while dictated into: the dictation with it.
+  useEffect(
+    () => () => {
+      if (chatKey && useDictation.getState().key === chatKey) cancelDictation()
+    },
+    [chatKey],
+  )
   return (
-    <View className="mx-4">
-      <Glass interactive style={{ minHeight: FIELD, borderRadius: FIELD / 2 }}>
-        <View className="flex-row items-end">
-          <View className="items-center justify-center pl-1.5" style={{ height: FIELD }}>
-            {attach}
+    <>
+      {dictating && <DictationWords />}
+      <View className="mx-4">
+        <Glass interactive style={{ minHeight: FIELD, borderRadius: FIELD / 2 }}>
+          <View
+            className="flex-row items-end"
+            style={dictating ? { opacity: 0 } : undefined}
+            pointerEvents={dictating ? 'none' : 'auto'}
+          >
+            <View className="items-center justify-center pl-1.5" style={{ height: FIELD }}>
+              {attach}
+            </View>
+            <View className="flex-1">{field}</View>
+            <View className="flex-row items-center gap-0.5 pr-2" style={{ height: FIELD }}>
+              {trailing}
+            </View>
           </View>
-          <View className="flex-1">{field}</View>
-          <View className="flex-row items-center gap-0.5 pr-2" style={{ height: FIELD }}>
-            {trailing}
-          </View>
-        </View>
-      </Glass>
-    </View>
+          {dictating && (
+            <View style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end' }]}>
+              <DictationBar height={FIELD} />
+            </View>
+          )}
+        </Glass>
+      </View>
+    </>
   )
 }
 
@@ -620,6 +647,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
       )}
       <RecentPhoto chatKey={key}>
         <ComposerBar
+          chatKey={key}
           attach={<AttachButton chatKey={key} />}
           field={
             <ChipInput
@@ -642,6 +670,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
                 label={chip}
                 onPress={() => router.push({ pathname: '/agent-options', params: { agentId: agent.id } })}
               />
+              <MicButton chatKey={key} />
               {running && !canSend ? (
                 <Pressable
                   onPress={() => session()?.stopAgent(agent.id)}

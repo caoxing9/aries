@@ -37,6 +37,7 @@ import {
   SendButton,
   useCanSend,
 } from '@/features/chat/Composer'
+import { MicButton } from '@/features/chat/DictationBar'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
 import { RecentPhoto } from '@/features/chat/RecentPhoto'
 import { session, useApp } from '@/lib/app'
@@ -240,6 +241,7 @@ export function Draft({
           </View>
           <RecentPhoto chatKey={NEW_DRAFT}>
             <ComposerBar
+              chatKey={NEW_DRAFT}
               attach={<AttachButton chatKey={NEW_DRAFT} />}
               field={
                 <ChipInput
@@ -265,6 +267,7 @@ export function Draft({
                       router.push('/new-options')
                     }}
                   />
+                  <MicButton chatKey={NEW_DRAFT} />
                   <SendButton onPress={send} enabled={canSend} busy={busy} />
                 </>
               }

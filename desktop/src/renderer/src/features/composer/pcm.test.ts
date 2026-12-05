@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { base64, loudness, pcm16, RATE, resample, spaced } from './pcm'
+import { base64, loudness, pcm16, RATE, resample } from './pcm'
 
 describe('a recording for the service', () => {
   it('is left as it is at 16 kHz, and made 16 kHz from 48', () => {
@@ -16,17 +16,6 @@ describe('a recording for the service', () => {
     const view = new DataView(bytes.buffer)
     expect([view.getInt16(0, true), view.getInt16(2, true), view.getInt16(4, true)]).toEqual([16383, -32768, 32767])
     expect(base64(new Uint8Array([0, 64]))).toBe('AEA=')
-  })
-})
-
-describe('the words put in', () => {
-  it('are spaced from an English word before them, not from Chinese', () => {
-    expect(spaced('run', 'the tests')).toBe(' the tests')
-    expect(spaced('done.', 'Next')).toBe(' Next')
-    expect(spaced('run ', 'tests')).toBe('tests')
-    expect(spaced('改一下', 'composer')).toBe('composer')
-    expect(spaced('run', '然后')).toBe('然后')
-    expect(spaced('', 'Hello')).toBe('Hello')
   })
 
   it('is as loud as it is to show: a hum near nothing, a word well over it, a shout all of it', () => {

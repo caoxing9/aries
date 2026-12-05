@@ -6,6 +6,7 @@
 import * as SecureStore from 'expo-secure-store'
 import { Uniwind } from 'uniwind'
 import { create } from 'zustand'
+import type { SpeechEngine } from '@aries/core/dictation'
 import { setDefaultBehavior } from '@/features/chat/store'
 import { type Lang, setLang } from '@/lib/i18n'
 import { movedEarlier } from '@/lib/earlier'
@@ -45,6 +46,8 @@ export interface Settings {
   textSize: number
   toolDisplay: ToolDisplay
   sendBehavior: SendBehavior
+  /** What writes what is dictated: a model on the computer, or the cloud service set up there. */
+  dictationEngine: SpeechEngine
   push: PushPrefs
   /** Moved to quiet as it reads now (once). */
   quietAsClaude: boolean
@@ -60,6 +63,7 @@ const DEFAULTS: Settings = {
   textSize: DEFAULT_TEXT_SIZE,
   toolDisplay: 'quiet',
   sendBehavior: 'queue',
+  dictationEngine: 'sense-voice',
   quietAsClaude: true,
   push: {
     on: true,
@@ -100,6 +104,7 @@ function parse(v: unknown): Settings {
     toolDisplay: o.quietAsClaude === true ? oneOf(o.toolDisplay, ['quiet', 'stream'] as const, d.toolDisplay) : 'quiet',
     quietAsClaude: true,
     sendBehavior: oneOf(o.sendBehavior, ['steer', 'interrupt', 'queue'] as const, d.sendBehavior),
+    dictationEngine: oneOf(o.dictationEngine, ['sense-voice', 'qwen3-asr', 'cloud'] as const, d.dictationEngine),
     push: {
       on: bool(push.on, d.push.on),
       hide: bool(push.hide, d.push.hide),
@@ -160,6 +165,7 @@ export const setAppearance = (appearance: Appearance): void => updateSettings({ 
 export const setTextSize = (points: number): void => updateSettings({ textSize: clampSize(points) })
 export const setToolDisplay = (toolDisplay: ToolDisplay): void => updateSettings({ toolDisplay })
 export const setSendBehavior = (sendBehavior: SendBehavior): void => updateSettings({ sendBehavior })
+export const setDictationEngine = (dictationEngine: SpeechEngine): void => updateSettings({ dictationEngine })
 
 export function setPush(patch: Partial<Omit<PushPrefs, 'events'>>): void {
   updateSettings({ push: { ...settings().push, ...patch } })

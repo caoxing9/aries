@@ -13,6 +13,7 @@ import { fileSize } from '@aries/core/text'
 import { Latency, LinkDot } from '@/components/LinkDot'
 import { withHostChip } from '@/components/TabStack'
 import { AgentsCard } from '@/features/settings/agents'
+import { DictationSection } from '@/features/settings/dictation'
 import { type Kept, cacheUsage, clearCache, clearSentPictures, sentPicturesUsage } from '@/features/settings/storage'
 import {
   DEFAULT_TEXT_SIZE,
@@ -52,6 +53,7 @@ export default function Settings() {
           <AppearanceSection />
           <TextSection />
           <SendingSection />
+          <DictationSection />
           <NotificationsSection />
           <StorageSection />
           <ComputerSection />

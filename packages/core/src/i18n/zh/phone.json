@@ -24,5 +24,9 @@
   "Select a conversation": "选择一个对话",
   "Show the conversations to open one, or start a new one.": "打开对话列表选一个，或开始新对话。",
   "Pick one in the list, or start a new one.": "从左侧列表中选一个，或开始新对话。",
-  "Resize sidebar": "调整侧栏宽度"
+  "Resize sidebar": "调整侧栏宽度",
+  "The cloud speech service has no API key yet: set it in Aries on the computer": "云端语音服务还没有填 API 密钥：请在电脑上的 Aries 里设置",
+  "{} is not downloaded yet: download it in Settings": "{} 还没有下载：请在设置里下载",
+  "This computer's Aries cannot dictate yet: {}": "这台电脑上的 Aries 还不支持听写：{}",
+  "The microphone is not allowed: turn it on for Aries in Settings": "没有麦克风权限：请在系统设置里为 Aries 打开"
 }

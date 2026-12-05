@@ -1,5 +1,5 @@
 // A recording made ready for the service (`speech.ts`): at 16 kHz, as
-// 16-bit samples in base64; and its text put in beside what is there.
+// 16-bit samples in base64, and how loud it is.
 
 /** The rate the service's models hear at. */
 export const RATE = 16_000
@@ -42,12 +42,4 @@ export function base64(bytes: Uint8Array): string {
   let binary = ''
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(binary)
-}
-
-/**
- * `text` put in at the caret, with a space before it where it would run
- * into a word (English after English); Chinese after Chinese runs on.
- */
-export function spaced(before: string, text: string): string {
-  return /[A-Za-z0-9.,!?;:)]$/.test(before) && /^[A-Za-z0-9(]/.test(text) ? ` ${text}` : text
 }

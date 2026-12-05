@@ -15,41 +15,24 @@
 // never told back.
 
 import { create } from 'zustand'
+import {
+  lacking,
+  spaced,
+  type SpeechCloud,
+  type SpeechEngine,
+  type SpeechModel,
+  type SpeechModelId,
+  type SpeechStatus,
+} from '@aries/core/dictation'
 import { t, tf } from '@/i18n'
 import { playTune, type Tune } from '@/lib/chiptune'
 import { client, notify, onConnected, showPage } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { useComposerUi } from './attach'
 import { setUnsettled, viewOf } from './editor'
-import { base64, loudness, pcm16, RATE, resample, spaced } from './pcm'
+import { base64, loudness, pcm16, RATE, resample } from './pcm'
 
-export type SpeechModelId = 'sense-voice' | 'qwen3-asr'
-/** What makes the text, other than macOS: a model of the service's, or the cloud service. */
-export type SpeechEngine = SpeechModelId | 'cloud'
-
-export interface SpeechModel {
-  id: SpeechModelId
-  name: string
-  /** The download's size. */
-  bytes: number
-  state: 'absent' | 'downloading' | 'unpacking' | 'ready' | 'failed'
-  /** Downloaded so far, while it downloads. */
-  received?: number
-  error?: string
-}
-
-/** The cloud service as the service has it (OpenAI's unless set otherwise). */
-export interface SpeechCloud {
-  baseUrl: string
-  model: string
-  hasKey: boolean
-}
-
-interface Status {
-  models?: SpeechModel[]
-  cloud?: SpeechCloud
-  terms?: string
-}
+export type { SpeechCloud, SpeechEngine, SpeechModel, SpeechModelId } from '@aries/core/dictation'
 
 export const useSpeech = create<{
   models: SpeechModel[] | null
@@ -77,7 +60,7 @@ const LONGEST_MS = 10 * 60_000
 
 let polling: ReturnType<typeof setTimeout> | null = null
 
-function take(payload: Status): void {
+function take(payload: SpeechStatus): void {
   const models = payload.models ?? []
   useSpeech.setState({ models, cloud: payload.cloud ?? null, terms: payload.terms ?? '', error: null })
   if (polling) clearTimeout(polling)
@@ -223,10 +206,10 @@ function drop(): void {
 function missing(engine: SpeechEngine): string | null {
   const { models, cloud, error } = useSpeech.getState()
   if (!models) return tf('Dictation stopped: {}', error ?? t('Unknown'))
-  if (engine === 'cloud') return cloud?.hasKey ? null : t('The cloud speech service has no API key yet')
-  const model = models.find((m) => m.id === engine)
-  if (!model) return tf('Dictation stopped: {}', t('Unknown'))
-  return model.state === 'ready' ? null : tf('{} is not downloaded yet', model.name)
+  const lacks = lacking({ models, cloud: cloud ?? undefined }, engine)
+  if (!lacks) return null
+  if (lacks.what === 'key') return t('The cloud speech service has no API key yet')
+  return lacks.what === 'model' ? tf('{} is not downloaded yet', lacks.name) : tf('Dictation stopped: {}', t('Unknown'))
 }
 
 /** Starts dictating into composer `key`, or stops and waits for the last words. */
