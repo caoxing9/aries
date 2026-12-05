@@ -92,14 +92,12 @@ export const ChipInput = forwardRef<
     autoFocus?: boolean
     /** Where the caret is, as it moves. */
     onCaret?: (at: number) => void
-    /** The box held while the keyboard is down. */
-    onHold?: () => void
     /** The workspace an `@` chip's path is in, and its folder: tapped, the chip opens there. */
     workspaceId?: string
     cwd?: string
   }
 >(function ChipInput(
-  { chatKey, placeholder, minHeight, maxHeight, insetX = 6, insetY = 6, autoFocus, onCaret, onHold, workspaceId, cwd },
+  { chatKey, placeholder, minHeight, maxHeight, insetX = 6, insetY = 6, autoFocus, onCaret, workspaceId, cwd },
   ref,
 ) {
   const text = useChat((s) => s.drafts[chatKey] ?? '')
@@ -177,7 +175,6 @@ export const ChipInput = forwardRef<
           })
         }
         onPressChip={(e) => open(e.nativeEvent.key)}
-        onHold={onHold}
       />
       <PictureViewer uri={picture} onClose={() => setPicture(null)} />
     </>

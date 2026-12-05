@@ -100,7 +100,6 @@ final class AriesComposerView: ExpoView, UITextViewDelegate, UIGestureRecognizer
   let onHeight = EventDispatcher()
   let onPasteImage = EventDispatcher()
   let onPressChip = EventDispatcher()
-  let onHold = EventDispatcher()
 
   var fontSize: CGFloat = 16
   var lineHeight: CGFloat = 22
@@ -119,9 +118,6 @@ final class AriesComposerView: ExpoView, UITextViewDelegate, UIGestureRecognizer
   private var applying = false
   /// A tap on a chip, to open what it stands for; a tap anywhere else is the text view's.
   private lazy var chipTap = UITapGestureRecognizer(target: self, action: #selector(tappedChip(_:)))
-  /// The box held while nothing is being typed in it (the keyboard down): dictation, `onHold`. While it is
-  /// typed in, a hold is the text view's own (the loupe, Paste, a word selected).
-  private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
 
   private static let thumbs = NSCache<NSString, UIImage>()
 
@@ -136,9 +132,6 @@ final class AriesComposerView: ExpoView, UITextViewDelegate, UIGestureRecognizer
     textView.plainText = { [weak self] range in self?.plain(range) ?? "" }
     chipTap.delegate = self
     textView.addGestureRecognizer(chipTap)
-    hold.minimumPressDuration = 0.4
-    hold.delegate = self
-    textView.addGestureRecognizer(hold)
     addSubview(textView)
     // One line, cut at its end: the field is a line tall while empty, and what stands at the pill's end
     // (the model, the microphone, send) leaves it little room.
@@ -424,23 +417,15 @@ final class AriesComposerView: ExpoView, UITextViewDelegate, UIGestureRecognizer
     onPressChip(["key": spec.key])
   }
 
-  @objc private func held(_ press: UILongPressGestureRecognizer) {
-    if press.state == .began { onHold([:]) }
-  }
-
-  // Only a touch that starts on a chip is the chip tap's, and only one on a box not being typed in is the
-  // hold's: everything else goes to the text view as before.
+  // Only a touch that starts on a chip is the chip tap's: everything else goes to the text view as before.
   func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    if gesture === hold { return !textView.isFirstResponder }
-    return gesture !== chipTap || chip(at: touch.location(in: textView)) != nil
+    gesture !== chipTap || chip(at: touch.location(in: textView)) != nil
   }
 
   // On a chip, the text view's own taps and presses wait for the chip's to fail (so a tap opens the chip rather
-  // than putting the caret there), and in a box not typed in, for the hold's (so holding it does not also put
-  // the caret there and bring the keyboard up); its scrolling does not.
+  // than putting the caret there); its scrolling does not.
   func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-    (gesture === chipTap || gesture === hold) && other !== chipTap && other !== hold && other.view === textView
-      && !(other is UIPanGestureRecognizer)
+    gesture === chipTap && other.view === textView && !(other is UIPanGestureRecognizer)
   }
 
   private func attachment(_ spec: ChipSpec) -> ChipAttachment {

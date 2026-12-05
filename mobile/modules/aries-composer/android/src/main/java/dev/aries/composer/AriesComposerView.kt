@@ -25,7 +25,6 @@ import android.util.Base64
 import android.util.LruCache
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -247,36 +246,8 @@ class ComposerEditText(context: Context, private val owner: AriesComposerView) :
   private var downY = 0f
   private var downAt = 0L
 
-  /** The box held while nothing is being typed in it: the rest of that touch is no longer the editor's. */
-  private var held = false
-  /** A touch down on a box not typed in becomes a hold when it stays: dictation, not the caret and the keyboard. */
-  private val hold = Runnable {
-    held = true
-    // the editor lets go of the touch (no caret put there, no keyboard, no selection)
-    val now = android.os.SystemClock.uptimeMillis()
-    val cancel = MotionEvent.obtain(downAt, now, MotionEvent.ACTION_CANCEL, downX, downY, 0)
-    super.onTouchEvent(cancel)
-    cancel.recycle()
-    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-    owner.hold()
-  }
-
   @SuppressLint("ClickableViewAccessibility")
   override fun onTouchEvent(e: MotionEvent): Boolean {
-    when (e.actionMasked) {
-      MotionEvent.ACTION_DOWN -> {
-        held = false
-        removeCallbacks(hold)
-        if (!isFocused) postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
-      }
-      MotionEvent.ACTION_MOVE ->
-        if (hypot(e.x - downX, e.y - downY) > ViewConfiguration.get(context).scaledTouchSlop) removeCallbacks(hold)
-      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(hold)
-    }
-    if (held) {
-      if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) held = false
-      return true
-    }
     when (e.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         downChip = owner.chipAt(e.x, e.y)
@@ -341,7 +312,6 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
   private val onHeight by EventDispatcher()
   private val onPasteImage by EventDispatcher()
   private val onPressChip by EventDispatcher()
-  private val onHold by EventDispatcher()
 
   var fontSize = 16f
   var lineHeight = 22f
@@ -389,10 +359,6 @@ class AriesComposerView(context: Context, appContext: AppContext) : ExpoView(con
 
   fun pressChip(spec: ChipSpec) {
     onPressChip(mapOf("key" to spec.key))
-  }
-
-  fun hold() {
-    onHold(mapOf<String, Any>())
   }
 
   init {

@@ -45,7 +45,7 @@ import {
 } from './store'
 import { planPicked } from './picked'
 import { cancelDictation, useDictation } from './dictation'
-import { DictationBar, DictationWords, hold, MicButton, useDictating } from './DictationBar'
+import { DictationBar, DictationWords, MicButton, useDictating } from './DictationBar'
 import { SentChip } from './Rows'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 import { newConversationPlace } from '@/features/projects/newPlace'
@@ -656,7 +656,6 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
               insetX={8}
               insetY={(FIELD - 22) / 2}
               onCaret={setCaret}
-              onHold={hold(key)}
               workspaceId={agent.workspaceId}
               cwd={cwd}
             />

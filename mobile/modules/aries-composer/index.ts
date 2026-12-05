@@ -48,8 +48,6 @@ export interface NativeComposerProps extends ViewProps {
   onPasteImage?: (e: PasteImageEvent) => void
   /** A chip tapped: what it stands for, to open. */
   onPressChip?: (e: PressChipEvent) => void
-  /** The box held while nothing is being typed in it (the keyboard down): to dictate. */
-  onHold?: () => void
 }
 
 export interface NativeComposerRef {

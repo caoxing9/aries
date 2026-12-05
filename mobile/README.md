@@ -32,9 +32,7 @@ Dictation is `modules/aries-mic` (the microphone as 16 kHz samples, as it
 is recorded) and `src/features/chat/dictation.ts`: the samples go to the
 computer (`speech/…`, `docs/native-service.md`), which writes what is said
 with the model chosen in Settings or its cloud service, piece by piece as
-one speaks. Nothing is recognized on the phone. It starts from the pill's
-microphone, or by holding the message box while the keyboard is down (held
-while one types, the box does what a text field does: the loupe, Paste).
+one speaks. Nothing is recognized on the phone.
 
 A computer to try it against, on a throwaway home: `node desktop/e2e/phone-host.mjs`
 (after `npm run build` in `desktop/`) writes its pairing link to
