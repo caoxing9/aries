@@ -998,9 +998,10 @@ export interface SwayPose {
 /**
  * The figure with its sway at `s` (-1..1), the hair's at `behind`, the ball `up` (0 on the floor, 1 at
  * its top) and turned `turn` degrees, its strap as thick as line weight `m` asks; a foot `step` off the
- * floor (0..1 of a step; below zero the left, above it the right).
+ * floor (0..1 of a step; below zero the left, above it the right). When `fine` is false, fine-only detail
+ * paths (`patch`, `folds`, `band`, `seams`, `soles`, `cuffs`) are skipped and returned as empty strings.
  */
-export function swayFrame(s: number, behind: number, up: number, m: number, turn = 0, step = 0): SwayPose {
+export function swayFrame(s: number, behind: number, up: number, m: number, turn = 0, step = 0, fine = true): SwayPose {
   'worklet'
   const dip = SWAY.dip * s * s
   const chest = SWAY.chest * s
@@ -1044,20 +1045,24 @@ export function swayFrame(s: number, behind: number, up: number, m: number, turn
     swayCross(stemL, waist),
     swayCross(lOut, stemL),
   ])
-  // The leather: a shield over the join, its point down the stem.
-  const k = w * 1.05
-  const len = Math.sqrt((end[0] - join[0]) ** 2 + (end[1] - join[1]) ** 2)
-  const ux = (end[0] - join[0]) / len
-  const uy = (end[1] - join[1]) / len
-  const patch = swayShape([
-    [join[0] + uy * k - ux * k * 0.8, join[1] - ux * k - uy * k * 0.8],
-    [join[0] - uy * k - ux * k * 0.8, join[1] + ux * k - uy * k * 0.8],
-    [join[0] + ux * k * 1.5, join[1] + uy * k * 1.5],
-  ])
-  // Tucked in: a crease each side, running into the waist.
-  const folds =
-    `M${swayPt([bl[0] + 2.5, bl[1] - 13])} Q${swayPt([bl[0] + 4, bl[1] - 7])} ${swayPt([bl[0] + 7.5, bl[1] - 2.5])} ` +
-    `M${swayPt([br[0] - 2.5, br[1] - 13])} Q${swayPt([br[0] - 4, br[1] - 7])} ${swayPt([br[0] - 7.5, br[1] - 2.5])}`
+  let patch = ''
+  let folds = ''
+  if (fine) {
+    // The leather: a shield over the join, its point down the stem.
+    const k = w * 1.05
+    const len = Math.sqrt((end[0] - join[0]) ** 2 + (end[1] - join[1]) ** 2)
+    const ux = (end[0] - join[0]) / len
+    const uy = (end[1] - join[1]) / len
+    patch = swayShape([
+      [join[0] + uy * k - ux * k * 0.8, join[1] - ux * k - uy * k * 0.8],
+      [join[0] - uy * k - ux * k * 0.8, join[1] + ux * k - uy * k * 0.8],
+      [join[0] + ux * k * 1.5, join[1] + uy * k * 1.5],
+    ])
+    // Tucked in: a crease each side, running into the waist.
+    folds =
+      `M${swayPt([bl[0] + 2.5, bl[1] - 13])} Q${swayPt([bl[0] + 4, bl[1] - 7])} ${swayPt([bl[0] + 7.5, bl[1] - 2.5])} ` +
+      `M${swayPt([br[0] - 2.5, br[1] - 13])} Q${swayPt([br[0] - 4, br[1] - 7])} ${swayPt([br[0] - 7.5, br[1] - 2.5])}`
+  }
   // An arm from the shoulder to the wrist, the hand a little past it.
   const fromL: SwayPoint = [tl[0] - 0.5, tl[1] + 5]
   const fromR: SwayPoint = [tr[0] + 0.5, tr[1] + 5]
@@ -1085,15 +1090,19 @@ export function swayFrame(s: number, behind: number, up: number, m: number, turn
     `Q${swayPt([(fork[0] + inL[0]) / 2 - kneeL, (fork[1] + inL[1]) / 2])} ${swayPt(inL)} ` +
     `L${swayPt(swayShin(-1, stepL, 0, 12.5))} ` +
     `Q${swayPt([28.5 + hips * 0.4 - kneeL, 97 + dip * 0.5 - kneeL])} ${swayPt(wl)} Z`
-  const band = swayShape([wl, wr, [wr[0] + 1.3, wr[1] + 3.2], [wl[0] - 1.3, wl[1] + 3.2]])
-  const creaseL: SwayPoint = [46.5 + hips * 0.8, 92 + dip]
-  const creaseR: SwayPoint = [73.5 + hips * 0.8, 92 + dip]
-  const hemL = swayShin(-1, stepL, -3.5, -0.5)
-  const hemR = swayShin(1, stepR, -3.5, -0.5)
-  const seams =
-    `M${swayPt([60 + hips, 88.2 + dip])} L${swayPt(fork)} ` +
-    `M${swayPt(creaseL)} Q${swayPt([(creaseL[0] + hemL[0]) / 2 - kneeL * 0.3, (creaseL[1] + hemL[1]) / 2])} ${swayPt(hemL)} ` +
-    `M${swayPt(creaseR)} Q${swayPt([(creaseR[0] + hemR[0]) / 2 + kneeR * 0.3, (creaseR[1] + hemR[1]) / 2])} ${swayPt(hemR)}`
+  let band = ''
+  let seams = ''
+  if (fine) {
+    band = swayShape([wl, wr, [wr[0] + 1.3, wr[1] + 3.2], [wl[0] - 1.3, wl[1] + 3.2]])
+    const creaseL: SwayPoint = [46.5 + hips * 0.8, 92 + dip]
+    const creaseR: SwayPoint = [73.5 + hips * 0.8, 92 + dip]
+    const hemL = swayShin(-1, stepL, -3.5, -0.5)
+    const hemR = swayShin(1, stepR, -3.5, -0.5)
+    seams =
+      `M${swayPt([60 + hips, 88.2 + dip])} L${swayPt(fork)} ` +
+      `M${swayPt(creaseL)} Q${swayPt([(creaseL[0] + hemL[0]) / 2 - kneeL * 0.3, (creaseL[1] + hemL[1]) / 2])} ${swayPt(hemL)} ` +
+      `M${swayPt(creaseR)} Q${swayPt([(creaseR[0] + hemR[0]) / 2 + kneeR * 0.3, (creaseR[1] + hemR[1]) / 2])} ${swayPt(hemR)}`
+  }
   // Each leg's own line across it: `along` its shin from the hem, from `inner` to `outer` across.
   const across = (along: number, inner: number, outer: number) =>
     `${swayLine(swayShin(-1, stepL, along, inner), swayShin(-1, stepL, along, outer))} ` +
@@ -1119,8 +1128,8 @@ export function swayFrame(s: number, behind: number, up: number, m: number, turn
     handR: { cx: SWAY_OX + handR[0] * SWAY_UNIT, cy: SWAY_OY + handR[1] * SWAY_UNIT },
     pants,
     shoes: across(1.5, -8.5, 7.5),
-    soles: across(3.3, -9, 8),
-    cuffs: across(-1.2, -13.2, 11.7),
+    soles: fine ? across(3.3, -9, 8) : '',
+    cuffs: fine ? across(-1.2, -13.2, 11.7) : '',
     band,
     seams,
     hair: {
@@ -1137,13 +1146,13 @@ export function swayFrame(s: number, behind: number, up: number, m: number, turn
  * The figure at `p` (0..1) of its sway: the hair `SWAY.lag` behind, the ball on the floor at each side,
  * turning once round, a foot coming down with it.
  */
-export function swayPose(p: number, m: number): SwayPose {
+export function swayPose(p: number, m: number, fine = true): SwayPose {
   'worklet'
-  return swayFrame(swayAt(p), swayAt((p - SWAY.lag + 1) % 1), bounceAt((2 * p + 0.5) % 1), m, 360 * p, stepAt(p))
+  return swayFrame(swayAt(p), swayAt((p - SWAY.lag + 1) % 1), bounceAt((2 * p + 0.5) % 1), m, 360 * p, stepAt(p), fine)
 }
 
 /** Standing still: upright, the ball on the floor. */
-export const swayRest = (m: number): SwayPose => swayFrame(0, 0, 0, m)
+export const swayRest = (m: number, fine = true): SwayPose => swayFrame(0, 0, 0, m, 0, 0, fine)
 
 /** The sway as `SWAY_STEPS` + 1 poses: the last the first again, but for the ball, turned once round. */
 export const swayFilm = (m: number): SwayPose[] =>

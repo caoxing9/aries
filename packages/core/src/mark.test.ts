@@ -340,4 +340,31 @@ describe("each icon's mark", () => {
     expect(SWAY_INK.dark.strap).not.toBe(SWAY_INK.light.strap)
     expect(SWAY_INK.dark.ball).toEqual(SWAY_INK.light.ball)
   })
+
+  it('skips only fine-detail paths when fine=false while preserving core geometry and defaults', () => {
+    for (const m of [1, 2.4]) {
+      expect(swayRest(m)).toEqual(swayRest(m, true))
+      expect(swayRest(m, false)).toEqual(swayFrame(0, 0, 0, m, 0, 0, false))
+      for (const p of [0, 0.125, 0.25, 0.5, 0.75]) {
+        const full = swayPose(p, m)
+        expect(full).toEqual(swayPose(p, m, true))
+        const coarse = swayPose(p, m, false)
+        // Fine-only paths are non-empty by default and skipped when fine=false.
+        for (const k of ['patch', 'folds', 'soles', 'cuffs', 'band', 'seams'] as const) {
+          expect(full[k].length).toBeGreaterThan(0)
+          expect(coarse[k]).toBe('')
+        }
+        // Core geometry, transforms and button coordinates stay identical.
+        expect({
+          ...coarse,
+          patch: full.patch,
+          folds: full.folds,
+          soles: full.soles,
+          cuffs: full.cuffs,
+          band: full.band,
+          seams: full.seams,
+        }).toEqual(full)
+      }
+    }
+  })
 })
