@@ -75,8 +75,6 @@ export function ChatList({
   const sections = useChatSections(query)
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
-  const link = useLink()
-  const loaded = useApp((s) => s.loaded)
   const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
 
   const renderSectionHeader = useCallback(
@@ -154,29 +152,39 @@ export function ChatList({
       initialNumToRender={16}
       renderSectionHeader={renderSectionHeader}
       renderItem={renderItem}
-      ListEmptyComponent={
-        <View className="items-center gap-3 px-8 pt-20">
-          {link.conn.status !== 'open' || !loaded ? (
-            <>
-              {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
-              <Text className="text-center text-sm text-muted-foreground">
-                {link.phase === 'open' ? t('Connecting…') : link.label}
-              </Text>
-              {!!link.detail && (
-                <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
-                  {link.detail}
-                </Text>
-              )}
-            </>
-          ) : (
-            <Text className="text-center text-sm text-muted-foreground">
-              {query.trim() ? t('No results') : t('No conversations yet')}
-            </Text>
-          )}
-        </View>
-      }
+      ListEmptyComponent={<ChatListEmpty searching={!!query.trim()} />}
       {...props}
     />
+  )
+}
+
+/**
+ * The empty list's words: connecting, or nothing there. The only part that reads the link (its state,
+ * its round trip), so the link's updates never re-render a list that has conversations in it.
+ */
+function ChatListEmpty({ searching }: { searching: boolean }) {
+  const link = useLink()
+  const loaded = useApp((s) => s.loaded)
+  return (
+    <View className="items-center gap-3 px-8 pt-20">
+      {link.conn.status !== 'open' || !loaded ? (
+        <>
+          {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
+          <Text className="text-center text-sm text-muted-foreground">
+            {link.phase === 'open' ? t('Connecting…') : link.label}
+          </Text>
+          {!!link.detail && (
+            <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
+              {link.detail}
+            </Text>
+          )}
+        </>
+      ) : (
+        <Text className="text-center text-sm text-muted-foreground">
+          {searching ? t('No results') : t('No conversations yet')}
+        </Text>
+      )}
+    </View>
   )
 }
 

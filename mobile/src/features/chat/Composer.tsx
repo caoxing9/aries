@@ -10,7 +10,7 @@ import * as Haptics from 'expo-haptics'
 import { Image } from 'expo-image'
 import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
 import { applyPick, filterCommands, type Queued, relativeTo, sentSegments, triggerAt } from '@aries/core/conversation'
 import { filterMentionableProviders, parseLeadingModelMentions } from '@aries/core/mentions'
@@ -23,7 +23,7 @@ import { Glass } from '@/components/Glass'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
 import { session, useApp } from '@/lib/app'
-import { t, tf } from '@/lib/i18n'
+import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import {
   addFile,
@@ -424,7 +424,12 @@ export function SendButton({
  */
 export const restingBottom = (inset: number): number => Math.max(inset - 6, 8)
 
-export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
+/**
+ * Memoized on its agent and inset: the conversation's stream (the timeline) never reaches it.
+ * It follows the app's language itself, the parent no longer re-rendering it for that.
+ */
+export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
+  useZh()
   const key = agent.id
   const text = useChat((s) => s.drafts[key] ?? '')
   const commands = useChat((s) => s.commands[key])
@@ -655,4 +660,4 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
       </RecentPhoto>
     </View>
   )
-}
+})

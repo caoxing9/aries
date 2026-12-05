@@ -125,6 +125,57 @@ describe('fold', () => {
     expect(keys(items, true).some((k) => k.startsWith('m:'))).toBe(false)
   })
 
+  it('keeps historical cards aligned as the tail streams, display options change and older turns load', () => {
+    const history: Item[] = [
+      asked('write'),
+      wrote('', 'chart.pdf'),
+      { kind: 'todo', live: true, lines: [{ done: false, text: 'review' }] },
+      said('chart.pdf'),
+      asked('continue'),
+      tool('live', 'shell', 'running', 'pwd'),
+    ]
+    const initial = foldAs(history, true, {}, 'stream')
+    expect(initial.map(rowKey)).toEqual(['0', 'w:#1', '2', '3', 'm:w:#1', '4', '5'])
+    const card = initial.find((row) => row.kind === 'made')!
+    card.start = 100
+    initial.reverse()
+    const streamed = [...history, said('working')]
+    expect(keys(streamed, true, { 'w:#1': true })).toEqual(['0', 'w:#1', '1', '2', '3', 'm:w:#1', '4', '5', '6'])
+    const older = [asked('hello'), said('hi'), ...streamed, said('done')]
+    const docked = foldAs(older, true, { '#3': true }, 'quiet', { dockedTodos: true })
+    expect(docked.map(rowKey)).toEqual(['0', '1', '2', 'g:#3', '3', '5', 'm:w:#3', '6', 'g:live', '8', '9'])
+    expect(docked.find((row) => row.kind === 'made')).toEqual({ kind: 'made', start: 3, end: 6, id: 'w:#3' })
+    expect(keys(older, false)).toEqual(['0', '1', '2', 'w:#3', '4', '5', 'm:w:#3', '6', 'w:live', '9'])
+  })
+
+  it('reuses serialized tool details and completed card decisions until an item is replaced', () => {
+    let serializations = 0
+    let artifactReads = 0
+    const call = tool('a', 'write', 'completed', 'report.md', {
+      toJSON() {
+        serializations++
+        return { output: 'chart.pdf' }
+      },
+    })
+    if (call.kind !== 'tool') throw new Error('expected tool')
+    Object.defineProperty(call.detail, 'artifact', {
+      get: () => {
+        artifactReads++
+        return { userFacing: true }
+      },
+    })
+    const first = asked('go')
+    const reply = said('chart.pdf')
+    const history = [first, call, reply, asked('next')]
+    expect(keys(history, true)).toContain('m:w:a')
+    expect(made([call, reply])).toEqual(['chart.pdf'])
+    expect(keys([...history, said('streaming')], true)).toContain('a:w:a')
+    expect([serializations, artifactReads]).toEqual([1, 1])
+    const replaced = [first, call, said('finished'), history[3]]
+    expect(keys(replaced, true)).not.toContain('m:w:a')
+    expect([serializations, artifactReads]).toEqual([1, 2])
+  })
+
   it('lists a made file once when the call names it in full and the reply by its name', () => {
     const items = [asked('write the report'), wrote('a', '/w/report.html'), said('Done: `report.html`.')]
     expect(made(items)).toEqual(['/w/report.html', 'report.html'])

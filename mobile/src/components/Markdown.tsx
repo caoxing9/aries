@@ -24,8 +24,14 @@ const COLOR_VARS = COLOR_NAMES.map((n) => `--color-${n}`)
 // A pull request's link, as on the Mac: a chip with its repository and number (`aries#244`), its page here.
 const PULL_REQUEST = '^https?://(www\\.)?github\\.com/[^/]+/[^/]+/pull/\\d+'
 
+/** No pull request named: one shared object, so a streamed reply's `linkPillContent` is not a new prop each chunk. */
+const EMPTY_CHIPS: Record<string, { label: string }> = {}
+
+const GITHUB_HOST_RE = /github\.com\//i
+
 /** Each pull request the text names by its bare URL: the chip's words (a link with words of its own keeps them). */
 function pullRequestChips(text: string): Record<string, { label: string }> {
+  if (!GITHUB_HOST_RE.test(text)) return EMPTY_CHIPS
   const chips: Record<string, { label: string }> = {}
   let before = ''
   for (const part of splitPullRequestLinks(text)) {

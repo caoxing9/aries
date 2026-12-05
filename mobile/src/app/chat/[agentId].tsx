@@ -7,7 +7,7 @@
 
 import type { SFSymbol } from 'expo-symbols'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native'
 import { KeyboardController, KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -271,6 +271,187 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
 
 const IOS = Platform.OS === 'ios'
 
+/**
+ * The bar's title and menu, a component of its own: it reads the conversation, its workspace, the other
+ * conversations there and its sub-agents, never the timeline, so a streamed reply (every 32 ms) does not
+ * rebuild the screen's options nor UIKit's pull-down menu.
+ */
+const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
+  useZh()
+  const agent = useApp((s) => s.agents[agentId])
+  const workspaceId = agent?.workspaceId
+  const workspace = useApp((s) => (workspaceId ? s.workspaces[workspaceId] : undefined))
+  // Its project's pull requests, a git project's alone (one with no GitHub remote says so on their page).
+  const gitRoot = useApp((s) =>
+    workspace && s.projects[workspace.projectId]?.kind === 'git' ? workspace.projectRoot : undefined,
+  )
+  // WeakMap-cached by `s.agents` identity so timeline-only stream commits pay O(1)
+  // while still reflecting fresh workspace titles immediately.
+  const workspaceAgents = useApp((s) => cachedWorkspaceAgents(s.agents, workspaceId))
+  const others = useMemo(() => workspaceAgents.filter((a) => a.id !== agentId), [workspaceAgents, agentId])
+  const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
+  const background = useCSSVariable('--color-background')
+  if (!agent) return null
+  // A new conversation, at the head of the bar's menu: in this one's workspace, or its project's checkout when
+  // that is a worktree (`newConversationPlace`). In this one's place, as switching to another conversation is,
+  // so conversations do not pile up under each other.
+  const newHere = () => {
+    void KeyboardController.dismiss()
+    const workspaces = session()?.store.getState().workspaces
+    const params = workspace && workspaces ? newConversationPlace(workspace, workspaces) : undefined
+    router.replace({ pathname: '/new', params: params ?? { workspaceId: agent.workspaceId! } })
+  }
+  const pulls = () => {
+    if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })
+  }
+  const firsts: Firsts = {
+    newHere: agent.workspaceId ? newHere : undefined,
+    pulls: gitRoot ? pulls : undefined,
+  }
+  return (
+    <Stack.Screen
+      options={{
+        // iOS: see-through, the conversation under the title and the buttons, softened by the edge's blur below
+        // (the inverted list never tells the bar it is scrolled under it, so UIKit's own edge does not come).
+        // Elsewhere a bar of its own colour.
+        headerTransparent: IOS,
+        // UIKit's own edge would take the upside-down list's top for the screen's foot: the blur here instead.
+        scrollEdgeEffects: { top: 'hidden', bottom: 'hidden', left: 'hidden', right: 'hidden' },
+        headerShadowVisible: false,
+        headerStyle: !IOS && typeof background === 'string' ? { backgroundColor: background } : undefined,
+        headerTitle: () => (
+          // On a glass capsule of its own, as Messages' name.
+          <Glass
+            style={
+              GLASS ? { height: 44, borderRadius: 22, justifyContent: 'center', paddingHorizontal: 16 } : undefined
+            }
+          >
+            <View className="max-w-[230px] items-center">
+              <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
+                {conversationTitle(agent)}
+              </Text>
+              {!!workspace && (
+                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+                  {workspace.name || workspace.projectName}
+                </Text>
+              )}
+            </View>
+          </Glass>
+        ),
+        // iOS: the bar's own button and pull-down menu (UIKit's, with icons and sections).
+        unstable_headerRightItems: () => [
+          {
+            type: 'menu' as const,
+            label: t('More'),
+            icon: sf('ellipsis'),
+            menu: { items: nativeMenu(agent, others, subs, firsts) as never },
+          },
+        ],
+        headerRight: () => (
+          <Pressable
+            hitSlop={6}
+            onPress={() => menu(agent, others, subs, firsts)}
+            accessibilityLabel={t('More')}
+            className="size-9 items-center justify-center"
+          >
+            <Icon sf="ellipsis" md="more-horiz" size={18} />
+          </Pressable>
+        ),
+      }}
+    />
+  )
+})
+
+type ScrollEvent = { nativeEvent: { contentOffset: { y: number } } }
+
+/**
+ * The conversation's rows: the one part of the screen that reads the timeline, so a streamed reply
+ * re-renders this list alone (and, through `RowView`'s memo, only the rows that changed), never the
+ * bar, the collaboration pill or the composer.
+ */
+const ChatTimeline = memo(function ChatTimeline({
+  agent,
+  listRef,
+  renderScroll,
+  onScroll,
+  contentContainerStyle,
+}: {
+  agent: Agent
+  listRef: React.RefObject<FlatList | null>
+  renderScroll: (props: React.ComponentProps<typeof KeyboardChatScrollView>) => React.ReactElement
+  onScroll: (e: ScrollEvent) => void
+  contentContainerStyle: { paddingTop: number; paddingBottom: number; paddingHorizontal: number }
+}) {
+  const agentId = agent.id
+  const timeline = useApp((s) => s.timelines[agentId])
+  const items = timeline?.items ?? NO_ITEMS
+  const running = isRunning(agent)
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const display = useToolDisplay()
+
+  const rows = useMemo(() => {
+    const folded = foldAs(items, running, open, display, { dockedTodos: true })
+    if (running) folded.push({ kind: 'live' })
+    return folded.reverse()
+  }, [items, running, open, display])
+
+  const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
+  const attach = useCallback(
+    (text: string) =>
+      setDraft(agentId, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agentId] ?? ''}`),
+    [agentId],
+  )
+  const handleEndReached = useCallback(() => {
+    void session()?.loadOlder(agentId)
+  }, [agentId])
+  // The latest `items` go to every row as they are: `RowView`'s memo keeps the rows that did not change.
+  const renderItem = useCallback(
+    ({ item }: { item: (typeof rows)[number] }) => (
+      <RowView row={item} items={items} agent={agent} onToggle={handleToggle} onAttach={attach} />
+    ),
+    [items, agent, handleToggle, attach],
+  )
+
+  if (timeline?.loading && items.length === 0) {
+    return (
+      <View className="flex-1 items-center justify-center">
+        <WorkingMark size={24} />
+      </View>
+    )
+  }
+  return (
+    <FlatList
+      ref={listRef}
+      inverted
+      renderScrollComponent={renderScroll}
+      onScroll={onScroll}
+      scrollEventThrottle={64}
+      data={rows}
+      keyExtractor={rowKey}
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+      windowSize={9}
+      maxToRenderPerBatch={8}
+      updateCellsBatchingPeriod={40}
+      initialNumToRender={16}
+      // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
+      contentContainerStyle={contentContainerStyle}
+      onEndReached={handleEndReached}
+      onEndReachedThreshold={0.6}
+      ListFooterComponent={
+        timeline?.loadingOlder ? (
+          <View className="items-center py-4">
+            <WorkingMark size={22} />
+          </View>
+        ) : undefined
+      }
+      // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
+      ListHeaderComponent={<BackgroundWorkLine agentId={agentId} />}
+      renderItem={renderItem}
+    />
+  )
+})
+
 export default function Chat() {
   useZh()
   const insets = useSafeAreaInsets()
@@ -280,29 +461,13 @@ export default function Chat() {
     if (draft) setDraft(agentId, draft)
   }, [agentId, draft])
   const agent = useApp((s) => s.agents[agentId])
-  const workspaceId = agent?.workspaceId
-  const workspace = useApp((s) => (workspaceId ? s.workspaces[workspaceId] : undefined))
-  // Its project's pull requests, a git project's alone (one with no GitHub remote says so on their page).
-  const gitRoot = useApp((s) =>
-    workspace && s.projects[workspace.projectId]?.kind === 'git' ? workspace.projectRoot : undefined,
-  )
-  // WeakMap-cached by `s.agents` identity so timeline-only stream commits pay O(1)
-  // while still reflecting fresh permission details and workspace titles immediately.
-  const workspaceAgents = useApp((s) => cachedWorkspaceAgents(s.agents, workspaceId))
-  const others = useMemo(() => workspaceAgents.filter((a) => a.id !== agentId), [workspaceAgents, agentId])
   const activePending = useApp((s) => cachedBubbledPending(s.agents, agentId))
-  const timeline = useApp((s) => s.timelines[agentId])
-  const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
-  const items = timeline?.items ?? NO_ITEMS
   const running = agent ? isRunning(agent) : false
-  const [open, setOpen] = useState<Record<string, boolean>>({})
   const list = useRef<FlatList>(null)
   // Scrolled back into the conversation (the list is upside down: its start is the latest): a way back down.
   const [away, setAway] = useState(false)
   const awayRef = useRef(false)
-  const display = useToolDisplay()
   const tapToDismiss = useTapToDismiss()
-  const background = useCSSVariable('--color-background')
   // iOS: the bar see-through and the conversation under it, as Messages'; the composer floats over its end.
   const headerHeight = useHeaderHeight()
   const [composerHeight, setComposerHeight] = useState(0)
@@ -338,36 +503,16 @@ export default function Chat() {
     }, [agentId]),
   )
 
-  const rows = useMemo(() => {
-    const folded = foldAs(items, running, open, display, { dockedTodos: true })
-    if (running) folded.push({ kind: 'live' })
-    return folded.reverse()
-  }, [items, running, open, display])
-
-  const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
-  const attach = useCallback(
-    (text: string) =>
-      setDraft(agentId, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agentId] ?? ''}`),
-    [agentId],
-  )
-  const handleScroll = useCallback((e: { nativeEvent: { contentOffset: { y: number } } }) => {
+  const handleScroll = useCallback((e: ScrollEvent) => {
     const far = e.nativeEvent.contentOffset.y > 600
     if (far !== awayRef.current) {
       awayRef.current = far
       setAway(far)
     }
   }, [])
-  const handleEndReached = useCallback(() => {
-    void session()?.loadOlder(agentId)
-  }, [agentId])
   const scrollToLatest = useCallback(() => {
     list.current?.scrollToOffset({ offset: 0, animated: true })
   }, [])
-  const renderItem = useCallback(
-    ({ item }: { item: (typeof rows)[number] }) =>
-      agent ? <RowView row={item} items={items} agent={agent} onToggle={handleToggle} onAttach={attach} /> : null,
-    [items, agent, handleToggle, attach],
-  )
 
   const contentContainerStyle = useMemo(
     () => ({
@@ -385,113 +530,20 @@ export default function Chat() {
       </View>
     )
   }
-  // A new conversation, at the head of the bar's menu: in this one's workspace, or its project's checkout when
-  // that is a worktree (`newConversationPlace`). In this one's place, as switching to another conversation is,
-  // so conversations do not pile up under each other.
-  const newHere = () => {
-    void KeyboardController.dismiss()
-    const workspaces = session()?.store.getState().workspaces
-    const params = workspace && workspaces ? newConversationPlace(workspace, workspaces) : undefined
-    router.replace({ pathname: '/new', params: params ?? { workspaceId: agent.workspaceId! } })
-  }
-  const pulls = () => {
-    if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })
-  }
-  const firsts: Firsts = {
-    newHere: agent.workspaceId ? newHere : undefined,
-    pulls: gitRoot ? pulls : undefined,
-  }
 
   return (
     <View className="flex-1 bg-background" onLayout={(e) => setColumnWidth(e.nativeEvent.layout.width)}>
-      <Stack.Screen
-        options={{
-          // iOS: see-through, the conversation under the title and the buttons, softened by the edge's blur below
-          // (the inverted list never tells the bar it is scrolled under it, so UIKit's own edge does not come).
-          // Elsewhere a bar of its own colour.
-          headerTransparent: IOS,
-          // UIKit's own edge would take the upside-down list's top for the screen's foot: the blur here instead.
-          scrollEdgeEffects: { top: 'hidden', bottom: 'hidden', left: 'hidden', right: 'hidden' },
-          headerShadowVisible: false,
-          headerStyle: !IOS && typeof background === 'string' ? { backgroundColor: background } : undefined,
-          headerTitle: () => (
-            // On a glass capsule of its own, as Messages' name.
-            <Glass
-              style={
-                GLASS ? { height: 44, borderRadius: 22, justifyContent: 'center', paddingHorizontal: 16 } : undefined
-              }
-            >
-              <View className="max-w-[230px] items-center">
-                <Text className="text-[15px] font-semibold text-foreground" numberOfLines={1}>
-                  {conversationTitle(agent)}
-                </Text>
-                {!!workspace && (
-                  <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                    {workspace.name || workspace.projectName}
-                  </Text>
-                )}
-              </View>
-            </Glass>
-          ),
-          // iOS: the bar's own button and pull-down menu (UIKit's, with icons and sections).
-          unstable_headerRightItems: () => [
-            {
-              type: 'menu' as const,
-              label: t('More'),
-              icon: sf('ellipsis'),
-              menu: { items: nativeMenu(agent, others, subs, firsts) as never },
-            },
-          ],
-          headerRight: () => (
-            <Pressable
-              hitSlop={6}
-              onPress={() => menu(agent, others, subs, firsts)}
-              accessibilityLabel={t('More')}
-              className="size-9 items-center justify-center"
-            >
-              <Icon sf="ellipsis" md="more-horiz" size={18} />
-            </Pressable>
-          ),
-        }}
-      />
+      <ChatHeader agentId={agentId} />
       {!IOS && <CollabHeaderBar agent={agent} horizontalInset={side} />}
       {/* A tap on the conversation, anywhere above the composer, puts the keyboard away (as Feishu's). */}
       <View className="flex-1" {...tapToDismiss}>
-        {timeline?.loading && items.length === 0 ? (
-          <View className="flex-1 items-center justify-center">
-            <WorkingMark size={24} />
-          </View>
-        ) : (
-          <FlatList
-            ref={list}
-            inverted
-            renderScrollComponent={renderScroll}
-            onScroll={handleScroll}
-            scrollEventThrottle={64}
-            data={rows}
-            keyExtractor={rowKey}
-            keyboardDismissMode="interactive"
-            keyboardShouldPersistTaps="handled"
-            windowSize={9}
-            maxToRenderPerBatch={8}
-            updateCellsBatchingPeriod={40}
-            initialNumToRender={16}
-            // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
-            contentContainerStyle={contentContainerStyle}
-            onEndReached={handleEndReached}
-            onEndReachedThreshold={0.6}
-            ListFooterComponent={
-              timeline?.loadingOlder ? (
-                <View className="items-center py-4">
-                  <WorkingMark size={22} />
-                </View>
-              ) : undefined
-            }
-            // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
-            ListHeaderComponent={<BackgroundWorkLine agent={agent} />}
-            renderItem={renderItem}
-          />
-        )}
+        <ChatTimeline
+          agent={agent}
+          listRef={list}
+          renderScroll={renderScroll}
+          onScroll={handleScroll}
+          contentContainerStyle={contentContainerStyle}
+        />
       </View>
       {IOS && <EdgeFade edge="top" height={headerHeight + collabHeight + 12} />}
       {IOS && (
@@ -506,7 +558,7 @@ export default function Chat() {
         <EdgeFade edge="bottom" height={composerHeight + 24} />
         <View style={{ paddingHorizontal: side - 16 }}>
           <ToLatest shown={away} onPress={scrollToLatest} />
-          <TaskDock agentId={agent.id} items={items} running={running} />
+          <TaskDock agentId={agent.id} running={running} />
           {activePending && (
             <View>
               {activePending.fromWorker && (

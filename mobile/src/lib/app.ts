@@ -13,6 +13,7 @@ import { opener, p2pAgain } from './connection'
 import { type Host, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
 import { setGithubTransport } from '@/features/github/api'
+import { clearOrchestrationSelectorCaches } from '@/features/orchestration/helpers'
 import { noteConn, noteLatency, resetLink, setOnline } from './link'
 import { notify } from './notice'
 
@@ -123,6 +124,7 @@ export function startApp(): void {
     flushCurrentCache?.()
     flushCurrentCache = null
     useActive.getState().session?.stop()
+    clearOrchestrationSelectorCaches()
     const host = useHosts.getState().hosts.find((h) => h.id === id)
     const built = host ? sessionFor(host) : null
     const session = built?.session ?? null

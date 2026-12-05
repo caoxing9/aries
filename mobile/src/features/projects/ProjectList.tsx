@@ -11,7 +11,6 @@ import { memo, useCallback, useEffect, useMemo } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { router } from 'expo-router'
 import type { Agent, Project, Workspace } from '@aries/core/model'
-import { agentsOfWorkspace } from '@aries/core/session'
 import { conversationTitle, type RowStatus, workspaceConversations, workspaceStatus } from '@aries/core/sidebar'
 import { AgoText } from '@/components/AgoText'
 import { Icon } from '@/components/Icon'
@@ -86,12 +85,13 @@ export function ProjectList({
   const projects = useApp((s) => s.projects)
   const workspaces = useApp((s) => s.workspaces)
   const agents = useApp((s) => s.agents)
-  const link = useLink()
-  const loaded = useApp((s) => s.loaded)
   const folded = useFolded((s) => s.folded)
   useEffect(loadFolded, [])
   const searching = !!query.trim()
   const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
+  // Each workspace's conversations counted in one pass (as `agentsOfWorkspace` counts them), not a scan of
+  // every agent for each workspace row.
+  const workspaceCounts = useMemo(() => countWorkspaceAgents(agents), [agents])
 
   const sections = useMemo<Section[]>(
     () =>
@@ -198,7 +198,7 @@ export function ProjectList({
       return (
         <WorkspaceRow
           workspace={w}
-          count={agentsOfWorkspace(agents, w.id).length}
+          count={workspaceCounts.get(w.id) ?? 0}
           status={workspaceStatus(w, agents)}
           first={first}
           last={last}
@@ -206,7 +206,7 @@ export function ProjectList({
         />
       )
     },
-    [agents, workersByParent, onConversation, onProject, onWorkspace],
+    [agents, workersByParent, workspaceCounts, onConversation, onProject, onWorkspace],
   )
 
   return (
@@ -227,28 +227,48 @@ export function ProjectList({
       renderSectionHeader={renderSectionHeader}
       renderSectionFooter={renderSectionFooter}
       renderItem={renderItem}
-      ListEmptyComponent={
-        <View className="items-center gap-3 px-8 pt-20">
-          {link.conn.status !== 'open' || !loaded ? (
-            <>
-              {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
-              <Text className="text-center text-sm text-muted-foreground">
-                {link.phase === 'open' ? t('Connecting…') : link.label}
-              </Text>
-              {!!link.detail && (
-                <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
-                  {link.detail}
-                </Text>
-              )}
-            </>
-          ) : (
-            <Text className="text-center text-sm text-muted-foreground">
-              {searching ? t('No results') : t('No projects yet')}
+      ListEmptyComponent={<ProjectListEmpty searching={searching} />}
+    />
+  )
+}
+
+/** How many conversations each workspace has, as `agentsOfWorkspace` has them (live, top-level), in O(N). */
+function countWorkspaceAgents(agents: Record<string, Agent>): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const a of Object.values(agents)) {
+    if (!a.workspaceId || a.archived || a.parentId) continue
+    counts.set(a.workspaceId, (counts.get(a.workspaceId) ?? 0) + 1)
+  }
+  return counts
+}
+
+/**
+ * The empty list's words: connecting, or nothing there. The only part that reads the link (its state,
+ * its round trip), so the link's updates never re-render a list that has projects in it.
+ */
+function ProjectListEmpty({ searching }: { searching: boolean }) {
+  const link = useLink()
+  const loaded = useApp((s) => s.loaded)
+  return (
+    <View className="items-center gap-3 px-8 pt-20">
+      {link.conn.status !== 'open' || !loaded ? (
+        <>
+          {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
+          <Text className="text-center text-sm text-muted-foreground">
+            {link.phase === 'open' ? t('Connecting…') : link.label}
+          </Text>
+          {!!link.detail && (
+            <Text className="text-center text-xs text-muted-foreground" numberOfLines={3}>
+              {link.detail}
             </Text>
           )}
-        </View>
-      }
-    />
+        </>
+      ) : (
+        <Text className="text-center text-sm text-muted-foreground">
+          {searching ? t('No results') : t('No projects yet')}
+        </Text>
+      )}
+    </View>
   )
 }
 

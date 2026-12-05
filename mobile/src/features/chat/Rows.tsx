@@ -7,10 +7,12 @@
 import { MenuView } from '@react-native-menu/menu'
 import * as Clipboard from 'expo-clipboard'
 import { router } from 'expo-router'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionSheetIOS, Alert, Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDelay,
   withRepeat,
@@ -32,7 +34,7 @@ import {
 } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { type Agent, isRunning, isSupervisedWorker, providerFamily } from '@aries/core/model'
+import { type Agent, isRunning, providerFamily } from '@aries/core/model'
 import { chatTime, retryWords, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
@@ -45,6 +47,7 @@ import { WorkingMark } from '@/components/WorkingMark'
 import { subscribeTick } from '@/features/orchestration/activity'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
 import {
+  cachedDeliveryCandidates,
   conciseReplyExcerpt,
   type DeliveryStatus,
   matchDeliveredWorker,
@@ -53,7 +56,7 @@ import {
 import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
-import { useApp } from '@/lib/app'
+import { useApp, useAppActive } from '@/lib/app'
 import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { rewind } from './store'
@@ -127,6 +130,28 @@ function deliveryStatusStyle(status?: DeliveryStatus): { label: string; bg: stri
   return null
 }
 
+/**
+ * A delivered worker's latest reply, a line or two: the only part of the card that reads
+ * that worker's timeline, so no other conversation's stream reaches the card.
+ */
+function DeliveryExcerpt({ workerId }: { workerId: string }) {
+  const items = useApp((s) => s.timelines[workerId]?.items)
+  const excerpt = useMemo(() => {
+    if (!items) return ''
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.kind === 'assistant' && it.text.trim()) return conciseReplyExcerpt(it.text, 150)
+    }
+    return ''
+  }, [items])
+  if (!excerpt) return null
+  return (
+    <Text className="text-xs leading-[18px] text-muted-foreground" numberOfLines={2}>
+      {excerpt}
+    </Text>
+  )
+}
+
 function OrchestrationDeliveryRow({
   item,
   parentAgent,
@@ -134,19 +159,14 @@ function OrchestrationDeliveryRow({
   item: Extract<Item, { kind: 'user' }>
   parentAgent: Agent
 }) {
-  const agents = useApp((s) => s.agents)
   const providers = useApp((s) => s.providers)
-  const timelines = useApp((s) => s.timelines)
+  // The parent's direct supervised children, archived ones included (so an archived same-label
+  // predecessor keeps a historical card unmatched): one cached O(N) index per `agents` snapshot,
+  // reference-stable across timeline commits and other conversations' updates.
+  const workers = useApp((s) => cachedDeliveryCandidates(s.agents, parentAgent.id))
   const [expanded, setExpanded] = useState(false)
 
   const parsed = useMemo(() => parseDeliveryMessage(item.text), [item.text])
-  const workers = useMemo(
-    () =>
-      Object.values(agents).filter(
-        (a) => isSupervisedWorker(a) && (a.parentId === parentAgent.id || a.lineage?.parentAgentId === parentAgent.id),
-      ),
-    [agents, parentAgent.id],
-  )
 
   const openWorker = (workerId: string) =>
     router.push({ pathname: '/worker', params: { parentId: parentAgent.id, workerId } })
@@ -159,17 +179,6 @@ function OrchestrationDeliveryRow({
     const badge = deliveryStatusStyle(entry.status)
     const diff = matched?.lineage?.diffStat
     const artifacts = matched?.lineage?.artifacts ?? []
-    const workerItems = matched ? timelines[matched.id]?.items : undefined
-    let excerpt = ''
-    if (workerItems) {
-      for (let i = workerItems.length - 1; i >= 0; i--) {
-        const it = workerItems[i]
-        if (it.kind === 'assistant' && it.text.trim()) {
-          excerpt = conciseReplyExcerpt(it.text, 150)
-          break
-        }
-      }
-    }
     const metaParts = [
       providerId ? formatModelDisplay(providerId, matched?.model || entry.model, providers) : '',
       diff && (diff.additions > 0 || diff.deletions > 0)
@@ -203,11 +212,7 @@ function OrchestrationDeliveryRow({
               </View>
             )}
           </View>
-          {!!excerpt && (
-            <Text className="text-xs leading-[18px] text-muted-foreground" numberOfLines={2}>
-              {excerpt}
-            </Text>
-          )}
+          {!!matched && <DeliveryExcerpt workerId={matched.id} />}
           {(metaParts.length > 0 || matched || canExpand) && (
             <View className="flex-row items-center justify-between gap-2 pt-0.5">
               <Text
@@ -513,15 +518,20 @@ function Reply({
   agentId: string
   onAttach: (text: string) => void
 }) {
+  // The text streams in: read when Attach is pressed, so the menu (and the native view's
+  // `contextMenuItems`) stays the same object for every chunk while still updating on language change.
+  const textRef = useRef(text)
+  textRef.current = text
+  const attachLabel = t('Attach as context')
   const menu = useMemo(
     () => [
       {
-        text: t('Attach as context'),
+        text: attachLabel,
         icon: 'text.quote',
-        onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text),
+        onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || textRef.current),
       },
     ],
-    [onAttach, text],
+    [onAttach, attachLabel],
   )
   return (
     <View className="py-1.5">
@@ -654,7 +664,15 @@ export function Dots() {
 
 function Dot({ delay }: { delay: number }) {
   const o = useSharedValue(0.3)
+  const active = useAppActive()
+  const still = useReducedMotion()
   useEffect(() => {
+    // Backgrounded or with reduced motion: no endless loop running unseen (or unwanted).
+    if (!active || still) {
+      cancelAnimation(o)
+      if (still) o.value = 0.6
+      return
+    }
     o.value = withDelay(
       delay,
       withRepeat(
@@ -666,7 +684,8 @@ function Dot({ delay }: { delay: number }) {
         -1,
       ),
     )
-  }, [o, delay])
+    return () => cancelAnimation(o)
+  }, [o, delay, active, still])
   const style = useAnimatedStyle(() => ({ opacity: o.value }))
   return <Animated.View style={style} className="size-1 rounded-full bg-primary" />
 }
@@ -677,10 +696,8 @@ const clock = (secs: number) => (secs < 60 ? tf('{}s', secs) : tf('{}m {}s', Mat
 function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
   const [, tick] = useState(0)
   const [mounted] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
-  }, [])
+  // The shared 1 s clock (stopped while the app is in the background), not an interval of its own.
+  useEffect(() => subscribeTick(() => tick((n) => n + 1)), [])
   const doing = nowDoing(agent, items)
   const began = turnBegan(items) ?? mounted
   const secs = Math.max(0, Math.floor((Date.now() - began) / 1000))
