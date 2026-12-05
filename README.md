@@ -41,8 +41,8 @@ in [`packages/`](packages).
   download any file of the workspace to the device you are on, from the Mac (a save panel) or the iPhone (Aries's
   folder in the Files app), on the LAN or through the relay
 - **Automations, history and usage**: a conversation or a command started on time or when something happens, with plugins others share; archived agents, per-provider usage windows
-- **Everywhere**: pair your iPhone by QR code; connects on the LAN directly or anywhere through the relay,
-  end-to-end encrypted (Noise)
+- **Everywhere**: pair your iPhone by QR code; connects on the LAN directly, and anywhere else peer to peer
+  (hole punching, iroh) or through the relay, end-to-end encrypted (Noise)
 - **Keyboard first**: command palette (⌘K) and shortcuts, also while you type in the composer; desktop notifications
   when an agent needs you
 - **Self-updating**: a sidebar button appears when a new release is out
@@ -118,7 +118,7 @@ with the phone plugged in.
 
 **Connect to your Mac.** Open *Settings → Pair a device* in the Mac app you want to reach and scan its QR code with your iPhone. If you run the stable and beta apps side by side, each has its own code. To switch between paired hosts, tap the host name on the phone's home screen and choose one from the bottom sheet.
 
-On the same LAN, the phone can connect directly. For access from another network, enter your self-hosted `aries-relay` address in the Mac app's settings before scanning its QR code so the pairing link includes the relay. An existing v2 relay works with the Rust host.
+On the same LAN, the phone can connect directly. From another network it reaches the Mac peer to peer, with nothing to set up: the two punch through to each other when they can, and go through a relay for peer to peer when they cannot (Aries's own, or the one your self-hosted `aries-relay` hosts). To have a relay as well, enter your self-hosted `aries-relay` address in the Mac app's settings before scanning its QR code so the pairing link includes it; a pairing with a relay goes through it first, and peer to peer only when the relay does not answer. An existing v2 relay works with the Rust host.
 
 ## Build from source
 
@@ -167,6 +167,7 @@ cargo test --workspace --locked  # the service and push
 | `packages/bridge/` | The encrypted channel between a phone and a computer (Noise NK), pairing links, reaching a host, sealing |
 | `relay/` | The relay: forwards end-to-end encrypted connections between a phone and a computer; self-hostable |
 | `crates/aries-push/` | Push notifications' shared part (sealing, the gateway's socket), the service's and the relay's |
+| `crates/aries-p2p/` | Peer to peer (iroh) between a phone and the Mac's bridge: the Mac's `aries-p2p` and the phones' native library |
 | `assets/app-icon/` | The app icon: SVG sources, `build.sh` regenerates every size |
 | `package.json` | The npm workspace, and the version every build takes |
 | `Casks/`, `install.sh`, `scripts/` | Homebrew cask, installer, versioning and release helpers |

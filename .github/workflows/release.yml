@@ -125,6 +125,8 @@ jobs:
             test "$(lipo -archs "$APP/Contents/MacOS/Aries")" = "$2"
             test -x "$APP/Contents/Resources/service/aries-service"
             lipo "$APP/Contents/Resources/service/aries-service" -verify_arch "$2"
+            test -x "$APP/Contents/Resources/service/aries-p2p"
+            lipo "$APP/Contents/Resources/service/aries-p2p" -verify_arch "$2"
             codesign --verify --deep --strict --verbose=2 "$APP"
             if [ "$HAS_MAC_SIGNING" = true ]; then xcrun stapler validate "$APP"; fi
           }

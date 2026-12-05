@@ -25,7 +25,7 @@ export interface HostsState {
   /** The host in use: `null`, this Mac's first space. */
   current: string | null
   /** How the host in use is reached now. */
-  via: 'local' | 'lan' | 'relay' | 'direct' | null
+  via: 'local' | 'lan' | 'p2p' | 'relay' | 'direct' | null
   /** Why the last attempt to reach it failed. */
   error: string | null
   /** What this computer calls itself. */
@@ -39,6 +39,8 @@ export interface ConnectionView {
   /** The space it reaches, by name; `null`: the first. */
   space: string | null
   relayed: boolean
+  /** It came peer to peer. */
+  p2p: boolean
 }
 
 export interface DeviceView {

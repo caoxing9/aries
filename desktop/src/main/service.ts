@@ -45,6 +45,23 @@ export function serviceProgram(): string | null {
 }
 
 /**
+ * The peer to peer endpoint's program (`aries-p2p`, crates/aries-p2p):
+ * beside the service, as `scripts/stage-service.sh` puts it, or the
+ * workspace's build; `null` when there is none (no peer to peer).
+ */
+export function p2pProgram(): string | null {
+  const candidates = [
+    process.env.ARIES_SERVICE_DIR && join(process.env.ARIES_SERVICE_DIR, 'aries-p2p'),
+    app.isPackaged ? join(process.resourcesPath, 'service', 'aries-p2p') : undefined,
+    join(app.getAppPath(), '..', 'target', 'debug', 'aries-p2p'),
+    join(app.getAppPath(), '..', 'target', 'release', 'aries-p2p'),
+  ]
+  const service = serviceProgram()
+  if (service) candidates.push(join(dirname(service), 'aries-p2p'))
+  return candidates.find((path): path is string => !!path && existsSync(path)) ?? null
+}
+
+/**
  * The `PATH` the service runs with. An app opened from the Finder has only
  * the system's, and the service looks for `claude`, `codex` and `node` on
  * what it is given: so the program's own folder, the login shell's `PATH`,

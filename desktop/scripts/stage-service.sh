@@ -1,6 +1,7 @@
 #!/bin/sh
-# Puts the release `aries-service`, and the plugins that come with it,
-# into build/service/: electron-builder carries that folder into the app as
+# Puts the release `aries-service`, `aries-p2p` (the bridge's peer to peer
+# endpoint) and the plugins that come with the service into build/service/:
+# electron-builder carries that folder into the app as
 # Contents/Resources/service/, where the main process looks first and the
 # service finds its plugins beside itself. No Node is carried: the service
 # runs the agents' own CLIs, found on the login shell's PATH and in the Claude and Codex apps.
@@ -8,7 +9,8 @@
 #   scripts/stage-service.sh              # this Mac's architecture
 #   scripts/stage-service.sh --universal  # arm64 and x86_64 in one binary
 #
-# ARIES_SERVICE_BIN=path/to/aries-service uses a build made elsewhere.
+# ARIES_SERVICE_BIN=path/to/aries-service (and ARIES_P2P_BIN=path/to/aries-p2p)
+# use builds made elsewhere.
 set -eu
 DESKTOP="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$DESKTOP/.." && pwd)"
@@ -20,17 +22,21 @@ mkdir -p "$DEST"
 
 if [ -n "${ARIES_SERVICE_BIN:-}" ]; then
     install -m 755 "$ARIES_SERVICE_BIN" "$DEST/aries-service"
+    if [ -n "${ARIES_P2P_BIN:-}" ]; then install -m 755 "$ARIES_P2P_BIN" "$DEST/aries-p2p"; fi
 elif [ "${1:-}" = "--universal" ]; then
     for triple in aarch64-apple-darwin x86_64-apple-darwin; do
-        cargo build --locked --release --manifest-path "$ROOT/Cargo.toml" -p aries-service --target "$triple"
+        cargo build --locked --release --manifest-path "$ROOT/Cargo.toml" -p aries-service -p aries-p2p --target "$triple"
     done
-    lipo -create -output "$DEST/aries-service" \
-        "$TARGET_DIR/aarch64-apple-darwin/release/aries-service" \
-        "$TARGET_DIR/x86_64-apple-darwin/release/aries-service"
-    chmod 755 "$DEST/aries-service"
+    for bin in aries-service aries-p2p; do
+        lipo -create -output "$DEST/$bin" \
+            "$TARGET_DIR/aarch64-apple-darwin/release/$bin" \
+            "$TARGET_DIR/x86_64-apple-darwin/release/$bin"
+        chmod 755 "$DEST/$bin"
+    done
 else
-    cargo build --locked --release --manifest-path "$ROOT/Cargo.toml" -p aries-service
+    cargo build --locked --release --manifest-path "$ROOT/Cargo.toml" -p aries-service -p aries-p2p
     install -m 755 "$TARGET_DIR/release/aries-service" "$DEST/aries-service"
+    install -m 755 "$TARGET_DIR/release/aries-p2p" "$DEST/aries-p2p"
 fi
 
 # The integrations and plugins that come with Aries: a folder is one by
@@ -44,4 +50,5 @@ find "$DEST/plugins" -name '__pycache__' -prune -exec rm -rf {} +
 find "$DEST/plugins" -name 'test_*' -delete
 
 "$DEST/aries-service" --version >/dev/null
+if [ -x "$DEST/aries-p2p" ]; then "$DEST/aries-p2p" --version >/dev/null; fi
 echo "staged $("$DEST/aries-service" --version) ($(lipo -archs "$DEST/aries-service" 2>/dev/null || uname -m)) and $(ls "$DEST/plugins" | wc -l | tr -d ' ') plugins in $DEST"

@@ -17,6 +17,12 @@ export interface Host {
   password?: string
   /** The person named it: the computer's own name does not replace it. */
   named?: boolean
+  /**
+   * How its bridge is reached peer to peer, as the bridge last said
+   * (`aries_bridge_p2p`): newer than the pairing link's, which it is added
+   * to when connecting. Kept apart so that learning it does not reconnect.
+   */
+  p2p?: { id: string; relay: string | null }
 }
 
 interface HostsState {
@@ -132,6 +138,14 @@ export function learnHostName(id: string, hostname: string): void {
   const host = useHosts.getState().hosts.find((h) => h.id === id)
   if (!host || host.named || !hostname || host.name === hostname) return
   useHosts.setState((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, name: hostname } : h)) }))
+  save()
+}
+
+/** How the host's bridge is reached peer to peer, as it says. */
+export function learnHostP2p(id: string, p2pId: string, relay: string | null): void {
+  const host = useHosts.getState().hosts.find((h) => h.id === id)
+  if (!host || (host.p2p?.id === p2pId && host.p2p.relay === relay)) return
+  useHosts.setState((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, p2p: { id: p2pId, relay } } : h)) }))
   save()
 }
 

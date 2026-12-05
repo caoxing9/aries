@@ -403,7 +403,11 @@ function Devices({ onDialog }: { onDialog: (d: Dialog) => void }) {
     <SCard>
       {connected.map((c) => {
         const own = c.deviceId ? paired.find((p) => p.id === c.deviceId) : undefined
-        let hint = c.relayed ? t('Connected now, through the relay') : t('Connected now, over the LAN')
+        let hint = c.relayed
+          ? t('Connected now, through the relay')
+          : c.p2p
+            ? t('Connected now, peer to peer')
+            : t('Connected now, over the LAN')
         if (c.space) hint += ` · ${c.space}`
         if (own?.folder) hint += ` · ${tf('only {}', own.folder)}`
         return (

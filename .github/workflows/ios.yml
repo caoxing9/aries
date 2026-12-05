@@ -53,7 +53,7 @@ jobs:
             if [ "$BUILT" != 0 ]; then PREV="${run#*:}"; break; fi
           done
           if [ -z "$PREV" ] || ! git merge-base --is-ancestor "$PREV" HEAD 2>/dev/null; then build true; fi
-          N=$(git log --oneline --invert-grep --grep='^chore(release):' "$PREV..HEAD" -- mobile packages package-lock.json | wc -l | tr -d ' ')
+          N=$(git log --oneline --invert-grep --grep='^chore(release):' "$PREV..HEAD" -- mobile packages package-lock.json crates/aries-p2p | wc -l | tr -d ' ')
           echo "$N commits change the phone app since $PREV, the last one built"
           [ "$N" != 0 ] && build true
           build false
@@ -100,6 +100,12 @@ jobs:
       - name: Dependencies
         if: env.HAS_SIGNING == 'true'
         run: npm ci -w aries-mobile
+      # Peer to peer (crates/aries-p2p), built by modules/aries-p2p's pod as
+      # the app is.
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.HAS_SIGNING == 'true'
+        with:
+          targets: aarch64-apple-ios
       - name: Version
         if: env.HAS_SIGNING == 'true'
         run: scripts/set-version.sh "$GITHUB_REF_NAME"

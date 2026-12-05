@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["AriesP2pModule"]
+  },
+  "android": {
+    "modules": ["dev.aries.p2p.AriesP2pModule"]
+  }
+}

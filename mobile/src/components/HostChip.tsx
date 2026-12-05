@@ -32,6 +32,7 @@ export function HostChip({ ownGlass = false }: { ownGlass?: boolean }) {
         {host?.name ?? ''}
       </Text>
       {via === 'lan' && <Icon sf="wifi" md="wifi" size={12} color="muted-foreground" />}
+      {via === 'p2p' && <Icon sf="point.3.connected.trianglepath.dotted" md="hub" size={12} color="muted-foreground" />}
       {via === 'relay' && <Icon sf="icloud" md="cloud" size={12} color="muted-foreground" />}
     </Pressable>
   )
