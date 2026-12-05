@@ -35,11 +35,13 @@ import { registerCommands, registerPage } from '@/lib/registry'
 import { cn } from '@/lib/utils'
 import { client, notify, showPage } from '@/store/app'
 import {
+  type AlertSound,
   type NotifyWhen,
   type OrchestrationDisplay,
   type SendBehavior,
   type Settings,
   type UpdateEvery,
+  chiptuneHeard,
   menuBarIconOn,
   notchIslandOn,
   updateSettings,
@@ -353,18 +355,6 @@ function General() {
                 aria-label={t('Show agents in the menu bar')}
               />
             </SRow>
-            <SRow title={t('Sounds')} hint={t('A short 8-bit sound when an agent waits for you, finishes or fails')}>
-              <Switch
-                checked={s.notchSound}
-                disabled={!notchOn && !menuBarOn}
-                onCheckedChange={(notchSound) => {
-                  updateSettings({ notchSound })
-                  // Turned on: what it sounds like.
-                  if (notchSound) playTune('done')
-                }}
-                aria-label={t('Sounds')}
-              />
-            </SRow>
           </SCard>
         </SSection>
       )}
@@ -508,6 +498,8 @@ function Notifications() {
   const [permission, setPermission] = useState<Permission>(() =>
     typeof Notification === 'undefined' ? 'unavailable' : Notification.permission,
   )
+  const soundName = (a: AlertSound) =>
+    a === 'chiptune' ? t('8-bit sound') : a === 'system' ? t('System sound') : t('No sound')
   const whenName = (w: NotifyWhen) => (w === 'never' ? t('Never') : w === 'away' ? t('Unless on screen') : t('Always'))
   return (
     <SCard>
@@ -570,11 +562,24 @@ function Notifications() {
           aria-label={t('Questions and errors')}
         />
       </SRow>
-      <SRow title={t('Sound')} hint={t("The system's notification sound")}>
-        <Switch
-          checked={s.notifySound}
-          onCheckedChange={(notifySound) => updateSettings({ notifySound })}
-          aria-label={t('Sound')}
+      <SRow title={t('Sound')} hint={t('What is heard when an agent waits for you, finishes or fails')}>
+        <Select
+          ariaLabel={t('Sound')}
+          label={soundName(s.alertSound)}
+          groups={[
+            {
+              items: (['chiptune', 'system', 'none'] as AlertSound[]).map((a) => ({
+                id: a,
+                label: soundName(a),
+                checked: s.alertSound === a,
+                onSelect: () => {
+                  updateSettings({ alertSound: a })
+                  // Chosen: what it sounds like.
+                  if (chiptuneHeard(a)) playTune('done')
+                },
+              })),
+            },
+          ]}
         />
       </SRow>
     </SCard>

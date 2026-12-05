@@ -19,7 +19,7 @@ import {
   useApp,
 } from '@/store/app'
 import { toggleSidebar } from '@/store/layout'
-import { useSettings } from '@/store/settings'
+import { systemSoundHeard, useSettings } from '@/store/settings'
 import { goBack, goForward, startShell } from '@/store/shell'
 import { seenNow, watchPresence } from './presence'
 
@@ -169,7 +169,8 @@ function startAppWide(bridge: AriesBridge): void {
         ...notificationText(alert, name),
         agentId: alert.agent.id,
         tag: alert.agent.id,
-        silent: settings.notifySound === false,
+        // With the system's sound only when Settings › Notifications › Sound chooses it (the 8-bit one is `../island`'s).
+        silent: !systemSoundHeard(settings.alertSound),
       })
     }
   })

@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { placeName } from '@aries/core/attention'
 import { conversationTitle, hiddenRuns } from '@aries/core/sidebar'
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
@@ -78,6 +79,7 @@ export default function Search() {
 function Chats({ query, bottom }: { query: string; bottom: number }) {
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
+  const projects = useApp((s) => s.projects)
   const found = useMemo(() => {
     const all = Object.values(agents)
     const hidden = hiddenRuns(all)
@@ -99,7 +101,8 @@ function Chats({ query, bottom }: { query: string; bottom: number }) {
       keyboardDismissMode="on-drag"
       contentContainerStyle={{ paddingBottom: bottom }}
       renderItem={({ item }) => {
-        const place = item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''
+        const w = item.workspaceId ? workspaces[item.workspaceId] : undefined
+        const place = w ? placeName(w, projects) : ''
         return (
           <Pressable onPress={() => openChat(item.id)} className="gap-1 px-5 py-2.5 active:bg-accent">
             <View className="flex-row items-start gap-3">

@@ -51,8 +51,11 @@ export interface Settings {
   notifyFinished: NotifyWhen
   /** An agent waiting for an approval. */
   notifyApproval: boolean
-  /** The system's sound with them. */
-  notifySound: boolean
+  /**
+   * What is heard when an agent waits for you, finishes or fails: Aries's own 8-bit sound, the system notification's
+   * sound, or nothing (Settings › Notifications › Sound). One of them, never both at once.
+   */
+  alertSound: AlertSound
   colorTheme: ColorTheme
   /** Tighter rows and gaps. */
   compact: boolean
@@ -148,9 +151,13 @@ export interface Settings {
   notchIsland: NotchIsland
   /** Aries's mark in the menu bar, pressed for the island's page: `auto`, shown where the Mac has no notch. */
   menuBarIcon: NotchIsland
-  /** …and its 8-bit sounds when something waits for you, ends or fails. */
-  notchSound: boolean
 }
+
+export type AlertSound = 'chiptune' | 'system' | 'none'
+
+/** Whether the 8-bit sound plays, and whether a system notification comes with its sound. */
+export const chiptuneHeard = (a: AlertSound) => a === 'chiptune'
+export const systemSoundHeard = (a: AlertSound) => a === 'system'
 
 const KEY = 'aries.settings'
 const QUIET_KEY = 'aries.quiet-as-claude'
@@ -164,7 +171,7 @@ export const defaultSettings: Settings = {
   notifyOnAttention: true,
   notifyFinished: 'away',
   notifyApproval: true,
-  notifySound: true,
+  alertSound: 'chiptune',
   colorTheme: { preset: '', background: null, accent: null },
   compact: false,
   contentWidth: 'standard',
@@ -217,7 +224,6 @@ export const defaultSettings: Settings = {
   hiddenUsage: [],
   notchIsland: 'auto',
   menuBarIcon: 'auto',
-  notchSound: true,
 }
 
 export type NotchIsland = 'auto' | 'on' | 'off'
@@ -265,6 +271,18 @@ function load(): Settings {
     // so it follows the notch now; off stays off.
     const island = saved.notchIsland as NotchIsland | boolean | undefined
     if (typeof island === 'boolean') saved.notchIsland = island ? 'auto' : 'off'
+    // Two switches before one choice (the system's sound, the notch's 8-bit one): both on was heard twice, so the
+    // 8-bit one alone; else whichever was on.
+    const old = saved as { notifySound?: boolean; notchSound?: boolean }
+    if (saved.alertSound === undefined && (old.notifySound !== undefined || old.notchSound !== undefined)) {
+      const chip = old.notchSound !== false
+      const system = old.notifySound !== false
+      saved.alertSound = chip ? 'chiptune' : system ? 'system' : 'none'
+    }
+    delete old.notifySound
+    delete old.notchSound
+    // A choice since taken out (both at once): the 8-bit one.
+    if ((saved.alertSound as string) === 'both') saved.alertSound = 'chiptune'
     // An icon since taken out of the picker: back to the app's own.
     if (saved.appIcon !== undefined && !isAppIconId(saved.appIcon)) delete saved.appIcon
     return { ...defaultSettings, ...saved }
