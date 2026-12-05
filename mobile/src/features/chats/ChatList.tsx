@@ -16,9 +16,12 @@ import { StatusGlyph } from '@/components/StatusGlyph'
 import { SwipeRow } from '@/components/SwipeRow'
 import { WorkingMark } from '@/components/WorkingMark'
 import { archiveWithUndo } from '@/features/chat/store'
+import { ProviderStack } from '@/features/orchestration/ProviderStack'
+import { summarizeConversationSquad } from '@/features/orchestration/store'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useLink } from '@/lib/link'
+import { useSidebar } from '@/lib/useLayout'
 
 /** A new conversation, pushed over what is open. */
 export function compose() {
@@ -87,7 +90,10 @@ export function ChatList({
       ListHeaderComponent={
         showNeedsYou ? (
           <Pressable
-            onPress={() => router.push('/decisions')}
+            onPress={() => {
+              useSidebar.setState({ open: false })
+              router.push('/decisions')
+            }}
             className="mx-4 mt-2 mb-1 flex-row items-center gap-2.5 rounded-2xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 active:opacity-75"
           >
             <Icon sf="bell.badge.fill" md="notifications-active" size={16} color="primary" />
@@ -123,6 +129,7 @@ export function ChatList({
       renderItem={({ item, index, section }) => (
         <Row
           agent={item}
+          agents={agents}
           last={index === section.data.length - 1}
           selected={item.id === selected}
           onOpen={onOpen}
@@ -166,6 +173,7 @@ const openPushed = (id: string) => router.push({ pathname: '/chat/[agentId]', pa
  */
 function Row({
   agent,
+  agents,
   last,
   selected,
   onOpen,
@@ -173,6 +181,7 @@ function Row({
   workspaceName,
 }: {
   agent: Agent
+  agents: Record<string, Agent>
   last: boolean
   selected: boolean
   onOpen: (id: string) => void
@@ -180,7 +189,32 @@ function Row({
   workspaceName: string
 }) {
   const s = session()
-  const status = rowStatus(agent)
+  const status = rowStatus(agent, agents)
+  const squad = useMemo(() => summarizeConversationSquad(agent, agents), [agent, agents])
+  const hasSquad = squad.workers.length > 0 || squad.paused
+
+  let squadText = ''
+  let squadTone = 'text-muted-foreground'
+  if (squad.paused) {
+    squadText = t('Paused')
+    squadTone = 'font-medium text-destructive'
+  } else if (squad.waitingCount > 0) {
+    squadText = tf('{} needs you', squad.waitingCount)
+    squadTone = 'font-medium text-warning'
+  } else if (squad.runningCount > 0) {
+    squadText = tf('{} running', squad.runningCount)
+    squadTone = 'font-medium text-primary'
+  } else if (squad.failedCount > 0) {
+    squadText = t('Failed')
+    squadTone = 'font-medium text-destructive'
+  } else if (squad.workers.length > 0) {
+    const countLabel = tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
+    squadText =
+      squad.additions > 0 || squad.deletions > 0
+        ? `${countLabel} · +${squad.additions} −${squad.deletions}`
+        : countLabel
+  }
+
   return (
     <SwipeRow
       leading={[
@@ -225,10 +259,33 @@ function Row({
               )}
             </View>
           </View>
-          {!!workspaceName && (
-            <Text className="text-[13px] text-muted-foreground" numberOfLines={1}>
-              {workspaceName}
-            </Text>
+          {(!!workspaceName || hasSquad) && (
+            <View className="flex-row items-center gap-1.5">
+              {!!workspaceName && (
+                <Text className="shrink text-[13px] text-muted-foreground" numberOfLines={1}>
+                  {workspaceName}
+                </Text>
+              )}
+              {!!workspaceName && hasSquad && <Text className="text-[13px] text-faint">·</Text>}
+              {hasSquad && (
+                <View className="flex-row items-center gap-1.5">
+                  {squad.participantProviders.length > 0 && (
+                    <ProviderStack
+                      providerIds={squad.participantProviders}
+                      size={12}
+                      ringClass={selected ? 'border-accent' : 'border-background'}
+                    />
+                  )}
+                  <Text
+                    className={`text-[12.5px] ${squadTone}`}
+                    numberOfLines={1}
+                    style={{ fontVariant: ['tabular-nums'] }}
+                  >
+                    {squadText}
+                  </Text>
+                </View>
+              )}
+            </View>
           )}
         </View>
         {!last && <View className={`ml-5 h-px ${selected ? '' : 'bg-border'}`} />}
