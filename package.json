@@ -1,6 +1,6 @@
 {
   "name": "aries",
-  "version": "0.2.175",
+  "version": "0.2.176",
   "private": true,
   "workspaces": [
     "packages/*",
