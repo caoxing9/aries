@@ -32,7 +32,9 @@ Dictation is `modules/aries-mic` (the microphone as 16 kHz samples, as it
 is recorded) and `src/features/chat/dictation.ts`: the samples go to the
 computer (`speech/…`, `docs/native-service.md`), which writes what is said
 with the model chosen in Settings or its cloud service, piece by piece as
-one speaks. Nothing is recognized on the phone.
+one speaks. Nothing is recognized on the phone, and a composer has its
+microphone only when the computer's Aries dictates (`Host.dictates`, asked
+each time it is connected to).
 
 A computer to try it against, on a throwaway home: `node desktop/e2e/phone-host.mjs`
 (after `npm run build` in `desktop/`) writes its pairing link to

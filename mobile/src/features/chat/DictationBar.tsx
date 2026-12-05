@@ -9,7 +9,7 @@ import { spaced } from '@aries/core/dictation'
 import { Icon } from '@/components/Icon'
 import { t } from '@/lib/i18n'
 import { useColors } from '@/lib/theme'
-import { canDictate, cancelDictation, finishDictation, startDictation, useDictation } from './dictation'
+import { cancelDictation, finishDictation, startDictation, useCanDictate, useDictation } from './dictation'
 
 /** A bar and the gap after it. */
 const STEP = 5
@@ -21,9 +21,12 @@ const TALLEST = 28
 export const useDictating = (chatKey: string | undefined): boolean =>
   useDictation((s) => !!chatKey && s.key === chatKey)
 
-/** The pill's microphone: starts dictating into composer `chatKey`. Nothing where the build has none. */
+/**
+ * The pill's microphone: starts dictating into composer `chatKey`. Nothing
+ * where the build has none, or the computer's Aries does not dictate.
+ */
 export function MicButton({ chatKey }: { chatKey: string }) {
-  if (!canDictate) return null
+  if (!useCanDictate()) return null
   return (
     <Pressable
       onPress={() => void startDictation(chatKey)}

@@ -15,6 +15,7 @@ import { lacking, spaced, type SpeechStatus } from '@aries/core/dictation'
 import { uuid } from '@aries/core/session'
 import { settings } from '@/features/settings/store'
 import { session } from '@/lib/app'
+import { learnHostDictates, useHosts } from '@/lib/hosts'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { mic } from '../../../modules/aries-mic'
@@ -22,6 +23,14 @@ import { insertSaid } from './store'
 
 /** Whether this build has the microphone (not Expo Go, nor an older binary under an update). */
 export const canDictate = !!mic
+
+/**
+ * Whether a composer has its microphone: this build has one, and the
+ * computer in use dictates, as its Aries last answered (`lib/app.ts` asks
+ * each time it is connected to).
+ */
+export const useCanDictate = (): boolean =>
+  useHosts((s) => canDictate && !!s.hosts.find((h) => h.id === s.current)?.dictates)
 
 /** How many twentieths of a second of the voice are kept to show: the widest pill's bars. */
 const KEPT = 160
@@ -96,7 +105,9 @@ export async function startDictation(key: string): Promise<void> {
     try {
       status = await client.request('speech/status')
     } catch (error) {
-      // A computer whose Aries is older than dictation.
+      // A computer whose Aries is older than dictation (put back since it was asked): its microphone goes.
+      const host = useHosts.getState().current
+      if (host && client.state.status === 'open') learnHostDictates(host, false)
       return notify(tf("This computer's Aries cannot dictate yet: {}", (error as Error).message), 'error')
     }
     const lacks = missing(status)
