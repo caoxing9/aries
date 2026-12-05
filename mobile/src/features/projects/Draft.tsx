@@ -35,6 +35,7 @@ import {
   ModelChip,
   restingBottom,
   SendButton,
+  sent,
   useCanSend,
 } from '@/features/chat/Composer'
 import { MicButton } from '@/features/chat/DictationBar'
@@ -153,6 +154,7 @@ export function Draft({
       return
     }
     setPending(useChat.getState().drafts[NEW_DRAFT]?.trim() || first.prompt)
+    sent()
     void KeyboardController.dismiss()
     const input = { ...choice, ...first }
     const id = asWorktree

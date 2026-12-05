@@ -24,6 +24,7 @@ import {
   setPush,
   setPushEvent,
   setSendBehavior,
+  setSounds,
   setTextSize,
   setToolDisplay,
   useSettings,
@@ -42,6 +43,7 @@ import { currentHost, removeHost, renameHost, useHosts } from '@/lib/hosts'
 import { t, tf, useZh } from '@/lib/i18n'
 import { liveActivitySupported } from '../../../../modules/aries-live-activity'
 import { notify } from '@/lib/notice'
+import { hasSounds, playSound } from '@/lib/sounds'
 
 export default function Settings() {
   useZh()
@@ -168,6 +170,7 @@ function TextSection() {
 function SendingSection() {
   const tools = useSettings((s) => s.toolDisplay)
   const behavior = useSettings((s) => s.sendBehavior)
+  const sounds = useSettings((s) => s.sounds)
   return (
     <Section title={t('Sending')}>
       <ChoiceRow
@@ -191,6 +194,19 @@ function SendingSection() {
           { id: 'queue', label: t('Queue'), subtitle: t('Holds it until the turn ends') },
         ]}
       />
+      {hasSounds ? (
+        <SwitchRow
+          title={t('Sounds')}
+          hint={t(
+            'A short sound as a message is sent and as dictation begins and ends; none while the phone is silenced',
+          )}
+          value={sounds}
+          onChange={(on) => {
+            setSounds(on)
+            if (on) playSound('sent')
+          }}
+        />
+      ) : null}
     </Section>
   )
 }

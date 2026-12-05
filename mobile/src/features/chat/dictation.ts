@@ -18,6 +18,7 @@ import { session } from '@/lib/app'
 import { learnHostDictates, useHosts } from '@/lib/hosts'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
+import { playSound } from '@/lib/sounds'
 import { mic } from '../../../modules/aries-mic'
 import { insertSaid } from './store'
 
@@ -100,6 +101,8 @@ export async function startDictation(key: string): Promise<void> {
   if (!microphone || !client || live || starting) return
   starting = true
   useDictation.setState({ ...NONE, key })
+  // At the press, before the microphone is open to hear it.
+  playSound('listening')
   try {
     let status: SpeechStatus
     try {
@@ -179,6 +182,8 @@ export async function finishDictation(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 150))
   if (live !== now) return
   mic?.stop()
+  // After the microphone, which would hear it.
+  playSound('heard')
   // Too short to have said anything.
   if (seconds < 0.3) return drop()
   try {
@@ -201,5 +206,6 @@ export async function finishDictation(): Promise<void> {
 export function cancelDictation(): boolean {
   if (!live) return false
   drop()
+  playSound('heard')
   return true
 }

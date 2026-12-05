@@ -57,6 +57,8 @@ public class AriesMicModule: Module {
     let session = AVAudioSession.sharedInstance()
     // What plays (music, a video) stops while one dictates, and goes on after.
     try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+    // The tap that says it listens, and the sound of the press still playing, are not cut by the recording.
+    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
     try session.setActive(true)
     let input = engine.inputNode
     let heard = input.outputFormat(forBus: 0)

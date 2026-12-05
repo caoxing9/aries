@@ -36,6 +36,11 @@ one speaks. Nothing is recognized on the phone, and a composer has its
 microphone only when the computer's Aries dictates (`Host.dictates`, asked
 each time it is connected to).
 
+Sounds (dictation beginning and ending, a message sent) are the Mac's notes
+(`@aries/core/tunes`) made samples in `src/lib/sounds.ts` and played by
+`modules/aries-sound` as system sounds: no files, and none while the phone
+is silenced.
+
 A computer to try it against, on a throwaway home: `node desktop/e2e/phone-host.mjs`
 (after `npm run build` in `desktop/`) writes its pairing link to
 `/tmp/aries-phone-host.link`; `xcrun simctl openurl booted "$(cat /tmp/aries-phone-host.link)"`

@@ -48,6 +48,8 @@ export interface Settings {
   sendBehavior: SendBehavior
   /** What writes what is dictated: a model on the computer, or the cloud service set up there. */
   dictationEngine: SpeechEngine
+  /** A short sound as a message is sent, and as dictation begins and ends. */
+  sounds: boolean
   push: PushPrefs
   /** Moved to quiet as it reads now (once). */
   quietAsClaude: boolean
@@ -64,6 +66,7 @@ const DEFAULTS: Settings = {
   toolDisplay: 'quiet',
   sendBehavior: 'queue',
   dictationEngine: 'sense-voice',
+  sounds: true,
   quietAsClaude: true,
   push: {
     on: true,
@@ -105,6 +108,7 @@ function parse(v: unknown): Settings {
     quietAsClaude: true,
     sendBehavior: oneOf(o.sendBehavior, ['steer', 'interrupt', 'queue'] as const, d.sendBehavior),
     dictationEngine: oneOf(o.dictationEngine, ['sense-voice', 'qwen3-asr', 'cloud'] as const, d.dictationEngine),
+    sounds: bool(o.sounds, d.sounds),
     push: {
       on: bool(push.on, d.push.on),
       hide: bool(push.hide, d.push.hide),
@@ -166,6 +170,7 @@ export const setTextSize = (points: number): void => updateSettings({ textSize: 
 export const setToolDisplay = (toolDisplay: ToolDisplay): void => updateSettings({ toolDisplay })
 export const setSendBehavior = (sendBehavior: SendBehavior): void => updateSettings({ sendBehavior })
 export const setDictationEngine = (dictationEngine: SpeechEngine): void => updateSettings({ dictationEngine })
+export const setSounds = (sounds: boolean): void => updateSettings({ sounds })
 
 export function setPush(patch: Partial<Omit<PushPrefs, 'events'>>): void {
   updateSettings({ push: { ...settings().push, ...patch } })

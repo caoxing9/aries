@@ -25,6 +25,7 @@ import { ProviderMark } from '@/components/ProviderMark'
 import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
+import { playSound } from '@/lib/sounds'
 import {
   addFile,
   addImage,
@@ -102,6 +103,12 @@ async function pickFiles(key: string): Promise<void> {
       notify(tf('Could not upload “{}”: {}', asset.name, (error as Error).message), 'error')
     }
   }
+}
+
+/** A message left: a light tap, and its sound. */
+export function sent(): void {
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+  playSound('sent')
 }
 
 /** Whether draft `key` has anything to send: words, a chip, or a fork's conversation. */
@@ -537,7 +544,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
     if (cmd) {
       setSendNextAs(null)
       setDraft(key, '', 0)
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+      sent()
       void runNativeOnPhone(cmd, agent, cwd, providers)
       return
     }
@@ -553,7 +560,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
         if ((useChat.getState().drafts[key] ?? '') !== submittedDraft) return
         if (failedTargets.length === 0 && created.length > 0) {
           setDraft(key, '', 0)
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+          sent()
         } else if (created.length > 0 && failedTargets.length > 0) {
           const retryTokens = failedTargets.map((x) => `@${x.provider}${x.model ? `:${x.model}` : ''}`).join(' ')
           const next = `${retryTokens} ${direct.prompt}`.trim()
@@ -562,7 +569,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
       })
       return
     }
-    if (sendFromComposer(agent)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    if (sendFromComposer(agent)) sent()
   }
   const thinking = thinkingOptions(provider, agent.model).find((o) => o.id === agent.thinkingId)?.label
   const mode = modesOf(agent, provider).find((m) => m.id === agent.modeId)?.label
