@@ -41,12 +41,12 @@ Aries uses. **Use a throwaway home while developing**: the service adopts
 ARIES_SERVICE_HOME=~/.aries-dev/service npm run dev
 ```
 
-| Variable             | What it does                                                                                                                       |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Variable | What it does |
+|---|---|
 | `ARIES_SERVICE_HOME` | The service's home (default `~/.aries/service`); `<dir>/service` also keeps the bridge's keys, paired devices and hosts in `<dir>` |
-| `ARIES_DATA_DIR`     | Where the bridge's keys, paired devices and hosts are kept (default `~/.aries`)                                                    |
-| `ARIES_SERVICE_BIN`  | The `aries-service` program to run                                                                                                 |
-| `ARIES_SERVICE_DIR`  | A folder holding `aries-service`                                                                                                   |
+| `ARIES_DATA_DIR` | Where the bridge's keys, paired devices and hosts are kept (default `~/.aries`) |
+| `ARIES_SERVICE_BIN` | The `aries-service` program to run |
+| `ARIES_SERVICE_DIR` | A folder holding `aries-service` |
 
 Without these, the program is the one a packaged app carries, else
 `../target/debug/aries-service`, else `../target/release/…`, else the first on
@@ -91,23 +91,22 @@ What makes it a Mac app, in `src/main/` and `features/shell/`:
   send `menu` with a registry command id, which the renderer of the window
   in front runs (`registerCommands` in `lib/registry.ts`):
 
-  | Id                                   | Shortcut | Where                                                            | Registered by |
-  | ------------------------------------ | -------- | ---------------------------------------------------------------- | ------------- |
-  | `settings.open`                      | ⌘,       | Aries › Settings…                                                | Settings      |
-  | `workspace.new`                      | ⌘N       | File › New Workspace                                             | shell         |
-  | `conversation.new`                   | ⌘T       | File › New Conversation                                          | shell         |
-  | `project.add`                        | ⇧⌘O      | File › Add Project…                                              | shell         |
-  | `palette.open`                       | ⌘K       | View › Command Palette…                                          | the palette   |
-  | `sidebar.toggle`                     | ⌘B       | View › Toggle Sidebar                                            | shell         |
-  | `navigate.back` / `navigate.forward` | ⌘[ / ⌘]  | View › Back / Forward                                            | shell         |
-  | `diagnostics.copy`                   |          | Help › Copy Diagnostics                                          | shell         |
-  | `feedback.open`                      |          | Help › Report an Issue…                                          | shell         |
-  | `app.quit`                           | ⌘Q       | Aries › Quit Aries (asked twice: "Press ⌘Q again to quit Aries") | shell         |
+  | Id | Shortcut | Where | Registered by |
+  |---|---|---|---|
+  | `settings.open` | ⌘, | Aries › Settings… | Settings |
+  | `workspace.new` | ⌘N | File › New Workspace | shell |
+  | `conversation.new` | ⌘T | File › New Conversation | shell |
+  | `project.add` | ⇧⌘O | File › Add Project… | shell |
+  | `palette.open` | ⌘K | View › Command Palette… | the palette |
+  | `sidebar.toggle` | ⌘B | View › Toggle Sidebar | shell |
+  | `navigate.back` / `navigate.forward` | ⌘[ / ⌘] | View › Back / Forward | shell |
+  | `diagnostics.copy` | | Help › Copy Diagnostics | shell |
+  | `feedback.open` | | Help › Report an Issue… | shell |
+  | `app.quit` | ⌘Q | Aries › Quit Aries (asked twice: "Press ⌘Q again to quit Aries") | shell |
 
   On macOS a key reaches the page first: a feature that binds the same key
   itself and calls `preventDefault` keeps it, and the menu's item does not
   run a second time.
-
 - **Notifications**: when an agent finishes, fails or asks for something
   (`notifyOnFinish`, `notifyOnAttention`), unless a window is focused on
   that agent; a click brings the main window forward and opens it. The Dock's
@@ -213,11 +212,11 @@ and this app, signs and notarizes it when the secrets are set
 (`MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `ASC_KEY_P8`, `ASC_KEY_ID`,
 `ASC_ISSUER_ID`), and the release carries:
 
-| File                                              | Who reads it                                |
-| ------------------------------------------------- | ------------------------------------------- |
-| `Aries-<v>-macos-{aarch64,x86_64}.dmg`            | People installing by hand                   |
-| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz`         | `install.sh`                                |
-| `Aries-macos-{aarch64,x86_64}.tar.gz`             | The Homebrew cask                           |
+| File | Who reads it |
+|---|---|
+| `Aries-<v>-macos-{aarch64,x86_64}.dmg` | People installing by hand |
+| `Aries-<v>-macos-{aarch64,x86_64}.tar.gz` | `install.sh` |
+| `Aries-macos-{aarch64,x86_64}.tar.gz` | The Homebrew cask |
 | `Aries-<v>-mac-{arm64,x64}.zip`, `latest-mac.yml` | This app updating itself (electron-updater) |
 
 The iOS job builds the phone app (Expo, in `mobile/`). An app updates itself only when it
