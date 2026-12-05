@@ -91,6 +91,7 @@ target/debug/aries-service daemon start
 | 自动化 | 带时区的 cron 和固定间隔，暂停、恢复、立即执行与运行记录；也可以由集成的触发器或 `aries trigger` 触发；每次运行开一个对话，或只执行一条命令，见[自动化](#自动化) |
 | Codex 额度 | 使用宿主机的 `codex app-server` 查询用量窗口、列出额度重置券，按用户选择和请求幂等键兑换 |
 | Antigravity、Grok 额度 | 只读本机装了、开着、用账号登录过的：Antigravity 用 `agy usage --json`（1.5.22 起，更早的提示升级），令牌在账号目录里就给 CLI 一个自己的 HOME 和一份副本，令牌在系统钥匙串里就只给自带的那个 Antigravity 用本人的 HOME 问（钥匙串各账号共用）；Grok 用 `grok usage --json`，说不出时问 ACP 的 `_x.ai/billing`。读到的保留 60 秒 |
+| 听写 | `speech/…`：客户端边录边传 16 kHz 单声道 PCM（`speech/start` → 多次 `speech/audio` → `speech/finish`，或 `speech/abort`），宿主每识别出一段就推一条 `speech/text`，说话人一停顿就出字，结束时只剩最后一段要等；正在说的那一段，本机模型每约 0.3 秒把目前听到的推一条 `speech/partial`（临时文字，客户端灰色显示，被下一条或该段的 `speech/text` 取代；模型慢时自动降频，不会落后于说话）。引擎由客户端选：**本机模型**（sherpa-onnx 静态链接进服务，但模型跑在单独的 `aries-service speech-worker` 子进程里，听写开始时启动，最后一次听写 1 分钟后退出，内存整块归还，服务本身不变大；Silero VAD 按停顿切段，每段不超过 20 秒；模型不随应用发布，用到时从 sherpa-onnx 的 release 下载到 `<home>/models/speech/`：SenseVoice Small（int8，约 163 MB，听写时约 0.6 GB 内存）和 Qwen3-ASR 0.6B（int8，约 879 MB，约 1.7 GB 内存，中英混说更准、更慢，支持词汇热词）；`ARIES_SPEECH_MODELS_URL` 可换成镜像），或**云端**（`cloud`：任何兼容 OpenAI `/audio/transcriptions` 的服务，地址、密钥、模型由用户用 `speech/configure` 设置，存在 `<home>/speech.json`，密钥不回传给客户端；结束时整段录音发过去）。`terms`（逗号分隔的词汇）作为云端的 prompt 和 Qwen3-ASR 的热词。同一时间只有一场听写。手动试模型：`ARIES_SPEECH_TEST_HOME=… ARIES_SPEECH_TEST_WAV=a.wav cargo test -p aries-service --release speech::worker::tried -- --ignored --nocapture` |
 
 宿主功能以 Aries 的实际工作流为准。[客户端协议清单](parity.md) 用于查询协议覆盖情况。服务随应用发布，设置里的“重启”和“更新”都是让它重新启动。提供商诊断给出 CLI 的路径、版本、配置目录和默认模型。其他提供商、提供商功能开关、工作区脚本和 Claude 额度重置按实际需求排期。
 

@@ -1,7 +1,8 @@
 // Short 8-bit sounds, made as they play (square and triangle waves, Web
-// Audio): no files. The island at the notch's (`features/island.ts`).
+// Audio): no files. The island at the notch's (`features/island.ts`), and
+// dictation's, softer (`features/composer/speech.ts`).
 
-export type Tune = 'attention' | 'done' | 'failed'
+export type Tune = 'attention' | 'done' | 'failed' | 'listening' | 'heard'
 
 /** Each note: its pitch (Hz), when it starts and how long it lasts (s). */
 type Note = [hz: number, at: number, length: number]
@@ -35,6 +36,25 @@ const TUNES: Record<Tune, { wave: OscillatorType; volume: number; notes: Note[] 
       [392, 0, 0.12],
       [311.13, 0.13, 0.12],
       [233.08, 0.26, 0.28],
+    ],
+  },
+  // Two soft notes up: the microphone listens. Shorter than a syllable, so
+  // that the microphone hearing them makes no word of them.
+  listening: {
+    wave: 'sine',
+    volume: 0.09,
+    notes: [
+      [587.33, 0, 0.06],
+      [880, 0.07, 0.09],
+    ],
+  },
+  // And down: it stopped listening.
+  heard: {
+    wave: 'sine',
+    volume: 0.09,
+    notes: [
+      [880, 0, 0.06],
+      [587.33, 0.07, 0.09],
     ],
   },
 }
