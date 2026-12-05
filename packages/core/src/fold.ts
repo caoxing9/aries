@@ -274,14 +274,27 @@ function tookUnderReply(rows: Row[], from: number, took: number): boolean {
 
 const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoning'
 
-/** A done turn's cards: the files it changed, the files it made, and user-facing artifacts. */
+type CardKind = 'changes' | 'made' | 'artifacts'
+const turnCards = new WeakMap<Item, { run: Item[]; callId?: string; kinds: CardKind[] }>()
+
+/** Cache only card decisions. Indices, fallback ids and mutable rows belong to the current fold. */
 function cards(items: Item[], start: number, end: number, rows: Row[]): void {
-  const run = items.slice(start, end)
-  const first = run.find((x): x is Tool => isTool(x) && !!x.callId)
-  const id = first ? `w:${first.callId}` : `w:#${start}`
-  if (workChanges(run).length) rows.push({ kind: 'changes', start, end, id })
-  if (made(run).length) rows.push({ kind: 'made', start, end, id })
-  if (artifacts(run).length) rows.push({ kind: 'artifacts', start, end, id })
+  if (start === end) return
+  const key = items[start]
+  let cached = turnCards.get(key)
+  if (!cached || cached.run.length !== end - start || !cached.run.every((item, i) => item === items[start + i])) {
+    const run = items.slice(start, end)
+    const first = run.find((x): x is Tool => isTool(x) && !!x.callId)
+    const files = made(run)
+    const kinds: CardKind[] = []
+    if (changesExceptMade(run, files).length) kinds.push('changes')
+    if (files.length) kinds.push('made')
+    if (artifacts(run).length) kinds.push('artifacts')
+    cached = { run, callId: first?.callId, kinds }
+    turnCards.set(key, cached)
+  }
+  const id = cached.callId ? `w:${cached.callId}` : `w:#${start}`
+  for (const kind of cached.kinds) rows.push({ kind, start, end, id })
 }
 
 /**
@@ -470,9 +483,12 @@ export function changes(run: Item[]): FileChange[] {
 
 /** The changes card's files: what `run` changed less what it made for the user. */
 export function workChanges(run: Item[]): FileChange[] {
-  const m = made(run)
+  return changesExceptMade(run, made(run))
+}
+
+function changesExceptMade(run: Item[], files: string[]): FileChange[] {
   const same = (a: string, b: string) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
-  return changes(run).filter((c) => !m.some((x) => same(c.path, x)))
+  return changes(run).filter((c) => !files.some((x) => same(c.path, x)))
 }
 
 /** The kinds of file made for the user to open, by extension. */
@@ -496,6 +512,22 @@ const withoutLinks = (text: string) =>
     .filter((w) => w && !w.includes('://'))
     .join(' ')
 
+const textByTool = new WeakMap<Tool, { summary: string; detail: Tool['detail']; text: string }>()
+
+/**
+ * Caches tokenized tool summary + serialized detail per immutable `Tool` item
+ * (recomputing if `summary` or `detail` references are replaced).
+ */
+function callText(item: Tool): string {
+  const cached = textByTool.get(item)
+  if (cached && cached.summary === item.summary && cached.detail === item.detail) {
+    return cached.text
+  }
+  const text = `${withoutLinks(item.summary)}\n${withoutLinks(JSON.stringify(item.detail))}\n`
+  textByTool.set(item, { summary: item.summary, detail: item.detail, text })
+  return text
+}
+
 /** The files `run` (a turn) made for the user, each once, as written. */
 export function made(run: Item[]): string[] {
   const out: string[] = []
@@ -506,7 +538,7 @@ export function made(run: Item[]): string[] {
   for (const item of run) {
     if (item.kind !== 'tool') continue
     if (item.status === 'failed' || item.detailType === 'fetch' || item.detailType === 'search') continue
-    saidByCalls += `${withoutLinks(item.summary)}\n${withoutLinks(JSON.stringify(item.detail))}\n`
+    saidByCalls += callText(item)
     if (item.detailType === 'write') {
       const path = field(item.detail, 'filePath') ?? item.summary
       if (madeKind(path)) add(path)

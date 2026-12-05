@@ -14,7 +14,6 @@ import {
   type Permission,
   type Provider,
   providerAvailable,
-  supervisedWorkersOf,
   type WorkerArtifact,
 } from '@aries/core/model'
 import { agentsOfWorkspace } from '@aries/core/session'
@@ -339,6 +338,115 @@ export function cachedWorkspaceAgents(agents: Record<string, Agent>, workspaceId
 
 const EMPTY_AGENTS: Agent[] = []
 
+type AgentsSnapshot = Record<string, Agent>
+
+const supervisedIndexCache = new WeakMap<AgentsSnapshot, WorkerSubtreeIndex>()
+const supervisedWorkersCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
+const lastSupervisedWorkers = new Map<string, Agent[]>()
+const deliveryChildrenIndexCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
+const deliveryChildrenCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
+const lastDeliveryChildren = new Map<string, Agent[]>()
+
+/** Releases strong cross-snapshot reference caches when switching hosts so prior-host agents are never retained. */
+export function clearOrchestrationSelectorCaches(): void {
+  lastBubbledPending.clear()
+  lastWorkspaceAgents.clear()
+  lastSupervisedWorkers.clear()
+  lastDeliveryChildren.clear()
+}
+
+const sameAgents = (a: readonly Agent[], b: readonly Agent[]) => a.length === b.length && a.every((x, i) => x === b[i])
+
+/**
+ * Memoizes `compute()` per `(agents, key)` identity and keeps the previous
+ * array reference when the new snapshot yields the same agents, so selectors
+ * pay O(1) on timeline-only commits and subscribers skip unrelated agent updates.
+ */
+function stableAgentsByKey(
+  snapshots: WeakMap<AgentsSnapshot, Map<string, Agent[]>>,
+  last: Map<string, Agent[]>,
+  agents: AgentsSnapshot,
+  key: string,
+  compute: () => Agent[],
+): Agent[] {
+  let byKey = snapshots.get(agents)
+  if (!byKey) {
+    byKey = new Map()
+    snapshots.set(agents, byKey)
+  }
+  const hit = byKey.get(key)
+  if (hit) return hit
+  const list = compute()
+  const prev = last.get(key)
+  const stable = list.length === 0 ? EMPTY_AGENTS : prev && sameAgents(prev, list) ? prev : list
+  if (stable.length > 0) setBounded(last, key, stable)
+  else last.delete(key)
+  setBounded(byKey, key, stable)
+  return stable
+}
+
+/** One shared lazy `indexSupervisedWorkers(agents)` per `agents` snapshot. */
+export function cachedSupervisedIndex(agents: AgentsSnapshot): WorkerSubtreeIndex {
+  let index = supervisedIndexCache.get(agents)
+  if (!index) {
+    index = indexSupervisedWorkers(agents)
+    supervisedIndexCache.set(agents, index)
+  }
+  return index
+}
+
+/**
+ * `supervisedWorkersOf(agents, parentId)` through the shared cached index:
+ * O(1) on repeat reads of the same snapshot, and the same array reference
+ * across snapshots that changed none of this parent's workers.
+ */
+export function cachedSupervisedWorkers(agents: AgentsSnapshot, parentId: string): Agent[] {
+  return stableAgentsByKey(
+    supervisedWorkersCache,
+    lastSupervisedWorkers,
+    agents,
+    parentId,
+    () => cachedSupervisedIndex(agents).get(parentId) ?? EMPTY_AGENTS,
+  )
+}
+
+function deliveryChildrenIndex(agents: AgentsSnapshot): Map<string, Agent[]> {
+  let index = deliveryChildrenIndexCache.get(agents)
+  if (index) return index
+  index = new Map()
+  const add = (parentId: string, agent: Agent) => {
+    const list = index!.get(parentId)
+    if (list) list.push(agent)
+    else index!.set(parentId, [agent])
+  }
+  for (const agent of Object.values(agents)) {
+    if (!isSupervisedWorker(agent)) continue
+    const pid = agent.parentId
+    const lineagePid = agent.lineage?.parentAgentId
+    if (pid) add(pid, agent)
+    if (lineagePid && lineagePid !== pid) add(lineagePid, agent)
+  }
+  deliveryChildrenIndexCache.set(agents, index)
+  return index
+}
+
+/**
+ * The candidates `matchDeliveredWorker` needs for a parent's delivery cards:
+ * every direct supervised child, archived ones INCLUDED (so an archived
+ * predecessor with the same label keeps the match ambiguous instead of a
+ * historical card cross-linking to a newer worker). Built from one O(N)
+ * index per `agents` snapshot and reference-stable across unrelated updates.
+ */
+export function cachedDeliveryCandidates(agents: AgentsSnapshot, parentId: string): Agent[] {
+  return stableAgentsByKey(
+    deliveryChildrenCache,
+    lastDeliveryChildren,
+    agents,
+    parentId,
+    () => deliveryChildrenIndex(agents).get(parentId) ?? EMPTY_AGENTS,
+  )
+}
+
 /** Rolls up a parent conversation's pre-grouped workers into a glanceable squad summary in O(W). */
 export function summarizeSquadFromWorkers(agent: Agent, rawWorkers: readonly Agent[]): ConversationSquadSummary {
   const workers = sortWorkersForDisplay(rawWorkers)
@@ -387,7 +495,7 @@ export function summarizeSquadFromWorkers(agent: Agent, rawWorkers: readonly Age
 
 /** Rolls up a parent conversation's supervised workers and collaboration health for glanceable mobile display. */
 export function summarizeConversationSquad(agent: Agent, agents: Record<string, Agent>): ConversationSquadSummary {
-  return summarizeSquadFromWorkers(agent, supervisedWorkersOf(agents, agent.id))
+  return summarizeSquadFromWorkers(agent, cachedSupervisedWorkers(agents, agent.id))
 }
 
 /**

@@ -5,10 +5,9 @@
 // orchestration workers surface in the top `CollabHeaderBar` instead.
 
 import { router } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { type BackgroundItem, backgroundWork, type Subagent, type WorkPiece } from '@aries/core/conversation'
-import type { Agent } from '@aries/core/model'
 import { runTime } from '@aries/core/text'
 import { Icon } from '@/components/Icon'
 import { subscribeTick } from '@/features/orchestration/activity'
@@ -36,9 +35,9 @@ function stopAll(agentId: string, pieces: WorkPiece[]): void {
   for (const p of pieces) if (p.stopToken) stopBackground(agentId, p.id, p.stopToken)
 }
 
-/** The line at the conversation's end; tapped, the sheet. */
-export function BackgroundWorkLine({ agent }: { agent: Agent }) {
-  const work = useWork(agent.id)
+/** The line at the conversation's end; tapped, the sheet. By id alone: the conversation's stream never re-renders it. */
+export const BackgroundWorkLine = memo(function BackgroundWorkLine({ agentId }: { agentId: string }) {
+  const work = useWork(agentId)
   const only = work?.pieces.length === 1 ? work.pieces[0] : undefined
   const [, tick] = useState(0)
   useEffect(() => {
@@ -54,7 +53,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
     <View className="mt-1 mb-2">
       <Pressable
         accessibilityLabel={work.title}
-        onPress={() => router.push({ pathname: '/background', params: { agentId: agent.id } })}
+        onPress={() => router.push({ pathname: '/background', params: { agentId } })}
         className="flex-row items-center gap-2 rounded-xl py-1.5 active:opacity-60"
       >
         <Icon
@@ -71,7 +70,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
         {stoppable && (
           <Pressable
             hitSlop={8}
-            onPress={() => stopAll(agent.id, work.pieces)}
+            onPress={() => stopAll(agentId, work.pieces)}
             className="rounded-full px-2 py-1 active:bg-accent"
           >
             <Text className="text-xs font-medium text-muted-foreground">{t('Stop')}</Text>
@@ -80,7 +79,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
       </Pressable>
     </View>
   )
-}
+})
 
 /** The sheet: each piece of the work, its command, Open sub-agent and Stop. */
 export function BackgroundWorkSheet({ agentId }: { agentId: string }) {

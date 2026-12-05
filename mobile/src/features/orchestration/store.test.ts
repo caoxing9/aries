@@ -1,12 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { globalAttentionCount, globalAttentionSummary } from '@aries/core/attention'
 import { type Agent, type Provider, supervisedWorkersOf } from '@aries/core/model'
 import { rowStatus } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
-import { formatElapsed, workerActivitySummary } from './activity'
+import { useActive } from '@/lib/app'
+import { formatElapsed, subscribeTick, workerActivitySummary } from './activity'
 import {
   cachedAttentionCount,
   cachedBubbledPending,
+  cachedDeliveryCandidates,
+  cachedSupervisedWorkers,
   cachedWorkspaceAgents,
   conciseReplyExcerpt,
   defaultOtherProvider,
@@ -24,6 +27,12 @@ import {
   summarizeConversationSquad,
   summarizeSquadFromWorkers,
 } from './helpers'
+
+// The app's foreground state alone (no native modules): what the shared 1 s ticker listens to.
+vi.mock('@/lib/app', async () => {
+  const { create } = await import('zustand')
+  return { useActive: create(() => ({ session: null, onScreen: null, foreground: true })) }
+})
 
 const makeAgent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -540,5 +549,132 @@ describe('mobile worker spawn planning, delivery parsing, and worker matching', 
     )
     expect(formatBytes(512)).toBe('512 B')
     expect(formatBytes(2048)).toBe('2.0 KB')
+  })
+})
+
+describe('mobile cached worker lookups for streaming-hot selectors', () => {
+  const root = makeAgent({ id: 'root' })
+  const worker = (over: Partial<Agent>): Agent =>
+    makeAgent({
+      parentId: 'root',
+      provider: 'codex',
+      model: 'gpt-5.4',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', isolation: 'shared-readonly' },
+      ...over,
+    })
+
+  it('serves supervised workers from a cached index, reference-stable across unrelated updates', () => {
+    const w1 = worker({ id: 'w1', createdAt: '2026-12-04T00:01:00Z' })
+    const w2 = worker({ id: 'w2', createdAt: '2026-12-04T00:02:00Z', status: 'running' })
+    const gone = worker({ id: 'gone', archived: true, createdAt: '2026-12-04T00:03:00Z' })
+    const agents = { root, w1, w2, gone }
+
+    const first = cachedSupervisedWorkers(agents, 'root')
+    expect(first.map((a) => a.id)).toEqual(supervisedWorkersOf(agents, 'root').map((a) => a.id))
+    expect(cachedSupervisedWorkers(agents, 'root')).toBe(first)
+    // Another conversation changing: the same workers, the same array (no re-render downstream).
+    const unrelated = { ...agents, other: makeAgent({ id: 'other', workspaceId: 'w2' }) }
+    expect(cachedSupervisedWorkers(unrelated, 'root')).toBe(first)
+    // One of its workers changing: a fresh array with the fresh worker.
+    const changed = { ...unrelated, w2: { ...w2, status: 'idle' as const } }
+    const next = cachedSupervisedWorkers(changed, 'root')
+    expect(next).not.toBe(first)
+    expect(next.find((a) => a.id === 'w2')?.status).toBe('idle')
+    // No workers: one shared empty array.
+    expect(cachedSupervisedWorkers({ solo: makeAgent({ id: 'solo' }) }, 'solo')).toBe(
+      cachedSupervisedWorkers({ other: makeAgent({ id: 'other' }) }, 'other'),
+    )
+    expect(summarizeConversationSquad(root, changed)).toEqual(
+      summarizeSquadFromWorkers(root, supervisedWorkersOf(changed, 'root')),
+    )
+  })
+
+  it('keeps archived predecessors among delivery candidates so historical cards never cross-link', () => {
+    const archived = worker({
+      id: 'w-archived',
+      archived: true,
+      createdAt: '2026-12-04T01:00:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', label: 'Concurrency audit' },
+    })
+    const newer = worker({
+      id: 'w-newer',
+      createdAt: '2026-12-04T01:30:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', label: 'Concurrency audit' },
+    })
+    const promoted = worker({
+      id: 'promoted',
+      lineage: { parentAgentId: 'root', visibility: 'promoted', role: 'worker', label: 'Concurrency audit' },
+    })
+    const elsewhere = worker({ id: 'elsewhere', parentId: 'other-root', lineage: { parentAgentId: 'other-root' } })
+    const agents = { root, archived, newer, promoted, elsewhere }
+
+    const candidates = cachedDeliveryCandidates(agents, 'root')
+    // Same set as the row's former full scan: supervised direct children, archived included.
+    const scanned = Object.values(agents).filter(
+      (a) =>
+        !!a.parentId &&
+        a.lineage?.visibility !== 'promoted' &&
+        (a.parentId === 'root' || a.lineage?.parentAgentId === 'root'),
+    )
+    expect(candidates.map((a) => a.id).sort()).toEqual(scanned.map((a) => a.id).sort())
+    expect(candidates.map((a) => a.id)).toContain('w-archived')
+    // Reference-stable across unrelated updates (the next snapshot of the same children).
+    expect(cachedDeliveryCandidates({ ...agents, x: makeAgent({ id: 'x' }) }, 'root')).toBe(candidates)
+    expect(
+      matchDeliveredWorker({ label: 'Concurrency audit', provider: 'codex' }, candidates, '2026-12-04T02:00:00Z'),
+    ).toBeUndefined()
+    // Without the archived one, the newer worker alone matches.
+    const withoutArchived = { root, newer, promoted, elsewhere }
+    expect(
+      matchDeliveredWorker(
+        { label: 'Concurrency audit', provider: 'codex' },
+        cachedDeliveryCandidates(withoutArchived, 'root'),
+        '2026-12-04T02:00:00Z',
+      )?.id,
+    ).toBe('w-newer')
+  })
+})
+
+describe('mobile shared 1 s ticker', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    useActive.setState({ foreground: true })
+  })
+
+  it('stops while the app is in the background and catches up once on return', () => {
+    vi.useFakeTimers()
+    const cb = vi.fn()
+    const release = subscribeTick(cb)
+    vi.advanceTimersByTime(2000)
+    expect(cb).toHaveBeenCalledTimes(2)
+
+    useActive.setState({ foreground: false })
+    vi.advanceTimersByTime(5000)
+    expect(cb).toHaveBeenCalledTimes(2)
+
+    useActive.setState({ foreground: true })
+    // An immediate tick on return, then every second again.
+    expect(cb).toHaveBeenCalledTimes(3)
+    vi.advanceTimersByTime(1000)
+    expect(cb).toHaveBeenCalledTimes(4)
+
+    release()
+    vi.advanceTimersByTime(3000)
+    expect(cb).toHaveBeenCalledTimes(4)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not start in the background, and starts when the app comes to the front', () => {
+    vi.useFakeTimers()
+    useActive.setState({ foreground: false })
+    const cb = vi.fn()
+    const release = subscribeTick(cb)
+    vi.advanceTimersByTime(3000)
+    expect(cb).not.toHaveBeenCalled()
+    useActive.setState({ foreground: true })
+    expect(cb).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
+    expect(cb).toHaveBeenCalledTimes(2)
+    release()
   })
 })

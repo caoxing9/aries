@@ -4,7 +4,7 @@
 // Tapping opens the half-sheet Collaboration Overview (`/collab`).
 
 import { router } from 'expo-router'
-import { useEffect, useMemo } from 'react'
+import { memo, useEffect, useMemo } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
 import { type Agent, isRunning } from '@aries/core/model'
 import { Glass } from '@/components/Glass'
@@ -14,11 +14,37 @@ import { session, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { useElapsed, workerActivitySummary } from './activity'
 import { ProviderStack } from './ProviderStack'
-import { resumeCollaboration, summarizeConversationSquad } from './store'
+import { cachedSupervisedWorkers, resumeCollaboration, summarizeSquadFromWorkers } from './store'
 
 const MAX_LIVE_WATCH = 4
 
-export function CollabHeaderBar({
+/**
+ * The running summary's words: the only part of the pill that reads the featured worker's
+ * timeline, so its stream (and the main conversation's) never re-renders the rest of the bar.
+ */
+function LivePrimaryText({ worker, lead }: { worker: Agent; lead: string }) {
+  useZh()
+  const items = useApp((s) => s.timelines[worker.id]?.items)
+  const activity = workerActivitySummary(worker, items)
+  return (
+    <Text className="shrink text-[13px] font-medium text-foreground" numberOfLines={1}>
+      {`${lead} · ${activity}`}
+    </Text>
+  )
+}
+
+/** The featured worker's running time: its 1 s tick re-renders this text alone. */
+function FeaturedElapsed({ worker }: { worker: Agent }) {
+  const elapsed = useElapsed(isRunning(worker), worker.lastUserMessageAt || worker.createdAt, worker.id)
+  if (!elapsed) return null
+  return (
+    <Text className="text-[11.5px] text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+      {elapsed}
+    </Text>
+  )
+}
+
+export const CollabHeaderBar = memo(function CollabHeaderBar({
   agent,
   topOffset = 0,
   horizontalInset = 16,
@@ -31,14 +57,14 @@ export function CollabHeaderBar({
   onHeight?: (height: number) => void
 }) {
   useZh()
-  const agents = useApp((s) => s.agents)
-  const boards = useApp((s) => s.boards)
-  const providers = useApp((s) => s.providers)
-  const timelines = useApp((s) => s.timelines)
-
-  const squad = useMemo(() => summarizeConversationSquad(agent, agents), [agent, agents])
+  // Reference-stable per parent (cached index by `agents` identity): timeline commits and
+  // unrelated agents' updates neither rescan the agents nor re-render the bar.
+  const workers = useApp((s) => cachedSupervisedWorkers(s.agents, agent.id))
   const boardId = agent.lineage?.rootAgentId || agent.id
-  const boardCount = boards[boardId]?.items.length ?? 0
+  const boardCount = useApp((s) => s.boards[boardId]?.items.length ?? 0)
+  const providers = useApp((s) => s.providers)
+
+  const squad = useMemo(() => summarizeSquadFromWorkers(agent, workers), [agent, workers])
 
   const visible = squad.workers.length > 0 || boardCount > 0 || squad.paused || squad.queuedCount > 0
 
@@ -65,8 +91,6 @@ export function CollabHeaderBar({
   }, [runningIdsKey])
 
   const featured = squad.featuredWorker
-  const featuredRunning = !!featured && isRunning(featured)
-  const elapsed = useElapsed(featuredRunning, featured?.lastUserMessageAt || featured?.createdAt, featured?.id)
 
   if (!visible) return null
 
@@ -74,9 +98,10 @@ export function CollabHeaderBar({
     ? (providers.find((p) => p.id === featured.provider)?.label ?? featured.provider)
     : ''
   const featuredTitle = featured ? featured.lineage?.label || featured.title : ''
-  const featuredActivity = featured ? workerActivitySummary(featured, timelines[featured.id]?.items) : ''
 
   let primaryText: string
+  // Running: the words end with the featured worker's live step, read by `LivePrimaryText` alone.
+  let liveLead: string | null = null
   let secondaryText = ''
   let tone: 'default' | 'warning' | 'destructive' = 'default'
 
@@ -90,10 +115,8 @@ export function CollabHeaderBar({
     primaryText = featuredTitle || t('Waiting approval')
     secondaryText = squad.waitingCount === 1 ? t('Waiting approval') : tf('{} needs you', squad.waitingCount)
   } else if (squad.runningCount > 0) {
-    primaryText =
-      squad.runningCount === 1
-        ? `${featuredProviderLabel || featuredTitle} · ${featuredActivity}`
-        : `${tf('{} running', squad.runningCount)} · ${featuredActivity}`
+    liveLead = squad.runningCount === 1 ? featuredProviderLabel || featuredTitle : tf('{} running', squad.runningCount)
+    primaryText = liveLead
   } else if (squad.failedCount > 0) {
     tone = 'destructive'
     primaryText = featuredTitle || t('Failed')
@@ -138,14 +161,18 @@ export function CollabHeaderBar({
         )}
 
         <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-          <Text
-            className={`shrink text-[13px] font-medium ${
-              tone === 'destructive' ? 'text-destructive' : tone === 'warning' ? 'text-warning' : 'text-foreground'
-            }`}
-            numberOfLines={1}
-          >
-            {primaryText}
-          </Text>
+          {liveLead !== null && featured ? (
+            <LivePrimaryText worker={featured} lead={liveLead} />
+          ) : (
+            <Text
+              className={`shrink text-[13px] font-medium ${
+                tone === 'destructive' ? 'text-destructive' : tone === 'warning' ? 'text-warning' : 'text-foreground'
+              }`}
+              numberOfLines={1}
+            >
+              {primaryText}
+            </Text>
+          )}
           {!!secondaryText && (
             <Text
               className={`shrink-0 text-xs ${
@@ -183,11 +210,7 @@ export function CollabHeaderBar({
           </View>
         ) : squad.runningCount > 0 ? (
           <View className="flex-row items-center gap-1.5">
-            {!!elapsed && (
-              <Text className="text-[11.5px] text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
-                {elapsed}
-              </Text>
-            )}
+            {!!featured && <FeaturedElapsed worker={featured} />}
             <WorkingMark size={12} />
           </View>
         ) : null}
@@ -224,4 +247,4 @@ export function CollabHeaderBar({
       {content}
     </View>
   )
-}
+})
