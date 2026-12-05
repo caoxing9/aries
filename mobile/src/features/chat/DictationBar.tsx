@@ -21,6 +21,10 @@ const TALLEST = 28
 export const useDictating = (chatKey: string | undefined): boolean =>
   useDictation((s) => !!chatKey && s.key === chatKey)
 
+/** What a composer's box held does (the keyboard down): dictates into `chatKey`. Nothing where the build has no microphone. */
+export const hold = (chatKey: string): (() => void) | undefined =>
+  canDictate ? () => void startDictation(chatKey) : undefined
+
 /** The pill's microphone: starts dictating into composer `chatKey`. Nothing where the build has none. */
 export function MicButton({ chatKey }: { chatKey: string }) {
   if (!canDictate) return null

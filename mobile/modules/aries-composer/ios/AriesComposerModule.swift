@@ -6,7 +6,7 @@ public final class AriesComposerModule: Module {
     Name("AriesComposer")
 
     View(AriesComposerView.self) {
-      Events("onChangeContent", "onSelectRange", "onHeight", "onPasteImage", "onPressChip")
+      Events("onChangeContent", "onSelectRange", "onHeight", "onPasteImage", "onPressChip", "onHold")
 
       Prop("content") { (view, json: String) in
         view.pendingContent = json

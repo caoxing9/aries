@@ -37,7 +37,7 @@ import {
   SendButton,
   useCanSend,
 } from '@/features/chat/Composer'
-import { MicButton } from '@/features/chat/DictationBar'
+import { hold, MicButton } from '@/features/chat/DictationBar'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
 import { RecentPhoto } from '@/features/chat/RecentPhoto'
 import { session, useApp } from '@/lib/app'
@@ -252,6 +252,7 @@ export function Draft({
                   insetX={8}
                   insetY={(FIELD - 22) / 2}
                   autoFocus
+                  onHold={hold(NEW_DRAFT)}
                   workspaceId={workspace?.id}
                   cwd={workspace?.directory}
                 />
