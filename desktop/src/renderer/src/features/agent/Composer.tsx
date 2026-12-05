@@ -22,6 +22,7 @@ import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
 import { DictationStatus } from '../composer/DictationStatus'
 import { cancelDictation } from '../composer/speech'
+import { hasQuotesFor, useTimelineUi } from '../timeline/store'
 
 export type ComposerContext = SuggestContext
 
@@ -75,9 +76,11 @@ export function Composer({
   const file = useRef<HTMLInputElement>(null)
   useZh()
 
+  const hasQuotes = useTimelineUi((s) => hasQuotesFor(s.quotes, key))
   const out = state ? outgoing(state) : null
-  const empty = !out || isEmpty(out)
-  const offered = !!suggestion && empty && !running && !dictating
+  const textEmpty = !out || isEmpty(out)
+  const empty = textEmpty && !hasQuotes
+  const offered = !!suggestion && textEmpty && !hasQuotes && !running && !dictating
   const shownPlaceholder = dictating
     ? t('Listening… press the microphone again when you are done')
     : offered
@@ -225,7 +228,12 @@ export function Composer({
         )}
         // A press on the card that nothing else takes is a press on the text.
         onMouseDown={(e) => {
-          if ((e.target as HTMLElement).closest('button, .cm-content, input')) return
+          if (
+            (e.target as HTMLElement).closest(
+              'button, .cm-content, input, textarea, [data-testid="composer-quote-editor"]',
+            )
+          )
+            return
           e.preventDefault()
           viewRef.current?.focus()
         }}

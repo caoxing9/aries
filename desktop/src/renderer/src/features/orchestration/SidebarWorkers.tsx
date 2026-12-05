@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { t } from '@/i18n'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isRunning, isWorkerActionableForApply, workerOutcome } from '@aries/core/model'
 import { conversationTitle, rowStatus } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { openAgent, stopAgent, useApp } from '@/store/app'
@@ -30,17 +30,10 @@ import { Spark, StatusMark } from '../shell/StatusMark'
 import { useElapsed, workerActivitySummary } from './activity'
 import { applyWorkerChanges, cleanupWorker, openWorkerView, useOrchestration } from './store'
 
-/** True when a worker is active, awaiting approval, or has unapplied worktree changes worth surfacing. */
-export function workerNeedsAttentionInTree(w: Agent): boolean {
+/** True when a worker is active, awaiting approval, or has genuinely actionable user-owned changes. */
+export function workerNeedsAttentionInTree(w: Agent, parent?: Agent): boolean {
   if (isRunning(w) || w.pending.length > 0) return true
-  const lineage = w.lineage
-  const diff = lineage?.diffStat
-  return (
-    lineage?.isolation === 'worktree' &&
-    !lineage.appliedAt &&
-    !lineage.worktreeRemoved &&
-    ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
-  )
+  return isWorkerActionableForApply(w, parent)
 }
 
 /**
@@ -120,29 +113,41 @@ export function SidebarTreeCollapsedCount({
   )
 }
 
-/** Indented tree branch listing a conversation's supervised child workers. */
+/**
+ * Indented tree branch listing ONLY active, pending-approval, genuinely actionable, or
+ * currently inspected child workers — historical completed subtasks stay out of the sidebar
+ * so navigation never drowns in past orchestration runs.
+ */
 export function SidebarWorkerTree({ parentId, workers }: { parentId: string; workers: Agent[] }) {
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === parentId ? s.openWorker : null))
   const parentOpen = useApp((s) => s.view.kind === 'workspace' && s.view.agentId === parentId)
-  if (!workers.length) return null
+  const parent = useApp((s) => s.agents[parentId])
+  const visible = workers.filter(
+    (w) =>
+      isRunning(w) ||
+      w.pending.length > 0 ||
+      isWorkerActionableForApply(w, parent) ||
+      (parentOpen && openWorker?.workerId === w.id),
+  )
+  if (!visible.length) return null
 
   // Index of the last running (or waiting) child so the vertical trunk flows continuously down to it.
   let lastRunningIdx = -1
   let lastWaitingIdx = -1
-  workers.forEach((w, i) => {
+  visible.forEach((w, i) => {
     if (w.pending.length > 0) lastWaitingIdx = i
     else if (isRunning(w)) lastRunningIdx = i
   })
 
   return (
     <div className="relative mx-2 mb-1.5 pl-[28px]" data-testid="sidebar-worker-tree">
-      {workers.map((w, idx) => (
+      {visible.map((w, idx) => (
         <SidebarWorkerRow
           key={w.id}
           parentId={parentId}
           worker={w}
           isFirst={idx === 0}
-          isLast={idx === workers.length - 1}
+          isLast={idx === visible.length - 1}
           trunkFlowBelow={idx < lastRunningIdx}
           trunkWarnBelow={idx < lastWaitingIdx && idx >= lastRunningIdx}
           selected={parentOpen && openWorker?.workerId === w.id}
@@ -297,19 +302,16 @@ function SidebarWorkerRow({
   const running = isRunning(w)
   const waiting = w.pending.length > 0
   const activeRun = running && !waiting
-  const failed = w.status === 'error'
+  const parent = useApp((s) => s.agents[parentId])
+  const outcome = workerOutcome(w)
+  const interrupted = outcome === 'interrupted'
+  const failed = outcome === 'failed'
   const status = rowStatus(w)
   const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
   const lineage = w.lineage
   const diff = lineage?.diffStat
   const label = lineage?.label || conversationTitle(w)
-  const isWorktree = lineage?.isolation === 'worktree'
-  const canApply =
-    isWorktree &&
-    !running &&
-    !lineage?.appliedAt &&
-    !lineage?.worktreeRemoved &&
-    ((diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0)
+  const canApply = isWorkerActionableForApply(w, parent)
 
   const open = () => {
     const view = useApp.getState().view
@@ -353,7 +355,7 @@ function SidebarWorkerRow({
         isFirst={isFirst}
         isLast={isLast}
         running={activeRun}
-        waiting={waiting}
+        waiting={waiting || interrupted}
         failed={failed}
         selected={selected}
         trunkFlowBelow={trunkFlowBelow}

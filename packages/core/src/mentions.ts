@@ -45,6 +45,13 @@ export interface ModelDisplayParts {
 
 export type MentionTextPart = { text: string } | { mention: DirectModelTarget; raw: string }
 
+/** Strips internal routing/gateway namespace prefixes (e.g. `teable-ai-gateway/gpt-6.2-astra` -> `gpt-6.2-astra`). */
+export function cleanModelId(modelId: string): string {
+  const trimmed = modelId.trim()
+  const slash = trimmed.lastIndexOf('/')
+  return slash >= 0 && slash < trimmed.length - 1 ? trimmed.slice(slash + 1) : trimmed
+}
+
 /**
  * Formats a provider + optional model id into crisp, non-redundant human display
  * parts (avoiding `"Gemini · Gemini 3.1 Pro"` or raw `"claude-sonnet-4-6"` ids,
@@ -60,7 +67,7 @@ export function modelDisplayParts(
   const pLabel = p?.label || providerId
   if (!modelId) return { providerId, primary: pLabel, full: pLabel }
   const m = p?.models.find((x) => x.id === modelId)
-  const mLabel = m?.label || modelId
+  const mLabel = m?.label || cleanModelId(modelId)
   const pLower = pLabel.toLowerCase()
   const mLower = mLabel.toLowerCase()
   const hasSiblings = providerHasFamilySiblings(providerId, providers)

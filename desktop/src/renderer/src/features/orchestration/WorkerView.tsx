@@ -15,6 +15,7 @@ import {
   GitBranch,
   Loader2,
   MessageSquareReply,
+  RotateCw,
   Shield,
   ShieldCheck,
   Square,
@@ -32,7 +33,14 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { t, tf, useZh } from '@/i18n'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { type Agent, isRunning, type Opt, type WorkerArtifact } from '@aries/core/model'
+import {
+  type Agent,
+  isRunning,
+  isWorkerActionableForApply,
+  type Opt,
+  type WorkerArtifact,
+  workerOutcome,
+} from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { client, loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
@@ -46,6 +54,7 @@ import {
   cleanupWorker,
   closeWorkerView,
   lastAssistantReply,
+  openDelegateDialog,
   openForwardWorkerDialog,
   openWorkerDiffDialog,
   sendToWorker,
@@ -105,10 +114,12 @@ function WorkerArtifactsStrip({
   worker,
   artifacts,
   running,
+  canCopy,
 }: {
   worker: Agent
   artifacts: WorkerArtifact[]
   running: boolean
+  canCopy: boolean
 }) {
   const [expanded, setExpanded] = useState(true)
   const [selected, setSelected] = useState<Set<string>>(() => new Set(artifacts.map((a) => a.relativePath)))
@@ -187,7 +198,7 @@ function WorkerArtifactsStrip({
           <FolderOutput className="size-3.5 text-primary" />
           <span>{tf(artifacts.length === 1 ? 'Produced {} file' : 'Produced {} files', artifacts.length)}</span>
         </button>
-        {!running && (
+        {!running && canCopy && (
           <Button
             size="sm"
             className="h-7 px-2.5 text-[12px]"
@@ -327,6 +338,7 @@ export function WorkerView({
   const [replyText, setReplyText] = useState('')
   const [sending, setSending] = useState(false)
   const [applying, setApplying] = useState(false)
+  const [composerOpen, setComposerOpen] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -351,13 +363,20 @@ export function WorkerView({
   }, [embedded])
 
   const actions = useMemo(() => ({ agentId: workerId, readOnly: false }), [workerId])
-  const latestReply = useMemo(() => {
+  const { latestReply, initialPrompt } = useMemo(() => {
     const items = timeline?.items ?? []
-    for (let i = items.length - 1; i >= 0; i--) {
+    let reply = ''
+    let prompt = ''
+    for (let i = 0; i < items.length; i++) {
       const it = items[i]
-      if (it.kind === 'assistant' && it.text.trim()) return it.text.trim()
+      if (!prompt && it.kind === 'user' && it.source !== 'orchestration' && it.text.trim()) {
+        prompt = it.text.trim()
+      }
+      if (it.kind === 'assistant' && it.text.trim()) {
+        reply = it.text.trim()
+      }
     }
-    return ''
+    return { latestReply: reply, initialPrompt: prompt }
   }, [timeline?.items])
 
   if (!worker || worker.archived) {
@@ -397,10 +416,16 @@ export function WorkerView({
   const artifacts = lineage?.artifacts ?? []
   const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0 || diff.files.length > 0)
   const canPreviewDiff = isWorktree && !lineage?.worktreeRemoved && hasDiff
-  const canApply = isWorktree && !running && !lineage?.worktreeRemoved && !lineage?.appliedAt && hasDiff
+  const canApply = isWorktree && isWorkerActionableForApply(worker, parent)
+  const outcome = workerOutcome(worker)
+  const canRetry = !running && (outcome === 'interrupted' || outcome === 'failed')
+  const showFollowUpComposer = composerOpen || lineage?.role === 'side' || replyText.length > 0
   const canSendBack =
-    !running && (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
-  const canForward = !running && !!parent && (!!latestReply || (isIsolatedDir && artifacts.length > 0))
+    !running &&
+    outcome !== 'interrupted' &&
+    outcome !== 'failed' &&
+    (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
+  const canForward = !running && !canRetry && !!parent && (!!latestReply || (isIsolatedDir && artifacts.length > 0))
   const hasMetaOrActions =
     isReadOnly ||
     isWorktree ||
@@ -408,6 +433,7 @@ export function WorkerView({
     (!isReadOnly && workerModes.length > 0) ||
     hasDiff ||
     !!lineage?.appliedAt ||
+    canRetry ||
     canSendBack ||
     canForward ||
     canPreviewDiff ||
@@ -456,11 +482,11 @@ export function WorkerView({
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <StatusDot
               status={
-                worker.pending.length
+                worker.pending.length || outcome === 'interrupted'
                   ? 'needs-you'
                   : running
                     ? 'running'
-                    : worker.status === 'error'
+                    : outcome === 'failed'
                       ? 'failed'
                       : 'done'
               }
@@ -479,7 +505,7 @@ export function WorkerView({
               <Button
                 size="icon"
                 variant="ghost"
-                className="size-6.5 text-muted-foreground hover:text-(--danger)"
+                className="-mr-1 size-6.5 text-muted-foreground hover:text-(--danger)"
                 title={t('Archive worker')}
                 aria-label={t('Archive worker')}
                 onClick={() => void cleanupWorker(worker.id)}
@@ -537,8 +563,46 @@ export function WorkerView({
               </span>
             )}
 
-            {(canSendBack || canForward || canPreviewDiff || canApply) && (
+            {(canRetry || canSendBack || canForward || canPreviewDiff || canApply) && (
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {canRetry && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-6.5 px-2 text-[11.5px]"
+                      disabled={sending}
+                      onClick={() => {
+                        setSending(true)
+                        void sendToWorker(
+                          worker.id,
+                          initialPrompt || t('Retry the interrupted subtask cleanly.'),
+                        ).finally(() => setSending(false))
+                      }}
+                      data-testid="worker-retry-btn"
+                    >
+                      <RotateCw className="size-3" />
+                      {t('Retry')}
+                    </Button>
+                    {parent && (
+                      <Button
+                        size="sm"
+                        className="h-6.5 px-2.5 text-[11.5px]"
+                        onClick={() =>
+                          openDelegateDialog(parent, {
+                            prompt: initialPrompt || lineage?.label || worker.title,
+                            isolation: isReadOnly ? 'readonly' : 'isolated',
+                            label: lineage?.label || worker.title,
+                          })
+                        }
+                        data-testid="worker-retry-other-model-btn"
+                      >
+                        <Forward className="size-3" />
+                        {t('Retry with another model')}
+                      </Button>
+                    )}
+                  </>
+                )}
                 {canSendBack && (
                   <Button
                     size="sm"
@@ -610,43 +674,105 @@ export function WorkerView({
 
       {/* Non-git isolated-dir produced artifacts preview & copy bar */}
       {isIsolatedDir && artifacts.length > 0 && (
-        <WorkerArtifactsStrip worker={worker} artifacts={artifacts} running={running} />
+        <WorkerArtifactsStrip
+          worker={worker}
+          artifacts={artifacts}
+          running={running}
+          canCopy={isWorkerActionableForApply(worker, parent)}
+        />
       )}
 
-      {/* Bottom permissions + multiline follow-up composer */}
+      {/* Bottom permissions + OpenCode/T3/Emdash-style 32px status bar (expands composer on demand) */}
       <div
         className={cn(
           'mx-auto w-full',
-          embedded ? 'px-3.5 pt-2 pb-3.5' : 'max-w-[var(--content-width,868px)] px-6 pt-2 pb-4',
+          embedded ? 'px-3.5 pt-2 pb-3' : 'max-w-[var(--content-width,868px)] px-6 pt-2 pb-4',
         )}
       >
         {worker.pending[0] && (
           <PermissionCard key={worker.pending[0].id} agentId={worker.id} permission={worker.pending[0]} />
         )}
-        <div className="flex items-end gap-2 rounded-2xl border bg-card px-3.5 py-2 shadow-sm focus-within:border-primary/60">
-          <textarea
-            ref={inputRef}
-            rows={2}
-            value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                void sendFollowUp()
-              }
-            }}
-            placeholder={tf('Follow up with {}…', providerLabel)}
-            className="scroll-thin max-h-36 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-1 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
-          />
-          <Button
-            size="sm"
-            className="mb-0.5 h-8 shrink-0 px-3.5 text-[12.5px]"
-            disabled={!replyText.trim() || sending}
-            onClick={() => void sendFollowUp()}
+        {showFollowUpComposer ? (
+          <div className="flex items-end gap-2 rounded-2xl border bg-card px-3.5 py-2 shadow-sm focus-within:border-primary/60">
+            <textarea
+              ref={inputRef}
+              rows={2}
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void sendFollowUp()
+                }
+              }}
+              placeholder={tf('Follow up with {}…', providerLabel)}
+              className="scroll-thin max-h-36 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-1 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+            />
+            <Button
+              size="sm"
+              className="mb-0.5 h-8 shrink-0 px-3.5 text-[12.5px]"
+              disabled={!replyText.trim() || sending}
+              onClick={() => void sendFollowUp()}
+            >
+              {t('Send')}
+            </Button>
+          </div>
+        ) : (
+          <div
+            data-testid="worker-status-bar"
+            className="flex h-8 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border border-border/60 bg-muted/30 px-2.5 text-[12px] text-muted-foreground"
           >
-            {t('Send')}
-          </Button>
-        </div>
+            <Mark provider={worker.provider} size={13} />
+            {modelDisplay && (
+              <>
+                <span className="min-w-0 truncate font-medium text-foreground/85">{modelDisplay}</span>
+                <span className="shrink-0 opacity-45">·</span>
+              </>
+            )}
+            <span
+              className={cn(
+                'shrink-0',
+                outcome === 'interrupted' && 'font-medium text-(--warn)',
+                outcome === 'failed' && 'font-medium text-(--danger)',
+              )}
+            >
+              {outcome === 'running'
+                ? t('Working')
+                : outcome === 'waiting'
+                  ? t('Waiting approval')
+                  : outcome === 'interrupted'
+                    ? t('Interrupted')
+                    : outcome === 'failed'
+                      ? t('Failed')
+                      : lineage?.appliedAt
+                        ? t('Applied')
+                        : lineage?.settledReason === 'merged'
+                          ? t('Merged')
+                          : t('Completed')}
+            </span>
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setComposerOpen(true)
+                  queueMicrotask(() => inputRef.current?.focus())
+                }}
+                className="rounded-md px-2 py-0.5 text-[11.5px] font-medium text-foreground/80 hover:bg-background hover:text-foreground"
+              >
+                {t('Ask follow-up')}
+              </button>
+              {!embedded && (
+                <button
+                  type="button"
+                  onClick={() => closeWorkerView(true)}
+                  className="rounded-md px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-background hover:text-foreground"
+                >
+                  {t('Back to main')}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

@@ -43,7 +43,7 @@ describe('orchestration activity helpers', () => {
       pendingPermissions: [{ id: 'perm-1', kind: 'tool', name: 'Bash', actions: [] }],
       lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised', isolation: 'worktree' },
     })!
-    expect(workerActivitySummary(waiting)).toContain('Bash')
+    expect(workerActivitySummary(waiting)).toContain('Run command')
 
     const done = agentOf({
       id: 'w3',

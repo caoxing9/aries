@@ -56,7 +56,15 @@ while IFS= read -r line; do
       elif printf '%s' "$line" | grep -q "Aries Worker Results"; then
         if printf '%s' "$line" | grep -q "Live review complete"; then
           say '{"type":"assistant","message":{"content":[{"type":"text","text":"Received reviewer callback automatically and verified all findings."}]}}'
+        elif printf '%s' "$line" | grep -q "user-worker1.txt"; then
+          say '{"type":"assistant","message":{"content":[{"type":"text","text":"Noted user-delegated worker 1 completion."}]}}'
+        elif printf '%s' "$line" | grep -q "user-worker2.txt"; then
+          say '{"type":"assistant","message":{"content":[{"type":"text","text":"Noted user-delegated worker 2 completion."}]}}'
         else
+          w1id=$(printf '%s' "$line" | sed -n 's/.*w1 (.\\([0-9a-f-]*\\).).*/\\1/p')
+          if [ -n "$w1id" ]; then
+            aries-service worker apply "$w1id" >/dev/null 2>&1 || true
+          fi
           say '{"type":"assistant","message":{"content":[{"type":"text","text":"Synthesized both Codex workers cleanly."}]}}'
         fi
       elif printf '%s' "$line" | grep -qE "Side Chat|Side Question"; then
@@ -97,12 +105,20 @@ while IFS= read -r line; do
         reply="Design the cache layer"
       else
         reply="Codex picked up the handoff and completed cleanly."
-        if printf '%s' "$line" | grep -q "Edit worker1"; then
+        if printf '%s' "$line" | grep -q "Continue implementing the cache"; then
+          reply="Codex picked up the handoff and completed cleanly."
+        elif printf '%s' "$line" | grep -q "Edit worker1"; then
           printf 'from-worker-1\\n' > worker1.txt
           reply="Implemented worker1.txt in isolated worktree."
         elif printf '%s' "$line" | grep -q "Edit worker2"; then
           printf 'from-worker-2\\n' > worker2.txt
           reply="Implemented worker2.txt in isolated worktree."
+        elif printf '%s' "$line" | grep -q "Edit user-worker-1"; then
+          printf 'from-user-worker-1\\n' > user-worker1.txt
+          reply="Implemented user-worker1.txt in isolated worktree."
+        elif printf '%s' "$line" | grep -q "Edit user-worker-2"; then
+          printf 'from-user-worker-2\\n' > user-worker2.txt
+          reply="Implemented user-worker2.txt in isolated worktree."
         elif printf '%s' "$line" | grep -q "LIVE_REVIEW_SLOW"; then
           say "{\\"id\\":$id,\\"result\\":{\\"turn\\":{\\"id\\":\\"turn-live\\"}}}"
           say '{"method":"turn/started","params":{"turn":{"id":"turn-live"}}}'
@@ -132,6 +148,7 @@ done
 )
 
 const t = await launch({
+  width: 1360,
   serviceBin: serviceWrapper,
   files: {
     '.codex/auth.json': JSON.stringify({ tokens: { access_token: 'mock-codex-token' } }),
@@ -194,6 +211,7 @@ try {
     await page.getByText('Claude analyzed the repository').first().waitFor({ timeout: 10_000 })
     await shot('side-chat-worker-view')
     await panel.getByRole('button', { name: 'Quote to main' }).click()
+    await page.getByTestId('composer-quote-row').first().waitFor({ timeout: 5_000 })
   })
 
   await step(
@@ -220,27 +238,71 @@ try {
     },
   )
 
-  await step('cross-provider cohort delegation + workers board + apply worktree', async () => {
+  await step('cross-provider cohort delegation + folded run + agent worker apply + side-pane view', async () => {
     const box = composer()
     await box.fill('DELEGATE_COHORT')
     await box.press('Enter')
     await page.getByText('Synthesized both Codex workers cleanly.').first().waitFor({ timeout: 45_000 })
-    const workersTray = page.getByRole('button', { name: /Workers ·/ }).first()
-    await workersTray.waitFor({ timeout: 15_000 })
-    await workersTray.click()
-    await page.getByRole('button', { name: /w1/ }).first().waitFor({ timeout: 10_000 })
-    await shot('delegation-workers-board')
-    await page.getByRole('button', { name: /w1/ }).first().click()
-    const panel = page.getByTestId('workers-panel')
-    await panel.getByText('Implemented worker1.txt in isolated worktree.').first().waitFor({ timeout: 20_000 })
-    await shot('worker-view-worktree')
-    await panel.getByRole('button', { name: 'Apply changes' }).click()
-    await page.waitForTimeout(800)
+    // Agent itself applied w1 via `aries-service worker apply` during synthesis.
     if (!existsSync(join(t.project, 'worker1.txt'))) {
-      throw new Error('worker1.txt was not applied to main project directory')
+      throw new Error('worker1.txt was not applied to main project directory by agent')
     }
     const content = readFileSync(join(t.project, 'worker1.txt'), 'utf8')
     if (content.trim() !== 'from-worker-1') throw new Error(`unexpected worker1.txt content: ${content}`)
+    // Multi-wave cohort settles into one collapsed OrchestrationRunRow above the final synthesis reply.
+    const runRow = page.getByTestId('orchestration-run-row').last()
+    await runRow.waitFor({ timeout: 15_000 })
+    await page.waitForFunction(
+      () => {
+        const els = document.querySelectorAll('[data-testid="orchestration-run-row"]')
+        const last = els[els.length - 1]
+        return !!last && !last.hasAttribute('data-open')
+      },
+      undefined,
+      { timeout: 10_000 },
+    )
+    await runRow.locator('button').first().click()
+    const delivery = page.getByTestId('orchestration-delivery').last()
+    await delivery.waitFor({ timeout: 10_000 })
+    await shot('delegation-folded-run')
+    await delivery.getByRole('button', { name: /w1/ }).first().click()
+    const panel = page.getByTestId('workers-panel')
+    await panel.getByText('Implemented worker1.txt in isolated worktree.').first().waitFor({ timeout: 20_000 })
+    // Settled agent-managed worker shows sleek bottom status bar and NO ghost Apply changes button.
+    await panel.getByTestId('worker-status-bar').waitFor({ timeout: 10_000 })
+    if ((await panel.getByRole('button', { name: 'Apply changes' }).count()) > 0) {
+      throw new Error('settled agent-managed worker should not show ghost Apply changes button')
+    }
+    await shot('worker-view-settled-agent')
+  })
+
+  await step('user-initiated /delegate worktree + UI Apply changes + pending user worktree', async () => {
+    const box = composer()
+    await box.fill('/delegate Edit user-worker-1')
+    await box.press('Enter')
+    const dlg = page.getByTestId('delegate-dialog')
+    await dlg.waitFor({ timeout: 10_000 })
+    await dlg.getByTestId('delegate-submit-btn').click()
+    await dlg.waitFor({ state: 'hidden', timeout: 10_000 })
+    const panel = page.getByTestId('workers-panel')
+    await panel.getByText('Implemented user-worker1.txt in isolated worktree.').first().waitFor({ timeout: 30_000 })
+    await shot('worker-view-worktree')
+    await panel.getByRole('button', { name: 'Apply changes' }).click()
+    await page.waitForTimeout(800)
+    if (!existsSync(join(t.project, 'user-worker1.txt'))) {
+      throw new Error('user-worker1.txt was not applied to main project directory')
+    }
+    const content = readFileSync(join(t.project, 'user-worker1.txt'), 'utf8')
+    if (content.trim() !== 'from-user-worker-1') throw new Error(`unexpected user-worker1.txt content: ${content}`)
+
+    // Spawn a second user-initiated worktree worker and leave it unapplied so Sidebar tree & Needs you surface it.
+    await box.fill('/delegate Edit user-worker-2')
+    await box.press('Enter')
+    await dlg.waitFor({ timeout: 10_000 })
+    await dlg.getByTestId('delegate-submit-btn').click()
+    await dlg.waitFor({ state: 'hidden', timeout: 10_000 })
+    await panel.getByText('Implemented user-worker2.txt in isolated worktree.').first().waitFor({ timeout: 30_000 })
+    await page.getByText('Noted user-delegated worker 2 completion.').first().waitFor({ timeout: 30_000 })
   })
 
   await step('Review with… cross-model reviewer', async () => {
@@ -249,7 +311,11 @@ try {
     await page.getByRole('button', { name: 'Review with…' }).first().waitFor({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Review with…' }).first().click()
     await shot('review-with-menu')
-    await page.getByRole('button', { name: /Codex/i }).first().click()
+    // Click Codex inside the Review with… popover (avoid matching clickable delivery rows in the timeline).
+    await page
+      .getByRole('button', { name: /^Codex$/i })
+      .last()
+      .click()
     const panel = page.getByTestId('workers-panel')
     await panel.getByText('Codex Review: worker1.txt looks good').first().waitFor({ timeout: 30_000 })
     await shot('reviewer-worker-view')
@@ -299,10 +365,10 @@ try {
       // Close the right Explorer so the conversation pane has room for pinned floating mode.
       await page.getByRole('button', { name: 'Toggle explorer' }).click()
       await trigger.click()
-      await inspector.waitFor({ state: 'visible', timeout: 10_000 })
-      if ((await inspector.getAttribute('data-summary-mode')) !== 'pinned') {
-        throw new Error('expected pinned mode when conversation pane has enough room')
-      }
+      await page.locator('[data-testid="session-inspector"][data-summary-mode="pinned"]').waitFor({
+        state: 'visible',
+        timeout: 10_000,
+      })
       await shot('session-inspector-card')
       // Pressing Escape or clicking elsewhere keeps the pinned Summary card open.
       await page.keyboard.press('Escape')
@@ -335,7 +401,14 @@ try {
       .click()
     const decisionsPage = page.getByTestId('decisions-page')
     await decisionsPage.waitFor({ timeout: 10_000 })
-    await decisionsPage.getByText('w2').first().waitFor({ timeout: 10_000 })
+    await decisionsPage
+      .getByText(/Edit user-worker-2/i)
+      .first()
+      .waitFor({ timeout: 10_000 })
+    // Agent-managed worker w2 must never trigger a ghost Needs you alert.
+    if ((await decisionsPage.getByText(/^w2$/).count()) > 0) {
+      throw new Error('agent-managed worker w2 should not appear in Needs you')
+    }
     await shot('needs-you-page')
   })
 

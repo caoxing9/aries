@@ -19,7 +19,7 @@ import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
-import { isSupervisedWorker } from '@aries/core/model'
+import { isSupervisedWorker, isWorkerActionableForApply, workerOutcome } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { goBack, openAgent, showPage, useApp } from '@/store/app'
 import { PermissionCard } from '../agent/PermissionCard'
@@ -153,12 +153,15 @@ function DecisionsPage() {
               </h2>
               {problems.map((a) => {
                 const paused = a.collaborationStopped || (a.consecutiveWorkerFailures ?? 0) >= 3
+                const interrupted = !paused && workerOutcome(a) === 'interrupted'
                 return (
                   <div
                     key={a.id}
-                    className="flex flex-wrap items-center gap-3 rounded-xl border border-(--danger)/30 bg-card px-4 py-3"
+                    className={`flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3 ${
+                      interrupted ? 'border-(--dot-warning)/40' : 'border-(--danger)/30'
+                    }`}
                   >
-                    <AlertTriangle className="size-4 shrink-0 text-(--danger)" />
+                    <AlertTriangle className={`size-4 shrink-0 ${interrupted ? 'text-(--warn)' : 'text-(--danger)'}`} />
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="truncate text-[13.5px] font-medium text-foreground">
                         {a.lineage?.label || conversationTitle(a)}
@@ -166,7 +169,9 @@ function DecisionsPage() {
                       <span className="text-[12px] text-muted-foreground">
                         {paused
                           ? t('Worker orchestration paused — click Resume to deliver queued results')
-                          : t('Last turn failed')}
+                          : interrupted
+                            ? a.lineage?.interruptedReason || t('Interrupted')
+                            : t('Last turn failed')}
                       </span>
                     </div>
                     {paused && (
@@ -238,7 +243,7 @@ function DecisionsPage() {
                       </span>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {w.lineage?.isolation === 'worktree' && !w.lineage.appliedAt && (
+                      {w.lineage?.isolation === 'worktree' && isWorkerActionableForApply(w, parent) && (
                         <>
                           <Button
                             size="sm"
@@ -259,7 +264,7 @@ function DecisionsPage() {
                           </Button>
                         </>
                       )}
-                      {isIsoDir && !w.lineage?.appliedAt && artifacts.length > 0 && (
+                      {isIsoDir && isWorkerActionableForApply(w, parent) && artifacts.length > 0 && (
                         <Button size="sm" className="h-8 px-3 text-[12.5px]" onClick={() => void applyWorkerChanges(w)}>
                           <Copy className="size-3.5" />
                           {t('Copy to workspace')}

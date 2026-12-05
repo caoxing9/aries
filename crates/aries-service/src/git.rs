@@ -943,36 +943,45 @@ pub async fn diff_summary(cwd: &str, base: Option<&str>) -> Option<Value> {
     {
         return None;
     }
+    let root = command(cwd, "git", &["rev-parse", "--show-toplevel"])
+        .await
+        .ok()?;
+    let root = root.trim();
+    if root.is_empty() {
+        return None;
+    }
     let target = base.filter(|s| !s.is_empty()).unwrap_or("HEAD");
     let mut additions: u64 = 0;
     let mut deletions: u64 = 0;
     let mut files: Vec<String> = Vec::new();
-    if let Ok(stats) = command(cwd, "git", &["diff", "--no-renames", "--numstat", target, "--"]).await {
-        for row in stats.lines() {
-            let mut fields = row.splitn(3, '\t');
-            let (Some(add), Some(del), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
-                continue;
-            };
-            additions += add.parse::<u64>().unwrap_or(0);
-            deletions += del.parse::<u64>().unwrap_or(0);
-            if files.len() < 100 {
-                files.push(path.to_owned());
-            }
+    let stats = command(root, "git", &["diff", "--no-renames", "--numstat", target, "--"])
+        .await
+        .ok()?;
+    for row in stats.lines() {
+        let mut fields = row.splitn(3, '\t');
+        let (Some(add), Some(del), Some(path)) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        additions += add.parse::<u64>().unwrap_or(0);
+        deletions += del.parse::<u64>().unwrap_or(0);
+        if files.len() < 100 {
+            files.push(path.to_owned());
         }
     }
-    if let Ok(untracked) = command(cwd, "git", &["ls-files", "--others", "--exclude-standard"]).await {
-        for path in untracked.lines().filter(|l| !l.is_empty()) {
-            if !files.iter().any(|f| f == path) && files.len() < 100 {
-                let full = Path::new(cwd).join(path);
-                if let Ok(meta) = std::fs::symlink_metadata(&full)
-                    && meta.is_file()
-                    && meta.len() < 512_000
-                    && let Ok(text) = tokio::fs::read_to_string(&full).await
-                {
-                    additions += text.lines().count() as u64;
-                }
-                files.push(path.to_owned());
+    let untracked = command(root, "git", &["ls-files", "--others", "--exclude-standard"])
+        .await
+        .ok()?;
+    for path in untracked.lines().filter(|l| !l.is_empty()) {
+        if !files.iter().any(|f| f == path) && files.len() < 100 {
+            let full = Path::new(root).join(path);
+            if let Ok(meta) = std::fs::symlink_metadata(&full)
+                && meta.is_file()
+                && meta.len() < 512_000
+                && let Ok(text) = tokio::fs::read_to_string(&full).await
+            {
+                additions += text.lines().count() as u64;
             }
+            files.push(path.to_owned());
         }
     }
     Some(json!({
@@ -1194,9 +1203,155 @@ async fn run_git_apply(
         .map_err(|error| error.to_string())
 }
 
-/// Applies all or selected `paths` made inside a worker worktree (both committed
-/// commits since `base_sha` and uncommitted tracked/untracked files) into
-/// `target_cwd`, running conflict pre-flight checks first so a conflicting apply
+/// Compares two untracked filesystem entries strictly by entry type, Unix executable mode,
+/// symlink target, or bounded-memory byte-for-byte streaming (never following symlinks or opening FIFOs).
+fn untracked_entries_identical(src: &Path, dst: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(src_meta), Ok(dst_meta)) = (std::fs::symlink_metadata(src), std::fs::symlink_metadata(dst)) else {
+        return false;
+    };
+    let src_ty = src_meta.file_type();
+    let dst_ty = dst_meta.file_type();
+    if src_ty.is_symlink() {
+        return dst_ty.is_symlink()
+            && std::fs::read_link(src).ok() == std::fs::read_link(dst).ok();
+    }
+    if !src_ty.is_file() || !dst_ty.is_file() {
+        return false;
+    }
+    if src_meta.len() != dst_meta.len() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if (src_meta.permissions().mode() & 0o111) != (dst_meta.permissions().mode() & 0o111) {
+            return false;
+        }
+    }
+    let (Ok(mut f_src), Ok(mut f_dst)) = (std::fs::File::open(src), std::fs::File::open(dst)) else {
+        return false;
+    };
+    let mut buf_a = [0u8; 64 * 1024];
+    let mut buf_b = [0u8; 64 * 1024];
+    loop {
+        let Ok(n_a) = f_src.read(&mut buf_a) else {
+            return false;
+        };
+        if n_a == 0 {
+            let Ok(n_b) = f_dst.read(&mut buf_b[..1]) else {
+                return false;
+            };
+            return n_b == 0;
+        }
+        if f_dst.read_exact(&mut buf_b[..n_a]).is_err() {
+            return false;
+        }
+        if buf_a[..n_a] != buf_b[..n_a] {
+            return false;
+        }
+    }
+}
+
+/// Read-only check verifying whether every edit in `worker_cwd` (relative to `base_sha`)
+/// is already present in `target_cwd` (e.g. applied manually via `git apply` or squash-merged
+/// into the parent branch). Never mutates either working tree, and conservatively returns
+/// `Ok(false)` on any incomplete or failed Git inspection.
+pub async fn worktree_changes_already_in_target(
+    target_cwd: &str,
+    worker_cwd: &str,
+    base_sha: &str,
+) -> Result<bool, String> {
+    if !Path::new(worker_cwd).is_dir() || !Path::new(target_cwd).is_dir() {
+        return Ok(false);
+    }
+    if base_sha.is_empty() || base_sha.starts_with('-') {
+        return Ok(false);
+    }
+
+    // Resolve repository top-level worktree roots so subdirectory `cwd`s never cause
+    // `git apply --check` or untracked path joins to inspect the wrong directory.
+    let Ok(worker_root) = command(worker_cwd, "git", &["rev-parse", "--show-toplevel"]).await else {
+        return Ok(false);
+    };
+    let Ok(target_root) = command(target_cwd, "git", &["rev-parse", "--show-toplevel"]).await else {
+        return Ok(false);
+    };
+    let worker_root = worker_root.trim().to_owned();
+    let target_root = target_root.trim().to_owned();
+    if worker_root.is_empty() || target_root.is_empty() {
+        return Ok(false);
+    }
+
+    // 1. Check untracked files in `worker_root`: if inspection fails, never treat as settled.
+    let Ok(untracked) = command(
+        &worker_root,
+        "git",
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    .await
+    else {
+        return Ok(false);
+    };
+    let mut untracked_paths: Vec<String> = Vec::new();
+    for rel in untracked.split('\0').filter(|s| !s.is_empty()) {
+        if validate_relative_git_path(rel).is_err() {
+            return Ok(false);
+        }
+        untracked_paths.push(rel.to_owned());
+    }
+    if !untracked_paths.is_empty() {
+        let w_root = worker_root.clone();
+        let t_root = target_root.clone();
+        let all_match = tokio::task::spawn_blocking(move || {
+            untracked_paths.iter().all(|rel| {
+                untracked_entries_identical(&Path::new(&w_root).join(rel), &Path::new(&t_root).join(rel))
+            })
+        })
+        .await
+        .unwrap_or(false);
+        if !all_match {
+            return Ok(false);
+        }
+    }
+
+    // 2. Compute tracked diff (committed + staged/unstaged working-tree edits) relative to `base_sha`.
+    //    A diff exceeding the 16 MiB cap (`Ok(None)`) is an incomplete inspection -> return `false`.
+    let Some(patch) = capped(
+        &worker_root,
+        "git",
+        &[
+            "diff",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            base_sha,
+            "--",
+        ],
+        16 * 1024 * 1024,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+
+    if patch.trim().is_empty() {
+        // Either empty worktree or every untracked file already matched identically.
+        return Ok(true);
+    }
+
+    // 3. If the worker's full tracked diff reverse-applies cleanly against `target_root`,
+    //    every hunk (committed or uncommitted) is already present in `target_root`.
+    let rev_check = run_git_apply(
+        &target_root,
+        &["apply", "--reverse", "--check", "--whitespace=nowarn", "-"],
+        patch.as_bytes(),
+        None,
+    )
+    .await?;
+    Ok(rev_check.status.success())
+}
+
 /// NEVER mutates `target_cwd` or leaves `<<<<<<<` conflict markers behind.
 pub async fn apply_worker_worktree(
     target_cwd: &str,

@@ -9,7 +9,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { type Agent, isSupervisedWorker, providerFamily } from '@aries/core/model'
+import { type Agent, isSupervisedWorker, isWorkerActionableForApply, providerFamily } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { Icon } from '@/components/Icon'
 import { ProviderMark } from '@/components/ProviderMark'
@@ -179,9 +179,9 @@ export function DecisionsScreen() {
               const isWorktree = w.lineage?.isolation === 'worktree'
               const isIsoDir = w.lineage?.isolation === 'isolated-dir'
               const parent = w.parentId ? agents[w.parentId] : undefined
-              const canApplyWorktree = isWorktree && !w.lineage?.appliedAt && !w.lineage?.worktreeRemoved
-              const canCopyArtifacts =
-                isIsoDir && !w.lineage?.appliedAt && !w.lineage?.worktreeRemoved && artifacts.length > 0
+              const actionable = isWorkerActionableForApply(w, parent)
+              const canApplyWorktree = isWorktree && actionable
+              const canCopyArtifacts = isIsoDir && actionable && artifacts.length > 0
               return (
                 <View key={w.id} className="gap-2.5 rounded-2xl border border-border bg-card p-3.5">
                   <View className="flex-row items-start gap-2.5">

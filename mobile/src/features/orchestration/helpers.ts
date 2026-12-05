@@ -100,7 +100,7 @@ export interface ConversationSquadSummary {
   featuredWorker?: Agent
 }
 
-export type DeliveryStatus = 'completed' | 'failed' | 'canceled'
+export type DeliveryStatus = 'completed' | 'interrupted' | 'failed' | 'canceled'
 
 export interface DeliveryEntry {
   label: string
@@ -138,25 +138,41 @@ export function defaultOtherProvider(
   return { provider: picked.id, model: def?.id }
 }
 
-/** True when a worktree worker still has unapplied file changes worth surfacing. */
+/** True when a worktree worker still has unapplied, unsettled file changes worth surfacing to the user. */
 export function workerHasUnappliedDiff(w: Agent): boolean {
   const lineage = w.lineage
-  if (lineage?.isolation !== 'worktree' || lineage.appliedAt || lineage.worktreeRemoved) return false
+  if (
+    lineage?.isolation !== 'worktree' ||
+    lineage.appliedAt ||
+    lineage.settledAt ||
+    lineage.worktreeRemoved ||
+    lineage.managedBy === 'agent'
+  ) {
+    return false
+  }
   const diff = lineage.diffStat
   return !!diff && (diff.files.length > 0 || diff.additions > 0 || diff.deletions > 0)
 }
 
-/** True when an isolated-dir worker still has uncopied artifacts. */
+/** True when an isolated-dir worker still has uncopied, unsettled artifacts worth surfacing to the user. */
 export function workerHasUnappliedArtifacts(w: Agent): boolean {
   const lineage = w.lineage
-  if (lineage?.isolation !== 'isolated-dir' || lineage.appliedAt || lineage.worktreeRemoved) return false
+  if (
+    lineage?.isolation !== 'isolated-dir' ||
+    lineage.appliedAt ||
+    lineage.settledAt ||
+    lineage.worktreeRemoved ||
+    lineage.managedBy === 'agent'
+  ) {
+    return false
+  }
   return (lineage.artifacts?.length ?? 0) > 0
 }
 
 function workerUrgencyRank(w: Agent): number {
   if (w.pending.length > 0) return 5
   if (isRunning(w)) return 4
-  if (w.status === 'error') return 3
+  if (w.status === 'error' || w.lineage?.outcome === 'interrupted' || w.attentionReason === 'interrupted') return 3
   if (workerHasUnappliedDiff(w) || workerHasUnappliedArtifacts(w)) return 2
   if (w.requiresAttention) return 1
   return 0
@@ -514,10 +530,16 @@ export function resolveWorkerPrimaryAction(
   const hasDiff = !!diff && (diff.files.length > 0 || diff.additions > 0 || diff.deletions > 0)
   const artifacts = lineage?.artifacts ?? []
 
-  if (isWorktree && hasDiff && !lineage?.appliedAt) {
+  if (isWorktree && hasDiff && !lineage?.appliedAt && !lineage?.settledAt && lineage?.managedBy !== 'agent') {
     return { kind: 'diff', fileCount: diff.files.length, emphasized: true }
   }
-  if (isIsoDir && artifacts.length > 0 && !lineage?.appliedAt) {
+  if (
+    isIsoDir &&
+    artifacts.length > 0 &&
+    !lineage?.appliedAt &&
+    !lineage?.settledAt &&
+    lineage?.managedBy !== 'agent'
+  ) {
     return { kind: 'artifacts', count: artifacts.length, emphasized: true }
   }
   if (isWorktree && hasDiff) {
@@ -626,7 +648,8 @@ function splitWho(who: string): { provider: string; model?: string } {
   const slash = clean.indexOf('/')
   if (slash <= 0) return { provider: clean }
   const provider = clean.slice(0, slash).trim()
-  const model = clean.slice(slash + 1).trim()
+  const rawModel = clean.slice(slash + 1).trim()
+  const model = rawModel.includes('/') ? rawModel.slice(rawModel.lastIndexOf('/') + 1).trim() : rawModel
   return model ? { provider, model } : { provider }
 }
 
@@ -639,7 +662,9 @@ export function parseDeliveryHeadline(firstLine: string): {
   count?: number
   status?: DeliveryStatus
 } {
-  const single = /^Worker result:\s*(.+)\s+\(([^,()]+),\s*(completed|failed|canceled)\)\s*$/i.exec(firstLine.trim())
+  const single = /^Worker result:\s*(.+)\s+\(([^,()]+),\s*(completed|interrupted|failed|canceled)\)\s*$/i.exec(
+    firstLine.trim(),
+  )
   if (single) {
     const { provider, model } = splitWho(single[2])
     return {
@@ -682,7 +707,7 @@ export function parseDeliveryMessage(text: string): ParsedDelivery {
   if (head.kind === 'multi') {
     const entries: DeliveryEntry[] = []
     const extra: string[] = []
-    const bulletRe = /^-\s+(.+)\s+\(([^()]+)\)\s*·\s*(completed|failed|canceled)\s*$/i
+    const bulletRe = /^-\s+(.+)\s+\(([^()]+)\)\s*·\s*(completed|interrupted|failed|canceled)\s*$/i
     for (const line of rest) {
       const m = bulletRe.exec(line.trim())
       if (m) {
