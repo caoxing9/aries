@@ -3,15 +3,16 @@
 
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect'
 import * as Haptics from 'expo-haptics'
-import { Pressable, View } from 'react-native'
+import { memo } from 'react'
+import { Platform, Pressable, View } from 'react-native'
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated'
 import { Icon } from '@/components/Icon'
 import { t } from '@/lib/i18n'
 
 const SIZE = 38
+const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable()
 
-export function ToLatest({ shown, onPress }: { shown: boolean; onPress: () => void }) {
-  if (!shown) return null
+export const ToLatest = memo(function ToLatest({ shown, onPress }: { shown: boolean; onPress: () => void }) {
   const press = () => {
     void Haptics.selectionAsync()
     onPress()
@@ -28,30 +29,32 @@ export function ToLatest({ shown, onPress }: { shown: boolean; onPress: () => vo
     </Pressable>
   )
   return (
-    // Over the composer, not part of its height: the list's end stays where it is.
+    // Keep outer container mounted so Animated.View's `exiting` FadeOut actually plays.
     <View pointerEvents="box-none" className="absolute inset-x-0 items-center" style={{ top: -SIZE - 10 }}>
-      <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)}>
-        {isLiquidGlassAvailable() ? (
-          <GlassView isInteractive style={{ width: SIZE, height: SIZE, borderRadius: SIZE / 2 }}>
-            {button}
-          </GlassView>
-        ) : (
-          <View
-            className="rounded-full border border-border bg-card"
-            style={{
-              width: SIZE,
-              height: SIZE,
-              shadowColor: '#000',
-              shadowOpacity: 0.15,
-              shadowRadius: 8,
-              shadowOffset: { width: 0, height: 2 },
-              elevation: 4,
-            }}
-          >
-            {button}
-          </View>
-        )}
-      </Animated.View>
+      {shown && (
+        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)}>
+          {GLASS ? (
+            <GlassView isInteractive style={{ width: SIZE, height: SIZE, borderRadius: SIZE / 2 }}>
+              {button}
+            </GlassView>
+          ) : (
+            <View
+              className="rounded-full border border-border bg-card"
+              style={{
+                width: SIZE,
+                height: SIZE,
+                shadowColor: '#000',
+                shadowOpacity: 0.15,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 2 },
+                elevation: 4,
+              }}
+            >
+              {button}
+            </View>
+          )}
+        </Animated.View>
+      )}
     </View>
   )
-}
+})

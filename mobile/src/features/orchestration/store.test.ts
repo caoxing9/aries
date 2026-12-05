@@ -1,22 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import { globalAttentionCount, globalAttentionSummary } from '@aries/core/attention'
-import type { Agent, Provider } from '@aries/core/model'
+import { type Agent, type Provider, supervisedWorkersOf } from '@aries/core/model'
 import { rowStatus } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
 import { formatElapsed, workerActivitySummary } from './activity'
 import {
+  cachedAttentionCount,
+  cachedBubbledPending,
+  cachedWorkspaceAgents,
   conciseReplyExcerpt,
   defaultOtherProvider,
   formatBytes,
   formatOrchStats,
+  indexSupervisedWorkers,
   matchDeliveredWorker,
   parseDeliveryHeadline,
   parseDeliveryMessage,
   planWorkerSpawns,
   resolveSelectiveApplyPaths,
   resolveWorkerPrimaryAction,
+  rowStatusFromWorkers,
   sortWorkersForDisplay,
   summarizeConversationSquad,
+  summarizeSquadFromWorkers,
 } from './helpers'
 
 const makeAgent = (over: Partial<Agent> = {}): Agent => ({
@@ -178,6 +184,9 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
     ])
 
     const squad = summarizeConversationSquad(parent, agents)
+    const indexed = indexSupervisedWorkers(agents)
+    expect(summarizeSquadFromWorkers(parent, indexed.get(parent.id) ?? [])).toEqual(squad)
+    expect(rowStatusFromWorkers(parent, indexed.get(parent.id) ?? [])).toBe(rowStatus(parent, agents))
     expect(squad.workers.map((w) => w.id)).toEqual(['w-wait', 'w-run', 'w-fail', 'w-diff', 'w-done'])
     expect(squad.featuredWorker?.id).toBe('w-wait')
     expect(squad.runningCount).toBe(2)
@@ -194,6 +203,71 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
     const soloSquad = summarizeConversationSquad(solo, { solo })
     expect(soloSquad.workers).toHaveLength(0)
     expect(soloSquad.participantProviders).toEqual([])
+  })
+
+  it('indexes multi-level root -> worker -> grandchild subtrees and promoted direct children identically to supervisedWorkersOf', () => {
+    const root = makeAgent({ id: 'root', provider: 'claude', status: 'idle' })
+    const worker = makeAgent({
+      id: 'w1',
+      parentId: 'root',
+      provider: 'codex',
+      status: 'idle',
+      createdAt: '2026-12-04T00:01:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', isolation: 'worktree' },
+    })
+    const grandchild = makeAgent({
+      id: 'w1-child',
+      parentId: 'w1',
+      provider: 'gemini',
+      status: 'running',
+      createdAt: '2026-12-04T00:02:00Z',
+      pending: [{ id: 'p-grand', kind: 'tool', title: 'Bash', description: 'npm test', actions: [] }],
+      lineage: { parentAgentId: 'w1', visibility: 'supervised', role: 'worker', isolation: 'shared-readonly' },
+    })
+    const promoted = makeAgent({
+      id: 'promoted-1',
+      parentId: 'root',
+      provider: 'grok',
+      status: 'idle',
+      createdAt: '2026-12-04T00:03:00Z',
+      lineage: { parentAgentId: 'root', visibility: 'promoted', role: 'side', isolation: 'shared-readonly' },
+    })
+    const promotedChild = makeAgent({
+      id: 'promoted-child',
+      parentId: 'promoted-1',
+      provider: 'claude',
+      status: 'running',
+      createdAt: '2026-12-04T00:04:00Z',
+      lineage: { parentAgentId: 'promoted-1', visibility: 'supervised', role: 'worker', isolation: 'shared-readonly' },
+    })
+    const agents = { root, w1: worker, 'w1-child': grandchild, 'promoted-1': promoted, 'promoted-child': promotedChild }
+
+    const indexed = indexSupervisedWorkers(agents)
+    expect((indexed.get('root') ?? []).map((a) => a.id)).toEqual(supervisedWorkersOf(agents, 'root').map((a) => a.id))
+    expect((indexed.get('root') ?? []).map((a) => a.id)).toEqual(['w1', 'w1-child', 'promoted-1'])
+    expect(summarizeSquadFromWorkers(root, indexed.get('root') ?? [])).toEqual(summarizeConversationSquad(root, agents))
+    // Grandchild waiting approval bubbles up to the root list row.
+    expect(rowStatusFromWorkers(root, indexed.get('root') ?? [])).toBe('needs-you')
+    expect(cachedAttentionCount(agents)).toBe(globalAttentionCount(agents))
+    // Cached bubbled pending reflects fresh permission details when agents map updates.
+    const firstPending = cachedBubbledPending(agents, 'root')
+    expect(firstPending?.permission.title).toBe('Bash')
+    const refreshedAgents = {
+      ...agents,
+      'w1-child': {
+        ...grandchild,
+        pending: [
+          { id: 'p-grand', kind: 'tool' as const, title: 'Updated Bash Warning', description: 'npm test', actions: [] },
+        ],
+      },
+    }
+    expect(cachedBubbledPending(refreshedAgents, 'root')?.permission.title).toBe('Updated Bash Warning')
+    // Workspace agents cache reuses a single array reference across unrelated agent updates.
+    const wsFirst = cachedWorkspaceAgents(agents, 'w1')
+    expect(cachedWorkspaceAgents(agents, 'w1')).toBe(wsFirst)
+    expect(cachedWorkspaceAgents({ ...agents, other: makeAgent({ id: 'other', workspaceId: 'w2' }) }, 'w1')).toBe(
+      wsFirst,
+    )
   })
 
   it('resolves the single contextual primary CTA for WorkerScreen by lifecycle state', () => {

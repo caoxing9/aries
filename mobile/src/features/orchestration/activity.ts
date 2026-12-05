@@ -10,7 +10,7 @@ import type { Item } from '@aries/core/timeline'
 let tickTimer: ReturnType<typeof setInterval> | null = null
 const tickListeners = new Set<() => void>()
 
-function subscribeTick(cb: () => void): () => void {
+export function subscribeTick(cb: () => void): () => void {
   tickListeners.add(cb)
   if (!tickTimer) {
     tickTimer = setInterval(() => {

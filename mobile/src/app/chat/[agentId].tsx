@@ -14,8 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { foldAs, rowKey } from '@aries/core/fold'
-import { type Agent, bubbledPendingOf, isRunning } from '@aries/core/model'
-import { agentsOfWorkspace } from '@aries/core/session'
+import { type Agent, isRunning } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
 import { EdgeFade, Glass, GLASS } from '@/components/Glass'
@@ -31,6 +30,7 @@ import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { TaskDock } from '@/features/chat/TaskDock'
 import { CollabHeaderBar } from '@/features/orchestration/CollabHeaderBar'
+import { cachedBubbledPending, cachedWorkspaceAgents } from '@/features/orchestration/store'
 import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
 import { rememberPlace } from '@/features/projects/store'
 import { session, useActive, useApp } from '@/lib/app'
@@ -280,12 +280,17 @@ export default function Chat() {
     if (draft) setDraft(agentId, draft)
   }, [agentId, draft])
   const agent = useApp((s) => s.agents[agentId])
-  const workspace = useApp((s) => (agent?.workspaceId ? s.workspaces[agent.workspaceId] : undefined))
+  const workspaceId = agent?.workspaceId
+  const workspace = useApp((s) => (workspaceId ? s.workspaces[workspaceId] : undefined))
   // Its project's pull requests, a git project's alone (one with no GitHub remote says so on their page).
   const gitRoot = useApp((s) =>
     workspace && s.projects[workspace.projectId]?.kind === 'git' ? workspace.projectRoot : undefined,
   )
-  const agents = useApp((s) => s.agents)
+  // WeakMap-cached by `s.agents` identity so timeline-only stream commits pay O(1)
+  // while still reflecting fresh permission details and workspace titles immediately.
+  const workspaceAgents = useApp((s) => cachedWorkspaceAgents(s.agents, workspaceId))
+  const others = useMemo(() => workspaceAgents.filter((a) => a.id !== agentId), [workspaceAgents, agentId])
+  const activePending = useApp((s) => cachedBubbledPending(s.agents, agentId))
   const timeline = useApp((s) => s.timelines[agentId])
   const subs = useChat((s) => s.subagents[agentId] ?? NO_SUBS)
   const items = timeline?.items ?? NO_ITEMS
@@ -294,6 +299,7 @@ export default function Chat() {
   const list = useRef<FlatList>(null)
   // Scrolled back into the conversation (the list is upside down: its start is the latest): a way back down.
   const [away, setAway] = useState(false)
+  const awayRef = useRef(false)
   const display = useToolDisplay()
   const tapToDismiss = useTapToDismiss()
   const background = useCSSVariable('--color-background')
@@ -303,6 +309,8 @@ export default function Chat() {
   const [collabHeight, setCollabHeight] = useState(0)
   useEffect(() => {
     setCollabHeight(0)
+    awayRef.current = false
+    setAway(false)
   }, [agentId])
   // The column's width: wide (an iPad's, beside the sidebar or without it), the conversation keeps a
   // reading width in its middle.
@@ -336,6 +344,40 @@ export default function Chat() {
     return folded.reverse()
   }, [items, running, open, display])
 
+  const handleToggle = useCallback((id: string) => setOpen((o) => ({ ...o, [id]: !o[id] })), [])
+  const attach = useCallback(
+    (text: string) =>
+      setDraft(agentId, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agentId] ?? ''}`),
+    [agentId],
+  )
+  const handleScroll = useCallback((e: { nativeEvent: { contentOffset: { y: number } } }) => {
+    const far = e.nativeEvent.contentOffset.y > 600
+    if (far !== awayRef.current) {
+      awayRef.current = far
+      setAway(far)
+    }
+  }, [])
+  const handleEndReached = useCallback(() => {
+    void session()?.loadOlder(agentId)
+  }, [agentId])
+  const scrollToLatest = useCallback(() => {
+    list.current?.scrollToOffset({ offset: 0, animated: true })
+  }, [])
+  const renderItem = useCallback(
+    ({ item }: { item: (typeof rows)[number] }) =>
+      agent ? <RowView row={item} items={items} agent={agent} onToggle={handleToggle} onAttach={attach} /> : null,
+    [items, agent, handleToggle, attach],
+  )
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingTop: composerHeight + 12,
+      paddingBottom: (IOS ? headerHeight + collabHeight : 0) + 16,
+      paddingHorizontal: side,
+    }),
+    [composerHeight, headerHeight, collabHeight, side],
+  )
+
   if (!agent) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
@@ -343,7 +385,6 @@ export default function Chat() {
       </View>
     )
   }
-  const others = agent.workspaceId ? agentsOfWorkspace(agents, agent.workspaceId).filter((a) => a.id !== agent.id) : []
   // A new conversation, at the head of the bar's menu: in this one's workspace, or its project's checkout when
   // that is a worktree (`newConversationPlace`). In this one's place, as switching to another conversation is,
   // so conversations do not pile up under each other.
@@ -360,9 +401,6 @@ export default function Chat() {
     newHere: agent.workspaceId ? newHere : undefined,
     pulls: gitRoot ? pulls : undefined,
   }
-  const attach = (text: string) =>
-    setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
-  const activePending = bubbledPendingOf(agents, agent.id)[0]
 
   return (
     <View className="flex-1 bg-background" onLayout={(e) => setColumnWidth(e.nativeEvent.layout.width)}>
@@ -428,22 +466,19 @@ export default function Chat() {
             ref={list}
             inverted
             renderScrollComponent={renderScroll}
-            onScroll={(e) => {
-              const far = e.nativeEvent.contentOffset.y > 600
-              if (far !== away) setAway(far)
-            }}
+            onScroll={handleScroll}
             scrollEventThrottle={64}
             data={rows}
             keyExtractor={rowKey}
             keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
+            windowSize={9}
+            maxToRenderPerBatch={8}
+            updateCellsBatchingPeriod={40}
+            initialNumToRender={16}
             // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
-            contentContainerStyle={{
-              paddingTop: composerHeight + 12,
-              paddingBottom: (IOS ? headerHeight + collabHeight : 0) + 16,
-              paddingHorizontal: side,
-            }}
-            onEndReached={() => void session()?.loadOlder(agentId)}
+            contentContainerStyle={contentContainerStyle}
+            onEndReached={handleEndReached}
             onEndReachedThreshold={0.6}
             ListFooterComponent={
               timeline?.loadingOlder ? (
@@ -454,15 +489,7 @@ export default function Chat() {
             }
             // At the conversation's end (the list is upside down): what runs outside the turn, as T3 Code's.
             ListHeaderComponent={<BackgroundWorkLine agent={agent} />}
-            renderItem={({ item }) => (
-              <RowView
-                row={item}
-                items={items}
-                agent={agent}
-                onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))}
-                onAttach={attach}
-              />
-            )}
+            renderItem={renderItem}
           />
         )}
       </View>
@@ -478,7 +505,7 @@ export default function Chat() {
       >
         <EdgeFade edge="bottom" height={composerHeight + 24} />
         <View style={{ paddingHorizontal: side - 16 }}>
-          <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
+          <ToLatest shown={away} onPress={scrollToLatest} />
           <TaskDock agentId={agent.id} items={items} running={running} />
           {activePending && (
             <View>

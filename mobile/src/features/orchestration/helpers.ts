@@ -3,17 +3,22 @@
 // structured delivery parsing & worker matching, selective diff/artifact apply
 // paths, direct @model spawn planning, and compact stats formatting.
 
-import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
+import { globalAttentionCount, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
 import {
   type Agent,
   type AgentOrchStats,
   type BoardItem,
+  bubbledPendingOf,
   isRunning,
+  isSupervisedWorker,
+  type Permission,
   type Provider,
   providerAvailable,
   supervisedWorkersOf,
   type WorkerArtifact,
 } from '@aries/core/model'
+import { agentsOfWorkspace } from '@aries/core/session'
+import { mostUrgent, type RowStatus, rowStatus } from '@aries/core/sidebar'
 import type { DiffFile } from '@/features/changes/diff'
 
 export type RouteStrategy = 'different_provider' | 'different_family' | 'any'
@@ -167,9 +172,176 @@ export function sortWorkersForDisplay(workers: readonly Agent[]): Agent[] {
   })
 }
 
-/** Rolls up a parent conversation's supervised workers and collaboration health for glanceable mobile display. */
-export function summarizeConversationSquad(agent: Agent, agents: Record<string, Agent>): ConversationSquadSummary {
-  const workers = sortWorkersForDisplay(supervisedWorkersOf(agents, agent.id))
+export interface WorkerSubtreeIndex {
+  get(parentId: string): Agent[] | undefined
+}
+
+/**
+ * Builds a single O(N) direct-children adjacency map and resolves each
+ * requested parent's supervised worker subtree (plus directly attached
+ * promoted non-handoff children, matching `supervisedWorkersOf`) lazily on
+ * demand so offscreen/intermediate workers never allocate eager subtrees.
+ */
+export function indexSupervisedWorkers(agents: Record<string, Agent>): WorkerSubtreeIndex {
+  const direct = new Map<string, Agent[]>()
+  for (const agent of Object.values(agents)) {
+    if (agent.archived || agent.lineage?.role === 'handoff') continue
+    const pid = agent.parentId
+    const lineagePid = agent.lineage?.parentAgentId
+    if (pid) {
+      let list = direct.get(pid)
+      if (!list) {
+        list = []
+        direct.set(pid, list)
+      }
+      list.push(agent)
+    }
+    if (lineagePid && lineagePid !== pid) {
+      let list = direct.get(lineagePid)
+      if (!list) {
+        list = []
+        direct.set(lineagePid, list)
+      }
+      list.push(agent)
+    }
+  }
+
+  const cache = new Map<string, Agent[] | undefined>()
+  return {
+    get(parentId: string): Agent[] | undefined {
+      if (cache.has(parentId)) return cache.get(parentId)
+      if (!direct.has(parentId)) {
+        cache.set(parentId, undefined)
+        return undefined
+      }
+      const out: Agent[] = []
+      const visited = new Set<string>([parentId])
+      const queue: string[] = [parentId]
+      while (queue.length > 0) {
+        const cur = queue.shift()!
+        const children = direct.get(cur)
+        if (!children) continue
+        for (const a of children) {
+          if (visited.has(a.id)) continue
+          // Only include promoted children directly attached to `parentId`; never descend into them.
+          if (cur !== parentId && !isSupervisedWorker(a)) continue
+          visited.add(a.id)
+          out.push(a)
+          if (isSupervisedWorker(a)) queue.push(a.id)
+        }
+      }
+      const result = out.length > 0 ? out.sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : undefined
+      cache.set(parentId, result)
+      return result
+    },
+  }
+}
+
+/** Computes a parent conversation's bubbled RowStatus across its supervised worker subtree in O(W). */
+export function rowStatusFromWorkers(agent: Agent, workers: readonly Agent[]): RowStatus {
+  const own = rowStatus(agent)
+  if (workers.length === 0) return own
+  const marks: RowStatus[] = [own]
+  for (const child of workers) {
+    if (child.archived || !isSupervisedWorker(child)) continue
+    if (child.pending.length) marks.push('needs-you')
+    else if (child.status === 'running' || child.status === 'initializing') marks.push('running')
+    else if (child.requiresAttention && child.status === 'error') marks.push('failed')
+  }
+  return mostUrgent(marks)
+}
+
+export type BubbledPendingEntry = { agent: Agent; permission: Permission; fromWorker: boolean }
+
+const MAX_SELECTOR_CACHE = 64
+
+function setBounded<V>(map: Map<string, V>, key: string, value: V): void {
+  if (!map.has(key) && map.size >= MAX_SELECTOR_CACHE) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  map.set(key, value)
+}
+
+const attentionCountCache = new WeakMap<Record<string, Agent>, number>()
+const bubbledPendingCache = new WeakMap<Record<string, Agent>, Map<string, BubbledPendingEntry | undefined>>()
+const lastBubbledPending = new Map<string, BubbledPendingEntry>()
+const workspaceAgentsCache = new WeakMap<Record<string, Agent>, Map<string, Agent[]>>()
+const lastWorkspaceAgents = new Map<string, Agent[]>()
+
+/**
+ * Memoizes `globalAttentionCount(agents)` by the `agents` map identity so
+ * timeline-only stream commits pay O(1) across every mounted bell selector.
+ */
+export function cachedAttentionCount(agents: Record<string, Agent>): number {
+  const hit = attentionCountCache.get(agents)
+  if (hit !== undefined) return hit
+  const count = globalAttentionCount(agents)
+  attentionCountCache.set(agents, count)
+  return count
+}
+
+/**
+ * Memoizes the active bubbled pending permission by `(agents, agentId)` identity
+ * and preserves reference stability across unrelated `agents` updates while
+ * returning fresh permission & worker details immediately when they change.
+ */
+export function cachedBubbledPending(agents: Record<string, Agent>, agentId: string): BubbledPendingEntry | undefined {
+  let byAgent = bubbledPendingCache.get(agents)
+  if (!byAgent) {
+    byAgent = new Map()
+    bubbledPendingCache.set(agents, byAgent)
+  }
+  if (byAgent.has(agentId)) return byAgent.get(agentId)
+  const raw = bubbledPendingOf(agents, agentId)[0]
+  let stable = raw
+  if (raw) {
+    const prev = lastBubbledPending.get(agentId)
+    if (prev && prev.agent === raw.agent && prev.permission === raw.permission && prev.fromWorker === raw.fromWorker) {
+      stable = prev
+    } else {
+      setBounded(lastBubbledPending, agentId, raw)
+    }
+  } else {
+    lastBubbledPending.delete(agentId)
+  }
+  setBounded(byAgent, agentId, stable)
+  return stable
+}
+
+/**
+ * Memoizes one sorted conversation array per `(agents, workspaceId)` identity
+ * (bounded per snapshot) and preserves array reference stability across
+ * unrelated `agents` updates. Callers exclude the active `agentId` locally.
+ */
+export function cachedWorkspaceAgents(agents: Record<string, Agent>, workspaceId: string | undefined): Agent[] {
+  if (!workspaceId) return EMPTY_AGENTS
+  let byWorkspace = workspaceAgentsCache.get(agents)
+  if (!byWorkspace) {
+    byWorkspace = new Map()
+    workspaceAgentsCache.set(agents, byWorkspace)
+  }
+  const hit = byWorkspace.get(workspaceId)
+  if (hit) return hit
+  const list = agentsOfWorkspace(agents, workspaceId)
+  const prev = lastWorkspaceAgents.get(workspaceId)
+  const stable =
+    list.length === 0
+      ? EMPTY_AGENTS
+      : prev && prev.length === list.length && prev.every((a, i) => a === list[i])
+        ? prev
+        : list
+  if (stable.length > 0) setBounded(lastWorkspaceAgents, workspaceId, stable)
+  else lastWorkspaceAgents.delete(workspaceId)
+  setBounded(byWorkspace, workspaceId, stable)
+  return stable
+}
+
+const EMPTY_AGENTS: Agent[] = []
+
+/** Rolls up a parent conversation's pre-grouped workers into a glanceable squad summary in O(W). */
+export function summarizeSquadFromWorkers(agent: Agent, rawWorkers: readonly Agent[]): ConversationSquadSummary {
+  const workers = sortWorkersForDisplay(rawWorkers)
   let runningCount = 0
   let waitingCount = 0
   let failedCount = 0
@@ -211,6 +383,11 @@ export function summarizeConversationSquad(agent: Agent, agents: Record<string, 
     participantProviders,
     featuredWorker: workers[0],
   }
+}
+
+/** Rolls up a parent conversation's supervised workers and collaboration health for glanceable mobile display. */
+export function summarizeConversationSquad(agent: Agent, agents: Record<string, Agent>): ConversationSquadSummary {
+  return summarizeSquadFromWorkers(agent, supervisedWorkersOf(agents, agent.id))
 }
 
 /**
