@@ -125,14 +125,23 @@ export function DictationBar({ height }: { height: number }) {
   )
 }
 
-/** What was said so far, over the pill: the piece being said grey, the latest words kept in sight. */
+/**
+ * What was said so far, over the pill: the piece being said grey, the latest
+ * words kept in sight. It floats over the conversation from the pill's top
+ * (its parent's), taking no room of its own: the conversation stays where it
+ * is, and is touched through it.
+ */
 export function DictationWords() {
   const said = useDictation((s) => s.said)
   const partial = useDictation((s) => s.partial)
   const scroll = useRef<ScrollViewInstance>(null)
   if (!said && !partial) return null
   return (
-    <View className="mx-4 mb-2 rounded-2xl border border-border bg-card">
+    <View
+      pointerEvents="none"
+      className="absolute right-0 left-0 rounded-2xl border border-border bg-card shadow-sm"
+      style={{ bottom: '100%', marginBottom: 8 }}
+    >
       <ScrollView
         ref={scroll}
         style={{ maxHeight: 112 }}

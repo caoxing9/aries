@@ -367,8 +367,8 @@ export const FIELD = 52
  * goes at its end (the model, the microphone, send / stop), the ends kept at
  * the last line as the field grows. 16 from each side of the screen. While
  * composer `chatKey` is dictated into, the pill is the recording instead
- * (`DictationBar.tsx`), what was said so far over it; the field stays under it
- * (and keeps the keyboard), unseen.
+ * (`DictationBar.tsx`), what was said so far floating over it; the field stays
+ * under it (and keeps the keyboard), unseen.
  */
 export function ComposerBar({
   chatKey,
@@ -390,31 +390,29 @@ export function ComposerBar({
     [chatKey],
   )
   return (
-    <>
+    <View className="mx-4">
       {dictating && <DictationWords />}
-      <View className="mx-4">
-        <Glass interactive style={{ minHeight: FIELD, borderRadius: FIELD / 2 }}>
-          <View
-            className="flex-row items-end"
-            style={dictating ? { opacity: 0 } : undefined}
-            pointerEvents={dictating ? 'none' : 'auto'}
-          >
-            <View className="items-center justify-center pl-1.5" style={{ height: FIELD }}>
-              {attach}
-            </View>
-            <View className="flex-1">{field}</View>
-            <View className="flex-row items-center gap-0.5 pr-2" style={{ height: FIELD }}>
-              {trailing}
-            </View>
+      <Glass interactive style={{ minHeight: FIELD, borderRadius: FIELD / 2 }}>
+        <View
+          className="flex-row items-end"
+          style={dictating ? { opacity: 0 } : undefined}
+          pointerEvents={dictating ? 'none' : 'auto'}
+        >
+          <View className="items-center justify-center pl-1.5" style={{ height: FIELD }}>
+            {attach}
           </View>
-          {dictating && (
-            <View style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end' }]}>
-              <DictationBar height={FIELD} />
-            </View>
-          )}
-        </Glass>
-      </View>
-    </>
+          <View className="flex-1">{field}</View>
+          <View className="flex-row items-center gap-0.5 pr-2" style={{ height: FIELD }}>
+            {trailing}
+          </View>
+        </View>
+        {dictating && (
+          <View style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end' }]}>
+            <DictationBar height={FIELD} />
+          </View>
+        )}
+      </Glass>
+    </View>
   )
 }
 
