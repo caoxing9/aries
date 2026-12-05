@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Item } from './timeline'
+import { type Item, parseOrchestrationDelivery } from './timeline'
 import {
   artifacts,
   changes,
@@ -8,6 +8,8 @@ import {
   foldAs,
   linesOf,
   made,
+  turns,
+  summarizeOrchRun,
   rowKey,
   rowOf,
   shortPath,
@@ -436,5 +438,174 @@ describe('fold', () => {
     const streamLive = foldAs(items.slice(0, 5), true, {}, 'stream', { dockedTodos: true })
     expect(streamLive.filter((r) => r.kind === 'group')).toHaveLength(1)
     expect(streamLive.some((r) => r.kind === 'item' && items[r.index]?.kind === 'todo')).toBe(false)
+  })
+
+  it('folds multi-wave orchestration callbacks and interim narrations into one human turn', () => {
+    const items: Item[] = [
+      { kind: 'user', messageId: 'm-human', text: 'Run stage 1 and stage 2 in parallel, review, and merge.' },
+      tool('d1', 'shell', 'completed', 'aries delegate'),
+      { kind: 'assistant', text: 'Dispatched 4 workers across stage 1 and stage 2.' },
+      {
+        kind: 'user',
+        messageId: 'm-orch-1',
+        source: 'orchestration',
+        text: 'Coalesced results from 2 workers\n- Stage 2A (antigravity/gemini-4-neon) · completed\n- Stage 2B (codex/teable-ai-gateway/gpt-6.2-astra) · completed',
+        orchestration: {
+          workers: [
+            {
+              workerId: 'w2a',
+              label: 'Stage 2A',
+              provider: 'antigravity',
+              model: 'gemini-4-neon',
+              status: 'completed',
+              group: 'stage2',
+            },
+            {
+              workerId: 'w2b',
+              label: 'Stage 2B',
+              provider: 'codex',
+              model: 'teable-ai-gateway/gpt-6.2-astra',
+              status: 'completed',
+              group: 'stage2',
+            },
+          ],
+        },
+      },
+      { kind: 'assistant', text: 'Stage 2 merged locally, waiting on review.' },
+      {
+        kind: 'user',
+        messageId: 'm-orch-2',
+        source: 'orchestration',
+        text: 'Worker result: Stage 2 Review (B3 WorkingMark + B1.1 DiffView) (parker, interrupted)',
+        orchestration: {
+          workers: [
+            {
+              workerId: 'w2r',
+              label: 'Stage 2 Review (B3 WorkingMark + B1.1 DiffView)',
+              provider: 'parker',
+              model: 'claude-opus-5-5',
+              status: 'interrupted',
+              error: 'permission check failed',
+            },
+          ],
+        },
+      },
+      { kind: 'assistant', text: 'All two stages merged into main cleanly.' },
+    ]
+
+    const settled = foldAs(items, false, {}, 'quiet')
+    expect(settled.map((r) => r.kind)).toEqual(['item', 'orch', 'item'])
+    const orch = settled[1]
+    expect(orch.kind === 'orch' && orch.open).toBe(false)
+    expect(orch.kind === 'orch' && orch.workerCount).toBe(3)
+    expect(orch.kind === 'orch' && orch.problemCount).toBe(1)
+    expect(settled[2]).toMatchObject({ kind: 'item', index: 6, turnEnd: true })
+
+    const expanded = foldAs(items, false, { [orch.kind === 'orch' ? orch.id : '']: true }, 'quiet')
+    expect(expanded.some((r) => r.kind === 'item' && r.index === 3 && r.orchNested === true)).toBe(true)
+    expect(expanded.some((r) => r.kind === 'item' && r.index === 5 && r.orchNested === true)).toBe(true)
+    // Final reply outside the orchestration trace is never nested.
+    expect(expanded[expanded.length - 1]).toMatchObject({ kind: 'item', index: 6, turnEnd: true })
+    expect((expanded[expanded.length - 1] as { orchNested?: boolean }).orchNested).toBeUndefined()
+
+    // Jump-rail turns() skips orchestration callbacks and previews the final reply.
+    const rail = turns(items, (s) => s.split('\n')[0])
+    expect(rail).toHaveLength(1)
+    expect(rail[0]?.reply).toContain('All two stages merged into main cleanly.')
+
+    const live = foldAs(items.slice(0, 6), true, {}, 'quiet')
+    const liveOrch = live.find((r) => r.kind === 'orch')
+    expect(liveOrch && liveOrch.kind === 'orch' && liveOrch.open).toBe(true)
+
+    const summary = summarizeOrchRun(items, 1, 6)
+    expect(summary.workers).toHaveLength(3)
+    expect(summary.interruptedCount).toBe(1)
+    expect(summary.unrecoveredInterruptedCount).toBe(1)
+    expect(summary.recoveredInterruptedCount).toBe(0)
+    expect(summary.phases[0]?.label).toBe('Stage2')
+
+    // Once a subsequent reviewer in the same phase/role completes, interruption is marked recovered.
+    const withRetry: Item[] = [
+      ...items.slice(0, 6),
+      {
+        kind: 'user',
+        messageId: 'm-orch-3',
+        source: 'orchestration',
+        text: 'Worker result: Stage 2 Review retry (codex, completed)',
+        orchestration: {
+          workers: [
+            {
+              workerId: 'w2r-retry',
+              label: 'Stage 2 Review retry',
+              provider: 'codex',
+              role: 'reviewer',
+              status: 'completed',
+            },
+          ],
+        },
+      },
+      items[6],
+    ]
+    const recoveredSummary = summarizeOrchRun(withRetry, 1, 7)
+    expect(recoveredSummary.interruptedCount).toBe(1)
+    expect(recoveredSummary.recoveredInterruptedCount).toBe(1)
+    expect(recoveredSummary.unrecoveredInterruptedCount).toBe(0)
+    expect(recoveredSummary.problemCount).toBe(0)
+
+    // An unrelated reviewer in the same phase/role must NOT mask an interrupted reviewer.
+    const unrelatedCompletion: Item[] = [
+      ...items.slice(0, 6),
+      {
+        kind: 'user',
+        messageId: 'm-orch-unrelated',
+        source: 'orchestration',
+        text: 'Worker result: Performance Audit (codex, completed)',
+        orchestration: {
+          workers: [
+            {
+              workerId: 'w-perf',
+              label: 'Performance Audit',
+              provider: 'codex',
+              role: 'reviewer',
+              status: 'completed',
+            },
+          ],
+        },
+      },
+      items[6],
+    ]
+    const stillBroken = summarizeOrchRun(unrelatedCompletion, 1, 7)
+    expect(stillBroken.interruptedCount).toBe(1)
+    expect(stillBroken.recoveredInterruptedCount).toBe(0)
+    expect(stillBroken.unrecoveredInterruptedCount).toBe(1)
+    expect(stillBroken.problemCount).toBe(1)
+  })
+
+  it('parses legacy orchestration delivery strings without losing parenthesized labels or leaking gateway prefixes', () => {
+    const single = parseOrchestrationDelivery({
+      text: 'Worker result: Stage 2 Review (B3 WorkingMark + B1.1 DiffView) (parker, completed)',
+    })
+    expect(single).toEqual([
+      {
+        workerId: '',
+        label: 'Stage 2 Review (B3 WorkingMark + B1.1 DiffView)',
+        provider: 'parker',
+        status: 'completed',
+      },
+    ])
+
+    const batch = parseOrchestrationDelivery({
+      text: 'Coalesced results from 2 workers\n- Stage 1A: foldAs (codex/teable-ai-gateway/gpt-6.2-astra) · completed\n- Stage 1B: Mobile (antigravity/claude-opus-5-5) · interrupted',
+    })
+    expect(batch).toEqual([
+      { workerId: '', label: 'Stage 1A: foldAs', provider: 'codex', model: 'gpt-6.2-astra', status: 'completed' },
+      {
+        workerId: '',
+        label: 'Stage 1B: Mobile',
+        provider: 'antigravity',
+        model: 'claude-opus-5-5',
+        status: 'interrupted',
+      },
+    ])
   })
 })

@@ -154,7 +154,7 @@ export function ComposerNotes({ agentId }: { agentId: string }) {
   if (!notes.length) return null
   const drafts = notes.filter((n) => n.draft).length
   return (
-    <div className="flex w-full flex-col gap-1.5 px-1 pb-1" data-testid="composer-notes">
+    <div className="mb-1.5 flex w-full flex-col gap-1.5" data-testid="composer-notes">
       <div className="flex">
         <Chip
           notes={notes.length - drafts}

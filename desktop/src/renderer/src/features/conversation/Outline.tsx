@@ -3,16 +3,19 @@ import type { Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import { turns } from '@aries/core/fold'
 import { goToRow } from '../timeline/store'
-import { splitNotes } from '@aries/core/text'
+import { splitNotes, splitQuotes } from '@aries/core/text'
 
 /** The latest turns: a rail longer than the window helps no one. */
 const MOST = 60
 
 /** A message's first line; a message of notes alone, its first comment. */
 function firstLine(text: string): string {
-  const [notes, body] = splitNotes(text)
+  const [notes, afterNotes] = splitNotes(text)
+  const [quotes, body] = splitQuotes(afterNotes)
   const first = body.split('\n')[0]?.trim()
   if (first) return first
+  const q = quotes[0]
+  if (q) return `${q.source}: ${q.text}`.split('\n')[0] ?? ''
   const n = notes[0]
   return (n ? n.comment || n.quote : '').split('\n')[0] ?? ''
 }

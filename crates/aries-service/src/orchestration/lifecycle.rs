@@ -751,6 +751,13 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
         // completes its final synthesis turn.
         let defer_to_own_subtree = matches!(outcome, Outcome::Completed)
             && has_active_notifying_subtree(&host.state, agent_id);
+        let interruption = if matches!(outcome, Outcome::Completed) && !defer_to_own_subtree {
+            host.timeline(agent_id)
+                .ok()
+                .and_then(|tl| tl.last_turn_interruption())
+        } else {
+            None
+        };
         let Some(agent) = host.state.agents.get_mut(agent_id) else {
             return;
         };
@@ -794,11 +801,23 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
         })
         .flatten();
         let status = match outcome {
+            Outcome::Completed if interruption.is_some() => "interrupted",
             Outcome::Completed => "completed",
             Outcome::Canceled => "canceled",
             Outcome::Failed { .. } => "failed",
         };
-        let error = outcome.failure_message().map(str::to_owned);
+        let error = interruption
+            .clone()
+            .or_else(|| outcome.failure_message().map(str::to_owned));
+        if !defer_to_own_subtree && agent["lineage"].is_object() {
+            agent["lineage"]["outcome"] = json!(status);
+            if let Some(ref err_msg) = interruption {
+                agent["lineage"]["interruptedReason"] = json!(err_msg);
+                agent["attentionReason"] = json!("interrupted");
+            } else if let Some(lineage) = agent["lineage"].as_object_mut() {
+                lineage.remove("interruptedReason");
+            }
+        }
         let summary = json!({
             "id": id(),
             "workerId": agent_id,
@@ -807,6 +826,7 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             "role": agent.pointer("/lineage/role").cloned().unwrap_or_else(|| json!("worker")),
             "label": agent.pointer("/lineage/label").cloned().unwrap_or_else(|| agent["title"].clone()),
             "isolation": agent.pointer("/lineage/isolation").cloned().unwrap_or_else(|| json!("shared-readonly")),
+            "managedBy": agent.pointer("/lineage/managedBy").cloned().unwrap_or_else(|| json!("user")),
             "wakeGroupId": agent.pointer("/lineage/wakeGroupId").cloned().unwrap_or(Value::Null),
             "worktreeDir": agent.pointer("/lineage/worktreeDir").cloned().unwrap_or(Value::Null),
             "worktreeBranch": agent.pointer("/lineage/worktreeBranch").cloned().unwrap_or(Value::Null),
@@ -816,6 +836,10 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
             "reply": truncate_chars(reply.unwrap_or_default().trim(), 6000),
             "at": now(),
         });
+        if interruption.is_some() {
+            let _ = host.persist();
+            host.update_agent(agent_id);
+        }
         (
             notify_parent,
             parent_id,
@@ -851,6 +875,18 @@ pub(crate) fn on_finished(shared: &Shared, agent_id: &str, outcome: &Outcome, re
                     }
                     if let Some(diff) = diff.clone() {
                         worker["lineage"]["diffStat"] = diff.clone();
+                        let empty = diff["files"].as_array().is_none_or(Vec::is_empty)
+                            && diff["additions"].as_u64().unwrap_or(0) == 0
+                            && diff["deletions"].as_u64().unwrap_or(0) == 0;
+                        if empty && worker["lineage"]["appliedAt"].is_null() {
+                            worker["lineage"]["settledAt"] = now();
+                            worker["lineage"]["settledReason"] = json!("empty");
+                        } else if !empty && worker["lineage"]["settledReason"] == "empty" {
+                            if let Some(obj) = worker["lineage"].as_object_mut() {
+                                obj.remove("settledAt");
+                                obj.remove("settledReason");
+                            }
+                        }
                     }
                     let _ = host.persist();
                 }
@@ -930,6 +966,7 @@ pub(super) fn finish_worker_delivery(
 ) {
     if notify_parent && let Some(parent_id) = parent_id {
         let failed = delivery["status"] == "failed";
+        let interrupted = delivery["status"] == "interrupted";
         let canceled = delivery["status"] == "canceled";
         let (tripped, parent_stopped, canceled_children, nested_escalation) = {
             let mut host = shared.borrow_mut();
@@ -969,7 +1006,7 @@ pub(super) fn finish_worker_delivery(
                         parent["requiresAttention"] = json!(true);
                         parent["attentionReason"] = json!("error");
                     }
-                } else if !canceled {
+                } else if !canceled && !interrupted {
                     parent["consecutiveWorkerFailures"] = json!(0);
                 }
             }
@@ -1262,6 +1299,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
          The following delegated worker(s) settled. Synthesize their findings, verify any claims independently, \
          and decide whether to follow up (`aries_orch` `send` or `aries worker send <id>`) or report back to the user.\n",
     );
+    let mut structured_workers: Vec<Value> = Vec::with_capacity(batch.len());
     for (idx, item) in batch.iter().enumerate() {
         let wid = item["workerId"].as_str().unwrap_or_default();
         let prov = item["provider"].as_str().unwrap_or_default();
@@ -1270,8 +1308,30 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         let label = item["label"].as_str().unwrap_or(wid);
         let status = item["status"].as_str().unwrap_or("completed");
         let isolation = item["isolation"].as_str().unwrap_or("shared-readonly");
+        let group = item["wakeGroupId"].as_str();
         let reply = item["reply"].as_str().unwrap_or_default();
         let err = item["error"].as_str();
+        let mut entry = json!({
+            "workerId": wid,
+            "label": label,
+            "provider": prov,
+            "role": role,
+            "status": status,
+            "isolation": isolation,
+        });
+        if !model.is_empty() {
+            entry["model"] = json!(model);
+        }
+        if let Some(g) = group.filter(|s| !s.is_empty()) {
+            entry["group"] = json!(g);
+        }
+        if let Some(diff) = item.get("diffStat").filter(|d| d.is_object()) {
+            entry["diffStat"] = diff.clone();
+        }
+        if let Some(e) = err.filter(|s| !s.is_empty()) {
+            entry["error"] = json!(e);
+        }
+        structured_workers.push(entry);
         let who = if model.is_empty() {
             prov.to_owned()
         } else {
@@ -1369,6 +1429,11 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
 
     let mut host = shared.borrow_mut();
     let msg_id = id();
+    let meta = json!({
+        "orchestration": {
+            "workers": structured_workers,
+        }
+    });
     match host::send_turn(
         shared,
         &mut host,
@@ -1377,7 +1442,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         Some(envelope_prompt),
         Some("orchestration"),
         &json!(msg_id),
-        &json!({}),
+        &meta,
     ) {
         Ok(_) => {
             host.inbox_retry.remove(parent_id);

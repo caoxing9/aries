@@ -69,9 +69,34 @@ export function visibleInlineTodos(items: Item[], docked: boolean): Set<number> 
   return visible
 }
 
+export interface OrchestrationDeliveryWorker {
+  workerId: string
+  label: string
+  provider: string
+  model?: string
+  role?: string
+  status: 'completed' | 'interrupted' | 'failed' | 'canceled' | string
+  group?: string
+  isolation?: string
+  diffStat?: { additions: number; deletions: number; files: string[] }
+  error?: string
+}
+
+export interface OrchestrationDeliveryMeta {
+  workers: OrchestrationDeliveryWorker[]
+}
+
 export type Item =
   /** `images`: the names of the pictures it was sent with; their bytes are asked for (`messagePictures`). */
-  | { kind: 'user'; text: string; messageId?: string; at?: string; images?: string[]; source?: string }
+  | {
+      kind: 'user'
+      text: string
+      messageId?: string
+      at?: string
+      images?: string[]
+      source?: string
+      orchestration?: OrchestrationDeliveryMeta
+    }
   | { kind: 'assistant'; text: string; at?: string }
   | { kind: 'reasoning'; text: string }
   | {
@@ -178,6 +203,7 @@ export function itemOf(v: unknown): Item | null {
       const raw = (v as { images?: unknown }).images
       const images = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : []
       const source = str(v, 'source')
+      const orchestration = orchestrationMetaOf((v as Json).orchestration)
       return {
         kind: 'user',
         text,
@@ -185,6 +211,7 @@ export function itemOf(v: unknown): Item | null {
         at: str(v, 'at'),
         ...(images.length ? { images } : {}),
         ...(source ? { source } : {}),
+        ...(orchestration ? { orchestration } : {}),
       }
     }
     case 'assistant_message': {
@@ -419,6 +446,96 @@ export interface TimelinePage {
   startCursor?: Cursor
   endCursor?: Cursor
   hasOlder: boolean
+}
+
+function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const raw = (v as Json).workers
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const workers: OrchestrationDeliveryWorker[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const e = entry as Json
+    const label = str(e, 'label') ?? str(e, 'workerId') ?? ''
+    if (!label) continue
+    const ds = e.diffStat && typeof e.diffStat === 'object' ? (e.diffStat as Json) : undefined
+    const diffStat = ds
+      ? {
+          additions: typeof ds.additions === 'number' ? ds.additions : 0,
+          deletions: typeof ds.deletions === 'number' ? ds.deletions : 0,
+          files: Array.isArray(ds.files) ? ds.files.filter((f): f is string => typeof f === 'string') : [],
+        }
+      : undefined
+    workers.push({
+      workerId: str(e, 'workerId') ?? '',
+      label,
+      provider: str(e, 'provider') ?? '',
+      model: str(e, 'model'),
+      role: str(e, 'role'),
+      status: str(e, 'status') ?? 'completed',
+      group: str(e, 'group'),
+      isolation: str(e, 'isolation'),
+      ...(diffStat ? { diffStat } : {}),
+      error: str(e, 'error'),
+    })
+  }
+  return workers.length ? { workers } : undefined
+}
+
+/**
+ * Extracts structured delivered worker summaries from an orchestration user message:
+ * - Prefers durable `item.orchestration.workers` metadata when present.
+ * - Falls back to a safe tail-anchored parser for legacy timelines (preserving
+ *   parentheses inside worker labels and stripping internal gateway prefixes from
+ *   legacy `Coalesced results from N workers` bullets).
+ */
+export function parseOrchestrationDelivery(
+  item: Pick<Extract<Item, { kind: 'user' }>, 'text' | 'orchestration'>,
+): OrchestrationDeliveryWorker[] {
+  if (item.orchestration?.workers?.length) return item.orchestration.workers
+  const lines = item.text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (!lines.length) return []
+  const first = lines[0]
+
+  // Single worker: `Worker result: <label (may contain parens)> (<provider>, <status>)`
+  const single = /^Worker result:\s*(.+)\s+\(([^(),]+),\s*(completed|interrupted|failed|canceled)\)\s*$/i.exec(first)
+  if (single) {
+    return [
+      {
+        workerId: '',
+        label: single[1].trim(),
+        provider: single[2].trim(),
+        status: single[3].toLowerCase(),
+      },
+    ]
+  }
+
+  // Coalesced batch: `Coalesced results from N workers` followed by `- <label> (<who>) · <status>`
+  if (/^Coalesced results from \d+ workers$/i.test(first)) {
+    const out: OrchestrationDeliveryWorker[] = []
+    for (const line of lines.slice(1)) {
+      const m = /^-\s*(.+)\s+\(([^()]+)\)\s*·\s*(completed|interrupted|failed|canceled)\s*$/i.exec(line)
+      if (!m) continue
+      const who = m[2].trim()
+      const slash = who.indexOf('/')
+      const provider = slash > 0 ? who.slice(0, slash) : who
+      const rawModel = slash > 0 ? who.slice(slash + 1) : undefined
+      const model = rawModel?.includes('/') ? rawModel.slice(rawModel.lastIndexOf('/') + 1) : rawModel
+      out.push({
+        workerId: '',
+        label: m[1].trim(),
+        provider,
+        ...(model ? { model } : {}),
+        status: m[3].toLowerCase(),
+      })
+    }
+    if (out.length) return out
+  }
+
+  return [{ workerId: '', label: first, provider: '', status: 'completed' }]
 }
 
 /** A `fetch_agent_timeline_response`'s rows and where they begin and end. */

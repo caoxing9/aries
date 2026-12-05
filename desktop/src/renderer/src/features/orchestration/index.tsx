@@ -31,6 +31,7 @@ export {
 export { WorkerView } from './WorkerView'
 export {
   applyWorkerChanges,
+  cleanupSettledWorkers,
   cleanupWorker,
   clearBoard,
   closeWorkerView,
@@ -51,6 +52,7 @@ export {
   previewRoute,
   publishBoardItem,
   quoteBoardItemToParent,
+  reconcileWorkers,
   resumeCollaboration,
   spawnDelegatedWorker,
   spawnDelegatedWorkers,

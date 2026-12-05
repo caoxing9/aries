@@ -30,7 +30,13 @@ import {
 } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { type Agent, isRunning, supervisedWorkersOf } from '@aries/core/model'
+import {
+  type Agent,
+  isRunning,
+  isWorkerActionableForApply,
+  supervisedWorkersOf,
+  workerOutcome,
+} from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { loadTimeline, notify, useApp } from '@/store/app'
@@ -90,12 +96,14 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
   const diff = lineage?.diffStat
   const artifacts = lineage?.artifacts ?? []
   const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0 || diff.files.length > 0)
+  const actionable = isWorkerActionableForApply(worker, parent)
+  const outcome = workerOutcome(worker)
   const canPreviewDiff = isWorktree && !lineage?.worktreeRemoved && hasDiff
-  const canApplyDiff = isWorktree && !running && !lineage?.worktreeRemoved && !lineage?.appliedAt && hasDiff
-  const canCopyArtifacts =
-    isIsolatedDir && !running && !lineage?.worktreeRemoved && !lineage?.appliedAt && artifacts.length > 0
+  const canApplyDiff = isWorktree && actionable
+  const canCopyArtifacts = isIsolatedDir && actionable
 
-  const dot = waiting ? 'needs-you' : running ? 'running' : worker.status === 'error' ? 'failed' : 'done'
+  const dot =
+    waiting || outcome === 'interrupted' ? 'needs-you' : running ? 'running' : outcome === 'failed' ? 'failed' : 'done'
 
   const handleApply = async () => {
     if (applying) return
@@ -158,12 +166,23 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
               {t('Isolated folder')}
             </span>
           )}
-          {lineage?.appliedAt && (
+          {outcome === 'interrupted' && (
+            <span className="flex items-center gap-1 rounded bg-(--warn)/12 px-2 py-0.5 text-[11px] font-medium text-(--warn)">
+              <AlertTriangle className="size-3" />
+              {t('Interrupted')}
+            </span>
+          )}
+          {lineage?.appliedAt ? (
             <span className="flex items-center gap-1 rounded bg-(--ok)/12 px-2 py-0.5 text-[11px] font-medium text-(--ok)">
               <Check className="size-3" />
               {t('Applied')}
             </span>
-          )}
+          ) : lineage?.settledReason === 'merged' ? (
+            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <Check className="size-3" />
+              {t('Merged')}
+            </span>
+          ) : null}
         </div>
       </div>
 

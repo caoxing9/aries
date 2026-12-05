@@ -379,7 +379,9 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                             | "agent.worker.diff.request"
                             | "agent.worker.artifacts.request"
                             | "agent.worker.apply.request"
-                            | "agent.worker.cleanup.request" => {
+                            | "agent.worker.cleanup.request"
+                            | "agent.worker.reconcile.request"
+                            | "agent.worker.cleanup_settled.request" => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
                                 tokio::task::spawn_local(async move {
                                     let reply = match orchestration::handle_async(&shared, &request).await {
@@ -1211,17 +1213,21 @@ async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), Error> {
 async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
     let mut as_json = false;
     let mut full = false;
+    let mut force = false;
+    let mut overwrite = false;
+    let mut remove_worktree = true;
     let mut prompt_file: Option<String> = None;
     let mut parent: Option<String> = None;
     let mut tail: Option<u64> = None;
     let mut path_arg: Option<String> = None;
+    let mut paths_arg: Vec<String> = Vec::new();
     let mut words: Vec<&str> = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--full]\n  aries worker diff WORKER_ID [--json]\n  aries worker artifacts WORKER_ID [--path REL_PATH] [--json]\n  aries worker cancel WORKER_ID"
+                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker send WORKER_ID [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--full]\n  aries worker diff WORKER_ID [--json]\n  aries worker artifacts WORKER_ID [--path REL_PATH] [--json]\n  aries worker apply WORKER_ID [--keep-worktree] [--path REL_PATH]... [--overwrite] [--json]\n  aries worker cleanup WORKER_ID [--force] [--json]\n  aries worker cancel WORKER_ID"
                 );
                 return Ok(());
             }
@@ -1230,11 +1236,21 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             "--json" => as_json = true,
             "--full" => full = true,
+            "--force" => force = true,
+            "--overwrite" => overwrite = true,
+            "--remove-worktree" => remove_worktree = true,
+            "--keep-worktree" => remove_worktree = false,
             "--prompt-file" => {
                 prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
             }
             "--parent" => parent = Some(rest.next().ok_or("--parent needs a value")?.clone()),
-            "--path" => path_arg = Some(rest.next().ok_or("--path needs a value")?.clone()),
+            "--path" => {
+                let p = rest.next().ok_or("--path needs a value")?.clone();
+                if path_arg.is_none() {
+                    path_arg = Some(p.clone());
+                }
+                paths_arg.push(p);
+            }
             "--tail" => {
                 tail = Some(
                     rest.next()
@@ -1417,6 +1433,44 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["apply", worker_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.apply.request",
+                    "token": token,
+                    "workerId": worker_id,
+                    "removeWorktree": remove_worktree,
+                    "overwrite": overwrite,
+                    "paths": if paths_arg.is_empty() { Value::Null } else { json!(paths_arg) },
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!("Applied worker {worker_id}");
+            }
+            Ok(())
+        }
+        ["cleanup", worker_id] => {
+            let answer = request(
+                home,
+                json!({
+                    "type": "agent.worker.cleanup.request",
+                    "token": token,
+                    "workerId": worker_id,
+                    "force": force,
+                }),
+            )
+            .await?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            } else {
+                println!("Cleaned up worker {worker_id}");
+            }
+            Ok(())
+        }
         ["cancel", worker_id] => {
             let answer = request(
                 home,
@@ -1434,7 +1488,7 @@ async fn cli_worker(home: &Path, args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
-        _ => Err("Usage: aries worker status|send|read|diff|artifacts|cancel ...".into()),
+        _ => Err("Usage: aries worker status|send|read|diff|artifacts|apply|cleanup|cancel ...".into()),
     }
 }
 

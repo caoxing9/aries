@@ -22,6 +22,8 @@ fn mcp_tool_schema_stays_well_under_1kb_antigravity_limit() {
             "read",
             "diff",
             "artifacts",
+            "apply",
+            "cleanup",
             "cancel",
             "board"
         ]
@@ -987,4 +989,233 @@ fn context_file_attachment_validates_allowed_roots_and_blocks_traversal() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn mcp_schema_stays_compact_and_includes_apply_and_cleanup() {
+    let schema = mcp_tool_schema();
+    let serialized = serde_json::to_string(&schema).unwrap();
+    assert!(
+        serialized.len() < 800,
+        "mcp_tool_schema exceeded 800 bytes: {} bytes",
+        serialized.len()
+    );
+    let actions: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(actions.contains(&"apply"));
+    assert!(actions.contains(&"cleanup"));
+    assert_eq!(schema["inputSchema"]["properties"]["force"]["type"], "boolean");
+}
+
+#[test]
+fn readonly_policy_allows_echo_and_regex_sed_while_blocking_writes() {
+    use crate::provider::policy::{is_safe_aries_orch_cli, is_safe_readonly_shell};
+    assert!(is_safe_readonly_shell(
+        r#"ls -d node_modules/foo 2>/dev/null || echo "NOT INSTALLED""#
+    ));
+    assert!(is_safe_readonly_shell(
+        r#"cd /tmp/diffs && sed -n '/diff --git a\/foo.ts/,$p' review.diff | sed -n '1,200p'"#
+    ));
+    assert!(is_safe_readonly_shell("sed -n '/start/,/end/p' foo.txt"));
+    assert!(!is_safe_readonly_shell("sed -n '1p;w /tmp/leak' foo.txt"));
+    assert!(!is_safe_readonly_shell("sed -i 's/a/b/' foo.txt"));
+    assert!(!is_safe_readonly_shell("sed -n 's/a/b/e' foo.txt"));
+    assert!(!is_safe_readonly_shell("echo hi > /tmp/file"));
+    assert!(is_safe_aries_orch_cli("aries worker apply w1 --json"));
+    assert!(is_safe_aries_orch_cli("aries worker cleanup w1 --force"));
+}
+
+#[test]
+fn last_turn_interruption_detects_policy_denial_and_ignores_recovered_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tl = crate::timeline::Timeline::load(dir.path().join("tl.jsonl")).unwrap();
+    tl.push(&json!({"type": "user_message", "text": "Review changes"}));
+    tl.push(&json!({"type": "assistant_message", "text": "First, the full patch."}));
+    tl.push(&json!({
+        "type": "tool_call",
+        "name": "sed",
+        "status": "failed",
+        "error": "permission check failed for unsandboxed \"sed -n ...\""
+    }));
+    let err = tl.last_turn_interruption().expect("should detect interruption");
+    assert!(err.contains("permission check failed"));
+
+    // Once a subsequent assistant message follows, the turn recovered cleanly.
+    tl.push(&json!({"type": "assistant_message", "text": "Review complete: 0 P0, 1 P2."}));
+    assert!(tl.last_turn_interruption().is_none());
+
+    // A succeeded tool call whose output merely mentions "permission check failed" must NOT trip interruption.
+    tl.push(&json!({"type": "user_message", "text": "Read test log"}));
+    tl.push(&json!({
+        "type": "tool_call",
+        "name": "read_file",
+        "status": "completed",
+        "detail": {"output": "assert!(err.contains(\"permission check failed\"));"}
+    }));
+    assert!(tl.last_turn_interruption().is_none());
+}
+
+#[tokio::test]
+async fn worktree_changes_already_in_target_detects_manual_apply() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let wt = tmp.path().join("wt");
+    fs::create_dir_all(&repo).unwrap();
+    let git_ok = |cwd: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git_ok(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "line1\nline2\n").unwrap();
+    git_ok(&repo, &["add", "."]);
+    git_ok(
+        &repo,
+        &["-c", "user.name=Test", "-c", "user.email=t@t", "commit", "-m", "init"],
+    );
+    let base_sha = git_ok(&repo, &["rev-parse", "HEAD"]);
+    git_ok(&repo, &["worktree", "add", "-b", "w-test", wt.to_str().unwrap(), "HEAD"]);
+    fs::write(wt.join("a.txt"), "line1\nline2-edited\n").unwrap();
+    fs::write(wt.join("new.txt"), "hello\n").unwrap();
+
+    // Before applying to parent: NOT yet in target.
+    assert!(
+        !crate::git::worktree_changes_already_in_target(
+            repo.to_str().unwrap(),
+            wt.to_str().unwrap(),
+            &base_sha
+        )
+        .await
+        .unwrap()
+    );
+
+    // Simulate manual apply / squash merge into parent repo.
+    fs::write(repo.join("a.txt"), "line1\nline2-edited\n").unwrap();
+    fs::write(repo.join("new.txt"), "hello\n").unwrap();
+    git_ok(&repo, &["add", "."]);
+    git_ok(
+        &repo,
+        &["-c", "user.name=Test", "-c", "user.email=t@t", "commit", "-m", "squash"],
+    );
+
+    assert!(
+        crate::git::worktree_changes_already_in_target(
+            repo.to_str().unwrap(),
+            wt.to_str().unwrap(),
+            &base_sha
+        )
+        .await
+        .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn worktree_changes_already_in_target_protects_uncommitted_edits_and_subdirectories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let wt = tmp.path().join("wt");
+    fs::create_dir_all(repo.join("sub")).unwrap();
+    let git_ok = |cwd: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git_ok(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("root.txt"), "v1\n").unwrap();
+    fs::write(repo.join("sub/nested.txt"), "nested\n").unwrap();
+    git_ok(&repo, &["add", "."]);
+    git_ok(
+        &repo,
+        &["-c", "user.name=Test", "-c", "user.email=t@t", "commit", "-m", "init"],
+    );
+    let base_sha = git_ok(&repo, &["rev-parse", "HEAD"]);
+    git_ok(&repo, &["worktree", "add", "-b", "w-uncommitted", wt.to_str().unwrap(), "HEAD"]);
+
+    // 1. Worker and parent have the EXACT same HEAD^{tree}, yet worker edited a tracked file
+    //    without committing and with zero untracked files: MUST NOT be marked merged!
+    fs::write(wt.join("root.txt"), "v2-uncommitted\n").unwrap();
+    assert!(
+        !crate::git::worktree_changes_already_in_target(
+            repo.to_str().unwrap(),
+            wt.to_str().unwrap(),
+            &base_sha
+        )
+        .await
+        .unwrap()
+    );
+
+    // 2. Even when parent's cwd is a subdirectory (`repo/sub`), unapplied edits to `root.txt`
+    //    outside that subdirectory MUST NOT be skipped by `git apply --check`.
+    assert!(
+        !crate::git::worktree_changes_already_in_target(
+            repo.join("sub").to_str().unwrap(),
+            wt.to_str().unwrap(),
+            &base_sha
+        )
+        .await
+        .unwrap()
+    );
+
+    // 3. Once applied to repo root, checking from `repo/sub` succeeds.
+    fs::write(repo.join("root.txt"), "v2-uncommitted\n").unwrap();
+    assert!(
+        crate::git::worktree_changes_already_in_target(
+            repo.join("sub").to_str().unwrap(),
+            wt.to_str().unwrap(),
+            &base_sha
+        )
+        .await
+        .unwrap()
+    );
+
+    // 4. Executable mode mismatch on an untracked file must NOT be treated as identical.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(wt.join("script.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        fs::write(repo.join("script.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        fs::set_permissions(wt.join("script.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(repo.join("script.sh"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            !crate::git::worktree_changes_already_in_target(
+                repo.to_str().unwrap(),
+                wt.to_str().unwrap(),
+                &base_sha
+            )
+            .await
+            .unwrap()
+        );
+        fs::set_permissions(repo.join("script.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            crate::git::worktree_changes_already_in_target(
+                repo.to_str().unwrap(),
+                wt.to_str().unwrap(),
+                &base_sha
+            )
+            .await
+            .unwrap()
+        );
+    }
 }

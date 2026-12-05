@@ -252,7 +252,7 @@ async function pass(lang) {
       .getByRole('button', { name: T('Close', '关闭') })
       .first()
       .click()
-    await page.getByTestId('explorer-launcher').waitFor()
+    await page.getByTestId('explorer').waitFor({ state: 'detached' })
 
     await sidebar.getByText('Create the invoice notes').click()
     await page.waitForTimeout(800)

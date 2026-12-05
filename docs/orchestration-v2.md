@@ -1,0 +1,83 @@
+# Orchestration V2: Architecture & UX Contract
+
+This document defines the unified cross-layer contract for Aries multi-agent orchestration across `aries-service` (Rust), `packages/core`, `desktop`, and `mobile`.
+
+## North Star
+
+> The primary conversation is the single human narrative axis; multi-agent orchestration is an execution capability inside a human turn. Persistent UI space belongs only to live work and items genuinely awaiting human action. Completed orchestration work settles into phased, drill-down summaries.
+
+---
+
+## 1. Backend Protocol & Honest Lifecycle (`crates/aries-service`)
+
+### 1.1 Ownership (`lineage.managedBy`)
+Every supervised worker records who owns its output:
+- `managedBy: "agent"` — spawned programmatically via `aries_orch` MCP or `aries delegate` with an `ARIES_AGENT_TOKEN`. Its isolated worktree is scaffolding owned by the lead agent. It does **not** surface human "Apply" badges or global "Ready to apply" attention alerts while the lead agent manages it (unless explicitly handed off or stranded after an error/stop with unmerged changes).
+- `managedBy: "user"` — spawned explicitly by the human from Desktop/Mobile UI (`Delegate`, `Review with…`, `Compare`, `Side chat`). Its worktree/artifact deliverables surface directly to the user for diff review and one-click Apply.
+
+### 1.2 Agent-Side Closure (`apply` & `cleanup`)
+Lead agents get first-class closure actions via both `aries_orch` MCP (schema strictly < 800 bytes) and `aries worker` CLI:
+- `aries_orch` `action: "apply"` / `aries worker apply <id> [--remove-worktree] [--path <rel>...] [--overwrite] [--json]`
+- `aries_orch` `action: "cleanup"` / `aries worker cleanup <id> [--force] [--json]`
+- Token authorization verifies the caller is in the same orchestration tree and is not an ancestor-violating child (children cannot apply/cleanup ancestors or unrelated workers).
+
+### 1.3 Objective Git Reconciliation (`lineage.settledReason`)
+UI never trusts a static `appliedAt` flag alone.
+- When `agent.worker.apply.request` completes fully: sets `lineage.appliedAt` and `lineage.settledReason = "applied"`.
+- When a worktree has zero diff (`diffStat` empty) on completion, or when `reconcile_worker_worktree` / `agent.worker.reconcile.request` / `agent.worker.list.request` observes that a worker's worktree changes are already present in its parent repo's `HEAD`/working tree (reverse-apply check or empty diff): sets `lineage.settledAt` and `lineage.settledReason = "merged"` (or `"empty"`), clearing stale "Apply" affordances everywhere.
+- `agent.worker.cleanup_settled.request` allows one-click cleanup of all settled/completed worktrees under a parent conversation.
+
+### 1.4 Honest Terminal Status (`interrupted`)
+- When a worker finishes with `Outcome::Completed` **and** an empty assistant reply **and** its last tool calls had permission/policy denials (or zero text output after a failed tool call), the worker records `lineage.outcome = "interrupted"` (and `status = "interrupted"` in its delivery payload + `attentionReason = "interrupted"`) instead of falsely reporting `"completed"`.
+- Read-only shell policy (`provider/policy.rs`): allow `echo` and safe read-only `sed -n '/pattern/...'` regex address ranges (still rejecting `-i`, `-f`, `w`, `W`, `e`, and any write/exec flags).
+- Clean up temporary `<home>/review-diffs/<worker_id>.diff` automatically when a read-only reviewer finishes its turn (kept only if a follow-up turn is actively running).
+
+### 1.5 Read-Receipt Deduplication (Lody-style)
+- When a parent agent calls `agent.worker.read.request` or `agent.worker.apply.request` on an idle child worker whose completion is still waiting in the parent's `inbox`, that pending delivery is marked consumed and removed from the inbox so the parent is not redundantly woken up with duplicate results.
+
+### 1.6 Structured Delivery Metadata
+- `host::send_turn` accepts optional `orchestration` metadata persisted on the timeline `user_message` item (`source: "orchestration"`, `orchestration: { workers: [{ workerId, label, provider, model, role, status, group, isolation, diffStat, error }] }`).
+- Clients consume structured `orchestration.workers` directly instead of regex-parsing `Worker result: label (provider, status)` or dumping raw `Coalesced results from N workers` English strings. Legacy timeline items without `orchestration` metadata fall back to a fixed, non-greedy tail parser.
+
+---
+
+## 2. Core Narrative & Grouping Engine (`packages/core`)
+
+### 2.1 Single Human Turn Boundary (`fold.ts`)
+- Only genuine human messages (`item.kind === 'user' && item.source !== 'orchestration'`) open a new top-level turn.
+- All `source === 'orchestration'` callbacks, intermediate tool calls, and short interim lead-agent status narrations triggered between one human prompt and the next belong to the **same human turn**.
+- While a turn is running (or waiting on child workers), intermediate activity renders cleanly inside the turn; once settled, intermediate orchestration callbacks and short interim narrations (`looksLikeInterimNarration`) fold into a single collapsible **Orchestration Run** summary above the final assistant response, leaving the main conversation readable in $O(1)$:
+  **Human Prompt → Collapsible Phased Orchestration Run → Final Synthesis Answer**.
+
+### 2.2 Phased Grouping & Honest Helpers (`model.ts`, `attention.ts`)
+- `isWorkerActionableForApply(worker)`: `true` only when:
+  - `!isRunning(worker)`
+  - `!worker.lineage?.appliedAt && !worker.lineage?.settledAt && !worker.lineage?.worktreeRemoved`
+  - `worker.lineage?.managedBy !== 'agent'` (or parent is stopped/errored with stranded unmerged diff)
+  - has non-empty diff (worktree) or artifacts (isolated-dir)
+- `groupWorkersByPhase(workers)`: groups workers into chronological phases/waves by `wakeGroupId` (with ungrouped workers clustered cleanly into coherent waves), returning phase label, active/done/interrupted/failed counts, and duration.
+- `formatModelDisplay`: strips internal routing prefixes (e.g. `teable-ai-gateway/`).
+
+---
+
+## 3. Desktop Surface Architecture (`desktop`)
+
+Exactly 3 orthogonal surfaces — no duplicate flat worker lists:
+1. **Left Sidebar (`Sidebar.tsx`, `SidebarWorkers.tsx`) — Pure Navigation + Live Sentinel**
+   - Default (`inline`): subagents never occupy sidebar rows; parent row carries live running/waiting indicator.
+   - Tree mode (`sidebar-tree`): mounts **only active or waiting-approval workers** (never historical completed rows). Finished workers exit the sidebar automatically.
+2. **Main Timeline (`Timeline.tsx`, `Tracks.tsx`) — Narrative + Live Activity Pill**
+   - Removes full-width grey delivery boxes and raw English `Coalesced results` text.
+   - Orchestration runs render as compact single-line clickable rows (`32px`, provider mark, full clean title, honest status including `Interrupted`, click opens side-by-side `WorkersPanel`), updating in-place and collapsing cleanly with interim narrations once the turn settles.
+   - Above composer: replaces the flat duplicate `Workers` tab in `WorkTracks` with a single compact **Live Activity Pill** (OpenCode-style) that appears only while workers are actively running/waiting and expands into a scrollable live roster capable of tracking 20+ concurrent workers.
+3. **Summary Card + Side-by-Side Detail (`SessionInspector.tsx`, `WorkersPanel.tsx`, `WorkerView.tsx`)**
+   - `SessionInspector` ("摘要"): top section shows only live / waiting / genuinely actionable user-owned deliverables; historical collaboration is grouped by **Phase** and capped at **6 rows** with "Show more", plus a one-click **"Clean up settled worktrees"** action.
+   - `WorkersPanel` + `WorkerView`: sibling tab strip scopes to the active worker's wave/phase rather than cramming all historical workers; completed/read-only subagents show a sleek **32px bottom status bar** (`model · status · elapsed · Ask follow-up · Esc`) instead of a heavy composer box.
+
+---
+
+## 4. Mobile Alignment (`mobile`)
+
+- Consumes the updated `packages/core` `foldAs`, `isWorkerActionableForApply`, `groupWorkersByPhase`, and `globalAttentionSummary`.
+- Notification bell and `DecisionsScreen` never false-alarm on `agent`-managed or `settled` worktrees.
+- `CollabOverviewSheet` surfaces honest `Interrupted` status and caps live timeline subscriptions to the top 6 active/recent workers; chat `Rows.tsx` renders structured compact orchestration deliveries (resolving `workerId` directly when present) and collapsible sent notes/quotes instead of raw English text.

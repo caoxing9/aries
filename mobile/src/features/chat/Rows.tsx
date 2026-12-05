@@ -27,6 +27,7 @@ import {
   type Row,
   shortPath,
   summarize,
+  summarizeOrchRun,
   targetShown,
   turnArtifacts,
   turnStats,
@@ -35,8 +36,18 @@ import {
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isRunning, providerFamily } from '@aries/core/model'
-import { chatTime, retryWords, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
-import type { Item } from '@aries/core/timeline'
+import {
+  chatTime,
+  type Note,
+  type QuotedContext,
+  retryWords,
+  secondsSince,
+  splitNotes,
+  splitQuotes,
+  tookLabel,
+  workingLabel,
+} from '@aries/core/text'
+import { type Item, parseOrchestrationDelivery } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
 import { Icon, type IconProps } from '@/components/Icon'
@@ -125,6 +136,7 @@ const REWIND_LABELS: Record<RewindMode, string> = {
 
 function deliveryStatusStyle(status?: DeliveryStatus): { label: string; bg: string; text: string } | null {
   if (status === 'completed') return { label: t('Completed'), bg: 'bg-success/15', text: 'text-success' }
+  if (status === 'interrupted') return { label: t('Interrupted'), bg: 'bg-warning/15', text: 'text-warning' }
   if (status === 'failed') return { label: t('Failed'), bg: 'bg-destructive/15', text: 'text-destructive' }
   if (status === 'canceled') return { label: t('Stopped'), bg: 'bg-secondary', text: 'text-muted-foreground' }
   return null
@@ -166,14 +178,42 @@ function OrchestrationDeliveryRow({
   const workers = useApp((s) => cachedDeliveryCandidates(s.agents, parentAgent.id))
   const [expanded, setExpanded] = useState(false)
 
-  const parsed = useMemo(() => parseDeliveryMessage(item.text), [item.text])
+  const parsed = useMemo(() => {
+    const structured = item.orchestration?.workers?.length ? parseOrchestrationDelivery(item) : []
+    if (structured.length > 0) {
+      const toStatus = (s?: string): DeliveryStatus | undefined =>
+        s === 'completed' || s === 'interrupted' || s === 'failed' || s === 'canceled' ? s : undefined
+      const entries = structured.map((w) => ({
+        workerId: w.workerId || undefined,
+        label: w.label,
+        provider: w.provider,
+        model: w.model,
+        status: toStatus(w.status),
+      }))
+      return {
+        kind: entries.length === 1 ? ('single' as const) : ('multi' as const),
+        count: entries.length,
+        entries,
+        extraText: '',
+      }
+    }
+    return parseDeliveryMessage(item.text)
+  }, [item])
+
+  const resolveWorker = (entry: { workerId?: string; label: string; provider?: string; model?: string }) => {
+    if (entry.workerId) {
+      const direct = workers.find((w) => w.id === entry.workerId && !w.archived)
+      if (direct) return direct
+    }
+    return matchDeliveredWorker(entry, workers, item.at)
+  }
 
   const openWorker = (workerId: string) =>
     router.push({ pathname: '/worker', params: { parentId: parentAgent.id, workerId } })
 
   if (parsed.kind === 'single' && parsed.entries[0]) {
     const entry = parsed.entries[0]
-    const matched = matchDeliveredWorker(entry, workers, item.at)
+    const matched = resolveWorker(entry)
     const providerId = matched?.provider || entry.provider
     const fam = providerId ? providerFamily(providerId, providers) : ''
     const badge = deliveryStatusStyle(entry.status)
@@ -262,7 +302,7 @@ function OrchestrationDeliveryRow({
           </Text>
         </View>
         {parsed.entries.map((entry, idx) => {
-          const matched = matchDeliveredWorker(entry, workers, item.at)
+          const matched = resolveWorker(entry)
           const providerId = matched?.provider || entry.provider
           const fam = providerId ? providerFamily(providerId, providers) : ''
           const badge = deliveryStatusStyle(entry.status)
@@ -328,6 +368,107 @@ function OrchestrationDeliveryRow({
   )
 }
 
+function SentQuotesMobile({ quotes }: { quotes: readonly QuotedContext[] }) {
+  const providers = useApp((s) => s.providers)
+  const [open, setOpen] = useState(false)
+  useZh()
+  if (!quotes.length) return null
+  const first = quotes[0]
+  const label = quotes.length === 1 ? `${t('Quoted')} · ${first.source}` : tf('{} quotes', quotes.length)
+  return (
+    <View className="max-w-[85%] items-end gap-1.5">
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        className="flex-row items-center gap-1.5 rounded-xl border border-border bg-secondary/70 px-2.5 py-1.5 active:bg-accent"
+      >
+        {first.provider ? (
+          <ProviderMark family={providerFamily(first.provider, providers)} provider={first.provider} size={13} />
+        ) : (
+          <Icon sf="text.quote" md="format-quote" size={12} color="muted-foreground" />
+        )}
+        <Text className="shrink text-xs font-medium text-foreground" numberOfLines={1}>
+          {label}
+        </Text>
+        <Icon
+          sf={open ? 'chevron.down' : 'chevron.right'}
+          md={open ? 'expand-more' : 'chevron-right'}
+          size={10}
+          color="muted-foreground"
+        />
+      </Pressable>
+      {open && (
+        <View className="w-full gap-1.5">
+          {quotes.map((q, i) => {
+            const modelDisplay = q.provider ? formatModelDisplay(q.provider, q.model, providers) : q.model || ''
+            return (
+              <View key={`${q.source}-${i}`} className="gap-1 rounded-xl border border-border bg-card px-3 py-2">
+                <View className="flex-row items-center gap-1.5">
+                  {q.provider ? (
+                    <ProviderMark family={providerFamily(q.provider, providers)} provider={q.provider} size={12} />
+                  ) : (
+                    <Icon sf="text.quote" md="format-quote" size={11} color="muted-foreground" />
+                  )}
+                  <Text className="shrink text-xs font-medium text-foreground" numberOfLines={1}>
+                    {q.source}
+                  </Text>
+                  {!!modelDisplay && (
+                    <Text className="shrink text-[11px] text-muted-foreground" numberOfLines={1}>
+                      · {modelDisplay}
+                    </Text>
+                  )}
+                </View>
+                <View className="border-l-2 border-border pl-2">
+                  <Text className="text-xs leading-[18px] text-muted-foreground">{q.text}</Text>
+                </View>
+              </View>
+            )
+          })}
+        </View>
+      )}
+    </View>
+  )
+}
+
+function SentNotesMobile({ notes }: { notes: readonly Note[] }) {
+  const [open, setOpen] = useState(false)
+  useZh()
+  if (!notes.length) return null
+  const label = notes.length === 1 ? t('1 note') : tf('{} notes', notes.length)
+  return (
+    <View className="max-w-[85%] items-end gap-1.5">
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        className="flex-row items-center gap-1.5 rounded-xl border border-border bg-secondary/70 px-2.5 py-1.5 active:bg-accent"
+      >
+        <Icon sf="text.bubble" md="comment" size={12} color="muted-foreground" />
+        <Text className="shrink text-xs font-medium text-foreground" numberOfLines={1}>
+          {label}
+        </Text>
+        <Icon
+          sf={open ? 'chevron.down' : 'chevron.right'}
+          md={open ? 'expand-more' : 'chevron-right'}
+          size={10}
+          color="muted-foreground"
+        />
+      </Pressable>
+      {open && (
+        <View className="w-full gap-1.5">
+          {notes.map((n, i) => (
+            <View key={i} className="gap-1 rounded-xl border border-border bg-card px-3 py-2">
+              <View className="border-l-2 border-border pl-2">
+                <Text className="text-xs leading-[18px] text-muted-foreground" numberOfLines={3}>
+                  {n.quote}
+                </Text>
+              </View>
+              {!!n.comment && <Text className="text-xs leading-[18px] text-foreground">{n.comment}</Text>}
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  )
+}
+
 function UserBubble({
   item,
   agent,
@@ -340,8 +481,10 @@ function UserBubble({
   // Kept on this phone when it sent them, else asked of the computer (sent from the Mac or another phone).
   const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
   const [shown, setShown] = useState<string | null>(null)
+  const [notes, afterNotes] = splitNotes(item.text)
+  const [quotes, plainText] = splitQuotes(afterNotes)
   // Pictures alone: their names were sent as the words, the pictures say it.
-  const words = pictures.length && onlyPictureNames(item.text, item.images ?? []) ? '' : item.text
+  const words = pictures.length && onlyPictureNames(plainText, item.images ?? []) ? '' : plainText
   // The pictures and files its words name stand in them as chips, as the composer had them; the pictures it does
   // not name, over it.
   const parts = sentSegments(words)
@@ -356,8 +499,39 @@ function UserBubble({
   }
   const modes = item.messageId ? rewindModes(agent.provider) : []
   for (const mode of modes) actions[`rewind:${mode}`] = () => void rewind(agent.id, item.messageId!, mode)
+  const menuActions = [
+    { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
+    { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
+    ...modes.map((mode) => ({
+      id: `rewind:${mode}`,
+      title: t(REWIND_LABELS[mode]),
+      image: 'arrow.uturn.backward',
+      attributes: { destructive: true },
+    })),
+  ]
+  const hasBody = !!words.trim()
+  const hasMeta = notes.length > 0 || quotes.length > 0
   return (
     <View className="items-end gap-1.5 py-2">
+      {hasMeta &&
+        (hasBody ? (
+          <>
+            {notes.length > 0 && <SentNotesMobile notes={notes} />}
+            {quotes.length > 0 && <SentQuotesMobile quotes={quotes} />}
+          </>
+        ) : (
+          <MenuView
+            shouldOpenOnLongPress
+            style={{ maxWidth: '85%' }}
+            actions={menuActions}
+            onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
+          >
+            <View className="items-end gap-1.5">
+              {notes.length > 0 && <SentNotesMobile notes={notes} />}
+              {quotes.length > 0 && <SentQuotesMobile quotes={quotes} />}
+            </View>
+          </MenuView>
+        ))}
       {above.length > 0 && (
         <View className="max-w-[85%] flex-row flex-wrap justify-end gap-1.5">
           {above.map((uri) => (
@@ -368,20 +542,11 @@ function UserBubble({
         </View>
       )}
       <PictureViewer uri={shown} onClose={() => setShown(null)} />
-      {!!words.trim() && (
+      {hasBody && (
         <MenuView
           shouldOpenOnLongPress
           style={{ maxWidth: '85%' }}
-          actions={[
-            { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
-            { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
-            ...modes.map((mode) => ({
-              id: `rewind:${mode}`,
-              title: t(REWIND_LABELS[mode]),
-              image: 'arrow.uturn.backward',
-              attributes: { destructive: true },
-            })),
-          ]}
+          actions={menuActions}
           onPressAction={({ nativeEvent }) => actions[nativeEvent.event]?.()}
         >
           <View className="rounded-[18px] bg-bubble px-4 py-2.5">
@@ -824,6 +989,20 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
         sameSlice(prev.items, next.items, pg.start, pg.end)
       )
     }
+    case 'orch': {
+      const n = next.row as Extract<Row, { kind: 'orch' }>
+      return (
+        prev.row.id === n.id &&
+        prev.row.start === n.start &&
+        prev.row.end === n.end &&
+        prev.row.live === n.live &&
+        prev.row.open === n.open &&
+        prev.row.took === n.took &&
+        prev.row.workerCount === n.workerCount &&
+        prev.row.problemCount === n.problemCount &&
+        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
+      )
+    }
     case 'changes':
     case 'made':
     case 'artifacts': {
@@ -904,6 +1083,56 @@ export const RowView = memo(function RowView({ row, items, agent, onToggle, onAt
           <Icon
             sf={row.group.open ? 'chevron.down' : 'chevron.right'}
             md={row.group.open ? 'expand-more' : 'chevron-right'}
+            size={11}
+            color="faint"
+          />
+        </Pressable>
+      )
+    }
+    case 'orch': {
+      const summary = summarizeOrchRun(items, row.start, row.end)
+      const providerIds = summary.workers.map((w) => w.provider).filter(Boolean)
+      const namedPhases = summary.phases.filter((p) => p.label).length
+      const meta = [
+        namedPhases > 1 ? tf(namedPhases === 1 ? '{} phase' : '{} phases', namedPhases) : '',
+        tf(summary.workers.length === 1 ? '{} worker' : '{} workers', summary.workers.length),
+        row.took !== undefined && row.took > 0 ? tookLabel(row.took, isZh()) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return (
+        <Pressable
+          onPress={() => onToggle(row.id)}
+          className="my-1 flex-row items-center gap-2 rounded-xl border border-border bg-secondary/50 px-3 py-2 active:opacity-70"
+        >
+          {row.live ? (
+            <Dots />
+          ) : providerIds.length > 0 ? (
+            <ProviderStack providerIds={providerIds} size={13} ringClass="border-secondary" />
+          ) : (
+            <Icon sf="person.2.fill" md="groups" size={13} color="primary" />
+          )}
+          <Text className="min-w-0 flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
+            {t('Orchestration run')}
+            {meta ? ` · ${meta}` : ''}
+          </Text>
+          {summary.unrecoveredInterruptedCount > 0 && (
+            <View className="rounded-full bg-warning/15 px-1.5 py-0.5">
+              <Text className="text-[10px] font-semibold text-warning">
+                {tf('{} interrupted', summary.unrecoveredInterruptedCount)}
+              </Text>
+            </View>
+          )}
+          {summary.unrecoveredInterruptedCount === 0 && summary.recoveredInterruptedCount > 0 && (
+            <View className="rounded-full bg-muted px-1.5 py-0.5">
+              <Text className="text-[10px] font-medium text-muted-foreground">
+                {tf('{} retried', summary.recoveredInterruptedCount)}
+              </Text>
+            </View>
+          )}
+          <Icon
+            sf={row.open ? 'chevron.down' : 'chevron.right'}
+            md={row.open ? 'expand-more' : 'chevron-right'}
             size={11}
             color="faint"
           />

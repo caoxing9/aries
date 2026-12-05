@@ -11,8 +11,10 @@ import {
   quotePieces,
   retryWords,
   splitNotes,
+  splitQuotes,
   tookLabel,
   withNotes,
+  withQuotes,
 } from './text'
 
 describe("a reply's quotes", () => {
@@ -81,6 +83,39 @@ describe('notes on a reply', () => {
   })
   it("leave another conversation's words out of a message copied", () => {
     expect(messageWords('look at this\n\n--- The conversation "other" said …')).toBe('look at this')
+  })
+
+  it('round-trips quoted context blocks cleanly as plain text, preserves indentation and bracketed sources', () => {
+    const quotes = [
+      {
+        source: 'Stage 2 Review (B3 WorkingMark + B1.1 DiffView)',
+        provider: 'antigravity',
+        model: 'gemini-4-neon',
+        kind: 'reviewer',
+        text: '  已完成「Stage 2A」\n    所有单测全绿',
+      },
+      {
+        source: 'Build [API]',
+        text: 'Keep worktree deps out of scope',
+      },
+      {
+        source: 'Model-only excerpt',
+        model: 'gpt-6.2-sol',
+        text: 'Verify fallback model parsing',
+      },
+    ]
+    const wire = withQuotes(quotes, '请顺便把移动端也同步改掉')
+    expect(wire).toContain('Referenced context:')
+    expect(wire).toContain(
+      '### Stage 2 Review (B3 WorkingMark + B1.1 DiffView) [by: antigravity/gemini-4-neon; kind:reviewer]',
+    )
+    expect(wire).toContain('>   已完成「Stage 2A」\n>     所有单测全绿')
+    expect(wire).toContain('### Build [API]\n> Keep worktree deps out of scope')
+    expect(wire).toContain('### Model-only excerpt [by: /gpt-6.2-sol]')
+    const [parsed, body] = splitQuotes(wire)
+    expect(parsed).toEqual(quotes)
+    expect(body).toBe('请顺便把移动端也同步改掉')
+    expect(messageWords(wire)).toBe('请顺便把移动端也同步改掉')
   })
 })
 

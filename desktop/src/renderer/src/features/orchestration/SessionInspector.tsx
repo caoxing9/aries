@@ -50,7 +50,18 @@ import {
 import { t, tf, useZh } from '@/i18n'
 import { sortSubagents, type Subagent } from '@aries/core/conversation'
 import { parsePullRequestUrl } from '@aries/core/github'
-import { type Agent, isRunning, providerTrailOf, supervisedWorkersOf, type Workspace } from '@aries/core/model'
+import {
+  type Agent,
+  groupWorkersByPhase,
+  hasCleanableWorkerWorktree,
+  isRunning,
+  isWorkerActionableForApply,
+  providerTrailOf,
+  supervisedWorkersOf,
+  workerOutcome,
+  workerUrgencyRank,
+  type Workspace,
+} from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { cn } from '@/lib/utils'
 import { client, failed, notify, openAgent, stopAgent, useApp } from '@/store/app'
@@ -70,6 +81,7 @@ import { ProviderStack } from './ProviderStack'
 import { ReviewWithButton } from './ReviewWithMenu'
 import {
   applyWorkerChanges,
+  cleanupSettledWorkers,
   clearBoard,
   deleteBoardItem,
   openBoardItemPreview,
@@ -79,6 +91,7 @@ import {
   openWorkerDiffDialog,
   openWorkersCompare,
   openWorkerView,
+  reconcileWorkers,
   resumeCollaboration,
 } from './store'
 import { type SummaryDisplayMode } from './summaryLayout'
@@ -156,24 +169,39 @@ function runScript(workspaceId: string, name: string, start: boolean) {
 }
 
 /** One supervised child worker row inside the Summary card's Session relationships block. */
-function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string; worker: Agent; onOpen?: () => void }) {
+function InspectorWorkerRow({
+  parentId,
+  parent,
+  worker: w,
+  onOpen,
+}: {
+  parentId: string
+  parent?: Agent
+  worker: Agent
+  onOpen?: () => void
+}) {
   const running = isRunning(w)
   const waiting = w.pending.length > 0
-  const failedRun = w.status === 'error'
+  const outcome = workerOutcome(w)
+  const failedRun = outcome === 'failed'
+  const interruptedRun = outcome === 'interrupted'
   const activeRun = running && !waiting
   const elapsed = useElapsed(activeRun, w.lastUserMessageAt || w.createdAt)
   // Primitive string selector: only re-renders when the 1-line activity summary actually changes.
-  const activity = useApp((s) => (activeRun || waiting ? workerActivitySummary(w, s.timelines[w.id]?.items) : ''))
+  const activity = useApp((s) =>
+    activeRun || waiting || interruptedRun ? workerActivitySummary(w, s.timelines[w.id]?.items) : '',
+  )
   const lineage = w.lineage
-  const diff = lineage?.diffStat
   const artifacts = lineage?.artifacts ?? []
   const isWt = lineage?.isolation === 'worktree'
   const isIsoDir = lineage?.isolation === 'isolated-dir'
   const isRo = lineage?.isolation === 'shared-readonly' || lineage?.role === 'reviewer' || lineage?.role === 'side'
-  const hasDiff = (diff?.files.length ?? 0) > 0 || (diff?.additions ?? 0) > 0
-  const canApply = isWt && !running && !lineage?.appliedAt && !lineage?.worktreeRemoved && hasDiff
-  const canCopyArtifacts =
-    isIsoDir && !running && !lineage?.appliedAt && !lineage?.worktreeRemoved && artifacts.length > 0
+  const actionable = isWorkerActionableForApply(w, parent)
+  const canApply = isWt && actionable
+  const canCopyArtifacts = isIsoDir && actionable
+  const diff = lineage?.diffStat
+  const hasDiffNums = !!diff && (diff.additions > 0 || diff.deletions > 0)
+  const isSettledCalm = !activeRun && !waiting && !interruptedRun && !failedRun && !canApply && !canCopyArtifacts
   const statusWord = waiting
     ? t('Waiting approval')
     : activeRun
@@ -182,14 +210,20 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
         : t('Working')
       : failedRun
         ? t('Failed')
-        : lineage?.appliedAt
-          ? t('Applied')
-          : isIsoDir && artifacts.length > 0
-            ? tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)
-            : t('Completed')
+        : interruptedRun
+          ? t('Interrupted')
+          : lineage?.appliedAt
+            ? t('Applied')
+            : lineage?.settledReason === 'merged'
+              ? t('Merged')
+              : lineage?.settledAt
+                ? t('Settled')
+                : isIsoDir && artifacts.length > 0
+                  ? tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)
+                  : t('Completed')
 
   return (
-    <div className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70">
+    <div className="group flex items-start gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/70">
       <button
         type="button"
         onClick={() => {
@@ -217,50 +251,74 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
             </svg>
           ) : (
             <>
-              <CornerDownRight className={cn('size-3.5', waiting && 'text-(--dot-warning)')} />
-              <span
+              <CornerDownRight
                 className={cn(
-                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px] ring-popover',
-                  waiting ? 'bg-(--dot-warning)' : failedRun ? 'bg-(--danger)' : 'bg-(--dot-success)',
+                  'size-3.5',
+                  (waiting || interruptedRun) && 'text-(--dot-warning)',
+                  failedRun && 'text-(--danger)',
+                  isSettledCalm && 'opacity-55',
                 )}
               />
+              {!isSettledCalm && (
+                <span
+                  className={cn(
+                    'absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-[1.5px] ring-popover',
+                    waiting || interruptedRun
+                      ? 'bg-(--dot-warning)'
+                      : failedRun
+                        ? 'bg-(--danger)'
+                        : 'bg-(--dot-success)',
+                  )}
+                />
+              )}
             </>
           )}
         </span>
-        <span className="mt-0.5 shrink-0">
+        <span className={cn('mt-[3.5px] flex shrink-0 items-center', isSettledCalm && 'opacity-80')}>
           <Mark provider={w.provider} size={13} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={cn('truncate text-[13px] font-medium', activeRun ? 'shimmer-text' : 'text-foreground')}>
+          <span
+            className={cn(
+              'truncate text-[13px] leading-5 font-medium',
+              activeRun ? 'shimmer-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
+            )}
+          >
             {lineage?.label || conversationTitle(w)}
           </span>
           {activity && (
             <span
-              className={cn('truncate text-[11px]', waiting ? 'font-medium text-(--warn)' : 'text-muted-foreground')}
+              className={cn(
+                'truncate text-[11px]',
+                waiting || interruptedRun ? 'font-medium text-(--warn)' : 'text-muted-foreground',
+              )}
+              title={activity}
             >
               {activity}
             </span>
           )}
-          {activeRun && lineage?.notifyParent && (
-            <span className="truncate text-[10.5px] text-primary/85">{t('Auto-delivers')}</span>
+          {activeRun && lineage?.notifyParent === false && (
+            <span className="truncate text-[10.5px] text-muted-foreground/80">{t('Manual check')}</span>
           )}
         </span>
-        <span className="mt-0.5 flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
-          {activeRun && <Spark size={11} />}
-          {!activeRun && isWt && <GitBranch className="size-3 opacity-75" />}
-          {!activeRun && isIsoDir && <FolderOutput className="size-3 opacity-75" />}
-          {!activeRun && isRo && <ShieldCheck className="size-3 text-primary/75" />}
-          <span
-            className={cn(
-              'tabular-nums',
-              activeRun && 'font-medium text-primary',
-              waiting && 'font-medium text-(--warn)',
-              failedRun && 'text-(--danger)',
-            )}
-          >
-            {statusWord}
+        {!canApply && (
+          <span className="flex h-5 shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+            {activeRun && <Spark size={11} />}
+            {!activeRun && isWt && <GitBranch className="size-3 opacity-65" />}
+            {!activeRun && isIsoDir && <FolderOutput className="size-3 opacity-65" />}
+            {!activeRun && isRo && <ShieldCheck className="size-3 text-muted-foreground/75" />}
+            <span
+              className={cn(
+                'tabular-nums',
+                activeRun && 'font-medium text-primary',
+                (waiting || interruptedRun) && 'font-medium text-(--warn)',
+                failedRun && 'text-(--danger)',
+              )}
+            >
+              {statusWord}
+            </span>
           </span>
-        </span>
+        )}
       </button>
       {running && (
         <button
@@ -268,7 +326,7 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
           title={t('Stop worker')}
           aria-label={t('Stop worker')}
           onClick={() => stopAgent(w.id)}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-(--danger) hover:opacity-100"
+          className="-mt-0.5 -mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-(--danger) hover:opacity-100"
         >
           <Square className="size-3 fill-current" />
         </button>
@@ -283,14 +341,21 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
               openWorkerDiffDialog(w)
               onOpen?.()
             }}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="-mt-0.5 flex h-6 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <FileDiff className="size-3.5" />
+            {hasDiffNums && diff ? (
+              <>
+                <span className="text-success">+{diff.additions}</span>
+                <span className="text-destructive">−{diff.deletions}</span>
+              </>
+            ) : (
+              <FileDiff className="size-3.5" />
+            )}
           </button>
           <button
             type="button"
             onClick={() => void applyWorkerChanges(w, false)}
-            className="h-6 shrink-0 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
+            className="-mt-0.5 h-6 shrink-0 rounded-md border border-primary/30 bg-primary/10 px-2 text-[11.5px] font-medium text-primary hover:bg-primary/15"
           >
             {t('Apply')}
           </button>
@@ -300,7 +365,7 @@ function InspectorWorkerRow({ parentId, worker: w, onOpen }: { parentId: string;
         <button
           type="button"
           onClick={() => void applyWorkerChanges(w, false)}
-          className="h-6 shrink-0 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
+          className="-mt-0.5 h-6 shrink-0 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
         >
           {t('Copy')}
         </button>
@@ -323,6 +388,9 @@ function SessionInspectorBody({
   const [confirmClearBoard, setConfirmClearBoard] = useState(false)
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null)
   const [clearingBoard, setClearingBoard] = useState(false)
+  const [showAllWorkers, setShowAllWorkers] = useState(false)
+  const [collapsedPhases, setCollapsedPhases] = useState<Record<string, boolean>>({})
+  const [cleaningSettled, setCleaningSettled] = useState(false)
   const preferredEditor = useSettings((s) => s.preferredEditor)
   const agents = useApp((s) => s.agents)
   const boards = useApp((s) => s.boards)
@@ -376,6 +444,41 @@ function SessionInspectorBody({
   useEffect(() => {
     if (cwd) refreshGit(cwd)
   }, [cwd])
+
+  // Reconcile any idle worktree workers against the parent repo when Summary opens so
+  // manually applied or merged worktrees settle automatically without stale Apply buttons.
+  const unsettledWtCount = useMemo(
+    () =>
+      workers.filter(
+        (w) =>
+          !isRunning(w) &&
+          w.lineage?.isolation === 'worktree' &&
+          !w.lineage.appliedAt &&
+          !w.lineage.settledAt &&
+          !w.lineage.worktreeRemoved,
+      ).length,
+    [workers],
+  )
+  useEffect(() => {
+    if (agent?.id && unsettledWtCount > 0) void reconcileWorkers(agent.id)
+  }, [agent?.id, unsettledWtCount])
+
+  useEffect(() => {
+    setShowAllWorkers(false)
+    setCollapsedPhases({})
+  }, [agent?.id])
+
+  const cleanableCount = useMemo(() => workers.filter(hasCleanableWorkerWorktree).length, [workers])
+  // Active or problematic phases surface first; settled historical phases read in chronological order.
+  const workerPhases = useMemo(() => {
+    const phases = groupWorkersByPhase(workers, agent)
+    return [...phases].sort((a, b) => {
+      const pa = a.running ? 0 : a.failedCount > 0 || a.interruptedCount > 0 ? 1 : 2
+      const pb = b.running ? 0 : b.failedCount > 0 || b.interruptedCount > 0 ? 1 : 2
+      if (pa !== pb) return pa - pb
+      return a.createdAt.localeCompare(b.createdAt)
+    })
+  }, [workers, agent])
 
   const activeEditor: PreferredEditor = editors.includes(preferredEditor) ? preferredEditor : (editors[0] ?? 'cursor')
   const openEditor = async (editor: PreferredEditor | 'finder') => {
@@ -767,7 +870,12 @@ function SessionInspectorBody({
             >
               <Spark size={11} />
               <span className="min-w-0 flex-1 truncate text-foreground">
-                {tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)}
+                {tf(
+                  pendingInbox === 1
+                    ? '{} subtask finished, awaiting summary'
+                    : '{} subtasks finished, awaiting summary',
+                  pendingInbox,
+                )}
               </span>
               <button
                 type="button"
@@ -775,17 +883,123 @@ function SessionInspectorBody({
                 className="flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
               >
                 <Play className="size-2.5" />
-                {t('Deliver now')}
+                {t('Summarize now')}
               </button>
             </div>
           )}
 
-          {/* Supervised orchestration child workers */}
+          {/* Supervised orchestration child workers: phased + capped at 6 with one-click cleanup */}
           {workers.length > 0 && (
-            <div className="-mx-1.5 flex flex-col gap-0.5" data-testid="inspector-workers">
-              {workers.map((w) => (
-                <InspectorWorkerRow key={w.id} parentId={agent.id} worker={w} onOpen={onOverlayNavigate} />
-              ))}
+            <div className="-mx-1.5 flex flex-col gap-1" data-testid="inspector-workers">
+              {cleanableCount > 0 && (
+                <div className="flex items-center justify-between px-1.5 pb-0.5">
+                  <span className="text-[11px] text-muted-foreground">
+                    {tf(cleanableCount === 1 ? '{} worktree settled' : '{} worktrees settled', cleanableCount)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={cleaningSettled}
+                    onClick={async () => {
+                      setCleaningSettled(true)
+                      await cleanupSettledWorkers(agent.id)
+                      setCleaningSettled(false)
+                    }}
+                    className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent disabled:opacity-50"
+                    data-testid="inspector-cleanup-settled-btn"
+                  >
+                    {t('Clean up settled')}
+                  </button>
+                </div>
+              )}
+              {(() => {
+                const INITIAL_CAP = 6
+                // Priority items (waiting / running / failed / interrupted / actionable) are NEVER hidden behind "Show N more".
+                const totalPriority = workers.filter((w) => workerUrgencyRank(w, agent) < 5).length
+                let calmBudget = showAllWorkers ? Number.POSITIVE_INFINITY : Math.max(0, INITIAL_CAP - totalPriority)
+                let hiddenCount = 0
+                const blocks = workerPhases.map((phase) => {
+                  const multi = phase.workers.length > 1 || !!phase.wakeGroupId
+                  const open =
+                    collapsedPhases[phase.id] ??
+                    (phase.running ||
+                      phase.interruptedCount > 0 ||
+                      phase.failedCount > 0 ||
+                      !multi ||
+                      workerPhases.length <= 2)
+                  const slice: Agent[] = []
+                  if (open) {
+                    for (const w of phase.workers) {
+                      if (workerUrgencyRank(w, agent) < 5) {
+                        slice.push(w)
+                      } else if (calmBudget > 0) {
+                        slice.push(w)
+                        calmBudget--
+                      } else {
+                        hiddenCount++
+                      }
+                    }
+                  }
+                  if (!multi) {
+                    return slice.map((w) => (
+                      <InspectorWorkerRow
+                        key={w.id}
+                        parentId={agent.id}
+                        parent={agent}
+                        worker={w}
+                        onOpen={onOverlayNavigate}
+                      />
+                    ))
+                  }
+                  const settledInPhase = phase.doneCount + phase.interruptedCount + phase.failedCount
+                  return (
+                    <div key={phase.id} className="flex flex-col gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setCollapsedPhases((prev) => ({ ...prev, [phase.id]: !open }))}
+                        className="flex h-6 items-center gap-1.5 rounded-md px-1.5 text-left text-[11px] font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                      >
+                        <ChevronDown className={cn('size-3 shrink-0 transition-transform', !open && '-rotate-90')} />
+                        <span className="min-w-0 flex-1 truncate">{phase.label}</span>
+                        {phase.interruptedCount > 0 && (
+                          <span className="shrink-0 text-[10.5px] text-(--warn)">
+                            {tf('{} interrupted', phase.interruptedCount)}
+                          </span>
+                        )}
+                        <span className="shrink-0 tabular-nums opacity-75">
+                          {settledInPhase}/{phase.workers.length}
+                        </span>
+                      </button>
+                      {open && slice.length > 0 && (
+                        <div className="flex flex-col gap-0.5 pl-2">
+                          {slice.map((w) => (
+                            <InspectorWorkerRow
+                              key={w.id}
+                              parentId={agent.id}
+                              parent={agent}
+                              worker={w}
+                              onOpen={onOverlayNavigate}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+                return (
+                  <>
+                    {blocks}
+                    {(hiddenCount > 0 || (showAllWorkers && workers.length > INITIAL_CAP)) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllWorkers((v) => !v)}
+                        className="mt-0.5 h-6 self-start rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                      >
+                        {showAllWorkers ? t('Show less') : tf('Show {} more', hiddenCount)}
+                      </button>
+                    )}
+                  </>
+                )
+              })()}
             </div>
           )}
           {orchStatsSummary && (
@@ -922,7 +1136,7 @@ function SessionInspectorBody({
                         )}
                       </span>
                       {item.provider && (
-                        <span className="mt-0.5 shrink-0">
+                        <span className="mt-[3px] flex shrink-0 items-center">
                           <Mark provider={item.provider} size={12} />
                         </span>
                       )}
@@ -980,16 +1194,7 @@ export function SessionInspectorTrigger({
     for (const a of supervisedWorkersOf(s.agents, agentId)) {
       if (a.pending.length > 0) needs++
       if (isRunning(a)) running++
-      else if (
-        (a.lineage?.isolation === 'worktree' &&
-          !a.lineage.appliedAt &&
-          !a.lineage.worktreeRemoved &&
-          ((a.lineage.diffStat?.files.length ?? 0) > 0 || (a.lineage.diffStat?.additions ?? 0) > 0)) ||
-        (a.lineage?.isolation === 'isolated-dir' &&
-          !a.lineage.appliedAt &&
-          !a.lineage.worktreeRemoved &&
-          (a.lineage.artifacts?.length ?? 0) > 0)
-      ) {
+      else if (isWorkerActionableForApply(a, self)) {
         ready++
       }
     }

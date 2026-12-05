@@ -13,7 +13,7 @@ import { KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { foldAs, rowKey } from '@aries/core/fold'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { type Agent, isRunning, providerFamily } from '@aries/core/model'
+import { type Agent, isRunning, isWorkerActionableForApply, providerFamily } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
@@ -440,6 +440,15 @@ function PrimaryActionButton({
 function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => void }) {
   useZh()
   const insets = useSafeAreaInsets()
+  const parent = useApp((s) => (worker.parentId ? s.agents[worker.parentId] : undefined))
+  const canApply = isWorkerActionableForApply(worker, parent)
+  const settledLabel = worker.lineage?.appliedAt
+    ? t('Applied')
+    : worker.lineage?.settledReason === 'merged'
+      ? t('Merged')
+      : worker.lineage?.settledAt
+        ? t('Settled')
+        : null
   const [data, setData] = useState<WorkerDiffPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -578,21 +587,27 @@ function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => vo
               )}
             </View>
 
-            <View className="border-t border-border px-4 pt-3">
-              <Pressable
-                onPress={() => void handleApply()}
-                disabled={applying || chosenPaths.length === 0 || isRunning(worker)}
-                className={`h-11 items-center justify-center rounded-full bg-primary ${
-                  !applying && chosenPaths.length > 0 && !isRunning(worker) ? 'active:opacity-75' : 'opacity-40'
-                }`}
-              >
-                <Text className="text-sm font-semibold text-primary-foreground">
-                  {applying
-                    ? t('Working…')
-                    : tf(chosenPaths.length === 1 ? 'Apply {} file' : 'Apply {} files', chosenPaths.length)}
-                </Text>
-              </Pressable>
-            </View>
+            {canApply ? (
+              <View className="border-t border-border px-4 pt-3">
+                <Pressable
+                  onPress={() => void handleApply()}
+                  disabled={applying || chosenPaths.length === 0 || isRunning(worker)}
+                  className={`h-11 items-center justify-center rounded-full bg-primary ${
+                    !applying && chosenPaths.length > 0 && !isRunning(worker) ? 'active:opacity-75' : 'opacity-40'
+                  }`}
+                >
+                  <Text className="text-sm font-semibold text-primary-foreground">
+                    {applying
+                      ? t('Working…')
+                      : tf(chosenPaths.length === 1 ? 'Apply {} file' : 'Apply {} files', chosenPaths.length)}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : settledLabel ? (
+              <View className="items-center border-t border-border px-4 pt-3">
+                <Text className="text-xs font-medium text-muted-foreground">{settledLabel}</Text>
+              </View>
+            ) : null}
           </>
         )}
       </View>
@@ -605,6 +620,9 @@ function WorkerArtifactsModal({ worker, onClose }: { worker: Agent; onClose: () 
   useZh()
   const c = useColors()
   const insets = useSafeAreaInsets()
+  const parent = useApp((s) => (worker.parentId ? s.agents[worker.parentId] : undefined))
+  const canCopy = isWorkerActionableForApply(worker, parent)
+  const settledLabel = worker.lineage?.appliedAt ? t('Applied') : worker.lineage?.settledAt ? t('Settled') : null
   const [data, setData] = useState<WorkerArtifactsPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -786,25 +804,31 @@ function WorkerArtifactsModal({ worker, onClose }: { worker: Agent; onClose: () 
               })}
             </ScrollView>
 
-            <View className="gap-2.5 border-t border-border px-4 pt-3">
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs text-foreground">{t('Overwrite')}</Text>
-                <Switch value={overwrite} onValueChange={setOverwrite} trackColor={{ true: c.primary }} />
+            {canCopy ? (
+              <View className="gap-2.5 border-t border-border px-4 pt-3">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-foreground">{t('Overwrite')}</Text>
+                  <Switch value={overwrite} onValueChange={setOverwrite} trackColor={{ true: c.primary }} />
+                </View>
+                <Pressable
+                  onPress={() => void handleCopy()}
+                  disabled={copying || chosenPaths.length === 0 || isRunning(worker)}
+                  className={`h-11 items-center justify-center rounded-full bg-primary ${
+                    !copying && chosenPaths.length > 0 && !isRunning(worker) ? 'active:opacity-75' : 'opacity-40'
+                  }`}
+                >
+                  <Text className="text-sm font-semibold text-primary-foreground">
+                    {copying
+                      ? t('Working…')
+                      : tf(chosenPaths.length === 1 ? 'Copy {} file' : 'Copy {} files', chosenPaths.length)}
+                  </Text>
+                </Pressable>
               </View>
-              <Pressable
-                onPress={() => void handleCopy()}
-                disabled={copying || chosenPaths.length === 0 || isRunning(worker)}
-                className={`h-11 items-center justify-center rounded-full bg-primary ${
-                  !copying && chosenPaths.length > 0 && !isRunning(worker) ? 'active:opacity-75' : 'opacity-40'
-                }`}
-              >
-                <Text className="text-sm font-semibold text-primary-foreground">
-                  {copying
-                    ? t('Working…')
-                    : tf(chosenPaths.length === 1 ? 'Copy {} file' : 'Copy {} files', chosenPaths.length)}
-                </Text>
-              </Pressable>
-            </View>
+            ) : settledLabel ? (
+              <View className="items-center border-t border-border px-4 pt-3">
+                <Text className="text-xs font-medium text-muted-foreground">{settledLabel}</Text>
+              </View>
+            ) : null}
           </>
         )}
       </View>

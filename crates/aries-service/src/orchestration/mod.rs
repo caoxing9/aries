@@ -69,15 +69,18 @@ Use the `aries_orch` MCP tool when available, or fall back to the local `aries` 
   `aries delegate (--to <provider|provider:model> | --route different_provider|different_family|any) [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE] [--notify|--no-notify] [--group <id>] [--label <name>] [--timeout <secs>] <<'EOF'`
   `<focused instructions>`
   `EOF`
-- Inspect, follow up, read diffs/artifacts, or stop workers:
-  MCP: `aries_orch` with `action: "status" | "send" | "read" | "diff" | "artifacts" | "cancel"`
+- Inspect, follow up, read diffs/artifacts, apply/cleanup worktrees, or stop workers:
+  MCP: `aries_orch` with `action: "status" | "send" | "read" | "diff" | "artifacts" | "apply" | "cleanup" | "cancel"`
   CLI:
   `aries worker status [id...]`
   `aries worker send <id> <<'EOF' ... EOF`
   `aries worker read <id> [--tail 20] [--full]`
   `aries worker diff <id> [--json]`
   `aries worker artifacts <id> [--path <rel>] [--json]`
+  `aries worker apply <id> [--keep-worktree] [--path <rel>...] [--overwrite] [--json]`
+  `aries worker cleanup <id> [--force] [--json]`
   `aries worker cancel <id>`
+  Prefer `aries_orch` `action: "apply"` (or `aries worker apply <id>`) over manual `git diff | git apply` so Aries tracks applied state and removes temporary worktrees cleanly.
 - Share, update, or remove durable notes, reports, verdicts, or files on the conversation's Shared Notes board (zero truncation):
   MCP: `aries_orch` with `{"action": "board", "op": "list"|"read"|"publish"|"update"|"delete", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
   CLI:

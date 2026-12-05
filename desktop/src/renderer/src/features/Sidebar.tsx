@@ -1152,14 +1152,22 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
   const openWorker = useOrchestration((s) => (s.openWorker?.parentId === agent.id ? s.openWorker : null))
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null)
   const workers = useMemo(() => supervisedWorkersOf(agents, agent.id), [agents, agent.id])
-  const showTree = display === 'sidebar-tree' && workers.length > 0
+  const activeTreeWorkers = useMemo(
+    () =>
+      workers.filter(
+        (w) =>
+          workerNeedsAttentionInTree(w, agent) || (openWorker?.parentId === agent.id && openWorker.workerId === w.id),
+      ),
+    [workers, agent, openWorker],
+  )
+  const showTree = display === 'sidebar-tree' && activeTreeWorkers.length > 0
   const pinned = rowPinned({ agent, workspace })
   const isCurrentAgent = useApp(
     (s) => s.view.kind === 'workspace' && s.view.agentId === agent.id && s.drafting !== s.view.workspaceId,
   )
   const selected = isCurrentAgent && !openWorker
-  const hasAttentionWorker = workers.some(workerNeedsAttentionInTree)
-  const treeExpanded = userExpanded ?? (isCurrentAgent || hasAttentionWorker)
+  const hasAttentionWorker = activeTreeWorkers.some((w) => workerNeedsAttentionInTree(w, agent))
+  const treeExpanded = userExpanded ?? hasAttentionWorker
   const toggleTree = () => setUserExpanded(!treeExpanded)
   const title = conversationTitle(agent)
   const leadingMark = (
@@ -1196,9 +1204,9 @@ function ConversationRow({ agent, workspace, badge }: { agent: Agent; workspace?
         collapsedBadge={
           showTree && !treeExpanded ? (
             <SidebarTreeCollapsedCount
-              count={workers.length}
-              runningCount={workers.filter((w) => isRunning(w) && w.pending.length === 0).length}
-              waitingCount={workers.filter((w) => w.pending.length > 0).length}
+              count={activeTreeWorkers.length}
+              runningCount={activeTreeWorkers.filter((w) => isRunning(w) && w.pending.length === 0).length}
+              waitingCount={activeTreeWorkers.filter((w) => w.pending.length > 0).length}
               onExpand={() => setUserExpanded(true)}
             />
           ) : undefined
@@ -1249,9 +1257,20 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
   const selected = isCurrentWorkspace && !openWorker
   const row = { agent: shown, workspace: w }
   const workers = useMemo(() => (shown ? supervisedWorkersOf(agents, shown.id) : []), [agents, shown])
-  const showTree = display === 'sidebar-tree' && !!shown && workers.length > 0
-  const hasAttentionWorker = workers.some(workerNeedsAttentionInTree)
-  const treeExpanded = userExpanded ?? (isCurrentWorkspace || hasAttentionWorker)
+  const activeTreeWorkers = useMemo(
+    () =>
+      shown
+        ? workers.filter(
+            (x) =>
+              workerNeedsAttentionInTree(x, shown) ||
+              (openWorker?.parentId === shown.id && openWorker.workerId === x.id),
+          )
+        : [],
+    [workers, shown, openWorker],
+  )
+  const showTree = display === 'sidebar-tree' && !!shown && activeTreeWorkers.length > 0
+  const hasAttentionWorker = !!shown && activeTreeWorkers.some((x) => workerNeedsAttentionInTree(x, shown))
+  const treeExpanded = userExpanded ?? hasAttentionWorker
   const toggleTree = () => setUserExpanded(!treeExpanded)
   const pinned = rowPinned(row)
   const archive = () => openFrameDialog({ kind: 'archive-workspace', id: w.id, name: w.name || title })
@@ -1302,9 +1321,9 @@ function WorkspaceRow({ workspace: w, badge }: { workspace: Workspace; badge?: n
         collapsedBadge={
           showTree && !treeExpanded ? (
             <SidebarTreeCollapsedCount
-              count={workers.length}
-              runningCount={workers.filter((x) => isRunning(x) && x.pending.length === 0).length}
-              waitingCount={workers.filter((x) => x.pending.length > 0).length}
+              count={activeTreeWorkers.length}
+              runningCount={activeTreeWorkers.filter((x) => isRunning(x) && x.pending.length === 0).length}
+              waitingCount={activeTreeWorkers.filter((x) => x.pending.length > 0).length}
               onExpand={() => setUserExpanded(true)}
             />
           ) : undefined
@@ -1419,10 +1438,11 @@ function FootButton({
 
 function Footer() {
   const page = useApp((s) => (s.view.kind === 'page' ? s.view.page : undefined))
-  // Primitive selector so Footer only re-renders when the urgent badge number changes.
-  const urgentCount = useApp((s) => {
+  // Primitive selectors backed by WeakMap-cached `globalAttentionSummary` so Footer matches DecisionsPage 1:1.
+  const decisionsBadgeCount = useApp((s) => globalAttentionSummary(s.agents).total)
+  const hasUrgentDecision = useApp((s) => {
     const summary = globalAttentionSummary(s.agents)
-    return summary.decisions.length + summary.problems.length
+    return summary.decisions.length + summary.problems.length > 0
   })
   const pulls = usePageId(PULL_REQUESTS)
   const integrations = usePageId(INTEGRATIONS)
@@ -1464,9 +1484,14 @@ function Footer() {
         icon={
           <span className="relative flex size-4 items-center justify-center">
             <Bell className="size-4" />
-            {urgentCount > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--dot-warn) px-0.5 text-[9px] font-semibold text-white">
-                {urgentCount > 9 ? '9+' : urgentCount}
+            {decisionsBadgeCount > 0 && (
+              <span
+                className={cn(
+                  'absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[9px] font-semibold text-white',
+                  hasUrgentDecision ? 'bg-(--dot-warn)' : 'bg-primary',
+                )}
+              >
+                {decisionsBadgeCount > 9 ? '9+' : decisionsBadgeCount}
               </span>
             )}
           </span>

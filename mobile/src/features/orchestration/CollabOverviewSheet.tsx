@@ -236,7 +236,9 @@ function WorkerOverviewRow({ worker, bordered, onOpen }: { worker: Agent; border
         </View>
         <Text
           className={`text-xs ${
-            worker.pending.length > 0
+            worker.pending.length > 0 ||
+            worker.lineage?.outcome === 'interrupted' ||
+            worker.attentionReason === 'interrupted'
               ? 'font-medium text-warning'
               : worker.status === 'error'
                 ? 'text-destructive'
@@ -263,9 +265,17 @@ function WorkerOverviewRow({ worker, bordered, onOpen }: { worker: Agent; border
         <WorkingMark size={14} />
       ) : worker.status === 'error' ? (
         <Icon sf="exclamationmark.circle.fill" md="error" size={15} color="destructive" />
+      ) : worker.lineage?.outcome === 'interrupted' || worker.attentionReason === 'interrupted' ? (
+        <View className="rounded-full bg-warning/15 px-2 py-0.5">
+          <Text className="text-[10.5px] font-semibold text-warning">{t('Interrupted')}</Text>
+        </View>
       ) : worker.lineage?.appliedAt ? (
         <View className="rounded-full bg-success/15 px-2 py-0.5">
           <Text className="text-[10.5px] font-semibold text-success">{t('Applied')}</Text>
+        </View>
+      ) : worker.lineage?.settledReason === 'merged' ? (
+        <View className="rounded-full bg-secondary px-2 py-0.5">
+          <Text className="text-[10.5px] font-semibold text-muted-foreground">{t('Merged')}</Text>
         </View>
       ) : (
         <Icon sf="checkmark.circle" md="check-circle-outline" size={15} color="success" />

@@ -1766,6 +1766,23 @@ pub(crate) fn send_turn(
         .map(str::to_owned)
         .unwrap_or_else(id);
     let receipt = |seq: u64| json!({"agentId":agent_id,"messageId":message_id,"seq":seq});
+    if let Some(worker) = host.state.agents.get_mut(agent_id)
+        && let Some(lineage) = worker["lineage"].as_object_mut()
+    {
+        if lineage.get("cleaning").and_then(Value::as_bool) == Some(true) {
+            return Err("Worker is currently being cleaned up".into());
+        }
+        if lineage.get("worktreeRemoved").and_then(Value::as_bool) == Some(true)
+            && matches!(
+                lineage.get("isolation").and_then(Value::as_str),
+                Some("worktree" | "isolated-dir")
+            )
+        {
+            return Err("Worker workspace was already cleaned up".into());
+        }
+        lineage.remove("settledAt");
+        lineage.remove("settledReason");
+    }
     if let Some(seq) = host.timeline(agent_id)?.sent(&message_id) {
         return Ok(receipt(seq));
     }
@@ -1807,6 +1824,9 @@ pub(crate) fn send_turn(
     let mut said = json!({"type":"user_message","text":prompt,"messageId":message_id,"at":now()});
     if let Some(src) = source {
         said["source"] = json!(src);
+    }
+    if input["orchestration"].is_object() {
+        said["orchestration"] = input["orchestration"].clone();
     }
     if !pictures.is_empty() {
         said["images"] = json!(pictures);
