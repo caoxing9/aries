@@ -10,6 +10,7 @@ import { Stack, router } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { fileSize } from '@aries/core/text'
+import { Latency, LinkDot } from '@/components/LinkDot'
 import { withHostChip } from '@/components/TabStack'
 import { AgentsCard } from '@/features/settings/agents'
 import { type Kept, cacheUsage, clearCache, clearSentPictures, sentPicturesUsage } from '@/features/settings/storage'
@@ -26,7 +27,7 @@ import {
   setToolDisplay,
   useSettings,
 } from '@/features/settings/store'
-import { ChoiceRow, Dot, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
+import { ChoiceRow, Row, RowButton, Section, Stepper, SwitchRow } from '@/features/settings/ui'
 import {
   APP_ICONS,
   APP_ICON_THUMBS,
@@ -315,7 +316,7 @@ function ComputerSection() {
   return (
     <Section title={t('Computer')}>
       <Row title={conn.status === 'open' && !host.named ? conn.hostname : host.name} hint={how}>
-        <Dot tone={link.tone} />
+        {link.latencyMs !== undefined ? <Latency ms={link.latencyMs} /> : <LinkDot link={link} />}
       </Row>
       <Row title={t('Service version')} hint={t('The Aries service this app talks to')}>
         <Text selectable className="font-mono text-sm text-muted-foreground">

@@ -4,6 +4,7 @@
 import { router } from 'expo-router'
 import { Alert, Platform, View } from 'react-native'
 import { Icon } from '@/components/Icon'
+import { Latency } from '@/components/LinkDot'
 import { Row, Section } from '@/features/settings/ui'
 import { useLink } from '@/lib/link'
 import { currentHost, removeHost, renameHost, switchHost, useHosts } from '@/lib/hosts'
@@ -49,6 +50,7 @@ export default function Hosts() {
         {hosts.map((h) =>
           h.id === current ? (
             <Row key={h.id} title={h.name} hint={how} icon={COMPUTER} onPress={() => router.back()}>
+              {link.latencyMs !== undefined && <Latency ms={link.latencyMs} />}
               <Icon sf="checkmark" md="check" size={16} color="primary" weight="semibold" />
             </Row>
           ) : (

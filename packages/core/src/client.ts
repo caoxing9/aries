@@ -88,6 +88,11 @@ export class ServiceClient {
   private binaryListeners = new Set<(data: Uint8Array) => void>()
   private frameListeners = new Set<(frame: Json) => void>()
   private stateListeners = new Set<(state: ConnState) => void>()
+  private latencyListeners = new Set<(ms: number | undefined) => void>()
+  /** When each ping not answered yet went out, oldest first (pongs come back in order). */
+  private pings: number[] = []
+  /** The last few round trips (ms), newest last. */
+  private rtts: number[] = []
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private attempt = 0
   private stopped = false
@@ -102,6 +107,8 @@ export class ServiceClient {
   url = ''
   /** How it was reached last (`lan`, `relay`, `direct`, `local`). */
   via: string | undefined
+  /** The round trip to the service now (ms): the median of the last pings', undefined until one came back. */
+  latency: number | undefined
 
   constructor(
     private readonly open: Opener,
@@ -176,6 +183,12 @@ export class ServiceClient {
   /** Sends a binary frame (uploads). */
   sendBinary(data: Uint8Array<ArrayBuffer>): void {
     if (this.isOpen()) this.link?.send(data)
+  }
+
+  /** The round trip as it changes (each pong), and undefined when the link goes. */
+  onLatency(listener: (ms: number | undefined) => void): () => void {
+    this.latencyListeners.add(listener)
+    return () => this.latencyListeners.delete(listener)
   }
 
   onState(listener: (state: ConnState) => void): () => void {
@@ -259,6 +272,8 @@ export class ServiceClient {
     this.via = opened.via
     this.link = link
     this.live = false
+    this.pings = []
+    this.rtts = []
     let said: string | undefined
     this.heardAt = Date.now()
     link.onFrame((frame) => {
@@ -278,6 +293,7 @@ export class ServiceClient {
         link.close()
         return
       }
+      if (parsed.type === 'pong') this.ponged()
       if (parsed.type !== 'session') {
         // The bridge's own frames (`aries_push_info`, `aries_usage`…), and pongs.
         for (const listener of this.frameListeners) listener(parsed)
@@ -295,13 +311,14 @@ export class ServiceClient {
     const ping = pingMs
       ? setInterval(() => {
           if (Date.now() - this.heardAt > deadMs) link.close()
-          else link.send(JSON.stringify({ type: 'ping' }))
+          else this.ping(link)
         }, pingMs)
       : null
     await link.closed
     if (ping) clearInterval(ping)
     if (this.link === link) this.link = null
     this.live = false
+    this.setLatency(undefined)
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer)
       pending.reject(new ServiceError(t('The connection to the service closed')))
@@ -329,10 +346,32 @@ export class ServiceClient {
       return
     }
     const sent = Date.now()
-    link.send(JSON.stringify({ type: 'ping' }))
+    this.ping(link)
     setTimeout(() => {
       if (this.link === link && this.heardAt < sent) link.close()
     }, withinMs)
+  }
+
+  /** A ping on `link`, timed. A service that never answers keeps only the last few waiting. */
+  private ping(link: Link): void {
+    this.pings.push(Date.now())
+    if (this.pings.length > 4) this.pings.shift()
+    link.send(JSON.stringify({ type: 'ping' }))
+  }
+
+  private ponged(): void {
+    const sent = this.pings.shift()
+    if (sent === undefined) return
+    this.rtts.push(Date.now() - sent)
+    if (this.rtts.length > 5) this.rtts.shift()
+    const sorted = [...this.rtts].sort((a, b) => a - b)
+    this.setLatency(sorted[Math.floor(sorted.length / 2)])
+  }
+
+  private setLatency(ms: number | undefined): void {
+    if (ms === this.latency) return
+    this.latency = ms
+    for (const listener of this.latencyListeners) listener(ms)
   }
 
   private dispatch(type: string, payload: Json): void {
@@ -340,6 +379,8 @@ export class ServiceClient {
       this.outageSince = 0
       this.openedAt = Date.now()
       this.live = true
+      // The round trip known at once, not a ping interval later.
+      if (this.options.pingMs && this.link) this.ping(this.link)
       this.setState({
         status: 'open',
         hostname: typeof payload.hostname === 'string' ? payload.hostname : 'Aries',

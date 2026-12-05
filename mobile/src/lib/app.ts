@@ -13,7 +13,7 @@ import { opener, p2pAgain } from './connection'
 import { type Host, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
 import { setGithubTransport } from '@/features/github/api'
-import { noteConn, resetLink, setOnline } from './link'
+import { noteConn, noteLatency, resetLink, setOnline } from './link'
 import { notify } from './notice'
 
 interface Active {
@@ -88,6 +88,7 @@ export function startApp(): void {
     useActive.setState({ session })
     resetLink()
     session?.client.onState(noteConn)
+    session?.client.onLatency(noteLatency)
     bindSession(session)
     session?.store.subscribe((state, before) => {
       if (host && state.conn.status === 'open' && before.conn.status !== 'open') {
