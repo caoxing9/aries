@@ -47,7 +47,7 @@ import { planPicked } from './picked'
 import { SentChip } from './Rows'
 import { askForRecentPhotos, RecentPhoto } from './RecentPhoto'
 import { newConversationPlace } from '@/features/projects/newPlace'
-import { dispatchMentionedModels, openCrossModelSheet } from '@/features/orchestration/store'
+import { dispatchMentionedModels } from '@/features/orchestration/store'
 
 const NO_LIST: never[] = []
 
@@ -515,14 +515,7 @@ export function Composer({ agent, bottom }: { agent: Agent; bottom: number }) {
     if (direct) {
       setSendNextAs(null)
       if (!direct.prompt.trim()) {
-        setDraft(key, '', 0)
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-        openCrossModelSheet({
-          agentId: agent.id,
-          tab: 'collaborate',
-          defaultProviders: direct.targets.map((x) => x.provider),
-          defaultTargets: direct.targets,
-        })
+        notify(t('Add a prompt after @model'))
         return
       }
       const submittedDraft = useChat.getState().drafts[key] ?? ''

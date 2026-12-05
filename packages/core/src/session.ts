@@ -202,6 +202,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
 
   let started = false
   const watched = new Set<string>()
+  const peekCounts = new Map<string, number>()
+  const subscribedIds = (): string[] => [...new Set([...watched, ...peekCounts.keys()])]
 
   function start(): void {
     if (started) return
@@ -228,6 +230,10 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
     for (const agentId of Object.keys(get().timelines))
       if (hooks.watching(agentId)) void loadTimeline(agentId, { quiet: true })
+    if (peekCounts.size > 0) {
+      client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }).catch(() => {})
+      for (const agentId of peekCounts.keys()) void fetchTimelineTail(agentId, { quiet: true })
+    }
     client
       .request('session.events.set_subscription.request', {
         events: [
@@ -397,8 +403,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
   }
 
-  async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
-    watched.add(agentId)
+  async function fetchTimelineTail(agentId: string, { quiet = false } = {}): Promise<void> {
     if (!quiet) patchTimeline(agentId, () => ({ loading: true, error: undefined }))
     try {
       const [payload] = await Promise.all([
@@ -408,7 +413,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
           limit: TIMELINE_PAGE,
           projection: 'projected',
         }),
-        client.request('agent.timeline.set_subscription.request', { agentIds: [...watched] }),
+        client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }),
       ])
       const page = pageOf(payload)
       patchTimeline(agentId, (t) => ({
@@ -423,6 +428,38 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       if (agent) upsertAgent(agent)
     } catch (error) {
       patchTimeline(agentId, () => ({ loading: false, error: (error as Error).message }))
+    }
+  }
+
+  async function loadTimeline(agentId: string, { quiet = false } = {}): Promise<void> {
+    watched.add(agentId)
+    await fetchTimelineTail(agentId, { quiet })
+  }
+
+  /**
+   * Reference-counted transient timeline subscription (e.g. peeking at running
+   * supervised workers in a header bar or overview sheet) that cleans up on
+   * release without ever disturbing explicitly opened timelines in `watched`.
+   */
+  function peekTimeline(agentId: string): () => void {
+    const prev = peekCounts.get(agentId) ?? 0
+    peekCounts.set(agentId, prev + 1)
+    if (prev === 0 && (!watched.has(agentId) || !get().timelines[agentId])) {
+      void fetchTimelineTail(agentId, { quiet: true })
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const cur = peekCounts.get(agentId) ?? 0
+      if (cur <= 1) {
+        peekCounts.delete(agentId)
+        if (!watched.has(agentId) && !hooks.watching(agentId)) {
+          client.request('agent.timeline.set_subscription.request', { agentIds: subscribedIds() }).catch(() => {})
+        }
+      } else {
+        peekCounts.set(agentId, cur - 1)
+      }
     }
   }
 
@@ -632,6 +669,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     onServiceEvent,
     onConnected,
     loadTimeline,
+    peekTimeline,
     cutTimeline,
     loadOlder,
     openAgent,

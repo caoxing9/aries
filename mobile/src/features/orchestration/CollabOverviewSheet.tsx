@@ -1,0 +1,335 @@
+// Half-sheet Collaboration Overview (`/collab?agentId=...`):
+// Display-first mobile counterpart to Desktop's SessionInspector. Shows live
+// worker activity & elapsed time, pause/circuit-breaker recovery, and read-only
+// Shared Notes with swipe-to-remove and inline Markdown reading (zero nested
+// modals on iOS).
+
+import { router } from 'expo-router'
+import { useEffect, useMemo, useState } from 'react'
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { formatModelDisplay } from '@aries/core/mentions'
+import { type Agent, type BoardItem, isRunning, providerFamily } from '@aries/core/model'
+import { Icon } from '@/components/Icon'
+import { ProviderMark } from '@/components/ProviderMark'
+import { SwipeRow } from '@/components/SwipeRow'
+import { WorkingMark } from '@/components/WorkingMark'
+import { session, useApp } from '@/lib/app'
+import { t, tf, useZh } from '@/lib/i18n'
+import { useElapsed, workerActivitySummary } from './activity'
+import { BoardNoteReader } from './BoardPreviewModal'
+import { clearBoard, deleteBoardItem, formatOrchStats, resumeCollaboration, summarizeConversationSquad } from './store'
+
+export function CollabOverviewSheet({ agentId }: { agentId: string }) {
+  useZh()
+  const insets = useSafeAreaInsets()
+  const agent = useApp((s) => s.agents[agentId])
+  const agents = useApp((s) => s.agents)
+  const boards = useApp((s) => s.boards)
+  const [readingItemId, setReadingItemId] = useState<string | null>(null)
+
+  const squad = useMemo(() => (agent ? summarizeConversationSquad(agent, agents) : null), [agent, agents])
+  const boardId = agent ? agent.lineage?.rootAgentId || agent.id : agentId
+  const boardItems = useMemo(() => [...(boards[boardId]?.items ?? [])].reverse(), [boards, boardId])
+  const readingItem = useMemo(
+    () => (readingItemId ? boardItems.find((it) => it.id === readingItemId) : undefined),
+    [boardItems, readingItemId],
+  )
+
+  // Quietly peek timelines for workers shown in the sheet and release on unmount
+  // without marking unread workers as read or accumulating offscreen subscriptions.
+  const workerIdsKey = squad
+    ? squad.workers
+        .slice(0, 6)
+        .map((w) => w.id)
+        .join(',')
+    : ''
+  useEffect(() => {
+    if (!workerIdsKey) return
+    const s = session()
+    if (!s) return
+    const releases = workerIdsKey.split(',').map((id) => s.peekTimeline(id))
+    return () => {
+      for (const release of releases) release()
+    }
+  }, [workerIdsKey])
+
+  if (!agent || !squad) {
+    return (
+      <View className="flex-1 items-center justify-center bg-grouped px-6">
+        <Text className="text-sm text-muted-foreground">{t('No active workers or shared notes')}</Text>
+      </View>
+    )
+  }
+
+  // Inline Shared Note reader avoids iOS UIKit modal-over-formSheet conflicts.
+  if (readingItem) {
+    return (
+      <BoardNoteReader
+        boardId={boardId}
+        item={readingItem}
+        onBack={() => setReadingItemId(null)}
+        onDeleted={() => setReadingItemId(null)}
+      />
+    )
+  }
+
+  const statsLabel = formatOrchStats(agent.orchStats)
+  const empty = squad.workers.length === 0 && boardItems.length === 0 && !squad.paused && squad.queuedCount === 0
+
+  return (
+    <ScrollView
+      className="flex-1 bg-grouped"
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 28) }}
+      contentContainerClassName="gap-5 px-4 pt-5"
+    >
+      {/* Header */}
+      <View className="flex-row items-center justify-between gap-3">
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="text-lg font-bold text-foreground" numberOfLines={1}>
+            {t('Collaboration overview')}
+          </Text>
+          {(!!statsLabel || squad.queuedCount > 0) && (
+            <Text className="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+              {[statsLabel, squad.queuedCount > 0 ? tf('{} queued', squad.queuedCount) : '']
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+          )}
+        </View>
+        <Pressable
+          onPress={() => {
+            if (router.canGoBack()) router.back()
+          }}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={t('Close')}
+          className="size-8 items-center justify-center rounded-full bg-secondary active:opacity-70"
+        >
+          <Icon sf="xmark" md="close" size={14} color="foreground" />
+        </Pressable>
+      </View>
+
+      {/* Paused / Circuit-breaker banner */}
+      {squad.paused && (
+        <View className="gap-2.5 rounded-2xl border border-destructive/30 bg-card p-3.5">
+          <View className="flex-row items-start gap-2.5">
+            <Icon sf="exclamationmark.triangle.fill" md="warning" size={16} color="destructive" />
+            <Text className="min-w-0 flex-1 text-xs leading-[18px] text-foreground">
+              {squad.breakerTripped
+                ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
+                : t('Worker orchestration paused — click Resume to deliver queued results')}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => void resumeCollaboration(agent.id)}
+            className="h-10 flex-row items-center justify-center gap-1.5 rounded-full bg-primary active:opacity-75"
+          >
+            <Icon sf="play.fill" md="play-arrow" size={12} color="primary-foreground" />
+            <Text className="text-[13px] font-semibold text-primary-foreground">{t('Resume')}</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {empty && (
+        <View className="items-center justify-center gap-2 py-12">
+          <Icon sf="checkmark.circle" md="check-circle-outline" size={32} color="muted-foreground" />
+          <Text className="text-sm text-muted-foreground">{t('No active workers or shared notes')}</Text>
+        </View>
+      )}
+
+      {/* Workers */}
+      {squad.workers.length > 0 && (
+        <View className="gap-2">
+          <View className="flex-row items-center gap-2 px-1">
+            <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {tf('Workers · {}', squad.workers.length)}
+            </Text>
+            {squad.runningCount > 0 && (
+              <Text className="text-xs font-medium text-primary">{tf('{} running', squad.runningCount)}</Text>
+            )}
+          </View>
+          <View className="overflow-hidden rounded-2xl bg-card">
+            {squad.workers.map((w, idx) => (
+              <WorkerOverviewRow
+                key={w.id}
+                worker={w}
+                bordered={idx > 0}
+                onOpen={() => router.replace({ pathname: '/worker', params: { parentId: agent.id, workerId: w.id } })}
+              />
+            ))}
+          </View>
+        </View>
+      )}
+
+      {/* Shared notes (read-only + swipe to remove) */}
+      {boardItems.length > 0 && (
+        <View className="gap-2">
+          <View className="flex-row items-center justify-between px-1">
+            <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {t('Shared notes')} ({boardItems.length})
+            </Text>
+            <Pressable
+              hitSlop={6}
+              onPress={() => {
+                Alert.alert(t('Clear'), t('Remove all shared notes for this conversation?'), [
+                  { text: t('Cancel'), style: 'cancel' },
+                  { text: t('Confirm clear'), style: 'destructive', onPress: () => void clearBoard(boardId) },
+                ])
+              }}
+            >
+              <Text className="text-xs font-medium text-destructive">{t('Clear')}</Text>
+            </Pressable>
+          </View>
+          <View className="overflow-hidden rounded-2xl bg-card">
+            {boardItems.map((item, idx) => (
+              <BoardNoteRow
+                key={item.id}
+                boardId={boardId}
+                item={item}
+                bordered={idx > 0}
+                onOpen={() => setReadingItemId(item.id)}
+              />
+            ))}
+          </View>
+        </View>
+      )}
+    </ScrollView>
+  )
+}
+
+function WorkerOverviewRow({ worker, bordered, onOpen }: { worker: Agent; bordered: boolean; onOpen: () => void }) {
+  const providers = useApp((s) => s.providers)
+  const items = useApp((s) => s.timelines[worker.id]?.items)
+  const running = isRunning(worker)
+  const elapsed = useElapsed(running, worker.lastUserMessageAt || worker.createdAt, worker.id)
+  const fam = providerFamily(worker.provider, providers)
+  const activity = workerActivitySummary(worker, items)
+  const diff = worker.lineage?.diffStat
+  const artifacts = worker.lineage?.artifacts ?? []
+  const modelLabel = formatModelDisplay(worker.provider, worker.model, providers)
+  const metaParts = [
+    modelLabel,
+    diff && (diff.additions > 0 || diff.deletions > 0) ? `+${diff.additions} −${diff.deletions}` : '',
+    worker.lineage?.isolation === 'isolated-dir' && artifacts.length > 0
+      ? tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)
+      : '',
+  ].filter(Boolean)
+
+  return (
+    <Pressable
+      onPress={onOpen}
+      className={`flex-row items-center gap-3 px-3.5 py-3 active:bg-accent ${bordered ? 'border-t border-border' : ''}`}
+    >
+      <ProviderMark family={fam} provider={worker.provider} size={18} />
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-center gap-1.5">
+          <Text className="min-w-0 flex-1 text-[14px] font-medium text-foreground" numberOfLines={1}>
+            {worker.lineage?.label || worker.title}
+          </Text>
+          {running && !!elapsed && (
+            <Text className="text-[11px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
+              {elapsed}
+            </Text>
+          )}
+        </View>
+        <Text
+          className={`text-xs ${
+            worker.pending.length > 0
+              ? 'font-medium text-warning'
+              : worker.status === 'error'
+                ? 'text-destructive'
+                : running
+                  ? 'text-primary'
+                  : 'text-muted-foreground'
+          }`}
+          numberOfLines={1}
+        >
+          {activity}
+        </Text>
+        {metaParts.length > 0 && (
+          <Text className="text-[11px] text-faint" numberOfLines={1} style={{ fontVariant: ['tabular-nums'] }}>
+            {metaParts.join(' · ')}
+          </Text>
+        )}
+      </View>
+
+      {worker.pending.length > 0 ? (
+        <View className="rounded-full bg-warning/15 px-2 py-0.5">
+          <Text className="text-[10.5px] font-semibold text-warning">{t('Waiting approval')}</Text>
+        </View>
+      ) : running ? (
+        <WorkingMark size={14} />
+      ) : worker.status === 'error' ? (
+        <Icon sf="exclamationmark.circle.fill" md="error" size={15} color="destructive" />
+      ) : worker.lineage?.appliedAt ? (
+        <View className="rounded-full bg-success/15 px-2 py-0.5">
+          <Text className="text-[10.5px] font-semibold text-success">{t('Applied')}</Text>
+        </View>
+      ) : (
+        <Icon sf="checkmark.circle" md="check-circle-outline" size={15} color="success" />
+      )}
+      <Icon sf="chevron.right" md="chevron-right" size={12} color="faint" />
+    </Pressable>
+  )
+}
+
+function BoardNoteRow({
+  boardId,
+  item,
+  bordered,
+  onOpen,
+}: {
+  boardId: string
+  item: BoardItem
+  bordered: boolean
+  onOpen: () => void
+}) {
+  const providers = useApp((s) => s.providers)
+  const family = item.provider ? providerFamily(item.provider, providers) : ''
+
+  const confirmDelete = () => {
+    Alert.alert(t('Remove shared note'), item.title, [
+      { text: t('Cancel'), style: 'cancel' },
+      { text: t('Remove'), style: 'destructive', onPress: () => void deleteBoardItem(boardId, item.id) },
+    ])
+  }
+
+  return (
+    <SwipeRow
+      trailing={[
+        {
+          label: t('Remove'),
+          icon: { sf: 'trash.fill', md: 'delete' },
+          tone: 'bg-destructive',
+          run: confirmDelete,
+        },
+      ]}
+    >
+      <Pressable
+        onPress={onOpen}
+        className={`flex-row items-center gap-2.5 bg-card px-3.5 py-2.5 active:bg-accent ${
+          bordered ? 'border-t border-border' : ''
+        }`}
+      >
+        {family ? (
+          <ProviderMark family={family} provider={item.provider} size={15} />
+        ) : (
+          <Icon sf="doc.text" md="description" size={15} color="primary" />
+        )}
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="text-[13.5px] font-medium text-foreground" numberOfLines={1}>
+            {item.title}
+          </Text>
+          {!!item.summary && (
+            <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+              {item.summary}
+            </Text>
+          )}
+        </View>
+        <Icon sf="chevron.right" md="chevron-right" size={12} color="faint" />
+      </Pressable>
+    </SwipeRow>
+  )
+}

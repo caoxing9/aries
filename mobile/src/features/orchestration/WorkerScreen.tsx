@@ -1,14 +1,14 @@
-// Supervised Worker detail screen on mobile: live timeline, pending permission
-// card, follow-up input, metadata badges (provider/model, isolation, routeReason,
-// diffStat / artifacts), visual git worktree Diff + selective Apply modal
-// (reusing mobile's DiffView), non-git isolated-dir Artifacts + preview +
-// selective Copy modal, Send to main, Forward to another model, Publish to
-// board, and Stop / Archive.
+// Supervised Worker inspection & acceptance screen on mobile:
+// Compact 1-line metadata strip, single contextual primary CTA (Stop / Preview
+// diff & apply / Artifacts / Send to main), native `⋯` More menu for secondary
+// actions (Archive, etc.), live timeline, pending permission card, and quick
+// follow-up input.
 
+import type { SFSymbol } from 'expo-symbols'
 import * as Haptics from 'expo-haptics'
 import { router, Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Alert, FlatList, Modal, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
+import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { foldAs, rowKey } from '@aries/core/fold'
@@ -22,23 +22,22 @@ import { WorkingMark } from '@/components/WorkingMark'
 import { badgeOf } from '@/features/changes/diff'
 import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { PermissionCard } from '@/features/chat/Permission'
-import { RowView } from '@/features/chat/Rows'
+import { choose, RowView } from '@/features/chat/Rows'
 import { useToolDisplay } from '@/features/settings/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { useColors } from '@/lib/theme'
+import { useElapsed } from './activity'
 import {
   applyWorkerChanges,
-  buildForwardAttachments,
   cleanupWorker,
-  defaultOtherProvider,
   fetchWorkerArtifacts,
   fetchWorkerDiff,
   formatBytes,
   lastAssistantReply,
-  openCrossModelSheet,
   resolveSelectiveApplyPaths,
+  resolveWorkerPrimaryAction,
   sendToWorker,
   sendWorkerReplyToMain,
   stopWorker,
@@ -47,6 +46,7 @@ import {
 } from './store'
 
 const NO_ITEMS: Item[] = []
+const sf = (name: SFSymbol) => ({ type: 'sfSymbol' as const, name })
 
 export function WorkerScreen({ parentId, workerId }: { parentId?: string; workerId: string }) {
   useZh()
@@ -59,6 +59,7 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
 
   const items = timeline?.items ?? NO_ITEMS
   const running = worker ? isRunning(worker) : false
+  const elapsed = useElapsed(running, worker?.lastUserMessageAt || worker?.createdAt, worker?.id)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [followUp, setFollowUp] = useState('')
   const [sending, setSending] = useState(false)
@@ -80,6 +81,8 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
     if (running) folded.push({ kind: 'live' })
     return folded.reverse()
   }, [items, running, open, display])
+
+  const hasReply = useMemo(() => items.some((it) => it.kind === 'assistant' && it.text.trim().length > 0), [items])
 
   if (!worker) {
     return (
@@ -107,6 +110,8 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
           ? t('Read-only')
           : t('Shared')
 
+  const primaryAction = resolveWorkerPrimaryAction(worker, { hasParent: !!resolvedParentId, hasReply })
+
   const handleSendFollowUp = async () => {
     const trimmed = followUp.trim()
     if (!trimmed || sending) return
@@ -129,24 +134,6 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
     }
   }
 
-  const handleForward = () => {
-    if (!resolvedParentId) return
-    const reply = lastAssistantReply(worker.id)
-    const attachments = buildForwardAttachments(worker, reply, providerLabel)
-    const other = defaultOtherProvider(providers, worker.provider)
-    openCrossModelSheet({
-      agentId: resolvedParentId,
-      tab: 'collaborate',
-      title: t('Forward to another model'),
-      isolation: 'readonly',
-      contextMode: attachments.length > 0 ? 'attach' : 'clean',
-      attachments,
-      notifyParent: false,
-      defaultProviders: other ? [other.provider] : undefined,
-      sourceWorkerId: worker.id,
-    })
-  }
-
   const handleArchive = () => {
     Alert.alert(t('Archive worker'), worker.lineage?.label || worker.title, [
       { text: t('Cancel'), style: 'cancel' },
@@ -161,96 +148,126 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
     ])
   }
 
+  const menuActions: {
+    label: string
+    icon: SFSymbol
+    destructive?: boolean
+    run: () => void
+  }[] = [
+    ...(isWorktree && primaryAction?.kind !== 'diff'
+      ? [{ label: t('Preview diff'), icon: 'doc.text.magnifyingglass' as SFSymbol, run: () => setShowDiff(true) }]
+      : []),
+    ...(isIsoDir && primaryAction?.kind !== 'artifacts'
+      ? [{ label: t('Artifacts'), icon: 'folder' as SFSymbol, run: () => setShowArtifacts(true) }]
+      : []),
+    ...(resolvedParentId && hasReply && primaryAction?.kind !== 'send-to-main'
+      ? [{ label: t('Send to main'), icon: 'arrow.uturn.left' as SFSymbol, run: handleSendToMain }]
+      : []),
+    ...(running
+      ? primaryAction?.kind !== 'stop'
+        ? [
+            {
+              label: t('Stop worker'),
+              icon: 'stop.fill' as SFSymbol,
+              destructive: true,
+              run: () => void stopWorker(worker.id),
+            },
+          ]
+        : []
+      : [{ label: t('Archive worker'), icon: 'archivebox' as SFSymbol, destructive: true, run: handleArchive }]),
+  ]
+
+  const metaParts = [
+    formatModelDisplay(worker.provider, worker.model, providers),
+    isolationLabel,
+    diffStat && (diffStat.additions > 0 || diffStat.deletions > 0)
+      ? `+${diffStat.additions} −${diffStat.deletions}`
+      : '',
+    isolation === 'isolated-dir' && artifacts.length > 0
+      ? tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)
+      : '',
+  ].filter(Boolean)
+
   return (
     <View className="flex-1 bg-background">
       <Stack.Screen
         options={{
           title: worker.lineage?.label || worker.title,
+          unstable_headerRightItems: () =>
+            menuActions.length > 0
+              ? [
+                  {
+                    type: 'menu' as const,
+                    label: t('More'),
+                    icon: sf('ellipsis'),
+                    menu: {
+                      items: menuActions.map((a) => ({
+                        type: 'action' as const,
+                        label: a.label,
+                        icon: sf(a.icon),
+                        destructive: a.destructive,
+                        onPress: a.run,
+                      })) as never,
+                    },
+                  },
+                ]
+              : [],
+          headerRight:
+            Platform.OS === 'ios' || menuActions.length === 0
+              ? undefined
+              : () => (
+                  <Pressable
+                    hitSlop={6}
+                    onPress={() => choose(worker.lineage?.label || worker.title, menuActions)}
+                    accessibilityLabel={t('More')}
+                    className="size-9 items-center justify-center"
+                  >
+                    <Icon sf="ellipsis" md="more-horiz" size={18} />
+                  </Pressable>
+                ),
         }}
       />
 
-      {/* Metadata strip + horizontal 1-tap action bar */}
-      <View className="border-b border-border bg-card/60 px-3 pt-2 pb-2.5">
-        <View className="flex-row flex-wrap items-center gap-1.5">
-          <View className="flex-row items-center gap-1 rounded-full bg-secondary px-2 py-0.5">
-            <ProviderMark family={fam} provider={worker.provider} size={12} />
-            <Text className="text-[11px] font-medium text-foreground">
-              {formatModelDisplay(worker.provider, worker.model, providers)}
-            </Text>
-          </View>
-          <View className="rounded-full bg-secondary px-2 py-0.5">
-            <Text className="text-[11px] text-muted-foreground">{isolationLabel}</Text>
-          </View>
-          {worker.lineage?.appliedAt && (
+      {/* Compact metadata strip + single contextual primary CTA */}
+      <View className="gap-2 border-b border-border bg-card/60 px-4 py-2.5">
+        <View className="flex-row items-center gap-2">
+          <ProviderMark family={fam} provider={worker.provider} size={15} />
+          <Text
+            className="min-w-0 flex-1 text-xs text-muted-foreground"
+            numberOfLines={1}
+            style={{ fontVariant: ['tabular-nums'] }}
+          >
+            {metaParts.join(' · ')}
+          </Text>
+          {running ? (
+            <View className="flex-row items-center gap-1.5">
+              {!!elapsed && (
+                <Text className="text-xs text-faint" style={{ fontVariant: ['tabular-nums'] }}>
+                  {elapsed}
+                </Text>
+              )}
+              <WorkingMark size={13} />
+            </View>
+          ) : worker.lineage?.appliedAt ? (
             <View className="rounded-full bg-success/15 px-2 py-0.5">
               <Text className="text-[11px] font-semibold text-success">{t('Applied')}</Text>
             </View>
-          )}
-          {diffStat && (diffStat.additions > 0 || diffStat.deletions > 0 || diffStat.files.length > 0) && (
-            <View className="rounded-full bg-secondary px-2 py-0.5">
-              <Text className="font-mono text-[11px] text-muted-foreground">
-                +{diffStat.additions} −{diffStat.deletions} · {diffStat.files.length}
-              </Text>
+          ) : worker.status === 'error' ? (
+            <View className="rounded-full bg-destructive/15 px-2 py-0.5">
+              <Text className="text-[11px] font-semibold text-destructive">{t('Failed')}</Text>
             </View>
-          )}
-          {isolation === 'isolated-dir' && artifacts.length > 0 && (
-            <View className="rounded-full bg-secondary px-2 py-0.5">
-              <Text className="text-[11px] text-muted-foreground">
-                {tf(artifacts.length === 1 ? 'Produced {} file' : 'Produced {} files', artifacts.length)}
-              </Text>
-            </View>
-          )}
-          {!!worker.lineage?.routeReason && (
-            <View className="rounded-full bg-primary/10 px-2 py-0.5">
-              <Text className="text-[10.5px] font-medium text-primary" numberOfLines={1}>
-                {worker.lineage.routeReason}
-              </Text>
-            </View>
-          )}
+          ) : null}
         </View>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          className="mt-2"
-          contentContainerClassName="flex-row items-center gap-1.5"
-        >
-          {isWorktree && (
-            <ActionChip
-              primary={!worker.lineage?.appliedAt}
-              sf="doc.text.magnifyingglass"
-              md="difference"
-              label={t('Preview diff')}
-              onPress={() => setShowDiff(true)}
-            />
-          )}
-          {isIsoDir && (
-            <ActionChip
-              primary={!worker.lineage?.appliedAt && artifacts.length > 0}
-              sf="folder"
-              md="folder-open"
-              label={artifacts.length > 0 ? `${t('Artifacts')} (${artifacts.length})` : t('Artifacts')}
-              onPress={() => setShowArtifacts(true)}
-            />
-          )}
-          {!!resolvedParentId && (
-            <ActionChip sf="arrow.uturn.left" md="reply" label={t('Send to main')} onPress={handleSendToMain} />
-          )}
-          {!!resolvedParentId && (
-            <ActionChip sf="arrowshape.turn.up.right" md="forward" label={t('Forward…')} onPress={handleForward} />
-          )}
-          {running ? (
-            <ActionChip
-              destructive
-              sf="stop.fill"
-              md="stop"
-              label={t('Stop')}
-              onPress={() => void stopWorker(worker.id)}
-            />
-          ) : (
-            <ActionChip destructive sf="archivebox" md="archive" label={t('Archive')} onPress={handleArchive} />
-          )}
-        </ScrollView>
+        {primaryAction && (
+          <PrimaryActionButton
+            action={primaryAction}
+            onStop={() => void stopWorker(worker.id)}
+            onDiff={() => setShowDiff(true)}
+            onArtifacts={() => setShowArtifacts(true)}
+            onSendToMain={handleSendToMain}
+          />
+        )}
       </View>
 
       {/* Live timeline */}
@@ -280,7 +297,7 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
         )}
       </View>
 
-      {/* Pending permission + follow-up bar */}
+      {/* Pending permission + compact steering input */}
       <KeyboardStickyView offset={{ closed: 0, opened: Math.max(insets.bottom - 6, 0) }}>
         {worker.pending[0] && (
           <PermissionCard key={worker.pending[0].id} agentId={worker.id} permission={worker.pending[0]} />
@@ -328,44 +345,85 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
   )
 }
 
-function ActionChip({
-  sf,
-  md,
-  label,
-  primary,
-  destructive,
-  disabled,
-  onPress,
+function PrimaryActionButton({
+  action,
+  onStop,
+  onDiff,
+  onArtifacts,
+  onSendToMain,
 }: {
-  sf: Parameters<typeof Icon>[0]['sf']
-  md: Parameters<typeof Icon>[0]['md']
-  label: string
-  primary?: boolean
-  destructive?: boolean
-  disabled?: boolean
-  onPress: () => void
+  action: NonNullable<ReturnType<typeof resolveWorkerPrimaryAction>>
+  onStop: () => void
+  onDiff: () => void
+  onArtifacts: () => void
+  onSendToMain: () => void
 }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      className={`flex-row items-center gap-1.5 rounded-full px-3.5 py-2 ${
-        primary ? 'bg-primary' : destructive ? 'bg-destructive/12' : 'bg-secondary'
-      } ${disabled ? 'opacity-40' : 'active:opacity-75'}`}
-    >
-      <Icon
-        sf={sf}
-        md={md}
-        size={13}
-        color={primary ? 'primary-foreground' : destructive ? 'destructive' : 'foreground'}
-      />
-      <Text
-        className={`text-[13px] font-medium ${
-          primary ? 'text-primary-foreground' : destructive ? 'text-destructive' : 'text-foreground'
+  if (action.kind === 'stop') {
+    return (
+      <Pressable
+        onPress={onStop}
+        className="h-9 flex-row items-center justify-center gap-1.5 rounded-full bg-destructive/12 active:opacity-75"
+      >
+        <Icon sf="stop.fill" md="stop" size={12} color="destructive" />
+        <Text className="text-[13px] font-semibold text-destructive">{t('Stop worker')}</Text>
+      </Pressable>
+    )
+  }
+
+  if (action.kind === 'diff') {
+    const label = action.emphasized
+      ? action.fileCount > 0
+        ? tf(action.fileCount === 1 ? 'Preview {} file & apply' : 'Preview {} files & apply', action.fileCount)
+        : t('Preview diff & apply')
+      : t('Preview diff')
+    return (
+      <Pressable
+        onPress={onDiff}
+        className={`h-9 flex-row items-center justify-center gap-1.5 rounded-full active:opacity-75 ${
+          action.emphasized ? 'bg-primary' : 'bg-secondary'
         }`}
       >
-        {label}
-      </Text>
+        <Icon
+          sf="doc.text.magnifyingglass"
+          md="difference"
+          size={13}
+          color={action.emphasized ? 'primary-foreground' : 'foreground'}
+        />
+        <Text
+          className={`text-[13px] font-semibold ${action.emphasized ? 'text-primary-foreground' : 'text-foreground'}`}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    )
+  }
+
+  if (action.kind === 'artifacts') {
+    const label = tf(action.count === 1 ? 'View {} artifact' : 'View {} artifacts', action.count)
+    return (
+      <Pressable
+        onPress={onArtifacts}
+        className={`h-9 flex-row items-center justify-center gap-1.5 rounded-full active:opacity-75 ${
+          action.emphasized ? 'bg-primary' : 'bg-secondary'
+        }`}
+      >
+        <Icon sf="folder" md="folder-open" size={13} color={action.emphasized ? 'primary-foreground' : 'foreground'} />
+        <Text
+          className={`text-[13px] font-semibold ${action.emphasized ? 'text-primary-foreground' : 'text-foreground'}`}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    )
+  }
+
+  return (
+    <Pressable
+      onPress={onSendToMain}
+      className="h-9 flex-row items-center justify-center gap-1.5 rounded-full bg-secondary active:opacity-75"
+    >
+      <Icon sf="arrow.uturn.left" md="reply" size={13} color="foreground" />
+      <Text className="text-[13px] font-semibold text-foreground">{t('Send to main')}</Text>
     </Pressable>
   )
 }

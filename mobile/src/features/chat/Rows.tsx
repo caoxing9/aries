@@ -32,7 +32,7 @@ import {
 } from '@aries/core/fold'
 import { shortPullRequestLabel, splitPullRequestLinks } from '@aries/core/github'
 import { formatModelDisplay } from '@aries/core/mentions'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isRunning, isSupervisedWorker, providerFamily } from '@aries/core/model'
 import { chatTime, retryWords, secondsSince, tookLabel, workingLabel } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { nowDoing, toolVerb, turnBegan } from '@aries/core/tools'
@@ -40,14 +40,21 @@ import { chipName } from '@/components/ChipInput'
 import { Icon, type IconProps } from '@/components/Icon'
 import { Image } from 'expo-image'
 import { Markdown } from '@/components/Markdown'
+import { ProviderMark } from '@/components/ProviderMark'
 import { WorkingMark } from '@/components/WorkingMark'
+import { ProviderStack } from '@/features/orchestration/ProviderStack'
+import {
+  conciseReplyExcerpt,
+  type DeliveryStatus,
+  matchDeliveredWorker,
+  parseDeliveryMessage,
+} from '@/features/orchestration/helpers'
 import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
 import { useApp } from '@/lib/app'
 import { isZh, t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { parseDeliveryHeadline } from '@/features/orchestration/helpers'
 import { rewind } from './store'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -112,47 +119,191 @@ const REWIND_LABELS: Record<RewindMode, string> = {
   both: 'Rewind conversation and files',
 }
 
-function OrchestrationDeliveryRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
-  const [expanded, setExpanded] = useState(false)
-  const firstLine = item.text.split('\n')[0] || ''
-  const hasMore = item.text.includes('\n')
-  const parsed = parseDeliveryHeadline(firstLine)
-  const headline =
-    parsed.kind === 'single'
-      ? tf('Worker result · {}', parsed.label ?? '')
-      : parsed.kind === 'multi'
-        ? tf('{} worker results delivered', parsed.count ?? 0)
-        : firstLine || t('Worker results delivered')
-  const statusLabel =
-    parsed.status === 'completed'
-      ? t('Completed')
-      : parsed.status === 'failed'
-        ? t('Failed')
-        : parsed.status === 'canceled'
-          ? t('Stopped')
-          : null
-  const statusTone =
-    parsed.status === 'completed'
-      ? 'bg-success/15 text-success'
-      : parsed.status === 'failed'
-        ? 'bg-destructive/15 text-destructive'
-        : 'bg-secondary text-muted-foreground'
+function deliveryStatusStyle(status?: DeliveryStatus): { label: string; bg: string; text: string } | null {
+  if (status === 'completed') return { label: t('Completed'), bg: 'bg-success/15', text: 'text-success' }
+  if (status === 'failed') return { label: t('Failed'), bg: 'bg-destructive/15', text: 'text-destructive' }
+  if (status === 'canceled') return { label: t('Stopped'), bg: 'bg-secondary', text: 'text-muted-foreground' }
+  return null
+}
 
+function OrchestrationDeliveryRow({
+  item,
+  parentAgent,
+}: {
+  item: Extract<Item, { kind: 'user' }>
+  parentAgent: Agent
+}) {
+  const agents = useApp((s) => s.agents)
+  const providers = useApp((s) => s.providers)
+  const timelines = useApp((s) => s.timelines)
+  const [expanded, setExpanded] = useState(false)
+
+  const parsed = useMemo(() => parseDeliveryMessage(item.text), [item.text])
+  const workers = useMemo(
+    () =>
+      Object.values(agents).filter(
+        (a) => isSupervisedWorker(a) && (a.parentId === parentAgent.id || a.lineage?.parentAgentId === parentAgent.id),
+      ),
+    [agents, parentAgent.id],
+  )
+
+  const openWorker = (workerId: string) =>
+    router.push({ pathname: '/worker', params: { parentId: parentAgent.id, workerId } })
+
+  if (parsed.kind === 'single' && parsed.entries[0]) {
+    const entry = parsed.entries[0]
+    const matched = matchDeliveredWorker(entry, workers, item.at)
+    const providerId = matched?.provider || entry.provider
+    const fam = providerId ? providerFamily(providerId, providers) : ''
+    const badge = deliveryStatusStyle(entry.status)
+    const diff = matched?.lineage?.diffStat
+    const artifacts = matched?.lineage?.artifacts ?? []
+    const workerItems = matched ? timelines[matched.id]?.items : undefined
+    let excerpt = ''
+    if (workerItems) {
+      for (let i = workerItems.length - 1; i >= 0; i--) {
+        const it = workerItems[i]
+        if (it.kind === 'assistant' && it.text.trim()) {
+          excerpt = conciseReplyExcerpt(it.text, 150)
+          break
+        }
+      }
+    }
+    const metaParts = [
+      providerId ? formatModelDisplay(providerId, matched?.model || entry.model, providers) : '',
+      diff && (diff.additions > 0 || diff.deletions > 0)
+        ? `+${diff.additions} −${diff.deletions}${diff.files.length > 0 ? ` · ${tf(diff.files.length === 1 ? '{} file' : '{} files', diff.files.length)}` : ''}`
+        : '',
+      matched?.lineage?.isolation === 'isolated-dir' && artifacts.length > 0
+        ? tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)
+        : '',
+      matched?.lineage?.appliedAt ? t('Applied') : '',
+    ].filter(Boolean)
+
+    const canExpand = !matched && !!parsed.extraText
+    return (
+      <View className="my-1.5">
+        <Pressable
+          onPress={matched ? () => openWorker(matched.id) : canExpand ? () => setExpanded((was) => !was) : undefined}
+          className="gap-1.5 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:bg-accent"
+        >
+          <View className="flex-row items-center gap-2">
+            {providerId ? (
+              <ProviderMark family={fam} provider={providerId} size={15} />
+            ) : (
+              <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
+            )}
+            <Text className="min-w-0 flex-1 text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+              {entry.label || t('Worker results delivered')}
+            </Text>
+            {badge && (
+              <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
+                <Text className={`text-[10.5px] font-semibold ${badge.text}`}>{badge.label}</Text>
+              </View>
+            )}
+          </View>
+          {!!excerpt && (
+            <Text className="text-xs leading-[18px] text-muted-foreground" numberOfLines={2}>
+              {excerpt}
+            </Text>
+          )}
+          {(metaParts.length > 0 || matched || canExpand) && (
+            <View className="flex-row items-center justify-between gap-2 pt-0.5">
+              <Text
+                className="min-w-0 flex-1 text-[11.5px] text-faint"
+                numberOfLines={1}
+                style={{ fontVariant: ['tabular-nums'] }}
+              >
+                {metaParts.join(' · ')}
+              </Text>
+              {matched ? (
+                <View className="flex-row items-center gap-0.5">
+                  <Text className="text-xs font-medium text-primary">{t('View details')}</Text>
+                  <Icon sf="chevron.right" md="chevron-right" size={11} color="primary" />
+                </View>
+              ) : canExpand ? (
+                <Icon
+                  sf={expanded ? 'chevron.down' : 'chevron.right'}
+                  md={expanded ? 'expand-more' : 'chevron-right'}
+                  size={11}
+                  color="faint"
+                />
+              ) : null}
+            </View>
+          )}
+        </Pressable>
+        {expanded && canExpand && (
+          <View className="mt-1 rounded-2xl border border-border bg-secondary/60 px-3.5 py-2.5">
+            <Markdown text={parsed.extraText} />
+          </View>
+        )}
+      </View>
+    )
+  }
+
+  if (parsed.kind === 'multi' && parsed.entries.length > 0) {
+    const providerIds = parsed.entries.map((e) => e.provider).filter((p): p is string => !!p)
+    return (
+      <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
+        <View className="flex-row items-center gap-2 px-3.5 py-2.5">
+          {providerIds.length > 0 ? (
+            <ProviderStack providerIds={providerIds} size={14} ringClass="border-card" />
+          ) : (
+            <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
+          )}
+          <Text className="min-w-0 flex-1 text-[13px] font-semibold text-foreground" numberOfLines={1}>
+            {tf('{} worker results delivered', parsed.count ?? parsed.entries.length)}
+          </Text>
+        </View>
+        {parsed.entries.map((entry, idx) => {
+          const matched = matchDeliveredWorker(entry, workers, item.at)
+          const providerId = matched?.provider || entry.provider
+          const fam = providerId ? providerFamily(providerId, providers) : ''
+          const badge = deliveryStatusStyle(entry.status)
+          const diff = matched?.lineage?.diffStat
+          return (
+            <Pressable
+              key={`${entry.label}:${idx}`}
+              onPress={matched ? () => openWorker(matched.id) : undefined}
+              disabled={!matched}
+              className="flex-row items-center gap-2 border-t border-border px-3.5 py-2 active:bg-accent"
+            >
+              {providerId && <ProviderMark family={fam} provider={providerId} size={14} />}
+              <View className="min-w-0 flex-1">
+                <Text className="text-xs font-medium text-foreground" numberOfLines={1}>
+                  {entry.label}
+                </Text>
+                {diff && (diff.additions > 0 || diff.deletions > 0) && (
+                  <Text className="text-[11px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
+                    +{diff.additions} −{diff.deletions}
+                  </Text>
+                )}
+              </View>
+              {badge && (
+                <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
+                  <Text className={`text-[10px] font-semibold ${badge.text}`}>{badge.label}</Text>
+                </View>
+              )}
+              {matched && <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />}
+            </Pressable>
+          )
+        })}
+      </View>
+    )
+  }
+
+  const headline = parsed.entries[0]?.label || t('Worker results delivered')
+  const hasMore = !!parsed.extraText
   return (
     <View className="my-1.5">
       <Pressable
         onPress={hasMore ? () => setExpanded((was) => !was) : undefined}
-        className="flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 active:opacity-80"
+        className="flex-row items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:opacity-80"
       >
         <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
         <Text className="min-w-0 flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
           {headline}
         </Text>
-        {statusLabel && (
-          <View className={`rounded-md px-1.5 py-0.5 ${statusTone.split(' ')[0]}`}>
-            <Text className={`text-[10.5px] font-semibold ${statusTone.split(' ')[1]}`}>{statusLabel}</Text>
-          </View>
-        )}
         {hasMore && (
           <Icon
             sf={expanded ? 'chevron.down' : 'chevron.right'}
@@ -163,10 +314,8 @@ function OrchestrationDeliveryRow({ item }: { item: Extract<Item, { kind: 'user'
         )}
       </Pressable>
       {expanded && hasMore && (
-        <View className="mt-1 rounded-xl border border-border bg-secondary/60 px-3 py-2">
-          <Text selectable className="text-xs leading-[18px] text-muted-foreground">
-            {item.text}
-          </Text>
+        <View className="mt-1 rounded-2xl border border-border bg-secondary/60 px-3.5 py-2.5">
+          <Markdown text={parsed.extraText} />
         </View>
       )}
     </View>
@@ -177,12 +326,10 @@ function UserBubble({
   item,
   agent,
   onAttach,
-  onAskOther,
 }: {
   item: Extract<Item, { kind: 'user' }>
   agent: Agent
   onAttach: (text: string) => void
-  onAskOther?: (text: string) => void
 }) {
   // Kept on this phone when it sent them, else asked of the computer (sent from the Mac or another phone).
   const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
@@ -200,7 +347,6 @@ function UserBubble({
   const actions: Record<string, () => void> = {
     copy: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')),
     attach: () => onAttach(item.text),
-    ...(onAskOther ? { askOther: () => onAskOther(item.text) } : {}),
   }
   const modes = item.messageId ? rewindModes(agent.provider) : []
   for (const mode of modes) actions[`rewind:${mode}`] = () => void rewind(agent.id, item.messageId!, mode)
@@ -223,7 +369,6 @@ function UserBubble({
           actions={[
             { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
             { id: 'attach', title: t('Attach as context'), image: 'text.quote' },
-            ...(onAskOther ? [{ id: 'askOther', title: t('Ask another model'), image: 'sparkles' }] : []),
             ...modes.map((mode) => ({
               id: `rewind:${mode}`,
               title: t(REWIND_LABELS[mode]),
@@ -360,14 +505,12 @@ function Reply({
   footer,
   agentId,
   onAttach,
-  onAskOther,
 }: {
   text: string
   streaming: boolean
   footer?: string
   agentId: string
   onAttach: (text: string) => void
-  onAskOther?: (text: string) => void
 }) {
   const menu = useMemo(
     () => [
@@ -376,17 +519,8 @@ function Reply({
         icon: 'text.quote',
         onPress: ({ text: picked }: { text: string }) => onAttach(picked.trim() || text),
       },
-      ...(onAskOther
-        ? [
-            {
-              text: t('Ask another model'),
-              icon: 'sparkles',
-              onPress: ({ text: picked }: { text: string }) => onAskOther(picked.trim() || text),
-            },
-          ]
-        : []),
     ],
-    [onAttach, onAskOther, text],
+    [onAttach, text],
   )
   return (
     <View className="py-1.5">
@@ -618,7 +752,6 @@ export function RowView({
   agent,
   onToggle,
   onAttach,
-  onAskOther,
   subId,
 }: {
   row: Row
@@ -626,7 +759,6 @@ export function RowView({
   agent: Agent
   onToggle: (id: string) => void
   onAttach: (text: string) => void
-  onAskOther?: (text: string) => void
   /** A sub-agent's conversation: its rows open its own calls. */
   subId?: string
 }) {
@@ -742,9 +874,9 @@ export function RowView({
       switch (item.kind) {
         case 'user':
           return item.source === 'orchestration' ? (
-            <OrchestrationDeliveryRow item={item} />
+            <OrchestrationDeliveryRow item={item} parentAgent={agent} />
           ) : (
-            <UserBubble item={item} agent={agent} onAttach={onAttach} onAskOther={onAskOther} />
+            <UserBubble item={item} agent={agent} onAttach={onAttach} />
           )
         case 'assistant': {
           const footer =
@@ -756,7 +888,6 @@ export function RowView({
               footer={footer}
               agentId={agent.id}
               onAttach={onAttach}
-              onAskOther={onAskOther}
             />
           )
         }

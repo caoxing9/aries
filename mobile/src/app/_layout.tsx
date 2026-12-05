@@ -38,7 +38,7 @@ const GROUPED = new Set([
   'changes/[workspaceId]',
   'inbox',
   'decisions',
-  'cross-model',
+  'collab',
   'files/[workspaceId]',
   'hosts',
   'agent-options',
@@ -130,7 +130,7 @@ function Screens() {
       <Stack.Screen name="background" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
       <Stack.Screen name="decisions" />
       <Stack.Screen name="worker" />
-      <Stack.Screen name="cross-model" options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }} />
+      <Stack.Screen name="collab" options={{ ...sheet, sheetAllowedDetents: [0.55, 1] }} />
     </Stack>
   )
 }

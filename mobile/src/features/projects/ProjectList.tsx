@@ -28,6 +28,8 @@ import { t, tf, useZh } from '@/lib/i18n'
 import { loadFolded, projectGroups, toggleFolded, useFolded } from './store'
 import { WorkingMark } from '@/components/WorkingMark'
 import { StatusGlyph } from '@/components/StatusGlyph'
+import { ProviderStack } from '@/features/orchestration/ProviderStack'
+import { summarizeConversationSquad } from '@/features/orchestration/store'
 
 type Item =
   | { kind: 'workspace'; workspace: Workspace }
@@ -304,7 +306,30 @@ function ConversationRow({
   last: boolean
   onPress: () => void
 }) {
-  const status = rowStatus(agent)
+  const agents = useApp((s) => s.agents)
+  const status = rowStatus(agent, agents)
+  const squad = useMemo(() => summarizeConversationSquad(agent, agents), [agent, agents])
+  const hasSquad = squad.workers.length > 0 || squad.paused
+  const squadText = squad.paused
+    ? t('Paused')
+    : squad.waitingCount > 0
+      ? tf('{} needs you', squad.waitingCount)
+      : squad.runningCount > 0
+        ? tf('{} running', squad.runningCount)
+        : squad.failedCount > 0
+          ? t('Failed')
+          : squad.workers.length > 0
+            ? tf(squad.workers.length === 1 ? '{} worker' : '{} workers', squad.workers.length)
+            : ''
+  const squadTone =
+    squad.paused || squad.failedCount > 0
+      ? 'font-medium text-destructive'
+      : squad.waitingCount > 0
+        ? 'font-medium text-warning'
+        : squad.runningCount > 0
+          ? 'font-medium text-primary'
+          : 'text-muted-foreground'
+
   return (
     <Pressable onPress={onPress} className={`${cardRow(first, last)} pl-4 active:bg-accent`}>
       <View className={`min-h-[56px] flex-row items-center gap-3 py-2.5 pr-4 ${last ? '' : 'border-b border-border'}`}>
@@ -317,7 +342,7 @@ function ConversationRow({
             )}
             {conversationTitle(agent)}
           </Text>
-          <View className="flex-row items-center gap-1">
+          <View className="flex-row items-center gap-1.5">
             {w && (
               <>
                 <Icon
@@ -332,9 +357,20 @@ function ConversationRow({
                 <Text className="text-[13px] text-faint">·</Text>
               </>
             )}
-            <Text className="text-[13px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
-              {ago(agent.updatedAt || agent.createdAt)}
-            </Text>
+            {hasSquad ? (
+              <View className="flex-row items-center gap-1.5">
+                {squad.participantProviders.length > 0 && (
+                  <ProviderStack providerIds={squad.participantProviders} size={12} ringClass="border-card" />
+                )}
+                <Text className={`text-[12.5px] ${squadTone}`} numberOfLines={1}>
+                  {squadText}
+                </Text>
+              </View>
+            ) : (
+              <Text className="text-[13px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
+                {ago(agent.updatedAt || agent.createdAt)}
+              </Text>
+            )}
           </View>
         </View>
         {status !== 'idle' && <StatusGlyph status={status} />}

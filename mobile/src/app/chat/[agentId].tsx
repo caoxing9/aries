@@ -30,8 +30,7 @@ import { Composer, restingBottom } from '@/features/chat/Composer'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
 import { TaskDock } from '@/features/chat/TaskDock'
-import { CollabBar } from '@/features/orchestration/CollabBar'
-import { openCrossModelSheet } from '@/features/orchestration/store'
+import { CollabHeaderBar } from '@/features/orchestration/CollabHeaderBar'
 import { archiveWithUndo, fork, loadAgentWork, setDraft, useChat } from '@/features/chat/store'
 import { rememberPlace } from '@/features/projects/store'
 import { session, useActive, useApp } from '@/lib/app'
@@ -42,12 +41,10 @@ import { WorkingMark } from '@/components/WorkingMark'
 const NO_ITEMS: Item[] = []
 const NO_SUBS: Subagent[] = []
 
-/** What once stood beside the menu in the bar, now at its head: a new conversation here, the project's pull requests, cross-model actions. */
+/** What once stood beside the menu in the bar, now at its head: a new conversation here, the project's pull requests. */
 type Firsts = {
   newHere?: () => void
   pulls?: () => void
-  askOther?: () => void
-  reviewChanges?: () => void
 }
 
 /** A fork carries on this conversation's work: in its place, its worktree included (New conversation leaves that). */
@@ -62,8 +59,6 @@ function menu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Firsts): 
   const s = session()
   const actions = [
     ...(firsts.newHere ? [{ label: t('New conversation'), run: firsts.newHere }] : []),
-    ...(firsts.askOther ? [{ label: t('Ask another model…'), run: firsts.askOther }] : []),
-    ...(firsts.reviewChanges ? [{ label: t('Review changes with…'), run: firsts.reviewChanges }] : []),
     ...(agent.workspaceId ? [{ label: t('Fork into new agent'), run: () => forkHere(agent) }] : []),
     ...(firsts.pulls ? [{ label: t('Pull requests'), run: firsts.pulls }] : []),
     ...(others.length
@@ -163,26 +158,6 @@ function nativeMenu(agent: Agent, others: Agent[], subs: Subagent[], firsts: Fir
             label: t('New conversation'),
             icon: sf('square.and.pencil'),
             onPress: firsts.newHere,
-          },
-        ]
-      : []),
-    ...(firsts.askOther
-      ? [
-          {
-            type: 'action' as const,
-            label: t('Ask another model…'),
-            icon: sf('sparkles'),
-            onPress: firsts.askOther,
-          },
-        ]
-      : []),
-    ...(firsts.reviewChanges
-      ? [
-          {
-            type: 'action' as const,
-            label: t('Review changes with…'),
-            icon: sf('doc.text.magnifyingglass'),
-            onPress: firsts.reviewChanges,
           },
         ]
       : []),
@@ -325,6 +300,10 @@ export default function Chat() {
   // iOS: the bar see-through and the conversation under it, as Messages'; the composer floats over its end.
   const headerHeight = useHeaderHeight()
   const [composerHeight, setComposerHeight] = useState(0)
+  const [collabHeight, setCollabHeight] = useState(0)
+  useEffect(() => {
+    setCollabHeight(0)
+  }, [agentId])
   // The column's width: wide (an iPad's, beside the sidebar or without it), the conversation keeps a
   // reading width in its middle.
   const [columnWidth, setColumnWidth] = useState(0)
@@ -377,44 +356,12 @@ export default function Chat() {
   const pulls = () => {
     if (gitRoot) router.push({ pathname: '/inbox', params: { root: gitRoot } })
   }
-  const askOther = () => {
-    void KeyboardController.dismiss()
-    openCrossModelSheet({ agentId: agent.id })
-  }
-  const reviewChanges = () => {
-    void KeyboardController.dismiss()
-    openCrossModelSheet({
-      agentId: agent.id,
-      title: t('Review changes with…'),
-      role: 'reviewer',
-      isolation: 'readonly',
-      contextMode: 'diff',
-      includeDiff: true,
-      notifyParent: false,
-      prompt:
-        'Review the current uncommitted changes in this workspace. Focus on real bugs, logic regressions, edge cases, and security issues.',
-    })
-  }
   const firsts: Firsts = {
     newHere: agent.workspaceId ? newHere : undefined,
     pulls: gitRoot ? pulls : undefined,
-    askOther,
-    reviewChanges: gitRoot ? reviewChanges : undefined,
   }
   const attach = (text: string) =>
     setDraft(agent.id, `> ${text.trim().split('\n').join('\n> ')}\n\n${useChat.getState().drafts[agent.id] ?? ''}`)
-  const askOtherMessage = (text: string) => {
-    const clean = text.trim()
-    if (!clean) return
-    openCrossModelSheet({
-      agentId: agent.id,
-      title: t('Ask another model'),
-      isolation: 'readonly',
-      contextMode: 'attach',
-      attachments: [{ kind: 'message', text: clean }],
-      notifyParent: false,
-    })
-  }
   const activePending = bubbledPendingOf(agents, agent.id)[0]
 
   return (
@@ -469,6 +416,7 @@ export default function Chat() {
           ),
         }}
       />
+      {!IOS && <CollabHeaderBar agent={agent} horizontalInset={side} />}
       {/* A tap on the conversation, anywhere above the composer, puts the keyboard away (as Feishu's). */}
       <View className="flex-1" {...tapToDismiss}>
         {timeline?.loading && items.length === 0 ? (
@@ -492,7 +440,7 @@ export default function Chat() {
             // Upside down: the top padding is at the screen's foot, over the composer; the bottom under the bar.
             contentContainerStyle={{
               paddingTop: composerHeight + 12,
-              paddingBottom: (IOS ? headerHeight : 0) + 16,
+              paddingBottom: (IOS ? headerHeight + collabHeight : 0) + 16,
               paddingHorizontal: side,
             }}
             onEndReached={() => void session()?.loadOlder(agentId)}
@@ -513,13 +461,15 @@ export default function Chat() {
                 agent={agent}
                 onToggle={(id) => setOpen((o) => ({ ...o, [id]: !o[id] }))}
                 onAttach={attach}
-                onAskOther={askOtherMessage}
               />
             )}
           />
         )}
       </View>
-      {IOS && <EdgeFade edge="top" height={headerHeight + 12} />}
+      {IOS && <EdgeFade edge="top" height={headerHeight + collabHeight + 12} />}
+      {IOS && (
+        <CollabHeaderBar agent={agent} topOffset={headerHeight + 4} horizontalInset={side} onHeight={setCollabHeight} />
+      )}
       {/* Over the conversation's end, not under it; over the keyboard 6 between (the gap at rest, less those 6). */}
       <KeyboardStickyView
         offset={{ opened: restingBottom(insets.bottom) - 6 }}
@@ -529,7 +479,6 @@ export default function Chat() {
         <EdgeFade edge="bottom" height={composerHeight + 24} />
         <View style={{ paddingHorizontal: side - 16 }}>
           <ToLatest shown={away} onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
-          <CollabBar agent={agent} />
           <TaskDock agentId={agent.id} items={items} running={running} />
           {activePending && (
             <View>

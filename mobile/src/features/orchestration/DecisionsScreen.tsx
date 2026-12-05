@@ -8,6 +8,7 @@ import { useMemo } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
+import { formatModelDisplay } from '@aries/core/mentions'
 import { type Agent, isSupervisedWorker, providerFamily } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { Icon } from '@/components/Icon'
@@ -94,7 +95,7 @@ export function DecisionsScreen() {
               return (
                 <View key={`${agent.id}:${permission.id}`} className="gap-1">
                   <View className="flex-row items-center gap-2 px-1">
-                    <ProviderMark family={fam} size={14} />
+                    <ProviderMark family={fam} provider={agent.provider} size={14} />
                     <Text className="min-w-0 flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
                       {agent.lineage?.label || conversationTitle(agent)}
                       {parent ? ` · ${tf('in {}', conversationTitle(parent))}` : ''}
@@ -184,7 +185,7 @@ export function DecisionsScreen() {
               return (
                 <View key={w.id} className="gap-2.5 rounded-2xl border border-border bg-card p-3.5">
                   <View className="flex-row items-start gap-2.5">
-                    <ProviderMark family={fam} size={16} />
+                    <ProviderMark family={fam} provider={w.provider} size={16} />
                     <View className="min-w-0 flex-1 gap-0.5">
                       <View className="flex-row flex-wrap items-center gap-1.5">
                         <Text className="text-sm font-semibold text-foreground" numberOfLines={1}>
@@ -249,13 +250,15 @@ export function DecisionsScreen() {
                   onPress={() => jumpTo(a)}
                   className="flex-row items-center gap-3 rounded-2xl border border-border bg-card p-3.5 active:bg-accent"
                 >
-                  <ProviderMark family={fam} size={16} />
+                  <ProviderMark family={fam} provider={a.provider} size={16} />
                   <View className="min-w-0 flex-1 gap-0.5">
                     <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
                       {conversationTitle(a)}
                     </Text>
                     <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                      {[workspaceLabel(a.workspaceId), a.model || a.provider].filter(Boolean).join(' · ')}
+                      {[workspaceLabel(a.workspaceId), formatModelDisplay(a.provider, a.model, providers)]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </Text>
                   </View>
                   <Icon sf="chevron.right" md="chevron-right" size={13} color="faint" />
