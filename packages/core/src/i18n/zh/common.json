@@ -762,8 +762,6 @@
   "Number shortcuts": "数字快捷键",
   "Notch": "刘海",
   "Notch and menu bar": "刘海与菜单栏",
-  "Sounds": "音效",
-  "A short 8-bit sound when an agent waits for you, finishes or fails": "代理等你处理、完成或失败时，播放一小段 8-bit 音效",
   "Show agents at the notch": "在刘海显示代理状态",
   "Show agents in the menu bar": "在菜单栏显示代理状态",
   "Aries in the menu bar: click it for the conversations that run or wait for you": "菜单栏里的 Aries 图标：点开查看运行中和等你处理的会话",
@@ -1248,7 +1246,6 @@
   "The settings filled in here": "这里填好的设置",
   "The sign-in did not finish: {}": "登录没有完成：{}",
   "The size of the interface's text, in points": "界面文字的大小，单位是磅",
-  "The system's notification sound": "通知时播放系统提示音",
   "The update failed: {}": "更新失败：{}",
   "The working tree is clean": "没有未提交的改动",
   "Their ids, the default first": "模型 ID，默认的写在最前面",
@@ -1712,5 +1709,9 @@
   "{} cannot be attached: only images, videos and text": "{} 不能附上：只支持图片、视频和文本",
   "Remove {}": "移除 {}",
   "The files did not go with it: add them on the issue’s page": "附件没有一起提交上去，可以在 issue 页面里补上",
-  "Open in GitHub leaves the files behind: drop them on its page again": "「在 GitHub 打开」带不上附件，需要在打开的页面里再拖进去"
+  "Open in GitHub leaves the files behind: drop them on its page again": "「在 GitHub 打开」带不上附件，需要在打开的页面里再拖进去",
+  "What is heard when an agent waits for you, finishes or fails": "代理等你处理、完成或失败时播放的声音",
+  "8-bit sound": "8-bit 音效",
+  "System sound": "系统提示音",
+  "No sound": "关闭"
 }

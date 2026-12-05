@@ -12,6 +12,7 @@ import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native'
 import { KeyboardController, KeyboardChatScrollView, KeyboardStickyView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
+import { placeName } from '@aries/core/attention'
 import { type Subagent, sortSubagents } from '@aries/core/conversation'
 import { foldAs, rowKey } from '@aries/core/fold'
 import { type Agent, isRunning } from '@aries/core/model'
@@ -281,6 +282,8 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
   const agent = useApp((s) => s.agents[agentId])
   const workspaceId = agent?.workspaceId
   const workspace = useApp((s) => (workspaceId ? s.workspaces[workspaceId] : undefined))
+  // Where it runs as the desktop says it: the project (renamed or not), a worktree's branch.
+  const place = useApp((s) => (workspace ? placeName(workspace, s.projects) : ''))
   // Its project's pull requests, a git project's alone (one with no GitHub remote says so on their page).
   const gitRoot = useApp((s) =>
     workspace && s.projects[workspace.projectId]?.kind === 'git' ? workspace.projectRoot : undefined,
@@ -332,7 +335,7 @@ const ChatHeader = memo(function ChatHeader({ agentId }: { agentId: string }) {
               </Text>
               {!!workspace && (
                 <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                  {workspace.name || workspace.projectName}
+                  {place}
                 </Text>
               )}
             </View>

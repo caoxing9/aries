@@ -7,6 +7,7 @@ import { router } from 'expo-router'
 import { memo, useCallback, useMemo, type ComponentProps } from 'react'
 import { Pressable, SectionList, Text, View } from 'react-native'
 import { KeyboardController } from 'react-native-keyboard-controller'
+import { placeName } from '@aries/core/attention'
 import { conversationTitle, hiddenRuns, type RowStatus } from '@aries/core/sidebar'
 import type { Agent } from '@aries/core/model'
 import { AgoText } from '@/components/AgoText'
@@ -75,6 +76,7 @@ export function ChatList({
   const sections = useChatSections(query)
   const agents = useApp((s) => s.agents)
   const workspaces = useApp((s) => s.workspaces)
+  const projects = useApp((s) => s.projects)
   const workersByParent = useMemo(() => indexSupervisedWorkers(agents), [agents])
 
   const renderSectionHeader = useCallback(
@@ -123,7 +125,11 @@ export function ChatList({
           timestamp={item.updatedAt || item.createdAt}
           ownPinned={item.pinned}
           pinned={!!(item.pinned || (item.workspaceId && workspaces[item.workspaceId]?.pinned))}
-          workspaceName={item.workspaceId ? (workspaces[item.workspaceId]?.name ?? '') : ''}
+          // Where it runs as the desktop says it: the project (renamed or not), a worktree's branch; not the workspace's
+          // own name, which for a project's folder is only the first conversation it was made for.
+          workspaceName={
+            item.workspaceId && workspaces[item.workspaceId] ? placeName(workspaces[item.workspaceId], projects) : ''
+          }
           status={status}
           hasSquad={hasSquad}
           squadText={squadText}
@@ -135,7 +141,7 @@ export function ChatList({
         />
       )
     },
-    [workersByParent, workspaces, selected, onOpen],
+    [workersByParent, workspaces, projects, selected, onOpen],
   )
 
   return (

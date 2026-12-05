@@ -398,8 +398,8 @@ function UserRow({ item, cwd, agentId }: { item: Extract<Item, { kind: 'user' }>
           </div>
         )}
         {body.trim() && (
-          <div className="group/user flex flex-col items-end gap-1">
-            <div className="user-bubble selectable rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] whitespace-pre-wrap break-words text-(--bubble-fg)">
+          <div className="group/user flex max-w-full min-w-0 flex-col items-end gap-1">
+            <div className="user-bubble selectable rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] max-w-full whitespace-pre-wrap break-words text-(--bubble-fg) [overflow-wrap:anywhere]">
               {parts.map((p, i) => {
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>

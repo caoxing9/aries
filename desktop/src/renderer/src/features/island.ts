@@ -8,7 +8,7 @@ import { onLang } from '@aries/core/i18n'
 import { isZh } from '@/i18n'
 import { answerPermission, newChatHere, openAgent, useApp } from '@/store/app'
 import { create } from 'zustand'
-import { menuBarIconOn, notchIslandOn, useSettings } from '@/store/settings'
+import { chiptuneHeard, menuBarIconOn, notchIslandOn, useSettings } from '@/store/settings'
 import { playTune } from '@/lib/chiptune'
 import { limitWindow, useLimits } from './composer/bars'
 import { openWorkerView } from './orchestration/store'
@@ -49,14 +49,12 @@ if (bridge) {
   const push = () => {
     const { agents, providers, loaded } = useApp.getState()
     const all = islandRowsOf(agents, providers)
-    // What changed is heard (Settings › Notch › Sounds), with a bounce of the island; not the lists' first coming.
+    // What changed bounces the island and, as Settings › Notifications › Sound chooses, is heard in 8 bits; not the
+    // lists' first coming.
     const sound = loaded ? islandSound(before, all) : null
     if (loaded) before = all
-    const { notchSound } = useSettings.getState()
-    if (sound && (islandOn() || menuBarOn())) {
-      bump += 1
-      if (notchSound) playTune(sound)
-    }
+    if (sound && (islandOn() || menuBarOn())) bump += 1
+    if (sound && chiptuneHeard(useSettings.getState().alertSound)) playTune(sound)
     const next = { ...islandStateOf(agents, providers, isZh(), all), bump, usage: usageLeft() }
     const json = JSON.stringify(next)
     if (json === last) return
