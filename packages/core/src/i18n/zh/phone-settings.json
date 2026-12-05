@@ -18,5 +18,13 @@
   "No computer with Aries found here": "这里没有找到运行 Aries 的电脑",
   "Sending…": "提交中…",
   "Bugs, ideas and questions go to Aries's developers": "缺陷、建议和问题，直接发给 Aries 的开发者",
-  "Another model, by its ID": "其他模型，填写模型 ID"
+  "Another model, by its ID": "其他模型，填写模型 ID",
+  "Downloaded on the computer": "已下载到电脑",
+  "Not on the computer yet · {}": "电脑上还没有 · {}",
+  "Could not download the model: {}": "无法下载模型：{}",
+  "The microphone in a message box: what you say is written on the computer, by a model downloaded there or by the cloud service set up in Aries on the computer": "输入框里的麦克风：你说的话由电脑转成文字，用下载到电脑上的模型，或在电脑上的 Aries 里设置的云端服务",
+  "Fast. Chinese, English and them mixed": "快。中文、英文和中英混说",
+  "Better with English amid Chinese, and slower": "中文里夹英文更准，慢一些",
+  "The service set up on the computer, with your own key": "电脑上设置的服务，用你自己的密钥",
+  "A short sound as a message is sent and as dictation begins and ends; none while the phone is silenced": "发送消息、听写开始和结束时的提示音；手机静音时不响"
 }

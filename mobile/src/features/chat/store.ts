@@ -27,6 +27,7 @@ import {
   readableName,
   upsertSubagent,
 } from '@aries/core/conversation'
+import { spaced } from '@aries/core/dictation'
 import { type Agent, isRunning } from '@aries/core/model'
 import type { Session } from '@aries/core/session'
 import { uuid } from '@aries/core/session'
@@ -223,6 +224,13 @@ export function insertText(key: string, words: string): void {
   const clean = words.replaceAll(OBJECT, '')
   lastCarets.set(key, pos + clean.length)
   setDraft(key, text.slice(0, pos) + clean + text.slice(pos), pos + clean.length)
+}
+
+/** What was dictated put in the draft where the caret was, spaced from the word before it. */
+export function insertSaid(key: string, words: string): void {
+  const text = get().drafts[key] ?? ''
+  const pos = Math.min(Math.max(lastCarets.get(key) ?? text.length, 0), text.length)
+  insertText(key, spaced(text.slice(Math.max(0, pos - 1), pos), words))
 }
 
 /** `from..to` of the draft (an `@` and what follows it) replaced by a path's chip and a space. */

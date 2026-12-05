@@ -5,17 +5,25 @@
 // The Web Speech API has no recognizer in Electron. Pressed again while
 // it listens, it stops. The 🌐/Fn key, set in System Settings to start
 // dictation, does the same anywhere.
+//
+// Or, chosen in Settings, a model the service runs or a cloud service
+// (`speech.ts`): the words go in as one pauses, or when dictation stops.
 
 import { t, tf } from '@/i18n'
 import { notify } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import { useComposerUi } from './attach'
 import { viewOf } from './editor'
+import { dictateLocally } from './speech'
 
 /** Starts dictating into composer `key` at its caret, or stops. */
 export function dictate(key?: string | null): void {
   const target = key ?? useComposerUi.getState().shown
+  if (!target) return
+  const engine = useSettings.getState().dictationEngine
+  if (engine !== 'system') return void dictateLocally(target, engine)
   const api = window.aries?.composer
-  if (!target || !api) return
+  if (!api) return
   const view = viewOf(target)
   view?.focus()
   const on = useComposerUi.getState().dictating

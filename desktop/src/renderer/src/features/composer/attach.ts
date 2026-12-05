@@ -19,6 +19,8 @@ interface ComposerUi {
   preview: { key: string; id: string } | null
   dropping: boolean
   dictating: boolean
+  /** A dictation stopped, its last words waited for from the service. */
+  transcribing: boolean
   /** The composer on screen (where a drop or ⌘L goes). */
   shown: string | null
   /** Its project's folder: a folder dropped inside it is named relative to it. */
@@ -29,6 +31,7 @@ export const useComposerUi = create<ComposerUi>(() => ({
   preview: null,
   dropping: false,
   dictating: false,
+  transcribing: false,
   shown: null,
   shownCwd: null,
 }))

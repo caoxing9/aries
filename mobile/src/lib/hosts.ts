@@ -23,6 +23,8 @@ export interface Host {
    * to when connecting. Kept apart so that learning it does not reconnect.
    */
   p2p?: { id: string; relay: string | null }
+  /** Whether its Aries writes what is said (`speech/*`), as it last answered: an older one does not. */
+  dictates?: boolean
 }
 
 interface HostsState {
@@ -146,6 +148,14 @@ export function learnHostP2p(id: string, p2pId: string, relay: string | null): v
   const host = useHosts.getState().hosts.find((h) => h.id === id)
   if (!host || (host.p2p?.id === p2pId && host.p2p.relay === relay)) return
   useHosts.setState((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, p2p: { id: p2pId, relay } } : h)) }))
+  save()
+}
+
+/** Whether the host's Aries dictates, as it answered when connected to. */
+export function learnHostDictates(id: string, dictates: boolean): void {
+  const host = useHosts.getState().hosts.find((h) => h.id === id)
+  if (!host || !!host.dictates === dictates) return
+  useHosts.setState((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, dictates } : h)) }))
   save()
 }
 

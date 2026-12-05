@@ -18,6 +18,7 @@ mod projects;
 mod provider;
 mod push;
 mod schedule;
+mod speech;
 mod state;
 mod terminal;
 mod timeline;
@@ -261,6 +262,25 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                                 }
                             }
                             kind if kind.starts_with("schedule/") => schedule::handle(&shared,request),
+                            // A dictation's audio as it is recorded: taken in the order it comes.
+                            "speech/start" | "speech/audio" | "speech/abort" => {
+                                let (home, done) = (shared.borrow().home.clone(), done.clone());
+                                match speech::live(&home, request, move |event| { let _ = done.send(Done::Reply(event)); }) {
+                                    Some(result) => result,
+                                    None => continue,
+                                }
+                            }
+                            // A model downloaded, a dictation's last words: answered when done.
+                            kind if kind.starts_with("speech/") => {
+                                let (home, request, done) = (shared.borrow().home.clone(), request.clone(), done.clone());
+                                tokio::task::spawn_local(async move {
+                                    let reply = speech::handle(home, &request).await.unwrap_or_else(|error| {
+                                        envelope("rpc_error", json!({"requestId":request["requestId"],"error":error}))
+                                    });
+                                    let _ = done.send(Done::Reply(reply));
+                                });
+                                continue;
+                            }
                             // A plugin comes from wherever git reaches.
                             kind if kind.starts_with("plugin/") => {
                                 let (shared, request, done) = (shared.clone(), request.clone(), done.clone());
@@ -1717,6 +1737,16 @@ async fn run() -> Result<(), Error> {
         directory.mode(0o700);
     }
     directory.create(&home)?;
+    // The process a speech model runs in (`speech::worker`), started by the service.
+    if args.first().is_some_and(|action| action == "speech-worker") {
+        let value = |flag: &str| {
+            args.windows(2)
+                .find(|pair| pair[0] == flag)
+                .map(|pair| pair[1].as_str())
+                .unwrap_or_default()
+        };
+        return Ok(speech::work(&home, value("--model"), value("--terms"))?);
+    }
     if args.first().is_some_and(|action| action == "import") {
         let source = args
             .get(1)

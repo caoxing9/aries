@@ -5,7 +5,8 @@
 // message shows at once while the agent starts; then the conversation
 // takes this screen's place (failed, the draft is as it was). In a git
 // project it can start in a new worktree instead, from the remote's main
-// branch unless another is picked. With no
+// branch unless another is picked: so it does when opened with nowhere
+// given (`newWorktree`). With no
 // project on the computer yet, it runs in a folder of its own, made in
 // Documents/Aries as it is sent.
 
@@ -35,8 +36,10 @@ import {
   ModelChip,
   restingBottom,
   SendButton,
+  sent,
   useCanSend,
 } from '@/features/chat/Composer'
+import { MicButton } from '@/features/chat/DictationBar'
 import { clearAttachments, firstMessage, NEW_DRAFT, setDraft, useChat } from '@/features/chat/store'
 import { RecentPhoto } from '@/features/chat/RecentPhoto'
 import { session, useApp } from '@/lib/app'
@@ -58,6 +61,7 @@ export function Draft({
   workspace,
   project,
   fresh,
+  newWorktree,
   onChangePlace,
   onPickWorkspace,
 }: {
@@ -65,6 +69,8 @@ export function Draft({
   project?: Project
   /** No project yet: a new folder in Documents/Aries, named from the message. */
   fresh?: boolean
+  /** It starts as a new worktree of the place's project, when that is a git one. */
+  newWorktree?: boolean
   /** The whole list of workspaces, to choose another. */
   onChangePlace: () => void
   /** One of the recent workspaces, picked from the row's menu. */
@@ -99,7 +105,7 @@ export function Draft({
   // A new worktree of the workspace's project (or the project's), from `base`, else the remote's main branch.
   const repo = useApp((s) => (workspace ? s.projects[workspace.projectId] : project))
   const isGit = repo?.kind === 'git'
-  const [worktree, setWorktree] = useState(false)
+  const [worktree, setWorktree] = useState(!!newWorktree)
   const [base, setBase] = useState<string | undefined>()
   const [branches, setBranches] = useState<{ cwd: string; list: string[]; main?: string } | null>(null)
   const repoRoot = worktree && isGit ? repo.rootPath : undefined
@@ -152,6 +158,7 @@ export function Draft({
       return
     }
     setPending(useChat.getState().drafts[NEW_DRAFT]?.trim() || first.prompt)
+    sent()
     void KeyboardController.dismiss()
     const input = { ...choice, ...first }
     const id = asWorktree
@@ -240,6 +247,7 @@ export function Draft({
           </View>
           <RecentPhoto chatKey={NEW_DRAFT}>
             <ComposerBar
+              chatKey={NEW_DRAFT}
               attach={<AttachButton chatKey={NEW_DRAFT} />}
               field={
                 <ChipInput
@@ -265,6 +273,7 @@ export function Draft({
                       router.push('/new-options')
                     }}
                   />
+                  <MicButton chatKey={NEW_DRAFT} />
                   <SendButton onPress={send} enabled={canSend} busy={busy} />
                 </>
               }

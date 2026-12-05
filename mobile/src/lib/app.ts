@@ -10,7 +10,7 @@ import { ServiceClient } from '@aries/core/client'
 import { createSession, emptySession, type Session, type SessionState } from '@aries/core/session'
 import { readCache, writeCache } from './cache'
 import { opener, p2pAgain } from './connection'
-import { type Host, learnHostName, useHosts } from './hosts'
+import { type Host, learnHostDictates, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
 import { setGithubTransport } from '@/features/github/api'
 import { clearOrchestrationSelectorCaches } from '@/features/orchestration/helpers'
@@ -137,6 +137,13 @@ export function startApp(): void {
     session?.store.subscribe((state, before) => {
       if (host && state.conn.status === 'open' && before.conn.status !== 'open') {
         learnHostName(host.id, state.conn.hostname)
+        // Whether it dictates (the composers' microphone): an Aries older
+        // than dictation refuses the question. One not answered says nothing.
+        const { client } = session
+        client.request('speech/status').then(
+          () => learnHostDictates(host.id, true),
+          () => client.state.status === 'open' && learnHostDictates(host.id, false),
+        )
       }
     })
     session?.start()

@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["AriesMicModule"]
+  },
+  "android": {
+    "modules": ["dev.aries.mic.AriesMicModule"]
+  }
+}

@@ -97,6 +97,10 @@ export interface Settings {
   defaultPermission: DefaultPermission
   /** The dictation shortcut (Settings › General): `Fn`, macOS's own; a recorded one (`⌥Space`); `null`, none. */
   dictationKey: string | null
+  /** What makes the words (Settings › General): macOS's dictation, a model the service runs, or a cloud service set up there. */
+  dictationEngine: 'system' | 'sense-voice' | 'qwen3-asr' | 'cloud'
+  /** A sound when the service's dictation starts and stops (macOS's own has its own). */
+  dictationSound: boolean
   /** `system` follows macOS. */
   appearance: 'system' | 'light' | 'dark'
   /** The Dock's icon while the app runs: the magic circle in one of its colours. */
@@ -188,6 +192,8 @@ export const defaultSettings: Settings = {
   defaultModel: null,
   defaultPermission: 'default',
   dictationKey: 'Fn',
+  dictationEngine: 'system',
+  dictationSound: true,
   appearance: 'system',
   appIcon: DEFAULT_APP_ICON,
   // A diff tab opens side by side.

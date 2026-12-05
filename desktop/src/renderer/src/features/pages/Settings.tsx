@@ -67,6 +67,7 @@ import { MultiProviderReadyCard } from '../orchestration'
 import { useHasNotch } from '../island'
 import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
+import { DictationEngineCard } from './SettingsDictation'
 import { SBlock, SCard, Select, SelectTrigger, SRow, SSection, SSectionAbout, Seg } from './settingsKit'
 import { configAt, loadConfig, setConfig, usePages } from './store'
 import { chordLabel } from './keys'
@@ -399,6 +400,7 @@ function General() {
       </SSection>
       {window.aries?.platform === 'darwin' && (
         <SSection title={t('Dictation')}>
+          <DictationEngineCard />
           <DictationCard />
         </SSection>
       )}

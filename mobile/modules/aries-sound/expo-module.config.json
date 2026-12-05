@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["AriesSoundModule"]
+  },
+  "android": {
+    "modules": ["dev.aries.sound.AriesSoundModule"]
+  }
+}

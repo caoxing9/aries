@@ -1,6 +1,8 @@
 // A new conversation: the workspace to start it in (searchable, by
 // project), then its draft. Opened with a workspace (`workspaceId`) or a
-// project that has none yet (`projectId`), it starts at the draft.
+// project that has none yet (`projectId`), it starts at the draft. Opened
+// with nowhere given (the compose button), it starts at the draft too: a
+// new worktree of the project last worked in, from its main branch.
 
 import { Stack, router, useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
@@ -42,6 +44,9 @@ export default function NewConversation() {
   // Opened with nowhere given (the compose button): the workspace last worked in, so the keyboard is up at once;
   // the row over the composer changes it. Once the list was asked for, it stays.
   const [listing, setListing] = useState(false)
+  // And a new piece of work, so a worktree of its own there (a git project's; the row over the composer has
+  // the workspace itself), until a place is picked by hand.
+  const [afresh, setAfresh] = useState(!params.workspaceId && !params.projectId && !params.path)
   // The workspace last worked in on this phone (a conversation opened or started there), while it is still
   // there; else the one with the latest activity.
   useEffect(loadLastPlace, [])
@@ -89,13 +94,18 @@ export default function NewConversation() {
           workspace={workspace}
           project={project}
           fresh={!workspace && !project}
+          newWorktree={afresh}
           onChangePlace={() => {
+            setAfresh(false)
             // Nothing to list yet: a folder of the computer's to add instead.
             if (!workspace && !project) return router.push('/add-project')
             setListing(true)
             setPlace(null)
           }}
-          onPickWorkspace={(workspaceId) => setPlace({ workspaceId })}
+          onPickWorkspace={(workspaceId) => {
+            setAfresh(false)
+            setPlace({ workspaceId })
+          }}
         />
       </>
     )
