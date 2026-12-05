@@ -2,8 +2,9 @@
 // and new numbers, the added ones tinted green and the removed ones red, in
 // monospace. Long lines are not wrapped: the whole diff scrolls sideways.
 
+import { LegendList } from '@legendapp/list/react-native'
 import { memo, useCallback, useMemo } from 'react'
-import { FlatList, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native'
+import { Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import { useCSSVariable } from 'uniwind'
 import { t, tf, useZh } from '@/lib/i18n'
 import { badgeOf, type DiffFile, type DiffRow, unifiedRows } from './diff'
@@ -171,6 +172,7 @@ const DiffRowItem = memo(function DiffRowItem({
 })
 
 const diffKey = (r: DiffRow) => r.key
+const diffType = (r: DiffRow) => r.type
 
 export function DiffView({
   files,
@@ -184,10 +186,9 @@ export function DiffView({
   useZh()
   const c = useColors()
   const { width: screen } = useWindowDimensions()
-  const rows = useMemo(
-    () => unifiedRows(files, heads, { binary: t('Binary file'), tooLarge: t('This diff is too large to show') }),
-    [files, heads],
-  )
+  const binary = t('Binary file')
+  const tooLarge = t('This diff is too large to show')
+  const rows = useMemo(() => unifiedRows(files, heads, { binary, tooLarge }), [files, heads, binary, tooLarge])
   const { gutter, width } = useMemo(() => {
     let last = 0
     let widest = 0
@@ -210,15 +211,15 @@ export function DiffView({
   return (
     <ScrollView horizontal bounces={false} directionalLockEnabled showsHorizontalScrollIndicator className="flex-1">
       <View style={{ width: full }} className="flex-1">
-        <FlatList
+        <LegendList
           data={rows}
           keyExtractor={diffKey}
           renderItem={render}
+          extraData={render}
           ListHeaderComponent={header ? <View style={{ width: screen }}>{header}</View> : undefined}
-          initialNumToRender={40}
-          maxToRenderPerBatch={40}
-          updateCellsBatchingPeriod={40}
-          windowSize={11}
+          getItemType={diffType}
+          estimatedItemSize={LINE}
+          recycleItems
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{ paddingBottom: 48 }}
         />

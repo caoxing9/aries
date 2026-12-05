@@ -10,7 +10,7 @@
 // dark one. Its lines thicker the smaller it is. Still when
 // the system asks for less motion. Paths and timings: @aries/core/mark.
 
-import { memo, useEffect, useId } from 'react'
+import { memo, useEffect, useId, useMemo } from 'react'
 import { Platform, View } from 'react-native'
 import Animated, {
   cancelAnimation,
@@ -123,21 +123,16 @@ function useGradient(paint: Paint) {
 function CircleMark({ size, paint, still }: { size: number; paint: Paint; still: boolean }) {
   const { id, fill, defs } = useGradient(paint)
   const showRunes = size > 20
+  const showHalo = size > 20
   const rings = useLoop(mark.MARK_TIMING.rings, still, 0, 360)
-  const runes = useLoop(mark.MARK_TIMING.runes, still || !showRunes, 0, 360)
   const dashed = useLoop(mark.MARK_TIMING.dashed, still, 0, 360)
   const cast = useLoop(mark.MARK_TIMING.cast, still, mark.CAST.drawn)
 
   const ringsStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${rings.value}deg` }] }))
-  const runesStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${-runes.value}deg` }] }))
   const dashedStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${-dashed.value}deg` }] }))
   const star = useAnimatedProps(() => {
     const { drawn, opacity } = mark.castAt(cast.value)
     return { strokeDashoffset: L * (1 - drawn), strokeOpacity: opacity }
-  })
-  const starHalo = useAnimatedProps(() => {
-    const { drawn, opacity } = mark.castAt(cast.value)
-    return { strokeDashoffset: L * (1 - drawn), strokeOpacity: opacity * mark.HALO.opacity }
   })
 
   const m = mark.weightAt(size)
@@ -150,15 +145,17 @@ function CircleMark({ size, paint, still }: { size: number; paint: Paint; still:
       <Animated.View style={[layer, ringsStyle]}>
         <Svg {...svg}>
           <Defs>{defs('rings')}</Defs>
-          <Circle
-            cx={C}
-            cy={C}
-            r={mark.OUTER_R}
-            fill="none"
-            stroke={fill('rings')}
-            strokeWidth={halo(W.outer)}
-            strokeOpacity={mark.HALO.opacity}
-          />
+          {showHalo && (
+            <Circle
+              cx={C}
+              cy={C}
+              r={mark.OUTER_R}
+              fill="none"
+              stroke={fill('rings')}
+              strokeWidth={halo(W.outer)}
+              strokeOpacity={mark.HALO.opacity}
+            />
+          )}
           <Circle cx={C} cy={C} r={mark.OUTER_R} fill="none" stroke={fill('rings')} strokeWidth={W.outer * m} />
           <Circle
             cx={C}
@@ -171,25 +168,7 @@ function CircleMark({ size, paint, still }: { size: number; paint: Paint; still:
           />
         </Svg>
       </Animated.View>
-      {showRunes && (
-        <Animated.View style={[layer, runesStyle]}>
-          <Svg {...svg}>
-            <Defs>
-              <Path id={`${id}-runes`} d={mark.RUNES_PATH} />
-            </Defs>
-            <SvgText
-              fill={paint.runes}
-              fillOpacity={mark.OPACITY.runes}
-              fontFamily={MONO}
-              fontSize={mark.runesSize(m)}
-              fontWeight="700"
-              letterSpacing={mark.RUNES_SPACING}
-            >
-              <TextPath href={`#${id}-runes`}>{mark.RUNES}</TextPath>
-            </SvgText>
-          </Svg>
-        </Animated.View>
-      )}
+      {showRunes && <CircleRunesLayer id={id} size={size} paint={paint} m={m} still={still} />}
       <Animated.View style={[layer, dashedStyle]}>
         <Svg {...svg}>
           <Defs>{defs('dashed')}</Defs>
@@ -207,14 +186,16 @@ function CircleMark({ size, paint, still }: { size: number; paint: Paint; still:
       </Animated.View>
       <Svg {...svg} style={{ position: 'absolute' }}>
         <Defs>{defs('heart')}</Defs>
-        <Path
-          d={mark.OCTAGON}
-          fill="none"
-          stroke={fill('heart')}
-          strokeWidth={halo(W.octagon)}
-          strokeOpacity={mark.HALO.opacity * mark.OPACITY.octagon}
-          strokeLinejoin="round"
-        />
+        {showHalo && (
+          <Path
+            d={mark.OCTAGON}
+            fill="none"
+            stroke={fill('heart')}
+            strokeWidth={halo(W.octagon)}
+            strokeOpacity={mark.HALO.opacity * mark.OPACITY.octagon}
+            strokeLinejoin="round"
+          />
+        )}
         <Path
           d={mark.OCTAGON}
           fill="none"
@@ -223,16 +204,7 @@ function CircleMark({ size, paint, still }: { size: number; paint: Paint; still:
           strokeOpacity={mark.OPACITY.octagon}
           strokeLinejoin="round"
         />
-        <AnimatedPath
-          d={mark.STAR}
-          fill="none"
-          stroke={fill('heart')}
-          strokeWidth={halo(W.star)}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          strokeDasharray={`${L} ${L}`}
-          animatedProps={starHalo}
-        />
+        {showHalo && <CircleStarHalo cast={cast} stroke={fill('heart')} strokeWidth={halo(W.star)} />}
         <AnimatedPath
           d={mark.STAR}
           fill="none"
@@ -248,11 +220,76 @@ function CircleMark({ size, paint, still }: { size: number; paint: Paint; still:
   )
 }
 
+/** Mounted only when `size > 20` so compact marks skip the runes loop and TextPath layer. */
+function CircleRunesLayer({
+  id,
+  size,
+  paint,
+  m,
+  still,
+}: {
+  id: string
+  size: number
+  paint: Paint
+  m: number
+  still: boolean
+}) {
+  const runes = useLoop(mark.MARK_TIMING.runes, still, 0, 360)
+  const runesStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${-runes.value}deg` }] }))
+  return (
+    <Animated.View style={[{ position: 'absolute', width: size, height: size }, runesStyle]}>
+      <Svg width={size} height={size} viewBox={`0 0 ${V} ${V}`}>
+        <Defs>
+          <Path id={`${id}-runes`} d={mark.RUNES_PATH} />
+        </Defs>
+        <SvgText
+          fill={paint.runes}
+          fillOpacity={mark.OPACITY.runes}
+          fontFamily={MONO}
+          fontSize={mark.runesSize(m)}
+          fontWeight="700"
+          letterSpacing={mark.RUNES_SPACING}
+        >
+          <TextPath href={`#${id}-runes`}>{mark.RUNES}</TextPath>
+        </SvgText>
+      </Svg>
+    </Animated.View>
+  )
+}
+
+/** Mounted only when `size > 20` so compact marks skip the extra per-frame `castAt` halo pass. */
+function CircleStarHalo({
+  cast,
+  stroke,
+  strokeWidth,
+}: {
+  cast: SharedValue<number>
+  stroke: string
+  strokeWidth: number
+}) {
+  const starHalo = useAnimatedProps(() => {
+    const { drawn, opacity } = mark.castAt(cast.value)
+    return { strokeDashoffset: L * (1 - drawn), strokeOpacity: opacity * mark.HALO.opacity }
+  })
+  return (
+    <AnimatedPath
+      d={mark.STAR}
+      fill="none"
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      strokeLinejoin="round"
+      strokeLinecap="round"
+      strokeDasharray={`${L} ${L}`}
+      animatedProps={starHalo}
+    />
+  )
+}
+
 /** The circle as goo (Slime, Jelly): fat, glossy, wobbling, the star cast in it, drips stretching and letting go. */
 function GooMark({ size, paint, still }: { size: number; paint: Paint; still: boolean }) {
   const { fill, defs } = useGradient(paint)
+  const showDrips = size > 24
   const wobble = useLoop(mark.GOO_TIMING.wobble, still)
-  const drip = useLoop(mark.GOO_TIMING.drip, still, 0.45)
   const cast = useLoop(mark.MARK_TIMING.cast, still, mark.CAST.drawn)
   const GL = mark.GOO_STAR_LENGTH
 
@@ -272,9 +309,7 @@ function GooMark({ size, paint, still }: { size: number; paint: Paint; still: bo
     <Animated.View style={[{ width: size, height: size }, wobbleStyle]}>
       <Svg {...svg}>
         <Defs>{defs('goo')}</Defs>
-        {mark.DRIPS.map((d) => (
-          <Drip key={d.angle} drip={d} progress={drip} fill={fill('goo')} />
-        ))}
+        {showDrips && <GooDrips still={still} fill={fill('goo')} />}
         <Path
           d={mark.gooCircle(mark.GOO_OUTER_R)}
           fill="none"
@@ -308,6 +343,18 @@ function GooMark({ size, paint, still }: { size: number; paint: Paint; still: bo
         />
       </Svg>
     </Animated.View>
+  )
+}
+
+/** Mounted only when `size > 24` so compact marks avoid 3 per-frame Bezier drip paths and 6 `useAnimatedProps`. */
+function GooDrips({ still, fill }: { still: boolean; fill: string }) {
+  const drip = useLoop(mark.GOO_TIMING.drip, still, 0.45)
+  return (
+    <>
+      {mark.DRIPS.map((d) => (
+        <Drip key={d.angle} drip={d} progress={drip} fill={fill} />
+      ))}
+    </>
   )
 }
 
@@ -428,6 +475,127 @@ function JellyMark({ size, sparks: spark, still }: { size: number; sparks: strin
  * leather and the button, the strands of hair, the ball's lines.
  */
 function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
+  if (size <= 24) return <SwayMarkCompact size={size} still={still} dark={dark} />
+  return <SwayMarkFull size={size} still={still} dark={dark} />
+}
+
+/**
+ * Compact suspenders mark (`size <= 24`): three static SVGs (body silhouette, hair, ball) driven solely by
+ * GPU `useAnimatedStyle` transforms — zero `useAnimatedProps` and zero per-frame SVG path string rebuilds.
+ */
+function SwayMarkCompact({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const ink = mark.swayInk(dark)
+  const sway = useLoop(mark.SWAY_TIMING.sway, still)
+  const m = mark.weightAt(size)
+  const rest = useMemo(() => mark.swayRest(m, false), [m])
+  const unit = size / V
+  const B = mark.SWAY_BALL
+  const [crownX, crownY] = [(mark.SWAY_CROWN[0] - C) * unit, (mark.SWAY_CROWN[1] - C) * unit]
+  const [neckX, neckY] = [crownX, (mark.SWAY_CROWN[1] + 20 * mark.SWAY_UNIT - C) * unit]
+  const [ballX, ballBottomY] = [(B.cx - C) * unit, (B.floor - C) * unit]
+
+  const bodyStyle = useAnimatedStyle(() => {
+    const s = still ? 0 : mark.swayAt(sway.value)
+    return {
+      transform: [
+        { translateX: mark.SWAY.chest * s * mark.SWAY_UNIT * unit + neckX },
+        { translateY: mark.SWAY.dip * s * s * mark.SWAY_UNIT * unit + neckY },
+        { rotate: `${-6 * s}deg` },
+        { translateY: -neckY },
+        { translateX: -neckX },
+      ],
+    }
+  })
+  const hairStyle = useAnimatedStyle(() => {
+    const behind = still ? 0 : mark.swayAt((sway.value - mark.SWAY.lag + 1) % 1)
+    return {
+      transform: [
+        { translateX: mark.SWAY.chest * behind * mark.SWAY_UNIT * unit + crownX },
+        { translateY: mark.SWAY.dip * behind * behind * mark.SWAY_UNIT * unit + crownY },
+        { rotate: `${-mark.SWAY.hair * behind}deg` },
+        { translateY: -crownY },
+        { translateX: -crownX },
+      ],
+    }
+  })
+  const ballStyle = useAnimatedStyle(() => {
+    const up = still ? 0 : mark.bounceAt((2 * sway.value + 0.5) % 1)
+    const flat = still ? 0 : 1 - Math.min(1, up / 0.12)
+    return {
+      transform: [
+        { translateX: ballX },
+        { translateY: ballBottomY - B.rise * up * unit },
+        { scaleX: 1 + 0.06 * flat },
+        { scaleY: 1 - 0.08 * flat },
+        { translateY: -ballBottomY },
+        { translateX: -ballX },
+      ],
+    }
+  })
+
+  const layer = { position: 'absolute' as const, width: size, height: size }
+  const svg = { width: size, height: size, viewBox: `0 0 ${V} ${V}` }
+  const SW = mark.SWAY_WIDTHS
+  const paint = (part: string) => `url(#${id}-${part})`
+  return (
+    <>
+      <Animated.View style={[layer, bodyStyle]}>
+        <Svg {...svg}>
+          <Defs>
+            {(['top', 'pants'] as const).map((part) => (
+              <LinearGradient
+                key={part}
+                id={`${id}-${part}`}
+                gradientUnits="userSpaceOnUse"
+                x1={0}
+                y1={mark.SWAY_SHADES[part][0]}
+                x2={0}
+                y2={mark.SWAY_SHADES[part][1]}
+              >
+                <Stop offset="0" stopColor={ink[part][0]} />
+                <Stop offset="1" stopColor={ink[part][1]} />
+              </LinearGradient>
+            ))}
+          </Defs>
+          <Path d={rest.shoes} fill="none" stroke={ink.shoes} strokeWidth={SW.shoe} strokeLinecap="round" />
+          <Path d={rest.pants} fill={paint('pants')} />
+          <Circle cx={rest.handL.cx} cy={rest.handL.cy} r={SW.hand} fill={ink.skin} />
+          <Circle cx={rest.handR.cx} cy={rest.handR.cy} r={SW.hand} fill={ink.skin} />
+          <Path d={rest.armL} fill="none" stroke={paint('top')} strokeWidth={SW.arm} strokeLinecap="round" />
+          <Path d={rest.armR} fill="none" stroke={paint('top')} strokeWidth={SW.arm} strokeLinecap="round" />
+          <Path d={rest.neck} fill={ink.skin} />
+          <Path d={rest.torso} fill={paint('top')} stroke={paint('top')} strokeWidth={SW.edge} strokeLinejoin="round" />
+          <Path d={rest.strap} fill={ink.strap} />
+        </Svg>
+      </Animated.View>
+      <Animated.View style={[layer, hairStyle]}>
+        <Svg {...svg}>
+          <Defs>
+            <LinearGradient id={`${id}-hair`} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={ink.hair[0]} />
+              <Stop offset="1" stopColor={ink.hair[1]} />
+            </LinearGradient>
+          </Defs>
+          <Path d={mark.SWAY_HAIR} fill={paint('hair')} />
+        </Svg>
+      </Animated.View>
+      <Animated.View style={[layer, ballStyle]}>
+        <Svg {...svg}>
+          <Defs>
+            <RadialGradient id={`${id}-ball`} cx="0.36" cy="0.3" r="0.8">
+              <Stop offset="0" stopColor={ink.ball[0]} />
+              <Stop offset="1" stopColor={ink.ball[1]} />
+            </RadialGradient>
+          </Defs>
+          <Circle cx={B.cx} cy={B.floor - B.r} r={B.r} fill={paint('ball')} />
+        </Svg>
+      </Animated.View>
+    </>
+  )
+}
+
+function SwayMarkFull({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const ink = mark.swayInk(dark)
   const sway = useLoop(mark.SWAY_TIMING.sway, still)
@@ -436,26 +604,20 @@ function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: b
   const unit = size / V
   const B = mark.SWAY_BALL
   const [crownX, crownY] = [(mark.SWAY_CROWN[0] - C) * unit, (mark.SWAY_CROWN[1] - C) * unit]
-  const [ballX, ballY] = [(B.cx - C) * unit, (B.floor - B.r - C) * unit]
   // The whole figure once a frame; each of its shapes takes its own from it.
-  const pose = useDerivedValue(() => (still ? mark.swayFrame(0, 0, 0, m) : mark.swayPose(sway.value, m)))
+  const pose = useDerivedValue(() =>
+    still ? mark.swayFrame(0, 0, 0, m, 0, 0, fine) : mark.swayPose(sway.value, m, fine),
+  )
 
   const neck = useAnimatedProps(() => ({ d: pose.value.neck }))
   const torso = useAnimatedProps(() => ({ d: pose.value.torso }))
   const strap = useAnimatedProps(() => ({ d: pose.value.strap }))
-  const patch = useAnimatedProps(() => ({ d: pose.value.patch }))
-  const folds = useAnimatedProps(() => ({ d: pose.value.folds }))
-  const button = useAnimatedProps(() => pose.value.button)
   const armL = useAnimatedProps(() => ({ d: pose.value.armL }))
   const armR = useAnimatedProps(() => ({ d: pose.value.armR }))
   const handL = useAnimatedProps(() => pose.value.handL)
   const handR = useAnimatedProps(() => pose.value.handR)
   const pants = useAnimatedProps(() => ({ d: pose.value.pants }))
   const shoes = useAnimatedProps(() => ({ d: pose.value.shoes }))
-  const soles = useAnimatedProps(() => ({ d: pose.value.soles }))
-  const cuffs = useAnimatedProps(() => ({ d: pose.value.cuffs }))
-  const band = useAnimatedProps(() => ({ d: pose.value.band }))
-  const seams = useAnimatedProps(() => ({ d: pose.value.seams }))
   const ball = useAnimatedProps(() => {
     const b = pose.value.ball
     return { cy: b.cy, rx: b.rx, ry: b.ry }
@@ -474,19 +636,6 @@ function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: b
         { rotate: `${h.turn}deg` },
         { translateY: -crownY },
         { translateX: -crownX },
-      ],
-    }
-  })
-  // The ball's lines go with it and turn about its middle.
-  const lines = useAnimatedStyle(() => {
-    const b = pose.value.ball
-    return {
-      transform: [
-        { translateX: ballX },
-        { translateY: ballY + (b.cy - (B.floor - B.r)) * unit },
-        { rotate: `${b.turn}deg` },
-        { translateY: -ballY },
-        { translateX: -ballX },
       ],
     }
   })
@@ -534,29 +683,9 @@ function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: b
           strokeLinecap="round"
           animatedProps={shoes}
         />
-        {fine && (
-          <AnimatedPath
-            fill="none"
-            stroke={ink.soles}
-            strokeWidth={SW.sole}
-            strokeLinecap="round"
-            animatedProps={soles}
-          />
-        )}
+        {fine && <SwayFineSoles pose={pose} ink={ink} />}
         <AnimatedPath fill={paint('pants')} animatedProps={pants} />
-        {fine && (
-          <>
-            <AnimatedPath fill="none" stroke={ink.pantsShade} strokeWidth={SW.cuff} animatedProps={cuffs} />
-            <AnimatedPath
-              fill="none"
-              stroke={ink.pantsShade}
-              strokeWidth={SW.line}
-              strokeLinecap="round"
-              animatedProps={seams}
-            />
-            <AnimatedPath fill={ink.pantsShade} animatedProps={band} />
-          </>
-        )}
+        {fine && <SwayFinePants pose={pose} ink={ink} />}
         <AnimatedCircle r={SW.hand} fill={ink.skin} animatedProps={handL} />
         <AnimatedCircle r={SW.hand} fill={ink.skin} animatedProps={handR} />
         <AnimatedPath
@@ -581,34 +710,9 @@ function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: b
           strokeLinejoin="round"
           animatedProps={torso}
         />
-        {fine && (
-          <AnimatedPath
-            fill="none"
-            stroke={ink.topShade}
-            strokeWidth={SW.line}
-            strokeLinecap="round"
-            animatedProps={folds}
-          />
-        )}
+        {fine && <SwayFineFolds pose={pose} ink={ink} />}
         <AnimatedPath fill={ink.strap} animatedProps={strap} />
-        {fine && (
-          <>
-            <AnimatedPath
-              fill={ink.patch}
-              stroke={ink.patch}
-              strokeWidth={SW.patch}
-              strokeLinejoin="round"
-              animatedProps={patch}
-            />
-            <AnimatedCircle
-              r={SW.button}
-              fill={ink.button}
-              stroke={ink.top[1]}
-              strokeWidth={SW.line * 0.8}
-              animatedProps={button}
-            />
-          </>
-        )}
+        {fine && <SwayFineStrap pose={pose} ink={ink} />}
         <AnimatedEllipse cx={B.cx} fill={paint('ball')} animatedProps={ball} />
       </Svg>
       <Animated.View style={[layer, hair]}>
@@ -640,22 +744,121 @@ function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: b
           )}
         </Svg>
       </Animated.View>
-      {fine && (
-        <Animated.View style={[layer, lines]}>
-          <Svg {...svg}>
-            <G transform={`translate(${B.cx} ${B.floor - B.r})`}>
-              <Path
-                d={mark.SWAY_BALL_LINES}
-                fill="none"
-                stroke={ink.ballShade}
-                strokeWidth={SW.line}
-                strokeLinecap="round"
-              />
-            </G>
-          </Svg>
-        </Animated.View>
-      )}
+      {fine && <SwayFineBallLines pose={pose} ink={ink} size={size} unit={unit} />}
     </>
+  )
+}
+
+function SwayFineSoles({ pose, ink }: { pose: SharedValue<mark.SwayPose>; ink: mark.SwayInk }) {
+  const soles = useAnimatedProps(() => ({ d: pose.value.soles }))
+  return (
+    <AnimatedPath
+      fill="none"
+      stroke={ink.soles}
+      strokeWidth={mark.SWAY_WIDTHS.sole}
+      strokeLinecap="round"
+      animatedProps={soles}
+    />
+  )
+}
+
+function SwayFinePants({ pose, ink }: { pose: SharedValue<mark.SwayPose>; ink: mark.SwayInk }) {
+  const cuffs = useAnimatedProps(() => ({ d: pose.value.cuffs }))
+  const seams = useAnimatedProps(() => ({ d: pose.value.seams }))
+  const band = useAnimatedProps(() => ({ d: pose.value.band }))
+  const SW = mark.SWAY_WIDTHS
+  return (
+    <>
+      <AnimatedPath fill="none" stroke={ink.pantsShade} strokeWidth={SW.cuff} animatedProps={cuffs} />
+      <AnimatedPath
+        fill="none"
+        stroke={ink.pantsShade}
+        strokeWidth={SW.line}
+        strokeLinecap="round"
+        animatedProps={seams}
+      />
+      <AnimatedPath fill={ink.pantsShade} animatedProps={band} />
+    </>
+  )
+}
+
+function SwayFineFolds({ pose, ink }: { pose: SharedValue<mark.SwayPose>; ink: mark.SwayInk }) {
+  const folds = useAnimatedProps(() => ({ d: pose.value.folds }))
+  return (
+    <AnimatedPath
+      fill="none"
+      stroke={ink.topShade}
+      strokeWidth={mark.SWAY_WIDTHS.line}
+      strokeLinecap="round"
+      animatedProps={folds}
+    />
+  )
+}
+
+function SwayFineStrap({ pose, ink }: { pose: SharedValue<mark.SwayPose>; ink: mark.SwayInk }) {
+  const patch = useAnimatedProps(() => ({ d: pose.value.patch }))
+  const button = useAnimatedProps(() => pose.value.button)
+  const SW = mark.SWAY_WIDTHS
+  return (
+    <>
+      <AnimatedPath
+        fill={ink.patch}
+        stroke={ink.patch}
+        strokeWidth={SW.patch}
+        strokeLinejoin="round"
+        animatedProps={patch}
+      />
+      <AnimatedCircle
+        r={SW.button}
+        fill={ink.button}
+        stroke={ink.top[1]}
+        strokeWidth={SW.line * 0.8}
+        animatedProps={button}
+      />
+    </>
+  )
+}
+
+/** The ball's lines go with it and turn about its middle (mounted only when `fine`). */
+function SwayFineBallLines({
+  pose,
+  ink,
+  size,
+  unit,
+}: {
+  pose: SharedValue<mark.SwayPose>
+  ink: mark.SwayInk
+  size: number
+  unit: number
+}) {
+  const B = mark.SWAY_BALL
+  const [ballX, ballY] = [(B.cx - C) * unit, (B.floor - B.r - C) * unit]
+  const lines = useAnimatedStyle(() => {
+    const b = pose.value.ball
+    return {
+      transform: [
+        { translateX: ballX },
+        { translateY: ballY + (b.cy - (B.floor - B.r)) * unit },
+        { rotate: `${b.turn}deg` },
+        { translateY: -ballY },
+        { translateX: -ballX },
+      ],
+    }
+  })
+  return (
+    <Animated.View style={[{ position: 'absolute', width: size, height: size }, lines]}>
+      <Svg width={size} height={size} viewBox={`0 0 ${V} ${V}`}>
+        <G transform={`translate(${B.cx} ${B.floor - B.r})`}>
+          <Path
+            d={mark.SWAY_BALL_LINES}
+            fill="none"
+            stroke={ink.ballShade}
+            strokeWidth={mark.SWAY_WIDTHS.line}
+            strokeLinecap="round"
+          />
+        </G>
+      </Svg>
+    </Animated.View>
   )
 }
 
@@ -669,6 +872,7 @@ function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: 
   const look = mark.lotusPalette(dark)
   const flower = mark.lotusAt(size)
   const tiny = size < mark.LOTUS_SMALL_BELOW
+  const compact = size <= 24
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const { growing } = flower
   const times = mark.lotusTimes(growing)
@@ -687,7 +891,7 @@ function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: 
     <>
       <Animated.View style={[layer, lightStyle]}>
         <Svg {...svg}>
-          <LotusDefs id={id} look={look} only={LOTUS_LIGHTS} />
+          <LotusDefs id={id} look={look} only={LOTUS_HAZE} />
           <Circle cx={C} cy={C} r={mark.LOTUS_HAZE_R.far} fill={`url(#${id}-haze)`} />
           <Circle cx={C} cy={C} r={mark.LOTUS_HAZE_R.near} fill={`url(#${id}-haze2)`} />
         </Svg>
@@ -700,6 +904,7 @@ function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: 
           look={look}
           size={size}
           tiny={tiny}
+          compact={compact}
           growing={growing}
           at={at}
           still={still}
@@ -707,7 +912,7 @@ function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: 
       ))}
       <Animated.View style={[layer, heartStyle]}>
         <Svg {...svg}>
-          <LotusDefs id={id} look={look} only={LOTUS_LIGHTS} />
+          <LotusDefs id={id} look={look} only={LOTUS_HEART} />
           <Circle cx={C} cy={C} r={mark.LOTUS_HEART_R[tiny ? 'small' : 'full']} fill={`url(#${id}-heart)`} />
         </Svg>
       </Animated.View>
@@ -716,8 +921,13 @@ function LotusMark({ size, still, dark }: { size: number; still: boolean; dark: 
 }
 
 /** The gradients a drawing needs, of the lotus's (each Svg has its own): the lights', a petal's. */
-const LOTUS_LIGHTS = /^(haze|haze2|heart)$/
+const LOTUS_HAZE = /^(haze|haze2)$/
+const LOTUS_HEART = /^heart$/
+const LOTUS_CORE = /^(core|fold)$/
+const LOTUS_CORE_COMPACT = /^core$/
 const LOTUS_PETAL = /^(pearl|edge|core|glass|glass-edge|gold|occl|fold|tip|[xy]\d+)$/
+const LOTUS_PETAL_COMPACT = /^pearl$/
+const LOTUS_GLASS_COMPACT = /^glass$/
 
 function LotusDefs({ id, look, only }: { id: string; look: mark.LotusPalette; only: RegExp }) {
   return (
@@ -752,6 +962,7 @@ function LotusRing({
   look,
   size,
   tiny,
+  compact,
   growing,
   at,
   still,
@@ -761,6 +972,7 @@ function LotusRing({
   look: mark.LotusPalette
   size: number
   tiny: boolean
+  compact: boolean
   growing: number
   at: SharedValue<number>
   still: boolean
@@ -776,10 +988,19 @@ function LotusRing({
   })
   const fill = (g: string) => `url(#${id}-${g})`
   const sheen = kind === 'glass' ? 0.6 : 1
+  const defsOnly = compact
+    ? kind === 'core'
+      ? LOTUS_CORE_COMPACT
+      : kind === 'glass'
+        ? LOTUS_GLASS_COMPACT
+        : LOTUS_PETAL_COMPACT
+    : kind === 'core'
+      ? LOTUS_CORE
+      : LOTUS_PETAL
   return (
     <Animated.View style={[{ position: 'absolute', width: size, height: size }, style]}>
       <Svg width={size} height={size} viewBox={`0 0 ${V} ${V}`}>
-        <LotusDefs id={id} look={look} only={LOTUS_PETAL} />
+        <LotusDefs id={id} look={look} only={defsOnly} />
         {ring.petals.map((petal, i) => (
           <G
             key={i}
@@ -788,13 +1009,29 @@ function LotusRing({
             {kind === 'core' ? (
               <>
                 <Path d={ring.path} fill={fill('core')} />
-                <Path d={ring.path} fill={fill('fold')} />
+                {!compact && <Path d={ring.path} fill={fill('fold')} />}
                 <Path
                   d={ring.path}
                   fill="none"
                   stroke={look.coreEdge}
                   strokeWidth={tiny ? 6 : 2.4}
                   strokeLinejoin="round"
+                />
+              </>
+            ) : compact ? (
+              <>
+                <Path
+                  d={ring.path}
+                  fill={fill(kind === 'glass' ? 'glass' : 'pearl')}
+                  opacity={kind === 'half' ? 0.82 : 1}
+                />
+                <Path
+                  d={ring.path}
+                  fill="none"
+                  stroke={kind === 'glass' ? look.glassEdge[1] : look.edge[1]}
+                  strokeWidth={kind === 'glass' ? 6 : tiny ? 9 : 7}
+                  strokeLinejoin="round"
+                  opacity={kind === 'glass' ? 0.9 : 1}
                 />
               </>
             ) : (
