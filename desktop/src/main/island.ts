@@ -8,8 +8,10 @@
 // Notch: on by itself where there is a notch, else only when turned on.
 //
 // Where there is no notch, Aries's mark in the menu bar (with how many wait
-// or run beside it) does the island's work instead: pressed, it drops the
-// island's page, open, under it (`menuBar`); with the right button, a menu.
+// or run beside it) does the island's work instead: pressed, it drops a
+// popover of its own under it, as the menu bar's other marks do (the
+// system's popover material, light or dark, a menu's width), drawn by the
+// island's page (`menuBar`); with the right button, a menu.
 //
 // What it shows is the app's page's to say (`island:push`, from its agents);
 // what is pressed on it goes back to that page (`island:ask`).
@@ -82,8 +84,8 @@ let popover: BrowserWindow | null = null
 let trayMenu: Menu | null = null
 /** When the popover last went away by itself (the press on the mark that took the keyboard from it, not to reopen it). */
 let popoverHiddenAt = 0
-const POPOVER_WIDTH = 400
-/** Where the popover's page draws: open, as wide as its window. */
+const POPOVER_WIDTH = 300
+/** Where the popover's page draws: as wide as its window. */
 const POPOVER_PLACE: IslandPlace = { notch: false, notchWidth: 0, barHeight: 0, menuBar: true }
 
 /**
@@ -279,8 +281,11 @@ function createPopover(): BrowserWindow {
     height: 120,
     show: false,
     frame: false,
-    transparent: true,
+    // The system's popover material under a see-through page, its corners rounded as a menu's.
+    vibrancy: 'popover',
+    visualEffectState: 'active',
     backgroundColor: '#00000000',
+    roundedCorners: true,
     resizable: false,
     movable: false,
     minimizable: false,
