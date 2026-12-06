@@ -5,11 +5,11 @@
 // the pointer on it, it opens down into the conversations, each to open in
 // Aries, an approval to answer where it is, and a button to bring Aries's
 // window back. Without a notch, a pill under the menu bar; or, under Aries's
-// mark in the menu bar, the island open in a popover of its own
-// (`MenuBarPanel`).
+// mark in the menu bar, a menu-like popover of its own on the system's
+// material (`MenuBarPanel`).
 
 import { AppWindow, Check, Hand, MessageCircleQuestion, Plus, TriangleAlert } from 'lucide-react'
-import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   type IslandPlace,
@@ -200,7 +200,82 @@ function OpenAries({ zh }: { zh: boolean }) {
   )
 }
 
-/** Under Aries's mark in the menu bar: the island open, as wide as its window, which follows its height. */
+/** In the popover, on the system's material: the stage's colour, deep enough to read on a light one. */
+const PANEL_TONE: Record<IslandStage, string> = {
+  waiting: 'text-amber-600 dark:text-amber-400',
+  question: 'text-amber-600 dark:text-amber-400',
+  running: 'text-sky-600 dark:text-sky-400',
+  failed: 'text-red-600 dark:text-red-400',
+  done: 'text-emerald-600 dark:text-emerald-400',
+}
+
+/** A conversation in the popover: one line, a second for what it waits on, Allow and Deny under an approval. */
+function PanelRow({ row, zh, now }: { row: IslandRow; zh: boolean; now: number }) {
+  const note = row.detail || (row.stage === 'running' || row.stage === 'done' ? '' : word(row.stage, zh))
+  return (
+    <div
+      role="button"
+      onClick={() => bridge.ask({ kind: 'open', agentId: row.id })}
+      className="flex flex-col rounded-md px-2 py-1 hover:bg-foreground/[0.07]"
+    >
+      <div className="flex h-5 items-center gap-2">
+        {row.stage === 'running' ? (
+          <ProviderMark family={row.provider} />
+        ) : (
+          <StageIcon stage={row.stage} className={cn('size-4', PANEL_TONE[row.stage])} />
+        )}
+        <span className="min-w-0 flex-1 truncate">{row.title}</span>
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{since(row, now)}</span>
+      </div>
+      {!!note && <div className="ml-6 truncate text-[11.5px] text-muted-foreground">{note}</div>}
+      {row.permissionId && (
+        <div className="mt-1 mb-0.5 ml-6 flex gap-1.5">
+          {(
+            [
+              [false, word('deny', zh), 'bg-foreground/10 hover:bg-foreground/15'],
+              [true, word('allow', zh), 'bg-amber-500 text-black hover:bg-amber-400'],
+            ] as const
+          ).map(([allow, label, tone]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                bridge.ask({ kind: 'answer', agentId: row.id, permissionId: row.permissionId!, allow })
+              }}
+              className={cn('h-[22px] flex-1 rounded-md text-[12px] font-medium', tone)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PanelSeparator() {
+  return <div className="mx-2 my-1 h-px bg-foreground/10" />
+}
+
+/** A line of the popover pressed as a menu's item. */
+function PanelItem({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex h-6 w-full items-center rounded-md px-2 text-left hover:bg-foreground/[0.07]"
+    >
+      {children}
+    </button>
+  )
+}
+
+/**
+ * Under Aries's mark in the menu bar, as the menu bar's other marks drop theirs: on the system's popover material
+ * (`src/main/island.ts`), light or dark as the system is, a menu's width; its window follows its height. The
+ * conversations, what is left of each plan this week, and a new conversation or Aries's window.
+ */
 function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }) {
   const panel = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -215,21 +290,39 @@ function MenuBarPanel({ state, now }: { state: IslandState | null; now: number }
 
   const zh = state?.zh ?? false
   const rows = state?.rows ?? []
-  const top = rows[0]
+  const usage = (state?.usage ?? []).slice(0, 4)
   return (
-    <div ref={panel} className="overflow-hidden rounded-[14px] bg-black text-white">
-      <div className="flex h-10 items-center justify-between pr-3 pl-4">
-        <span className="flex items-center gap-2">
-          {top ? <StageIcon stage={top.stage} /> : <WorkingMark className="size-4" ground="dark" still />}
-          <span className="text-[12.5px] font-semibold">Aries</span>
-          {top && <RestRight state={state!} />}
-        </span>
-        <OpenAries zh={zh} />
-      </div>
-      <div className="flex max-h-[520px] flex-col overflow-y-auto px-2 pb-2.5">
-        {rows.length ? rows.map((row) => <Row key={row.id} row={row} zh={zh} now={now} />) : <Quiet zh={zh} />}
-        <Usage usage={state?.usage ?? []} zh={zh} />
-      </div>
+    <div ref={panel} className="flex flex-col p-1.5 text-[13px] text-foreground select-none">
+      <div className="px-2 pt-0.5 pb-1 text-[13px] font-semibold">Aries</div>
+      {rows.length ? (
+        <div className="flex max-h-[320px] flex-col overflow-y-auto">
+          {rows.map((row) => (
+            <PanelRow key={row.id} row={row} zh={zh} now={now} />
+          ))}
+        </div>
+      ) : (
+        <div className="px-2 py-1 text-muted-foreground">{word('quiet', zh)}</div>
+      )}
+      {usage.length > 0 && (
+        <>
+          <PanelSeparator />
+          <div className="px-2 pt-0.5 pb-1 text-[11px] font-medium text-muted-foreground">{word('weekLeft', zh)}</div>
+          {usage.map((u) => (
+            <div key={u.id} className="flex h-5 items-center gap-2 px-2">
+              <span className="w-[84px] shrink-0 truncate text-[12px]">{u.name}</span>
+              <span className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/10">
+                <span className={cn('block h-full rounded-full', usageTone(u.left))} style={{ width: `${u.left}%` }} />
+              </span>
+              <span className="w-8 shrink-0 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+                {u.left}%
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+      <PanelSeparator />
+      <PanelItem onClick={() => bridge.ask({ kind: 'new' })}>{word('newChat', zh)}</PanelItem>
+      <PanelItem onClick={() => bridge.openAries()}>{word('openAries', zh)}</PanelItem>
     </div>
   )
 }
