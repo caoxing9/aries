@@ -881,6 +881,7 @@ function LiveLine({ agent, items }: { agent: Agent; items: Item[] }) {
   )
 }
 
+/** The files a turn changed or made: folded to its title and line totals, a tap opens the list. */
 function FilesCard({
   title,
   files,
@@ -890,25 +891,38 @@ function FilesCard({
   files: { path: string; added?: number; removed?: number }[]
   icon: Pick<IconProps, 'sf' | 'md'>
 }) {
+  const [open, setOpen] = useState(false)
+  const added = files.reduce((n, f) => n + (f.added ?? 0), 0)
+  const removed = files.reduce((n, f) => n + (f.removed ?? 0), 0)
   return (
     <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
-      <View className="flex-row items-center gap-2 px-3 py-2.5">
+      <Pressable
+        onPress={() => setOpen((v) => !v)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        className="flex-row items-center gap-2 px-3 py-2.5 active:bg-accent"
+      >
         <Icon {...icon} size={14} color="muted-foreground" />
-        <Text className="text-xs font-semibold text-foreground">{title}</Text>
-      </View>
-      {files.slice(0, 8).map((f) => (
-        <View key={f.path} className="flex-row items-center gap-2 border-t border-border px-3 py-2">
-          <Text className="flex-1 font-mono text-xs text-foreground" numberOfLines={1}>
-            {shortPath(f.path)}
-          </Text>
-          <Lines added={f.added ?? 0} removed={f.removed ?? 0} />
-        </View>
-      ))}
-      {files.length > 8 && (
-        <Text className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-          {tf('{} more', files.length - 8)}
+        <Text className="flex-1 text-xs font-semibold text-foreground" numberOfLines={1}>
+          {title}
         </Text>
-      )}
+        <Lines added={added} removed={removed} />
+        <Icon
+          sf={open ? 'chevron.down' : 'chevron.right'}
+          md={open ? 'expand-more' : 'chevron-right'}
+          size={11}
+          color="faint"
+        />
+      </Pressable>
+      {open &&
+        files.map((f) => (
+          <View key={f.path} className="flex-row items-center gap-2 border-t border-border px-3 py-2">
+            <Text className="flex-1 font-mono text-xs text-foreground" numberOfLines={1}>
+              {shortPath(f.path)}
+            </Text>
+            <Lines added={f.added ?? 0} removed={f.removed ?? 0} />
+          </View>
+        ))}
     </View>
   )
 }

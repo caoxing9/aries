@@ -18,7 +18,7 @@ import {
   workspaceOf,
 } from '@aries/core/model'
 import { groups, hiddenRuns, workspaceConversations } from '@aries/core/sidebar'
-import { type NewAgent, type NewAgentChoice, type SessionState, uuid } from '@aries/core/session'
+import { agentInput, type NewAgent, type NewAgentChoice, type SessionState, uuid } from '@aries/core/session'
 import { session } from '@/lib/app'
 import { notify } from '@/lib/notice'
 import { movedEarlier } from '@/lib/earlier'
@@ -188,19 +188,6 @@ export function newInProject(projectId: string): void {
 
 // ---------------------------------------------------------------------------
 // Starting a conversation
-
-function agentInput(input: NewAgent, cwd: string): Json {
-  const config: Json = { provider: input.provider, cwd }
-  if (input.model) config.model = input.model
-  if (input.modeId) config.modeId = input.modeId
-  if (input.thinkingId) config.thinkingOptionId = input.thinkingId
-  const agent: Json = { config, labels: {} }
-  if (input.prompt.trim()) {
-    agent.initialPrompt = input.prompt
-    agent.clientMessageId = uuid()
-  }
-  return agent
-}
 
 /**
  * A conversation in the project's own folder, or in a new worktree of it

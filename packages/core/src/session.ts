@@ -132,6 +132,27 @@ export const emptySession = (): SessionState => ({
 
 export type Session = ReturnType<typeof createSession>
 
+/**
+ * The `agent` of a request starting one (`create_agent_request`,
+ * `workspace.create.request`): its config, first message, and the
+ * pictures and files sent with it.
+ */
+export function agentInput(input: NewAgent, cwd: string): Json {
+  const config: Json = { provider: input.provider, cwd }
+  if (input.model) config.model = input.model
+  if (input.modeId) config.modeId = input.modeId
+  if (input.thinkingId) config.thinkingOptionId = input.thinkingId
+  if (input.features && Object.keys(input.features).length) config.featureValues = input.features
+  const agent: Json = { config, labels: {} }
+  if (input.images?.length) agent.images = input.images
+  if (input.attachments?.length) agent.attachments = input.attachments
+  if (input.prompt.trim()) {
+    agent.initialPrompt = input.prompt
+    agent.clientMessageId = input.messageId ?? uuid()
+  }
+  return agent
+}
+
 export function createSession(client: ServiceClient, hooks: SessionHooks, initial: Partial<SessionState> = {}) {
   const store: StoreApi<SessionState> = createStore<SessionState>(() => ({ ...emptySession(), ...initial }))
   const set = store.setState
@@ -637,22 +658,6 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         failed('Could not archive')(error)
         return false
       })
-
-  function agentInput(input: NewAgent, cwd: string): Json {
-    const config: Json = { provider: input.provider, cwd }
-    if (input.model) config.model = input.model
-    if (input.modeId) config.modeId = input.modeId
-    if (input.thinkingId) config.thinkingOptionId = input.thinkingId
-    if (input.features && Object.keys(input.features).length) config.featureValues = input.features
-    const agent: Json = { config, labels: {} }
-    if (input.images?.length) agent.images = input.images
-    if (input.attachments?.length) agent.attachments = input.attachments
-    if (input.prompt.trim()) {
-      agent.initialPrompt = input.prompt
-      agent.clientMessageId = input.messageId ?? uuid()
-    }
-    return agent
-  }
 
   /** A new agent in an existing workspace; its id, or null. */
   async function createAgent(workspaceId: string, input: NewAgent): Promise<string | null> {
