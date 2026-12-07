@@ -19,4 +19,4 @@
 
 要把配好的东西交给同事，不用替换自带的包：在卡片上点「存为文件用于分享」得到一个 `.aries` 文件，里面是设置（可以不带密钥）和一条配好的自动化；自带的包只记名字，不重复打包。对方在同一页点「选择文件…」导入。
 
-各自的测试：`python3 plugins/feishu/test_feishu.py`、`sh plugins/github-pr-watch/test_notify.sh`、`sh plugins/github/test_watch.sh`。
+各自的测试：`python3 plugins/feishu/test_feishu.py`、`sh plugins/github-pr-watch/test_notify.sh`、`python3 plugins/github-pr-watch/test_ocr_pr.py`、`sh plugins/github/test_watch.sh`。

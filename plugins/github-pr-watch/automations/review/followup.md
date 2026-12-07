@@ -10,10 +10,11 @@
 
 ## 步骤
 
-1. 先看这次有什么新东西：`gh pr view {{url}} --json state,headRefOid,reviews,comments`，你上次 review 之后的新提交（`gh api repos/{{repo}}/pulls/{{number}}/commits`），以及你上次那些行内评论下的回复。
+1. 先看这次有什么新东西：`gh pr view {{url}} --json state,baseRefOid,headRefOid,reviews,comments`，你上次 review 之后的新提交（`gh api repos/{{repo}}/pulls/{{number}}/commits`），以及你上次那些行内评论下的回复。
    - PR 已合并或已关闭：不再处理，直接结束。
 2. 按这次的情况处理：
    - `review`：按技能的「复查」逐条核对你上次的评论：修好的在讨论里回复并标为已解决，没修好或理由不成立的回复说明原因。再看新改动有没有带来新问题，写成新的行内评论。然后提交一次新的 review，总评第一行写「🤖 AI 代为 review」，第二行写按**现在还没解决的**问题算出的评级，并写清上次的几条里解决了几条、还剩哪些。
+     {{ocr}}
      {{scope}}
      {{rule}}
    - `mention`：只回答对方这次问的事。问的是某条行内评论时，回在那条讨论里（`gh api repos/{{repo}}/pulls/{{number}}/comments/<评论 id>/replies -f body='🤖 …'`）；否则用 `gh pr comment {{url}} --body "🤖 …"` 回在 PR 上。如果对方是在请你再看一遍，就按上面 `review` 的做法再 review 一次。

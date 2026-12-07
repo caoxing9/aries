@@ -143,6 +143,43 @@ fn text(value: &Value, key: &str) -> Option<String> {
 
 /// What `list` asks to be told, each as a client asks for it and the
 /// scripts are told it. `file` is the manifest it is in, to say so.
+/// Optional setup/install guidance attached to a parameter: copyable commands,
+/// optional install/remove button labels, and an optional `https://` docs link.
+fn param_guide(raw: &Value) -> Option<Value> {
+    let obj = raw.as_object()?;
+    let commands: Vec<Value> = obj
+        .get("commands")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let command = text(item, "command")?;
+            let label = text(item, "label").unwrap_or_default();
+            let when = text(item, "when")
+                .filter(|w| matches!(w.as_str(), "missing" | "installed" | "always"));
+            Some(json!({"label": label, "command": command, "when": when}))
+        })
+        .collect();
+    let docs_url = text(raw, "docsUrl").filter(|url| url.starts_with("https://"));
+    let docs_label = text(raw, "docsLabel").unwrap_or_default();
+    let install_label = text(raw, "installLabel");
+    let remove_label = text(raw, "removeLabel");
+    if commands.is_empty()
+        && docs_url.is_none()
+        && install_label.is_none()
+        && remove_label.is_none()
+    {
+        return None;
+    }
+    Some(json!({
+        "commands": commands,
+        "docsUrl": docs_url,
+        "docsLabel": docs_label,
+        "installLabel": install_label,
+        "removeLabel": remove_label,
+    }))
+}
+
 fn params(list: &Value, file: &str) -> Result<Vec<Value>, String> {
     let mut params = Vec::new();
     for param in list.as_array().into_iter().flatten() {
@@ -170,6 +207,10 @@ fn params(list: &Value, file: &str) -> Result<Vec<Value>, String> {
             "hint":text(param, "hint"),"type":kind,
             "options":param["options"].as_array().map(|options| options.iter().filter_map(choice).collect::<Vec<_>>()),
             "optionsFrom":text(param, "optionsFrom"),
+            "check":text(param, "check"),
+            "install":text(param, "install"),
+            "remove":text(param, "remove"),
+            "guide":param_guide(&param["guide"]),
             // What it is called in a prompt, when that is not its own name.
             "var":text(param, "var").filter(|var| var.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_')),
             // What a value of it puts in a prompt, where the value itself would say little.
@@ -821,10 +862,28 @@ pub fn environment(home: &Path, plugin: &Value) -> Vec<(String, String)> {
 /// to run, not a client's to read.
 fn asked(param: &mut Value) {
     param["dynamic"] = json!(param["optionsFrom"].is_string());
+    let checkable = param["check"].is_string();
+    let installable = param["install"].is_string();
+    let removable = param["remove"].is_string();
     if let Some(fields) = param.as_object_mut() {
         fields.remove("optionsFrom");
+        fields.remove("check");
+        fields.remove("install");
+        fields.remove("remove");
         fields.remove("prompt");
         fields.remove("var");
+        if checkable {
+            fields.insert("checkable".to_owned(), json!(true));
+        }
+        if installable {
+            fields.insert("installable".to_owned(), json!(true));
+        }
+        if removable {
+            fields.insert("removable".to_owned(), json!(true));
+        }
+        if fields.get("guide").is_some_and(Value::is_null) {
+            fields.remove("guide");
+        }
     }
 }
 
@@ -914,6 +973,96 @@ async fn git(args: &[&str], cwd: &Path) -> Result<(), String> {
         .unwrap_or("git failed")
         .trim()
         .to_owned())
+}
+
+/// Sends SIGKILL to every process in Unix process group `pgid`.
+fn kill_process_group(pgid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &format!("-{pgid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(unix))]
+    let _ = pgid;
+}
+
+/// Runs a plugin shell command in its own process group so timeouts and
+/// cancellation terminate any child or grandchild processes (e.g. Python/npm)
+/// instead of leaving background mutations running on the host.
+async fn run_in_group(
+    command: &str,
+    dir: &str,
+    envs: Vec<(String, String)>,
+    timeout: Duration,
+    timeout_msg: &str,
+) -> Result<std::process::Output, String> {
+    let mut cmd = tokio::process::Command::new("sh");
+    cmd.arg("-c")
+        .arg(command)
+        .current_dir(dir)
+        .envs(envs)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().map_err(|error| error.to_string())?;
+    let pgid = child.id();
+
+    struct GroupGuard(Option<u32>);
+    impl Drop for GroupGuard {
+        fn drop(&mut self) {
+            if let Some(pgid) = self.0.take() {
+                kill_process_group(pgid);
+            }
+        }
+    }
+    let mut guard = GroupGuard(pgid);
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let read_out = async {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe.take() {
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
+        }
+        buf
+    };
+    let read_err = async {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe.take() {
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
+        }
+        buf
+    };
+    let run = async {
+        let (status, stdout, stderr) = tokio::join!(child.wait(), read_out, read_err);
+        status.map(|status| std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
+    };
+
+    match tokio::time::timeout(timeout, run).await {
+        Ok(result) => {
+            guard.0 = None;
+            result.map_err(|error| error.to_string())
+        }
+        Err(_) => {
+            if let Some(pgid) = guard.0.take() {
+                kill_process_group(pgid);
+            }
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(timeout_msg.to_owned())
+        }
+    }
 }
 
 /// Runs a command of an integration's or a plugin's in its folder, with what its scripts
@@ -1130,6 +1279,146 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             "plugin/use/response",
             json!({"requestId":request["requestId"],"code":output.status.code().unwrap_or(1),
                 "output":String::from_utf8_lossy(&output.stdout),"errors":String::from_utf8_lossy(&output.stderr)}),
+        ));
+    }
+    // Live readiness/installation check or explicit install/remove action for a parameter.
+    if kind == "plugin/param-check" || kind == "plugin/param-action" {
+        let plugin = find(&home, id)
+            .filter(|plugin| plugin["error"].is_null())
+            .ok_or("Unknown plugin")?;
+        if plugin["enabled"] == false {
+            return Err(format!(
+                "{} is turned off",
+                plugin["name"].as_str().unwrap_or(id)
+            ));
+        }
+        let name = request["name"].as_str().unwrap_or_default();
+        let asked_of = match (request["trigger"].as_str(), request["automation"].as_str()) {
+            (Some(trigger), _) => {
+                among_named(&plugin["triggers"], trigger).map(|found| &found["params"])
+            }
+            (_, Some(automation)) => {
+                among_named(&plugin["automations"], automation).map(|found| &found["params"])
+            }
+            _ => Some(&plugin["params"]),
+        };
+        let param = asked_of
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|param| param["name"] == name)
+            .ok_or("Unknown parameter")?;
+        let (field, timeout, timeout_msg) = if kind == "plugin/param-check" {
+            ("check", Duration::from_secs(10), "Check took longer than 10s")
+        } else {
+            match request["action"].as_str() {
+                Some("install") => (
+                    "install",
+                    Duration::from_secs(180),
+                    "Install took longer than 180s",
+                ),
+                Some("remove") => (
+                    "remove",
+                    Duration::from_secs(120),
+                    "Remove took longer than 120s",
+                ),
+                _ => return Err("Unsupported parameter action".into()),
+            }
+        };
+        let command = param[field]
+            .as_str()
+            .ok_or_else(|| format!("Parameter has no {field} command"))?;
+        let output = run_in_group(
+            command,
+            plugin["dir"].as_str().unwrap_or_default(),
+            environment(&home, &plugin),
+            timeout,
+            timeout_msg,
+        )
+        .await?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let parsed = serde_json::from_str::<Value>(stdout.trim())
+            .ok()
+            .filter(Value::is_object)
+            .or_else(|| {
+                stdout
+                    .lines()
+                    .rev()
+                    .find(|line| !line.trim().is_empty())
+                    .and_then(|line| serde_json::from_str::<Value>(line.trim()).ok())
+                    .filter(Value::is_object)
+            });
+        if kind == "plugin/param-action" {
+            let (ok, message) = if let Some(obj) = parsed {
+                let ok = obj["ok"].as_bool().unwrap_or(output.status.success());
+                let message = text(&obj, "message")
+                    .or_else(|| text(&obj, "status"))
+                    .unwrap_or_default();
+                (ok, message)
+            } else {
+                let ok = output.status.success();
+                let fallback = if ok { stdout.as_ref() } else { stderr.as_ref() }
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .or_else(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
+                    .unwrap_or(if ok { "Done" } else { "Action failed" })
+                    .trim()
+                    .to_owned();
+                (ok, fallback)
+            };
+            return Ok(envelope(
+                "plugin/param-action/response",
+                json!({
+                    "requestId": request["requestId"],
+                    "pluginId": id,
+                    "name": name,
+                    "action": field,
+                    "ok": ok,
+                    "message": message,
+                }),
+            ));
+        }
+        let (ok, installed, tone, status, detail) = if let Some(obj) = parsed {
+            let ok = obj["ok"].as_bool().unwrap_or(output.status.success());
+            let installed = obj["installed"].as_bool().unwrap_or(ok);
+            let tone = match obj["tone"].as_str() {
+                Some(t @ ("ready" | "warning" | "muted")) => t.to_owned(),
+                _ => if ok { "ready" } else { "warning" }.to_owned(),
+            };
+            let status = text(&obj, "status").unwrap_or_default();
+            let detail = text(&obj, "detail").unwrap_or_default();
+            (ok, installed, tone, status, detail)
+        } else {
+            let ok = output.status.success();
+            let line = if ok { stdout.as_ref() } else { stderr.as_ref() }
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or(if ok { "Ready" } else { "Check failed" })
+                .trim()
+                .to_owned();
+            (
+                ok,
+                ok,
+                if ok { "ready" } else { "warning" }.to_owned(),
+                line,
+                String::new(),
+            )
+        };
+        return Ok(envelope(
+            "plugin/param-check/response",
+            json!({
+                "requestId": request["requestId"],
+                "pluginId": id,
+                "name": name,
+                "ok": ok,
+                "installed": installed,
+                "tone": tone,
+                "status": status,
+                "detail": detail,
+            }),
         ));
     }
     // The choices of a parameter, as its plugin says them now.
@@ -1834,6 +2123,222 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn param_guide_and_check_command_are_sanitized_for_clients() {
+        let parsed = super::params(
+            &json!([
+                {
+                    "name": "ocr",
+                    "type": "switch",
+                    "label": "Enable OCR",
+                    "value": false,
+                    "check": "echo ok",
+                    "install": "npm i -g @alibaba-group/open-code-review",
+                    "remove": "npm uninstall -g @alibaba-group/open-code-review",
+                    "guide": {
+                        "installLabel": "Install ocr",
+                        "removeLabel": "Remove ocr",
+                        "commands": [
+                            {"label": "Install", "command": "npm i -g @alibaba-group/open-code-review", "when": "missing"},
+                            {"label": "Empty", "command": "   "}
+                        ],
+                        "docsUrl": "https://github.com/alibaba/open-code-review",
+                        "docsLabel": "Docs"
+                    }
+                },
+                {
+                    "name": "bad_url",
+                    "type": "switch",
+                    "guide": {
+                        "docsUrl": "javascript:alert(1)"
+                    }
+                }
+            ]),
+            "test.json",
+        )
+        .unwrap();
+        assert_eq!(parsed[0]["check"], "echo ok");
+        assert_eq!(
+            parsed[0]["install"],
+            "npm i -g @alibaba-group/open-code-review"
+        );
+        assert_eq!(
+            parsed[0]["remove"],
+            "npm uninstall -g @alibaba-group/open-code-review"
+        );
+        assert_eq!(parsed[0]["guide"]["commands"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed[0]["guide"]["commands"][0]["when"], "missing");
+        assert_eq!(parsed[0]["guide"]["installLabel"], "Install ocr");
+        assert_eq!(parsed[0]["guide"]["removeLabel"], "Remove ocr");
+        assert_eq!(
+            parsed[0]["guide"]["docsUrl"],
+            "https://github.com/alibaba/open-code-review"
+        );
+        assert!(parsed[1]["guide"].is_null());
+
+        let mut for_client = parsed[0].clone();
+        super::asked(&mut for_client);
+        assert_eq!(for_client["checkable"], true);
+        assert_eq!(for_client["installable"], true);
+        assert_eq!(for_client["removable"], true);
+        assert!(for_client.get("check").is_none());
+        assert!(for_client.get("install").is_none());
+        assert!(for_client.get("remove").is_none());
+
+        // Plain params without check/install/remove/guide keep the compact wire shape.
+        let mut plain = parsed[1].clone();
+        super::asked(&mut plain);
+        assert!(plain.get("checkable").is_none());
+        assert!(plain.get("installable").is_none());
+        assert!(plain.get("removable").is_none());
+        assert!(plain.get("guide").is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn param_command_timeout_kills_descendant_process_group() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("child.pid");
+        let cmd = format!(
+            "sleep 30 >/dev/null 2>&1 & echo $! > {}; wait",
+            pid_file.display()
+        );
+        let err = super::run_in_group(
+            &cmd,
+            &dir.path().display().to_string(),
+            Vec::new(),
+            std::time::Duration::from_millis(400),
+            "Timed out",
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "Timed out");
+        let child_pid = fs::read_to_string(&pid_file)
+            .expect("child pid recorded before timeout")
+            .trim()
+            .to_owned();
+        assert!(!child_pid.is_empty());
+        async fn assert_dead(pid: &str, label: &str) {
+            let mut alive = true;
+            for _ in 0..40 {
+                let status = std::process::Command::new("kill")
+                    .args(["-0", pid])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .unwrap();
+                if !status.success() {
+                    alive = false;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            assert!(!alive, "{label} pid {pid} survived process-group cleanup");
+        }
+        assert_dead(&child_pid, "shell descendant").await;
+
+        // Exercise the real ocr_pr.py --install wrapper with a fake long-running npm
+        // and verify cancellation kills both npm and its grandchild in the same group.
+        let plugin_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/github-pr-watch");
+        let fake_bin = dir.path().join("bin");
+        fs::create_dir_all(&fake_bin).unwrap();
+        let npm_pid_file = dir.path().join("npm.pid");
+        let grand_pid_file = dir.path().join("grand.pid");
+        let fake_npm = fake_bin.join("npm");
+        fs::write(
+            &fake_npm,
+            format!(
+                "#!/bin/sh\nsleep 30 >/dev/null 2>&1 &\ngrand=$!\necho \"$grand\" > {}.tmp && mv {}.tmp {}\necho \"$$\" > {}.tmp && mv {}.tmp {}\nwait\n",
+                grand_pid_file.display(),
+                grand_pid_file.display(),
+                grand_pid_file.display(),
+                npm_pid_file.display(),
+                npm_pid_file.display(),
+                npm_pid_file.display(),
+            ),
+        )
+        .unwrap();
+        let mut perms = fs::metadata(&fake_npm).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_npm, perms).unwrap();
+
+        let envs = vec![
+            (
+                "PATH".to_owned(),
+                format!(
+                    "{}:{}",
+                    fake_bin.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            ),
+            ("OCR_PR_PATH_ONLY".to_owned(), "1".to_owned()),
+            (
+                "ARIES_PLUGIN_DATA".to_owned(),
+                dir.path().display().to_string(),
+            ),
+        ];
+        let plugin_dir_str = plugin_dir.display().to_string();
+
+        // 1) Cancellation path: drop the in-flight future once fake npm + grandchild are live.
+        let mut task = Box::pin(super::run_in_group(
+            "python3 skills/pr-review-guide/scripts/ocr_pr.py --install",
+            &plugin_dir_str,
+            envs.clone(),
+            std::time::Duration::from_secs(30),
+            "Timed out",
+        ));
+        let ready = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                tokio::select! {
+                    biased;
+                    res = &mut task => panic!("ocr_pr.py --install exited early: {res:?}"),
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {
+                        if npm_pid_file.is_file() && grand_pid_file.is_file() {
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+        .await;
+        assert!(ready.is_ok(), "fake npm did not start within 10s");
+        let npm_pid = fs::read_to_string(&npm_pid_file).unwrap().trim().to_owned();
+        let grand_pid = fs::read_to_string(&grand_pid_file).unwrap().trim().to_owned();
+        assert!(!npm_pid.is_empty() && !grand_pid.is_empty());
+
+        drop(task);
+        assert_dead(&npm_pid, "cancelled fake npm").await;
+        assert_dead(&grand_pid, "cancelled fake npm grandchild").await;
+
+        // 2) Deadline path: let run_in_group hit its timeout while fake npm + grandchild are live.
+        fs::remove_file(&npm_pid_file).unwrap();
+        fs::remove_file(&grand_pid_file).unwrap();
+        let err = super::run_in_group(
+            "python3 skills/pr-review-guide/scripts/ocr_pr.py --install",
+            &plugin_dir_str,
+            envs,
+            std::time::Duration::from_millis(800),
+            "Install timed out",
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "Install timed out");
+        let npm_pid2 = fs::read_to_string(&npm_pid_file)
+            .expect("fake npm wrote pid before deadline")
+            .trim()
+            .to_owned();
+        let grand_pid2 = fs::read_to_string(&grand_pid_file)
+            .expect("fake npm grandchild wrote pid before deadline")
+            .trim()
+            .to_owned();
+        assert!(!npm_pid2.is_empty() && !grand_pid2.is_empty());
+        assert_dead(&npm_pid2, "timed-out fake npm").await;
+        assert_dead(&grand_pid2, "timed-out fake npm grandchild").await;
     }
 
     #[test]

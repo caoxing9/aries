@@ -219,6 +219,14 @@ export interface PluginChoice {
   hint: string
 }
 
+export interface PluginParamGuide {
+  commands: { label: string; command: string; when?: 'missing' | 'installed' | 'always' }[]
+  docsUrl: string
+  docsLabel: string
+  installLabel: string
+  removeLabel: string
+}
+
 export interface PluginParam {
   name: string
   label: string
@@ -235,6 +243,14 @@ export interface PluginParam {
   changed: boolean
   /** More choices come from the host when asked (`plugin/options`). */
   dynamic: boolean
+  /** Readiness/install state can be checked on the host (`plugin/param-check`). */
+  checkable: boolean
+  /** Dependency can be installed explicitly on the host (`plugin/param-action`). */
+  installable: boolean
+  /** Dependency can be removed explicitly on the host (`plugin/param-action`). */
+  removable: boolean
+  /** Optional copyable install/setup commands and documentation link. */
+  guide?: PluginParamGuide
   /** Whose it is to say: the plugin's own, or each automation's, for a trigger or a plugin's automation (by its id). */
   of: { kind: 'own' } | { kind: 'trigger' | 'automation'; id: string }
 }
@@ -302,6 +318,29 @@ export interface PluginAutomation {
   orchestration?: ScheduleOrchestrationPolicy
 }
 
+function guideOf(v: unknown): PluginParamGuide | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const commands = list(v, 'commands')
+    .map((c) => {
+      const rawWhen = s(c, 'when')
+      const when: 'missing' | 'installed' | 'always' | undefined =
+        rawWhen === 'missing' || rawWhen === 'installed' || rawWhen === 'always' ? rawWhen : undefined
+      return {
+        label: s(c, 'label') ?? '',
+        command: s(c, 'command') ?? '',
+        ...(when ? { when } : {}),
+      }
+    })
+    .filter((c) => c.command)
+  const rawUrl = s(v, 'docsUrl') ?? ''
+  const docsUrl = rawUrl.startsWith('https://') ? rawUrl : ''
+  const docsLabel = s(v, 'docsLabel') ?? ''
+  const installLabel = s(v, 'installLabel') ?? ''
+  const removeLabel = s(v, 'removeLabel') ?? ''
+  if (!commands.length && !docsUrl && !installLabel && !removeLabel) return undefined
+  return { commands, docsUrl, docsLabel, installLabel, removeLabel }
+}
+
 function paramOf(v: unknown, of: PluginParam['of'] = { kind: 'own' }): PluginParam {
   return {
     name: s(v, 'name') ?? '',
@@ -321,6 +360,10 @@ function paramOf(v: unknown, of: PluginParam['of'] = { kind: 'own' }): PluginPar
       .filter((c) => c.value),
     changed: o(v).changed === true,
     dynamic: o(v).dynamic === true,
+    checkable: o(v).checkable === true,
+    installable: o(v).installable === true,
+    removable: o(v).removable === true,
+    guide: guideOf(o(v).guide),
     of,
   }
 }
