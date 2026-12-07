@@ -11,6 +11,7 @@ import { closeExplorerTab, EXPLORER_FITS, openPanel, useLayout } from '@/store/l
 import { updateSettings, useSettings } from '@/store/settings'
 import { isMainWindow } from '@/lib/window'
 import { share } from '@/store/share'
+import { shownHere } from './shown'
 import { messagePictures } from '@aries/core/conversation'
 import { extOf, fileOf, isPicture, nameOf, type Note, type QuotedContext } from '@aries/core/text'
 
@@ -285,16 +286,17 @@ const isFolder = (path: string): boolean => !!get().stats[fileOf(path)]?.dir || 
 
 /**
  * Shows `path` (a file a reply names) here, large, over the window (as the
- * artifacts are): a picture, a page, a PDF, a video, Markdown and text;
- * what it cannot show, it offers to open in its app. A folder opens in the
- * Finder. Nothing to go out of Aries for.
+ * artifacts are): a picture, a page, a PDF, a video, Markdown and text.
+ * What it cannot show opens in its app straight away, as a folder opens in
+ * the Finder.
  */
 export function previewPath(path: string): void {
-  if (isFolder(path)) {
+  const artifact = artifactOfPath(path)
+  if (isFolder(path) || !shownHere(artifact)) {
     openPath(path)
     return
   }
-  set({ viewing: { list: [artifactOfPath(path)], at: 0 } })
+  set({ viewing: { list: [artifact], at: 0 } })
 }
 
 /**
@@ -303,7 +305,7 @@ export function previewPath(path: string): void {
  * no room for the right panel, the file shows large over the window.
  */
 export function showPathBeside(path: string): void {
-  if (isFolder(path)) {
+  if (isFolder(path) || !shownHere(artifactOfPath(path))) {
     openPath(path)
     return
   }
@@ -462,6 +464,11 @@ export function pickArtifact(path: string | null): void {
 }
 
 export function viewArtifacts(list: Artifact[], path: string): void {
+  const pressed = list.find((a) => a.path === path)
+  if (pressed && !shownHere(pressed)) {
+    openPath(path)
+    return
+  }
   const at = Math.max(
     0,
     list.findIndex((a) => a.path === path),
