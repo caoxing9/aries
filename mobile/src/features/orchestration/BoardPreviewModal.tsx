@@ -6,7 +6,7 @@
 
 import * as Clipboard from 'expo-clipboard'
 import { useEffect, useState } from 'react'
-import { Alert, Modal, Pressable, ScrollView, Text, View } from 'react-native'
+import { Alert, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type BoardItem, providerFamily } from '@aries/core/model'
 import { Icon } from '@/components/Icon'
@@ -225,10 +225,15 @@ export function BoardNoteReader({
 
 export function BoardPreviewModal() {
   const preview = useMobileOrch((s) => s.boardPreview)
+  const insets = useSafeAreaInsets()
   if (!preview) return null
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={closeBoardPreview}>
-      <BoardNoteReader boardId={preview.boardId} item={preview.item} onClose={closeBoardPreview} />
+      {/* iOS shows it as a page sheet, below the status bar; an Android modal is edge to edge, so its header
+          steps down from under the status bar's icons. */}
+      <View className="flex-1 bg-background" style={{ paddingTop: Platform.OS === 'android' ? insets.top : 0 }}>
+        <BoardNoteReader boardId={preview.boardId} item={preview.item} onClose={closeBoardPreview} />
+      </View>
     </Modal>
   )
 }

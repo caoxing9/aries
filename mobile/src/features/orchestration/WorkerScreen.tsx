@@ -10,6 +10,7 @@ import { router, Stack, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { KeyboardStickyView } from 'react-native-keyboard-controller'
+import { MenuView } from '@react-native-menu/menu'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { foldAs, rowKey } from '@aries/core/fold'
 import { formatModelDisplay } from '@aries/core/mentions'
@@ -22,7 +23,7 @@ import { WorkingMark } from '@/components/WorkingMark'
 import { badgeOf } from '@/features/changes/diff'
 import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { PermissionCard } from '@/features/chat/Permission'
-import { choose, RowView } from '@/features/chat/Rows'
+import { RowView } from '@/features/chat/Rows'
 import { useToolDisplay } from '@/features/settings/store'
 import { session, useActive, useApp } from '@/lib/app'
 import { t, tf, useZh } from '@/lib/i18n'
@@ -227,15 +228,21 @@ export function WorkerScreen({ parentId, workerId }: { parentId?: string; worker
           headerRight:
             Platform.OS === 'ios' || menuActions.length === 0
               ? undefined
-              : () => (
-                  <Pressable
-                    hitSlop={6}
-                    onPress={() => choose(worker.lineage?.label || worker.title, menuActions)}
-                    accessibilityLabel={t('More')}
-                    className="size-9 items-center justify-center"
+              : // Android's own popup menu, anchored at the button: an alert holds three buttons at most, and
+                // with Cancel these actions can be five.
+                () => (
+                  <MenuView
+                    actions={menuActions.map((a, i) => ({
+                      id: String(i),
+                      title: a.label,
+                      attributes: a.destructive ? { destructive: true } : undefined,
+                    }))}
+                    onPressAction={({ nativeEvent }) => menuActions[Number(nativeEvent.event)]?.run()}
                   >
-                    <Icon sf="ellipsis" md="more-horiz" size={18} />
-                  </Pressable>
+                    <View accessibilityLabel={t('More')} className="size-9 items-center justify-center">
+                      <Icon sf="ellipsis" md="more-vert" size={20} />
+                    </View>
+                  </MenuView>
                 ),
         }}
       />
@@ -436,6 +443,12 @@ function PrimaryActionButton({
   )
 }
 
+/**
+ * The room a modal's own header leaves above it. iOS shows these as page sheets, below the status bar; on
+ * Android a modal is edge to edge (React Native's always is now), its top under the status bar's icons.
+ */
+const modalTop = (top: number): number => (Platform.OS === 'android' ? top : 0)
+
 /** Git worktree visual diff modal reusing mobile's `DiffView` with per-file selection & selective Apply. */
 function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => void }) {
   useZh()
@@ -503,7 +516,10 @@ function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => vo
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View className="flex-1 bg-background" style={{ paddingBottom: Math.max(insets.bottom, 12) }}>
+      <View
+        className="flex-1 bg-background"
+        style={{ paddingTop: modalTop(insets.top), paddingBottom: Math.max(insets.bottom, 12) }}
+      >
         <View className="flex-row items-center gap-2 border-b border-border px-4 py-3">
           <View className="min-w-0 flex-1">
             <Text className="text-base font-semibold text-foreground" numberOfLines={1}>
@@ -694,7 +710,10 @@ function WorkerArtifactsModal({ worker, onClose }: { worker: Agent; onClose: () 
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View className="flex-1 bg-background" style={{ paddingBottom: Math.max(insets.bottom, 12) }}>
+      <View
+        className="flex-1 bg-background"
+        style={{ paddingTop: modalTop(insets.top), paddingBottom: Math.max(insets.bottom, 12) }}
+      >
         <View className="flex-row items-center gap-2 border-b border-border px-4 py-3">
           {previewPath && (
             <Pressable
