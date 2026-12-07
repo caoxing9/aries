@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aries · Command your AI agents from every device</title>
+<meta name="description" content="One brain, every device: command your AI agents (Claude Code, Codex, Grok) from your Mac, iPhone and Android.">
+<meta property="og:title" content="Aries">
+<meta property="og:description" content="One brain, every device: command your AI agents from your Mac, iPhone and Android.">
+<meta property="og:image" content="https://caoxing9.github.io/aries/screenshots/conversation-dark.webp">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    --bg: #0b0820;
+    --ink: #f4f1ff;
+    --dim: #a9a3c7;
+    --line: rgba(255, 255, 255, 0.09);
+    --card: rgba(255, 255, 255, 0.045);
+    --accent: #ff5fa8;
+    --accent2: #7c6cff;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 700px at 10% -10%, #6a5cff33, transparent 60%),
+      radial-gradient(1000px 600px at 100% 20%, #ff2d9522, transparent 60%),
+      linear-gradient(180deg, #0b0820 0%, #120b2a 50%, #0b0820 100%);
+    color: var(--ink);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
+  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; text-decoration: none; }
+  nav .brand img { width: 28px; height: 28px; }
+  nav .links { display: flex; gap: 6px; align-items: center; }
+  nav .links a, nav button {
+    color: var(--dim); text-decoration: none; font: inherit; font-size: 15px;
+    background: none; border: 0; padding: 6px 12px; border-radius: 8px; cursor: pointer;
+  }
+  nav .links a:hover, nav button:hover { color: var(--ink); background: var(--card); }
+
+  header.hero { text-align: center; padding: 64px 0 40px; }
+  .hero img.icon { width: 112px; height: 112px; filter: drop-shadow(0 18px 40px #7c6cff55); }
+  h1 { font-size: clamp(44px, 7vw, 76px); line-height: 1.05; letter-spacing: -0.03em; margin: 22px 0 14px; font-weight: 700; }
+  h1 .grad { background: linear-gradient(90deg, #fff 0%, #ffb3d6 45%, #b3a9ff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .tagline { font-size: clamp(19px, 2.4vw, 24px); color: var(--dim); max-width: 760px; margin: 0 auto; }
+  .agents { margin-top: 10px; color: var(--dim); font-size: 15px; }
+
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 34px 0 12px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px; padding: 13px 22px; border-radius: 12px;
+    font-weight: 600; text-decoration: none; font-size: 16px; border: 1px solid var(--line);
+    transition: transform .15s ease, background .15s ease;
+  }
+  .btn:hover { transform: translateY(-1px); }
+  .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); border-color: transparent; color: #fff; box-shadow: 0 10px 30px #ff5fa833; }
+  .btn.ghost { background: var(--card); }
+  .btn svg { width: 18px; height: 18px; }
+  .small { font-size: 14px; color: var(--dim); }
+  .small a { color: var(--ink); }
+
+  .shot { display: block; width: 100%; height: auto; border-radius: 18px; }
+  .hero-shot { margin: 48px auto 0; max-width: 1160px; }
+
+  section { padding: 96px 0 0; }
+  section h2 { font-size: clamp(30px, 4vw, 44px); letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 14px; }
+  section p.lead { color: var(--dim); font-size: 19px; max-width: 640px; margin: 0; }
+
+  .feature { display: grid; grid-template-columns: 1fr 1.7fr; gap: 48px; align-items: center; padding-top: 96px; }
+  .feature:nth-of-type(even) { grid-template-columns: 1.7fr 1fr; }
+  .feature:nth-of-type(even) .text { order: 2; }
+  .feature .kicker { color: var(--accent); font-weight: 600; font-size: 14px; letter-spacing: .06em; text-transform: uppercase; }
+  .feature h3 { font-size: clamp(26px, 3vw, 34px); line-height: 1.2; letter-spacing: -0.02em; margin: 8px 0 12px; }
+  .feature p { color: var(--dim); margin: 0; font-size: 18px; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 36px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; position: relative; }
+  .card b { display: block; margin-bottom: 6px; font-size: 17px; }
+  .card span { color: var(--dim); font-size: 15px; }
+
+  .install { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 36px; }
+  .install > * { min-width: 0; }
+  pre {
+    margin: 10px 0 0; padding: 16px 18px; border-radius: 12px; background: #00000055; border: 1px solid var(--line);
+    overflow-x: auto; font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace; color: #e9e4ff;
+  }
+  pre button {
+    position: absolute; top: 18px; right: 18px; font: 12px -apple-system, sans-serif; color: var(--dim);
+    background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer;
+  }
+  pre button:hover { color: var(--ink); }
+
+  footer { margin: 120px 0 0; padding: 32px 0 48px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+
+  [data-lang="zh"] .en, [data-lang="en"] .zh { display: none; }
+
+  @media (max-width: 860px) {
+    .feature, .feature:nth-of-type(even) { grid-template-columns: 1fr; gap: 24px; padding-top: 72px; }
+    .feature:nth-of-type(even) .text { order: 0; }
+    .grid { grid-template-columns: 1fr; }
+    .install { grid-template-columns: 1fr; }
+    nav .links a.hide-sm { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn { transition: none; } }
+</style>
+</head>
+<body data-lang="en">
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#"><img src="icon.png" alt="">Aries</a>
+    <div class="links">
+      <a class="hide-sm" href="#features"><span class="en">Features</span><span class="zh">功能</span></a>
+      <a class="hide-sm" href="#install"><span class="en">Install</span><span class="zh">安装</span></a>
+      <a href="https://github.com/caoxing9/aries">GitHub</a>
+      <button id="lang" type="button" aria-label="Switch language"><span class="en">中文</span><span class="zh">English</span></button>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <img class="icon" src="icon.png" alt="Aries icon">
+    <h1><span class="grad">Aries</span></h1>
+    <p class="tagline">
+      <span class="en">One brain, every device: command your AI agents from your Mac, iPhone and Android.</span>
+      <span class="zh">一个大脑，所有设备：在 Mac、iPhone 和 Android 上指挥你的 AI 智能体。</span>
+    </p>
+    <p class="agents">Claude Code · Codex · Grok Build</p>
+    <div class="cta">
+      <a class="btn primary" id="download" href="https://github.com/caoxing9/aries/releases/latest">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.02-1.5-2.62-1.7-3.19-1.72-1.36-.14-2.65.8-3.34.8-.69 0-1.75-.78-2.88-.76-1.48.02-2.85.86-3.61 2.19-1.54 2.67-.39 6.62 1.1 8.79.73 1.06 1.6 2.25 2.74 2.2 1.1-.04 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.08 2.65-2.14.84-1.23 1.18-2.42 1.2-2.48-.03-.01-2.3-.88-2.32-3.5zM14.18 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.65-1.05 1.68-.92 2.68.97.07 1.96-.5 2.56-1.23z"/></svg>
+        <span class="en">Download for Mac</span><span class="zh">下载 Mac 版</span>
+      </a>
+      <a class="btn ghost" href="#install">
+        <span class="en">Install with Homebrew</span><span class="zh">用 Homebrew 安装</span>
+      </a>
+    </div>
+    <p class="small">
+      <span class="en">macOS 14 or later · Apple silicon · <a id="intel" href="https://github.com/caoxing9/aries/releases/latest">Intel version</a> · <span id="ver">free and open source</span></span>
+      <span class="zh">macOS 14 及以上 · Apple 芯片 · <a id="intel-zh" href="https://github.com/caoxing9/aries/releases/latest">Intel 版</a> · <span id="ver-zh">免费开源</span></span>
+    </p>
+    <img class="shot hero-shot" src="screenshots/conversation-dark.webp" width="3264" height="2084"
+      alt="An agent's finished turn in Aries: its plan, changes and test results beside the reply, and the diff it left in the Changes panel">
+  </header>
+
+  <section id="features">
+    <h2><span class="en">Every agent, one place.</span><span class="zh">所有智能体，一个地方。</span></h2>
+    <p class="lead">
+      <span class="en">Aries runs Claude Code, Codex and Grok Build through a service on your Mac. Start them, follow them, review what they change and answer their questions, from the Mac or from your phone.</span>
+      <span class="zh">Aries 通过 Mac 上的服务运行 Claude Code、Codex 和 Grok Build。在 Mac 或手机上启动它们、跟进进度、审查改动、回答它们的提问。</span>
+    </p>
+
+    <div class="feature">
+      <div class="text">
+        <div class="kicker"><span class="en">Several agents, one task</span><span class="zh">多个智能体协作</span></div>
+        <h3><span class="en">Split the work across models.</span><span class="zh">把活分给不同的模型。</span></h3>
+        <p><span class="en">One conversation hands parts of its work to Codex, Grok and Claude, each on a worktree of its own, then has another model review it. The whole run folds into a line you can open.</span><span class="zh">一个对话把工作分给 Codex、Grok 和 Claude，各自在独立的 worktree 上完成，再交给别的模型审查。整个过程折叠成一行，点开即可查看。</span></p>
+      </div>
+      <img class="shot" src="screenshots/orchestration-dark.webp" width="3264" height="2084" loading="lazy"
+        alt="A conversation splitting its work between Codex and Grok, then asking Codex and Claude to review">
+    </div>
+
+    <div class="feature">
+      <div class="text">
+        <div class="kicker"><span class="en">Review</span><span class="zh">代码审查</span></div>
+        <h3><span class="en">Read every change before it lands.</span><span class="zh">每个改动，合并前都看一遍。</span></h3>
+        <p><span class="en">Split or unified diffs, comments on a line that go back to the agent, then commit, push and open the pull request without leaving the app.</span><span class="zh">并排或单栏 diff，在某一行评论会发回给智能体；提交、推送、开 PR，都不用离开 App。</span></p>
+      </div>
+      <img class="shot" src="screenshots/review-dark.webp" width="3264" height="2084" loading="lazy"
+        alt="A workspace's changes side by side, with a box to ask the agent about them">
+    </div>
+
+    <div class="feature">
+      <div class="text">
+        <div class="kicker"><span class="en">The notch</span><span class="zh">刘海灵动岛</span></div>
+        <h3><span class="en">Know when an agent needs you.</span><span class="zh">智能体需要你时，一眼就知道。</span></h3>
+        <p><span class="en">Agents report in the Mac's notch, the iPhone's Dynamic Island and the Lock Screen. Approve right there, or jump into the conversation.</span><span class="zh">智能体的进展显示在 Mac 刘海、iPhone 灵动岛和锁屏上。直接在那里批准，或者点开对话。</span></p>
+      </div>
+      <img class="shot" src="screenshots/island-dark.webp" loading="lazy"
+        alt="The island open under the notch: a conversation waiting for approval, two running, one done, and each provider's usage left this week">
+    </div>
+
+    <div class="feature">
+      <div class="text">
+        <div class="kicker"><span class="en">Keyboard first</span><span class="zh">键盘优先</span></div>
+        <h3><span class="en">⌘K to anything.</span><span class="zh">⌘K，直达一切。</span></h3>
+        <p><span class="en">Any conversation, project, automation or action, a few keys away, even while you type to an agent.</span><span class="zh">任意对话、项目、自动化或操作，敲几个键就到，给智能体打字时也能用。</span></p>
+      </div>
+      <img class="shot" src="screenshots/palette-dark.webp" width="3264" height="2084" loading="lazy"
+        alt="The command palette over a conversation">
+    </div>
+
+    <div class="grid">
+      <div class="card"><b><span class="en">On your phone</span><span class="zh">手机上也能用</span></b><span><span class="en">Pair an iPhone or Android by QR code. On the LAN directly, anywhere else peer to peer or through a relay, end-to-end encrypted.</span><span class="zh">扫码配对 iPhone 或 Android。局域网直连，在外点对点或通过中继，端到端加密。</span></span></div>
+      <div class="card"><b><span class="en">Workspaces</span><span class="zh">项目与工作区</span></b><span><span class="en">Local folders or git worktrees, several agents per workspace as tabs, with their models, modes and thinking.</span><span class="zh">本地文件夹或 git worktree，一个工作区多个智能体标签页，各选模型、模式和思考深度。</span></span></div>
+      <div class="card"><b><span class="en">Live timeline</span><span class="zh">实时时间线</span></b><span><span class="en">Streaming output, tool calls, plans, permission cards, sub-agents and background work, with rewind and fork.</span><span class="zh">流式输出、工具调用、计划、权限卡片、子智能体和后台任务，支持回退和分叉。</span></span></div>
+      <div class="card"><b><span class="en">Terminals and files</span><span class="zh">终端与文件</span></b><span><span class="en">A terminal panel under the workspace, a file tree and an editor; any file downloads to the device you are on.</span><span class="zh">工作区下方的终端面板、文件树和编辑器；任何文件都能下载到当前设备。</span></span></div>
+      <div class="card"><b><span class="en">Automations</span><span class="zh">自动化</span></b><span><span class="en">Start a conversation or a command on a schedule or when something happens, and install plugins others share.</span><span class="zh">到点或有事发生时开对话或运行命令，还能安装别人分享的插件。</span></span></div>
+      <div class="card"><b><span class="en">Dictation</span><span class="zh">语音输入</span></b><span><span class="en">Speak to an agent through macOS dictation, a speech model on your Mac, or a cloud service of your own.</span><span class="zh">对智能体说话：macOS 自带听写、Mac 上运行的语音模型，或你自己的云端服务。</span></span></div>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2><span class="en">Install</span><span class="zh">安装</span></h2>
+    <p class="lead"><span class="en">The Mac app carries its service and updates itself. Sign in to the agent CLIs you use (claude, codex, grok) on that Mac.</span><span class="zh">Mac 应用自带服务，并会自动更新。在这台 Mac 上安装并登录你要用的智能体 CLI（claude、codex、grok）。</span></p>
+    <div class="install">
+      <div class="card">
+        <b>Homebrew</b>
+        <pre><code>brew tap caoxing9/aries https://github.com/caoxing9/aries
+brew trust --cask caoxing9/aries/aries
+brew install --cask aries</code><button type="button" class="copy">Copy</button></pre>
+      </div>
+      <div class="card">
+        <b><span class="en">One line</span><span class="zh">一行命令</span></b>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh</code><button type="button" class="copy">Copy</button></pre>
+        <p class="small" style="margin:14px 0 0"><span class="en">Or download the disk image from <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a>. The iPhone and Android apps are in testing.</span><span class="zh">也可以在 <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a> 下载安装镜像。iPhone 和 Android 版正在内测。</span></p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Aries · 白羊</span>
+    <span><a href="https://github.com/caoxing9/aries">GitHub</a> · <a href="https://github.com/caoxing9/aries/releases">Releases</a> · <a href="https://github.com/caoxing9/aries/issues">Issues</a></span>
+  </footer>
+</div>
+
+<script>
+  // Language: Chinese for a Chinese browser, else English; the button switches and remembers.
+  const body = document.body
+  const saved = localStorage.getItem('aries.site.lang')
+  const lang = saved || (navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en')
+  const setLang = (l) => {
+    body.dataset.lang = l
+    document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en'
+  }
+  setLang(lang)
+  document.getElementById('lang').addEventListener('click', () => {
+    const next = body.dataset.lang === 'zh' ? 'en' : 'zh'
+    localStorage.setItem('aries.site.lang', next)
+    setLang(next)
+  })
+
+  // Copy buttons.
+  for (const button of document.querySelectorAll('pre .copy')) {
+    button.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(button.parentElement.querySelector('code').textContent)
+      button.textContent = '✓'
+      setTimeout(() => (button.textContent = 'Copy'), 1200)
+    })
+  }
+
+  // The download buttons: the newest release's disk images (a browser on a Mac does not say which chip it has,
+  // so Apple silicon's is the big button and Intel's the link). Without GitHub's API, the release page.
+  fetch('https://api.github.com/repos/caoxing9/aries/releases/latest')
+    .then((r) => (r.ok ? r.json() : Promise.reject()))
+    .then((release) => {
+      const dmg = (suffix) => release.assets.find((a) => a.name.endsWith(suffix))?.browser_download_url
+      const arm = dmg('-macos-aarch64.dmg')
+      const intel = dmg('-macos-x86_64.dmg')
+      if (arm) document.getElementById('download').href = arm
+      if (intel) for (const id of ['intel', 'intel-zh']) document.getElementById(id).href = intel
+      const v = release.tag_name.replace(/^v/, '')
+      document.getElementById('ver').textContent = `version ${v} · free and open source`
+      document.getElementById('ver-zh').textContent = `${v} 版 · 免费开源`
+    })
+    .catch(() => {})
+</script>
+</body>
+</html>
