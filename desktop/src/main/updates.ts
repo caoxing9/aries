@@ -6,7 +6,8 @@
 // An app with Sophon's old bundle id moves to the new one itself (newId.ts).
 
 import { execFile } from 'node:child_process'
-import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { app, dialog, ipcMain, net } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { ReleaseNotes, UpdateState } from '../shared/bridge'
@@ -74,6 +75,15 @@ function signedWithDeveloperId(): Promise<boolean> {
       resolve(!error && /Authority=Developer ID Application/.test(stderr) && !/Signature=adhoc/.test(stderr))
     })
   })
+}
+
+/** The channel the packaged app reads (`app-update.yml`): `aries` with the new id, else `latest`. */
+function packagedChannel(): string | undefined {
+  try {
+    return /^channel:\s*(\S+)/m.exec(readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8'))?.[1]
+  } catch {
+    return undefined
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -252,7 +262,7 @@ export function setUpUpdates(): void {
   // A feed of one's own, for trying an update locally (`npx http-server dist`).
   if (process.env.ARIES_UPDATE_URL) {
     autoUpdater.forceDevUpdateConfig = true
-    autoUpdater.setFeedURL({ provider: 'generic', url: process.env.ARIES_UPDATE_URL })
+    autoUpdater.setFeedURL({ provider: 'generic', url: process.env.ARIES_UPDATE_URL, channel: packagedChannel() })
   }
 
   autoUpdater.on('checking-for-update', () => setState({ status: 'checking' }))
