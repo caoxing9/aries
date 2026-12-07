@@ -5,20 +5,19 @@
 // the star cast in its one stroke, held, let go, again; for the slime icons
 // the circle as goo, wobbling, dripping; for Inky the pet, hopping; for the
 // lotus its rings of petals, growing from the heart out and drawn back in again; for the
-// suspenders whoever wears them, from behind, swaying. In the
+// suspenders whoever wears them, from behind, typed out in a console's characters, dancing. In the
 // icon's colours: its neon's deeper stops on a light ground, its neon on a
 // dark one. Its lines thicker the smaller it is. Still when
 // the system asks for less motion. Paths and timings: @aries/core/mark.
 
-import { memo, useEffect, useId, useMemo } from 'react'
-import { Platform, View } from 'react-native'
+import { Fragment, memo, useEffect, useId, useSyncExternalStore } from 'react'
+import { Platform, Text, View } from 'react-native'
 import Animated, {
   cancelAnimation,
   Easing,
   type SharedValue,
   useAnimatedProps,
   useAnimatedStyle,
-  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withRepeat,
@@ -38,12 +37,12 @@ import Svg, {
 } from 'react-native-svg'
 import { useCSSVariable, useUniwind } from 'uniwind'
 import * as mark from '@aries/core/mark'
+import * as ascii from '@aries/core/markAscii'
 import { useAppActive } from '@/lib/app'
 import { useAppIcon } from '@/lib/appIcon'
 
 const AnimatedPath = Animated.createAnimatedComponent(Path)
 const AnimatedCircle = Animated.createAnimatedComponent(Circle)
-const AnimatedEllipse = Animated.createAnimatedComponent(Ellipse)
 const V = mark.MARK_VIEW
 const C = V / 2
 const L = mark.STAR_LENGTH
@@ -467,398 +466,83 @@ function JellyMark({ size, sparks: spark, still }: { size: number; sparks: strin
 }
 
 /**
- * The suspenders: whoever wears them, from behind (grey hair parted in the middle, the black top with the Y
- * across it, the arms hanging, wide grey trousers, a ball beside), swaying: a shoulder up each side as the
- * other drops, the hips the other way, a foot off the floor between the beats, the hair swinging a moment
- * behind, the ball landing on every beat, turning (swayPose). Still, upright, the ball on the floor. In its own colours: on a dark ground the top
- * light and the straps dark. From SWAY_FINE_FROM up with what is fine in it: the seams and folds, the
- * leather and the button, the strands of hair, the ball's lines.
+ * The typed dance's clock: one timer for all the marks, a step every frame of the GIF, so they dance
+ * together; running only while some mark is watching it.
  */
-function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
-  if (size <= 24) return <SwayMarkCompact size={size} still={still} dark={dark} />
-  return <SwayMarkFull size={size} still={still} dark={dark} />
-}
+const typing = (() => {
+  const listeners = new Set<() => void>()
+  let timer: ReturnType<typeof setInterval> | undefined
+  let tick = ascii.asciiTick(Date.now())
+  return {
+    subscribe(onChange: () => void) {
+      listeners.add(onChange)
+      timer ??= setInterval(() => {
+        tick = ascii.asciiTick(Date.now())
+        listeners.forEach((l) => l())
+      }, ascii.ASCII_FRAME)
+      return () => {
+        listeners.delete(onChange)
+        if (!listeners.size) {
+          clearInterval(timer)
+          timer = undefined
+        }
+      }
+    },
+    now: () => tick,
+  }
+})()
+const typingStill = () => () => {}
+const stillTick = () => -1
+/** How wide a monospace character is, of its size (Menlo's, and Android's monospace near enough). */
+const MONO_ADVANCE = 0.602
 
 /**
- * Compact suspenders mark (`size <= 24`): three static SVGs (body silhouette, hair, ball) driven solely by
- * GPU `useAnimatedStyle` transforms — zero `useAnimatedProps` and zero per-frame SVG path string rebuilds.
+ * The suspenders, typed out: whoever wears them in a console's characters, from behind (the hair '@',
+ * the top the code it runs, the Y of the straps in bold slashes, the legs' own slants, the shoes '=', a
+ * ball by them), dancing the trainee clip's green-screen loop a frame at a time, as the GIF does: on one
+ * leg; down wide, the hair whipped; the deep squat, the top thrown right and left, the right strap
+ * slipping off; up, the hair whipped again; down once more and a hop back onto one leg
+ * (@aries/core/markAscii, from mark's danceAt). Still, it stands, typed out. One text, a line a row of
+ * the grid, its size such that a row is as wide as the square.
  */
-function SwayMarkCompact({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
-  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const ink = mark.swayInk(dark)
-  const sway = useLoop(mark.SWAY_TIMING.sway, still)
-  const m = mark.weightAt(size)
-  const rest = useMemo(() => mark.swayRest(m, false), [m])
-  const unit = size / V
-  const B = mark.SWAY_BALL
-  const [crownX, crownY] = [(mark.SWAY_CROWN[0] - C) * unit, (mark.SWAY_CROWN[1] - C) * unit]
-  const [neckX, neckY] = [crownX, (mark.SWAY_CROWN[1] + 20 * mark.SWAY_UNIT - C) * unit]
-  const [ballX, ballBottomY] = [(B.cx - C) * unit, (B.floor - C) * unit]
-
-  const bodyStyle = useAnimatedStyle(() => {
-    const s = still ? 0 : mark.swayAt(sway.value)
-    return {
-      transform: [
-        { translateX: mark.SWAY.chest * s * mark.SWAY_UNIT * unit + neckX },
-        { translateY: mark.SWAY.dip * s * s * mark.SWAY_UNIT * unit + neckY },
-        { rotate: `${-6 * s}deg` },
-        { translateY: -neckY },
-        { translateX: -neckX },
-      ],
-    }
-  })
-  const hairStyle = useAnimatedStyle(() => {
-    const behind = still ? 0 : mark.swayAt((sway.value - mark.SWAY.lag + 1) % 1)
-    return {
-      transform: [
-        { translateX: mark.SWAY.chest * behind * mark.SWAY_UNIT * unit + crownX },
-        { translateY: mark.SWAY.dip * behind * behind * mark.SWAY_UNIT * unit + crownY },
-        { rotate: `${-mark.SWAY.hair * behind}deg` },
-        { translateY: -crownY },
-        { translateX: -crownX },
-      ],
-    }
-  })
-  const ballStyle = useAnimatedStyle(() => {
-    const up = still ? 0 : mark.bounceAt((2 * sway.value + 0.5) % 1)
-    const flat = still ? 0 : 1 - Math.min(1, up / 0.12)
-    return {
-      transform: [
-        { translateX: ballX },
-        { translateY: ballBottomY - B.rise * up * unit },
-        { scaleX: 1 + 0.06 * flat },
-        { scaleY: 1 - 0.08 * flat },
-        { translateY: -ballBottomY },
-        { translateX: -ballX },
-      ],
-    }
-  })
-
-  const layer = { position: 'absolute' as const, width: size, height: size }
-  const svg = { width: size, height: size, viewBox: `0 0 ${V} ${V}` }
-  const SW = mark.SWAY_WIDTHS
-  const paint = (part: string) => `url(#${id}-${part})`
+function SwayMark({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
+  const tick = useSyncExternalStore(still ? typingStill : typing.subscribe, still ? stillTick : typing.now)
+  const frame = tick < 0 ? ascii.asciiRest() : ascii.asciiDanceAt(tick)
+  const ink = ascii.ASCII_INK[dark ? 'dark' : 'light']
+  const { cols, rows } = ascii.ASCII_GRID
+  const type = {
+    fontFamily: MONO,
+    fontSize: size / cols / MONO_ADVANCE,
+    lineHeight: size / rows,
+    // Wider than the square, so no row wraps; the square cuts off nothing (each row is as wide as it).
+    width: size * 2,
+    includeFontPadding: false,
+  } as const
   return (
-    <>
-      <Animated.View style={[layer, bodyStyle]}>
-        <Svg {...svg}>
-          <Defs>
-            {(['top', 'pants'] as const).map((part) => (
-              <LinearGradient
-                key={part}
-                id={`${id}-${part}`}
-                gradientUnits="userSpaceOnUse"
-                x1={0}
-                y1={mark.SWAY_SHADES[part][0]}
-                x2={0}
-                y2={mark.SWAY_SHADES[part][1]}
-              >
-                <Stop offset="0" stopColor={ink[part][0]} />
-                <Stop offset="1" stopColor={ink[part][1]} />
-              </LinearGradient>
-            ))}
-          </Defs>
-          <Path d={rest.shoes} fill="none" stroke={ink.shoes} strokeWidth={SW.shoe} strokeLinecap="round" />
-          <Path d={rest.pants} fill={paint('pants')} />
-          <Circle cx={rest.handL.cx} cy={rest.handL.cy} r={SW.hand} fill={ink.skin} />
-          <Circle cx={rest.handR.cx} cy={rest.handR.cy} r={SW.hand} fill={ink.skin} />
-          <Path d={rest.armL} fill="none" stroke={paint('top')} strokeWidth={SW.arm} strokeLinecap="round" />
-          <Path d={rest.armR} fill="none" stroke={paint('top')} strokeWidth={SW.arm} strokeLinecap="round" />
-          <Path d={rest.neck} fill={ink.skin} />
-          <Path d={rest.torso} fill={paint('top')} stroke={paint('top')} strokeWidth={SW.edge} strokeLinejoin="round" />
-          <Path d={rest.strap} fill={ink.strap} />
-        </Svg>
-      </Animated.View>
-      <Animated.View style={[layer, hairStyle]}>
-        <Svg {...svg}>
-          <Defs>
-            <LinearGradient id={`${id}-hair`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={ink.hair[0]} />
-              <Stop offset="1" stopColor={ink.hair[1]} />
-            </LinearGradient>
-          </Defs>
-          <Path d={mark.SWAY_HAIR} fill={paint('hair')} />
-        </Svg>
-      </Animated.View>
-      <Animated.View style={[layer, ballStyle]}>
-        <Svg {...svg}>
-          <Defs>
-            <RadialGradient id={`${id}-ball`} cx="0.36" cy="0.3" r="0.8">
-              <Stop offset="0" stopColor={ink.ball[0]} />
-              <Stop offset="1" stopColor={ink.ball[1]} />
-            </RadialGradient>
-          </Defs>
-          <Circle cx={B.cx} cy={B.floor - B.r} r={B.r} fill={paint('ball')} />
-        </Svg>
-      </Animated.View>
-    </>
-  )
-}
-
-function SwayMarkFull({ size, still, dark }: { size: number; still: boolean; dark: boolean }) {
-  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const ink = mark.swayInk(dark)
-  const sway = useLoop(mark.SWAY_TIMING.sway, still)
-  const m = mark.weightAt(size)
-  const fine = size >= mark.SWAY_FINE_FROM
-  const unit = size / V
-  const B = mark.SWAY_BALL
-  const [crownX, crownY] = [(mark.SWAY_CROWN[0] - C) * unit, (mark.SWAY_CROWN[1] - C) * unit]
-  // The whole figure once a frame; each of its shapes takes its own from it.
-  const pose = useDerivedValue(() =>
-    still ? mark.swayFrame(0, 0, 0, m, 0, 0, fine) : mark.swayPose(sway.value, m, fine),
-  )
-
-  const neck = useAnimatedProps(() => ({ d: pose.value.neck }))
-  const torso = useAnimatedProps(() => ({ d: pose.value.torso }))
-  const strap = useAnimatedProps(() => ({ d: pose.value.strap }))
-  const armL = useAnimatedProps(() => ({ d: pose.value.armL }))
-  const armR = useAnimatedProps(() => ({ d: pose.value.armR }))
-  const handL = useAnimatedProps(() => pose.value.handL)
-  const handR = useAnimatedProps(() => pose.value.handR)
-  const pants = useAnimatedProps(() => ({ d: pose.value.pants }))
-  const shoes = useAnimatedProps(() => ({ d: pose.value.shoes }))
-  const ball = useAnimatedProps(() => {
-    const b = pose.value.ball
-    return { cy: b.cy, rx: b.rx, ry: b.ry }
-  })
-  const shadow = useAnimatedProps(() => {
-    const s = pose.value.shadow
-    return { rx: s.rx, fillOpacity: s.opacity }
-  })
-  // Swung from the crown, not the view's middle.
-  const hair = useAnimatedStyle(() => {
-    const h = pose.value.hair
-    return {
-      transform: [
-        { translateX: h.x * unit + crownX },
-        { translateY: h.y * unit + crownY },
-        { rotate: `${h.turn}deg` },
-        { translateY: -crownY },
-        { translateX: -crownX },
-      ],
-    }
-  })
-
-  const layer = { position: 'absolute' as const, width: size, height: size }
-  const svg = { width: size, height: size, viewBox: `0 0 ${V} ${V}` }
-  const SW = mark.SWAY_WIDTHS
-  const F = mark.SWAY_FLOOR
-  const paint = (part: string) => `url(#${id}-${part})`
-  return (
-    <>
-      <Svg {...svg} style={{ position: 'absolute' }}>
-        <Defs>
-          {(['top', 'pants'] as const).map((part) => (
-            <LinearGradient
-              key={part}
-              id={`${id}-${part}`}
-              gradientUnits="userSpaceOnUse"
-              x1={0}
-              y1={mark.SWAY_SHADES[part][0]}
-              x2={0}
-              y2={mark.SWAY_SHADES[part][1]}
-            >
-              <Stop offset="0" stopColor={ink[part][0]} />
-              <Stop offset="1" stopColor={ink[part][1]} />
-            </LinearGradient>
-          ))}
-          <RadialGradient id={`${id}-ball`} cx="0.36" cy="0.3" r="0.8">
-            <Stop offset="0" stopColor={ink.ball[0]} />
-            <Stop offset="1" stopColor={ink.ball[1]} />
-          </RadialGradient>
-        </Defs>
-        {fine && <Ellipse cx={F.cx} cy={F.cy} rx={F.rx} ry={F.ry} fill="#000" fillOpacity={F.opacity} />}
-        <AnimatedEllipse
-          cx={B.cx}
-          cy={mark.SWAY_SHADOW.cy}
-          ry={mark.SWAY_SHADOW.ry}
-          fill="#000"
-          animatedProps={shadow}
-        />
-        <AnimatedPath
-          fill="none"
-          stroke={ink.shoes}
-          strokeWidth={SW.shoe}
-          strokeLinecap="round"
-          animatedProps={shoes}
-        />
-        {fine && <SwayFineSoles pose={pose} ink={ink} />}
-        <AnimatedPath fill={paint('pants')} animatedProps={pants} />
-        {fine && <SwayFinePants pose={pose} ink={ink} />}
-        <AnimatedCircle r={SW.hand} fill={ink.skin} animatedProps={handL} />
-        <AnimatedCircle r={SW.hand} fill={ink.skin} animatedProps={handR} />
-        <AnimatedPath
-          fill="none"
-          stroke={paint('top')}
-          strokeWidth={SW.arm}
-          strokeLinecap="round"
-          animatedProps={armL}
-        />
-        <AnimatedPath
-          fill="none"
-          stroke={paint('top')}
-          strokeWidth={SW.arm}
-          strokeLinecap="round"
-          animatedProps={armR}
-        />
-        <AnimatedPath fill={ink.skin} animatedProps={neck} />
-        <AnimatedPath
-          fill={paint('top')}
-          stroke={paint('top')}
-          strokeWidth={SW.edge}
-          strokeLinejoin="round"
-          animatedProps={torso}
-        />
-        {fine && <SwayFineFolds pose={pose} ink={ink} />}
-        <AnimatedPath fill={ink.strap} animatedProps={strap} />
-        {fine && <SwayFineStrap pose={pose} ink={ink} />}
-        <AnimatedEllipse cx={B.cx} fill={paint('ball')} animatedProps={ball} />
-      </Svg>
-      <Animated.View style={[layer, hair]}>
-        <Svg {...svg}>
-          <Defs>
-            <LinearGradient id={`${id}-hair`} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={ink.hair[0]} />
-              <Stop offset="1" stopColor={ink.hair[1]} />
-            </LinearGradient>
-          </Defs>
-          <Path d={mark.SWAY_HAIR} fill={paint('hair')} />
-          {fine && (
-            <>
-              <Path
-                d={mark.SWAY_HAIR_STRANDS}
-                fill="none"
-                stroke={ink.hairShade}
-                strokeWidth={SW.line}
-                strokeLinecap="round"
-              />
-              <Path
-                d={mark.SWAY_HAIR_SHINE}
-                fill="none"
-                stroke={ink.hairShine}
-                strokeWidth={SW.shine}
-                strokeLinecap="round"
-              />
-            </>
-          )}
-        </Svg>
-      </Animated.View>
-      {fine && <SwayFineBallLines pose={pose} ink={ink} size={size} unit={unit} />}
-    </>
-  )
-}
-
-function SwayFineSoles({ pose, ink }: { pose: SharedValue<mark.SwayPose>; ink: mark.SwayInk }) {
-  const soles = useAnimatedProps(() => ({ d: pose.value.soles }))
-  return (
-    <AnimatedPath
-      fill="none"
-      stroke={ink.soles}
-      strokeWidth={mark.SWAY_WIDTHS.sole}
-      strokeLinecap="round"
-      animatedProps={soles}
-    />
-  )
-}
-
-function SwayFinePants({ pose, ink }: { pose: SharedValue<mark.SwayPose>; ink: mark.SwayInk }) {
-  const cuffs = useAnimatedProps(() => ({ d: pose.value.cuffs }))
-  const seams = useAnimatedProps(() => ({ d: pose.value.seams }))
-  const band = useAnimatedProps(() => ({ d: pose.value.band }))
-  const SW = mark.SWAY_WIDTHS
-  return (
-    <>
-      <AnimatedPath fill="none" stroke={ink.pantsShade} strokeWidth={SW.cuff} animatedProps={cuffs} />
-      <AnimatedPath
-        fill="none"
-        stroke={ink.pantsShade}
-        strokeWidth={SW.line}
-        strokeLinecap="round"
-        animatedProps={seams}
-      />
-      <AnimatedPath fill={ink.pantsShade} animatedProps={band} />
-    </>
-  )
-}
-
-function SwayFineFolds({ pose, ink }: { pose: SharedValue<mark.SwayPose>; ink: mark.SwayInk }) {
-  const folds = useAnimatedProps(() => ({ d: pose.value.folds }))
-  return (
-    <AnimatedPath
-      fill="none"
-      stroke={ink.topShade}
-      strokeWidth={mark.SWAY_WIDTHS.line}
-      strokeLinecap="round"
-      animatedProps={folds}
-    />
-  )
-}
-
-function SwayFineStrap({ pose, ink }: { pose: SharedValue<mark.SwayPose>; ink: mark.SwayInk }) {
-  const patch = useAnimatedProps(() => ({ d: pose.value.patch }))
-  const button = useAnimatedProps(() => pose.value.button)
-  const SW = mark.SWAY_WIDTHS
-  return (
-    <>
-      <AnimatedPath
-        fill={ink.patch}
-        stroke={ink.patch}
-        strokeWidth={SW.patch}
-        strokeLinejoin="round"
-        animatedProps={patch}
-      />
-      <AnimatedCircle
-        r={SW.button}
-        fill={ink.button}
-        stroke={ink.top[1]}
-        strokeWidth={SW.line * 0.8}
-        animatedProps={button}
-      />
-    </>
-  )
-}
-
-/** The ball's lines go with it and turn about its middle (mounted only when `fine`). */
-function SwayFineBallLines({
-  pose,
-  ink,
-  size,
-  unit,
-}: {
-  pose: SharedValue<mark.SwayPose>
-  ink: mark.SwayInk
-  size: number
-  unit: number
-}) {
-  const B = mark.SWAY_BALL
-  const [ballX, ballY] = [(B.cx - C) * unit, (B.floor - B.r - C) * unit]
-  const lines = useAnimatedStyle(() => {
-    const b = pose.value.ball
-    return {
-      transform: [
-        { translateX: ballX },
-        { translateY: ballY + (b.cy - (B.floor - B.r)) * unit },
-        { rotate: `${b.turn}deg` },
-        { translateY: -ballY },
-        { translateX: -ballX },
-      ],
-    }
-  })
-  return (
-    <Animated.View style={[{ position: 'absolute', width: size, height: size }, lines]}>
-      <Svg width={size} height={size} viewBox={`0 0 ${V} ${V}`}>
-        <G transform={`translate(${B.cx} ${B.floor - B.r})`}>
-          <Path
-            d={mark.SWAY_BALL_LINES}
-            fill="none"
-            stroke={ink.ballShade}
-            strokeWidth={mark.SWAY_WIDTHS.line}
-            strokeLinecap="round"
-          />
-        </G>
-      </Svg>
-    </Animated.View>
+    <View style={{ width: size, height: size, overflow: 'hidden' }}>
+      <Text allowFontScaling={false} style={type}>
+        {frame.runs.map((runs, r) => (
+          <Fragment key={r}>
+            {runs.map((run, k) =>
+              run.part === ' ' ? (
+                run.text
+              ) : (
+                <Text
+                  key={k}
+                  style={{
+                    color: ink[run.part],
+                    fontWeight: run.part === 'strap' || run.part === 'shoe' ? '700' : undefined,
+                  }}
+                >
+                  {run.text}
+                </Text>
+              ),
+            )}
+            {r < rows - 1 ? '\n' : null}
+          </Fragment>
+        ))}
+      </Text>
+    </View>
   )
 }
 
