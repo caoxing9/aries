@@ -79,22 +79,73 @@
   .feature h3 { font-size: clamp(26px, 3vw, 34px); line-height: 1.2; letter-spacing: -0.02em; margin: 8px 0 12px; }
   .feature p { color: var(--dim); margin: 0; font-size: 18px; }
 
+  /* Same Wi-Fi: a radar sweeping the room, the Macs nearby popping up on it. */
+  .feature.lan .kicker { color: #5fe0c1; }
+  .feature.lan .lan-shot { width: 100%; max-width: 520px; justify-self: center; box-shadow: 0 30px 80px #5fe0c11f, 0 10px 30px #0008; }
+  .radar {
+    position: relative; width: 100%; max-width: 340px; aspect-ratio: 1; margin: 30px 0 0;
+    border-radius: 50%; overflow: hidden;
+    background: radial-gradient(closest-side, #5fe0c114, transparent), repeating-radial-gradient(closest-side, transparent 0 calc(25% - 1px), #5fe0c126 calc(25% - 1px) 25%);
+  }
+  .radar .sweep {
+    position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(from 0deg, #5fe0c155, transparent 70deg, transparent);
+    animation: sweep 4s linear infinite;
+  }
+  .radar .ping {
+    position: absolute; left: 50%; top: 50%; width: 100%; aspect-ratio: 1; border-radius: 50%;
+    border: 1px solid #5fe0c180; transform: translate(-50%, -50%) scale(0); opacity: 0;
+    animation: ping 4s ease-out infinite;
+  }
+  .radar .ping:nth-of-type(3) { animation-delay: 2s; }
+  .radar .me {
+    position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; transform: translate(-50%, -50%);
+    filter: drop-shadow(0 6px 18px #7c6cff88);
+  }
+  .radar .peer {
+    position: absolute; display: flex; align-items: center; gap: 6px; white-space: nowrap;
+    padding: 4px 10px 4px 8px; border-radius: 999px; font-size: 12px; color: var(--ink);
+    background: #120b2acc; border: 1px solid #5fe0c155; backdrop-filter: blur(6px);
+    transform: translate(-50%, -50%) scale(.6); opacity: 0; animation: found 8s ease-out infinite;
+  }
+  .radar .peer::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #5fe0c1; box-shadow: 0 0 8px #5fe0c1; }
+  .radar .peer.paired::before { background: var(--accent2); box-shadow: 0 0 8px var(--accent2); }
+  .radar .p1 { left: 70%; top: 22%; animation-delay: .5s; }
+  .radar .p2 { left: 78%; top: 66%; animation-delay: 1.5s; }
+  .radar .p3 { left: 32%; top: 80%; animation-delay: 2.5s; }
+  .radar .p4 { left: 26%; top: 30%; animation-delay: 3.4s; }
+  @keyframes sweep { to { transform: rotate(360deg); } }
+  @keyframes ping { 0% { transform: translate(-50%, -50%) scale(.1); opacity: .9; } 100% { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
+  @keyframes found {
+    0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); }
+    6%, 80% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    92%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+  }
+
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 36px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; position: relative; }
   .card b { display: block; margin-bottom: 6px; font-size: 17px; }
   .card span { color: var(--dim); font-size: 15px; }
 
-  .install { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 36px; }
-  .install > * { min-width: 0; }
+  .install { margin-top: 36px; max-width: 760px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px 10px 16px; }
+  .install .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: #00000040; border: 1px solid var(--line); }
+  .tabs button {
+    font: inherit; font-size: 14px; font-weight: 500; color: var(--dim); background: none; border: 0;
+    padding: 6px 14px; border-radius: 7px; cursor: pointer; transition: color .15s ease, background .15s ease;
+  }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button[aria-selected="true"] { color: var(--ink); background: rgba(255, 255, 255, 0.1); }
+  .install .copy {
+    font: 13px -apple-system, sans-serif; color: var(--dim); background: none; border: 1px solid var(--line);
+    border-radius: 7px; padding: 5px 12px; cursor: pointer;
+  }
+  .install .copy:hover { color: var(--ink); background: var(--card); }
   pre {
-    margin: 10px 0 0; padding: 16px 18px; border-radius: 12px; background: #00000055; border: 1px solid var(--line);
-    overflow-x: auto; font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace; color: #e9e4ff;
+    margin: 12px 0 0; padding: 16px 18px; border-radius: 12px; background: #00000055; border: 1px solid var(--line);
+    white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.7 ui-monospace, "SF Mono", Menlo, monospace; color: #e9e4ff;
   }
-  pre button {
-    position: absolute; top: 18px; right: 18px; font: 12px -apple-system, sans-serif; color: var(--dim);
-    background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer;
-  }
-  pre button:hover { color: var(--ink); }
+  .install .small { margin: 14px 6px 0; }
 
   footer { margin: 120px 0 0; padding: 32px 0 48px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 
@@ -104,10 +155,14 @@
     .feature, .feature:nth-of-type(even) { grid-template-columns: 1fr; gap: 24px; padding-top: 72px; }
     .feature:nth-of-type(even) .text { order: 0; }
     .grid { grid-template-columns: 1fr; }
-    .install { grid-template-columns: 1fr; }
     nav .links a.hide-sm { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn { transition: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .btn, .tabs button { transition: none; }
+    .radar .sweep, .radar .ping { animation: none; }
+    .radar .peer { animation: none; opacity: 1; transform: translate(-50%, -50%); }
+  }
 </style>
 </head>
 <body data-lang="en">
@@ -153,6 +208,24 @@
       <span class="en">Aries runs Claude Code, Codex and Grok Build through a service on your Mac. Start them, follow them, review what they change and answer their questions, from the Mac or from your phone.</span>
       <span class="zh">Aries 通过 Mac 上的服务运行 Claude Code、Codex 和 Grok Build。在 Mac 或手机上启动它们、跟进进度、审查改动、回答它们的提问。</span>
     </p>
+
+    <div class="feature lan">
+      <div class="text">
+        <div class="kicker"><span class="en">Same Wi-Fi</span><span class="zh">同一个 Wi-Fi</span></div>
+        <h3><span class="en">Your teammate's Mac, one tap away.</span><span class="zh">同事的 Mac，一点就连上。</span></h3>
+        <p><span class="en">On the same network, Aries finds every computer around you that runs it, and your phone finds them too. Tap Pair, they check the same code on their screen and allow it, and you work with that Mac's agents from yours. Straight over the LAN, end-to-end encrypted.</span><span class="zh">连上同一个 Wi-Fi，Aries 会自动发现身边每台运行着它的电脑，手机也能扫到。点「配对」，对方在自己屏幕上核对同一串配对码并允许，你就能在自己这边用那台 Mac 上的智能体。局域网直连，端到端加密。</span></p>
+        <div class="radar" aria-hidden="true">
+          <span class="sweep"></span><span class="ping"></span><span class="ping"></span>
+          <img class="me" src="icon.png" alt="">
+          <span class="peer p1">Mia's MacBook Pro</span>
+          <span class="peer p2">Leo's Mac Studio</span>
+          <span class="peer p3 paired">Studio Mac</span>
+          <span class="peer p4">Sam's MacBook Air</span>
+        </div>
+      </div>
+      <img class="shot lan-shot" src="screenshots/nearby-dark.webp" width="1300" height="1500" loading="lazy"
+        alt="Add host: four Macs found on this network, one paired already and three to pair">
+    </div>
 
     <div class="feature">
       <div class="text">
@@ -208,22 +281,27 @@
     <h2><span class="en">Install</span><span class="zh">安装</span></h2>
     <p class="lead"><span class="en">The Mac app carries its service and updates itself. Sign in to the agent CLIs you use (claude, codex, grok) on that Mac.</span><span class="zh">Mac 应用自带服务，并会自动更新。在这台 Mac 上安装并登录你要用的智能体 CLI（claude、codex、grok）。</span></p>
     <div class="install">
-      <div class="card">
-        <b>Homebrew</b>
+      <div class="bar">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true" aria-controls="tab-brew">Homebrew</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="tab-curl"><span class="en">One line</span><span class="zh">一行命令</span></button>
+        </div>
+        <button type="button" class="copy">Copy</button>
+      </div>
+      <div role="tabpanel" id="tab-brew">
         <pre><code>brew tap caoxing9/aries https://github.com/caoxing9/aries
 brew trust --cask caoxing9/aries/aries
-brew install --cask aries</code><button type="button" class="copy">Copy</button></pre>
+brew install --cask aries</code></pre>
       </div>
-      <div class="card">
-        <b><span class="en">One line</span><span class="zh">一行命令</span></b>
-        <pre><code>curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh</code><button type="button" class="copy">Copy</button></pre>
-        <p class="small" style="margin:14px 0 0"><span class="en">Or download the disk image from <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a>. The iPhone and Android apps are in testing.</span><span class="zh">也可以在 <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a> 下载安装镜像。iPhone 和 Android 版正在内测。</span></p>
+      <div role="tabpanel" id="tab-curl" hidden>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/caoxing9/aries/main/install.sh | sh</code></pre>
       </div>
+      <p class="small"><span class="en">Or download the disk image from <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a>. The iPhone and Android apps are in testing.</span><span class="zh">也可以在 <a href="https://github.com/caoxing9/aries/releases/latest">Releases</a> 下载安装镜像。iPhone 和 Android 版正在内测。</span></p>
     </div>
   </section>
 
   <footer>
-    <span>Aries · 白羊</span>
+    <span>Aries</span>
     <span><a href="https://github.com/caoxing9/aries">GitHub</a> · <a href="https://github.com/caoxing9/aries/releases">Releases</a> · <a href="https://github.com/caoxing9/aries/issues">Issues</a></span>
   </footer>
 </div>
@@ -244,14 +322,23 @@ brew install --cask aries</code><button type="button" class="copy">Copy</button>
     setLang(next)
   })
 
-  // Copy buttons.
-  for (const button of document.querySelectorAll('pre .copy')) {
-    button.addEventListener('click', async () => {
-      await navigator.clipboard.writeText(button.parentElement.querySelector('code').textContent)
-      button.textContent = '✓'
-      setTimeout(() => (button.textContent = 'Copy'), 1200)
+  // Install tabs, and the copy button copies the shown one.
+  const tabs = [...document.querySelectorAll('.install [role="tab"]')]
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => {
+      for (const t of tabs) {
+        const on = t === tab
+        t.setAttribute('aria-selected', String(on))
+        document.getElementById(t.getAttribute('aria-controls')).hidden = !on
+      }
     })
   }
+  const copy = document.querySelector('.install .copy')
+  copy.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(document.querySelector('.install [role="tabpanel"]:not([hidden]) code').textContent)
+    copy.textContent = '✓'
+    setTimeout(() => (copy.textContent = 'Copy'), 1200)
+  })
 
   // The download buttons: the newest release's disk images (a browser on a Mac does not say which chip it has,
   // so Apple silicon's is the big button and Intel's the link). Without GitHub's API, the release page.
