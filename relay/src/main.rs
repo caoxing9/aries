@@ -22,7 +22,8 @@
 //! its own key in `$RELAY_STATE_DIR/push.key` (default
 //! `/var/lib/aries-relay`, made on the first start) and needs the app's APNs
 //! signing key: `APNS_KEY_FILE` (the `.p8`), `APNS_KEY_ID`, `APNS_TEAM_ID`,
-//! `APNS_TOPIC` (default `dev.sophon.app`). Without them the relay works as
+//! `APNS_TOPIC` (default `dev.sophon.app`) and `APNS_TOPICS`, the other
+//! bundle ids a push may name (default `dev.aries.app`). Without them the relay works as
 //! before and the gateway answers every push `NotConfigured`.
 //!
 //! `/feedback` (`feedback.rs`) files an issue reported from Aries by

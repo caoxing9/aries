@@ -106,6 +106,9 @@ pub struct Wants {
     pub token: String,
     /// `production` or `development`: which of Apple's servers knows it.
     pub env: String,
+    /// The app's bundle id (its APNs topic). Empty: an older app's, which is
+    /// the gateway's own topic.
+    pub app: String,
     /// The device's language (`zh`, `en`).
     pub lang: String,
     /// Its Home Screen icon (`@aries/core/appIcons`' id): its Live
@@ -156,6 +159,7 @@ impl Wants {
         Self {
             token: s("token"),
             env: s("env"),
+            app: s("app"),
             lang: s("lang"),
             icon: s("icon"),
             hide: d.get("hide").and_then(Value::as_bool).unwrap_or(false),
@@ -167,7 +171,7 @@ impl Wants {
     }
 
     fn to_json(&self) -> Value {
-        json!({ "token": self.token, "env": self.env, "lang": self.lang, "icon": self.icon, "hide": self.hide, "pairing": self.pairing, "space": self.space, "events": self.events.to_json(), "activity": self.activity.to_json() })
+        json!({ "token": self.token, "env": self.env, "app": self.app, "lang": self.lang, "icon": self.icon, "hide": self.hide, "pairing": self.pairing, "space": self.space, "events": self.events.to_json(), "activity": self.activity.to_json() })
     }
 }
 
@@ -541,7 +545,7 @@ pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
     if let Some(p) = &note.permission {
         data["permission"] = p.clone().into();
     }
-    json!({
+    to_app(json!({
         "token": wants.token,
         "env": wants.env,
         "title": title,
@@ -551,7 +555,7 @@ pub fn note_push(host: &str, note: &Note, wants: &Wants) -> Value {
         // A later word about the same agent takes the earlier one's place.
         "collapse": format!("agent-{}", clip(&note.agent, 48)),
         "data": data,
-    })
+    }), wants)
 }
 
 /// One push for several agents that finished (or failed) at once: "3
@@ -581,7 +585,7 @@ pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
                     .collect::<Vec<_>>()
                     .join("\n")
             };
-            Some(json!({
+            Some(to_app(json!({
                 "token": wants.token,
                 "env": wants.env,
                 "title": title,
@@ -590,7 +594,7 @@ pub fn notes_push(host: &str, notes: &[Note], wants: &Wants) -> Option<Value> {
                 "thread": "finished",
                 "collapse": "finished",
                 "data": { "host": host },
-            }))
+            }), wants))
         }
     }
 }
@@ -603,7 +607,7 @@ pub fn usage_push(host: &str, label: &str, percent: u32, ends: Option<&str>, wan
     if let Some(ends) = ends {
         body.push_str(&if zh { format!("，按当前速度约 {ends} 用完") } else { format!(": at this pace it runs out around {ends}") });
     }
-    json!({
+    to_app(json!({
         "token": wants.token,
         "env": wants.env,
         "title": if zh { "套餐额度" } else { "Plan limit" },
@@ -612,7 +616,7 @@ pub fn usage_push(host: &str, label: &str, percent: u32, ends: Option<&str>, wan
         "thread": "usage",
         "collapse": format!("usage-{}", clip(label, 40)),
         "data": { "host": host },
-    })
+    }), wants)
 }
 
 // ------------------------------------------------------- the Live Activity
@@ -793,7 +797,17 @@ pub fn activity_push(host: &str, token: &str, event: ActivityEvent, summary: &Su
         ActivityEvent::End => activity["dismissal"] = json!(now + 15 * 60),
         ActivityEvent::Update => {}
     }
-    json!({ "token": token, "env": wants.env, "activity": activity })
+    to_app(json!({ "token": token, "env": wants.env, "activity": activity }), wants)
+}
+
+/// A push, with the app it goes to (`app`, its APNs topic) when the device
+/// said; without it the gateway uses its own (an older app's, and an
+/// older gateway's way).
+fn to_app(mut push: Value, wants: &Wants) -> Value {
+    if !wants.app.is_empty() {
+        push["app"] = json!(wants.app);
+    }
+    push
 }
 
 /// "2 running, 1 waits for you."

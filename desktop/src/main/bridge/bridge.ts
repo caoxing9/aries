@@ -524,6 +524,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const wants: Wants = {
       token: s('token'),
       env: s('env') === 'development' ? 'development' : 'production',
+      app: /^[A-Za-z0-9.-]{1,155}$/.test(s('app')) ? s('app') : '',
       lang: s('lang'),
       icon: isAppIconId(v.icon) ? v.icon : '',
       hide: v.hide === true,

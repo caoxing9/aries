@@ -24,6 +24,16 @@ install_profile() {
 }
 NAME=$(install_profile "$PROFILE" Name)
 TEAM=$(install_profile "$PROFILE" TeamIdentifier:0)
+# The app's bundle id, as the profile names it (`<team>.<bundle id>`); it
+# has to be app.config.ts's.
+APP_ID=$(install_profile "$PROFILE" Entitlements:application-identifier)
+APP_ID="${APP_ID#"$TEAM".}"
+CONFIGURED=$(node -e "console.log(require('fs').readFileSync('app.config.ts','utf8').match(/bundleIdentifier: '([^']+)'/)[1])")
+if [ "$APP_ID" != "$CONFIGURED" ]; then
+  echo "The profile is for $APP_ID, the app is $CONFIGURED" >&2
+  exit 1
+fi
+export APP_ID
 WIDGET_NAME=""
 if [ -n "$WIDGET_PROFILE" ] && [ -s "$WIDGET_PROFILE" ]; then
   WIDGET_NAME=$(install_profile "$WIDGET_PROFILE" Name)
@@ -39,8 +49,8 @@ CI=1 npx expo prebuild -p ios --clean --no-install
 # Each target signs with its own profile (one given on the command line
 # would be every target's): named in each of its configurations.
 PROFILE_NAME="$NAME" WIDGET_PROFILE_NAME="$WIDGET_NAME" perl -0pi -e '
-  s/(PRODUCT_BUNDLE_IDENTIFIER = "?dev\.sophon\.app"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{PROFILE_NAME}";/g;
-  s/(PRODUCT_BUNDLE_IDENTIFIER = "?dev\.sophon\.app\.LiveActivity"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{WIDGET_PROFILE_NAME}";/g if $ENV{WIDGET_PROFILE_NAME};
+  s/(PRODUCT_BUNDLE_IDENTIFIER = "?\Q$ENV{APP_ID}\E"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{PROFILE_NAME}";/g;
+  s/(PRODUCT_BUNDLE_IDENTIFIER = "?\Q$ENV{APP_ID}\E\.LiveActivity"?;)/$1\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{WIDGET_PROFILE_NAME}";/g if $ENV{WIDGET_PROFILE_NAME};
 ' ios/*.xcodeproj/project.pbxproj
 
 rm -rf build && mkdir -p build
@@ -54,7 +64,7 @@ xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
   archive
 
 WIDGET_ENTRY=""
-[ -n "$WIDGET_NAME" ] && WIDGET_ENTRY="<key>dev.sophon.app.LiveActivity</key><string>$WIDGET_NAME</string>"
+[ -n "$WIDGET_NAME" ] && WIDGET_ENTRY="<key>$APP_ID.LiveActivity</key><string>$WIDGET_NAME</string>"
 cat > build/ExportOptions.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -63,7 +73,7 @@ cat > build/ExportOptions.plist <<PLIST
   <key>teamID</key><string>$TEAM</string>
   <key>signingStyle</key><string>manual</string>
   <key>signingCertificate</key><string>$IDENTITY</string>
-  <key>provisioningProfiles</key><dict><key>dev.sophon.app</key><string>$NAME</string>$WIDGET_ENTRY</dict>
+  <key>provisioningProfiles</key><dict><key>$APP_ID</key><string>$NAME</string>$WIDGET_ENTRY</dict>
   <key>uploadSymbols</key><true/>
 </dict></plist>
 PLIST

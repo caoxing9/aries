@@ -16,6 +16,7 @@ describe("a device's Live Activity tokens", () => {
     r.register('phone', {
       token: 'ff',
       env: 'production',
+      app: 'dev.aries.app',
       lang: 'zh',
       icon: 'slime',
       hide: false,
@@ -27,6 +28,7 @@ describe("a device's Live Activity tokens", () => {
     const again = PushRecord.fromJson(r.toJson())
     expect(again.wanting(null)[0]?.activity).toEqual(activity)
     expect(again.wanting(null)[0]?.icon).toBe('slime')
+    expect(again.wanting(null)[0]?.app).toBe('dev.aries.app')
     expect(JSON.stringify(r.toJson())).toContain('"activity":{"start":"aa11","live":"bb22"}')
   })
 })

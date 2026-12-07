@@ -275,6 +275,7 @@ describe('a phone (Rust) through this bridge', () => {
       {
         token: 'a1b2c3',
         env: 'development',
+        app: '',
         lang: 'en',
         hide: false,
         pairing: qr,
